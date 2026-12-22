@@ -196,6 +196,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       chatgptAuth,
       hasUsableProvider: ipcWiring.hasUsableProvider,
       antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
+      claudeAccount: nativeRuntime.claudeAccount,
       onReopened: (manager) => manager.on('state-changed', (state) => remoteServer.broadcast({ type: IPC.FIRST_RUN_STATE, payload: state })),
     });
     bindFirstRunManager({ getManager: late.getManager, getState: late.getState, chatgptAuth: chatgptEnabled ? chatgptAuth : null });

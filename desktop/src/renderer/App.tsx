@@ -638,10 +638,12 @@ function AppInner() {
   // The buddy chat is showing one of this window's sessions: its red failure dot was looked at too. (Blue is the computer's to clear.)
   useEffect(() => window.claude?.buddy?.onSeenInBuddy?.((sid: string) => markFailureSeen(sid)), []);
 
-  // Buddy "open main app" → its viewed session.
+  // Buddy "open main app" and a clicked computer alert → that session.
+  const uncoverChatRef = useRef<() => void>(() => {});
   useEffect(() => {
     const off = window.claude?.buddy?.onFocusSession?.((sid: string) => {
       if (registry.has(sid)) {
+        uncoverChatRef.current(); // Settings or Marketplace over the chat would leave the person looking at the wrong thing
         // WHY: reused-writer create replies send this same focus request as the buddy.
         if (recoveryBatchRef.current || pendingRef.current?.active) { selectCreatedSession(sid); return; }
         noteSwitchIntent('other'); // switch marks: the buddy window asked for this one
@@ -1688,6 +1690,14 @@ function AppInner() {
   }, [currentViewMode]);
   // Which chat's messages are on screen, so a red failure elsewhere gets its dot. WHY the cover test: a full-screen panel or
   // terminal view hides the strip, so the chat under it is not seen.
+  uncoverChatRef.current = () => {
+    setSettingsOpen(false);
+    setActiveView('chat');
+    dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' });
+    dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' });
+    // Unsaved project edits still ask first.
+    if (artifactState.projectViewOpen) guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }));
+  };
   const chatCovered = activeView === 'marketplace' || activeView === 'library' || settingsOpen
     || artifactState.projectViewOpen || artifactState.pageViewOpen || artifactState.pagesViewOpen;
   useEffect(() => { setNoticeViewer('main', noticeViewerFor({ viewMode: currentViewMode, sessionId, covered: chatCovered })); }, [currentViewMode, sessionId, chatCovered]);

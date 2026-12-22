@@ -28,6 +28,9 @@ export interface Capabilities {
   chatgptAccount: boolean;
   /** The floating buddy window exists. */
   buddy: boolean;
+  /** Alerts from the operating system when a chat finishes or needs the person (Settings → Notifications). The
+   *  computer's own window only: the Android app has its own notifications and a browser gets none. */
+  systemAlerts: boolean;
   /** This screen may change a project's files and records: copy a file into the folder, record a file the assistant
    *  made outside it. A screen watching a computer only reads. */
   projectWrites: boolean;
@@ -77,6 +80,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   nativeSessions: true,
   chatgptAccount: true,
   buddy: true,
+  systemAlerts: true,
   projectWrites: true,
   contentSearch: true,
   liveHandoff: true,
@@ -105,6 +109,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   // Older hosts do not advertise account support. A current host overrides this in auth:ok.
   chatgptAccount: false,
   buddy: false,
+  systemAlerts: false,
   projectWrites: false,
   contentSearch: false,
   liveHandoff: true,
@@ -134,6 +139,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   nativeSessions: true,
   chatgptAccount: true,
   buddy: false,
+  systemAlerts: false,
   projectWrites: true,
   contentSearch: true,
   liveHandoff: true,
@@ -159,6 +165,7 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   nativeSessions: true,
   chatgptAccount: true,
   buddy: false,
+  systemAlerts: false,
   projectWrites: true,
   contentSearch: false,
   liveHandoff: true,
