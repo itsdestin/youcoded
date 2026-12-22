@@ -752,6 +752,64 @@ describe('MarkdownContent while a reply streams in', { timeout: CPU_BOUND_WALL_L
     expectNoMoreThanToday(streamCosts('Intro', `Intro\n\n${quote}\n> last`, tokenDeltas(' words that keep arriving\n> and one more line')));
   });
 
+  // Long spaced-out lists and tables are drawn in chunks. The page must stay what one whole render draws,
+  // whatever the update size, and also when the block ends or stops being chunkable.
+  const words = (n: number) => 'alpha beta gamma /home/u/a.ts and `code` **bold** '.repeat(n).trim();
+  const step = (i: number, n: number) => {
+    const pad = ' '.repeat(String(n).length + 2);
+    return `${n}. **Step ${i}** ${words(3)}\n\n${pad}\`\`\`ts\n${pad}const a${i} = 1;\n\n${pad}- not an item\n${pad}\`\`\`\n\n`;
+  };
+  const many = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join('');
+  const rows = many(45, (i) => `| \`k${i}\` | ${words(1)} | ${i} |\n`);
+  const LONG_BLOCKS: [string, string][] = [
+    ['spaced-out steps with code, numbered from 3, then a paragraph', `Do this:\n\n${many(22, (i) => step(i, i + 3))}After **all** that, done.\n\nBye.\n`],
+    ['a spaced-out bullet list with nested items', `${many(30, (i) => `- ${words(2)}\n\n  more of item ${i}\n  - child\n\n`)}# End\n`],
+    ['a spaced-out list that turns tight', `${many(25, (i) => `- item ${i} ${words(2)}\n\n`)}- last\n- tight\n`],
+    ['a table under its intro line, then text', `Here:\n| key | what | n |\n|:--|:-:|--:|\n${rows}\nThat is all.\n`],
+    ['a table with a column too few in its header', `| a | b |\n|--|--|--|\n${rows}`],
+    ['a table after other blocks, ended by a heading', `# Top\n\ntext\n\n| key | what | n |\n|---|---|---|\n${rows}| short |\n## Next\n`],
+  ];
+  for (const [name, md] of LONG_BLOCKS) {
+    it(`draws ${name} exactly like the whole message`, () => {
+      let seed = md.length;
+      const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+      // Big steps through the long middle, small ones around every few, where a line can change meaning.
+      const prefixes: string[] = [];
+      for (let at = 0; at < md.length; at += 1 + Math.floor(next() * (next() < 0.3 ? 4 : 300))) if (at) prefixes.push(md.slice(0, at));
+      prefixes.push(md);
+      streamAndCompare(md, prefixes);
+      // Opened part-way in (a chat switched back to mid-reply).
+      streamAndCompare(md, prefixes.slice(Math.floor(prefixes.length * 0.7)));
+    });
+  }
+
+  it.each([
+    ['spaced-out list', many(60, (i) => step(i, i + 1)), '61. more words here\n\n62. and the next one\n\n6'],
+    ['table', `| key | what | n |\n|---|---|---|\n${many(200, (i) => `| \`k${i}\` | ${words(1)} | ${i} |\n`)}`, '| next | row of words here | 1 |\n| last'],
+  ])('draws only the newest part of a long %s on each update', (_name, md, more) => {
+    for (const c of streamCosts(md.slice(0, 40), md, tokenDeltas(more))) {
+      expect(c.drawn.reduce((n, x) => n + x.length, 0), `after ${JSON.stringify(c.md.slice(-30))}`).toBeLessThan(8000);
+    }
+    expect(md.length).toBeGreaterThan(12_000);
+  });
+
+  // Drawing a chunked block whole again would replace its elements, dropping a selection made in it.
+  it.each([
+    ['list', many(60, (i) => `- item ${i} ${words(1)}\n`), 'li'],
+    ['table', `| a | b |\n|---|---|\n${many(60, (i) => `| row ${i} | ${words(1)} |\n`)}`, 'tbody tr'],
+  ])('keeps the elements of a long %s when text follows it and when the turn ends', (_name, md, selector) => {
+    const live = render(<Bubble md={md.slice(0, 100)} incremental />);
+    live.rerender(<Bubble md={md} incremental />);
+    const before = Array.from(live.container.querySelectorAll(selector));
+    for (const next of [`${md}\n`, `${md}\nThen`, `${md}\nThen some text.`]) live.rerender(<Bubble md={next} incremental />);
+    live.rerender(<Bubble md={`${md}\nThen some text.`} incremental live={false} />);
+    const after = Array.from(live.container.querySelectorAll(selector));
+    expect(after).toHaveLength(before.length);
+    after.forEach((el, i) => expect(el, `${selector} ${i}`).toBe(before[i]));
+    expect(canonical(live.container)).toBe(wholeHtml(`${md}\nThen some text.`));
+    live.unmount();
+  });
+
   // Code usually holds blank lines, so this one has them too.
   it('never does more work per word than the whole message while a long code block is still open', () => {
     const code = lines(150, (i) => `  const value${i} = compute(${i}, "string ${i}") + other[${i}];`);
