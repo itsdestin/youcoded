@@ -29,6 +29,7 @@ import {
   type TimerFns,
   type TimerHandle,
 } from '../src/main/providers/chatgpt-auth';
+import { classifyFailure } from '../src/main/providers/provider-failure';
 import {
   CHATGPT_TOKEN_URL,
   CHATGPT_USAGE_URL,
@@ -1053,6 +1054,14 @@ describe('ChatGptAuth: accessToken', () => {
     expect(h.secrets.has(ref)).toBe(true);
     expect(auth.status()).toMatchObject({ state: 'signed-in' });
     expect(JSON.stringify(h.logs)).not.toContain(TOKEN_MARKER);
+  });
+
+  it('a busy or failing renewal carries its status, so a reply waits and tries again', async () => {
+    h.fetch.routes.push([CHATGPT_TOKEN_URL, () => new Response('{}', { status: 503, headers: { 'retry-after': '7' } })]);
+    await h.seedSignedIn({ expiresInMs: 1000 });
+    const auth = h.build();
+    const err = await auth.accessToken().catch((e) => e);
+    expect(classifyFailure(err)).toMatchObject({ kind: 'temporary', retryAfterSec: 7 });
   });
 
   it('refresh-after-signOut leaves no secret: the fresh pair is discarded', async () => {

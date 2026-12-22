@@ -977,7 +977,10 @@ export class ChatGptAuth {
     if (!r.ok || !isRecord(json) || typeof json.access_token !== 'string') {
       const detail = isRecord(json) && typeof json.error_description === 'string' ? json.error_description : `HTTP ${r.status}`;
       this.log('warn', 'token refresh failed', { status: r.status, detail });
-      throw new Error(`ChatGPT could not renew the sign-in (${detail}). Try again in a moment.`);
+      const failure = new Error(`ChatGPT could not renew the sign-in (${detail}). Try again in a moment.`);
+      // Busy or broken on their side passes by itself: the status lets the reply wait and retry.
+      if (r.status === 429 || r.status >= 500) Object.assign(failure, { statusCode: r.status, responseHeaders: Object.fromEntries(r.headers) });
+      throw failure;
     }
     const next: TokenBlob = {
       access_token: json.access_token,
