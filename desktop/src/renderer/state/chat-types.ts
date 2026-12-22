@@ -594,6 +594,8 @@ export type ChatAction =
       // A thinking block without text: bumps lastActivityAt and clears attentionState.
       type: 'TRANSCRIPT_THINKING_HEARTBEAT';
       sessionId: string;
+      /** A turn began with no new message: show it running and drop the last failure. */
+      turnStarted?: boolean;
       usageProgress?: TurnUsage;
       uuid?: string;
       timestamp?: number;

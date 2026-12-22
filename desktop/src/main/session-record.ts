@@ -1089,6 +1089,7 @@ export class SessionRecords {
         if (typeof d.model === 'string' && d.model && d.model !== '<synthetic>') f.model = d.model;
         return;
       case 'assistant-thinking': {
+        if (d.turnStarted) { this.startTurn(rec); f.working = true; f.attention = 'ok'; return; }
         if (!stamped) this.noteActivity(rec);
         if (d.text) { f.hasHistory = true; f.attention = 'ok'; return; }
         if (d.toolPreparing) f.attention = 'ok';
