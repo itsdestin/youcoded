@@ -2,16 +2,13 @@ import { useEffect, useState } from 'react';
 import type { ArtifactViewProps } from './types';
 import { BinaryContent, CenterLoading, CenterNote } from './BinaryContent';
 import { sanitizeDocHtml } from './sanitize-doc-html';
-// Doc comments (Destin, questions deck Q-4: Word comments "work fully
-// natively"): a Word document gets the same highlights, hover card and
-// comment pane as a markdown file — CommentableDocument is that shared layout.
+// A Word document shares the markdown comment layout (CommentableDocument).
 import { CommentableDocument } from '../comments/CommentableDocument';
 
 import { convertDocx, DocxConvertTimeoutError } from './docx-convert-jobs';
 
 export function DocxView({ absolutePath, path, commentsMode, onOpenComments, focusThreadId, projectRoot }: ArtifactViewProps) {
-  // BinaryContent owns loading/error for the byte read and remounts the inner
-  // component per file, so html/parseError can't go stale across switches.
+    // BinaryContent owns the byte read and remounts per file.
   return (
     <BinaryContent absolutePath={absolutePath} noun="document">
       {(bytes) => (
@@ -37,8 +34,7 @@ function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId,
 
   useEffect(() => {
     let cancelled = false;
-    // Converted off the page (docx-convert-jobs.ts: a worker, with the old in-page conversion as fallback) so a big
-    // document never freezes the window; "Loading document" shows meanwhile.
+        // Converted off the page (docx-convert-jobs.ts) so a big document never freezes the window.
     const job = convertDocx(bytes);
     job.promise
       // Cleaned before it is ever stored for render — see sanitize-doc-html.ts.
@@ -51,19 +47,12 @@ function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId,
     return () => { cancelled = true; job.cancel(); };
   }, [bytes]);
 
-  // WHY the extra sentence (card #161): when the 60-second limit stops the conversion we know exactly what happened,
-  // so we say it; every other failure keeps the plain notice because its cause is not known here.
+    // Only the 60-second limit has a known cause, so only it gets the extra sentence.
   if (parseError) return <CenterNote>Couldn’t open this document.{timedOut ? ' This document took too long to open.' : ''}</CenterNote>;
-  // WHY CenterLoading: the shared LoadingState, not hand-typed grey words (guide "File viewers"
-  // known deviation, 2026-10-13).
   if (html === null) return <CenterLoading what="document" />;
 
   return (
-    // .doc-html (globals.css) styles the converted headings/lists/tables with
-    // theme tokens. The previous `prose dark:prose-invert` classes were inert —
-    // the Tailwind typography plugin isn't installed, and `dark:` follows the OS
-    // scheme rather than the active YouCoded theme — so docx bodies rendered as
-    // flat unstyled text under the preflight reset.
+        // .doc-html (globals.css) styles the converted elements with theme tokens.
     <CommentableDocument
       path={path}
       commentsMode={commentsMode}

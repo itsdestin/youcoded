@@ -1,21 +1,10 @@
-// CodeEditorView — CodeMirror 6 viewer/editor for code files (spec §5).
-// Replaces the old CodeView, which wrapped the file in a markdown fence and
-// re-parsed the whole document through react-markdown per render: no line
-// numbers, no gutter, no folding, full re-highlight per keystroke.
-//
-// Constraints this component honors (spec §5 hard requirements):
-// - Loads from the asset origin, reaches data ONLY via props (window.claude
-//   flows through ActiveArtifactView) — nothing Node-only, so the identical
-//   bundle runs in the Android WebView.
-// - Registers its EditorView in editor-registry so build-menu computes line
-//   numbers via state.doc.lineAt() — the DOM is virtualized and any
-//   textContent counting emits plausible WRONG citations (§5.3).
-// - Soft-keyboard: scrollMargins feeds --kb-offset (Android overlays the
-//   keyboard WITHOUT resizing the layout viewport, so CM6's own scrollIntoView
-//   math believes a cursor behind the keyboard is visible — §12.7). Do NOT
-//   "fix" this by shrinking the root container; that was reverted as jitter.
-// - Conflict resolution replaces the document via a FRESH EditorState, so undo
-//   can never walk back across the resolution boundary (§12.11).
+// CodeEditorView — CodeMirror 6 viewer/editor for code files.
+// - Data arrives only through props (nothing Node-only): the same bundle runs on Android.
+// - Registers its EditorView in editor-registry so build-menu gets line numbers from
+//   state.doc.lineAt(); the DOM is virtualized, so counting textContent gives wrong ones.
+// - Soft keyboard: scrollMargins feeds --kb-offset, because Android overlays the keyboard
+//   without resizing the viewport. Do not shrink the root container instead (it jitters).
+// - A wholesale document replacement uses a fresh EditorState, so undo cannot cross it.
 import { useEffect, useRef } from 'react';
 import { EditorView, keymap, lineNumbers, drawSelection, highlightActiveLineGutter } from '@codemirror/view';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
@@ -29,9 +18,7 @@ import { registerEditorView, unregisterEditorView } from './cm/editor-registry';
 import { refLineHighlight, installCodeRefHighlight, flashPendingJump } from './cm/ref-line-highlight';
 import type { ArtifactViewProps } from './types';
 
-// Bottom scroll margin = the soft-keyboard overlay height. Read at call time
-// (CM6 invokes this on every scroll computation) so it always reflects the
-// live viewport without a listener of its own.
+// Bottom scroll margin = soft-keyboard height, read on every scroll computation.
 function vvpOffsetPx(): number {
   const raw = getComputedStyle(document.documentElement).getPropertyValue('--kb-offset').trim(); // any keyboard, not only the chat's (useVisualViewport.ts)
   const n = parseFloat(raw);
@@ -112,11 +99,8 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
-  // Document sync. While editing the doc drives `draft` (via updateListener),
-  // so want === doc and this is a no-op; a WHOLESALE replacement (initial load,
-  // external refetch, conflict resolution) swaps in a fresh state — which also
-  // clears undo history, deliberately (§12.11: undo must not cross a conflict
-  // resolution into a document that no longer corresponds to disk).
+    // Document sync. While editing, the doc drives `draft`, so this is a no-op; a wholesale
+    // replacement (load, refetch, conflict resolution) swaps in a fresh state, clearing undo.
   const want = editing ? draft : (content ?? '');
   useEffect(() => {
     const view = viewRef.current;
@@ -133,9 +117,7 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
 
-  // Re-derive the syntax palette when the theme flips. rAF mirrors
-  // TerminalView: the CSS custom properties are only guaranteed applied after
-  // the data-theme attribute flip has painted.
+    // Re-derive the syntax palette on theme change; rAF so the new CSS variables have applied.
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       viewRef.current?.dispatch({ effects: comp.theme.reconfigure(buildCmThemeExtensions()) });
@@ -144,31 +126,19 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTheme]);
 
-  // The editor host must render UNCONDITIONALLY: the mount effect above only
-  // runs on [path] — an early return on null content would leave hostRef null
-  // during that window and no EditorView would EVER be created for the file
-  // (first-review bug: panel flashed, then blank). The old "no longer on disk"
-  // overlay is gone: ActiveArtifactView now distinguishes loading / missing /
-  // read-error (ArtifactContentState) and renders those states itself, so a
-  // null here just shows an empty editor for the transient.
+    // The host must render unconditionally: the mount effect runs only on [path], so an early
+    // return on null content would leave hostRef null and no editor would ever be created.
   return (
     <div className="relative h-full">
       <div
         ref={hostRef}
         className="h-full overflow-hidden"
-        // Contract with build-menu.ts: data-artifact-viewer routes right-clicks
-        // to the artifact menu; source 'cm6' selects the EditorView line-number
-        // path (registry lookup), NEVER the <pre> textContent path.
+              // build-menu.ts contract: data-artifact-viewer routes right-clicks to the artifact menu;
+              // source 'cm6' takes line numbers from the EditorView, never from textContent.
         data-artifact-viewer
         data-doc-path={path}
-        // WHY (Destin, dev instance 2026-09-28: "Add comment" on a code file
-        // did nothing): build-menu.ts files a new comment under the project
-        // it reads from THIS attribute, while ActiveArtifactView's Comments
-        // rail and its fresh-draft watcher read the store under the viewer's
-        // own `projectRoot` prop. Text documents stamp it via
-        // CommentableDocument; the code editor never did, so every code
-        // comment landed in the "no project" partition — a draft nobody
-        // looking at this file could see.
+              // build-menu.ts files a new comment under the project read from THIS attribute; without
+              // it a code comment lands in "no project" and nobody viewing this file sees it.
         data-project-root={projectRoot ?? ''}
         data-artifact-source="cm6"
       />
