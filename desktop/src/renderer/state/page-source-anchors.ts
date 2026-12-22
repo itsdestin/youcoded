@@ -23,12 +23,27 @@ function references(event: TextEvent): Reference[] {
   return refs[0]?.eventUuid === event.uuid && end === event.data.text.length ? refs : [];
 }
 
+/** What the replay could not see: the piece ids folded into a part that was kept whole. */
+export type FoldedSources = { lastOf: Map<string, string>; ids: string[] };
+
+/** Stamps a replayed page (a private scratch session, so in place) with the ids of the pieces it folded. */
+export function sealFoldedSources(replayed: SessionChatState, folded: FoldedSources): void {
+  for (const turn of replayed.assistantTurns.values()) {
+    for (const segment of turn.segments) {
+      if ((segment.type !== 'text' && segment.type !== 'reasoning') || !segment.lastSourceUuid) continue;
+      segment.lastSourceUuid = folded.lastOf.get(segment.lastSourceUuid) ?? segment.lastSourceUuid;
+    }
+  }
+  for (const id of folded.ids) replayed.seenUuids.add(id);
+}
+
 /** Recovers exact source parts from a page. */
 export function reconcilePageSources(session: SessionChatState, events: TranscriptEvent[]): {
-  session: SessionChatState; events: TranscriptEvent[];
+  session: SessionChatState; events: TranscriptEvent[]; folded: FoldedSources;
 } {
   const texts = events.filter(isSourceText);
   const witnesses = texts.map(references);
+  const witnessOf = new Map<TranscriptEvent, Reference[]>(texts.map((event, i) => [event, witnesses[i]]));
   const endpoints = new Map<string, { index: number; ref: Reference }>();
   witnesses.forEach((refs, index) => refs.forEach(ref => endpoints.set(ref.eventUuid, { index, ref })));
   let turns = session.assistantTurns;
@@ -73,12 +88,25 @@ export function reconcilePageSources(session: SessionChatState, events: Transcri
       turns.set(id, { ...turn, segments });
     }
   }
-  // Record every witnessed delta uuid, so later live fragments do not append a second copy.
+  // Cut a part back into its streamed pieces only where the screen already shows one of them: replaying every
+  // piece of an old chat (tens of thousands a page) froze the screen. A part kept whole still records every piece
+  // id afterwards (`folded`), so later live fragments do not append a second copy.
+  const folded: FoldedSources = { lastOf: new Map(), ids: [] };
   const expanded = events.flatMap<TranscriptEvent>((event): TranscriptEvent[] => {
     if (!isSourceText(event)) return [event];
-    const refs = references(event);
-    return refs.length ? refs.map(ref => ({ ...event, uuid: ref.eventUuid,
-      data: { ...event.data, text: event.data.text.slice(ref.start, ref.end), deltaReferences: undefined } })) : [event];
+    const refs = witnessOf.get(event)!;
+    if (!refs.length) return [event];
+    const cut = (uuid: string, start: number, end: number): TranscriptEvent => ({ ...event, uuid,
+      data: { ...event.data, text: event.data.text.slice(start, end), deltaReferences: undefined } });
+    // Blank opening pieces are replayed one by one: the reducer drops one that has no paragraph to join.
+    const from = refs.some(ref => session.seenUuids.has(ref.eventUuid)) ? -1
+      : refs.findIndex(ref => event.data.text.slice(ref.start, ref.end).trim() !== '');
+    if (from < 0) return refs.map(ref => cut(ref.eventUuid, ref.start, ref.end));
+    const head = refs[from];
+    folded.lastOf.set(head.eventUuid, refs.at(-1)!.eventUuid);
+    for (let i = from + 1; i < refs.length; i++) folded.ids.push(refs[i].eventUuid);
+    return [...refs.slice(0, from).map(ref => cut(ref.eventUuid, ref.start, ref.end)),
+      cut(head.eventUuid, head.start, event.data.text.length)];
   });
-  return { session: turns === session.assistantTurns ? session : { ...session, assistantTurns: turns }, events: expanded };
+  return { session: turns === session.assistantTurns ? session : { ...session, assistantTurns: turns }, events: expanded, folded };
 }
