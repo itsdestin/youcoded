@@ -22,6 +22,8 @@ export interface ArtifactState {
   openPageId: string | null;
   /** The open page fills the view with the panel hidden (pinned buttons). */
   pageFocus: boolean;
+  /** Bumped by PAGE_OPENED with `chat` (Edit in chat): the page host opens the page's assistant when it changes. */
+  pageChatAsk: number;
   // ProjectView uses the key 'project-view'.
   activeArtifactBySession: Record<string, string | null>;
   /** Records added to the list here that no refresh has listed yet; only these survive a
@@ -48,6 +50,7 @@ export const initialArtifactState: ArtifactState = {
   pageViewOpen: false,
   openPageId: null,
   pageFocus: false,
+  pageChatAsk: 0,
   activeArtifactBySession: {},
   gitReviewBySession: {},
   activeSessionPreviewBySession: {},
@@ -157,7 +160,8 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
     case 'PAGES_VIEW_CLOSED':
       return { ...s, pagesViewOpen: false };
     case 'PAGE_OPENED':
-      return { ...s, openPageId: a.pageId, pageViewOpen: true, pagesViewOpen: false, projectViewOpen: false, pageFocus: !!a.focus };
+      return { ...s, openPageId: a.pageId, pageViewOpen: true, pagesViewOpen: false, projectViewOpen: false, pageFocus: !!a.focus,
+        pageChatAsk: a.chat ? s.pageChatAsk + 1 : s.pageChatAsk };
     // The open page was deleted. Focus goes too: a focused view hides the panel, the only
     // way on.
     case 'PAGE_CLOSED':

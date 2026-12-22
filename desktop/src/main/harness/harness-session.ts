@@ -7,7 +7,7 @@ import { isContextOverflow, ContextCannotFitError } from '../providers/context-o
 import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
 import { attemptWasCostly } from './retry-cost';
-import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, failedAgainstLocalServer, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
+import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
 import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
 import { judgeToolCall } from './tool-loop-guard';
@@ -182,6 +182,14 @@ export interface HarnessSessionOpts {
   /** Pure permission decision for (tool, subject) — the configured layers
    *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
   decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
+  /** Set ONLY for an automation's run (main/automations): its `decide` compares every file's real location
+   *  against the folders that automation was given, so a change outside the work folder is NOT turned
+   *  into a forced question first. Credential and secret paths are still refused above that point, and
+   *  the Bash floors still run. Absent for every chat and helper: their behaviour is unchanged. */
+  decideJudgesOutsidePaths?: boolean;
+  /** Set ONLY for an automation's run: told what each step used the moment it finishes. Absent for every
+   *  chat and helper (their totals still ride `turn-complete`, unchanged). */
+  onStepUsage?: (u: { tokens: number; costUsd: number | null }) => Promise<void> | void;
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
@@ -1379,6 +1387,7 @@ export class HarnessSession extends EventEmitter {
     const turnModelId = this.binding.modelId;
     const turnContextLength = this.opts.contextLength;   // same reason: the gauge is for the window this turn ran in
     const meter = this.meter = new TurnUsageMeter(this.opts.pricing, turnFree);
+    const turnPricing = this.opts.pricing; // WHY: per-step automation cost uses the same price the meter fixed for this turn
     this.sideSpendUsd = 0;
     // Helpers never pause on money; the parent counts their spend (emitSubagentUsage).
     const spendPause = this.opts.isSpecialistChild ? null : this.opts.spendPause?.() ?? null;
@@ -1537,6 +1546,12 @@ export class HarnessSession extends EventEmitter {
         }
 
         meter.addStep(step);
+        // An automation's run counts its spending step by step (see onStepUsage). Awaited so its monthly
+        // limit can stop the run BEFORE the next step is sent, not at the end of the whole turn.
+        if (this.opts.onStepUsage) {
+          try { await this.opts.onStepUsage({ tokens: step.usage.inputTokens + step.usage.outputTokens, costUsd: turnFree ? null : costForUsage(step.usage, turnPricing) }); }
+          catch { /* benign: a counting failure must never break the run itself */ }
+        }
 
         // After a silent step keep measured counts, drop the incomplete cost.
         if (!this.opts.isSpecialistChild && !step.interrupted && (step.measuredUsage || this._currentUsageProgress)) {
@@ -1834,11 +1849,13 @@ export class HarnessSession extends EventEmitter {
       if (this.interrupted || this.abort?.signal.aborted || (!(err instanceof PermissionCallbackFailure) && err?.name === 'AbortError')) {
         this.emitEvent('user-interrupt', meter.abandoned());
       } else {
-        const sorted = logTurnFailure(this.opts.sessionId, failure);
+        const sorted = logTurnFailure(this.opts.sessionId, failure, this.profile.providerType);
         // Model-load is sorted first: classifyProviderError names the engine's bare 500 by its HTTP status.
         // A load failure keeps its own code for the card.
         const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
-        this.emitEvent('session-error', { text: describeProviderError(failure), ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...meter.abandoned() });
+        const words = describeProviderError(failure);
+        const text = sorted.code === 'long-wait' ? `${longWaitLine(sorted.retryAfterSec!)}\n${words}` : words;
+        this.emitEvent('session-error', { text, ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...meter.abandoned() });
       }
     } finally {
       this._currentUsageProgress = null;
@@ -2149,7 +2166,9 @@ export class HarnessSession extends EventEmitter {
         // below, so an explicit deny/ask rule the user set for Read still wins,
         // and — because the ask is no longer synthetic — an "Always allow" on
         // one of those rule-driven asks is now a promise the engine can keep.
-        if (!READ_ONLY_PATH_TOOLS.has(call.toolName)) {
+        // An automation's run names its own folders (job-decide.ts), which are outside its work folder
+        // by design: decide() below judges the real location, so no outside-the-folder card is forced.
+        if (!READ_ONLY_PATH_TOOLS.has(call.toolName) && !this.opts.decideJudgesOutsidePaths) {
           // WHY: this grant removes only the outside-folder toll. The normal
           // permission decision still runs, and credential denies ran above.
           externalAsk = !(this.externalEditsAllowed && !this.opts.isSpecialistChild
@@ -2358,13 +2377,13 @@ export class HarnessSession extends EventEmitter {
         if (spent && !this.opts.free && attemptWasCostly(costForUsage({ ...spent, cacheReadTokens: 0, cacheCreationTokens: 0 }, this.opts.pricing))) lastChance = true;
         // On a first network failure, ask whether the computer is offline before the retry ladder (not for local
         // servers).
-        if (attempt === 0 && classifyFailure(err).code === 'network' && !failedAgainstLocalServer(err, this.profile.providerType)
+        if (attempt === 0 && classifyFailure(err, this.profile.providerType).code === 'network'
           && !(await (this.opts.checkInternet ?? realCheckInternet)().catch(() => true))) {
           throw new NoInternetError(err);
         }
         // Erase the failed attempt first.
         retractAttempt?.();
-        if (!this.opts.isSpecialistChild && waitMs >= 1000) this.emitEvent('assistant-thinking', { stallWarning: { retryInMs: waitMs, willRetry: true, reason: classifyFailure(err).code } });
+        if (!this.opts.isSpecialistChild && waitMs >= 1000) this.emitEvent('assistant-thinking', { stallWarning: { retryInMs: waitMs, willRetry: true, reason: classifyFailure(err, this.profile.providerType).code } });
         await abortableDelay(waitMs, this.abort?.signal);
         if (this.abort?.signal.aborted) throw err;
       }

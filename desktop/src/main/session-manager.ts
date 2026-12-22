@@ -1,4 +1,5 @@
 import { claudeBox } from './claude-box';
+import { hostOs } from './headless/host-bridge';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import type { ToolServerConfig } from './agy/tool-files';
 import type { ClaudeControlBridge } from './claude-control-bridge';
@@ -58,6 +59,12 @@ export interface CreateSessionOpts {
   binding?: ModelBinding;
   /** Native harness preset ('assistant' | 'coder'), fresh create only; on resume it comes from the header. */
   preset?: string;
+  /** The page this chat is the assistant for (pages-finish step 3). Echoed on SessionInfo so a window adds the
+   *  chat without switching to it. */
+  pageId?: string;
+  /** Claude Code only: extra instructions for the model (`--append-system-prompt`), the page's opening note.
+   *  Set by main from `pageId`, never taken from a caller. */
+  appendSystemPrompt?: string;
   /** Optional text to prefill into the input bar after the session is selected.
    *  Forwarded into SessionInfo so the renderer can pick it up on session-created. */
   initialInput?: string;
@@ -335,6 +342,11 @@ export class SessionManager extends EventEmitter {
       }
       if (opts.model) {
         args.push('--model', opts.model);
+      }
+      // The page's opening note (pages-finish step 3): instructions, not a message, so the chat starts empty.
+      // CC-coupled (docs/cc-dependencies.md): `--append-system-prompt <text>`.
+      if (opts.appendSystemPrompt) {
+        args.push('--append-system-prompt', opts.appendSystemPrompt);
       }
       // Short name: socket paths cap near 108 chars. Not in the box, which cannot see the phone's temp folder.
       if (this.controlOptions.claudeMessagingSocketDir && !box) {
@@ -641,7 +653,8 @@ export class SessionManager extends EventEmitter {
     }
     // Page data: UpdatePageData is deliberately not pre-approved.
     try {
-      const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
+      // No page tools on an iPhone: Pages are not offered there.
+      const pages = hostOs() === 'ios' ? null : deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
       if (pages) { mcpConfigPaths.push(pages.configPath); Object.assign(servers, pages.servers); allowedToolNames.push(...pages.allowedTools); }
     } catch (err) {
       log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });
