@@ -90,7 +90,7 @@ export function useArtifactContent(
       if (cancelled || !deliveryScope.active) return;
       if (res && res.ok) {
         setContent(res.content ?? null);
-        setContentInfo({ binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, ...(typeof res.resolvedPath === 'string' ? { resolvedPath: res.resolvedPath } : {}) });
+        setContentInfo({ binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, olderEncoding: res.olderEncoding, ...(typeof res.resolvedPath === 'string' ? { resolvedPath: res.resolvedPath } : {}) });
         // Only orphan:true may render "no longer on disk".
         setContentState(res.orphan ? { phase: 'missing' } : { phase: 'ready' });
       } else {
@@ -125,7 +125,7 @@ export function useArtifactContent(
   const applyDiskRead = useCallback((res: any) => {
     if (!deliveryScope.active || !res || !res.ok || res.orphan) return;
     setContent(res.content ?? null);
-    setContentInfo({ binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, ...(typeof res.resolvedPath === 'string' ? { resolvedPath: res.resolvedPath } : {}) });
+    setContentInfo({ binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, olderEncoding: res.olderEncoding, ...(typeof res.resolvedPath === 'string' ? { resolvedPath: res.resolvedPath } : {}) });
     setContentState({ phase: 'ready' });
   }, [deliveryScope]);
 

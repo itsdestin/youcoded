@@ -4,7 +4,7 @@ import { announceFailed } from '../../utils/announce';
 import { plainMessage } from '../../utils/ipc-error';
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, forwardRef, useImperativeHandle, Suspense } from 'react';
 import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, isCodeEditorViewer, isCommentableBinaryViewer } from './RendererRegistry';
-import { PartialFileBanner } from './PartialFileBanner';
+import { PartialFileBanner, OlderEncodingBanner } from './PartialFileBanner';
 import { canEditArtifact, draftFileStatus, absoluteArtifactPath } from './edit-permission';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import { FileReloadContext } from './useArtifactBytes';
@@ -156,6 +156,8 @@ export interface ArtifactContentInfo {
    *  banner). Does not gate saving; size does. */
   truncated?: boolean;
   sizeBytes?: number;
+  /** The file is not UTF-8: shown, never editable, or a save would replace its bytes. */
+  olderEncoding?: boolean;
   /** Where the host judged a `../` record to be. The record stays relative until repaired,
    *  and byte viewers read by absolute path, so they use this. */
   resolvedPath?: string;
@@ -393,8 +395,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       }
       if (onDiskRead) onDiskRead(res);
       else if (typeof res.content === 'string' && res.content !== content) onContentChange(res.content);
-      // If the file is now only partly loaded, back out: saving a prefix truncates it.
-      if (res.truncated) setEditing(false);
+      // Now only partly loaded, or no longer UTF-8: back out, saving would damage it.
+      if (res.truncated || res.olderEncoding) setEditing(false);
     }).catch(() => { /* stale content + no token — save falls back to unguarded */ });
     setEditing(true);
     setConflict(null);
@@ -416,7 +418,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (!canEditArtifact(contentInfo, content, tier)) {
       // Never a silent no-op: the button would otherwise do nothing at all.
       // Say why; never a silent no-op.
-      setSaveError(`YouCoded is only showing part of this file (it is over ${formatBytes(EDIT_MAX_BYTES)}), so saving would overwrite the rest. Copy your changes out before closing.`);
+      setSaveError(contentInfo?.olderEncoding
+        ? 'This file is now saved in an older text format, so saving would change it. Copy your changes out before closing.'
+        : `YouCoded is only showing part of this file (it is over ${formatBytes(EDIT_MAX_BYTES)}), so saving would overwrite the rest. Copy your changes out before closing.`);
       return false;
     }
     // Never save without a token: main skips its changed-on-disk check when none arrives. So
@@ -740,6 +744,10 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     && typeof contentInfo.sizeBytes === 'number'
     && isTextContentViewer(ViewerComponent);
 
+  // The partial-file bar takes the same spot and already means no editing.
+  const showOlderEncodingNote = !editing && !showPartialBanner && contentInfo?.olderEncoding === true
+    && isTextContentViewer(ViewerComponent);
+
   // Read states are rendered here once for every viewer. A live editor stays on screen.
   if (!editing && readState.phase === 'loading') {
     // Local reads take milliseconds, so this is usually one frame.
@@ -843,6 +851,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
           onOpenExternally={() => window.claude.shell?.openPath?.(absolutePath)}
         />
       )}
+      {showOlderEncodingNote && <OlderEncodingBanner />}
     </div>
     </CommentsCloseContext.Provider>
     </CommentsActionsInPaneContext.Provider>

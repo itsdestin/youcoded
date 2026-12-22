@@ -7,6 +7,7 @@ import path from 'path';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { looksBinary, EDIT_MAX_BYTES, FULL_READ_MAX_BYTES, READ_BINARY_MAX_BYTES } from '../../shared/artifacts/editable-path-policy';
 import { decideOverCapRead } from '../../shared/artifacts/over-cap-read';
+import { legacyText, hasUtf16Bom } from './legacy-text';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { readSidecarShared, runSidecarMigration } from './artifact-store';
 import { createExistsProbe } from './exists-probe';
@@ -371,14 +372,17 @@ export async function readArtifactText(
   const { fh, st } = opened;
   let content: string | null = null;
   let binary = false;
+  let older: string | null = null;
   try {
     // Size gate before reading. A too-large trusted ../ file needs its judged location for Download.
     if (opts?.maxBytes !== undefined && st.size > opts.maxBytes) return { ...tooLarge(st.size, opts.maxBytes), ...trusted };
 
     // Over the cap, sniff the head: images are not text; text returns a prefix.
     const overCap = (win: Buffer, sizeBytes: number) => {
-      const d = decideOverCapRead(win.subarray(0, 8192), win);
+      const legacy = legacyText(win, true);
+      const d = legacy !== null ? { content: legacy, binary: false, truncated: true } : decideOverCapRead(win.subarray(0, 8192), win);
       return {
+        ...(legacy !== null ? { olderEncoding: true } : {}),
         ok: true, ...trusted, artifact: artifact ?? null, orphan: false,
         content: d.content, binary: d.binary, truncated: d.truncated,
         sizeBytes, mtimeMs: st.mtimeMs,
@@ -387,7 +391,9 @@ export async function readArtifactText(
     const wantsFull = opts?.full === true && st.size <= FULL_READ_MAX_BYTES;
     if (st.size > EDIT_MAX_BYTES && !wantsFull) {
       const head = (await readUpTo(fh, 8192)).bytes;
-      return overCap(looksBinary(head) ? head : (await readUpTo(fh, EDIT_MAX_BYTES, EDIT_MAX_BYTES)).bytes, st.size);
+      // UTF-16 is full of zero bytes, so its mark is checked before the binary sniff.
+      const imageLike = looksBinary(head) && !hasUtf16Bom(head);
+      return overCap(imageLike ? head : (await readUpTo(fh, EDIT_MAX_BYTES, EDIT_MAX_BYTES)).bytes, st.size);
     }
 
     // st.size is what the file was; bound the read too.
@@ -399,16 +405,17 @@ export async function readArtifactText(
       if (opts?.maxBytes !== undefined && limit === opts.maxBytes) return { ...tooLarge(size, limit), ...trusted };
       return overCap(buf.subarray(0, EDIT_MAX_BYTES), size);
     }
+    // Text in an older encoding is shown, and flagged so nothing saves over its bytes.
+    older = legacyText(buf);
     // Binary decoded as utf8 is garbage.
-    binary = looksBinary(buf.subarray(0, 8192));
-    // Non-UTF-8 text must stay read-only, or saving replaces its bytes.
-    if (!binary && !isUtf8(buf)) binary = true;
-    if (!binary) content = buf.toString('utf8');
+    binary = older === null && (looksBinary(buf.subarray(0, 8192)) || !isUtf8(buf));
+    if (!binary) content = older ?? buf.toString('utf8');
   } finally {
     await fh.close();
   }
   // mtimeMs is the save's concurrency token; size and truncated go on every response.
   return { ok: true, ...trusted, artifact: artifact ?? null, content, orphan: false, binary,
+           ...(older !== null ? { olderEncoding: true } : {}),
            truncated: false, sizeBytes: st.size, mtimeMs: st.mtimeMs };
 }
 

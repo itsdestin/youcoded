@@ -23,7 +23,8 @@ export function canEditArtifact(
   tier: EditTier,
 ): boolean {
   // null content = loading, orphan or binary: nothing valid to save.
-  if (content === null || tier === 'denied' || info?.binary) return false;
+  // Older encodings are shown decoded; saving would rewrite their bytes as UTF-8.
+  if (content === null || tier === 'denied' || info?.binary || info?.olderEncoding) return false;
   // Unknown size stays editable.
   return (info?.sizeBytes ?? 0) <= EDIT_MAX_BYTES;
 }
@@ -48,6 +49,6 @@ export async function draftFileStatus(projectRoot: string, artifact: ArtifactRec
   if (res?.error === 'protected-path') return 'protected';
   if (!res || res.ok !== true) return { error: describeReadError(res?.error, res?.code) };
   const absolutePath = typeof res.resolvedPath === 'string' ? res.resolvedPath : absoluteArtifactPath(projectRoot, artifact);
-  const info = { binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes };
+  const info = { binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, olderEncoding: res.olderEncoding };
   return canEditArtifact(info, typeof res.content === 'string' ? res.content : null, editTier(canonicalize(absolutePath, null))) ? 'editable' : 'gone';
 }
