@@ -81,8 +81,9 @@ describe.skipIf(process.platform === 'win32')('relistenIfDeleted', () => {
 describe('every long-lived socket is re-checked at session start', () => {
   const src = (f: string) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', f), 'utf8');
   it.each([
-    ['main.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
-    ['headless/headless-boot.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
+    ['launch-chores.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
+    ['main.ts', /startCoreServices\(sessionManager, hookRelay/],
+    ['headless/headless-boot.ts', /startCoreServices\(sessionManager, hookRelay/],
     ['assistant-browser/browser-main.ts', /on\('session-created',[^\n]*server\.ensureListening\(\)/],
     ['harness/admin-password-startup.ts', /onSessionCreated\?\.\([^\n]*server\.ensureListening\(\)/],
     ['create-runtime.ts', /sessionManager\.on\?\.\('session-created', cb\)/],

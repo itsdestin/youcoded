@@ -55,7 +55,7 @@ vi.mock('../src/main/kwin-helper', () => ({
   syncHelperOnLaunch: vi.fn(async () => {}),
 }));
 
-type Gate = typeof import('../src/main/ipc-handlers');
+type Gate = typeof import('../src/main/buddy-helper-status');
 
 // The first import of ipc-handlers.ts pulls in most of main: it ran past the
 // suite's 30 s hook budget inside a full run on 2026-09-23 (32 cores, load
@@ -65,7 +65,7 @@ const IPC_HANDLERS_FIRST_IMPORT_BUDGET_MS = 120_000;
 /** A fresh module registry, so the cached status starts empty in each test. */
 async function freshGate(): Promise<Gate> {
   vi.resetModules();
-  return import('../src/main/ipc-handlers');
+  return import('../src/main/buddy-helper-status');
 }
 
 describe('BUDDY_SHOW consent gate — when the buddy is refused', () => {
