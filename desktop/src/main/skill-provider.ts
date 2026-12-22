@@ -196,7 +196,7 @@ export class LocalSkillProvider {
       version: '1.0.0', source: 'user', installedAt: new Date().toISOString(), removable: true,
       name: made.name,
       basedOn: { id, name: fromName, version: from.version, ...(from.filesHash ? { contentId: from.filesHash } : {}) },
-      filesHash: folderHash(made.dir) || undefined,
+      filesHash: (await folderHash(made.dir)) || undefined,
       components: [{ type: 'plugin', path: made.dir }],
     });
     this.installedCache = null;
@@ -526,7 +526,7 @@ export class LocalSkillProvider {
       // Work the person did themselves is set aside, not deleted: their own version, or an edited folder.
       const pkg = this.configStore.getPackages()[pluginId];
       const dir = pluginInstallDir(pluginId);
-      if (pkg && (pkg.basedOn || (pkg.filesHash && folderHash(dir) !== pkg.filesHash)) && fs.existsSync(dir)) keepCopy(dir, pluginId);
+      if (pkg && (pkg.basedOn || (pkg.filesHash && (await folderHash(dir)) !== pkg.filesHash)) && fs.existsSync(dir)) await keepCopy(dir, pluginId);
       const outcome = await uninstallPlugin(pluginId);
       // Only a delete that was tried and left the folder behind is a failure: it stays listed so a retry can finish.
       // A refused id or a folder already gone clears the entry.
