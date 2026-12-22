@@ -407,6 +407,8 @@ function isAndroidLocal(): boolean {
 // Messages sent before auth completes are queued and flushed on auth:ok, or first-mount fetches vanish
 // (empty plugin drawer on Android). Bounded.
 const MAX_QUEUE = 256;
+/** From opening the socket to the sign-in answer. Longer than the longest freeze of a busy computer (50 s). */
+const SIGN_IN_TIMEOUT_MS = 60_000;
 /** How long a request waits, and so how long a queued message has someone waiting. Keep them equal. */
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
@@ -1080,12 +1082,23 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         reject(signInError('Connection timed out', { kind: 'unreachable' }));
       }
     }, 15_000);
+    // An opened connection with no answer to the sign-in would otherwise say "Connecting" for good: nothing
+    // else watches a connection in that state.
+    let signInTimeout: ReturnType<typeof setTimeout> | undefined;
 
     socket.onopen = () => {
       if (!isCurrent()) return;
       didOpen = true;
       markConnection('open');
       clearTimeout(connectTimeout);
+      signInTimeout = setTimeout(() => {
+        if (!isCurrent()) return;
+        console.error('[remote-shim] no answer to the sign-in from', getWsUrl());
+        retireSocket(socket);
+        ws = null;
+        setConnectionState('disconnected');
+        reject(signInError('Your computer didn’t answer the sign-in.', { kind: 'closed' }));
+      }, SIGN_IN_TIMEOUT_MS);
       setConnectionState('authenticating');
       if (socket.protocol === TOOK_FRAMES_PROTOCOL) return;   // the computer took them from the opening request
       if (firstFrames) { for (const frame of firstFrames) socket.send(frame); return; }
@@ -1108,6 +1121,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           myDeviceId = msg.deviceId ?? myDeviceId;
           if (typeof msg.deviceId === 'string' && msg.deviceId) rememberDeviceRow(getWsUrl(), msg.deviceId);
           authResolved = true;
+          clearTimeout(signInTimeout);
           markConnection('signed-in');
           if (msg.pipelined === true) rememberPipelines(getWsUrl());
           hostBinaryFrames = msg.binaryFrames === true;
@@ -1176,6 +1190,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         } else if (msg.type === 'auth:failed') {
           if (!isCurrent()) return;
           authResolved = true;
+          clearTimeout(signInTimeout);
           refused = true;
           const reason = String(msg.reason || 'refused');
           console.error('[remote-shim] auth:failed', reason);
@@ -1193,6 +1208,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
 
     socket.onclose = (event) => {
       clearTimeout(connectTimeout);
+      clearTimeout(signInTimeout);
       // A replaced socket must not change the current one's state.
       if (!isCurrent()) return;
       if (!authResolved) {

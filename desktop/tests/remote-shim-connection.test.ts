@@ -970,6 +970,33 @@ describe('remote-shim — overlapping connections', () => {
     for (const k of ['WebSocket', 'document', 'addEventListener', 'removeEventListener', 'dispatchEvent']) delete g[k];
   });
 
+  describe('what a request that fails is called', () => {
+    it('says it in words, never the internal request name', async () => {
+      await setup();
+      await signedIn();
+      const created = claude().session.create({ cwd: '/tmp' }).then(() => 'ok', (e: Error) => e);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const err = await created;
+      expect(err.message).toBe("Your computer didn't answer in time, so this may or may not have happened.");
+      expect(err.outcomeUnknown).toBe(true);
+    });
+  });
+
+  describe('a sign-in reply that never arrives', () => {
+    it('gives up after a minute and tries again with the saved key', async () => {
+      await setup();
+      store['youcoded-remote-token'] = 'dev-1:secret';
+      const events: any[] = [];
+      shim.startSavedKeySignIn((e) => events.push(e));
+      latest().open();                                  // opened, then silence
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(events).toEqual([{ type: 'failed', kind: 'closed' }]);
+      expect(FakeWebSocket.instances.length).toBeGreaterThan(1);
+    });
+  });
+
   describe('an Android app paired to a computer that refuses it', () => {
     async function pairThenReconnectRefused(reason: string) {
       await setup({ protocol: 'file:', search: '?bridgeToken=bt&bridgePort=9901' });
