@@ -128,10 +128,21 @@ describe('Backup & sync reports only what the backend confirmed', () => {
     await waitFor(() => expect(api.pushBackend).toHaveBeenCalledTimes(2));
   });
 
-  it('an upload that was skipped offers Retry only — nothing to report', async () => {
-    const { alert } = await retryAndFindAlert(vi.fn(async () => ({ success: false, error: '' })), /upload hasn.t run yet/i);
-    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(within(alert).queryByRole('button', { name: 'Report bug' })).toBeNull();
+  // The app keeps a skipped upload and runs it itself, so it is waiting, not failed.
+  it('an upload queued behind another says it is waiting, and stops saying so once it has run', async () => {
+    let push!: (data: any) => void;
+    const api = stub({ pushBackend: vi.fn(async () => ({ success: false, error: '' })) }, [RETRY_WARNING]);
+    (window as any).claude.on.statusData = (cb: (data: any) => void) => { push = cb; return () => {}; };
+    render(<SyncSection autoOpen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Waiting for the other backup to finish')).toBeInTheDocument();
+    expect(screen.queryByText(/hasn.t run yet|Upload failed/i)).toBeNull();
+
+    // It ran: the next status read carries the new backup time.
+    const done = await api.getStatus();
+    api.getStatus.mockResolvedValue({ ...done, backends: [{ ...DRIVE, lastPushEpoch: 1_800_000_000 }, ICLOUD] });
+    await act(async () => { push({ lastSyncEpoch: 1_800_000_000 }); });
+    await waitFor(() => expect(screen.queryByText('Waiting for the other backup to finish')).toBeNull());
   });
 
   it('an upload with no answer says it could not confirm, with Retry and Report bug', async () => {
@@ -179,13 +190,13 @@ describe('Backup & sync reports only what the backend confirmed', () => {
     expect(screen.queryByText("You're all set!")).toBeNull();
   });
 
-  it('a first backup that was skipped (another backup was running) says it has not run yet (code review F7)', async () => {
+  it('a first backup that was skipped (another backup was running) says it is waiting, not failed (code review F7)', async () => {
     // pushBackend answers { success: false, error: '' } when a push is already in flight
     // or the lock is held — nothing was attempted, so "didn't finish" would be false.
     stub({ pushBackend: vi.fn(async () => ({ success: false, error: '' })) }, [SETUP_WARNING]);
     fireEvent.click(await openSetup());
 
-    expect(await screen.findByText(/Upload hasn.t run yet/i)).toBeInTheDocument();
+    expect(await screen.findByText('Waiting for the other backup to finish')).toBeInTheDocument();
     expect(screen.queryByText(/Upload failed/i)).toBeNull();
   });
 
