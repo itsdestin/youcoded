@@ -341,8 +341,6 @@
     "rotate": 1
   },
   "main/engine/engine-manager.ts": {
-    "routerErrorText": 1,
-    "mergeIdlePendingSettings": 1,
     "notePresetInForce": 1,
     "installAndVerify": 1,
     "refreshModels": 2,

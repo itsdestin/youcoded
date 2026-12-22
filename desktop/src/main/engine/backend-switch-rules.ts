@@ -155,7 +155,7 @@ export function routerErrorText(status: number, body: string): string {
       : typeof parsed?.message === 'string' ? parsed.message
       : null;
     if (msg && msg.trim()) return msg.trim();
-  } catch { /* not JSON — fall through to the raw body */ }
+  } catch { /* benign: not JSON, so fall through to the raw body */ }
   const raw = body.trim();
   // A whole HTML error page in a FieldError is unreadable; one line of it is
   // still the server's own words.
