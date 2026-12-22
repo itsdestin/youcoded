@@ -20,3 +20,4 @@
 {"type": "turn_complete", "optIn": "stepLimit", "case": "cutoff-keep-going", "stopReason": "max_tokens"}
 {"type": "turn_complete", "optIn": "stepLimit", "case": "thinking-keep-going", "stopReason": "thinking_exhausted"}
 {"type": "turn_complete", "optIn": "stepLimit", "case": "empty-keep-going", "stopReason": "empty_response"}
+{"type": "turn_complete", "optIn": "stepLimit", "case": "spend-keep-going", "stopReason": "spend_limit", "spendPausedUsd": 0.52}
