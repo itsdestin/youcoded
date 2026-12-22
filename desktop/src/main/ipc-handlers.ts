@@ -375,6 +375,8 @@ export function registerIpcHandlers(
       if (refusal) throw new Error(refusal);
       checkWindow();
     }
+    // A resume, or a quick New conversation, never passes the model picker's "Claude Code not installed" row.
+    if (providerOrLegacyClaude(opts.provider) === 'claude') { await sessionManager.ensureClaudeCode?.(); checkWindow(); }
     // Snapshot BEFORE spawn (a fallback page can otherwise include new turns); then a resume naming no model reopens on the conversation's own, for every screen and both doors (resume-model.ts).
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;

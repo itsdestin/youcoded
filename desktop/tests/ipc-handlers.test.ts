@@ -302,6 +302,23 @@ describe('session:create resumed admission', () => {
       : [info.id, 1, { claudeSessionId: 'c1', projectSlug: '-tmp-my-project', projectPath: '/tmp/my.project' }]);
   });
 
+  it('starts no Claude chat without Claude Code, and asks only for Claude chats', async () => {
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const manager = {
+      createSession: vi.fn(() => ({ id: 'sh1', provider: 'shell', cwd: '/tmp', status: 'active' })), getSession: vi.fn(() => undefined),
+      destroySession: vi.fn(() => true), listSessions: vi.fn(() => []), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+      ensureClaudeCode: vi.fn(async () => { throw new Error('not installed'); }),
+    };
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager as any,
+      { webContents: { send: vi.fn() }, isDestroyed: () => false } as any,
+      { configStore: { getPackages: vi.fn(() => ({})) } } as any);
+    const open = (ipc.handle as any).mock.calls.find((c: any) => c[0] === 'session:create')[1];
+    await expect(open({ sender: { id: 1 } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c-missing' })).rejects.toThrow('not installed');
+    expect(manager.createSession).not.toHaveBeenCalled();
+    await open({ sender: { id: 1 } }, { name: 'n', cwd: '/tmp', skipPermissions: false, provider: 'shell' });
+    expect(manager.ensureClaudeCode).toHaveBeenCalledTimes(1);
+  });
+
   // A window close destroys the chat without SESSION_DESTROY, and the chat is gone before session-exit is heard.
   it('releases a closed native chat\'s handoff pin once its writer has stopped', async () => {
     const { NativeSessionHost } = await import('../src/main/harness/native-session-host');

@@ -308,6 +308,18 @@ function resolveClaudeCommand(): string {
   return fs.existsSync(installed) ? installed : onPath;
 }
 
+/** A look at PATH and the install folder only, cheap enough for every chat start. With nothing to search PATH with,
+ *  it cannot say "missing". */
+function claudeCommandPresent(): boolean {
+  return !!claudeBox() || !whichSync || resolveClaudeCommand() !== 'claude';
+}
+
+/** For a chat about to start: installs Claude Code if it is missing. null, else the sentence to show. */
+export async function claudeRefusal(present: () => boolean = claudeCommandPresent, install: typeof installClaude = installClaude): Promise<string | null> {
+  if (present() || (await install()).success) return null;
+  return "Claude Code couldn't be installed. Install it from Settings to see why.";
+}
+
 /** Where the bootstrap downloads the binary before installing. */
 function claudeDownloadsDir(): string {
   return path.join(os.homedir(), '.claude', 'downloads');
