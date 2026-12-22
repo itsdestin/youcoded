@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, webContents, dialog, net } from 'electron';
 import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
+import { documentPrintService } from './office/html-to-pdf';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
 // A write to a closed stdout/stderr throws EPIPE, which with no listener kills the main process over a log line.
@@ -433,7 +434,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   const { chatgptEnabled } = chatgpt;
 
   // The one runtime both the computer's windows and phones use.
-  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(),
+  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(), documents: documentPrintService(),
     agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
   { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }

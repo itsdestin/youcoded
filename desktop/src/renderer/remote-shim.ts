@@ -752,6 +752,7 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   // Folder writes answer {ok:false} on a phone.
   'models:add-folder', 'models:remove-folder', 'models:set-download-folder',
   'native:get-step-guard', 'native:set-step-guard',
+  'native:get-spend-pause', 'native:set-spend-pause',
   'native:get-context-preferences', 'native:set-context-preferences',
   // A failed comments watch must not read as subscribed.
   'docComments:watch', 'docComments:unwatch',

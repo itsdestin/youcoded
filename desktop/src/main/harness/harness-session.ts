@@ -41,7 +41,7 @@ import type { PermissionDecision, PermissionRule } from '../../shared/permission
 import { adminRuleFor } from '../../shared/admin-approval';
 import { applyAdminApproval } from './admin-approval';
 import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shapes';
-import { folderRulesFor, isFileEditTool } from '../../shared/edit-grants';
+import { folderRulesFor, isFileEditTool, permissionToolName } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
 import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
@@ -99,6 +99,7 @@ export function rememberedRulesFor(
   cwd?: string,
   opts: { chains?: boolean } = {},
 ): PermissionRule[] {
+  toolName = permissionToolName(toolName);
   if (toolName === 'Bash' && typeof subject === 'string') {
     // Not trimmed: the exact rule must equal what the engine compares.
     const options = bashGrantOptions(subject, opts);
@@ -171,6 +172,9 @@ export interface HarnessSessionOpts {
   pricing?: ModelPricing | null;
   /** Costs nothing (local engine or all-zero rate card). */
   free?: boolean;
+  /** The spending pause in USD, read at the start of every reply so a change applies to open chats. Null = off.
+   *  Ignored for helpers: their spend counts toward the parent's reply. */
+  spendPause?: () => number | null;
   /** Absent = plain chat with no tool plumbing. */
   tools?: NativeTool[];
   /** Synchronous claim; `restore` returns it if the append fails. No await between. */
@@ -483,6 +487,8 @@ export class HarnessSession extends EventEmitter {
   private attemptSpend: (() => { inputTokens: number; outputTokens: number } | null) | null = null;
   /** This turn's spend; withRetry adds failed attempts to it. */
   private meter: TurnUsageMeter | null = null;
+  /** Estimated money spent in this turn outside the meter: finished helpers and conversation summaries. */
+  private sideSpendUsd = 0;
   /** Options for the step being requested (set by recovery). */
   private stepOptions: StepOptions = {};
   /** Thinking used the whole allowance: Keep going starts with thinking off and a bigger cap. */
@@ -742,6 +748,8 @@ export class HarnessSession extends EventEmitter {
     parentAgentToolUseId: string;
     agentId: string;
   }): void {
+    // A helper that finishes while a reply runs is part of what that reply cost.
+    if (this.abort) this.sideSpendUsd += data.usage.costUsd ?? 0;
     this.emitEvent('subagent-usage', data);
   }
 
@@ -1009,12 +1017,14 @@ export class HarnessSession extends EventEmitter {
     const contextUsedBefore = this._contextUsedTokens;
     // All unbilled summary requests, not just this one.
     const summaryUsage = this.summary.takeUsage();
+    const priced = summaryUsage ? this.priceSummaryUsage(summaryUsage) : null;
     const committed = await this.commitSummaryCandidate({
       summary, autoCompaction: true, retainedFromUuid: this.modelHistory.retainedTurnStart(cut),
       contextUsedAfter: this.previewReprojectedContext(estimateBefore, replacement),
       ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
-      ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
+      ...(priced ? { usage: priced } : {}),
     }, cut, sourceRevision);
+    if (committed && this.abort) this.sideSpendUsd += priced?.costUsd ?? 0;
     if (!committed) { this.summary.restoreUsage(summaryUsage); this.failedCompactionRevision = this.capture.revision; return false; }
     this.adoptSummary(committed, replacement, cut, estimateBefore);
     this.failedCompactionRevision = null;
@@ -1377,6 +1387,12 @@ export class HarnessSession extends EventEmitter {
     const turnContextLength = this.opts.contextLength;   // same reason: the gauge is for the window this turn ran in
     const meter = this.meter = new TurnUsageMeter(this.opts.pricing, turnFree);
     const turnPricing = this.opts.pricing; // WHY: per-step automation cost uses the same price the meter fixed for this turn
+    this.sideSpendUsd = 0;
+    // Helpers never pause on money; the parent counts their spend (emitSubagentUsage).
+    const spendPause = this.opts.isSpecialistChild ? null : this.opts.spendPause?.() ?? null;
+    // Spend already answered for: a message sent mid-reply restarts the count, as it does the step count.
+    let spendSeen = 0;
+    const replySpendUsd = (): number => meter.spentUsd() + this.sideSpendUsd;
     const recentCalls: string[] = [];           // doom-loop window (turn-level)
     const imageBudget = { count: 0, bytes: 0 };  // per-turn image delivery budget (spec "Budgets")
 // Helpers have no step limit; root keeps its own.
@@ -1388,6 +1404,7 @@ export class HarnessSession extends EventEmitter {
     const absorbReadyMessage = (): boolean => {
       if (!this.acceptReadyBusyMessage()) return false;
       stepsSinceApproval = 0;
+      spendSeen = replySpendUsd();
       return true;
     };
     // One silent retry per run of empty steps.
@@ -1398,6 +1415,7 @@ export class HarnessSession extends EventEmitter {
     this.pendingStepOptions = undefined;
     this.resumeThinkingOff = false; this.thinkingCutoffEnded = false;
     let stopReason = 'end_turn';
+    let spendPausedUsd: number | undefined;
     // The only text the catch pushes to history. Reset per step.
     let partialAssistantText = '';
 
@@ -1432,6 +1450,12 @@ export class HarnessSession extends EventEmitter {
         // Reset at the very top: the steer drain and compaction can throw into the catch, which would push the
         // previous step's text a second time.
         partialAssistantText = '';
+        // Checked only when another request is about to be made: a reply that has finished is never "paused". The
+        // figure is an estimate and one request can carry it well past the amount.
+        if (spendPause !== null) {
+          const spent = replySpendUsd() - spendSeen;
+          if (spent >= spendPause) { stopReason = 'spend_limit'; spendPausedUsd = spent; break; }
+        }
         // Steers apply between steps, never cutting a tool call. History only.
         if (this.pendingSteers.length > 0) {
           for (const s of this.pendingSteers.splice(0)) {
@@ -1680,7 +1704,7 @@ export class HarnessSession extends EventEmitter {
               started.set(j, startTool(step.toolCalls[j]));
             }
           }
-          if ((call.toolName === 'Write' || call.toolName === 'Edit') &&
+          if (isFileEditTool(call.toolName) &&
               !this.interrupted && !this.abort.signal.aborted) {
             const newlyRelevant = this.pendingPathTriggers([call]);
             if (newlyRelevant.length) {
@@ -1804,8 +1828,12 @@ export class HarnessSession extends EventEmitter {
         model: turnModelId,
         stopReason,
         // The window's fill, not the turn's sum; estimated if the provider reports nothing.
-        usage: meter.completed(startedAt, turnContextLength ?? null,
-          lastInputTokens > 0 ? lastInputTokens + lastOutputTokens : this.estimateContextTokens()),
+        usage: {
+          ...meter.completed(startedAt, turnContextLength ?? null,
+            lastInputTokens > 0 ? lastInputTokens + lastOutputTokens : this.estimateContextTokens()),
+          // The line under the reply names the amount; it includes helpers, which costUsd does not.
+          ...(spendPausedUsd === undefined ? {} : { spendPausedUsd }),
+        },
       });
     } catch (err: any) {
       // The one acceptance made outside the loop; same emptiness rule.
@@ -2141,7 +2169,7 @@ export class HarnessSession extends EventEmitter {
           // WHY: this grant removes only the outside-folder toll. The normal
           // permission decision still runs, and credential denies ran above.
           externalAsk = !(this.externalEditsAllowed && !this.opts.isSpecialistChild
-            && (call.toolName === 'Write' || call.toolName === 'Edit'));
+            && isFileEditTool(call.toolName));
         }
       }
     }
@@ -2182,7 +2210,7 @@ export class HarnessSession extends EventEmitter {
       ? { action: 'allow', denyListed: false } : decidedBase;
     let skipUpfrontAdminPassword = isAdmin && (this.adminCommandsAllowed || configuredBase.passwordlessAdminAllowed === true);
     const configured = isAdmin ? applyAdminApproval(configuredBase, subject!, skipUpfrontAdminPassword, judged?.work) : configuredBase;
-    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(call.toolName, subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
+    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(permissionToolName(call.toolName), subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
     if (floorStop) log('INFO', 'HarnessSession', 'a floor below the permission rules forced an ask', { sessionId: this.opts.sessionId, floor: floorStop });
     // denyListed: true so Full auto shows its stop band (worded per floorStop —
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.
@@ -2202,7 +2230,7 @@ export class HarnessSession extends EventEmitter {
     // Q-2: the person already said "for this conversation" to file edits. Only an ordinary ask is softened: a deny, a
     // deny-list stop and every forced ask (outside the project, secrets floor, saved-permissions floor) still happen.
     const editsPreApproved = decision.action === 'ask' && !decision.denyListed && !forcedAsk && this.editsAllowedForChat
-      && !this.opts.isSpecialistChild && (call.toolName === 'Write' || call.toolName === 'Edit');
+      && !this.opts.isSpecialistChild && isFileEditTool(call.toolName);
     // Set below when the person's Always allow saves a one-website download rule (see 4b).
     let ask_savedDownloadHost: string | undefined;
     if (decision.action === 'ask' && !editsPreApproved) {
@@ -2227,9 +2255,9 @@ export class HarnessSession extends EventEmitter {
       // WHY: only the specific outside-file ask can authorize this memory-only
       // exception. Child sessions never inherit it, even when sharing a parent.
       if (externalAsk && !this.opts.isSpecialistChild && d.allowExternalEditsForSession === true
-        && (call.toolName === 'Write' || call.toolName === 'Edit')) this.externalEditsAllowed = true;
+        && isFileEditTool(call.toolName)) this.externalEditsAllowed = true;
       if (d.allowEditsForChat === true && !externalAsk && !floorStop && !this.opts.isSpecialistChild
-        && (call.toolName === 'Write' || call.toolName === 'Edit')) this.editsAllowedForChat = true;
+        && isFileEditTool(call.toolName)) this.editsAllowedForChat = true;
       // The comment-tool counterpart: main assistant only.
       if (externalAsk && commentsReach.kind === 'outside' && !this.opts.isSpecialistChild
         && d.allowOutsideCommentsForSession === true) this.outsideCommentsAllowed = true;
