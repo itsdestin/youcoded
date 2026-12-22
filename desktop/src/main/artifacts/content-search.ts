@@ -25,7 +25,9 @@ export interface ContentSearchResult {
 export const MAX_HITS = 200;
 const MAX_PER_FILE = 20;
 /** Kill rather than buffer unbounded output. */
-const MAX_STDOUT_BYTES = 1_000_000;
+const MAX_OUTPUT_CHARS = 1_000_000;
+/** rg --json prints the whole matched line; a longer one (data export, minified script) is skipped, not counted. */
+const MAX_LINE_CHARS = 64 * 1024;
 /** So a hung mount cannot hang the UI. */
 const TIMEOUT_MS = 5000;
 const SNIPPET_MAX_CHARS = 200;
@@ -91,8 +93,10 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
 
     const hits: ContentHit[] = [];
     let truncated = false;
-    let bytes = 0;
+    let kept = 0;
     let buffer = '';
+    // Inside an over-long line: drop everything up to its newline.
+    let skipping = false;
     // A chunk can end mid-character.
     const decoder = new StringDecoder('utf8');
     let settled = false;
@@ -110,12 +114,21 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
     }, TIMEOUT_MS);
 
     child.stdout.on('data', (d: Buffer) => {
-      bytes += d.length;
-      buffer += decoder.write(d);
+      let text = decoder.write(d);
+      if (skipping) {
+        const end = text.indexOf('\n');
+        if (end === -1) return;
+        text = text.slice(end + 1);
+        skipping = false;
+      }
+      buffer += text;
       let nl: number;
       while ((nl = buffer.indexOf('\n')) !== -1) {
-        const hit = parseRgJsonLine(buffer.slice(0, nl));
+        const line = buffer.slice(0, nl);
         buffer = buffer.slice(nl + 1);
+        if (line.length > MAX_LINE_CHARS) { truncated = true; continue; }
+        kept += line.length;
+        const hit = parseRgJsonLine(line);
         if (hit) {
           if (hits.length >= MAX_HITS) {
             truncated = true;
@@ -126,7 +139,12 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
           hits.push(hit);
         }
       }
-      if (bytes > MAX_STDOUT_BYTES) {
+      if (buffer.length > MAX_LINE_CHARS) {
+        buffer = '';
+        skipping = true;
+        truncated = true;
+      }
+      if (kept > MAX_OUTPUT_CHARS) {
         truncated = true;
         child.kill('SIGKILL');
         finish();
