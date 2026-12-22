@@ -479,6 +479,9 @@ function PrereqCheckStep({
   const [installDetails, setInstallDetails] = useState<string | undefined>();
   const claude = (window as any).claude;
   const bodyRef = useScrollFade<HTMLDivElement>();
+  // A new function every render: held in a ref, or each status push would rerun the check and wipe an install error.
+  const onAllReadyRef = useRef(onAllReady);
+  onAllReadyRef.current = onAllReady;
 
   const runCheck = useCallback(async () => {
     setChecking(true);
@@ -488,17 +491,17 @@ function PrereqCheckStep({
       setPrereqs(result);
 
       if (backendType === 'drive' && result.rcloneInstalled) {
-        onAllReady(result);
+        onAllReadyRef.current(result);
       } else if (backendType === 'github' && result.ghInstalled) {
-        onAllReady(result);
+        onAllReadyRef.current(result);
       } else if (backendType === 'icloud') {
         if (result.icloudPath) {
-          onAllReady(result);
+          onAllReadyRef.current(result);
         }
       }
     } catch {}
     setChecking(false);
-  }, [backendType, claude, onAllReady]);
+  }, [backendType, claude]);
 
   useEffect(() => { runCheck(); }, [runCheck]);
 
