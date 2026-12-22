@@ -20,7 +20,7 @@ const hex = (b: Buffer): string => b.toString('hex');
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });
 
-const verifier = new RosterVerifier('first-admitted'); const rlist: SignedEntry[] = [];
+const verifier = new RosterVerifier(); const rlist: SignedEntry[] = [];
 {
   const push = (e: SignedEntry): void => { verifier.add(e); rlist.push(e); };
   push(makeGenesisEntry(A, 'a', 'test', 1));

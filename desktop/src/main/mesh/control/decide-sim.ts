@@ -111,7 +111,7 @@ function rosterState(w: any, d: any): { verifier: RosterVerifier; list: SignedEn
   const ents = [...d.pool.values()].filter(isRoster).sort((a: any, b: any) => (a.id < b.id ? -1 : 1));
   const key = ents.map((e: any) => e.id).join(',');
   const hit = w.rcache.get(key); if (hit) return hit;
-  const verifier = new RosterVerifier('first-admitted');
+  const verifier = new RosterVerifier();
   const list: SignedEntry[] = []; const held = new Set<string>();
   let pending = ents.slice();
   for (let progress = true; progress && pending.length;) {

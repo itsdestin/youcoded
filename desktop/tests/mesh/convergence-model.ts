@@ -16,13 +16,13 @@ import { FrameReceiver, FrameSender } from '../../src/main/mesh/crypto/frames';
 import { encodeStatement } from '../../src/main/mesh/crypto/generation';
 import { identityFromSecrets, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { sealSecretTo } from '../../src/main/mesh/crypto/keygen';
-import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, makeRenameEntry, seenForNextEntry, type MutualRule, type SignedEntry } from '../../src/main/mesh/crypto/roster';
+import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, makeRenameEntry, seenForNextEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
 import { DeviceCore, GenBook, type Out } from '../../src/main/mesh/device-core';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { KIND_HEADS, KIND_NEED, KIND_REMOVAL, KIND_ROSTER, headsBody, needBody, noteBody, removalBody, rosterBody } from '../../src/main/mesh/wire';
 
 export type Scenario = 'random' | 'n1' | 'n2' | 'n3' | 'n7' | 'n8';
-export interface RunOptions { seed: number; scenario?: Scenario; hostile?: boolean; mutual?: MutualRule; mutation?: string; steps?: number }
+export interface RunOptions { seed: number; scenario?: Scenario; hostile?: boolean; mutation?: string; steps?: number }
 export interface RunResult { trace: string[]; dump: string[]; seed: number; scenario: Scenario; violations: string[]; devices: number; steps: number; rounds: number }
 
 const TAKEOVER = 100;
@@ -90,7 +90,7 @@ class Sim {
     return identityFromSecrets(b(), b());
   }
   async newDev(name: string, honest = true, silent = false, id: DeviceIdentity = this.ident()): Promise<Dev> {
-    const roster = new RosterStore('mem', () => this.now, { memory: true, mutual: this.o.mutual });
+    const roster = new RosterStore('mem', () => this.now, { memory: true });
     const book = new GenBook();
     const d: Dev = { name, id, hex: toHex(id.deviceId), honest, silent, roster, book, core: undefined as never, inbox: [], parked: [], online: true, outbox: [], created: [], withheld: [] };
     this.mkCore(d);
@@ -347,7 +347,7 @@ class Sim {
     // because its host was removed at the same moment, the N7 rule, and it is not asked to converge).
     const allEntries = new Map<string, SignedEntry>();
     for (const d of honest) for (const e of d.roster.entries) allEntries.set(toHex(e.id), e);
-    const union = new RosterStore('mem', () => this.now, { memory: true, mutual: this.o.mutual });
+    const union = new RosterStore('mem', () => this.now, { memory: true });
     let todo = [...allEntries.values()];
     for (let i = 0; i < 80 && todo.length; i++) {
       const next: SignedEntry[] = [];
@@ -383,7 +383,7 @@ class Sim {
         shuffled.push(e);
         for (const c of children.get(toHex(e.id)) ?? []) { const w = (waitingOn.get(toHex(c.id)) as number) - 1; waitingOn.set(toHex(c.id), w); if (w === 0) ready.push(c); }
       }
-      const s = new RosterStore('mem', () => this.now, { memory: true, mutual: this.o.mutual });
+      const s = new RosterStore('mem', () => this.now, { memory: true });
       const pending: SignedEntry[] = [];
       for (const e of shuffled) { try { await s.append(e); } catch (err) { pending.push(e); if (process.env.DBGF) require('fs').appendFileSync(process.env.DBGF, `${e.kind} by ${toHex(e.device).slice(0, 4)}: ${(err as Error).message}\n`); } }
       for (const e of shuffled.slice(0, 5)) await s.append(e).catch(() => undefined); // duplicates
@@ -477,7 +477,7 @@ class Sim {
       // model also makes honest devices remove each other at random) is void by the documented rule, so it is not an honest removal "that must take effect"
       const honestRemovals = [...this.issuedRemovals.values()].filter((x) => x.target === H && this.devs.find((q) => q.hex === x.by)?.honest && !truth.roster.removedIds().has(x.by));
       if (honestRemovals.length && truth.roster.activeDevices().some((x) => toHex(x.deviceId) === H)) {
-        const excused = this.o.mutual === 'first-admitted' && truth.roster.entries.some((e) => e.kind === 'remove' && toHex(e.device) === H && honestRemovals.some((x) => toHex((e.body as { target: Uint8Array }).target) === x.by));
+        const excused = truth.roster.entries.some((e) => e.kind === 'remove' && toHex(e.device) === H && honestRemovals.some((x) => toHex((e.body as { target: Uint8Array }).target) === x.by));
         if (!excused) bad.push('(vii) an honest removal of the hostile member did not take effect');
       }
       // (viii) no honest device permanently ignores another honest device: every entry an honest device created is held by every remaining one ((iv)),

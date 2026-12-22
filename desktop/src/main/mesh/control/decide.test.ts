@@ -19,7 +19,7 @@ const H = (s: string): string => sha('hash:' + s);
 
 /** A roster of the given devices (first one is the genesis), and the entries so tests can remove devices. */
 function roster(devs: DeviceIdentity[], removals: Array<{ by: DeviceIdentity; target: DeviceIdentity; held: Record<string, { lastEntry: string | null; backed?: string[] }> }> = []) {
-  const v = new RosterVerifier('first-admitted'); const list: SignedEntry[] = [];
+  const v = new RosterVerifier(); const list: SignedEntry[] = [];
   const push = (e: SignedEntry): void => { v.add(e); list.push(e); };
   push(makeGenesisEntry(devs[0], 'a', 'test', 1));
   for (const d of devs.slice(1)) push(makeAddEntry(devs[0], { name: 'x', platform: 'test', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(list, devs[0].deviceId), 2));

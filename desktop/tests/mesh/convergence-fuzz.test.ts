@@ -12,7 +12,7 @@ const to = process.env.MESH_FUZZ_TO !== undefined ? Number(process.env.MESH_FUZZ
 const SCENARIOS: Scenario[] = ['random', 'random', 'random', 'n1', 'n2', 'n3', 'n7', 'n8'];
 const optsFor = (seed: number): RunOptions => {
   const scenario = SCENARIOS[seed % SCENARIOS.length];
-  return { seed, scenario, hostile: scenario === 'random' ? seed % 5 === 0 : undefined, mutual: seed % 7 === 3 ? 'first-admitted' : 'both' };
+  return { seed, scenario, hostile: scenario === 'random' ? seed % 5 === 0 : undefined };
 };
 
 describe('convergence fuzz: fast slice (fixed seeds)', () => {
@@ -28,7 +28,7 @@ describe('convergence fuzz: fast slice (fixed seeds)', () => {
     it(`${name}: seeds ${scenario} 1..12 converge`, async () => {
       const bad: string[] = [];
       for (let seed = 1; seed <= 12; seed++) {
-        const r = await runSchedule({ seed: seed * 1000 + 1, scenario, mutual: seed % 2 ? 'both' : 'first-admitted' });
+        const r = await runSchedule({ seed: seed * 1000 + 1, scenario });
         for (const v of r.violations) bad.push(`seed ${seed * 1000 + 1}: ${v}`);
       }
       expect(bad).toEqual([]);
