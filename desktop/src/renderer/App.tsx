@@ -2513,6 +2513,8 @@ function AppInner() {
         // Settings' slash commands go through the dispatcher: raw terminal text does nothing in a native chat. They run in the
         // current chat.
         onRunCommand={(command) => {
+          // The command runs in the chat, which Settings would cover.
+          closeSettings();
           if (!sessionId) {
             // With no chat open, the theme builder opens the new-chat dialog with the command waiting.
             if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
