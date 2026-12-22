@@ -168,8 +168,9 @@ export async function gitFileReview(
       uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: entry.untracked, inHead: false, binary, conflicted: entry.kind === 'conflicted' };
     } else {
       const diff = await execGit(repoRoot, ['diff', 'HEAD', '--', rel]);
-      if (diff.code !== 0) return fail<GitFileReviewResult>(base, errText(diff));
-      const { hunks, binary } = parseUnifiedDiff(diff.stdout);
+      // A diff too large to read is a "no line diff" stub: history and Revert must still be reachable.
+      if (diff.code !== 0 && !diff.tooLarge) return fail<GitFileReviewResult>(base, errText(diff));
+      const { hunks, binary } = diff.tooLarge ? { hunks: [], binary: true } : parseUnifiedDiff(diff.stdout);
       uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: false, inHead: true, binary, conflicted: entry.kind === 'conflicted' };
     }
   }

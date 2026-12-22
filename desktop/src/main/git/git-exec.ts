@@ -14,6 +14,8 @@ export interface GitExecResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** The output did not fit in MAX_BUFFER, so there is none. */
+  tooLarge?: boolean;
 }
 
 export async function execGit(cwd: string, args: string[]): Promise<GitExecResult> {
@@ -48,7 +50,10 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
       return { code: e.code, stdout: e.stdout ?? '', stderr: e.stderr ?? '' };
     }
     // spawn failure (git not installed, ENOENT) or timeout kill
-    return { code: -1, stdout: '', stderr: e.stderr || e.message || String(err) };
+    return {
+      code: -1, stdout: '', stderr: e.stderr || e.message || String(err),
+      ...(e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? { tooLarge: true } : {}),
+    };
   }
 }
 
