@@ -22,7 +22,9 @@ const WAIT = { timeout: CPU_BOUND_WALL_LIMIT_MS };
 describe('the instructions editor and the phone tab bar', () => {
   it.each(['settings', 'sessions'] as const)('the %s tab asks before closing Projects over typed text', async (tab) => {
     await mountAgyApp();
-    fireEvent.click(await screen.findByRole('button', { name: 'Open projects' }, WAIT));
+    // The header is redrawn once as the app starts, so the button found first may already be gone.
+    await screen.findByRole('button', { name: 'Open projects' }, WAIT);
+    fireEvent.click(screen.getByRole('button', { name: 'Open projects' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Instructions & memories/ }, WAIT));
     fireEvent.click((await screen.findAllByRole('button', { name: /^CLAUDE\.md/ }, WAIT))[0]);
     const edit = await screen.findByRole('button', { name: 'Edit' }, WAIT);
