@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-// Probe: GET /models schema + id parity with cache-scan.ts (the engine-OFF list
-// MUST match the engine-ON list — model-catalog/engine-manager coupling). The
-// id derivation below is a self-contained mirror of cache-scan.ts's
-// ggufIdFromFileName + multi-part collapse; if this probe diverges from the
-// router, fix BOTH cache-scan.ts and this file, and update engine-dependencies.md.
+// Probe: GET /models ids match cache-scan.ts, which the engine-off list mirrors. The derivation here
+// is a copy: fix both and docs/engine-dependencies.md together.
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -46,13 +43,7 @@ console.log('RAW /models:', JSON.stringify(raw, null, 2));
 
 const rows = Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.models) ? raw.models : Array.isArray(raw) ? raw : [];
 const rawRouterIds = rows.map((m) => m.id ?? m.name).sort();
-// The router lists one row per FILE, so a split set shows up as N rows while the
-// cache scan collapses it to the first part. That is NOT a naming mismatch — it
-// is the router's LISTING granularity, and the app drops the follower rows in
-// EngineSupervisor.listModels (shared/gguf-split.ts). Fold them here too, or this
-// probe fails the moment probe-download.mjs leaves a split set in cache/
-// (measured on b10665, 2026-08-27 — the same rows that put four picker entries in
-// front of a user for one model).
+// The router lists one row per file of a split set; the app folds them (shared/gguf-split.ts).
 const routerIds = rawRouterIds.filter((id) => {
   const part = /-(\d{5})-of-(\d{5})$/.exec(id);
   return part === null || part[1] === '00001';
@@ -67,13 +58,7 @@ if (JSON.stringify(routerIds) !== JSON.stringify(scan)) {
   process.exit(1);
 }
 
-// ---- ?reload=1 is the ONLY way a running router learns about a new file ----
-// Every local model the user downloads while the engine is up depends on this
-// query param existing and doing a real re-scan. The unit tests mock fetch, so
-// they cannot see upstream dropping or renaming it on an engine bump — this
-// probe is what would. If it fails after a bump, local models are broken for
-// anyone who downloads one without restarting (that is exactly the 2026-08-16
-// bug); find the replacement mechanism before shipping the new engine.
+// ?reload=1 is the only way a running router sees a new download; unit tests mock fetch.
 const newName = '__reload_probe__.gguf';
 const newPath = path.join(cacheDir, newName);
 const seed = routerIds.length

@@ -1,30 +1,10 @@
 #!/usr/bin/env node
-// check-startup-drift.mjs — has Claude Code changed the dialogs it shows before
-// a session starts? Captures them fresh (capture-startup-dialogs.mjs, same
-// isolated temp home) and compares each one, structurally, with the saved
-// fixtures in tests/fixtures/startup-dialogs/: heading, option labels, how an
-// option is picked (numbers / arrows / checkboxes), where the cursor starts,
-// the footer — and whether answering still does what the label says.
-//
-// WHY: every time Claude Code reshaped one of these dialogs (the 2.1.2xx trust
-// rewrite, 2.1.281 dropping the option numbers) new YouCoded sessions sat on
-// "Initializing session…" until a user noticed. This names the change the day
-// it ships instead.
-//
-// COST: free. No scenario sends a message. Signed-out scenarios only unless
-// --with-auth (which copies the access token only, like the plan capture).
-//
-// Usage (from youcoded/desktop):
-//   node test-conpty/check-startup-drift.mjs                 # the `claude` on PATH
-//   node test-conpty/check-startup-drift.mjs --latest        # npm's latest @anthropic-ai/claude-code
-//     [--claude /path/to/claude] [--with-auth] [--only a,b]
-//     [--app]    also replay the fresh captures through the app's own parser
-//                (vitest tests/startup-dialogs.test.ts) — "does the app still cope?"
-//     [--save]   replace the saved fixtures with the fresh ones (after a real update)
-// Exit 1 = users are affected (a capture failed, or the app's parser no longer reads
-// a dialog; without --app, anything the app depends on changed); 3 = changed, but
-// --app proved the app still reads it; 2 = the check crashed. The report says what.
-// A body-wording change alone is reported but exits 0.
+// Has Claude Code changed its startup dialogs? Captures them fresh and compares heading, options, how
+// one is picked, cursor and footer with tests/fixtures/startup-dialogs/. Free.
+//   node test-conpty/check-startup-drift.mjs [--latest] [--claude <bin>] [--with-auth] [--only a,b]
+//     [--app]   also replay through the app's parser
+//     [--save]  replace the saved fixtures
+// Exit codes are listed where they are set; a wording-only change exits 0.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -126,9 +106,7 @@ async function main() {
   if (has('app')) {
     say('');
     say('Replaying the fresh captures through the app\'s own parser (tests/startup-dialogs.test.ts)…');
-    // WHY: with --only, the fresh folder holds just the chosen scenarios, but the replay test's
-    // answering cases and "every capture is covered" check need the whole set. Fill in the rest
-    // from the saved captures (fresh ones win), so a partial run replays cleanly.
+    // With --only, fill the other captures from the saved ones so the replay test has the whole set.
     const have = new Set(fs.readdirSync(outDir).map((f) => f.replace(/^cc-[^-]+-/, '')));
     for (const [, b] of saved) {
       if (!have.has(b.file.replace(/^cc-[^-]+-/, ''))) fs.copyFileSync(path.join(SAVED_DIR, b.file), path.join(outDir, b.file));
@@ -161,14 +139,9 @@ async function main() {
   // WHY removeTempTree: a cleanup failure must not decide the verdict — see its comment.
   await removeTempTree(outDir);
   if (tempInstall) await removeTempTree(tempInstall.dir);
-  // Exit codes (read by .github/workflows/cc-startup-drift.yml):
-  //   0  nothing the app depends on changed
-  //   1  users are affected: a capture failed, or the app's own parser no longer reads a dialog (--app), or (without
-  //      --app, where nobody checked the parser) anything the app depends on changed
-  //   3  something changed, but --app proved the app still reads every dialog: harmless, refresh the saved captures
-  //   2  the check itself crashed
-  // WHY 3 (2026-11-19, Destin: "only alert when users are affected"): for four days every phone alert was a dialog
-  // that moved a highlight or gained a sentence while the app read it fine.
+  // Exit codes (read by cc-startup-drift.yml): 0 unchanged; 1 users affected (capture failed, parser
+  // cannot read a dialog, or changed without --app to check); 3 changed but the app still reads it;
+  // 2 crashed. Alert only on 1.
   process.exit(failed || !appOk ? 1 : breaking ? (has('app') ? 3 : 1) : 0);
 }
 

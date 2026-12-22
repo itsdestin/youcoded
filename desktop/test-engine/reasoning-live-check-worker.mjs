@@ -1,17 +1,7 @@
 #!/usr/bin/env node
-// Runs exactly ONE run of the paid reasoning check, in its own process (one process per run keeps the arms apart:
-// the harness keeps a few module-level memories, e.g. routes that refused replayed thinking).
-//
-//   echo '<json config>' | node test-engine/reasoning-live-check-worker.mjs
-//
-// Config (ONE JSON object on STDIN, never argv, never the environment): { apiKey, dist, run }, where `run` is the
-// RunConfig of src/main/harness/eval/reasoning-live.ts. STDOUT is exactly one JSON line (the RunResult); everything
-// else goes to stderr.
-//
-// WHY the key arrives on stdin: the model under test drives a Bash tool whose children are descendants of this
-// process and can read /proc/<pid>/environ and cmdline of every ancestor. A pipe has no /proc mirror. This is the
-// same mechanism as harness-eval-worker.mjs (see its header for the four rounds of measurement behind it); guard:
-// tests/reasoning-live-check-key-leak.test.ts probes both this worker and the orchestrator from inside a real Bash tool call.
+// One paid reasoning-check run in its own process (the harness keeps module-level memories).
+// STDIN is one JSON { apiKey, dist, run }; STDOUT is one JSON RunResult. The key comes on stdin for
+// the reason in harness-eval-worker.mjs. Guard: tests/reasoning-live-check-key-leak.test.ts.
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 

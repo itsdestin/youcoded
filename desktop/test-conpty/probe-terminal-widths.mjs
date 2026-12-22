@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// Measurement probe: how WIDE does Claude Code draw emoji and other joined characters? Each probe text is put in its
-// message box, then the terminal bytes up to that moment are saved, so a replay into the app's own terminal copy
-// (shared/terminal-widths.ts) can be compared with what Claude Code meant. Offline: fake API, bwrap, no network.
-// Run: node test-conpty/probe-terminal-widths.mjs --no-auth --out <new dir>   then: node test-conpty/check-terminal-widths.mjs <dir>
-// WHY a throwaway plugin instead of the bridge: the bridge only fills real queue items; this registers
-// the same hook shape (session.start + $.http.fetch loopback) and walks a probe list.
+// Saves the bytes Claude Code draws for emoji and joined characters, for check-terminal-widths.mjs
+// (see shared/terminal-widths.ts). Offline: node test-conpty/probe-terminal-widths.mjs --no-auth --out <new dir>
 import fs from 'node:fs';import path from 'node:path';import http from 'node:http';import {fileURLToPath} from 'node:url';import {fork,spawnSync} from 'node:child_process';
 import {startFakeApi} from './fake-anthropic.mjs';
 const self=fileURLToPath(import.meta.url),desktop=path.resolve(path.dirname(self),'..'),args=process.argv.slice(2),option=k=>args[args.indexOf(k)+1];

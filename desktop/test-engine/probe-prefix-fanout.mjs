@@ -1,36 +1,7 @@
-// test-engine/probe-prefix-fanout.mjs — does KV prefix reuse survive PARALLEL
-// fan-out? (specialists spec §4 "KV-cache discipline", §8 live probe 2.)
-// NOT a unit test: run against a live llama-server.
-//
-// WHY this exists next to probe-prefix-cache.mjs: that probe sends its two
-// requests one after the other, so the second one lands in the SAME slot and
-// finds the prefix already there. A plan fans N children out AT ONCE, so they
-// land in N different slots — and each slot has its own KV cache. The question
-// stage two's plan card depends on is whether the router copies a cached prefix
-// into a fresh slot (cheap fan-out) or every child pays the full prefill
-// (fan-out costs N× what the card would promise).
-//
-// Three waves, one already-loaded model, all sharing one ~2,000-token system
-// prefix P and differing only in the user turn:
-//   warm-up one untimed request with P (pays the model load; P now sits in one slot)
-//   cold    one timed request with a never-seen prefix — the full-prefill baseline
-//   wave 1  N simultaneous requests with P — the fan-out this probe is about
-//   wave 2  N simultaneous requests with P again — steady state, every slot
-//           has now seen P at least once
-// Each request reports the server's own `timings.prompt_n` (tokens actually
-// prefilled) and `timings.prompt_ms`. Reuse "survives fan-out" if wave 1's
-// requests prefill far fewer tokens than the cold request did.
-//
-// Launch a server first, matching engine-supervisor.ts's router-mode spawn — the
-// APP'S shape, with no slot flag (this build resolves to four slots on its own and
-// keeps one shared KV pool; adding `--parallel 4` splits the context per slot and
-// changes what you are measuring — see docs/engine-dependencies.md → Stage-two probes):
-//
-//   llama-server --host 127.0.0.1 --port 8199 --no-webui --jinja \
-//     --models-dir <cacheDir> --models-max 2 --sleep-idle-seconds 900 \
-//     -c <contextSize>
-//
-// Usage: node test-engine/probe-prefix-fanout.mjs <baseURL> <modelId> [N=4]
+// Does prefix reuse survive PARALLEL requests, which land in separate slots? Times a cold request and
+// two waves of N sharing a prefix (timings.prompt_n). Launch llama-server first without --parallel
+// (it changes the KV pool; docs/engine-dependencies.md).
+//   node test-engine/probe-prefix-fanout.mjs <baseURL> <modelId> [N=4]
 const [base, model, nArg] = process.argv.slice(2);
 if (!base || !model) { console.error('usage: probe-prefix-fanout.mjs <baseURL> <modelId> [N]'); process.exit(2); }
 const N = Number(nArg ?? 4);
@@ -103,10 +74,7 @@ function row(label, r) {
   console.log(`\ncold prefill: ${coldN} tokens in ${(cold.promptMs ?? 0).toFixed(0)} ms`);
   console.log(`wave 1 (fan-out) avg prefill: ${w1.toFixed(0)} tokens (${((w1 / coldN) * 100).toFixed(0)}% of cold) in ${w1ms.toFixed(0)} ms`);
   console.log(`wave 2 (steady)  avg prefill: ${w2.toFixed(0)} tokens (${((w2 / coldN) * 100).toFixed(0)}% of cold) in ${w2ms.toFixed(0)} ms`);
-  // Three tiers, not two. WHY: on the 2026-09-04 run the first fan-out
-  // averaged 48% of a cold prefill — two children reused, two paid in full —
-  // and a plain "<50% = survives" call would have hidden that half the
-  // children still pay. The plan card's cost preview has to know which tier.
+  // Three tiers: a plain "<50%" would hide half the children paying a full prefill.
   const r1 = w1 / coldN, r2 = w2 / coldN;
   const verdict = r1 < 0.25 ? 'REUSE SURVIVES FAN-OUT (first wave already cheap)'
     : r1 < 0.75 && r2 < 0.25 ? 'PARTIAL: the first fan-out of a new prefix pays full prefill on some children; later waves reuse'

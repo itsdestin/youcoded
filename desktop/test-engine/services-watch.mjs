@@ -1,17 +1,6 @@
 #!/usr/bin/env node
-// services-watch.mjs — is every online service the app depends on still there?
-//
-// WHY (Destin, 2026-11-01): the online games server's address vanished from the
-// internet and nobody noticed until a hands-on phone test. This runs daily from
-// .github/workflows/services-watch.yml; a red run emails the owner.
-//
-// Needs no secrets and signs nobody in. Each check only asks "does this address
-// exist and answer?" — it never judges content beyond that, so a service that
-// answers with an error page still counts as ALIVE unless it is a server error.
-//
-// Exit codes: 0 all alive · 1 at least one service is gone or broken.
-// To add a service: append to SERVICES with the address the app really uses
-// (search desktop/src for it) and what a user loses when it is gone.
+// Are the online services the app depends on still there? "Alive" means the address answers without
+// a server error. Exit 0 all alive, 1 something gone. Add to SERVICES with what users lose without it.
 
 import { promises as dns } from 'node:dns';
 
@@ -22,9 +11,7 @@ const SERVICES = [
     // hosted PartyKit (shut down 2026-10-23) into the marketplace Worker on 2026-11-01.
     url: 'https://api.youcoded.ai/parties/connectfour/health-check',
     loses: 'Connect 4 and Chess matches cannot start',
-    // WHY a body check: a websocket-only room answers a plain GET with 404 and the
-    // text "Not implemented". Any other 404 (e.g. the Worker without the game rooms
-    // deployed) is also under 500, so the status alone could not tell them apart.
+    // A websocket-only room answers GET with 404 "Not implemented", as does a missing one: check the body.
     mustMatchBody: /Not implemented/,
   },
   {
