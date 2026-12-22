@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ReadAloudChip, useIsReading } from './read-aloud/ReadAloudChip';
+import { ReplyCopyButton, replyText } from './ReplyCopyButton';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import { assistantName } from '../utils/assistant-name';
@@ -391,6 +392,9 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
     && (toolMode !== 'hidden' || !!(bubble.text || bubble.plan || bubble.reasoning)));
   if (shown.length === 0 && turnSkills.length > 0 && toolMode !== 'hidden') shown = withFiles.slice(-1);
 
+  // The copy button waits for the reply to finish; a reply of tool work only has no words to copy.
+  const copyable = React.useMemo(() => !streaming && replyText(segments) !== '', [segments, streaming]);
+
   // A turn with zero bubbles but an abnormal stopReason still gets a footer row, without a bubble shell.
   if (shown.length === 0) {
     if (!abnormalStopReason(turn.stopReason)) return null;
@@ -424,6 +428,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         const toolsOnly = hasTools && !hasContent && !hasReasoning;
         const reasoningOnly = hasReasoning && !hasContent && !hasTools;
         const isLastBubble = i === shown.length - 1;
+        const showCopy = isLastBubble && copyable;
         const extras = (<>
           {hasTools && (
             <ToolGroupInline
@@ -452,7 +457,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         </>);
         const normal = (
           <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text} className={`assistant-bubble ${showCopy ? 'group/reply relative ' : ''}max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
               {bubble.reasoning && (
                 <ReasoningSection content={bubble.reasoning.content} />
               )}
@@ -479,10 +484,12 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
               {isLastBubble && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
               {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} />}
               {showTimestamps && isLastBubble && turn.timestamp && (
-                <div data-no-read /* Read aloud skips the time. */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
+                // The time steps left of the copy button, which sits in the corner.
+                <div data-no-read /* Read aloud skips the time. */ className={`bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none${showCopy ? ' pr-4' : ''}`}>
                   {formatBubbleTime(turn.timestamp)}
                 </div>
               )}
+              {showCopy && <ReplyCopyButton segments={segments} />}
             </ReadAloudShell>
           </div>
         );

@@ -1088,6 +1088,11 @@ html[data-term-layout="phone"] {
   .touch-reveal {
     opacity: 1 !important;
   }
+
+  /* The same, but quiet: a control that is on every message (a reply's copy button) must not shout. */
+  .touch-faint {
+    opacity: 0.55 !important;
+  }
 }
 
 /* Hover lift only behind (hover: hover): a tap leaves :hover stuck on Android. transform, not `scale`, which the
