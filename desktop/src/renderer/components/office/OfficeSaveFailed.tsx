@@ -1,8 +1,6 @@
-// What a failed Office save offers (the owner's decision, Task 6 fix round 1): the reason main
-// gave, and three ways out — Retry, "Save a copy…" and "Close without saving" (confirmed first).
-// Used by the Office page's tab strip and by the in-place editor's bar, so a file that can
-// never save (a read-only file, a disk that is gone) never leaves an editor that cannot close
-// and never loses its changes without the person choosing that.
+// What a failed Office save offers: main's reason, Retry, "Save a copy…" and "Close without
+// saving" (confirmed) — so a file that can never save never leaves an editor that cannot close,
+// and never loses changes without the person choosing to.
 import React, { useEffect, useState, type RefObject } from 'react';
 import { Button, Dialog, ErrorState } from '../ui';
 import type { EditorFrameHandle } from './EditorFrame';
@@ -14,21 +12,19 @@ export function OfficeSaveFailed({ path, message, frame, onCloseWithoutSaving, c
   /** The file this strip is for (its copy-in-progress state). */
   path: string;
   message: string;
-  /** false while the Office page is kept but not on view: no confirm may open (or hold Escape). */
+    /** false while the Office page is hidden: no confirm may open (or hold Escape). */
   visible?: boolean;
   frame: RefObject<EditorFrameHandle | null> | { current: EditorFrameHandle | null | undefined };
   /** Runs after the person confirmed: the host closes the tab or leaves the in-place edit. */
   onCloseWithoutSaving: () => void;
   className?: string;
 }) {
-  // WHY asked, not assumed: a copy goes through the same translation as the save, so after a
-  // translation failure — or with no edited copy ever handed over (a full temp disk) — it cannot
-  // succeed, and offering it would only fail again.
+    // Asked, not assumed: a copy uses the same translation as the save, so after a translation
+    // failure, or with no edited copy handed over, it cannot succeed.
   const [canCopy, setCanCopy] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  // Fix round 5: while a copy is written, every action here is disabled — a Retry or a Close
-  // without saving pressed mid-copy would race the copy's own save and switch.
+    // All actions disabled while a copy is written, or they would race the copy's save and switch.
   const copying = useCopying(path);
   useEffect(() => {
     let live = true;
@@ -50,9 +46,7 @@ export function OfficeSaveFailed({ path, message, frame, onCloseWithoutSaving, c
     <>
       {retry
         ? <ErrorState variant="inline" className={className} message={copyError ?? message} moreActions={more} busy={copying} onRetry={() => frame.current?.save()} />
-        // WHY not ErrorState here: its type demands a Retry, Diagnose or Report bug, and none
-        // fits — this is a known state (a restore replaced the file under unsaved typing), not
-        // a failure to retry or report. Only the two choices that keep or drop the typing remain.
+                // Not ErrorState: it demands Retry, Diagnose or Report bug, and none fits a known state.
         : (
           <div className={`flex items-center gap-2 ${className}`.trim()} role="status">
             <span className="text-2xs text-fg-2 min-w-0">{copyError ?? message}</span>
