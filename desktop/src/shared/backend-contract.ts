@@ -452,6 +452,8 @@ export const IPC = {
   NATIVE_SET_CONTEXT_PREFERENCES: 'native:set-context-preferences',
   NATIVE_GET_STEP_GUARD: 'native:get-step-guard',
   NATIVE_SET_STEP_GUARD: 'native:set-step-guard',
+  NATIVE_GET_SPEND_PAUSE: 'native:get-spend-pause',
+  NATIVE_SET_SPEND_PAUSE: 'native:set-spend-pause',
   NATIVE_SESSIONS_LIST: 'native:sessions-list',
   NATIVE_KILL_SHELL: 'native:kill-shell',   // the Bash card's Stop button
   // The admin-password card's Confirm button; the boolean tells it whether to show the ask as ended.
@@ -1332,6 +1334,8 @@ interface ClaudeApi {
     setContextPreferences: (patch: Partial<import('./context-preferences').ContextPreferences>) => Promise<import('./context-preferences').ContextPreferences>;
     getStepGuard: () => Promise<number | null>;
     setStepGuard: (value: number | null) => Promise<number | null>;
+    getSpendPause: () => Promise<number | null>;
+    setSpendPause: (value: number | null) => Promise<number | null>;
     sessionsList: () => Promise<any[]>;
     killShell: (sessionId: string, shellId: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
     // The admin-password card's Confirm. false = the ask expired: show it as ended, never retry the field.

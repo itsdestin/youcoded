@@ -98,6 +98,8 @@ export interface CreateRuntimeDeps {
   };
   /** Runs Browser tools in a worker; injected by main.ts (Electron-bound), absent without a Browser. */
   browser?: ToolServices['browser'];
+  /** Prints a page to PDF; injected by main.ts (Electron-bound). Absent: no document tool. */
+  documents?: ToolServices['documents'];
 }
 
 /** The slice of the runtime the phone door (RemoteServer) reads. */
@@ -322,6 +324,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       search: searchService,
       // Its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
+      // Its presence attaches MakeDocument (syncDocumentTool).
+      ...(deps.documents ? { documents: deps.documents } : {}),
       // Its presence attaches make_picture (syncMediaTools); registerIpcHandlers installs the real runner
       // later, and until then a call answers "not ready".
       ...mediaServiceFor(hostOs()),
@@ -341,6 +345,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     { acceptedHistory, continuationIdentityFor: (binding) => providerRegistry.continuationIdentity(binding) },
     // Thinking facts; the chat-title helper below reads the same lookup.
     (binding) => reasoningFactsFor(binding),
+    () => stepGuardSettings.readSpendPause(),
   );
 
   // Admin-password card wiring and teardown; it always settles the capability session creation awaits.
