@@ -1246,7 +1246,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
 
   // D3: closing the overlay with unsaved edits prompts Save/Discard/Cancel
   // instead of silently discarding the draft.
-  const { guard: guardUnsaved, dialog: unsavedDialog } = useUnsavedGuard(viewRef, filename);
+  const { guard: guardUnsaved, dialog: unsavedDialog } = useUnsavedGuard(viewRef, filename, true);
   const handleClose = () => guardUnsaved(() =>
     dispatch({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: PV_SESSION }));
 

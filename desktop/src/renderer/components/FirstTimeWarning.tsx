@@ -110,6 +110,8 @@ export interface FirstTimeGateOptions {
   onShow?: () => void;
   /** Runs when the dialog closes by either path, BEFORE `proceed` on Continue. */
   onSettle?: () => void;
+  /** 3 for a form that lives inside a layer-3 popup. */
+  layer?: 2 | 3;
 }
 
 /**
@@ -169,6 +171,6 @@ export function useFirstTimeGate(kind: WarningKind, options: FirstTimeGateOption
     proceed?.();
   }, [kind]);
 
-  const dialog = <FirstTimeWarning kind={kind} open={open} onCancel={onCancel} onContinue={onContinue} />;
+  const dialog = <FirstTimeWarning kind={kind} open={open} layer={options.layer} onCancel={onCancel} onContinue={onContinue} />;
   return { gate, dialog };
 }
