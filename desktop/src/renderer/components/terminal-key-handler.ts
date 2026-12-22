@@ -1,3 +1,5 @@
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 // Clipboard keys for the terminal view. tests/terminal-key-handler.test.ts.
 
 // The slice of xterm's Terminal used here, so tests can fake it.
@@ -18,7 +20,7 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
     if (!mod || e.shiftKey || e.altKey) return true;
     const key = e.key.toLowerCase();
     if (key === 'c' && terminal.hasSelection()) {
-      navigator.clipboard.writeText(terminal.getSelection()).catch(() => {});
+      void copyText(terminal.getSelection()).then((ok) => { if (!ok) announceFailed('copy'); });
       return false;
     }
     if (key === 'v') {
