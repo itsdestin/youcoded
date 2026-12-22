@@ -1441,7 +1441,8 @@ function AppInner() {
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
   }, [dispatch, dispatchArtifact, registry]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
-  useEffect(() => { goneRef.current = removeSessionLocally; }, [removeSessionLocally]);
+  // Not a crashed one: the computer no longer having it is what its notice says.
+  useEffect(() => { goneRef.current = (sid) => { if (!registry.get().ended.has(sid)) removeSessionLocally(sid); }; }, [removeSessionLocally, registry]);
   // A phone's instant Close and mode chip; the computer's own window acts directly.
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
   const { stripSessions, modePending, closeNow, cycleNativeNow, cycleClaudeNow } = usePhoneSessionActions({

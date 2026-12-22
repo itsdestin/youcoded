@@ -530,6 +530,24 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
   });
 
+  it('a crashed chat stays even when the computer later answers that it is gone', async () => {
+    let gone = '';
+    await mount(2, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'open' ? (req: any) => (req.sessionId === 'born-dead'
+          ? (gone ? Promise.resolve({ ok: false, gone: true, error: 'not open' }) : Promise.reject(new Error('not yet')))
+          : session.open(req)) : session[k]),
+      });
+    });
+    await announce('born-dead', { awaitingStart: true });
+    await app.emit('sessionDestroyed', 'born-dead', 1);
+    gone = 'born-dead';
+    await announce('phone-1'); // the list changes, so histories are asked for again
+    await go('born-dead');
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+  });
+
   it('a chat that crashed while starting shows the message, and Resume session opens the past chats', async () => {
     await mount(1);
     savedConversation('saved talk');
