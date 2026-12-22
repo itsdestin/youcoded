@@ -20,7 +20,7 @@ function oneTry() {
   return new Promise((resolve) => {
     const ws = new WebSocket(`${url}/mesh/meet/${id}?v=1`);
     // The attacker does not know the meeting part either (only its hash), so even the session id it feeds the PAKE is a guess.
-    const nd = new NewDevice(generateIdentity(), { room: crypto.randomBytes(13), secret: Buffer.from('AAAAAA') }, 'code', { name: 'attacker', platform: 'linux' });
+    const nd = new NewDevice(generateIdentity(), { room: crypto.randomBytes(13), secret: Buffer.from('AAAAAA') }, { name: 'attacker', platform: 'linux' });
     let n = 0;
     const done = () => { try { ws.close(); } catch {} resolve(); };
     const timer = setTimeout(done, 4000);
