@@ -295,7 +295,7 @@ export type SubagentSegment =
       denyListed?: boolean;
       external?: boolean;
       floorStop?: FloorStop;
-      permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+      permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       chainsHonoured?: boolean;
       /** Who asks, as the ask itself said (a card can hold several helpers, and only our own engine's carries a run record). */
       askedBy?: { childId: string; agentType: string; title: string };
@@ -446,7 +446,7 @@ export interface ToolCallState {
    *  `requestId`, so gates must use `needsUserAnswer()` (specialist-cards.ts), not `!!requestId`. */
   passwordAsk?: PasswordAsk;
   /** Native only: permission mode when the ask fired. 'full-auto' + denyListed shows the safety-stop footer. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   chainsHonoured?: boolean;
   /** On a TOP-LEVEL card only when a child's ask could not be nested, to label who asked. */
   specialist?: { childId: string; agentType: string; title: string };

@@ -651,7 +651,7 @@ export type ChatAction =
       // Native only: the removal-target floor, which no rule skips: hide "Always allow".
       floorStop?: FloorStop;
       // Native only: mode at ask time. 'full-auto' + denyListed shows the safety-stop footer.
-      permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+      permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       /** See ToolCallState.chainsHonoured. */
       chainsHonoured?: boolean;
     }

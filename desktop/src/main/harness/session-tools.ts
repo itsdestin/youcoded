@@ -6,6 +6,7 @@ import type { HarnessSessionOpts } from './harness-session';
 import type { NativeTool } from './tools/types';
 import { syncBrowserTools } from './tools/browser';
 import { syncMediaTools } from './tools/media';
+import { syncPlanTool } from './tools/exit-plan';
 import { syncNotifyTool } from './tools/notify-user';
 import { createSkillTool } from './tools/skill';
 import { createTaskTool } from './tools/task';
@@ -110,6 +111,7 @@ export class SessionTools {
     syncNotifyTool(this.byName, !this.opts.isSpecialistChild && this.profile().runsHere === false);
     syncMediaTools(this.byName, !!this.opts.toolServices?.media && fullSession);
     this.syncMcpTools();
+    syncPlanTool(this.byName, !this.opts.isSpecialistChild && !!this.opts.plan?.active());
     // Small models get shorter wording.
     const simplified = this.profile().maxToolPresentation === 'simplified';
     const out: Record<string, any> = {};

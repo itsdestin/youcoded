@@ -252,6 +252,9 @@ export const CHAT: readonly ScreenEntry[] = [
       ...(phase === 'ready' ? {} : { mark: `chat/native-startup-${phase}` }) },
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
+  // Plan first: the chip tapped round to Plan, with the assistant's plan waiting.
+  { ...chat('chat#plan-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-plan-native' }, open: ['ASK FIRST', 'AUTO EDIT'] },
+  { ...chat('chat#plan-native-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-plan-native', platform: 'android' }, open: ['ASK', 'EDIT'] },
   { ...chat('chat#questions-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' } },
   // Raised as a person would: a question waits, they type and press Enter.
   { ...chat('chat#blocked-send', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' },

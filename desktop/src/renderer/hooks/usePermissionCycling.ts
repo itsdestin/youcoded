@@ -33,10 +33,9 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
 
   const cycleNativePermission = useCallback(async () => {
     if (!sessionId) return;
-    const cycle: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
     // 'unknown' gives -1, wrapping to 0.
-    const idx = cycle.indexOf(currentNativeMode as NativePermissionMode);
-    const next = cycle[(idx + 1) % cycle.length];
+    const idx = NATIVE_MODES.indexOf(currentNativeMode as NativePermissionMode);
+    const next = NATIVE_MODES[(idx + 1) % NATIVE_MODES.length];
     const apply = async () => {
     if (cycleNativeNow(sessionId, currentNativeMode, next)) return;   // R6-2: a phone draws the new mode at once (hooks/usePhoneSessionActions.ts)
     try {

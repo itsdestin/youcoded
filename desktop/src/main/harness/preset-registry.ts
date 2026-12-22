@@ -1,14 +1,14 @@
 // Resolves a harnessId to the runtime preset. The ONE place legacy 'chat' maps to Assistant; unknown
 // ids (from a newer app) also fall back so the session resumes.
 import { ASSISTANT_PRESET, CODER_PRESET, type HarnessManifest } from '../../shared/harness-manifest';
-import type { NativePermissionMode, PermissionRule } from '../../shared/permission-types';
+import type { WorkingPermissionMode, PermissionRule } from '../../shared/permission-types';
 import { ASSISTANT_DEFAULT_BODY } from './prompts/assistant-default';
 import { CODER_DEFAULT_BODY } from './prompts/coder-default';
 
 export interface ResolvedPreset {
   manifest: HarnessManifest;
   body: string;
-  defaultMode: NativePermissionMode;
+  defaultMode: WorkingPermissionMode;
   presetRules: PermissionRule[];
 }
 
@@ -18,7 +18,7 @@ export function resolvePreset(harnessId: string | undefined, manifestOverride?: 
   const manifest = manifestOverride
     ?? (harnessId === 'coder' ? CODER_PRESET : ASSISTANT_PRESET);
   const policy = manifest.permissionPolicy;
-  const defaultMode: NativePermissionMode = typeof policy === 'string' ? policy : 'ask';
+  const defaultMode: WorkingPermissionMode = typeof policy === 'string' ? policy : 'ask';
   const presetRules: PermissionRule[] = typeof policy === 'string'
     ? []
     : Object.entries(policy).map(([tool, action]) => ({ tool, action }));
