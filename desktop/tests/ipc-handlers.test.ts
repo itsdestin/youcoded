@@ -281,6 +281,27 @@ describe('session:create resumed admission', () => {
     } finally { finish(); destroy.mockRestore(); }
   });
 
+  it.each([1, 0])('a Claude chat ending with code %i tells the screen what Resume needs only when it crashed', async (code) => {
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const info = { id: 'desk-1', provider: 'claude', cwd: '/tmp/my.project', status: 'active' };
+    const manager = {
+      createSession: vi.fn(() => info), getSession: vi.fn(() => undefined),
+      destroySession: vi.fn(() => true), listSessions: vi.fn(() => []),
+      on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+    };
+    const send = vi.fn();
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager as any,
+      { webContents: { send }, isDestroyed: () => false } as any,
+      { configStore: { getPackages: vi.fn(() => ({})) } } as any);
+    const heard = (name: string, ...args: unknown[]) => { for (const [, cb] of manager.on.mock.calls.filter((c: any) => c[0] === name)) cb(...args); };
+    const open = (ipc.handle as any).mock.calls.find((c: any) => c[0] === 'session:create')[1];
+    await open({ sender: { id: 1 } }, { name: 'Resume', cwd: info.cwd, skipPermissions: false, resumeSessionId: 'c1' });
+    heard('session-created', info);
+    heard('session-exit', info.id, code, 'claude');
+    expect(send.mock.calls.find((c) => c[0] === 'session:destroyed')!.slice(1)).toEqual(code === 0 ? [info.id, 0]
+      : [info.id, 1, { claudeSessionId: 'c1', projectSlug: '-tmp-my-project', projectPath: '/tmp/my.project' }]);
+  });
+
   // A window close destroys the chat without SESSION_DESTROY, and the chat is gone before session-exit is heard.
   it('releases a closed native chat\'s handoff pin once its writer has stopped', async () => {
     const { NativeSessionHost } = await import('../src/main/harness/native-session-host');

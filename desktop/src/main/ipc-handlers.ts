@@ -313,7 +313,9 @@ export function registerIpcHandlers(
 
   // Forwarded on nextTick so SESSION_CREATE can run assignSession first; otherwise a session made in window 2 lands
   // in window 1. assignSession must stay before the handler's first await (ipc-handlers-create-ownership.test.ts).
+  const startedIn = new Map<string, string>(); // each chat's folder, for the exit below: the record is gone by then
   sessionManager.on('session-created', (info) => {
+    startedIn.set(info.id, info.cwd);
     // Synchronous, so the record exists before any of the session's events.
     runtime.records.begin(info.id);
     if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
@@ -708,7 +710,13 @@ export function registerIpcHandlers(
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
-    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
+    // WHY the ids ride along on a crash: the screen keeps that chat and offers Resume, and only this process knows its
+    // conversation (a later listener drops it).
+    const conversation = sessionIdMap.get(sessionId);
+    const projectPath = startedIn.get(sessionId);
+    startedIn.delete(sessionId);
+    const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
+    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
     // Before the record goes, so withdrawing the media card publishes its clear.
     mediaSupport.asks.clearChat(sessionId, 'exit');
     mediaSupport.chatKeys.forget(sessionId);
