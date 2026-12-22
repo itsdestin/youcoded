@@ -187,7 +187,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
           providerType={(current as any)?.providerType}
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
-          <InputBar sessionId={viewedSession} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          <InputBar sessionId={viewedSession} folder={current?.cwd} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
       </div>
       </CompactSurfaceContext.Provider>

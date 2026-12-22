@@ -1,4 +1,6 @@
 import { getCapabilities } from '../../platform';
+import { LONG_PASTE_CHARS } from '../../../shared/pasted-text';
+import { PASTE_TEXT_EVENT } from '../composer/use-long-paste';
 import { readAloud } from '../read-aloud/instance';
 import { speakableFromElement } from '../read-aloud/speakable';
 import { getSheetSelectionText } from '../artifact-views/artifact-find-bridge';
@@ -217,7 +219,10 @@ function editableMenu(el: HTMLTextAreaElement | HTMLInputElement, canAttachClipb
       if (t) {
         // The read is async; focus may have moved again.
         restore();
-        document.execCommand('insertText', false, t);
+        // The message box turns a very long paste into a card (composer/use-long-paste.ts).
+        const taken = canAttachClipboardImage && t.length > LONG_PASTE_CHARS
+          && !window.dispatchEvent(new CustomEvent(PASTE_TEXT_EVENT, { detail: { text: t }, cancelable: true }));
+        if (!taken) document.execCommand('insertText', false, t);
       } else if (t === '' && canAttachClipboardImage) {
         // InputBar owns attachment state and the save route.
         window.dispatchEvent(new CustomEvent('youcoded:composer-paste-image'));
