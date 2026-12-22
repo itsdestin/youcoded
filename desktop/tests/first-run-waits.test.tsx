@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The setup screen's waits can be seen and left.
-import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import FirstRunView from '../src/renderer/components/FirstRunView';
@@ -25,5 +24,24 @@ describe('setup while Claude Code installs', () => {
     const firstRun = await open({ ...installing, ...more });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(firstRun.cancelAuth).toHaveBeenCalled();
+  });
+});
+
+describe('setup checking an API key', () => {
+  it('says so and cannot be pressed twice until the answer', async () => {
+    let answer!: () => void;
+    const submit = vi.fn(() => new Promise<void>((r) => { answer = r; }));
+    await open({ authMode: 'apikey' }, submit);
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-or-v1-abcdefgh' } });
+    const go = () => screen.getByRole('button', { name: 'Verify & Continue' }) as HTMLButtonElement;
+    fireEvent.click(go());
+    expect(screen.getByText('Checking your key…')).toBeTruthy();
+    expect(go().disabled).toBe(true);
+    fireEvent.click(go());
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    await act(async () => { answer(); });
+    expect(screen.queryByText('Checking your key…')).toBeNull();
+    expect(go().disabled).toBe(false);
   });
 });

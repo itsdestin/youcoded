@@ -1,18 +1,25 @@
 import { useState } from 'react';
 import { Button, Select, TextInput } from '../ui';
+import { StatusStrip } from '../ui/StatusStrip';
 import { KEY_SERVICES, KEY_SERVICE_LABEL, recogniseKey, type KeyService } from './recognise-key';
 
 /** "Use an API key" as its own setup page: any supported key, on YouCoded's own assistant. */
 
 const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
 
-export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit: (key: string, service: KeyService) => void }) {
+export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit: (key: string, service: KeyService) => Promise<void> }) {
   const [apiKey, setApiKey] = useState('');
   // The key prefix names the service; ask only when it cannot.
   const [pickedService, setPickedService] = useState<KeyService>('openai');
   const recognised = recogniseKey(apiKey);
   const unrecognised = !recognised && apiKey.trim().length >= 8;
   const keyService: KeyService | null = recognised ?? (unrecognised ? pickedService : null);
+  const [checking, setChecking] = useState(false);
+  const submit = async () => {
+    if (!keyService) return;
+    setChecking(true);
+    try { await onSubmit(apiKey, keyService); } finally { setChecking(false); }
+  };
 
   return (
     <div className="w-full flex flex-col items-center gap-4">
@@ -48,8 +55,14 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
         </div>
       )}
 
+      {checking && (
+        <StatusStrip tone="busy" className="w-full" detail="YouCoded opens as soon as the key is accepted.">
+          Checking your key…
+        </StatusStrip>
+      )}
+
       <div className="flex flex-col items-stretch gap-3 w-full">
-        <Button variant="secondary" onClick={() => { if (keyService) onSubmit(apiKey, keyService); }} disabled={!keyService} className={PILL}>
+        <Button variant="secondary" onClick={() => void submit()} disabled={!keyService || checking} className={PILL}>
           Verify &amp; Continue
         </Button>
         <Button variant="secondary" onClick={onBack} className={PILL}>
