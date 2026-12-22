@@ -1,5 +1,5 @@
 // Settings → Sound: the row, its popup, and the list of notification sounds per category.
-import React, { useState, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { getCapabilities } from '../platform';
 import { useScreenOpen } from '../shoot-mode';
 import { Toggle } from './settings-toggle';

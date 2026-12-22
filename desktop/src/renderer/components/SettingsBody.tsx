@@ -2,7 +2,7 @@
 declare const __APP_VERSION__: string;
 // Baked in by Vite from YOUCODED_BUILD_CHANNEL: '' for release builds, 'BETA' for test builds (src/shared/version-line.ts).
 declare const __BUILD_CHANNEL__: string;
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { isAndroid, getCapabilities } from '../platform';
 import { prefersTouchInput } from '../utils/touch-input';
 import { useScreenOpen } from '../shoot-mode';

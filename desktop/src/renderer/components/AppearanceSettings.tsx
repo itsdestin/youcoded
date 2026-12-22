@@ -1,5 +1,5 @@
 // Settings → Appearance: the row and the popup that holds ThemeScreen.
-import React, { useState, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import ThemeScreen from './ThemeScreen';
 import { InfoIconButton } from './SettingsExplainer';
 import { useTheme } from '../state/theme-context';

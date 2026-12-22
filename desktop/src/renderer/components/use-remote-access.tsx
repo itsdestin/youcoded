@@ -1,5 +1,5 @@
 // Everything Settings → Remote access knows and does: what the computer says about the server and Tailscale, and the actions.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
 import { isUnsupportedHere } from '../utils/ipc-error';

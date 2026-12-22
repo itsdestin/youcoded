@@ -1,5 +1,5 @@
 // Settings → Buddy floater: the row and its popup.
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useCurrentPlatform } from '../platform';
 import { useScreenOpen } from '../shoot-mode';
 // The Linux/KDE helper's three-state answer, typed centrally so this popup and App.tsx's launch path agree on `needed`.

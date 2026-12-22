@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // The Settings list each kind of screen gets: which rows, in what order, with what second line.
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';
 import SettingsPanel from '../src/renderer/components/SettingsPanel';
@@ -14,7 +16,7 @@ import {
 // The phone's tab bar is its own screen part and needs the whole app around it.
 vi.mock('../src/renderer/components/header/phone-place-nav', () => ({ PhonePlaceFoot: () => null }));
 
-interface Device { platform: 'electron' | 'android' | 'browser'; capabilities: Capabilities; window?: boolean; touch?: boolean }
+interface Device { platform: 'electron' | 'android' | 'browser'; capabilities: Capabilities; window?: boolean; touch?: boolean; narrow?: boolean }
 
 const quiet = (): any => new Proxy(() => Promise.resolve(undefined), { get: (_t, k) => (k === 'then' ? undefined : quiet()), apply: () => Promise.resolve(undefined) });
 
@@ -49,7 +51,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); delete
 
 async function open(d: Device) {
   (window as any).__PLATFORM__ = d.platform;
-  (window as any).matchMedia = (q: string) => ({ matches: !!d.touch && q.includes('pointer: coarse'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  (window as any).matchMedia = (q: string) => ({ matches: (!!d.touch && q.includes('pointer: coarse')) || (!!d.narrow && q.includes('639.98px')), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   (window as any).claude = claude(d);
   const r = render(
     <AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} onShowMeAround={() => {}} /></AccountProvider>,
@@ -110,5 +112,33 @@ describe.each(CASES)('Settings on %s', (_name, device, rows) => {
     await open(device);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^About/ })); });
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+});
+
+describe('Settings drawer edges', () => {
+  const css = readFileSync(join(__dirname, '../src/renderer/components/SettingsDrawer.css'), 'utf8').replace(/\r\n/g, '\n');
+  const computer = CASES[0][1];
+
+  it.each([
+    ['computer', false, ['px-4', 'py-3'], 'text-base font-medium text-fg'],
+    ['phone layout', true, ['min-h-12', 'px-3', 'py-2'], 'text-xl font-semibold text-fg truncate'],
+  ])('%s: the header uses the tapered divider class, no full-width border, and its title size', async (_n, narrow, classes, title) => {
+    const { container } = await open(narrow ? { ...computer, narrow: true } : computer);
+    const header = container.querySelector('.settings-drawer-header')!;
+    for (const c of classes) expect(header.classList.contains(c)).toBe(true);
+    expect(header.classList.contains('border-b')).toBe(false);
+    expect(screen.getByRole('heading', { name: 'Settings' }).className).toBe(title);
+  });
+
+  it('draws that divider in the drawer stylesheet', () => {
+    expect(css).toMatch(/\.settings-drawer-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*linear-gradient\(to right, transparent, var\(--edge-card\) 8%, var\(--edge-card\) 92%, transparent\)/);
+  });
+
+  // The body is a .scroll-mask like every other scroll area, so the content itself fades and the drawer's own
+  // background shows through; no private copy of the mask, and no unfaded strip at the sides.
+  it('fades scroll content with the app\'s one fade', async () => {
+    const { container } = await open(computer);
+    expect(container.querySelector('.settings-drawer-scroll')!.classList.contains('scroll-mask')).toBe(true);
+    expect(css).not.toMatch(/mask-image/);
   });
 });

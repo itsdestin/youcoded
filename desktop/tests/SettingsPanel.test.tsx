@@ -1,40 +1,10 @@
 // @vitest-environment jsdom
-// SettingsPanel — the Remote access section: the panel's controls, the setup banner and
-// the end-of-setup check.
+// Settings → Remote access: the panel's controls, the setup banner and the end-of-setup check; and the phone's Disconnect.
 import { afterEach, expect, it, vi, describe } from 'vitest';
 import React from 'react';
-import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import RemoteAccessSettings from '../src/renderer/components/RemoteAccessSettings';
 import { renderPrerequisite, renderSetupProgress, type SetupCheck, type TailscaleInfo } from '../src/renderer/components/remote-access-setup';
-
-describe('SettingsPanel — drawer edges', () => {
-  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  const panel = read('../src/renderer/components/SettingsPanel.tsx');
-  const css = read('../src/renderer/components/SettingsDrawer.css');
-  // WHY: the scoped stylesheet must ship with the drawer, not just exist on disk.
-  expect(panel).toMatch(/import '\.\/SettingsDrawer\.css';/);
-
-  it('uses the selected title and a tapered divider without a full-width border', () => {
-    // WHY: the component class and CSS pseudo-element must agree; a CSS-only guard
-    // would pass even if the title kept its old font and border classes.
-    // The phone keeps the same class with the ☰ menu's head spacing (phone places, 2026-12-10); the computer's is px-4 py-3.
-    expect(panel).toMatch(/'settings-drawer-header dialog-header [^'\n]*\bmin-h-12 px-3 py-2'/);
-    expect(panel).toMatch(/'settings-drawer-header shrink-0 [^'\n]*\bpx-4\b[^'\n]*\bpy-3'/);
-    expect(panel).not.toMatch(/settings-drawer-header[^"\n]*\bborder-b\b/);
-    // The title: the computer's 16px medium, the phone's 20px semibold (the menu's head), in one ternary.
-    expect(panel).toMatch(/<h2 className=\{phone \? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'\}>Settings<\/h2>/);
-    expect(css).toMatch(/\.settings-drawer-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*linear-gradient\(to right, transparent, var\(--edge-card\) 8%, var\(--edge-card\) 92%, transparent\)/);
-  });
-
-  it('fades scroll content with the app\'s one fade, evenly across the width', () => {
-    // WHY: the drawer's body is a .scroll-mask like every other scroll area — the content
-    // itself fades, so the real drawer background shows through; no private copy, and no
-    // unfaded strip at the sides (Destin removed that from dialogs: "looks really strange").
-    expect(panel).toMatch(/ref=\{outerScrollRef\} className="scroll-mask [^"]*settings-drawer-scroll/);
-    expect(css).not.toMatch(/mask-image/);
-  });
-});
 
 describe('SettingsPanel — remote access panel', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });

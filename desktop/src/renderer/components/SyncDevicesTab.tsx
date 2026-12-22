@@ -2,8 +2,8 @@
 // WHY its own file (final review F53): moved unchanged out of SyncPanel.tsx, which had grown
 // past its line budget on the ui-consistency branch.
 import { useState, useCallback } from 'react';
-import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, FieldError, TextInput } from './ui';
-import { deviceActivityLabel, relativeMs } from './device-activity-label';
+import { Button, CARD_LEVEL_2, FieldError, TextInput } from './ui';
+import { deviceActivityLabel } from './device-activity-label';
 import { Tooltip } from './ui';
 
 // Map process.platform to a plain, human word. Empty string (unknown platform)

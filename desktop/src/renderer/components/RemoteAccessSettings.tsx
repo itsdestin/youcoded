@@ -1,5 +1,5 @@
 // Settings → Remote access: the row and its popup.
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { lastUsedText } from './remote/last-used';
 import { DEVICE_EXPIRY_DAYS } from '../../shared/remote-close-codes';

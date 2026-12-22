@@ -1,5 +1,5 @@
 // Settings → Connect to Desktop (the phone app only): pair with a computer, switch to it and back.
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useScreenOpen } from '../shoot-mode';
 import { plainMessage } from '../utils/ipc-error';
 import { Button, CARD_LEVEL_1, TextInput, Dialog, SettingRow, Callout, ErrorState, SectionLabel } from './ui';

@@ -1,5 +1,4 @@
 // What Remote access says about getting set up: the missing prerequisite, the install in motion and the check that ends it.
-import React from 'react';
 import { Button, StatusStrip, ErrorState } from './ui';
 
 export interface TailscaleInfo {
