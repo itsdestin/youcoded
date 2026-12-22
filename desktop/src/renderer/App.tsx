@@ -936,34 +936,38 @@ function AppInner() {
     for (const s of list) if (s.provider === 'native') registry.askNativeMode(s.id);
   }, [dispatch, registry]);
 
+  // One path for every computer's first answer (at launch, and after switching computers): it marks the list loaded, which
+  // the welcome screen, saved words and a phone's first screen all wait for.
+  const takeFirstList = useCallback((list: any[] | undefined, desktopPlace: (list: any[]) => string | null) => {
+    // Even an empty list is an answer.
+    setSessionListLoaded(true);
+    if (!list || list.length === 0) {
+      // A remote client with nothing to fill is done filling, and decides its place (there is none) so a later chat is focused.
+      if (isRemoteMode()) { decideRemotePlace([]); reportFillRound([]); }
+      return;
+    }
+    addListed(list);
+    if (isRemoteMode()) {
+      // A phone fills only the chat it opens on. Never over a place already on screen: this reply can land after another decision.
+      const choice = decideRemotePlace(list.map((s: any) => s.id));
+      setSessionId((prev) => prev ?? choice);
+      // Watching fills the one decided chat and tells the strip how it went; the others' dots come from the computer's summaries.
+      void Promise.all(choice ? [remoteWatchRef.current.watch(choice)] : []).then(reportFillRound);
+    } else {
+      for (const s of list) void loadFirstPage(s.id);
+      setSessionId((prev) => prev ?? desktopPlace(list));
+    }
+  }, [addListed, loadFirstPage, reportFillRound]);
+
   useEffect(() => {
     const epoch = sessionEpochRef.current;
     return loadSessionList(() => epoch === sessionEpochRef.current, (list) => {
-      // Perf lab: boot-time session fetch has resolved (catches pre-existing
-      // sessions on mount — see comment above this effect).
+      // Perf lab: boot-time session fetch has resolved.
       performance.mark('yc:sessions-listed');
-      // Even an empty list is an answer: it is what tells the welcome screen it may decide.
-      setSessionListLoaded(true);
-      if (!list || list.length === 0) {
-        // A remote client with nothing to fill is done filling (and decides its place: there is none).
-        if (isRemoteMode()) { decideRemotePlace([]); reportFillRound([]); }
-        return;
-      }
-
-      // A phone fills only the chat it opens on (below).
-      addListed(list);
-      if (!isRemoteMode()) for (const s of list) void loadFirstPage(s.id);
-      if (isRemoteMode()) {
-        const choice = decideRemotePlace(list.map((s: any) => s.id));
-        setSessionId((prev) => prev ?? choice);
-        // Watching fills the one decided chat and tells the strip how it went; the others' dots come from the computer's summaries.
-        void Promise.all(choice ? [remoteWatchRef.current.watch(choice)] : []).then(reportFillRound);
-      } else {
-        setSessionId((prev) => prev ?? chooseDesktopPlaceFromList(list, mayAutoSelect())); // after a reload, the chat this window was on (desktop-place.ts)
-      }
-      // History: filled above (and by the session-list effect for every other entry point) from the computer's record.
+      // After a reload, the chat this window was on (desktop-place.ts).
+      takeFirstList(list, (l) => chooseDesktopPlaceFromList(l, mayAutoSelect()));
     });
-  }, [addListed, loadFirstPage, reportFillRound]);
+  }, [takeFirstList]);
 
   useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId,
     onChatLeft: (sid) => forgetPendingSwitch(sid) });
@@ -989,25 +993,11 @@ function AppInner() {
       // Reload session list from the new server
       stopList();
       const epoch = sessionEpochRef.current;
-      stopList = loadSessionList(() => epoch === sessionEpochRef.current, (list) => {
-        if (!list || list.length === 0) {
-          // WHY: an empty list is still the computer's answer. Returning without deciding left placeDecidedRef false (reset above),
-          // so a phone reconnecting to a computer with no chats open never auto-focused a chat created afterwards.
-          if (isRemoteMode()) decideRemotePlace([]);
-          return;
-        }
-        addListed(list);
-        // Never over a place already on screen: this reply can land after another decision.
-        if (isRemoteMode()) {
-          const choice = decideRemotePlace(list.map((s: any) => s.id));
-          setSessionId((prev) => prev ?? choice);
-        } else {
-          setSessionId((prev) => prev ?? (mayAutoSelect() ? list[0].id : null));
-        }
-      });
+      stopList = loadSessionList(() => epoch === sessionEpochRef.current,
+        (list) => takeFirstList(list, (l) => (mayAutoSelect() ? l[0].id : null)));
     });
     return () => { stopList(); unsub(); };
-  }, [dispatch, addListed]);
+  }, [dispatch, takeFirstList]);
 
   // Its red failure dot goes when you open the chat.
   useEffect(() => { if (sessionId) markFailureSeen(sessionId); }, [sessionId]);
@@ -2602,7 +2592,12 @@ function AppInner() {
         chatId={closePromptFor}
         name={sessions.find((s) => s.id === closePromptFor)?.name ?? closePromptName /* WHY live first: the prompt renames now; a peer window's chat keeps its captured name */}
         onDismiss={() => { setClosePromptFor(null); setClosePromptName(undefined); }}
-        onClose={(id, name) => { lastClosedRef.current = { id, name }; closeNow(id, name); }}
+        onClose={(id) => {
+          // WHY the captured name first, unlike the title shown: a chat in another window is in no list here.
+          const name = closePromptName ?? sessions.find((s) => s.id === id)?.name;
+          lastClosedRef.current = { id, name };
+          closeNow(id, name);
+        }}
       />
       <PreferencesPopup
         open={preferencesOpen}

@@ -6,7 +6,7 @@ export function CloseChatPrompt({ chatId, name, onDismiss, onClose }: {
   chatId: string | null;
   name: string | undefined;
   onDismiss: () => void;
-  onClose: (chatId: string, name: string | undefined) => void;
+  onClose: (chatId: string) => void;
 }) {
   return (
     <CloseSessionPrompt
@@ -16,7 +16,7 @@ export function CloseChatPrompt({ chatId, name, onDismiss, onClose }: {
       onCancel={onDismiss}
       onCloseAnyway={() => {
         // WHY: after a failed save, the person may close without the choices that would not land.
-        if (chatId) onClose(chatId, name);
+        if (chatId) onClose(chatId);
         onDismiss();
       }}
       onConfirm={async (result) => {
@@ -26,7 +26,7 @@ export function CloseChatPrompt({ chatId, name, onDismiss, onClose }: {
         // with the chat. The prompt shows which parts failed and offers Try again.
         const failed = await applyCloseChoices(chatId, result);
         if (failed.length > 0) return failed;
-        onClose(chatId, name);
+        onClose(chatId);
         onDismiss();
         return [];
       }}

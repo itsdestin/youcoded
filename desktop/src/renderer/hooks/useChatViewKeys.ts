@@ -54,8 +54,6 @@ export function useChatViewKeys({ sessionId, sessions, registry, currentViewMode
   escPassthroughStateRef.current = {
     activeSessionId: sessionId ?? '',
     viewMode: currentViewMode,
-    // Inlined (not currentSession, which is declared below) — this ref is
-    // assigned during render before currentSession exists.
     provider: sessions.find((s) => s.id === sessionId)?.provider,
   };
 

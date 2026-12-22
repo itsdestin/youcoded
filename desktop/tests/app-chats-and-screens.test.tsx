@@ -21,6 +21,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
+import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 
 // The screens App loads on demand are warmed too: a first open would otherwise wait on real file reads the fake clock cannot advance.
 beforeAll(async () => {
@@ -507,6 +508,16 @@ describe('App: a command does the same thing wherever it is started', () => {
 });
 
 describe('App: screens open, close and take Escape one at a time', () => {
+  it('a shell chat that arrives closes Settings, so its terminal is seen', async () => {
+    await mount(1);
+    const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
+    await click(button('Settings'), 'settings');
+    expect(settingsOpen()).toBe(true);
+    await announce('shell-1', { provider: 'shell' });
+    await app.wait(500);
+    expect(settingsOpen()).toBe(false);
+  });
+
   it('update, marketplace, settings and a popup over settings; Escape never reaches the assistant while one is open', async () => {
     await mount(2);
     const [a] = app.sessionIds;
@@ -625,6 +636,33 @@ describe('App: what the computer reported after the window opened', () => {
     await act(async () => { late!([{ id: 'left-behind', name: 'theirs', cwd: '/there', provider: 'claude' }]); });
     await app.wait(1000);
     expect(await openIds()).toEqual(app.sessionIds);
+  });
+
+  it('words saved across a reload still come back when the computer changes before the first list answers', async () => {
+    let first = true;
+    let late: ((list: unknown[]) => void) | undefined;
+    asked = [];
+    app = await mountBusyApp({
+      sessions: 1,
+      firstScreenOnly: true,
+      beforeMount: (claude) => {
+        writeRecoveryDraft('waiting:busy-1', { text: 'typed before the reload', attachments: [] });
+        flushRecoveryDrafts();
+        const { session } = claude;
+        claude.session = new Proxy({}, {
+          get: (_t, k: string) => (k === 'list' ? () => {
+            if (!first) return session.list();
+            first = false;
+            return new Promise((resolve) => { late = resolve; });
+          } : session[k]),
+        });
+      },
+    });
+    await act(async () => { setConnectionMode('remote'); });
+    await app.wait(100);
+    await act(async () => { late!([]); });
+    await app.wait(1500);
+    expect(composer().value).toContain('typed before the reload');
   });
 
   it('tells other devices once that a chat has started, even when React renders twice', async () => {

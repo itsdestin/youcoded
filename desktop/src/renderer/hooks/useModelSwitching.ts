@@ -120,7 +120,7 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
       if (matches) {
         setPendingModel(null);
         consecutiveFailures.current = 0;
-        // Preference already persisted optimistically in cycleModel
+        // The preference was already saved by switchSessionModel.
       } else {
         const actual = claudeAliasForModelId(actualModel);
         // Revert this session's model and persisted preference to what Claude is actually using
