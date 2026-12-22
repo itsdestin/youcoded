@@ -21,6 +21,7 @@ import { chatGptMiddleware } from './chatgpt-model';
 import { promptCacheMiddleware, type PromptCacheProvider } from './prompt-cache';
 import { anthropicBodyFixup } from '../harness/reasoning/wire';
 import { openRouterTurnFetch, type OpenRouterHealth } from './openrouter-health';
+import { isGoogleBadKey } from './provider-failure';
 
 const DIRECT_PROBES: Record<DirectProviderType, (key: string) => [url: string, headers?: Record<string, string>]> = {
   // Anthropic takes x-api-key, not a bearer header, and requires a version header.
@@ -549,15 +550,29 @@ export class ProviderRegistry {
         return verdict;
       };
       if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey ? { verdict: remember('verified') } : {}) };
-      if (res.status === 401 || res.status === 403) {
+      const badGoogleKey = p.type === 'google' && res.status === 400 && isGoogleBadKey(await res.json().catch(() => null));
+      if (res.status === 401 || res.status === 403 || badGoogleKey) {
         return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey ? { verdict: remember('rejected') } : {}) };
+      }
+      if (res.status === 429 || res.status >= 500) {
+        return { ok: false, message: `${p.label} couldn't be checked just now (HTTP ${res.status}). Try again in a moment.` };
+      }
+      // A mistyped path answers 404 too, so this must not read as connected.
+      if (res.status === 404 && p.type === 'openai-compatible') {
+        return { ok: false, message: `${p.label} returned no model list (HTTP 404). Check the address.` };
       }
       return { ok: false, message: `The provider responded with HTTP ${res.status}.` };
     } catch (e: any) {
       // Never throw. Only a check that sent a saved key counts as "unchecked"; recordCheck never
       // lets that overwrite a real answer.
       if (usedKey && p?.secretRef) this.health?.recordCheck(p.secretRef, usedKey, 'unchecked');
-      return { ok: false, message: `Could not reach ${p?.label ?? id}: ${e?.message ?? String(e)}`,
+      // "fetch failed" and abort texts say nothing; other errors (a locked keychain) carry their own sentence.
+      const name = p?.label ?? id;
+      const advice = p?.type === 'openai-compatible' ? 'Check that it is running and the address is right.' : 'Check your internet connection.';
+      const message = e?.name === 'TimeoutError' || e?.name === 'AbortError' ? `${name} didn't answer in time. ${advice}`
+        : e?.message === 'fetch failed' ? `Couldn't reach ${name}. ${advice}`
+        : `Couldn't check ${name}: ${e?.message ?? String(e)}`;
+      return { ok: false, message,
         ...(usedKey ? { verdict: 'unchecked' as const } : {}) };
     }
   }

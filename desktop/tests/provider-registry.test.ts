@@ -818,6 +818,24 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     expect(r.verdict).toBeUndefined();
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
   });
+  it('says in words what a check could not do', async () => {
+    const custom = await reg.upsert({ type: 'openai-compatible', label: 'Mine', baseUrl: 'https://x.example.com/v1', enabled: true });
+    answer(429);
+    expect((await reg.testConnection(custom)).message).toBe("Mine couldn't be checked just now (HTTP 429). Try again in a moment.");
+    answer(404);
+    expect((await reg.testConnection(custom)).message).toBe('Mine returned no model list (HTTP 404). Check the address.');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    expect((await reg.testConnection(custom)).message).toBe("Couldn't reach Mine. Check that it is running and the address is right.");
+    const openai = await reg.upsert({ type: 'openai', label: 'OpenAI', enabled: true });
+    await reg.setKey(openai, 'k');
+    expect((await reg.testConnection(openai)).message).toBe("Couldn't reach OpenAI. Check your internet connection.");
+  });
+  it("Google's 400 for a wrong key reads as a rejected key", async () => {
+    const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
+    await reg.setKey(id, 'typo');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] } }), { status: 400 })));
+    expect(await reg.testConnection(id)).toMatchObject({ ok: false, verdict: 'rejected', message: 'The API key was rejected — check it and try again.' });
+  });
   it('a keyless custom endpoint records nothing', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true });
     answer(401);

@@ -8,6 +8,11 @@ const anthropic = (status: number, type: string, message: string, more: Record<s
   api(status, { type: 'error', error: { type, message, ...more } });
 
 describe('classifyFailure sorts provider errors by their documented shape', () => {
+  it("Gemini's 400 API_KEY_INVALID is a rejected key, not an unknown failure", () => {
+    const err = api(400, { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID' }] } });
+    expect(classifyFailure(err)).toMatchObject({ kind: 'account', code: 'key-rejected' });
+  });
+
   it.each([
     ['Anthropic overloaded (529)', anthropic(529, 'overloaded_error', 'Overloaded'), 'temporary', 'overloaded'],
     ['Anthropic rate limit (429 with retry-after)', { ...anthropic(429, 'rate_limit_error', 'Number of request tokens has exceeded your per-minute rate limit'), responseHeaders: { 'retry-after': '12' } }, 'temporary', 'rate-limited'],

@@ -160,6 +160,10 @@ export function classifyFailure(error: unknown): ProviderFailure {
   if (/^You have reached your specified (workspace )?API usage limits/.test(message)) return { kind: 'account', code: 'spend-limit' };
   if (codeField === 'insufficient_quota' || type === 'insufficient_quota') return { kind: 'account', code: 'quota-exhausted' };
   if (status === 402 || type === 'billing_error') return { kind: 'account', code: 'out-of-credits' };
+  // The raw body: the AI SDK's parsed `data` drops Google's details.
+  if (status === 400 && typeof e.responseBody === 'string' && e.responseBody.includes('API_KEY_INVALID')) {
+    try { if (isGoogleBadKey(JSON.parse(e.responseBody))) return { kind: 'account', code: 'key-rejected' }; } catch { /* benign: not JSON, so not Google's shape */ }
+  }
   if (status === 401 || type === 'authentication_error' || codeField === 'invalid_api_key') return { kind: 'account', code: 'key-rejected' };
   // OpenRouter 403 is also its moderation block — told apart by metadata.reasons.
   if (status === 403 && Array.isArray(err?.metadata?.reasons)) return { kind: 'blocked', code: 'moderation' };
@@ -187,6 +191,12 @@ export function classifyFailure(error: unknown): ProviderFailure {
   if (e.message === 'Failed to process successful response') return temporary('garbled-response');
 
   return { kind: 'unknown', code: 'unknown' };
+}
+
+/** Google answers a mistyped key with 400, not 401; only this reason code tells it apart. */
+export function isGoogleBadKey(body: unknown): boolean {
+  const details = (body as any)?.error?.details;
+  return Array.isArray(details) && details.some((d) => d?.reason === 'API_KEY_INVALID');
 }
 
 /** Sorts a turn-ending failure and logs one line: kind, code and status only, never the message (it can quote
