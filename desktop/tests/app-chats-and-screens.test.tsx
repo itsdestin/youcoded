@@ -49,7 +49,7 @@ async function mount(sessions = 3, before?: (claude: any) => void): Promise<Busy
         get: (_t, k: string) => (keys.includes(k) ? note(`${name}.${k}`, (...a: any[]) => ns[k](...a)) : ns[k]),
       });
       claude.attention = spy(claude.attention, 'attention', ['presence']);
-      claude.session = spy(session, 'session', ['sendInput', 'noteSelected']);
+      claude.session = spy(session, 'session', ['sendInput', 'noteSelected', 'destroy']);
       claude.native = spy(native, 'native', ['setPermissionMode', 'interrupt', 'send']);
       claude.detach = new Proxy({}, {
         get: (_t, k: string) => {
@@ -451,12 +451,48 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await go(a);
     expect(values()).toEqual(want[a]);
 
-    // The one on screen crashes: its tab goes and another takes its place.
-    await app.emit('sessionDestroyed', a, 1);
+    // The one on screen ends: its tab goes and another takes its place.
+    await app.emit('sessionDestroyed', a, 0);
     expect(await openIds()).not.toContain(a);
     expect(active()).toBe('phone-1');
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
+  });
+});
+
+describe('App: a chat that crashes', () => {
+  it('keeps its tab, says it ended, takes no messages, and closes without being asked about', async () => {
+    await mount();
+    const [a] = app.sessionIds;
+    await app.emit('sessionDestroyed', a, 1);
+    await app.wait(500);
+    expect(await openIds()).toContain(a);
+    expect(active()).toBe(a);
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+    expect(composer().disabled).toBe(true);
+    // Nothing is running, so there is nothing to confirm and nothing to ask the computer to stop.
+    await openStrip();
+    await click(button('Close session', row(a)), 'close the ended chat');
+    expect(dialogs()).toHaveLength(0);
+    expect(await openIds()).not.toContain(a);
+    expect(asked.filter((c) => c[0] === 'session.destroy')).toEqual([]);
+  });
+
+  it('a chat that never got started says so instead of waiting forever', async () => {
+    await mount();
+    await announce('broken-1', { awaitingStart: true });
+    expect(document.body.textContent).toContain('Initializing session');
+    await app.emit('sessionDestroyed', 'broken-1', 1);
+    await app.wait(500);
+    expect(document.body.textContent).not.toContain('Initializing session');
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+  });
+
+  it('a shell that exits with an error just closes, as before', async () => {
+    await mount();
+    await announce('shell-1', { provider: 'shell' });
+    await app.emit('sessionDestroyed', 'shell-1', 1);
+    expect(await openIds()).not.toContain('shell-1');
   });
 });
 

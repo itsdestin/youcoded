@@ -48,7 +48,7 @@ describe('useDropEndedSessionsOnReconnect', () => {
     const sessionsRef = { current: ids.map((id) => ({ id })) };
     const remove = vi.fn();
     const movedMap = new Map(moved.map((m) => [m, 1]));
-    renderHook(() => useDropEndedSessionsOnReconnect({ get: () => ({ sessions: sessionsRef.current, moved: movedMap }) }, remove));
+    renderHook(() => useDropEndedSessionsOnReconnect({ get: () => ({ sessions: sessionsRef.current, moved: movedMap, ended: new Set<string>() }) }, remove));
     return { sessionsRef, remove };
   };
   const reconnect = async () => { await act(async () => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); await Promise.resolve(); await Promise.resolve(); }); };

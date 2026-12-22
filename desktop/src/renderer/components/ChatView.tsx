@@ -802,7 +802,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}
-          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && (
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && state.attentionState !== 'session-died' && (
             <div
               // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
@@ -853,7 +853,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         {history.hasMore && (
           <HistoryTopMarker failed={olderFailed} sentinelRef={historySentinelRef} onRetry={retryOlder} />
         )}
-        {state.timeline.length === 0 && !state.isThinking ? null : (
+        {/* A chat that ended before saying anything still shows that it ended. */}
+        {state.timeline.length === 0 && !state.isThinking && state.attentionState !== 'session-died' ? null : (
           <>
             {(() => {
               // Entries above the last compaction are faded: the model's context is only the summary, but the user

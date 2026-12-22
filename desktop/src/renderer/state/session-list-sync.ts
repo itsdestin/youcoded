@@ -2,8 +2,8 @@
 // (`session:created` replays only add). Pure, so tested without mounting App.
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 
-/** Pill ids the computer no longer lists. `keep` leaves alone a pending hand-off tab and a
- *  conversation another device took over (its "moved" gate needs the pill). */
+/** Pill ids the computer no longer lists. `keep` leaves alone a pending hand-off tab, a chat
+ *  that crashed and a conversation another device took over (both stay to say so). */
 export function endedSessionIds(
   current: ReadonlyArray<{ id: string }>,
   listed: unknown,
@@ -25,11 +25,11 @@ export function withAnnouncedName<T extends { id: string; name?: string }>(prev:
 /** Only ids present when the reconnect FIRES can be dropped: a session created while the
  *  computer builds its list is not in the reply. A failed ask changes nothing. */
 export function useDropEndedSessionsOnReconnect(
-  registry: { get(): { sessions: ReadonlyArray<{ id: string }>; moved: ReadonlyMap<string, unknown> } },
+  registry: { get(): { sessions: ReadonlyArray<{ id: string }>; moved: ReadonlyMap<string, unknown>; ended: ReadonlySet<string> } },
   remove: (id: string) => void,
 ): void {
   useOnRemoteReconnect(() => {
-    const keep = (id: string) => String(id).startsWith('pending-handoff:') || registry.get().moved.has(id);
+    const keep = (id: string) => String(id).startsWith('pending-handoff:') || registry.get().moved.has(id) || registry.get().ended.has(id);
     const heldThen = registry.get().sessions.map((s) => ({ id: s.id }));
     void (window.claude.session.list() as Promise<unknown>).then((list) => { for (const id of endedSessionIds(heldThen, list, keep)) remove(id); }).catch(() => {});
   });
