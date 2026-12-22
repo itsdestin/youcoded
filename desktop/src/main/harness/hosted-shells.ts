@@ -202,7 +202,7 @@ export class HostedShells {
     // A conversation closed seconds ago is still escalating SIGTERM->SIGKILL;
     // finish the job now rather than let the escalation timer die with us.
     for (const reg of this.draining) {
-      quitKills.push(reg.killAll('app-quit', { graceMs: 0 }).catch(() => { /* already gone */ }));
+      quitKills.push(reg.killAll('app-quit', { graceMs: 0 }).catch(() => { /* benign: already gone */ }));
     }
     this.draining.clear();
     // D2: let the exits land in the registries (SIGKILL is immediate) and then

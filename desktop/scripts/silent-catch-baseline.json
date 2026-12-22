@@ -474,8 +474,7 @@
     "localModelForSession": 1,
     "prewarmLocal": 1,
     "quiesce": 1,
-    "destroy": 2,
-    "destroyAllInner": 1
+    "destroy": 2
   },
   "main/harness/pdf-text.ts": {
     "serialized": 1,
