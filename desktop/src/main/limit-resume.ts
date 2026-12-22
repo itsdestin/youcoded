@@ -27,7 +27,7 @@ const MOVED_ON = new Set(['user-message', 'assistant-text', 'tool-use', 'assista
 const CC_WAITS_ITSELF = /set to continue automatically|continuing automatically/i;
 
 interface Window { utilization: number | null; resets_at: string }
-export interface UsageWindows { five_hour?: Window | null; seven_day?: Window | null; other?: Window[] | null }
+export interface UsageWindows { five_hour?: Window | null; seven_day?: Window | null; other?: Array<Window & { minutes?: number }> | null }
 
 /** When the limit that stopped a chat resets, or null when it cannot be known (then nothing is offered). */
 export function resetTimeFrom(usage: UsageWindows | null | undefined, words: string, now: number): number | null {
@@ -43,6 +43,11 @@ export function resetTimeFrom(usage: UsageWindows | null | undefined, words: str
   // Claude Code's numbers can trail its refusal by a request; its own words still say which window.
   if (/your session limit/i.test(words)) return future(usage?.five_hour);
   if (/your weekly limit/i.test(words)) return future(usage?.seven_day);
+  // ChatGPT's sentence names its window too (chatGptLimitMessage), and its numbers can stop short of 100%.
+  const named = /ChatGPT's (5-hour|weekly|(\d+)-day) session limit/.exec(words);
+  if (named?.[1] === '5-hour') return future(usage?.five_hour);
+  if (named?.[1] === 'weekly') return future(usage?.seven_day);
+  if (named?.[2]) return future(usage?.other?.find((w) => Math.round((w.minutes ?? 0) / 1440) === Number(named[2])));
   return null;
 }
 
@@ -128,6 +133,8 @@ export class LimitResume {
     if (!engine) return;
     const stop = this.stops.get(event.sessionId);
     if (isLimitStop(event, engine)) {
+      // Still armed and refused again with nobody having typed (a notice, a retry of Claude Code's own): stay armed.
+      if (stop?.phase === 'waiting') { stop.since = event.timestamp; stop.uuid = event.uuid; return; }
       this.drop(event.sessionId);
       const key = this.deps.liveChats().find((c) => c.sessionId === event.sessionId)?.key ?? null;
       this.stops.set(event.sessionId, {
@@ -138,6 +145,10 @@ export class LimitResume {
       this.schedule();
       return;
     }
+    // A recorded command (Claude Code's own /rate-limit-options menu) or a notice is not the person taking the chat
+    // back; what they really type is caught where it is typed.
+    const d = event.data as { slashCommand?: boolean; injected?: unknown } | undefined;
+    if (event.type === 'user-message' && (d?.slashCommand || d?.injected)) return;
     if (stop && MOVED_ON.has(event.type) && event.uuid !== stop.uuid && event.timestamp >= stop.since) this.drop(event.sessionId);
   }
 
@@ -151,14 +162,15 @@ export class LimitResume {
   noteInput(sessionId: string, text: unknown): void {
     if (typeof text !== 'string' || !this.stops.has(sessionId) || this.deps.cardOpen(sessionId)) return;
     // eslint-disable-next-line no-control-regex
-    const typed = text.replace(/\x1b(\[[0-9;?<>]*[a-zA-Z~]|O[a-zA-Z]|\][^\x07]*\x07)/g, '');
+    const typed = text.replace(/\x1b(\[[0-9;?<>]*[a-zA-Z~]|O[a-zA-Z]|[\]P][^\x07\x1b]*(\x07|\x1b\\))/g, '');
     if (typed) this.drop(sessionId);
   }
 
-  /** The chat was closed. */
+  /** The chat was closed: the wait is off. A saved one stays, because closing the window ends chats that come back
+   *  next time, and those are then shown the offer or the button (restore()), never sent anything. */
   forget(sessionId: string): void {
-    if (this.quitting) return; // the app is closing: a saved wait must survive it
-    this.drop(sessionId);
+    if (this.quitting) return; // the app is closing: nothing to tell anyone
+    if (this.stops.delete(sessionId)) { this.publish(sessionId); this.schedule(); }
     this.shown.delete(sessionId);
   }
 

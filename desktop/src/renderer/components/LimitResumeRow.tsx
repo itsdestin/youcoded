@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from './ui';
 import { useLimitResume } from '../state/limit-resume-store';
-import { announce } from '../utils/announce';
+import { announce, announceFailed } from '../utils/announce';
 import type { LimitResumeAction } from '../../shared/session-live-types';
 
 /** "in 2h 10m", floored like the plan bars' "resets in" (plan-windows.tsx). */
@@ -32,7 +32,7 @@ export function LimitResumeRow({ sessionId, visible }: { sessionId: string; visi
   const act = (action: LimitResumeAction) => {
     void window.claude.session.limitResume(sessionId, action).then((r) => {
       if (!r?.ok && action === 'continue') announce('Not sent. This chat is waiting on something else first.');
-    }).catch(() => announce('Couldn’t reach the computer. Try again.'));
+    }).catch((e) => announceFailed(action === 'cancel' ? 'cancel' : 'do that', e));
   };
 
   // Typing a message here takes the chat back: the wait is cancelled before anything is sent over it.

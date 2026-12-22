@@ -88,6 +88,17 @@ describe('detecting a plan limit and its reset', () => {
     expect(resetTimeFrom({ five_hour: { utilization: 100, resets_at: iso(NOW - 1) } }, '', NOW)).toBeNull();
     expect(resetTimeFrom(null, "You've hit your session limit", NOW)).toBeNull();
   });
+
+  it('takes the window ChatGPT\'s sentence names when its numbers stop short of full', () => {
+    const near: UsageWindows = {
+      five_hour: { utilization: 99, resets_at: iso(RESET) }, seven_day: { utilization: 40, resets_at: iso(NOW + 90 * HOUR) },
+      other: [{ utilization: 80, resets_at: iso(NOW + 400 * HOUR), minutes: 43_200 }],
+    };
+    expect(resetTimeFrom(near, chatGptLimitMessage('5-hour', iso(RESET)), NOW)).toBe(RESET);
+    expect(resetTimeFrom(near, chatGptLimitMessage('weekly', iso(RESET)), NOW)).toBe(NOW + 90 * HOUR);
+    expect(resetTimeFrom(near, chatGptLimitMessage('30-day', iso(RESET)), NOW)).toBe(NOW + 400 * HOUR);
+    expect(resetTimeFrom(near, chatGptLimitMessage('3-hour', iso(RESET)), NOW)).toBeNull();
+  });
 });
 
 describe('the offer and the wait', () => {
@@ -145,7 +156,6 @@ describe('the offer and the wait', () => {
     ['typing in the terminal', (l: LimitResume) => l.noteInput('cc', 'h')],
     ['sending a chat message', (l: LimitResume) => l.noteTyped('cc')],
     ['a new message reaching the conversation', (l: LimitResume) => l.noteTranscript({ type: 'user-message', sessionId: 'cc', uuid: 'u2', timestamp: NOW + 1000 })],
-    ['closing the chat', (l: LimitResume) => l.forget('cc')],
   ])('%s cancels the wait', async (_name, act) => {
     const r = rig();
     await r.hit();
@@ -157,12 +167,54 @@ describe('the offer and the wait', () => {
     expect(r.h.sent).toEqual([]);
   });
 
+  it('closing the chat stops the wait; reopened, it is only a button or an unpressed offer', async () => {
+    // Closing the window ends its chats so they can be reopened next time: the wait must not be erased with them.
+    const r = rig();
+    await r.hit();
+    await r.limit.action('cc', 'arm');
+    r.limit.forget('cc');
+    r.h.live = false;
+    expect(r.view()).toBeNull();
+    await r.at(RESET + FIRE_GRACE_MS);
+    expect(r.h.sent).toEqual([]);
+    r.h.live = true;
+    await r.at(RESET + HOUR);
+    expect(r.view()?.phase).toBe('missed');
+    expect(r.h.sent).toEqual([]);
+  });
+
+  it('is not cancelled by the commands Claude Code records for its own limit menu', async () => {
+    const r = rig();
+    await r.hit();
+    const line = parseTranscriptLine(JSON.stringify({
+      type: 'user', uuid: 'menu-1', timestamp: iso(NOW + 1000),
+      message: { role: 'user', content: '<command-name>/rate-limit-options</command-name>\n<command-args></command-args>' },
+    }), 'cc');
+    expect(line.map((e) => e.type)).toEqual(['user-message']);
+    for (const e of line) r.limit.noteTranscript({ ...e, sessionId: 'cc' });
+    expect(r.view()?.phase).toBe('offer');
+  });
+
+  it('stays armed when a notice nobody typed meets the same limit again', async () => {
+    const r = rig();
+    await r.hit();
+    await r.limit.action('cc', 'arm');
+    r.h.now = NOW + 60_000;
+    r.limit.noteTranscript({ type: 'user-message', sessionId: 'cc', uuid: 'n1', timestamp: r.h.now, data: { text: 'a helper finished', injected: 'Helper' } });
+    for (const e of ccLimitEvents()) r.limit.noteTranscript({ ...e, sessionId: 'cc', uuid: 'limit-2', timestamp: r.h.now });
+    await Promise.resolve();
+    expect(r.view()).toEqual({ phase: 'waiting', resetsAt: RESET });
+    await r.at(RESET + FIRE_GRACE_MS);
+    expect(r.h.sent).toEqual(['cc']);
+  });
+
   it('is not cancelled by the terminal reporting focus or the cursor, or by the refusal\'s own turn ending', async () => {
     const r = rig();
     await r.hit();
     await r.limit.action('cc', 'arm');
     r.limit.noteInput('cc', '\x1b[I');
     r.limit.noteInput('cc', '\x1b[12;40R');
+    r.limit.noteInput('cc', '\x1b]11;rgb:0000/0000/0000\x1b\\'); // a colour report ends this way
     r.limit.noteTranscript({ type: 'turn-complete', sessionId: 'cc', uuid: 'limit-1', timestamp: NOW });
     expect(r.view()?.phase).toBe('waiting');
   });
