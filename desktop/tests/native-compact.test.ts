@@ -533,13 +533,14 @@ describe('native /compact focus propagation', () => {
     expect(fake.emit).not.toHaveBeenCalled();
   });
 
-  it.each(['interrupted', 'summary-failed'])('ends only the operation it started on %s', async reason => {
+  // 'failed' draws the permanent "Compaction may have failed" line, wrong when nothing was tried.
+  it.each(['interrupted', 'summary-failed', 'nothing-to-compact', 'turn-in-flight'])('ends only the operation it started on %s', async reason => {
     const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow: async () => ({ ok: false, reason }) } }]]), deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     await NativeSessionHost.prototype.compact.call(fake as any, 's');
     const calls = fake.emit.mock.calls.map(([, e]) => e);
     expect(calls).toEqual([
       expect.objectContaining({ phase: 'start', id: expect.any(String), startedAt: expect.any(Number) }),
-      { sessionId: 's', phase: 'end', id: calls[0].id, outcome: reason === 'interrupted' ? 'cancelled' : 'failed' },
+      { sessionId: 's', phase: 'end', id: calls[0].id, outcome: reason === 'summary-failed' ? 'failed' : 'cancelled' },
     ]);
   });
 

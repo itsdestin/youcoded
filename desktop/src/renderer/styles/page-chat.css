@@ -1,0 +1,82 @@
+/* The page's assistant, beside or over an open page (PageChatPane.tsx, pages-finish step 3 design).
+   WHY a Pages panel (round 4, Destin: "we need a conversation/chat window that feels native to these
+   screens"): the pane carries the page list's classes (screen-pane screen-pane--panel), so its surface,
+   edge and frost come from the same rules as that list in every theme, and its header is the list's
+   label row. Only the chat inside is sized here: the compact text he asked for on a phone (round 2),
+   tight gutters, times only on the newest message. The main window's chat behind the page is untouched.
+   The pane carries its own --top/--bottom-chrome-height (set on the element). */
+
+/* Its label row is clear, like the page list's: messages fade out under it (the mask below). */
+.page-chat-pane .page-chat-header {
+  background: transparent;
+}
+/* Floating over the page it is lifted, the way the app's floating cards are. */
+.page-chat-floating {
+  box-shadow: var(--shadow-card);
+}
+.page-chat-pane .page-chat-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0 6px 6px;
+  background: transparent !important;
+  z-index: 20;
+}
+
+/* Messages fade out just below the label row and at the bottom edge. WHY the fade starts under the row, not at
+   the card's top: the row is clear (like the page list's), so a message scrolled up behind it showed through
+   the label and its buttons (phone picture, round 5 draft). */
+.page-chat-pane .chat-scroll {
+  -webkit-mask-image: linear-gradient(to bottom, transparent var(--top-chrome-height, 44px), #000 calc(var(--top-chrome-height, 44px) + 16px), #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to bottom, transparent var(--top-chrome-height, 44px), #000 calc(var(--top-chrome-height, 44px) + 16px), #000 calc(100% - 18px), transparent);
+  padding-top: calc(var(--top-chrome-height, 44px) + 4px) !important;
+  padding-bottom: calc(var(--bottom-chrome-height, 56px) + var(--queued-strip-height, 0px) + 6px) !important;
+}
+.page-chat-pane .timeline-entry > .px-4,
+.page-chat-pane .chat-scroll .in-view.px-4 {
+  padding-left: 6px !important;
+  padding-right: 6px !important;
+}
+.page-chat-pane .timeline-entry > .py-2 {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+.page-chat-pane .assistant-bubble { max-width: 96% !important; }
+.page-chat-pane .user-bubble { max-width: 88% !important; }
+/* 13px text with 8px 13px bubbles, the buddy's sizes (Destin, round 2 C-phone: "much more compact text"). */
+.page-chat-pane .user-bubble,
+.page-chat-pane .assistant-bubble {
+  font-size: 0.8125rem !important;
+  padding: 8px 13px !important;
+  line-height: 1.45;
+}
+
+/* Only the newest message keeps its time; the others show it after the pointer rests 0.6 s (the buddy's). */
+.page-chat-pane .timeline-entry .bubble-timestamp {
+  max-height: 0;
+  margin-top: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: opacity 120ms ease, max-height 0ms linear 120ms, margin-top 0ms linear 120ms;
+}
+.page-chat-pane .timeline-entry:hover .bubble-timestamp {
+  max-height: 1em;
+  margin-top: 4px;
+  opacity: 1;
+  transition: opacity 120ms ease 600ms, max-height 0ms linear 600ms, margin-top 0ms linear 600ms;
+}
+.page-chat-pane .timeline-entry:nth-last-child(1 of .timeline-entry) .bubble-timestamp {
+  max-height: 1em;
+  margin-top: 4px;
+  opacity: 1;
+  transition: none;
+}
+
+/* The floating button over a page lifts off it the way floating cards do. */
+.page-chat-fab { box-shadow: var(--shadow-card); }
+
+/* The chat's name in its header row: one line, cut with "…" (SectionLabel owns the type, so the cut lives here). */
+.page-chat-header h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Earlier chats and Earlier versions drop under the header and scroll inside the chat past 70% of its height. */
+[data-page-popover] { max-height: 70%; }

@@ -53,6 +53,20 @@ describe('McpManager', () => {
     expect(h.connections[1].close).toHaveBeenCalledTimes(1);
   });
 
+  it('a new chat starts a server that had died while another chat held it', async () => {
+    let dropped = false;
+    const revive = vi.fn(async () => { dropped = false; });
+    const d = deps();
+    const manager = new McpManager({ registry: d.registry, connectionFactory: () => ({
+      get state() { return dropped ? 'error' as const : 'ready' as const; }, get dropped() { return dropped; }, revive,
+      lastError: null, connect: async () => {}, listTools: () => [{ name: 'search', inputSchema: { type: 'object' } }],
+      callTool: async () => ({ text: 'ok', isError: false }), close: async () => {} }) });
+    await manager.acquire('first');
+    dropped = true;
+    expect((await manager.acquire('second')).servers).toHaveLength(1);
+    expect(revive).toHaveBeenCalledTimes(1);
+  });
+
   it('reuses unchanged config despite label changes and creates new generations for A to B to A', async () => {
     const h = generationHarness();
     const a1 = await h.manager.acquire('a1');

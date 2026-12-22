@@ -125,6 +125,13 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/permissions/skip-confirm', 'dialog'),
   settings('settings/assistant/specialists', 'dialog'),
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
+  // The editor. The buttons sit under the tier rows, so scroll to them first.
+  { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }] },
+  { ...settings('settings/assistant/specialists#new', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist'] },
+  { ...settings('settings/assistant/specialists#edit', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 3 }, 'Edit'] },
+  { ...settings('settings/assistant/specialists#delete-confirm', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 3 }, 'Delete'] },
+  { ...settings('settings/assistant/specialists#name-taken', 'dialog', 'error-state'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist', { do: 'type', target: { role: 'textbox', label: 'Name' }, text: 'Worker' }, { do: 'scroll', dir: 'down', times: 6 }, { do: 'click', target: { role: 'button', label: 'Add specialist' } }] },
+  { ...settings('settings/assistant/specialists#save-failed', 'dialog', 'error-state'), params: { fail: 'specialists.save' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist', { do: 'type', target: { role: 'textbox', label: 'Name' }, text: 'Editor' }, { do: 'scroll', dir: 'down', times: 6 }, { do: 'click', target: { role: 'button', label: 'Add specialist' } }] },
   { ...settings('settings/assistant/permissions#load-failed', 'dialog', 'error-state'), params: { fail: 'permissions.list' }, open: [{ do: 'scroll', dir: 'down', times: 3 }] },
   { ...settings('settings/assistant/general#step-guard-failed', 'dialog', 'error-state'), params: { fail: 'native.getStepGuard' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
   { ...settings('settings/assistant/general#spending-pause', 'dialog', 'fold'), params: { spendPause: '2' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
