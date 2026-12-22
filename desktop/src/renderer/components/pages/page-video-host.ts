@@ -226,7 +226,7 @@ export function createPageVideoHub(opts: {
           let r;
           try { r = await proc.read(); } catch { break; }
           if (r.done || !r.value) break;
-          if (stopped) { try { r.value.close(); } catch { /* read just as we stopped */
+          if (stopped) { try { r.value.close(); } catch { /* already closed */ } break; } // read just as we stopped
           const frame = r.value;
           void send(id, e, frame, () => frame.close());
         }
