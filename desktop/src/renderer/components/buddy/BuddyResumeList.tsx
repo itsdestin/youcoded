@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
+import { withReason } from '../../utils/ipc-error';
 import { Button, ErrorState, FieldError, SectionLabel } from '../ui';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { persistLastBinding } from '../RuntimeBinding';
@@ -132,7 +134,10 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       if (!info) { setResuming(null); return; }
       onResumed(info.id);
     } catch (e) {
-      if (!(e instanceof AgyNoticeDeclined)) setError("Couldn't resume this conversation.");
+      if (!(e instanceof AgyNoticeDeclined)) {
+        const agy = agyErrorCopy(e instanceof Error ? e.message : String(e));
+        setError(agy ? agyNoticeText(agy) : withReason('resume this conversation', e));
+      }
       setResuming(null);
     }
   }, [rowChoice, askTakeover, defaultDangerous, onResumed]);

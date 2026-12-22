@@ -277,6 +277,23 @@ describe('App: each chat keeps its own values', () => {
     expect(app.sessionIds).not.toContain(active());
   });
 
+  it('a resume that fails says why', async () => {
+    let fail = false;
+    await mount(2, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'create' ? (...a: any[]) => (fail ? Promise.reject(new Error('This conversation could not be resumed — its saved data is missing.')) : session.create(...a)) : session[k]),
+      });
+    });
+    savedConversation('saved talk');
+    fail = true;
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'saved-1', projectSlug: 'p', projectPath: '/home/destin/p' } }));
+    });
+    await app.wait(1000);
+    expect(document.body.textContent).toContain('Couldn\'t resume this conversation: This conversation could not be resumed — its saved data is missing.');
+  });
+
   it('with no chat left, the welcome screen starts one and it takes the screen', async () => {
     await mount(2);
     for (const id of [...app.sessionIds].reverse()) await close(id);

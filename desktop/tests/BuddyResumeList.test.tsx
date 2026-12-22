@@ -83,6 +83,12 @@ describe('BuddyResumeList admission', () => {
     resetAgyNotice();
   });
 
+  it('says why a resume failed, in the computer\'s own words', async () => {
+    create.mockRejectedValue(new Error("Error invoking remote method 'session:create': Error: This conversation's project folder isn't on this device."));
+    await start();
+    expect(await screen.findByText("Couldn't resume this conversation: This conversation's project folder isn't on this device.")).toBeInTheDocument();
+  });
+
   it('does not create while the user is deciding whether to hand off', async () => {
     query.mockResolvedValue({ held: true, device: 'laptop' });
     const { unmount, onResumed } = await start();

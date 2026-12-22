@@ -151,6 +151,7 @@ import { runSettingsCommand } from './state/run-settings-command';
 import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-store';
 import { agyGroupFor } from '../shared/agy-usage';
 import { agyErrorCopy } from './utils/agy-error-copy';
+import { withReason } from './utils/ipc-error';
 import { reportAgyFailure } from './state/agy-sign-in-retry';
 import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, type StartAnswer } from './state/agy-notice';
 import { AgyNoticeDialog } from './components/AgyNoticeDialog';
@@ -1567,7 +1568,8 @@ function AppInner() {
         raiseResumeNotice(text, { tone: 'error', stay: true, ...(action ? { retry: action.onClick, retryLabel: action.label } : {}) });
         return true;
       } }, claudeSessionId);
-      else raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true, retry: () => again() });
+      // The reason when there is one (not synced yet, folder not here ...): without it "Try again" may be pressed forever.
+      else raiseResumeNotice(withReason('resume this conversation', err), { tone: 'error', stay: true, retry: () => again() });
       return null;
     }).then((info) => {
       // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.
