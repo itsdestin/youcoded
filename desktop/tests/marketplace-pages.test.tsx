@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // The marketplace's Pages tab says what it really knows: the pages, no list yet, or a failed read; never an invented empty list.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, renderHook, waitFor } from '@testing-library/react';
 import MarketplacePages, { usePagesBrowse } from '../src/renderer/components/marketplace/MarketplacePages';
 import { PageCatalog } from '../src/main/pages/sharing/page-catalog';
+
+// The shared card reads the install counts and install state from the whole marketplace; neither is under test.
+vi.mock('../src/renderer/components/marketplace/MarketplaceCard', () => ({ default: ({ item }: { item: { entry: { displayName: string } } }) => <div>{item.entry.displayName}</div> }));
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 const give = (browse: unknown) => { (window as any).claude = { pageShare: { browse: vi.fn().mockResolvedValue(browse) } }; };
