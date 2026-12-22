@@ -1,14 +1,15 @@
 // Where a phone's attached files and pasted pictures land, how big uploads may be, and the old-file sweep. The
-// folders are in the app's own folder in home, never inside a project — and not the OS temp folder, which a reboot
-// empties while a file can still be waiting in someone's unsent message.
+// folders are in ~/.cache, never inside a project — and not the OS temp folder, which a reboot empties while a file
+// can still be waiting in someone's unsent message. NOT ~/.youcoded: the guards over the app's own settings cover it,
+// so the assistant would ask before using an attached file and the file viewer would refuse to edit one.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
 /** The folder a phone's uploads are written to (and the one folder, outside every project, a phone may preview). */
-export const uploadDir = (): string => path.join(os.homedir(), '.youcoded', 'uploads');
+export const uploadDir = (): string => path.join(os.homedir(), '.cache', 'youcoded', 'uploads');
 /** The folder pictures pasted on the computer are written to. */
-export const pasteDir = (): string => path.join(os.homedir(), '.youcoded', 'pastes');
+export const pasteDir = (): string => path.join(os.homedir(), '.cache', 'youcoded', 'pastes');
 /** How long a paste or upload is kept: an unsent message can hold one for days. */
 export const ATTACHMENT_MAX_AGE_MS = 7 * 24 * 3600_000;
 

@@ -20,7 +20,7 @@ describe('clipboard:save-image fallback folder', () => {
     vi.spyOn(os, 'homedir').mockReturnValue(scratch);
     vi.resetModules();
     const { shellChannels, cleanupClipboardTemp } = await import('../src/main/ipc/shell');
-    const usual = path.join(scratch, '.youcoded', 'pastes');
+    const usual = path.join(scratch, '.cache', 'youcoded', 'pastes');
     fs.mkdirSync(path.dirname(usual), { recursive: true });
     // Squat the usual name with a plain file so it can never be a private folder.
     fs.writeFileSync(usual, 'x');
