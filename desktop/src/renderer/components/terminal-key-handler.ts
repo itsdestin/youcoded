@@ -4,6 +4,7 @@
 export interface ClipboardTerminal {
   hasSelection(): boolean;
   getSelection(): string;
+  clearSelection(): void;
   paste(text: string): void;
 }
 
@@ -18,7 +19,8 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
     if (!mod || e.shiftKey || e.altKey) return true;
     const key = e.key.toLowerCase();
     if (key === 'c' && terminal.hasSelection()) {
-      navigator.clipboard.writeText(terminal.getSelection()).catch(() => {});
+      // Highlight gone once copied, so the next Ctrl+C stops the program instead of copying again.
+      navigator.clipboard.writeText(terminal.getSelection()).then(() => terminal.clearSelection()).catch(() => {});
       return false;
     }
     if (key === 'v') {
