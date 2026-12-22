@@ -429,7 +429,7 @@ export function checkHooks({ appRoot = APP_ROOT, files = listFiles(appRoot), all
   for (const rel of hookFiles) {
     const text = safeRead(path.join(appRoot, rel));
     const refs = claudeFileRefs(text);
-    // Written by this script, or by a sibling hook script (statusline.sh writes the log the shared preamble rotates).
+    // Written by this script, or by a sibling hook script (statusline.sh both writes and trims its own log).
     const writtenHere = new Set(hookFiles.flatMap((f) => claudeFileRefs(safeRead(path.join(appRoot, f))).filter((r) => r.writes).map((r) => r.name)));
     for (const r of refs) {
       if (r.writes || writtenHere.has(r.name)) continue; // this script is the writer

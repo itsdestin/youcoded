@@ -66,7 +66,7 @@ function stageHookScripts({ stamp, srcDir = HOOK_SRC_DIR, stableDir = stableHook
       return { hookDir: stableDir, copied: false };
     }
     for (const file of fs.readdirSync(srcDir)) {
-      // recursive:true so a future lib/ subdir (statusline.sh sources one) copies too.
+      // recursive so a subdirectory would be staged too
       fs.cpSync(path.join(srcDir, file), path.join(stableDir, file), { recursive: true });
       if (file.endsWith('.sh')) fs.chmodSync(path.join(stableDir, file), 0o755);
     }
