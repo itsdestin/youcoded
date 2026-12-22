@@ -109,7 +109,7 @@ files:
   # Build, CI and developer scripts: the installed app never reads them.
   - "!scripts/{diag,vendor}/**"
   - "!scripts/{after-pack-permissions.cjs,audit-theme-contrast.mjs,build-preload.mjs,chatgpt-cache-summary.mjs,check-mac-signing-keychain.mjs,fetch-office.mjs,first-draw-scroll-probe.mjs,generate-engine-pin.mjs,generate-release-manifest.mjs}"
-  - "!scripts/{hygiene-allowlist.json,hygiene-check.mjs,knip-ratchet.js,make-office-fixtures.py,notarize-mac-installers.mjs,office-packaged-smoke.mjs,office-workbench-server.mjs,patch-mac-signing-keychain.mjs,patch-node-pty.js,patch-xterm-webgl-mipmap.js}"
+  - "!scripts/{hygiene-allowlist.json,hygiene-check.mjs,knip-ratchet.js,make-office-fixtures.py,notarize-mac-installers.mjs,office-packaged-smoke.mjs,office-workbench-server.mjs,patch-mac-signing-keychain.mjs,patch-node-pty.js,patch-xterm-webgl-mipmap.js,patch-markdown-speed.js}"
   - "!scripts/{prune-renderer-tsc.mjs,refresh-bundled-plugin-pins.mjs,run-dev.js,silent-catch-baseline.json,silent-catch-check.mjs,smoke-test.js,stamp-official-build.mjs,verify-mac-signature.sh}"
   - hook-scripts/**/*
   - assets/**/*

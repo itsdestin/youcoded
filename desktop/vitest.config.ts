@@ -3,6 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import react from '@vitejs/plugin-react';
+import { createRequire } from 'node:module';
+
+// Same libraries the app build uses (scripts/patch-markdown-speed.js).
+createRequire(import.meta.url)('./scripts/patch-markdown-speed.js').applyMarkdownSpeedPatch();
 
 // A throwaway HOME and temp folder for each run, created and removed by tests/global-setup.ts.
 // HOME: the real ~/.claude is the running app's live state, and a module can resolve it at import time
