@@ -1,6 +1,6 @@
 // Seam S2: the chat store. On disk under a caller-supplied root; pure library, called by nothing yet.
 //
-// THE ONE INVARIANT. Every acknowledged line is either served byte-identical, or reported as damaged/evicted/rolled back with its bytes still present somewhere under the root; never silently
+// THE ONE INVARIANT. Every acknowledged line is either served byte-identical, or reported as damaged/rolled back with its bytes still present somewhere under the root; never silently
 // absent, never served wrong. No single-file fault and no single crash point may break this, where a file fault is ANY of: rotted bytes, an OLDER valid copy, a valid copy of the same kind that
 // belongs to ANOTHER chat, version, position or id, the file missing, or the file cut short at a clean boundary.
 //
@@ -13,8 +13,7 @@
 // Read the header of inventory.ts first: it holds the invariants, the file kinds and the limits.
 //
 // Honest limits (inventory.ts): (1) a fault that destroys the ONLY copy of some bytes (a body chunk, a control log, an extra) destroys them; the store never serves them wrong and always
-// reports it so a peer's copy can heal it. (2) After an eviction AND the loss of the whole index, the chain values of the evicted lines are gone (the boundary survives in the checkpoint): the kept
-// lines stay served and re-derived from their bodies. (3) Parked appends are provisional. (4) A whole chat folder put back is REPORTED against the high-water record kept outside it (highwater.ts);
+// reports it so a peer's copy can heal it. (2) No line's body is ever dropped on purpose (every device keeps every chat), so a missing body is damage. (3) Parked appends are provisional. (4) A whole chat folder put back is REPORTED against the high-water record kept outside it (highwater.ts);
 // a rollback of the whole store root is undetectable. (5) Two faults are not promised, except that the store repairs every second copy it finds damaged AS IT LOADS.
 //
 // Layout (names computed from validated ids, never from peer strings): <root>/FORMAT, LOCK, highwater/<vhex>.hw, versions/<vhex>/ (meta.json+copy, index.bin, checkpoint.bin, marks.bin, summary.json,
@@ -22,7 +21,7 @@
 //
 // Crash rules: 1. A line exists exactly when its index record is whole and CRC-correct AND its body is on disk. An append writes BODY, fsync, INDEX, fsync, CHECKPOINT slot, fsync, and only then
 // returns; the checkpoint is the independent record of what was acknowledged. 2. Whole-file replacements are temp file + fsync + rename + directory fsync; every NEW directory has its parent fsynced.
-// 3. Multi-step operations (retire, fork, evict, restore) are ordered so that every prefix of their steps is a state open() understands. 4. After any failed operation the cached state of that version is dropped.
+// 3. Multi-step operations (retire, fork) are ordered so that every prefix of their steps is a state open() understands. 4. After any failed operation the cached state of that version is dropped.
 // Recovery: open() NEVER deletes or truncates an acknowledged line, and copies bytes to torn/ (fsynced) before any cut. A bad index tail is cut back (bytes kept); anything else is rebuilt from the bodies
 // keeping every valid record, confirmed against the checkpoint (which, when the bodies reach exactly its chain value, is believed over an older index); a missing/short body costs exactly the lines it held;
 // only an unresolvable disagreement quarantines the whole version (aside/<vhex>-q<n>/, typed `damaged`, the id is retired). A full disk is one typed `disk-full` refusal; reads never write anything that can fail.
@@ -35,12 +34,12 @@ import { acquireLock, type StoreLock } from './lock';
 
 // DESTRUCTIVE-OK(hint): FORMAT is a constant; writing it replaces nothing that is not a constant
 const writeSide0 = (fs: Fs, path: string, text: string): Promise<void> => writeFileAtomic(fs, path, Buffer.from(text));
-import { readCheckpoint, readCheckpointState, appendCheckpoint, writeCheckpoint, type Boundary, type Checkpoint } from './checkpoint';
+import { readCheckpoint, readCheckpointState, appendCheckpoint, writeCheckpoint, type Checkpoint } from './checkpoint';
 import { readSideFor, writeSideFor, keepBadSideFile, formatLine, parseFormat } from './sidefile';
 import { readMarksState, readPartial, setMarks } from './marks';
 import { checkRollback, noteHw, readHw, type HwEnv } from './highwater';
 import { Extras, bytesUnder } from './extras';
-import { asLine, isDiskFull, validateProofShape } from './storeutil';
+import { asLine, isDiskFull } from './storeutil';
 import { chainStep, defaultChainSeeds, hex, unhex, versionTag, type ChainSeedFn, type RuntimeKind } from './chain';
 import { CLASSIFIER_VERSION, analyseLine, initialReplyState, type ReplyEndOptions } from './classify';
 import { HDR, REC, NONE, decodeRecord, indexHeader, recPos, unframeLines, type Rec } from './records';
@@ -48,13 +47,13 @@ import { Parked, parseRejectedName, type RejectReason } from './parked';
 import { openEnv } from './envelope';
 import { Asides } from './asides';
 import { ControlStore, type ControlDamage, type ControlEntry } from './control';
-import type { AppendResult, EvictionProof, Head, ProofVerifier, ScrubReport, StoreOptions, Summary, VerifyReport, VersionId, VersionMeta } from './types';
+import type { AppendResult, Head, ScrubReport, StoreOptions, Summary, VerifyReport, VersionId, VersionMeta } from './types';
 import type { VState } from './vstate';
 import { readMeta, readScrubMark, lineVerifies } from './versionfiles';
 import { buildFork, clearForkFiles } from './fork';
 import { BodyTools, Damaged, NeedsRebuild, chunkPathOf, nextNumbered, type BatchState, type RebuildResult, type SumFacts } from './recovery';
 
-export type { VersionId, ProofVerifier, StoreOptions, VersionMeta, Head, AppendResult, Summary, EvictionProof, VerifyReport, ScrubReport } from './types';
+export type { VersionId, StoreOptions, VersionMeta, Head, AppendResult, Summary, VerifyReport, ScrubReport } from './types';
 
 const DEFAULT_CHUNK = 16 * 1024 * 1024;
 const SCAN_BATCH = 4096;
@@ -85,7 +84,6 @@ export class ChatStore {
   private readonly maxExtrasBytes: number;
   private readonly maxRejectedBytes: number;
   private readonly extras: Extras;
-  private readonly verifier: ProofVerifier;
   /** Stamp written into every index header (M5): classifier version and the one reply-end option that changes records. */
   private readonly stamp: number;
   private readonly versions = new Map<string, VState>();
@@ -112,7 +110,6 @@ export class ChatStore {
     this.replyOpts = o.replyEnd ?? {};
     this.maxExtrasBytes = o.maxExtrasBytes ?? DEFAULT_MAX_EXTRAS;
     this.maxRejectedBytes = o.maxRejectedBytes ?? MAX_REJECTED_BYTES;
-    this.verifier = o.proofVerifier ?? (() => false);
     this.stamp = ((CLASSIFIER_VERSION << 1) | ((this.replyOpts.apiErrorsEndReplies ?? true) ? 1 : 0)) >>> 0;
     this.tools = new BodyTools(this.fs, this.replyOpts);
     this.parkedStore = new Parked(this.fs, this.tools, { maxFiles: this.maxParkedFiles, maxBytes: this.maxParked, maxRejectedBytes: this.maxRejectedBytes, bytesUnder: (p) => this.bytesUnder(p) }, (st, from, lines) => this.applyLines(st, from, lines), (st) => this.ackedEnd(st)?.end ?? 0);
@@ -235,7 +232,7 @@ export class ChatStore {
         // WHY a checkpoint from the very start: "no checkpoint" must always mean a fault, never "nothing was written yet" (review 3, F3)
         const seeds = this.seedFn({ chatId: meta.chatId, version: unhex(key), segment: 0 });
         // DESTRUCTIVE-OK(verified-record): only when no checkpoint exists yet (a new version has none)
-        if (!(await readCheckpoint(this.fs, dir))) await writeCheckpoint(this.fs, dir, { count: 0, stamp: this.stamp, evLines: 0, evBytes: 0, boundary: null, lostRecs: 0, staleBad: null, h: Buffer.from(seeds.raw), c: Buffer.from(seeds.conversation) });
+        if (!(await readCheckpoint(this.fs, dir))) await writeCheckpoint(this.fs, dir, { count: 0, stamp: this.stamp, staleBad: null, h: Buffer.from(seeds.raw), c: Buffer.from(seeds.conversation) });
         await this.fs.fsyncDir(nodePath.join(this.root, 'versions'));
       }));
     });
@@ -292,45 +289,14 @@ export class ChatStore {
     const marks = await readMarksState(this.fs, dir);
     const seeds = this.seedFn({ chatId: meta.chatId, version: unhex(key), segment: 0 });
 
-    // 0. What was evicted ON PURPOSE. The only authority is the eviction state inside the checkpoint (checkpoint.ts), which is rewritten in place at every acknowledgement and carries this
-    // version's identity (review 4: F1, F4, F5). Review 5 removed evicted.json altogether: nothing was ever decided from it except a veto, and the veto is now "the bodies are still all on
-    // disk". Nothing is unlinked here.
     const ckState = await readCheckpointState(this.fs, dir);
     const ck = ckState.ck;
     // 1. The chunk files as they are: holes are allowed here (F3), they are reported below line by line and never hide the lines that are whole.
     let layout = await this.tools.layout(dir);
-    // The eviction in force. Review 5 removed evicted.json; the checkpoint is the record, and the high-water record (written at every eviction and every restore) is its witness, below.
     const hw = await readHw(this.fs, this.root, key);
-    const hv = hw.st.value;
-    let ev = ck && ck.evLines > 0 ? { lines: ck.evLines, bytes: ck.evBytes } : { lines: 0, bytes: 0 };
-    let evB: Boundary | null = ev.lines > 0 ? ck!.boundary : null;
     // 2. The index: only its tail is repaired in place (bytes kept); anything else is NeedsRebuild / Damaged.
-    const lostRecs = ev.lines > 0 && ck ? ck.lostRecs : 0;
-    const ix = await this.tools.settleIndex(dir, ev, layout, this.stamp, lostRecs);
+    const ix = await this.tools.settleIndex(dir, layout, this.stamp);
     let { count, last } = ix;
-    // WHY the high-water record here (review 5, F5 and the review 4 veto): the checkpoint can come back OLDER than the truth.
-    //  - it names FEWER evicted lines than were really dropped (a later eviction was forgotten): the lines in between read as damaged. The high-water record remembers the newer eviction. It is
-    //    believed only when PROVEN against the disk: the index record of its last evicted line ends exactly at its byte count, and not one byte of [what the checkpoint says, what the record
-    //    says) exists in any chunk file (the bodies really are gone).
-    //  - it names MORE evicted lines than the high-water record (a restore undid the eviction and an old checkpoint brought it back): when the bodies in between are all on disk the lower value stands,
-    //    so those lines are served, never relabelled "proven held elsewhere". A wrong choice here is harmless (a body that is present is served); with no record the checkpoint's eviction stands (a chat in
-    //    ONE chunk file has every body present after a genuine eviction).
-    // Nothing is unlinked on the word of either record.
-    if (hv && hv.evLines > ev.lines && hv.evLines <= count && hv.evBytes > ev.bytes) {
-      // the first byte the checkpoint thinks is kept is in no chunk file (a chunk that straddles the newer boundary starts below it and still holds the lines past it: that is how a genuine eviction looks)
-      const covered = this.tools.gapStart(layout, ev.bytes, hv.evBytes) !== ev.bytes;
-      const r = covered ? null : decodeRecord(await this.readAt(this.ixPath(dir), recPos(hv.evLines - 1), REC), 0);
-      if (r && r.offset + r.len === hv.evBytes && (lostRecs === 0 || hv.evLines > lostRecs)) {
-        ev = { lines: hv.evLines, bytes: hv.evBytes };
-        evB = { h: Buffer.from(r.h), c: Buffer.from(r.c), convCount: r.convCount, candN: r.candN, candId: r.candId };
-      }
-    } else if (hv && ev.lines > 0 && hv.evLines < ev.lines && this.tools.gapStart(layout, hv.evBytes, ev.bytes) === null) {
-      if (hv.evLines === 0) { ev = { lines: 0, bytes: 0 }; evB = null; }
-      else {
-        const r = hv.evLines <= count && hv.evLines > lostRecs ? decodeRecord(await this.readAt(this.ixPath(dir), recPos(hv.evLines - 1), REC), 0) : null;
-        if (r && r.offset + r.len === hv.evBytes) { ev = { lines: hv.evLines, bytes: hv.evBytes }; evB = { h: Buffer.from(r.h), c: Buffer.from(r.c), convCount: r.convCount, candN: r.candN, candId: r.candId }; }
-      }
-    }
     // an index SHORTER than the checkpoint lost records (an older copy, a cut at a record boundary): re-derive it before anything is decided from it
     if (ck && ck.count > count) throw new NeedsRebuild('the index is shorter than the checkpoint');
     // N1: a record that disagrees with the checkpoint means the index (a foreign or damaged one), not the body, is what is wrong. WHY BEFORE the surplus cut below
@@ -342,21 +308,13 @@ export class ChatStore {
     }
     // An index AHEAD of the checkpoint is a crash between the index write and the checkpoint write (the body and index are written first, the checkpoint last): the lines are whole and are caught up to.
     // (An older checkpoint is a PREFIX of the truth: it agrees with the index at its own count, which the check above proved, and is then restated level with the head by restoreRedundancy.)
-    // the eviction record must agree with the index record of its last line (an independent, checksummed record)
-    if (ev.lines > 0) {
-      const r = decodeRecord(await this.readAt(this.ixPath(dir), recPos(ev.lines - 1), REC), 0);
-      if (!r) throw new NeedsRebuild(`record ${ev.lines - 1} fails its checksum`);
-      if (r.offset + r.len !== ev.bytes) throw new NeedsRebuild('the index disagrees with the eviction record');
-      // review 5, F4: the checkpoint's boundary state must be this record's chain state; a disagreement means the record (or the checkpoint) is wrong: re-derive from what can be confirmed
-      if (evB && !(r.h.equals(evB.h) && r.convCount === evB.convCount)) throw new NeedsRebuild('the index disagrees with the checkpoint at the eviction boundary');
-    }
     // the conversation chain's staleness lives in the checkpoint stamp (review 5: stale-conv.json is gone), with the unhealed line in `staleBad`
     const staleConv = ck !== null && ck.stamp === ((this.stamp ^ 0x80000000) >>> 0);
-    // N4: the evicted bodies are back, so the conversation chain can be recomputed now
-    if (staleConv && ev.lines === 0) {
+    // N4: a chain marked stale is recomputed once that is possible
+    if (staleConv) {
       // WHY not always (review 3): the chain is also stale while a rotted line is not healed yet (`staleBad` says which). Rebuilding then changes nothing and would loop.
       const bad = ck!.staleBad;
-      if (bad === null || bad >= count || (await lineVerifies(this.fs, dir, layout.chunks, bad, seeds.raw))) throw new NeedsRebuild('evicted bodies are back or the rotted line was healed: recompute the conversation chain');
+      if (bad === null || bad >= count || (await lineVerifies(this.fs, dir, layout.chunks, bad, seeds.raw))) throw new NeedsRebuild('the rotted line was healed: recompute the conversation chain');
     }
     let bodyEnd = last ? last.offset + last.len : 0;
     let deferred: VState['deferred'] = ix.tailDeferred ? { trimTo: null, indexTail: true, partial: null } : null;
@@ -384,15 +342,15 @@ export class ChatStore {
     // surplus chunk files (only possible while a trim is deferred) are not part of the version
     const chunks = deferred && deferred.trimTo !== null ? layout.chunks.filter((c) => c < bodyEnd || c === layout.chunks[0]) : layout.chunks;
 
-    // Lines whose body is not on disk (F3, F4): a hole in the chunk files from the eviction point on. Reported as damaged from the first such line; every line
-    // that lies wholly inside a chunk file is still served. A hole below the eviction point is nothing (those bodies were dropped on purpose).
+    // Lines whose body is not on disk (F3, F4): a hole in the chunk files is damage, always (no line's body is ever dropped on purpose). Reported from the first such line; every line
+    // that lies wholly inside a chunk file is still served.
     let badLine: number | null = null;
-    if (count > ev.lines) {
-      const gs = this.tools.gapStart(layout, ev.bytes, bodyEnd);
-      if (gs !== null) badLine = await this.tools.firstLineEndingAfter(dir, ev.lines, count, gs);
+    if (count > 0) {
+      const gs = this.tools.gapStart(layout, 0, bodyEnd);
+      if (gs !== null) badLine = await this.tools.firstLineEndingAfter(dir, 0, count, gs);
     }
     // A line whose body no longer matches its chain value (checked cheaply for the last line only; the rolling scrub does the rest).
-    if (badLine === null && count > ev.lines && last) {
+    if (badLine === null && last) {
       const prevH = count > 1 ? (await this.recAtDir(dir, count - 2)).h : seeds.raw;
       const cs = chunks.filter((c) => c <= last!.offset).pop();
       const line = cs === undefined ? Buffer.alloc(0) : await this.readAt(chunkPathOf(dir, cs), last.offset - cs, last.len);
@@ -404,7 +362,7 @@ export class ChatStore {
       h: last ? last.h : Buffer.from(seeds.raw), c: last ? last.c : Buffer.from(seeds.conversation),
       convCount: last ? last.convCount : 0, bodyEnd,
       rs: last ? { cand: last.candN === NONE ? null : { n: last.candN, id: last.candId } } : initialReplyState(),
-      evictedLines: ev.lines, evictedBytes: ev.bytes, evB, lostRecs, staleBad: ck ? ck.staleBad : null,
+      staleBad: ck ? ck.staleBad : null,
       chunks, tailShort: layout.chunks.length > 0 && layout.phys < bodyEnd, replyEndsCache: null, summarySavedAt: 0,
       summary: { title: null, model: null, cwd: null, lastAppendMs: null, lines: 0 },
       badLine, scrubMark: 0, passEnd: 0, ck: ckState, deferred, summaryDirty: false, indexNeedsInit: !!ix.needsInit,
@@ -434,19 +392,19 @@ export class ChatStore {
       const want = this.ckOf(st);
       const cur = st.ck.ck;
       // DESTRUCTIVE-OK(verified-record): the head's chain values come from the CRC-checked index record and the load checks above; a lagging or damaged slot is replaced, a statement AHEAD of the index never reaches here
-      if (!cur || cur.count !== st.count || cur.stamp !== want.stamp || cur.evLines !== want.evLines || cur.evBytes !== want.evBytes || cur.lostRecs !== want.lostRecs || cur.staleBad !== want.staleBad || st.ck.slotsOk < 2) await writeCheckpoint(this.fs, st.dir, want, st.ck);
+      if (!cur || cur.count !== st.count || cur.stamp !== want.stamp || cur.staleBad !== want.staleBad || st.ck.slotsOk < 2) await writeCheckpoint(this.fs, st.dir, want, st.ck);
     } catch (e) { if (!isDiskFull(e)) throw e; }
   }
 
-  /** The checkpoint statement for what `st` holds now (`over` changes single fields: a new head, a new eviction state). One place, so no site can forget the boundary or the stale bit. */
+  /** The checkpoint statement for what `st` holds now (`over` changes single fields: a new head). One place, so no site can forget the stale bit. */
   private ckOf(st: VState, over: Partial<Checkpoint> = {}): Checkpoint {
-    return { count: st.count, stamp: st.staleConv ? (this.stamp ^ 0x80000000) >>> 0 : this.stamp, evLines: st.evictedLines, evBytes: st.evictedBytes, boundary: st.evictedLines > 0 ? st.evB : null, lostRecs: st.evictedLines > 0 ? st.lostRecs : 0, staleBad: st.staleConv ? st.staleBad : null, h: st.h, c: st.c, ...over };
+    return { count: st.count, stamp: st.staleConv ? (this.stamp ^ 0x80000000) >>> 0 : this.stamp, staleBad: st.staleConv ? st.staleBad : null, h: st.h, c: st.c, ...over };
   }
 
   // ---- high-water record (highwater.ts: ChatStore only forwards, the record is advisory) ------------
   private hwEnv(): HwEnv { return { fs: this.fs, root: this.root, readRecordHash: async (st, n) => { const r = decodeRecord(await this.readAt(this.ixPath(st.dir), recPos(n - 1), REC), 0); return r ? hex(r.h) : null; } }; }
   private checkRollback(st: VState): Promise<void> { return checkRollback(this.hwEnv(), st); }
-  private noteHw(st: VState, force = false, restored = false): Promise<void> { return noteHw(this.hwEnv(), st, force, restored); }
+  private noteHw(st: VState, force = false): Promise<void> { return noteHw(this.hwEnv(), st, force); }
 
   // ---- index and body recovery (recovery.ts: settleIndex, rebuildIndex) --------------------------------
   private async rebuildIndex(key: string, reason: string): Promise<RebuildResult> {
@@ -468,7 +426,7 @@ export class ChatStore {
 
   // ---- rolling scrub (H3, N3) ------------------------------------------------------------------------
   /**
-   * Verify a bounded slice, continuing from a persisted mark: index records (checksum, continuity) and, for lines that still have bodies, the body bytes against the chain. A bad index record
+   * Verify a bounded slice, continuing from a persisted mark: index records (checksum, continuity) and, the body bytes against the chain. A bad index record
    * throws NeedsRebuild; a body that does not match its chain value sets `badLine` (a resend heals it) and the mark stays at it. DETECTION BOUND (N3): a pass covers lines [0, passEnd) where passEnd
    * is the head when the pass STARTED, then the next call starts a new pass at 0 however much was appended meanwhile, so growth never keeps old rot from being found.
    */
@@ -478,7 +436,6 @@ export class ChatStore {
     if (st.passEnd > st.count) st.passEnd = st.count;                // the version got shorter (a cut)
     if (st.scrubMark > st.passEnd) st.scrubMark = st.passEnd;
     if (st.scrubMark >= st.passEnd) { st.scrubMark = 0; st.passEnd = st.count; }   // pass finished: start the next
-    if (st.scrubMark < this.firstRealSlot(st)) st.scrubMark = Math.min(this.firstRealSlot(st), st.passEnd);   // review 5: slots before the stand-in record hold nothing to check
     const end = st.passEnd;
     let n = st.scrubMark; const startN = n;
     let bytes = 0; let recs = 0;
@@ -491,7 +448,7 @@ export class ChatStore {
         const buf = await f.read(recPos(n), take * REC);
         // records first: a bad one must be reported as repairable index damage before any body read trips over it
         for (let i = 0; i < take; i++) if (!decodeRecord(buf, i * REC)) throw new NeedsRebuild(`record ${n + i} fails its checksum`);
-        const lo = Math.max(n, st.evictedLines);
+        const lo = n;
         // WHY the fallback (review 4, F3): a hole in the chunk files makes a batch read fail as a whole. Find the first line that cannot be read, serve the checks for
         // the whole lines before it, and flag it like any line whose bytes do not match (`badLine`; a correct resend heals it).
         let bodies: Buffer[] = [];
@@ -509,7 +466,7 @@ export class ChatStore {
         for (let i = 0; i < take; i++) {
           const r = decodeRecord(buf, i * REC)!;
           if (prev && r.offset !== prev.offset + prev.len) throw new NeedsRebuild(`record ${n + i} breaks the byte offsets`);
-          if (n + i >= st.evictedLines) {
+          {
             const body = bodies[n + i - lo];
             if (body.length !== r.len || !chainStep(h, body).equals(r.h)) {
               st.badLine = st.badLine === null ? n + i : Math.min(st.badLine, n + i);
@@ -560,7 +517,7 @@ export class ChatStore {
 
   /**
    * Raw chain value after `n` lines (n = 0 is the seed), or null when the store has fewer than n lines
-   * (a documented "not there", not an error). Works for evicted lines.
+   * (a documented "not there", not an error).
    */
   hashAt(version: VersionId, segment: number, n: number): Promise<string | null> {
     return this.guard(() => {
@@ -569,7 +526,6 @@ export class ChatStore {
         const st = await this.state(version);
         if (!Number.isSafeInteger(n) || n < 0 || n > st.count) return null;
         if (n === 0) return hex(st.seeds.raw);
-        if (n < this.firstRealSlot(st)) throw new StoreError('evicted', `line ${n}: the chain value of this evicted line was lost with the index`);
         const f = await this.fs.open(this.ixPath(st.dir), { create: false });
         try { return hex(this.mustRec(await f.read(recPos(n - 1), REC)).h); } finally { await f.close(); }
       });
@@ -577,10 +533,10 @@ export class ChatStore {
   }
 
   /**
-   * Lines [from, to), as raw bytes with their newlines, each checked against the chain (H3); `evicted` when
-   * any of them has no body here. A range past the head is refused (L4), not silently clamped.
+   * Lines [from, to), as raw bytes with their newlines, each checked against the chain (H3). A range past the head is refused (L4), not silently clamped.
    * NOTE FOR CALLERS (review 6, B4): a `corrupt` throw here is the damage signal; head().damagedFromLine can still be null until the next scrub, so a screen must not decide "healthy" from head() alone.
    */
+  // WHY the type still names 'evicted': no line is ever let go any more, so this never answers it, but the move code (being redesigned) still tests for it. Drop it with those tests.
   read(version: VersionId, segment: number, from: number, to: number): Promise<Buffer[] | 'evicted'> {
     return this.guard(() => {
       this.checkSegment(segment);
@@ -589,7 +545,6 @@ export class ChatStore {
         if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from) throw new StoreError('bad-argument', 'range');
         if (to > st.count) throw new StoreError('bad-argument', `range ends at ${to}, the head is ${st.count}`);
         if (from >= to) return [];
-        if (from < st.evictedLines) return 'evicted';
         this.assertServable(st, from, to);
         return this.readRange(st, from, to, true);
       });
@@ -604,7 +559,6 @@ export class ChatStore {
     for (;;) {
       const batch = await this.exclusive(async () => {
         const st = await this.state(version);
-        if (cursor < this.firstRealSlot(st)) throw new StoreError('evicted', `line ${cursor}: the index records of the evicted lines were lost`);
         const out: { line: number; bytes: Buffer }[] = [];
         const f = await this.fs.open(this.ixPath(st.dir), { create: false });
         let n = cursor;
@@ -615,7 +569,6 @@ export class ChatStore {
             for (let i = 0; i < take && out.length < batchLines; i++, n++) {
               const r = this.mustRec(buf, i * REC);
               if (!r.conversation) continue;
-              if (n < st.evictedLines) throw new StoreError('evicted', `line ${n}`);
               this.assertServable(st, n, n + 1);
               out.push({ line: n, bytes: (await this.readRange(st, n, n + 1, true))[0] });
             }
@@ -672,9 +625,6 @@ export class ChatStore {
     if (hex(h).slice(0, 16) !== need.hash) await this.asides.quarantineOrReport(key, `the lines refilled below the recorded head ${need.end} differ from the acknowledged ones`);
   }
 
-  /** Slots [0, lostRecs) of the index hold no real record (review 5, F4); every scan starts at this slot. 0 normally. */
-  private firstRealSlot(st: VState): number { return st.evictedLines > 0 ? st.lostRecs : 0; }
-
   private mustRec(buf: Buffer, pos = 0): Rec {
     const r = decodeRecord(buf, pos);
     if (!r) throw new StoreError('corrupt', 'index record failed its checksum');
@@ -682,7 +632,7 @@ export class ChatStore {
   }
 
   /**
-   * Read lines [from, end) from body chunks. Caller holds the lock and has checked eviction. With `verify`
+   * Read lines [from, end) from body chunks. Caller holds the lock. With `verify`
    * each line's bytes are hashed against the chain value in its index record (one SHA-256 over bytes already
    * read; the only extra I/O is the one record before `from`): a mismatch flags the line and throws `corrupt`.
    */
@@ -774,13 +724,8 @@ export class ChatStore {
   /** The overlap check and the write. Lock held. */
   private async applyLines(st: VState, fromLine: number, lines: Buffer[]): Promise<'ok' | 'not-a-prefix'> {
     const overlap = Math.min(lines.length, st.count - fromLine);
-    // review 5: lines below the stand-in record have no chain value to compare with (their records were lost); they are evicted, a peer holds them, and nothing is written for them
-    const L = this.firstRealSlot(st);
-    if (overlap > 0 && fromLine < L) {
-      return this.applyLines(st, L, lines.slice(L - fromLine));
-    }
     if (overlap > 0) {
-      // WHY compare chain values first: it works for evicted bodies too, and a chain step over the
+      // WHY compare chain values first: a chain step over the
       // incoming line equals the stored value exactly when the bytes are identical (and everything before them).
       const f = await this.fs.open(this.ixPath(st.dir), { create: false });
       try {
@@ -797,7 +742,7 @@ export class ChatStore {
       } finally { await f.close(); }
       // WHY then compare the stored BYTES (H3): the chain check above only proves the index agrees with the
       // incoming line. If the body bytes on disk differ, answering `ok` would leave the damage in place.
-      await this.repairBodies(st, fromLine, lines.slice(0, overlap), st.evictedLines);
+      await this.repairBodies(st, fromLine, lines.slice(0, overlap));
       // WHY (review 4): `ok` for lines that are already stored is an ACKNOWLEDGEMENT, and the checkpoint is the record of what was acknowledged. Lines can sit beyond it: an append
       // that failed on a full disk wrote them but not its statement, and the reload could not repair that (a read never fails for lack of space). The statement is written now,
       // before the answer; if that fails the caller gets the error, not an `ok`.
@@ -811,14 +756,14 @@ export class ChatStore {
   }
 
   /**
-   * For lines [from, from+good.length) (below `floor` nothing is expected: evicted lines have no body): make the stored bytes the chain-correct ones.
+   * For lines [from, from+good.length): make the stored bytes the chain-correct ones.
    *  - a line whose bytes differ: the bad bytes are kept under healed/ first, then overwritten in place;
    *  - a line whose bytes are NOT THERE (a missing or short chunk file, review 4 F3/F4): written back, coalesced into runs, into the chunk file that holds or
    *    touches that place, or into a new chunk file named by the line's own offset. No file is ever recreated from zeros and no other line is touched.
-   * The caller has already checked every `good` line against the index's chain values (applyLines, restoreBody).
+   * The caller has already checked every `good` line against the index's chain values (applyLines).
    */
-  private async repairBodies(st: VState, from: number, good: Buffer[], floor: number): Promise<void> {
-    const lo = Math.max(from, floor); const hiLine = from + good.length;
+  private async repairBodies(st: VState, from: number, good: Buffer[]): Promise<void> {
+    const lo = from; const hiLine = from + good.length;
     let run: { offset: number; parts: Buffer[]; len: number } | null = null;
     let wrote = false;
     const flush = async (): Promise<void> => { if (run) { const r = run; run = null; wrote = true; await this.writeAt(st, r.offset, Buffer.concat(r.parts)); } };
@@ -863,11 +808,11 @@ export class ChatStore {
     if (gb !== null) st.badLine = st.badLine === null ? gb : Math.min(st.badLine, gb);
   }
 
-  /** The first line whose bytes are not in any chunk file (a hole from the eviction point on), or null. */
+  /** The first line whose bytes are not in any chunk file (a hole), or null. */
   private async gapBadLine(st: VState): Promise<number | null> {
-    if (st.count <= st.evictedLines) return null;
-    const gs = this.tools.gapStart(await this.tools.layout(st.dir), st.evictedBytes, st.bodyEnd);
-    return gs === null ? null : this.tools.firstLineEndingAfter(st.dir, st.evictedLines, st.count, gs);
+    if (st.count === 0) return null;
+    const gs = this.tools.gapStart(await this.tools.layout(st.dir), 0, st.bodyEnd);
+    return gs === null ? null : this.tools.firstLineEndingAfter(st.dir, 0, st.count, gs);
   }
 
   /**
@@ -1047,7 +992,7 @@ export class ChatStore {
         const out: number[] = [];
         const f = await this.fs.open(this.ixPath(st.dir), { create: false });
         try {
-          for (let n = this.firstRealSlot(st); n < st.count; n += SCAN_BATCH) {   // (a lost prefix's reply ends are unknown: documented limit)
+          for (let n = 0; n < st.count; n += SCAN_BATCH) {
             const take = Math.min(SCAN_BATCH, st.count - n);
             const buf = await f.read(recPos(n), take * REC);
             for (let i = 0; i < take; i++) { const r = this.mustRec(buf, i * REC); if (r.confirms !== NONE) out.push(r.confirms); }
@@ -1070,7 +1015,7 @@ export class ChatStore {
     let n = 0;
     const f = await this.fs.open(this.ixPath(st.dir), { create: false });
     try {
-      for (let at = this.firstRealSlot(st); at < st.count; at += SCAN_BATCH) {
+      for (let at = 0; at < st.count; at += SCAN_BATCH) {
         const take = Math.min(SCAN_BATCH, st.count - at);
         const buf = await f.read(recPos(at), take * REC);
         for (let i = 0; i < take; i++) if (this.mustRec(buf, i * REC).confirms !== NONE) n++;
@@ -1084,7 +1029,7 @@ export class ChatStore {
     st.summarySavedAt = st.count; st.summaryDirty = false;
   }
 
-  /** Load the saved summary and replay any lines it has not seen (needs their bodies; stays stale if evicted). */
+  /** Load the saved summary and replay any lines it has not seen (needs their bodies). */
   private async loadSummary(st: VState): Promise<void> {
     const r = await readSideFor(this.fs, nodePath.join(st.dir, 'summary.json'), { role: 'summary', key: st.key });
     let from = 0;
@@ -1101,12 +1046,11 @@ export class ChatStore {
     const sum = { ...st.summary };
     const f = await this.fs.open(this.ixPath(st.dir), { create: false });
     try {
-      for (let n = Math.max(from, this.firstRealSlot(st)); n < st.count; n += SCAN_BATCH) {
+      for (let n = from; n < st.count; n += SCAN_BATCH) {
         const take = Math.min(SCAN_BATCH, st.count - n);
         const buf = await f.read(recPos(n), take * REC);
         for (let i = 0; i < take; i++) {
           if (!this.mustRec(buf, i * REC).fact) continue;
-          if (n + i < st.evictedLines) continue; // body gone: the fact stays as last saved
           // WHY unverified read: a summary is a convenience; one damaged line must not make the whole version unloadable
           // WHY the catch (review 4): a line whose body is not on disk (a hole in the chunk files) leaves its fact as last saved; it must not make the version unloadable
           let body: Buffer;
@@ -1121,7 +1065,7 @@ export class ChatStore {
     st.summary = { ...sum, lines: st.count };
     // WHY the lines after the saved ones are looked at for their time too (review F3): the catch-up above replays only lines that changed a fact, so a crash that lost the summary write would otherwise keep a time older than the newest message
     if (from > 0) {
-      const t = await this.lineTimeOf(st, Math.max(from, st.evictedLines, st.count - 64), st.count);
+      const t = await this.lineTimeOf(st, Math.max(from, st.count - 64), st.count);
       const next = newestTime(st.summary.lastLineMs ?? null, t);
       if (next !== (st.summary.lastLineMs ?? null)) { st.summary.lastLineMs = next; st.summaryDirty = true; }
     }
@@ -1183,7 +1127,7 @@ export class ChatStore {
     if (this.lineTimeTriedAt.get(st) !== undefined && st.count - (this.lineTimeTriedAt.get(st) as number) < 64) return;
     this.lineTimeTriedAt.set(st, st.count);
     // WHY one ranged read, bounded by bytes (reviews E3, F2): a line can be megabytes, so nothing past about 4 MiB is looked at, and the lines are read together rather than one call each
-    const best = await this.lineTimeOf(st, Math.max(st.evictedLines, st.count - 64), st.count);
+    const best = await this.lineTimeOf(st, Math.max(0, st.count - 64), st.count);
     // WHY saved (marked for the next summary write): found once, not again on every open
     if (best !== null) { st.summary.lastLineMs = best; st.summaryDirty = true; }
   }
@@ -1225,7 +1169,7 @@ export class ChatStore {
   // ---- forking a version (a takeover) -------------------------------------------------------------
   /**
    * TAKEOVER = FORK (restructure). A version folder never shortens and never changes history; when a new host takes a chat over from line `fromLine`, the store builds a NEW version folder `child`
-   * holding the verified lines [0, fromLine) of `parent` (a plain COPY, not hard links: a scrub or restoreBody writes chunk files in place) and the new host appends to that. The parent is not
+   * holding the verified lines [0, fromLine) of `parent` (a plain COPY, not hard links: a scrub or a resend writes chunk files in place) and the new host appends to that. The parent is not
    * touched at all: it IS the kept other ending (design section 2: a leftover different ending is kept as a second version, never merged, never deleted), and the old host's late lines still address
    * it. Idempotent: the same call again returns `created: false` once the child exists with the same first `fromLine` lines.
    *
@@ -1233,7 +1177,7 @@ export class ChatStore {
    * rule to use: it hashes the parent id, the fork line, the chain value there and a token every device agrees on (the id of the control-log entry that records the takeover).
    * The caller also owns: the control entry that says which version is current (the store has no "current version"), and a retention rule for abandoned forks (each is a full copy of the prefix).
    *
-   * Refused (typed): the parent has evicted lines (`evicted`: restoreBody first, a copy needs the bodies), the parent is damaged or rolled back anywhere below `fromLine` (`corrupt`), `fromLine` is past
+   * Refused (typed): the parent is damaged or rolled back anywhere below `fromLine` (`corrupt`), `fromLine` is past
    * the head (`bad-argument`), the child id already exists with another parent or another prefix (`version-conflict`), the child id is retired (`damaged`), a custom seed rule that depends on the
    * version id (`bad-argument`: the copied chain values would not be valid under the child's seed).
    *
@@ -1270,7 +1214,6 @@ export class ChatStore {
           if (cs.count < fromLine || !(await this.stateAtLine(cs, fromLine)).h.equals(want)) throw new StoreError('version-conflict', 'the child id exists and does not start with the same lines');
           return { lines: fromLine, created: false };
         }
-        if (st.evictedLines > 0) throw new StoreError('evicted', 'the parent has evicted lines; restoreBody them first');
         if (st.staleConv) throw new StoreError('corrupt', 'the parent\'s conversation chain is stale; nothing is copied from it');
         const cseeds = this.seedFn({ chatId: st.meta.chatId, version: unhex(ck), segment: 0 });
         if (!cseeds.raw.equals(st.seeds.raw) || !cseeds.conversation.equals(st.seeds.conversation)) throw new StoreError('bad-argument', 'the chain seed depends on the version id: a fork cannot reuse the parent\'s chain values');
@@ -1301,176 +1244,6 @@ export class ChatStore {
     });
   }
 
-  // ---- eviction ------------------------------------------------------------------------------------
-  /**
-   * Drop line BODIES (never chain values) for lines [0, proof.through). The caller's ProofVerifier decides whether the proof is genuine (default: refuses everything); the store also checks it is
-   * BOUND to this version, line count and chain value, that holders are distinct, and that the bytes about to be dropped still match the chain. The record is the checkpoint's (with the boundary state).
-   */
-  evictBody(version: VersionId, proof: EvictionProof): Promise<{ evictedLines: number; freedBytes: number }> {
-    return this.guard(() => {
-      const key = this.keyOf(version);
-      return this.exclusive(() => this.mutate(key, async () => {
-        const st = await this.state(version);
-        validateProofShape(proof);
-        if (proof.version !== key) throw new StoreError('bad-proof', 'proof is for another version');
-        for (const a of proof.acks) {
-          if (a.version !== key) throw new StoreError('bad-proof', `acknowledgement by ${a.holder} is for another version`);
-          if (a.lines !== proof.through) throw new StoreError('bad-proof', `acknowledgement by ${a.holder} is for another line count`);
-          if (a.hash !== proof.hash) throw new StoreError('bad-proof', `acknowledgement by ${a.holder} is for another chain value`);
-        }
-        if (proof.through > st.count) throw new StoreError('bad-proof', 'proof is for lines this store does not have');
-        const mine = hex((await this.stateAtLine(st, proof.through)).h);
-        if (mine !== proof.hash) throw new StoreError('bad-proof', 'proof does not match this store\'s chain (stale or foreign)');
-        let genuine = false;
-        try { genuine = (await this.verifier(proof, { version: key, chatId: st.meta.chatId, lines: proof.through, hash: proof.hash })) === true; } catch { genuine = false; }
-        if (!genuine) throw new StoreError('bad-proof', 'proof was not accepted by the verifier');
-        if (proof.through <= st.evictedLines) {
-          // Nothing new to evict. A kill between the eviction record and the unlinks leaves chunk files that lie wholly below the evicted bytes; load never removes them
-          // (review 4, F1: only a CURRENT proof may justify an unlink). This proof is current and bound to this chain value, so it finishes that job.
-          const f0 = await this.fs.open(this.ixPath(st.dir), { create: false });
-          let upTo: number; try { const r = this.mustRec(await f0.read(recPos(proof.through - 1), REC)); upTo = r.offset + r.len; } finally { await f0.close(); }
-          return { evictedLines: st.evictedLines, freedBytes: await this.dropChunksBelow(st, upTo) };
-        }
-        // never drop the last good copy of bytes that no longer match their chain value
-        const bad = await this.firstBadBody(st, st.evictedLines, proof.through);
-        if (bad !== null) throw new StoreError('corrupt', `line ${bad}: body bytes do not match the chain; not evicting`);
-        const f = await this.fs.open(this.ixPath(st.dir), { create: false });
-        let byteAt: number; let br: Rec;
-        try { br = this.mustRec(await f.read(recPos(proof.through - 1), REC)); byteAt = br.offset + br.len; } finally { await f.close(); }
-        // 1. the eviction record, inside the checkpoint (both slots, atomic enough: each slot is its own checksummed write), WITH the chain state at the boundary (review 5, F4) 2. the high-water record
-        // (so an older checkpoint that comes back later can be told the bodies really were dropped, F5) 3. unlink the chunks wholly below it. A kill between 1 and 3 leaves chunk files that a later proof
-        // removes; nothing is ever removed on load.
-        const boundary: Boundary = { h: Buffer.from(br.h), c: Buffer.from(br.c), convCount: br.convCount, candN: br.candN, candId: br.candId };
-        // DESTRUCTIVE-OK(verified-record): a proven eviction; `byteAt` is read from the checksummed index record of the last evicted line; the new statement keeps the head's own chain values
-        await writeCheckpoint(this.fs, st.dir, this.ckOf(st, { evLines: proof.through, evBytes: byteAt, boundary }), st.ck);
-        st.evictedLines = proof.through; st.evictedBytes = byteAt; st.evB = boundary;
-        await this.noteHw(st, true);
-        const freed = await this.dropChunksBelow(st, byteAt);
-        return { evictedLines: st.evictedLines, freedBytes: freed };
-      }));
-    });
-  }
-
-  /** Unlink the chunk files that lie wholly below byte `upTo` (the caller holds a proof that justifies it). Returns the bytes freed. */
-  private async dropChunksBelow(st: VState, upTo: number): Promise<number> {
-    let freed = 0; const keep: number[] = [];
-    for (let i = 0; i < st.chunks.length; i++) {
-      const end = i + 1 < st.chunks.length ? st.chunks[i + 1] : st.bodyEnd;
-      // DESTRUCTIVE-OK(verified-record): the CALLER'S proof (this very call: evictBody, or a later proof that finishes an interrupted eviction) was accepted by the verifier and bound to this chain value; load never reaches here, so no marker that was merely true once can unlink a body
-      if (end <= upTo) { freed += end - st.chunks[i]; await this.fs.unlink(this.chunkPath(st, st.chunks[i])); } else keep.push(st.chunks[i]);
-    }
-    if (keep.length !== st.chunks.length) await this.fs.fsyncDir(st.dir);
-    st.chunks = keep;
-    return freed;
-  }
-
-  /** First line in [from, to) whose body bytes do not hash to its recorded chain value, or null. */
-  private async firstBadBody(st: VState, from: number, to: number): Promise<number | null> {
-    let h: Buffer = from === 0 ? st.seeds.raw : (await this.stateAtLine(st, from)).h;
-    const f = await this.fs.open(this.ixPath(st.dir), { create: false });
-    try {
-      for (let n = from; n < to; n += 256) {
-        const take = Math.min(256, to - n);
-        const buf = await f.read(recPos(n), take * REC);
-        const bodies = await this.readRange(st, n, n + take, false);
-        for (let i = 0; i < take; i++) {
-          const r = this.mustRec(buf, i * REC);
-          h = chainStep(h, bodies[i]);
-          if (bodies[i].length !== r.len || !h.equals(r.h)) return n + i;
-        }
-      }
-    } finally { await f.close(); }
-    return null;
-  }
-
-  /**
-   * Bring evicted bodies back, and repair every other line the caller supplied that has no body. `lines` must be lines 0.. (at least the evicted prefix); EVERY line supplied up to the head is
-   * checked against the stored chain before anything is written. Chunk file first, marker last (crash rule 3). Review 5, F5: ONE call restores everything it was given. With the whole index lost
-   * after an eviction (`lostRecs`) the prefix is checked as ONE chain against the boundary the checkpoint kept, and the index is re-derived from the bodies on the next load.
-   */
-  restoreBody(version: VersionId, lines: Uint8Array[]): Promise<{ restoredLines: number }> {
-    return this.guard(() => {
-      const key = this.keyOf(version);
-      const ls = lines.map(asLine);
-      return this.exclusive(() => this.mutate(key, async () => {
-        const st = await this.state(version);
-        // WHY the second mode (review 4): the eviction record can be LOST (a missing, damaged or older checkpoint) while the bodies really are gone. The store then reports those lines
-        // damaged, and a caller who asks for the bodies back must get them: with no eviction in force, "restore" repairs whatever lines the caller supplies that are not on disk.
-        const upto = Math.min(ls.length, st.count);
-        let E = st.evictedLines;
-        if (E === 0) {
-          if ((await this.gapBadLine(st)) === null) return { restoredLines: 0 };
-          E = upto;
-          if (E === 0) return { restoredLines: 0 };
-        }
-        if (ls.length < E) throw new StoreError('bad-argument', 'need every evicted line, from line 0');
-        const N = Math.max(E, upto);                       // everything supplied, up to the head
-        const L = st.evictedLines > 0 ? st.lostRecs : 0;   // slots [0, L) hold no real record
-        // the restored region is [0, S) where S is where the earliest surviving chunk starts (or the end of data)
-        const S = st.chunks.length ? st.chunks[0] : st.bodyEnd;
-        const f = await this.fs.open(this.ixPath(st.dir), { create: false });
-        const parts: Buffer[] = []; let h: Buffer = st.seeds.raw; let preLen = 0;
-        try {
-          if (L > 0) {
-            // the lost prefix: one chain over all of it, compared with the boundary kept in the stand-in record (which the checkpoint's own boundary was checked against at load)
-            for (let n = 0; n < L; n++) { h = chainStep(h, ls[n]); parts.push(ls[n]); preLen += ls[n].length; }
-            const bd = this.mustRec(await f.read(recPos(L - 1), REC));
-            if (!h.equals(bd.h) || preLen !== st.evictedBytes) throw new StoreError('bad-argument', 'the evicted lines do not match this store\'s chain');
-          }
-          for (let n = L; n < N;) {
-            const take = Math.min(SCAN_BATCH, N - n);
-            const buf = await f.read(recPos(n), take * REC);
-            for (let i = 0; i < take; i++, n++) {
-              const r = this.mustRec(buf, i * REC);
-              h = chainStep(h, ls[n]);
-              if (!h.equals(r.h)) throw new StoreError('bad-argument', `line ${n} does not match this store's chain`);
-              if (r.offset < S) parts.push(ls[n]);
-            }
-          }
-        } finally { await f.close(); }
-        // The common case: every chunk file below the boundary was freed, so the whole region [0, S) is one new chunk file written in one go. Whatever else is not
-        // right (a rotted byte in the boundary chunk, a missing chunk in the middle: review 4, F7) is repaired line by line below.
-        // DESTRUCTIVE-OK(verified-record): no chunk file starts at or before 0 here (S > 0); the bytes were checked line by line against the index above
-        if (S > 0 && parts.length) await this.writeAt(st, 0, Buffer.concat(parts));
-        if (N > L) await this.repairBodies(st, L, ls.slice(L, N), 0);
-        // WHY the read-back (review 4, F7): "restored" must mean the lines read back from disk byte for byte. Only then is the eviction record cleared.
-        if (N > L) await this.readRange(st, L, N, true);
-        if (L > 0) {
-          const back = await this.readBodyBytes(st, 0, preLen);
-          if (!back.equals(Buffer.concat(ls.slice(0, L)))) throw new StoreError('corrupt', 'the restored prefix does not read back as written');
-        }
-        if (st.evictedLines > 0) {
-          // DESTRUCTIVE-OK(verified-record): every evicted line was just verified against the chain and read back from disk
-          await writeCheckpoint(this.fs, st.dir, this.ckOf(st, { evLines: 0, evBytes: 0, boundary: null, lostRecs: 0 }), st.ck);
-          st.evictedLines = 0; st.evictedBytes = 0; st.evB = null; st.lostRecs = 0;
-          await this.noteHw(st, true, true);   // WHY `restored` (review 9 F5, found by the fuzz): on a rolled-back head the record kept saying "evicted", so an older checkpoint put back later made present bodies read as evicted
-          // the index still holds the stand-in for the lost prefix: drop the cached state, the next load re-derives the index from the bodies (confirmed by the checkpoint's head)
-          if (L > 0) { this.versions.delete(key); return { restoredLines: N }; }
-        }
-        // the lines just written back are no longer damaged; a hole further on (lines the caller did not supply) still is
-        if (st.badLine !== null && st.badLine < N) st.badLine = null;
-        const gb = await this.gapBadLine(st);
-        if (gb !== null) st.badLine = st.badLine === null ? gb : Math.min(st.badLine, gb);
-        // N4: with the bodies back the conversation chain can be recomputed: drop the cached state so the next call rebuilds it
-        if (st.staleConv) this.versions.delete(key);
-        return { restoredLines: N };
-      }));
-    });
-  }
-
-  /** `len` body bytes from logical offset `from`, across chunk files (a read-back helper: no index record needed). */
-  private async readBodyBytes(st: VState, from: number, len: number): Promise<Buffer> {
-    const out: Buffer[] = []; let at = from;
-    while (at < from + len) {
-      const cs = this.chunkFor(st, at);
-      const next = st.chunks.find((c) => c > cs);
-      const n = Math.min(from + len - at, (next ?? Infinity) - at);
-      const b = await this.readAt(this.chunkPath(st, cs), at - cs, n);
-      if (b.length !== n) throw new StoreError('corrupt', 'body shorter than expected');
-      out.push(b); at += n;
-    }
-    return Buffer.concat(out);
-  }
 
   // ---- whole-version check ---------------------------------------------------------------------------
   /** Full scrub: every record's checksum and continuity, the index file's exact size, the chunk files, and every kept body re-hashed against the chain. */
@@ -1484,7 +1257,7 @@ export class ChatStore {
         if ((await f.size()) !== recPos(st.count)) return fail(st.count, 'index size');
         try {
           const lay = await this.tools.layout(st.dir);
-          if (Math.max(lay.phys, st.evictedBytes) !== st.bodyEnd) return fail(st.count, 'body end');
+          if (lay.phys !== st.bodyEnd) return fail(st.count, 'body end');
         } catch (e) { return fail(0, e instanceof Damaged ? e.reason : 'body chunks'); }
         // N1: the head must also agree with the checkpoint kept in a separate file
         const ck = await readCheckpoint(this.fs, st.dir);
@@ -1492,24 +1265,19 @@ export class ChatStore {
           if (ck.count > st.count) return fail(st.count, 'checkpoint is ahead of the index');
           if (ck.count > 0 && !this.mustRec(await f.read(recPos(ck.count - 1), REC)).h.equals(ck.h)) return fail(ck.count - 1, 'checkpoint');
         }
-        // chain start: the seed, or (bodies evicted) the stored value at the last evicted line
         let h: Buffer = st.seeds.raw; let prev: Rec | null = null;
-        const L0 = this.firstRealSlot(st);
-        if (L0 > 0) { prev = this.mustRec(await f.read(recPos(L0 - 1), REC)); h = prev.h; }
-        for (let n = L0; n < st.count; n += 256) {
+        for (let n = 0; n < st.count; n += 256) {
           const take = Math.min(256, st.count - n);
           const buf = await f.read(recPos(n), take * REC);
-          const lo = Math.max(n, st.evictedLines);
           let bodies: Buffer[] = [];
-          if (lo < n + take) { try { bodies = await this.readRange(st, lo, n + take, false); } catch { return fail(lo, 'body unreadable'); } }
+          try { bodies = await this.readRange(st, n, n + take, false); } catch { return fail(n, 'body unreadable'); }
           for (let i = 0; i < take; i++) {
             const r = decodeRecord(buf, i * REC);
             if (!r) return fail(n + i, 'index checksum');
             if (prev && r.offset !== prev.offset + prev.len) return fail(n + i, 'index continuity');
             prev = r;
             const li = n + i;
-            if (li < st.evictedLines) { h = r.h; continue; }
-            const body = bodies[li - lo];
+            const body = bodies[i];
             if (!body || body.length !== r.len) return fail(li, 'body length');
             h = chainStep(h, body);
             if (!h.equals(r.h)) return fail(li, 'chain mismatch');
@@ -1574,7 +1342,7 @@ export class ChatStore {
   private rolledBackOf(st: VState): { from: number; had: number } | null { return st.rolledBack && st.count < st.rolledBack.had ? st.rolledBack : null; }
 
   private headOf(st: VState): Head {
-    return { lines: st.count, hash: hex(st.h), conversationLines: st.convCount, conversationHash: hex(st.c), evictedLines: st.evictedLines, bodyBytes: st.bodyEnd, classifierStamp: this.stamp, damagedFromLine: this.damagedFrom(st), conversationChainStale: st.staleConv, rolledBack: this.rolledBackOf(st), rejectedParks: st.rejected, partial: st.partial && st.count < st.partial.fromLine + st.partial.lost ? { from: st.partial.fromLine, end: st.partial.fromLine + st.partial.lost } : null };
+    return { lines: st.count, hash: hex(st.h), conversationLines: st.convCount, conversationHash: hex(st.c), bodyBytes: st.bodyEnd, classifierStamp: this.stamp, damagedFromLine: this.damagedFrom(st), conversationChainStale: st.staleConv, rolledBack: this.rolledBackOf(st), rejectedParks: st.rejected, partial: st.partial && st.count < st.partial.fromLine + st.partial.lost ? { from: st.partial.fromLine, end: st.partial.fromLine + st.partial.lost } : null };
   }
 }
 

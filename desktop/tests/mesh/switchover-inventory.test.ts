@@ -41,7 +41,7 @@ describe('one device: every source, fingerprints, no text', () => {
       const i = await inv('Laptop', h, meshViewFromStore(store));
       const e = i.chats[0];
       expect(e.mesh!.versions).toHaveLength(1);
-      expect(e.mesh!.versions[0]).toMatchObject({ lines: lines.length, hash: e.files[0].hash, convHash: e.files[0].convHash, convLines: e.files[0].convLines, stored: 'here' });
+      expect(e.mesh!.versions[0]).toMatchObject({ lines: lines.length, hash: e.files[0].hash, convHash: e.files[0].convHash, convLines: e.files[0].convLines });
     } finally { await store.close(); }
   });
 
@@ -104,14 +104,14 @@ describe('comparing devices: each class', () => {
   });
 
   it('Mesh lens: a chat once on every device is good; identical twice is a duplicate; two different contents are "second versions"; a deleted chat is not held; a let-go chat still counts as held', async () => {
-    const v = (version: string, lines: number, hash: string, extra: Partial<{ stored: 'here' | 'evicted' }> = {}) => ({ version, lines, convLines: lines, hash, convHash: hash, stored: 'here' as const, ...extra });
+    const v = (version: string, lines: number, hash: string, extra: Partial<{ damaged: string }> = {}) => ({ version, lines, convLines: lines, hash, convHash: hash, ...extra });
     const view = (chats: Array<{ chatId: string; versions: ReturnType<typeof v>[]; deleted?: boolean }>): MeshView => ({ chats: async () => chats.map((c) => ({ ...c, deleted: !!c.deleted })) });
     const empty = homeIn(tmp('inv-'));
-    const A = await inv('A', empty, view([{ chatId: 'claude-code:ok', versions: [v('a1', 5, 'h1')] }, { chatId: 'claude-code:dup', versions: [v('a2', 5, 'h2'), v('a3', 5, 'h2')] }, { chatId: 'claude-code:two', versions: [v('a4', 5, 'h3'), v('a5', 7, 'h4')] }, { chatId: 'claude-code:gone', versions: [v('a6', 1, 'h5')], deleted: true }, { chatId: 'claude-code:evict', versions: [v('a7', 9, 'h6', { stored: 'evicted' })] }]));
-    const B = await inv('B', empty, view([{ chatId: 'claude-code:ok', versions: [v('b1', 5, 'h1')] }, { chatId: 'claude-code:dup', versions: [v('b2', 5, 'h2')] }, { chatId: 'claude-code:two', versions: [v('b4', 5, 'h3')] }, { chatId: 'claude-code:evict', versions: [v('b7', 9, 'h6')] }]));
+    const A = await inv('A', empty, view([{ chatId: 'claude-code:ok', versions: [v('a1', 5, 'h1')] }, { chatId: 'claude-code:dup', versions: [v('a2', 5, 'h2'), v('a3', 5, 'h2')] }, { chatId: 'claude-code:two', versions: [v('a4', 5, 'h3'), v('a5', 7, 'h4')] }, { chatId: 'claude-code:gone', versions: [v('a6', 1, 'h5')], deleted: true }]));
+    const B = await inv('B', empty, view([{ chatId: 'claude-code:ok', versions: [v('b1', 5, 'h1')] }, { chatId: 'claude-code:dup', versions: [v('b2', 5, 'h2')] }, { chatId: 'claude-code:two', versions: [v('b4', 5, 'h3')] }]));
     const c = compareInventories([A, B]);
     expect(c.lens).toBe('mesh');
-    expect(c.good).toEqual(['claude-code:evict', 'claude-code:ok']);
+    expect(c.good).toEqual(['claude-code:ok']);
     expect(c.duplicate).toEqual([{ chatId: 'claude-code:dup', device: 'A', copies: 2 }]);
     expect(c.secondVersions).toEqual([{ chatId: 'claude-code:two', device: 'A', versions: 2 }]);
     expect(c.missing).toEqual([]);                        // 'gone' is deleted on A and absent on B: held nowhere, so not a verdict

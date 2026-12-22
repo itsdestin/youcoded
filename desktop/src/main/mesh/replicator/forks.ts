@@ -3,7 +3,6 @@
 // A takeover makes a NEW version (child) whose first N lines equal its parent's. If this device already holds the parent through that line, with the chain value the
 // announcement names, and the child id is the derived one (the directory already checked that), the child is made locally with `forkVersion`: no bytes travel. Otherwise the
 // parent is pulled to the fork line first. The parent keeps running untouched (its own writer may keep appending to it).
-//   * `evicted` from forkVersion (the parent's bodies are gone): register the child empty and copy all of it from a peer.
 //   * `version-conflict` (the child id exists with another parent or other first lines): `stuck`, loudly, never merged.
 import { StoreError } from '../store';
 import { hex } from '../store/chain';
@@ -94,7 +93,6 @@ export async function setupVersion(ctx: RepCtx, wire: Buffer, desc: VersionDescr
         if (run.stuck === 'corrupt' || run.stuck === 'fork-error') run.stuck = null; // an earlier, transient refusal is over
         return { local: cur.local, incarnation: cur.incarnation };
       } catch (e) {
-        if (e instanceof StoreError && e.code === 'evicted') { ctx.bump('fork-evicted-copy-all'); return register(); }
         // the PARENT is being repaired (the store refuses to copy from a copy it reports as damaged): wait; the parent's repair revisits its waiting children. Not a stuck state.
         if (e instanceof StoreError && (e.code === 'corrupt' || e.code === 'damaged')) { ctx.bump('fork-waits-for-parent-repair'); return null; }
         if (e instanceof StoreError && e.code === 'version-conflict') { run.stuck = 'fork-conflict'; noteFailure(ctx, { what: 'make a local fork (the id is used for something else)', cause: e, where: 'mesh.replicator' }); return null; }

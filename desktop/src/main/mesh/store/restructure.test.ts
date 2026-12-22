@@ -14,7 +14,7 @@ import { realFs } from './fsio';
 
 const mk = (tag: string, n: number) => Array.from({ length: n }, (_, i) => nl({ type: 'user', uuid: `${tag}${i}`, message: { role: 'user', content: `${tag} ${'x'.repeat(30)} ${i}` } }));
 const A = mk('A', 80); const B = mk('B', 80);
-const opts = { chunkBytes: 100000, proofVerifier: () => true };
+const opts = { chunkBytes: 100000 };
 const keyOf = (v: Buffer) => v.toString('hex');
 const vdir = (root: string, v: Buffer = V(1)) => path.join(root, 'versions', keyOf(v));
 const P = V(1); const C = V(2);
@@ -100,14 +100,10 @@ describe('forkVersion: a takeover builds a NEW folder and leaves the old one unt
     await expect(s.forkVersion(P, 21, V(4))).rejects.toMatchObject({ code: 'bad-argument' });
     await s.close(); await t.cleanup();
   });
-  it('refuses to copy from a parent that has evicted lines, or that is damaged below the cut', async () => {
+  it('refuses to copy from a parent that is damaged below the cut', async () => {
     const t = await tmpRoot('fork-refuse-');
     const s = await open(t.dir);
     await s.append(P, 0, 0, A.slice(0, 20));
-    const h = (await s.hashAt(P, 0, 5))!;
-    await s.evictBody(P, { kind: 'holders-confirmed', version: keyOf(P), through: 5, hash: h, acks: [{ holder: 'p', version: keyOf(P), lines: 5, hash: h, signature: 's' }] } as any);
-    await expect(s.forkVersion(P, 10, C)).rejects.toMatchObject({ code: 'evicted' });
-    await s.restoreBody(P, A.slice(0, 5));
     const f = path.join(vdir(t.dir), 'body-0000000000000000.bin'); const b = fs.readFileSync(f); b[A[0].length * 3 + 5] ^= 0x40; fs.writeFileSync(f, b);   // rot in line 3
     await expect(s.forkVersion(P, 10, C)).rejects.toMatchObject({ code: 'corrupt' });
     expect(fs.existsSync(vdir(t.dir, C))).toBe(false);                                         // nothing half-made is visible
@@ -408,22 +404,21 @@ describe('the high-water record (unchanged by the restructure)', () => {
   it('M7: a rolled-back head does not overwrite the record it was compared with; the report stays across a reopen', async () => {
     const t = await tmpRoot('hw-m7-');
     const L = mk('m', 30);
-    const evict = async (s: ChatStore, through: number) => { const h = (await s.hashAt(P, 0, through))!; return s.evictBody(P, { kind: 'holders-confirmed', version: keyOf(P), through, hash: h, acks: [{ holder: 'p', version: keyOf(P), lines: through, hash: h, signature: 's' }] } as any); };
-    let s = await open(t.dir, { chunkBytes: 700, proofVerifier: () => true });
+    let s = await open(t.dir, { chunkBytes: 700 });
     await s.append(P, 0, 0, L.slice(0, 12)); await s.close();
     const snap = path.join(t.dir, '..', path.basename(t.dir) + '-snap'); fs.cpSync(vdir(t.dir), snap, { recursive: true });
-    s = await open(t.dir, { chunkBytes: 700, proofVerifier: () => true });
-    await s.append(P, 0, 12, L.slice(12)); await evict(s, 25); await s.close();
-    expect((await readHw(realFs, t.dir, keyOf(P))).st.value).toMatchObject({ count: 30, evLines: 25 });
+    s = await open(t.dir, { chunkBytes: 700 });
+    await s.append(P, 0, 12, L.slice(12)); await s.close();
+    expect((await readHw(realFs, t.dir, keyOf(P))).st.value).toMatchObject({ count: 30 });
     fs.rmSync(vdir(t.dir), { recursive: true }); fs.cpSync(snap, vdir(t.dir), { recursive: true });
-    s = await open(t.dir, { chunkBytes: 700, proofVerifier: () => true });
+    s = await open(t.dir, { chunkBytes: 700 });
     expect((await s.head(P)).rolledBack).toEqual({ from: 12, had: 30 });
-    await evict(s, 5);
+    await s.append(P, 0, 12, L.slice(12, 14));   // writing on while the report stands
     const v = (await readHw(realFs, t.dir, keyOf(P))).st.value;
-    expect(v?.count).toBe(30); expect(v?.evLines).toBe(25);
+    expect(v?.count).toBe(30);
     await s.close();
-    s = await open(t.dir, { chunkBytes: 700, proofVerifier: () => true });
-    expect((await s.head(P)).rolledBack).toEqual({ from: 12, had: 30 });
+    s = await open(t.dir, { chunkBytes: 700 });
+    expect((await s.head(P)).rolledBack).toEqual({ from: 14, had: 30 });
     await s.close(); fs.rmSync(snap, { recursive: true }); await t.cleanup();
   });
 });
@@ -504,61 +499,6 @@ describe('review 9 F1: a park never supplies a line at a position that was ever 
   });
 });
 
-describe('review 9 F5: lines whose bodies are on disk are not reported evicted because an older checkpoint remembers an eviction a restore had undone', () => {
-  const ev = async (s: ChatStore, through: number): Promise<void> => { const h = (await s.hashAt(P, 0, through))!; await s.evictBody(P, { kind: 'holders-confirmed', version: keyOf(P), through, hash: h, acks: [{ holder: 'p', version: keyOf(P), lines: through, hash: h, signature: 's' }] } as any); };
-  for (const lose of ['nothing']) {
-    // (with the high-water record ALSO lost nothing says the restore happened, and a chat in one chunk file looks exactly like a genuine eviction: two faults, not promised)
-    it(`older checkpoint after evict then restore (${lose} lost as well): the present lines are served`, async () => {
-      const t = await tmpRoot('f5-');
-      let s = await open(t.dir, { ...opts, chunkBytes: 700 }); await s.append(P, 0, 0, A.slice(0, 40)); await ev(s, 25);
-      const ck = path.join(vdir(t.dir), 'checkpoint.bin'); const old = fs.readFileSync(ck);
-      await s.restoreBody(P, A.slice(0, 25)); expect((await s.head(P)).evictedLines).toBe(0); await s.close();
-      fs.writeFileSync(ck, old);                                                                     // the older statement: 25 lines evicted
-      if (lose === 'the high-water record') fs.rmSync(path.join(t.dir, 'highwater'), { recursive: true, force: true });
-      s = await ChatStore.open(t.dir, { ...opts, chunkBytes: 700 }); await s.registerVersion(P, { chatId: CHAT, runtime: 'claude-code' });
-      const h = await s.head(P);
-      expect(h.evictedLines).toBe(0);                                                                // the bodies are here: nothing is evicted
-      expect(await s.read(P, 0, 0, 40)).toEqual(A.slice(0, 40));
-      await s.close(); await t.cleanup();
-    });
-  }
-});
-
-describe('review 9 F5, as the fuzz finds it: older index+checkpoint put back after a restore', () => {
-  it('the older pair says 11 lines evicted, the restored bodies are on disk and the record outside the folder says none: nothing is reported evicted', async () => {
-    const t = await tmpRoot('f5b-');
-    let s = await open(t.dir, { ...opts, chunkBytes: 700 }); await s.append(P, 0, 0, A.slice(0, 40));
-    const h = (await s.hashAt(P, 0, 11))!; await s.evictBody(P, { kind: 'holders-confirmed', version: keyOf(P), through: 11, hash: h, acks: [{ holder: 'p', version: keyOf(P), lines: 11, hash: h, signature: 's' }] } as any);
-    await s.close();
-    const v = vdir(t.dir); const old = { ix: fs.readFileSync(path.join(v, 'index.bin')), ck: fs.readFileSync(path.join(v, 'checkpoint.bin')) };
-    s = await ChatStore.open(t.dir, { ...opts, chunkBytes: 700 }); await s.restoreBody(P, A.slice(0, 11)); await s.append(P, 0, 40, A.slice(40, 60)); await s.close();
-    fs.writeFileSync(path.join(v, 'index.bin'), old.ix); fs.writeFileSync(path.join(v, 'checkpoint.bin'), old.ck);
-    s = await ChatStore.open(t.dir, { ...opts, chunkBytes: 700 }); await s.registerVersion(P, { chatId: CHAT, runtime: 'claude-code' });
-    const hd = await s.head(P);
-    expect(hd.evictedLines).toBe(0);
-    await s.close(); await t.cleanup();
-  });
-});
-
-describe('review 9 F5, the cause the fuzz found: a restore on a rolled-back head states "nothing evicted" in the record too', () => {
-  it('older index+checkpoint (eviction in force) put back, restore while the rollback is reported, the same older pair put back again: the lines are served, not evicted', async () => {
-    const t = await tmpRoot('f5c-');
-    const v = vdir(t.dir); const o = { ...opts, chunkBytes: 700 };
-    let s = await open(t.dir, o); await s.append(P, 0, 0, A.slice(0, 20));
-    const h = (await s.hashAt(P, 0, 11))!; await s.evictBody(P, { kind: 'holders-confirmed', version: keyOf(P), through: 11, hash: h, acks: [{ holder: 'p', version: keyOf(P), lines: 11, hash: h, signature: 's' }] } as any); await s.close();
-    const old = { ix: fs.readFileSync(path.join(v, 'index.bin')), ck: fs.readFileSync(path.join(v, 'checkpoint.bin')) };     // 20 lines, 11 evicted
-    s = await ChatStore.open(t.dir, o); await s.append(P, 0, 20, A.slice(20, 40)); await s.close();                        // the record now says 40 lines, 11 evicted
-    fs.writeFileSync(path.join(v, 'index.bin'), old.ix); fs.writeFileSync(path.join(v, 'checkpoint.bin'), old.ck);        // the older pair: the head is behind the record
-    s = await ChatStore.open(t.dir, o); expect((await s.head(P)).rolledBack).not.toBeNull(); expect((await s.head(P)).evictedLines).toBe(11);
-    await s.restoreBody(P, A.slice(0, 11)); expect((await s.head(P)).evictedLines).toBe(0); await s.close();            // restored while the rollback is reported
-    expect((await readHw(realFs, t.dir, keyOf(P))).st.value).toMatchObject({ count: 40, evLines: 0 });                    // and the record outside the folder says so too
-    fs.writeFileSync(path.join(v, 'index.bin'), old.ix); fs.writeFileSync(path.join(v, 'checkpoint.bin'), old.ck);        // the older statement again: it still records the eviction
-    s = await ChatStore.open(t.dir, o);
-    expect((await s.head(P)).evictedLines).toBe(0);
-    await s.close(); await t.cleanup();
-  });
-});
-
 describe('the store-root retirement folder', () => {
   it('a half-written record (a temp file) in retired/ is swept at open, and the id keeps its answer', async () => {
     const t = await tmpRoot('retired-tmp-');
@@ -629,7 +569,7 @@ describe('review 10 F-C: a chain value that contradicts the high-water record re
     s = await ChatStore.open(t.dir, o); expect((await s.head(P)).rolledBack).toEqual({ from: 20, had: 30 }); await s.close();
     await t.cleanup(); await t2.cleanup();
   });
-  it('no false alarm: the same history longer than the record, an evict/restore, a fork and a plain close all load clean', async () => {
+  it('no false alarm: the same history longer than the record, a fork and a plain close all load clean', async () => {
     const t = await tmpRoot('contra-ok-'); const o = { ...opts, chunkBytes: 700 };
     let s = await open(t.dir, o); await s.append(P, 0, 0, A.slice(0, 30)); await s.close();
     s = await ChatStore.open(t.dir, o); await s.append(P, 0, 30, A.slice(30, 50)); await s.forkVersion(P, 40, C); await s.close();

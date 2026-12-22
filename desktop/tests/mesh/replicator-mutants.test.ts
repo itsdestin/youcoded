@@ -66,19 +66,9 @@ describe('guards the reviewer\'s mutation run found nothing depending on', () =>
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('m-ackdel');
     await world.create('A', V); await world.append('A', V, lineSet(5)); await world.settle();
     const hex = world.ids.B.deviceId.toString('hex'); const real = (await world.devs.A.store.head(await world.local('A', V)));
-    await world.devs.A.rep.solicitAcks(V); await world.settle();
     expect(world.devs.A.rep.peerAcks(V).some((a) => a.holder === hex)).toBe(true);
     world.devs.B.rep.stop(); claim(world, V, 2, randomBytes(32)); await world.settle(); // it says it holds 2: the 5-line ack falls
     claim(world, V, 5, Buffer.from(real.hash, 'hex')); await world.settle(); // and now says 5 again, with the right chain value
     expect(world.devs.A.rep.peerAcks(V).some((a) => a.holder === hex)).toBe(false);
-  });
-  it('an ack that names a solicit round I never sent is not credited (round check)', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('m-round');
-    await world.create('A', V); await world.append('A', V, lineSet(3)); await world.settle();
-    world.devs.B.rep.stop();
-    const h = await world.devs.A.store.head(await world.local('A', V)); const raw = Buffer.from(h.hash, 'hex');
-    world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_ACK, body: ackBodyOf({ version: V, lines: 3, hash: raw, round: 77, sig: signWith(world.ids.B, ackMessage(world.ids.B.deviceId, V, 3, raw, 77)) }) });
-    await world.settle();
-    expect(world.devs.A.rep.counters()['ack-round-unknown']).toBeGreaterThanOrEqual(1);
   });
 });

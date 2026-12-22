@@ -26,7 +26,7 @@
 // (`rep.want`: "I hold N lines, chain value H"); the answer is a stream of `rep.lines` batches, each ending at a point the writer signed, which the receiver verifies, appends and
 // acknowledges. The writer also pushes each new line to everyone as soon as it is appended, on the durable lane, so a device that is offline finds it waiting. The receiver drives:
 // a lost frame is simply asked for again.
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { StoreError, deriveForkId } from '../store';
 import { MAX_LINE_BYTES } from './wire';
 import { mkdirDurable, writeFileAtomic } from '../store/fsio';
@@ -96,7 +96,7 @@ export interface ReplicatorOptions {
   serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number };
 }
 
-const newRun = (): VRun => ({ waitingSince: null, selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, grewAt: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false, restore: null });
+const newRun = (): VRun => ({ waitingSince: null, selfForking: false, ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, grewAt: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
 
 export class Replicator {
   readonly #o: ReplicatorOptions;
@@ -690,9 +690,7 @@ export class Replicator {
       if (!cur || !cur.registered) continue;
       let h: Head;
       try { h = await this.#o.store.head(cur.local); } catch (e) { if (!(e instanceof StoreError)) throw e; continue; }
-      // WHY evicted bodies advertise as "refilling from 0" (storage policy): the other devices must not count this device as a holder, and a `refilling` head already means "do not rely on me" to them (their acks of mine
-      // are dropped, they ignore my lines). It does NOT make this device ask for anything: its own look at itself (`reconsider`, `checkRepair`) still uses `repairFrom` alone, so nothing downloads by itself.
-      const from = repairFrom(h) ?? (h.evictedLines > 0 ? 0 : null);
+      const from = repairFrom(h);
       let lines = h.lines; let hash = h.hash; let state: AdvertisedState = 'ok';
       // WHY the point I can vouch for, not my full head, while I repair (plan "Advertising the full head while refilling" is a quiet wrong answer)
       if (from !== null) { lines = from; state = 'refilling'; try { hash = (await this.#o.store.hashAt(cur.local, 0, from)) ?? hash; } catch (e) { if (!(e instanceof StoreError)) throw e; lines = 0; hash = (await this.#o.store.hashAt(cur.local, 0, 0)) ?? hash; } }
@@ -849,19 +847,19 @@ export class Replicator {
       if (!run.rewanted.has(peer.hex)) { run.rewanted.add(peer.hex); await this.want(n.version, peer, { haveLines: await restartPoint(this.#ctx, n.version), restart: true }); }
       return;
     }
-    if (n.why === 'unavailable' || n.why === 'evicted') { run.unavailable.add(peer.hex); run.unavailableRounds++; }
+    if (n.why === 'unavailable') { run.unavailable.add(peer.hex); run.unavailableRounds++; }
     run.skip.add(peer.hex);
     await this.reconsider(n.version);
   }
 
   // ------------------------------------------------------------------ comparing and asking
-  private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; solicit?: boolean; round?: number; restart?: boolean } = {}): Promise<void> {
+  private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; restart?: boolean } = {}): Promise<void> {
     const v = await this.localOf(wire);
     if (!v) return;
     const run = this.#ctx.runOf(wire);
     // the same peer is not asked again at once (a peer that cannot serve answers at once, and re-asking at once made two devices ping-pong at full speed, fuzz seed 815612): the stall timer or the
-    // next heads exchange asks again after the gap. A different question (a restart from line 0, or a confirmation request) is not held back.
-    if (!opts.solicit && opts.haveLines === undefined) {
+    // next heads exchange asks again after the gap. A different question (a restart from line 0) is not held back.
+    if (opts.haveLines === undefined) {
       const last = run.wantAt.get(peer.hex); const nowMs = this.#ctx.clock.now();
       if (last !== undefined && nowMs - last < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowMs - last)); return; }
       run.wantAt.set(peer.hex, nowMs);
@@ -869,17 +867,17 @@ export class Replicator {
     // WHY every ask that names a line count is governed here (review 5, finding 1): such asks were exempt from the spacing above, and the continuation of a start-over ask used the exemption to spin: a peer that
     // answered every ask with the same genuine old batch kept this device asking at full speed for ever. An ask that names a count now either reaches strictly beyond the count of the last ask to that peer (so each
     // repeat is progress through my own lines) or waits out the same spacing as any ask. A start-over ask (`restart`) is exempt: it is already once per peer per hello (`rewanted`).
-    if (!opts.solicit && opts.haveLines !== undefined && !opts.restart) {
+    if (opts.haveLines !== undefined && !opts.restart) {
       const lastHave = run.askHave.get(peer.hex); const lastAt = run.wantAt.get(`n:${peer.hex}`); const nowE = this.#ctx.clock.now();
       if (lastHave !== undefined && lastAt !== undefined && opts.haveLines <= lastHave && nowE - lastAt < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowE - lastAt)); return; }
     }
     // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
-    // stall timer, seconds each. Asks now leave at most ASKS_PER_SECOND a second over all peers, and only while the connection's shared send budget has room (review 8), the rest a moment later, so none is dropped. (A confirmation request is not an ask for lines.)
-    if (!opts.solicit && !(this.#ctx.budget.hasMessageRoom() && this.#ctx.askRate.take())) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
+    // stall timer, seconds each. Asks now leave at most ASKS_PER_SECOND a second over all peers, and only while the connection's shared send budget has room (review 8), the rest a moment later, so none is dropped.
+    if (!(this.#ctx.budget.hasMessageRoom() && this.#ctx.askRate.take())) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
     const head = await this.#o.store.head(v.local);
     let have = opts.haveLines ?? (repairFrom(head) ?? head.lines);
     let hash: string | null = null;
-    try { hash = await this.#o.store.hashAt(v.local, 0, have); } catch (e) { if (!(e instanceof StoreError && e.code === 'evicted')) throw e; }
+    hash = await this.#o.store.hashAt(v.local, 0, have);
     if (hash === null) { have = 0; hash = await this.#o.store.hashAt(v.local, 0, 0); } // a chain value I cannot give is replaced by the public start
     // finding 3: the newest writer-signed point I hold ABOVE what I am asking from, so a holder that has the lines but not that signature may serve up to it (I check every byte against the signature I hold)
     const newest = await this.#ctx.heads.newest(wire);
@@ -890,10 +888,8 @@ export class Replicator {
       const ev = await this.#own.read(wire);
       if (ev.effective && ev.effective.lines > have) { const raw = unhex(ev.effective.hash); cover = { lines: ev.effective.lines, hash: raw, sig: this.#ctx.crypto.sign(headMessage(wire, ev.effective.lines, raw)) }; }
     }
-    if (!opts.solicit) { run.askHave.set(peer.hex, have); run.wantAt.set(`n:${peer.hex}`, this.#ctx.clock.now()); }
-    if (opts.solicit && opts.round !== undefined) { run.rounds.push(opts.round); if (run.rounds.length > 8) run.rounds.shift(); }
-    this.#ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: have, haveHash: unhex(hash as string), through: opts.through ?? null, intro: false, round: opts.solicit ? (opts.round ?? 0) : 0, cover: opts.solicit ? null : cover }), peer.id);
-    if (opts.solicit) return; // asking a peer to confirm what it holds is not a pull
+    run.askHave.set(peer.hex, have); run.wantAt.set(`n:${peer.hex}`, this.#ctx.clock.now());
+    this.#ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: have, haveHash: unhex(hash as string), through: opts.through ?? null, intro: false, cover }), peer.id);
     run.pull = { peer: peer.hex, haveLines: have, at: this.#ctx.clock.now() }; run.waitingSince ??= this.#ctx.clock.now();
     run.stall?.cancel();
     run.stall = this.#ctx.clock.setTimeout(() => { void this.stalled(wire, have); }, this.#o.stallMs ?? DEFAULT_STALL_MS);
@@ -941,7 +937,7 @@ export class Replicator {
         if (!ph || now - ph.at > PEER_FRESH_MS) continue;
         anySeen = true;
         let at: MineAtTheirs = null;
-        if (ph.lines <= head.lines) { try { at = await this.#o.store.hashAt(v.local, 0, ph.lines); } catch (e) { if (e instanceof StoreError && e.code === 'evicted') at = 'unknown'; else throw e; } }
+        if (ph.lines <= head.lines) at = await this.#o.store.hashAt(v.local, 0, ph.lines);
         const verdict = compareHeads(mine, { lines: ph.lines, hash: ph.hash, state: ph.state }, at);
         if (ph.state === 'ok' && ph.lines >= head.lines && !holder) holder = p;
         if (verdict.do !== 'in-sync') allSync = false;
@@ -1154,7 +1150,7 @@ export class Replicator {
       // (only the newest record is compared with the store: the chain value is cumulative, so a match at its count proves every earlier count too; an older record needs no check of its own)
       for (const rec of [eff]) {
         let mine: string | null = null;
-        try { mine = await this.#o.store.hashAt(v.local, 0, rec.lines); } catch (e) { if (!(e instanceof StoreError && e.code === 'evicted')) throw e; mine = rec.hash; /* evicted: the chain value was lost with the index, cannot be compared here */ }
+        mine = await this.#o.store.hashAt(v.local, 0, rec.lines);
         if (mine !== rec.hash) {
           // WHY an exit (review 9, finding 1): whatever wrote it (an older build, a kill between a refill and its record), a record that names a history the store does not have at that count, while the store holds at least as many
           // lines and every device that has answered holds exactly the store's head and none holds more, is stale: the record is re-pointed to the store's head (never lowered: the store is not behind it).
@@ -1317,89 +1313,27 @@ export class Replicator {
     if (fresh.some((h) => h.state !== 'ok')) return mk('peer-repairing');
     for (const h of fresh) {
       if (h.lines <= lines && cur?.registered) {
-        try { await this.#o.store.hashAt(cur.local, 0, h.lines); } catch (e) { if (e instanceof StoreError && e.code === 'evicted') return mk('uncomparable', 'my chain value at a peer\'s count was evicted'); throw e; }
+        await this.#o.store.hashAt(cur.local, 0, h.lines);
       }
     }
     // in sync = I hold everything any fresh claim names (a peer that claims fewer is behind me, which is its status to name, not mine)
     return fresh.every((h) => h.lines <= lines) ? mk('in-sync', [run.ownNote ? `own-records-rebuilt-from-store (${run.ownNote})` : '', this.#gateDiscounted.size ? `gate-did-not-wait-for ${[...this.#gateDiscounted].join(',')}` : ''].filter(Boolean).join('; ') || null) : mk('comparing');
   }
 
-  /** Signed statements by other devices that they hold the first `lines` lines of `wire`, in the shape of an eviction proof's acks.
-   *  EXACT GUARANTEE (review 2, finding 6). An ack is a statement signed by that device ("I hold the first `lines` lines, chain value `hash`"), and it is checked to lie on MY chain. It is listed only while
-   *  that device's OWN heads (a separate message; an ack never refreshes them) are fresh, `ok`, at least as many lines, and the same chain value where the counts are equal. `round` says WHEN it held them:
-   *  round n > 0: it answers my solicit number n, so it held them at a time no earlier than that device received that solicit (it signed the round); round 0: sent after its own append, so only "at some time
-   *  no later than `receivedAt`" (my clock). It is NOT proof the lines are still readable now, and another device of the set can sign anything for itself. WHAT EVICTION MUST ADD: require acks with round > 0
-   *  from a solicit sent after the decision to evict began (`solicitAcks`, then wait), plus a readable check of the holder (a fresh pull of a sample line); round 0 acks never suffice. */
+  /** Signed statements by other devices that they hold the first `lines` lines of `wire`.
+   *  An ack is signed by that device and checked to lie on MY chain. It is listed only while that device's OWN heads (a separate message; an ack never refreshes them) are fresh, `ok`, at least as many lines, and
+   *  the same chain value where the counts are equal. It is NOT proof the lines are still readable now, and another device of the set can sign anything for itself. */
   peerAcks(wire: Buffer): PeerAck[] {
     const wk = wire.toString('hex'); const out: PeerAck[] = []; const now = this.#ctx.clock.now();
     for (const p of this.#ctx.peers.values()) {
       const a = p.acks.get(wk); const h = p.heads.get(wk);
       if (!a) continue;
-      // freshness basis, stated exactly: an ack that answers one of MY solicit rounds is fresh by itself (it was signed after that device received the solicit, and it reached me within the window);
-      // an unsolicited one (round 0) is fresh only while that device's own heads are fresh. The device's heads, when newer than the ack, may only CONTRADICT it (state, fewer lines, another chain value).
-      const solicited = a.round > 0 && now - a.at <= PEER_FRESH_MS;
-      if (!solicited && (!h || now - h.at > PEER_FRESH_MS)) continue;
-      if (h && (solicited ? h.at >= a.at : true)) {
-        if (h.state !== 'ok' || h.lines < a.lines || (h.lines === a.lines && h.hash !== a.hash)) continue;
-      }
-      out.push({ holder: p.hex, version: wk, lines: a.lines, hash: a.hash, signature: a.sig.toString('hex'), round: a.round, receivedAt: a.at });
+      // an ack is fresh only while that device's own heads are fresh, and those heads may only CONTRADICT it (state, fewer lines, another chain value)
+      if (!h || now - h.at > PEER_FRESH_MS) continue;
+      if (h.state !== 'ok' || h.lines < a.lines || (h.lines === a.lines && h.hash !== a.hash)) continue;
+      out.push({ holder: p.hex, version: wk, lines: a.lines, hash: a.hash, signature: a.sig.toString('hex'), receivedAt: a.at });
     }
     return out;
-  }
-  /** Ask every peer to confirm what it holds of `wire` (each answers with a signed ack of its head when it is level with me). Answers arrive through the normal ack path. */
-  async solicitAcks(wire: Buffer): Promise<number> {
-    // one round for all peers: the same number goes to each, and an answer is credited only when it names it
-    // a random 48-bit round per solicit: it needs no persistence, so a round can never repeat across a restart or a folder rollback (review 3, finding 9)
-    const round = randomBytes(6).readUIntBE(0, 6) + 1;
-    for (const p of this.#ctx.peers.values()) await this.want(wire, p, { solicit: true, round });
-    // WHY the round is returned (storage review F2): a caller that decides something irreversible accepts only an answer that names EXACTLY this round, never one that merely arrived in time
-    return round;
-  }
-  /** Seam S9 (design): are the bodies of this version readable here? (Bringing them back is `fetchBodies`.) */
-  async ensureBody(wire: Buffer): Promise<'present' | 'evicted'> {
-    const v = await this.localOf(wire);
-    if (!v) throw new Error('unknown version');
-    const h = await this.#o.store.head(v.local);
-    if (h.lines === 0) return 'present';
-    return (await this.#o.store.read(v.local, 0, h.lines - 1, h.lines)) === 'evicted' ? 'evicted' : 'present';
-  }
-  /** STORAGE POLICY seam 1: run `fn` on the version's store copy as one queued step, so a let-go cannot interleave with lines being applied to the same chat. */
-  withVersion<T>(wire: Buffer, fn: (local: Buffer) => Promise<T>): Promise<T> {
-    return this.queue(wire, async () => { const v = await this.localOf(wire); if (!v) throw new Error('unknown version'); return fn(v.local); }, { hold: true });
-  }
-  /** STORAGE POLICY seam 1b: tell the peers now what this device holds (after a let-go, so they stop counting it as a holder at once). */
-  advertiseNow(): void { this.#ctx.advertise(); }
-  /** STORAGE POLICY seam 2: devices (hex) that last said, with a fresh `ok` head, that they hold at least as many lines as this copy. A claim, never proof. */
-  holdersKnown(wire: Buffer, atLeast: number): string[] {
-    const wk = wire.toString('hex'); const now = this.#ctx.clock.now();
-    return [...this.#ctx.peers.values()].filter((p) => { const h = p.heads.get(wk); return !!h && h.state === 'ok' && h.lines >= atLeast && now - h.at <= PEER_FRESH_MS; }).map((p) => p.hex);
-  }
-  /** STORAGE POLICY seam 3: bring back the bodies this device let go of. Asks the devices that last said they hold the chat, one after another (the writer first), each for up to `perPeerMs`; resolves
-   *  'restored' once the store holds every line again, 'present' when nothing was let go, 'unreachable' when no device that holds it answered (the caller names who holds it). Nothing else ever asks for let-go lines. */
-  async fetchBodies(wire: Buffer, o: { perPeerMs?: number; maxBytes?: number } = {}): Promise<'present' | 'restored' | 'unreachable' | 'too-big'> {
-    const v = await this.localOf(wire); if (!v) throw new Error('unknown version');
-    const head = await this.#o.store.head(v.local);
-    if (head.evictedLines === 0) return 'present';
-    // WHY a cap (storage review): the let-go part is held in memory until the store takes it in one call; above the cap this refuses by name instead of risking the main process
-    if (o.maxBytes !== undefined && head.bodyBytes > o.maxBytes) return 'too-big';
-    const ctx = this.#ctx; const run = ctx.runOf(wire);
-    const r = run.restore ?? (run.restore = { lines: [], done: false });
-    const perPeer = o.perPeerMs ?? 20_000; const wk = wire.toString('hex'); const tried = new Set<string>();
-    const sleep = (ms: number): Promise<void> => new Promise((res) => { ctx.clock.setTimeout(res, ms); });
-    try {
-      while (!r.done && !this.#stopped) {
-        const now = ctx.clock.now();
-        const cand = [...ctx.peers.values()].filter((p) => { const h = p.heads.get(wk); return !tried.has(p.hex) && !!h && h.state === 'ok' && h.lines >= head.lines && now - h.at <= PEER_FRESH_MS; })
-          .sort((a, b) => Number(b.id.equals(v.desc.writer)) - Number(a.id.equals(v.desc.writer)));
-        if (!cand.length) break;
-        const p = cand[0]; tried.add(p.hex); r.lines = []; run.unavailable.delete(p.hex); run.skip.delete(p.hex);
-        // WHY a restart from line 0: the peer serves "after what I hold"; what this device holds of it is nothing (0), and the batches are checked against the kept chain values before the store takes them
-        await this.want(wire, p, { haveLines: 0, restart: true });
-        const until = ctx.clock.now() + perPeer;
-        while (!r.done && ctx.clock.now() < until && !run.unavailable.has(p.hex) && !this.#stopped) await sleep(250);
-      }
-      return r.done ? 'restored' : 'unreachable';
-    } finally { run.restore = null; }
   }
   /** What this device tells its peers it holds, per version (the point it can vouch for while repairing). */
   advertised(): Promise<HeadEntry[]> { return this.myEntries(); }

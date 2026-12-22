@@ -10,7 +10,6 @@ export type VersionId = Uint8Array;
  * Whether a proof is genuine. Supplied by the caller at construction (the replicator, which can check
  * holder signatures); the store cannot. Must resolve to exactly `true`: anything else, or a throw, refuses.
  */
-export type ProofVerifier = (proof: EvictionProof, ctx: { version: string; chatId: string; lines: number; hash: string }) => boolean | Promise<boolean>;
 
 export interface StoreOptions {
   fs?: Fs;
@@ -43,8 +42,6 @@ export interface StoreOptions {
   /** From a `store-locked-stale?` error's `evidence.breakLockToken`: take over exactly that lock (N9). */
   breakLockToken?: string | null;
   replyEnd?: ReplyEndOptions;
-  /** Decides whether an eviction proof is genuine. Default refuses everything (H4). */
-  proofVerifier?: ProofVerifier;
 }
 
 export interface VersionMeta {
@@ -60,9 +57,7 @@ export interface Head {
   hash: string;
   conversationLines: number;
   conversationHash: string;
-  /** Lines whose bodies were evicted (chain values are always kept). */
-  evictedLines: number;
-  /** Bytes of line bodies this version holds on disk right now plus the evicted ones' (the whole body size). The storage policy refuses to let go a chat it could not fetch back in bounded memory. */
+  /** Bytes of line bodies this version holds. */
   bodyBytes: number;
   /**
    * Which classifier (and reply-end option) produced the conversation chain and reply ends (M5). Two heads
@@ -72,9 +67,9 @@ export interface Head {
   /** First line whose body bytes were found not to match the chain, or null (H3). A correct resend heals it. */
   damagedFromLine: number | null;
   /**
-   * True while the conversation chain of the evicted lines was written by another classifier and cannot be
-   * recomputed without their bodies (N4). `conversationHash` and `conversationLines` are not comparable with
-   * another device's until `restoreBody` brings the bodies back; `hash` (the raw chain) is unaffected.
+   * True while the conversation chain was written by another classifier and cannot be
+   * recomputed yet (N4). `conversationHash` and `conversationLines` are not comparable with
+   * another device's until the damaged line is healed; `hash` (the raw chain) is unaffected.
    */
   conversationChainStale: boolean;
   /**
@@ -109,29 +104,6 @@ export interface Summary {
   lastAppendMs: number | null;
   /** The recorded time of the newest line that carries one (the line's own `timestamp`, ms since epoch), or null when none is known. Unlike lastAppendMs it does not change when old lines are copied to a new device. */
   lastLineMs?: number | null;
-}
-
-/** One holder's statement "I hold `lines` lines of `version` and my chain value there is `hash`". */
-interface ProofAck {
-  holder: string;
-  version: string;
-  lines: number;
-  hash: string;
-  /** Opaque to the store; checked by the ProofVerifier. */
-  signature: string;
-}
-
-/**
- * Proof that other devices hold these lines. The store checks the BINDING (this version, this line count,
- * this chain value, distinct holders) and then asks the caller-supplied ProofVerifier; shape and a matching
- * hash alone never suffice (H4: the store's own hashAt would otherwise forge one).
- */
-export interface EvictionProof {
-  kind: 'holders-confirmed';
-  version: string;
-  through: number;
-  hash: string;
-  acks: ProofAck[];
 }
 
 export interface VerifyReport { ok: boolean; lines: number; firstBadLine: number | null; reason?: string }

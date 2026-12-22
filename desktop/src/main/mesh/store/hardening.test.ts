@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { ChatStore, type EvictionProof, type ProofVerifier } from './store';
+import { ChatStore } from './store';
 import { StoreError } from './errors';
 import { REC, recPos } from './records';
 import { cc, nl, ccConversation, nativeConversation } from './fixtures';
@@ -297,61 +297,6 @@ describe('H3: body bytes are checked against the chain', () => {
   });
 });
 
-// ---------------------------------------------------------------------------------------------- H4
-describe('H4: an eviction proof cannot be self-asserted', () => {
-  const ack = (holder: string, through: number, hash: string, version = vhex) => ({ holder, version, lines: through, hash, signature: 'sig' });
-  const proof = (through: number, hash: string, holders = ['dev-a']): EvictionProof => ({ kind: 'holders-confirmed', version: vhex, through, hash, acks: holders.map((h) => ack(h, through, hash)) });
-
-  it('the default store refuses every proof, including a fake holder plus the store\'s own hashAt', async () => {
-    const s = await openWith(t.dir); await s.append(V(1), 0, 0, rows(6));
-    const own = (await s.hashAt(V(1), 0, 4))!;
-    await rejects(s.evictBody(V(1), proof(4, own, ['nobody'])), 'bad-proof');
-    expect((await s.head(V(1))).evictedLines).toBe(0);
-    await s.close();
-  });
-
-  it('a supplied verifier decides; the store also checks the proof is bound to this version, line count and chain value', async () => {
-    const seen: string[] = [];
-    const verifier: ProofVerifier = (p, ctx) => { seen.push(`${ctx.version.slice(0, 4)}:${ctx.lines}`); return p.acks.every((a) => a.signature === 'sig'); };
-    const s = await openWith(t.dir, V(1), { proofVerifier: verifier }); await s.append(V(1), 0, 0, rows(8));
-    const h4 = (await s.hashAt(V(1), 0, 4))!; const h5 = (await s.hashAt(V(1), 0, 5))!;
-    const good = proof(4, h4);
-    for (const bad of [
-      { ...good, acks: [ack('dev-a', 4, h4, 'aa')] },                  // ack for another version
-      { ...good, acks: [ack('dev-a', 3, h4)] },                         // ack for another line count
-      { ...good, acks: [ack('dev-a', 4, h5)] },                         // ack for another chain value
-      { ...good, acks: [] },
-      { ...good, acks: [ack('a', 4, h4), ack('a', 4, h4)] },            // same holder twice
-      { ...good, version: 'aa' },
-    ]) await rejects(s.evictBody(V(1), bad as EvictionProof), 'bad-proof');
-    expect(seen).toEqual([]);                                           // the verifier is only asked about well-bound proofs
-    expect((await s.evictBody(V(1), good)).evictedLines).toBe(4);
-    expect(seen).toEqual([`${vhex.slice(0, 4)}:4`]);
-    expect(fs.existsSync(path.join(vdir(t.dir), 'evicted.json'))).toBe(false);   // review 5: the eviction record is the checkpoint's alone
-    await s.close();
-  });
-
-  it('a verifier that answers anything but true, or throws, refuses', async () => {
-    for (const v of [(() => 1) as unknown as ProofVerifier, (() => 'yes') as unknown as ProofVerifier, (() => { throw new Error('boom'); }) as ProofVerifier, (() => Promise.resolve(false)) as ProofVerifier]) {
-      const t2 = await tmpRoot();
-      try {
-        const s = await openWith(t2.dir, V(1), { proofVerifier: v }); await s.append(V(1), 0, 0, rows(4));
-        await rejects(s.evictBody(V(1), proof(3, (await s.hashAt(V(1), 0, 3))!)), 'bad-proof');
-        await s.close();
-      } finally { await t2.cleanup(); }
-    }
-  });
-
-  it('eviction refuses to drop a copy whose bytes no longer match the chain', async () => {
-    const L = rows(12); await build(t.dir, L);
-    flip(path.join(vdir(t.dir), 'body-0000000000000000.bin'), 30);
-    const s = await ChatStore.open(t.dir, { proofVerifier: () => true });
-    const h = (await s.hashAt(V(1), 0, 6))!;
-    await rejects(s.evictBody(V(1), proof(6, h)), 'corrupt');
-    await s.close();
-  });
-});
-
 // ---------------------------------------------------------------------------------------------- M1
 describe('M1: adapter detects a same-size edit in the middle of a big file (rolling scrub)', () => {
   const seeds = defaultChainSeeds({ chatId: 'm1', version: new Uint8Array(), segment: 0 });
@@ -631,7 +576,7 @@ describe('L2/L4/L5/L6/L8/L9', () => {
     let thrown = false; let p: Promise<unknown> | undefined;
     try { p = s.append(V(1), 0, 0, [Buffer.from('no newline')]); } catch { thrown = true; }
     expect(thrown).toBe(false); await rejects(p!, 'bad-line');
-    for (const f of [() => s.putExtra('00'.repeat(32), Buffer.from('x')), () => s.hasExtra('../x'), () => s.restoreBody(V(1), [Buffer.from('x')]), () => s.forkVersion(V(1), -1, V(2)), () => s.forkVersion(V(1), 0, Buffer.alloc(0)), () => s.evictBody(V(1), undefined as any)]) {
+    for (const f of [() => s.putExtra('00'.repeat(32), Buffer.from('x')), () => s.hasExtra('../x'), () => s.forkVersion(V(1), -1, V(2)), () => s.forkVersion(V(1), 0, Buffer.alloc(0))]) {
       let sync = false; let q: Promise<unknown> | undefined;
       try { q = f(); } catch { sync = true; }
       expect(sync).toBe(false); await expect(q).rejects.toBeInstanceOf(StoreError);
@@ -647,19 +592,6 @@ describe('L2/L4/L5/L6/L8/L9', () => {
     await expect((async () => { for await (const _ of s.conversationLines(V(1), -3)) { void _; } })()).rejects.toMatchObject({ code: 'bad-argument' });
     await s.close();
   });
-
-  it('L5: restoreBody verifies the supplied lines even when the first body chunk survived', async () => {
-    const L = rows(10);
-    const s = await openWith(t.dir, V(1), { proofVerifier: () => true }); await s.append(V(1), 0, 0, L);
-    const h = (await s.hashAt(V(1), 0, 4))!;
-    await s.evictBody(V(1), { kind: 'holders-confirmed', version: vhex, through: 4, hash: h, acks: [{ holder: 'd', version: vhex, lines: 4, hash: h, signature: 's' }] });
-    const wrong = L.map((l, i) => (i === 2 ? cc.user('forged') : l));
-    await rejects(s.restoreBody(V(1), wrong), 'bad-argument');
-    expect((await s.head(V(1))).evictedLines).toBe(4);
-    expect((await s.restoreBody(V(1), L)).restoredLines).toBe(10);
-    await s.close();
-  });
-
 
   it('L8: one append call above the size cap is refused with a typed error before anything is buffered', async () => {
     const s = await openWith(t.dir, V(1), { maxAppendBytes: 1000 });

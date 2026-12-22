@@ -124,7 +124,7 @@ export function rehearsal(names: string[]) {
     return out;
   };
   const rollbackSource = (svc: MeshService): RollbackSource => ({
-    chats: async () => (await svc.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines, stored: v.stored })) })),
+    chats: async () => (await svc.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines })) })),
     lines: (v, a, b) => svc.chatLines(v, a, b),
   });
 

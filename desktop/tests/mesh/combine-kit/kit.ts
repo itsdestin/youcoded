@@ -59,7 +59,7 @@ export class SimDev {
       localId: async (w: Buffer) => w, status: async () => ({ state: 'in-sync' }), peerView: () => [], peerAcks: () => [],
     };
     const store = {
-      head: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, hash: rawHashAt(c.lines, c.lines.length), evictedLines: 0 }; },
+      head: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, hash: rawHashAt(c.lines, c.lines.length) }; },
       read: async (l: Buffer, _s: number, a: number, b: number) => { const c = copyOf(l); return c.lines.slice(a, b); },
       hashAt: async (l: Buffer, _s: number, n: number) => rawHashAt(copyOf(l).lines, n),
       // WHY `i`, not `i + 1`: the real store's reply ends are 0-based positions of the reply's last line (a stand-in with a different rule hid an off-by-one in the takeover point)

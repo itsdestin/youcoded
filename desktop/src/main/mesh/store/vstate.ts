@@ -1,7 +1,7 @@
 // The in-memory state of one loaded version (split out of store.ts to keep it inside its line budget). Types only; never persisted: memory is dropped after any failed operation and re-read from disk.
 import type { ChainSeeds, RuntimeKind } from './chain';
 import type { ReplyState } from './classify';
-import type { Boundary, CheckpointState } from './checkpoint';
+import type { CheckpointState } from './checkpoint';
 import type { Marks, PartialMark } from './marks';
 import type { SlotState } from './slotfile';
 import type { HighWater } from './highwater';
@@ -17,12 +17,6 @@ export interface VState {
   convCount: number;
   bodyEnd: number;
   rs: ReplyState;
-  evictedLines: number;
-  evictedBytes: number;
-  /** The chain state after the last evicted line (null when nothing is evicted); kept in every checkpoint statement (review 5, F4). */
-  evB: Boundary | null;
-  /** The first `lostRecs` index slots hold no real record (see checkpoint.ts); 0 normally. */
-  lostRecs: number;
   /** The line that stops the conversation chain from being recomputed, or null (lives in the checkpoint; replaces stale-conv.json). */
   staleBad: number | null;
   chunks: number[];             // start offsets of body chunk files, ascending
@@ -48,7 +42,7 @@ export interface VState {
   indexNeedsInit: boolean;
   /** A rebuild set lines [fromLine, fromLine+lost) aside because their bodies did not match the chain (N7). */
   partial: PartialMark | null;
-  /** The conversation chain of the evicted prefix was written by another classifier (N4); the bit lives in the checkpoint stamp. */
+  /** The conversation chain was written by another classifier (N4); the bit lives in the checkpoint stamp. */
   staleConv: boolean;
   /** marks.bin as read (the partial marker). */
   marks: SlotState<Marks>;

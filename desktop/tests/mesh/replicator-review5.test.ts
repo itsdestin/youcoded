@@ -93,7 +93,7 @@ describe('the writer gate and the acknowledgement keep two guards no other test 
     await world.create('A', V); await world.append('A', V, lineSet(5, 'k')); await world.settle();
     await down(world, 'B'); fs.rmSync(nodePath.join(world.dirs.B, 'replicator', 'heads'), { recursive: true, force: true }); const dev = await world.restart('B');
     const st = dev.store; const orig = st.hashAt.bind(st); st.hashAt = (async (local: Buffer, seg: number, n: number) => (n === 0 ? null : orig(local, seg, n))) as typeof st.hashAt;
-    await world.devs.A.rep.solicitAcks(V); await world.elapse(30_000, 5_000, true);
+    await world.devs.A.rep.askNow(V, world.ids.B.deviceId); await world.elapse(30_000, 5_000, true);
     expect(world.devs.B.rep.counters()['handler-error'] ?? 0, 'errors out of the frame handler on B').toBe(0);
   }, 120_000);
 });
@@ -283,7 +283,7 @@ describe('what one peer can make an honest device send in no time at all', () =>
     w = await repWorld(['A', 'B', 'C'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-want-flood');
     await world.create('A', V); await world.append('A', V, lineSet(6, 'f')); await world.settle();
     world.devs.C.rep.stop(); const bId = world.ids.B.deviceId;
-    for (let i = 0; i < 3000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: bId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: false, round: 0, cover: null }) });
+    for (let i = 0; i < 3000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: bId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: false, cover: null }) });
     await new Promise((r) => setTimeout(r, 2500));                  // settle: real time only: no virtual time passes
     expect(world.worstInstantOf('B'), 'live frames B passed at one instant of virtual time').toBeLessThan(400);
     expect(world.devs.B.rep.counters()['answer-delayed'] ?? 0, 'asks held back (delayed) for rate').toBeGreaterThan(0);

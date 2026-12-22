@@ -18,7 +18,7 @@ const CHAT_A = 'matrix:chat-a'; const CHAT_B = 'matrix:chat-b';
 const mk = (tag: string, n: number): Buffer[] => Array.from({ length: n }, (_, i) => nl({ type: i % 2 ? 'assistant' : 'user', uuid: `${tag}-${i}`, message: { role: i % 2 ? 'assistant' : 'user', id: `${tag}m${i >> 1}`, stop_reason: i % 2 ? 'end_turn' : null, content: `${tag} ${i} ${'y'.repeat(60 + (i % 7) * 9)}` } }));
 const AMAIN = mk('a', 48); const BMAIN = mk('b', 14); const A = AMAIN; const B = BMAIN;
 const vkey = (n: number) => V(n).toString('hex');
-const opts = { chunkBytes: 1000, proofVerifier: () => true };
+const opts = { chunkBytes: 1000 };
 const ctl = (chat: string, i: number) => { const body = Buffer.from(`ctl-${chat}-${i}-${'c'.repeat(24)}`); return { id: sha(body), chat, seen: [] as string[], body }; };
 const extraBytes = [Buffer.from('extra-one-' + 'e'.repeat(50)), Buffer.from('extra-two-' + 'f'.repeat(50))];
 
@@ -30,7 +30,7 @@ interface Variant { chatA: string; chatB: string; chatC: string; tag: string }
 const MAIN: Variant = { chatA: CHAT_A, chatB: CHAT_B, chatC: 'matrix:chat-c', tag: '' };
 /** A second folder with the same version ids and tail id but other chats and other lines: the donor of "a valid file of the same kind from ANOTHER chat" (review 5, generic sibling swap). */
 const OTHER: Variant = { chatA: 'matrix:other-a', chatB: 'matrix:other-b', chatC: 'matrix:other-c', tag: 'z' };
-async function build(root: string, evict: boolean, vr: Variant = MAIN): Promise<{ older: Map<string, Buffer> }> {
+async function build(root: string, vr: Variant = MAIN): Promise<{ older: Map<string, Buffer> }> {
   const A = vr.tag ? mk(vr.tag, 48) : AMAIN; const B = vr.tag ? mk(vr.tag + 'b', 14) : BMAIN; const CHAT_A = vr.chatA; const CHAT_B = vr.chatB;
   const s = await ChatStore.open(root, opts);
   await s.registerVersion(V(1), { chatId: CHAT_A, runtime: 'claude-code' });
@@ -50,7 +50,6 @@ async function build(root: string, evict: boolean, vr: Variant = MAIN): Promise<
   // a healed line: rot one body byte, resend
   const body0 = path.join(root, 'versions', vkey(1), 'body-0000000000000000.bin'); const b = fs.readFileSync(body0); b[30] ^= 0x40; fs.writeFileSync(body0, b);
   await s2.append(V(1), 0, 0, A.slice(0, 3));
-  if (evict) { const h = (await s2.hashAt(V(1), 0, 12))!; await s2.evictBody(V(1), { kind: 'holders-confirmed', version: vkey(1), through: 12, hash: h, acks: [{ holder: 'p', version: vkey(1), lines: 12, hash: h, signature: 's' }] } as any); }
   await s2.close();
   // a rebuild (replaced-index/), and a third version set aside (aside/ with COMPLETE)
   const ix = path.join(root, 'versions', vkey(2), 'index.bin'); const ib = fs.readFileSync(ix); ib[36 + 116 * 3 + 5] ^= 1; fs.writeFileSync(ix, ib);
@@ -126,12 +125,12 @@ async function readAll(s: ChatStore, lines: Buffer[], v: Buffer): Promise<string
 /** Files whose loss destroys the only copy of some bytes (inventory.ts limit 1): lines in them may be reported damaged. */
 const ONLY_COPY = /(^|\/)(body-[0-9a-f]{16}\.bin|parked\/|rejected\/|extras-bad\/|healed\/|torn\/)/;
 
-describe.each([['without eviction', false], ['after an eviction', true]] as const)('every file x every wrong-file fault (%s)', (_name, evict) => {
+describe('every file x every wrong-file fault', () => {
   it('is served or reported, never silently fewer, never wrong', async () => {
     const t = await tmpRoot('matrix-'); const golden = path.join(t.dir, 'golden');
     fs.mkdirSync(golden);
-    const { older } = await build(golden, evict);
-    const otherRoot = path.join(t.dir, 'other-build'); fs.mkdirSync(otherRoot); await build(otherRoot, evict, OTHER);
+    const { older } = await build(golden);
+    const otherRoot = path.join(t.dir, 'other-build'); fs.mkdirSync(otherRoot); await build(otherRoot, OTHER);
     const swapped = new Map<string, number>();
     const files = walk(golden).map((p) => path.relative(golden, p)).filter((r) => !/^LOCK/.test(r));
     // every file the scenario wrote is in the inventory (and the scenario reached the interesting ones)
@@ -149,27 +148,23 @@ describe.each([['without eviction', false], ['after an eviction', true]] as cons
         const where = `${kind} ${rel}`;
         const onlyCopy = ONLY_COPY.test(rel) && kind !== 'older' ? true : ONLY_COPY.test(rel);
         const inA = rel.includes(`versions/${vkey(1)}/`); const inB = rel.includes(`versions/${vkey(2)}/`); const inK = rel.includes(`versions/${vkey(5)}/`);
-        const indexAfterEviction = evict && /index\.bin$|replaced-index\//.test(rel) && inA;   // inventory.ts limit 2
         let s: ChatStore | null = null;
         try {
           s = await ChatStore.open(work, opts);
           await s.registerVersion(V(1), { chatId: CHAT_A, runtime: 'claude-code' }).catch(() => undefined);
           await s.registerVersion(V(2), { chatId: CHAT_B, runtime: 'claude-code' }).catch(() => undefined);
           // ---- chat A
-          let h: any = null; try { h = await s.head(V(1)); } catch (e: any) { if (!inA && !/^(aside|control|extras)/.test(rel)) problems.push(`${where}: head(A) threw ${e?.code}`); else if (!['damaged', 'corrupt'].includes(e?.code)) problems.push(`${where}: head(A) threw untyped ${e?.code}`); else if (inA && !indexAfterEviction && !(evict && /meta\./.test(rel))) problems.push(`${where}: ONE file made chat A unreadable (${e?.code})`); }
+          let h: any = null; try { h = await s.head(V(1)); } catch (e: any) { if (!inA && !/^(aside|control|extras)/.test(rel)) problems.push(`${where}: head(A) threw ${e?.code}`); else if (!['damaged', 'corrupt'].includes(e?.code)) problems.push(`${where}: head(A) threw untyped ${e?.code}`); else if (inA) problems.push(`${where}: ONE file made chat A unreadable (${e?.code})`); }
           if (h) {
             const all = await readAll(s, A.slice(0, h.lines), V(1));
             if (/[X?]/.test(all)) problems.push(`${where}: wrong bytes or untyped read error in A: ${all}`);
-            if (h.lines < 40 - (evict ? 0 : 0) && !onlyCopy) problems.push(`${where}: A shrank to ${h.lines} lines`);
-            if (h.evictedLines > (evict ? 12 : 0)) problems.push(`${where}: lines called evicted that no eviction covered (${h.evictedLines})`);
+            if (h.lines < 40 && !onlyCopy) problems.push(`${where}: A shrank to ${h.lines} lines`);
             // every line that is not served is reported
             if (all.includes('!') && h.damagedFromLine === null) problems.push(`${where}: a line fails to read but damagedFromLine is null`);
             const firstBad = all.indexOf('!'); if (firstBad >= 0 && h.damagedFromLine !== null && h.damagedFromLine > firstBad) problems.push(`${where}: damagedFromLine ${h.damagedFromLine} is after the first failing line ${firstBad}`);
             // a file that is NOT the only copy of anything never costs a single line
-            if (!onlyCopy && !indexAfterEviction && !/aside\/|control\/|extras|versions\/[0-9a-f]+\/(torn|healed|replaced)/.test(rel) && (inA || !inB)) {
-              // (inventory.ts, checkpoint row: when the checkpoint is lost or older after an eviction, the evicted prefix is not known to be on purpose, so it is REPORTED damaged; a resend heals it)
-              const evictionForgotten = evict && /checkpoint\.bin$/.test(rel);
-              const bad = all.split('').filter((c, i) => (c === '!' && !(evictionForgotten && i < 12)) || (c === 'E' && i >= (evict ? 12 : 0))).length;
+            if (!onlyCopy && !/aside\/|control\/|extras|versions\/[0-9a-f]+\/(torn|healed|replaced)/.test(rel) && (inA || !inB)) {
+              const bad = all.split('').filter((c) => c === '!' || c === 'E').length;
               if (bad > 0 && !(kind === 'rotted' && /index\.bin/.test(rel))) problems.push(`${where}: ${bad} line(s) of A lost although the file is not the only copy of anything: ${all}`);
             }
             // other lines of A stay served when only one body chunk is hit

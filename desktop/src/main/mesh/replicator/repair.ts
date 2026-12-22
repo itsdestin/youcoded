@@ -94,7 +94,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
       // repaired range alone left a rotted line 0 declared healthy (fuzz seed 2563). Every read checks its lines against the chain, so reading it all is the store's own evidence.
       for (let n = 0; n < head.lines; n += READ_SLICE_LINES) {
         const got = await ctx.store.read(v.local, 0, n, Math.min(head.lines, n + READ_SLICE_LINES));
-        if (got === 'evicted') break; // evicted bodies cannot be re-read here; they are the storage policy's
+        if (got === 'evicted') break; // (never answered: see store.read)
         await new Promise<void>((res) => setImmediate(res));
       }
       if (head.lines >= r.end) { run.refill = null; ctx.bump('refill-cleared'); ctx.advertise(); }
@@ -102,7 +102,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
     } catch (e) {
       // a corrupt read is the damage signal (store.read note): stay in refill and ask again
       ctx.bump('refill-read-failed');
-      if (!(e instanceof StoreError && (e.code === 'corrupt' || e.code === 'evicted'))) noteFailure(ctx, { what: 'check a refilled chat copy', cause: e, where: 'mesh.replicator' });
+      if (!(e instanceof StoreError && e.code === 'corrupt')) noteFailure(ctx, { what: 'check a refilled chat copy', cause: e, where: 'mesh.replicator' });
       await ctx.reconsider(wire);
     }
   }

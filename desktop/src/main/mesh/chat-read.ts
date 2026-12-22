@@ -34,8 +34,6 @@ interface ChatVersionRow {
   behindBy: number;
   /** Own versions only: lines no other device has acknowledged yet. */
   waiting: number;
-  /** 'here' = the lines can be read now; 'evicted' = the bodies are not on this device. */
-  stored: 'here' | 'evicted';
   /** Bytes of line bodies this device holds of this copy (0 when not copied yet). WHY (Resume list, owner deck chats-3 D-1): the "12.4 / 30.1 MB" a chat shows while it is still arriving. */
   bytes: number;
   /** Other devices (hex) that last said they hold lines of this copy. WHY: the Resume list tells "arriving" (a holder is on) from "only on a device that is off" (chats-3 D-2). A claim only; never proof. */
@@ -83,7 +81,7 @@ const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));
-  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; lineMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string; evicted: boolean } | null }>>();
+  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; lineMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string } | null }>>();
   for (const wire of d.rep.versions()) {
     const desc = d.rep.describe(wire);
     if (!desc) continue;
@@ -91,18 +89,17 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     const base = { version: toHex(wire), writer, writerName: names.get(writer) ?? null, mine: desc.writer.equals(d.self) };
     let row: ChatVersionRow; let meta = { title: null as string | null, cwd: null as string | null, model: null as string | null, lastMs: null as number | null, lineMs: null as number | null };
     let announcedLines = 0;
-    let local: Buffer | null = null; let held: { local: Buffer; hash: string; evicted: boolean } | null = null;
+    let local: Buffer | null = null; let held: { local: Buffer; hash: string } | null = null;
     try { local = await d.rep.localId(wire); } catch { local = null; /* benign: a version announced but not set up here yet (a takeover child waiting for its parent) is shown as "not copied yet" */ }
-    if (!local) { announcedLines = d.rep.peerView(wire).reduce((m, p) => Math.max(m, p.lines), 0); row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, stored: 'here', bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer) }; }
+    if (!local) { announcedLines = d.rep.peerView(wire).reduce((m, p) => Math.max(m, p.lines), 0); row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer) }; }
     else {
       const [sum, head, st] = await Promise.all([d.store.summary(local), d.store.head(local), d.rep.status(wire)]);
       const peers = d.rep.peerView(wire);
       const best = peers.reduce((m, p) => Math.max(m, p.lines), 0);
       announcedLines = Math.max(sum.lines, best);
       const acked = d.rep.peerAcks(wire).reduce((m, a) => Math.max(m, a.lines), 0);
-      const evicted = head.evictedLines > 0;
-      row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, stored: evicted ? 'evicted' : 'here', bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer) };
-      held = { local, hash: head.hash, evicted };
+      row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer) };
+      held = { local, hash: head.hash };
       meta = { title: sum.title, cwd: sum.cwd, model: sum.model, lastMs: sum.lastAppendMs, lineMs: sum.lastLineMs ?? null };
     }
     const list = byChat.get(desc.chatId) ?? [];
@@ -145,7 +142,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
         for (const x of list) {
           if (!absorbedWriters.has(x.v.writer) || !x.held) continue;
           const h = x.held;
-          if (await confirmedAbsorbed(d.store, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, evicted: h.evicted, claims: claimHeads.get(x.v.writer) ?? [], byContentOnly: writerRemoved(x.v.writer) && !(claimHeads.get(x.v.writer) ?? []).some((c) => c.lines === x.v.lines && c.hash === h.hash) }, standing.map((w) => ({ wire: w.v.version, local: (w.held as { local: Buffer }).local, evicted: (w.held as { evicted: boolean }).evicted })))) hidden.add(x.v.version);
+          if (await confirmedAbsorbed(d.store, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, claims: claimHeads.get(x.v.writer) ?? [], byContentOnly: writerRemoved(x.v.writer) && !(claimHeads.get(x.v.writer) ?? []).some((c) => c.lines === x.v.lines && c.hash === h.hash) }, standing.map((w) => ({ wire: w.v.version, local: (w.held as { local: Buffer }).local })))) hidden.add(x.v.version);
         }
         if (hidden.size > 0) list = list.filter((x) => !hidden.has(x.v.version));
       }
@@ -215,10 +212,9 @@ const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
  *  (b) that copy's combine chain value at x's counted length equals x's own, both computed here from the lines (so every counted line of x is in that copy, in order).
  * WHY no saved record of an answer: every device keeps every chat, so the lines can be compared again. Anything that cannot be read in full here or does not match: not confirmed, the copy is listed.
  */
-async function confirmedAbsorbed(store: ChatStore, chatId: string, x: CheckKey & { wire: string; local: Buffer; evicted: boolean; claims: CheckKey[]; /** a removed device's copy: no verdict is about it, so only the content comparison (a) and (b) decides */ byContentOnly?: boolean }, winners: Array<{ wire: string; local: Buffer; evicted: boolean }>): Promise<boolean> {
+async function confirmedAbsorbed(store: ChatStore, chatId: string, x: CheckKey & { wire: string; local: Buffer; claims: CheckKey[]; /** a removed device's copy: no verdict is about it, so only the content comparison (a) and (b) decides */ byContentOnly?: boolean }, winners: Array<{ wire: string; local: Buffer }>): Promise<boolean> {
   // (c) the claim was about THIS generation, at exactly its present length (the raw head hash already covers every line, so one comparison does both)
   if (!x.byContentOnly && !x.claims.some((c) => c.lines === x.lines && c.hash === x.hash)) return false;
-  if (x.evicted) return false;                                   // no bodies and no standing record: cannot confirm
   const m = memo.get(store) ?? (memo.set(store, { scans: new Map(), pairs: new Map() }), memo.get(store) as { scans: Map<string, ScanMemo>; pairs: Map<string, PairMemo> });
   const xKey = hexOf(x.local);
   let sc = m.scans.get(xKey);
@@ -231,7 +227,7 @@ async function confirmedAbsorbed(store: ChatStore, chatId: string, x: CheckKey &
   // a copy with no counted line proves nothing about its raw lines (they are all invisible plumbing): never hidden unless it is empty
   if (sc.counted === 0) return x.lines === 0;
   for (const w of winners) {
-    if (w.local.equals(x.local) || w.evicted) continue;
+    if (w.local.equals(x.local)) continue;
     const pk = `${xKey}|${hexOf(w.local)}`;
     const wh = await store.head(w.local);
     const have = m.pairs.get(pk);

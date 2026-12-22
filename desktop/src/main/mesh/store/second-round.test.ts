@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ChatStore, type EvictionProof } from './store';
+import { ChatStore } from './store';
 import { REC, recPos } from './records';
 import { cc } from './fixtures';
 import { CHAT, V, openWith, refChains, tmpRoot } from './testkit';
@@ -183,28 +183,7 @@ describe('N3: the rolling scrub covers every byte within a bounded number of cal
 // ---------------------------------------------------------------------------------------------- N4 / N7 / N8
 describe('N4/N7/N8: one bad version, byte or stamp never takes a healthy version out of service', () => {
   const vh = vhex;
-  const proof = (through: number, hash: string): EvictionProof => ({ kind: 'holders-confirmed', version: vh, through, hash, acks: [{ holder: 'dev-a', version: vh, lines: through, hash, signature: 'sig' }] });
-  const accept = { proofVerifier: () => true };
-  const changed = { proofVerifier: () => true, replyEnd: { apiErrorsEndReplies: false } };
-
-  it('N4: evicted prefix + a classifier change: head, append, listVersions and restoreBody all work; the conversation chain is flagged stale until the bodies return', async () => {
-    const L = rows(60);
-    let s = await openWith(t.dir, V(1), accept);
-    await s.append(V(1), 0, 0, L); await s.evictBody(V(1), proof(30, (await s.hashAt(V(1), 0, 30))!)); await s.close();
-    s = await ChatStore.open(t.dir, changed);
-    const lv = await s.listVersions();
-    expect(lv[0].damaged).toBeNull(); expect(lv[0].head!.conversationChainStale).toBe(true);
-    const h = await s.head(V(1));
-    expect(h.lines).toBe(60); expect(h.hash).toBe(refChains(L).raw[60]); expect(h.conversationChainStale).toBe(true);
-    const more = cc.user('more');
-    expect(await s.append(V(1), 0, 60, [more])).toBe('ok');
-    expect((await s.restoreBody(V(1), L)).restoredLines).toBe(60);
-    const h2 = await s.head(V(1));
-    expect(h2.conversationChainStale).toBe(false); expect(h2.conversationHash).toBe(refChains([...L, more]).conv);
-    expect(fs.existsSync(path.join(vdir(t.dir), 'stale-conv.json'))).toBe(false);
-    expect((await s.verify(V(1))).ok).toBe(true);
-    await s.close();
-  });
+  const changed = { replyEnd: { apiErrorsEndReplies: false } };
 
   it('N7: 300 lines, one rotted byte at line 40, then an app update changes the stamp: every line is served but the rotted one, the conversation chain is flagged stale, a resend heals and the next open recomputes it', async () => {
     const L = rows(300); await build(t.dir, L);

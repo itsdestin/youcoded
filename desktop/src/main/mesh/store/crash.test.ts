@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ChatStore, type EvictionProof, type StoreOptions } from './store';
+import { ChatStore, type StoreOptions } from './store';
 import { FaultFs, InjectedCrash } from './fault-fs';
 import { ccConversation, cc } from './fixtures';
 import { CHAT, V, refChains, tmpRoot, listFiles } from './testkit';
@@ -222,52 +222,6 @@ describe('kill at every disk operation', () => {
     expect(r.runs).toBeGreaterThan(0);
   }, HANG_ONLY_TIMEOUT_MS);
 
-  it('evictBody and restoreBody: chain values are never lost; a cut eviction is finished or undone', async () => {
-    const THROUGH = 12;
-    const vh = V(1).toString('hex');
-    const proof = (): EvictionProof => ({ kind: 'holders-confirmed', version: vh, through: THROUGH, hash: REF.raw[THROUGH], acks: [{ holder: 'dev-a', version: vh, lines: THROUGH, hash: REF.raw[THROUGH], signature: 'sig' }] });
-    const accept: StoreOptions = { chunkBytes: 500, proofVerifier: () => true };
-    const evictSweep = await sweep({
-      name: 'evict',
-      storeOpts: accept,
-      setup: async (root) => { const s = await ChatStore.open(root, accept); await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' }); await s.append(V(1), 0, 0, conv.slice(0, 7)); await s.append(V(1), 0, 7, conv.slice(7)); await s.close(); },
-      run: async (s) => { await s.evictBody(V(1), proof()); },
-      check: async (root) => {
-        const s = await ChatStore.open(root, accept);
-        const head = await s.head(V(1));
-        expect(head.lines).toBe(conv.length); expect(head.hash).toBe(REF.raw[conv.length]);
-        expect([0, THROUGH]).toContain(head.evictedLines);
-        for (const n of [0, 3, THROUGH, conv.length]) expect(await s.hashAt(V(1), 0, n)).toBe(REF.raw[n]);
-        expect((await s.verify(V(1))).ok).toBe(true);
-        const kept = await s.read(V(1), 0, THROUGH, conv.length) as Buffer[];
-        expect(Buffer.concat(kept).equals(Buffer.concat(conv.slice(THROUGH)))).toBe(true);
-        await s.evictBody(V(1), proof());
-        expect((await s.head(V(1))).evictedLines).toBe(THROUGH);
-        expect((await s.restoreBody(V(1), conv)).restoredLines).toBe(conv.length);
-        expect(Buffer.concat(await s.read(V(1), 0, 0, conv.length) as Buffer[]).equals(Buffer.concat(conv))).toBe(true);
-        await s.close();
-      },
-    });
-    const restoreSweep = await sweep({
-      name: 'restore',
-      storeOpts: accept,
-      setup: async (root) => { const s = await ChatStore.open(root, accept); await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' }); await s.append(V(1), 0, 0, conv); await s.evictBody(V(1), proof()); await s.close(); },
-      run: async (s) => { await s.restoreBody(V(1), conv); },
-      check: async (root) => {
-        const s = await ChatStore.open(root, accept);
-        const head = await s.head(V(1));
-        expect([0, THROUGH]).toContain(head.evictedLines);
-        expect(head.hash).toBe(REF.raw[conv.length]);
-        if (head.evictedLines === 0) expect(Buffer.concat(await s.read(V(1), 0, 0, conv.length) as Buffer[]).equals(Buffer.concat(conv))).toBe(true);
-        else expect(await s.read(V(1), 0, 0, 2)).toBe('evicted');
-        expect((await s.verify(V(1))).ok).toBe(true);
-        await s.restoreBody(V(1), conv);
-        expect(Buffer.concat(await s.read(V(1), 0, 0, conv.length) as Buffer[]).equals(Buffer.concat(conv))).toBe(true);
-        await s.close();
-      },
-    });
-  }, HANG_ONLY_TIMEOUT_MS);
-
   it('control log appends and parked entries', async () => {
     const id = (n: number) => createHash('sha256').update('opaque' + n).digest('hex'); // an entry id is the SHA-256 of its body
     const entries = [1, 2, 3, 4].map((n) => ({ id: id(n), chat: CHAT, seen: n > 1 ? [id(n - 1)] : [], body: Buffer.from('opaque' + n) }));
@@ -348,32 +302,6 @@ describe('kill at every operation: the new recovery paths', () => {
         await expect(s.read(V(1), 0, 40, 41)).rejects.toMatchObject({ code: 'corrupt' });
         expect(await s.append(V(1), 0, 40, R100.slice(40))).toBe('ok');
         expect((await s.head(V(1))).hash).toBe(RREF.raw[100]);
-        expect((await s.verify(V(1))).ok).toBe(true);
-        await s.close();
-      },
-    });
-  }, HANG_ONLY_TIMEOUT_MS);
-
-  it('rebuild after a classifier change with an evicted prefix: the version stays served, flagged, and recovers when the bodies return', async () => {
-    const accept: StoreOptions = { proofVerifier: () => true };
-    const changed: StoreOptions = { proofVerifier: () => true, replyEnd: { apiErrorsEndReplies: false } };
-    const vh = V(1).toString('hex');
-    const proof = (): EvictionProof => ({ kind: 'holders-confirmed', version: vh, through: 30, hash: RREF.raw[30], acks: [{ holder: 'dev-a', version: vh, lines: 30, hash: RREF.raw[30], signature: 'sig' }] });
-    await sweep({
-      name: 'stamp-change-evicted',
-      storeOpts: changed,
-      setup: async (root) => { await buildRows(root, R100, accept); const s = await ChatStore.open(root, accept); await s.evictBody(V(1), proof()); await s.close(); },
-      run: async (s) => { await s.head(V(1)); },
-      check: async (root) => {
-        const s = await ChatStore.open(root, changed);
-        const head = await s.head(V(1));
-        expect(head.lines).toBe(100); expect(head.hash).toBe(RREF.raw[100]); expect(head.evictedLines).toBe(30); expect(head.conversationChainStale).toBe(true);
-        expect((await s.verify(V(1))).ok).toBe(true);
-        expect(await s.append(V(1), 0, 100, [AFTER])).toBe('ok');
-        expect((await s.restoreBody(V(1), R100)).restoredLines).toBe(100);
-        const h2 = await s.head(V(1));
-        expect(h2.conversationChainStale).toBe(false); expect(h2.evictedLines).toBe(0);
-        expect(h2.conversationHash).toBe(refChains([...R100, AFTER]).conv);
         expect((await s.verify(V(1))).ok).toBe(true);
         await s.close();
       },

@@ -86,14 +86,14 @@ describe('the start-time re-point of the writer\'s own record: one test per clau
 
 describe('the answers kept for later', () => {
   const spendAll = (world: World, n: string): void => { for (let i = 0; i < RELAY_MAX_MESSAGES; i++) world.devs[n].link.budget.spend(); };
-  const askOf = (world: World, from: string, version: Buffer, intro: boolean): void => { world.devs[from].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro, round: 0, cover: null }) }); };
+  const askOf = (world: World, from: string, version: Buffer, intro: boolean): void => { world.devs[from].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro, cover: null }) }); };
   const ops = (world: World): Record<string, number> => world.devs.A.carrier.windowOps();
   it('an announcement ask and a lines ask for the same chat from the same device are BOTH kept (two kinds), and both answered once there is room', async () => {
     w = await repWorld(['A', 'X'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r10-kinds');
     await world.create('A', V, { chatId: 'synthetic:r10-kinds' }); await world.append('A', V, lineSet(3, 'k')); await world.settle(300_000, 15, 3); world.devs.X.rep.stop();
     const zero = (await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string;
     await world.clock.advance(12_000); await world.settle(300_000, 15, 3); spendAll(world, 'A');
-    askOf(world, 'X', V, true); world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) });
+    askOf(world, 'X', V, true); world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, cover: null }) });
     await world.settle(300_000, 15, 3);
     expect(world.devs.A.rep.counters()['answer-delayed'] ?? 0, 'both kept').toBe(2);
     for (let i = 0; i < 14; i++) { await world.clock.advance(1_000); await world.settle(300_000, 15, 3); }

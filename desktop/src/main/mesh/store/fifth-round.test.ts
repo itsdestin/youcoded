@@ -1,7 +1,7 @@
 // Review round 5 (docs/active/reviews/2026-11-14-mesh-store-code-review-5.md): findings F1-F5, one named test each, plus the envelope's own checks.
 //
 // The class these close, for the last time: "a file that does not state what it is". Parked appends carried their position only in the file NAME, set-aside tails did not say which takeover
-// they belong to, a whole chat folder put back was invisible, and one lost index.bin after an eviction hid every kept line. Synthetic data only; temp folders only.
+// they belong to, a whole chat folder put back was invisible. Synthetic data only; temp folders only.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -11,21 +11,14 @@ import { nl } from './fixtures';
 import { sealEnv, openEnv } from './envelope';
 import { frameLines } from './records';
 import { HW_EVERY, hwPath } from './highwater';
-import { readCheckpoint, readCheckpointState, writeCheckpoint, CHECKPOINT_SLOT } from './checkpoint';
-import { crc32 } from './chain';
-import { realFs } from './fsio';
 import { parkId } from './parked';
 
 const mk = (tag: string, n: number) => Array.from({ length: n }, (_, i) => nl({ type: 'user', uuid: `${tag}${i}`, message: { role: 'user', content: `${tag} ${'x'.repeat(40)} ${i}` } }));
-const opts = { chunkBytes: 700, proofVerifier: () => true };
+const opts = { chunkBytes: 700 };
 const keyOf = (v: Buffer) => v.toString('hex');
 const vdir = (root: string, v: Buffer = V(1)) => path.join(root, 'versions', keyOf(v));
 const reg = (s: ChatStore, v: Buffer = V(1), chat = CHAT) => s.registerVersion(v, { chatId: chat, runtime: 'claude-code' });
 async function open(root: string, o = opts, v: Buffer = V(1)): Promise<ChatStore> { const s = await ChatStore.open(root, o); await reg(s, v); return s; }
-async function evict(s: ChatStore, through: number, v: Buffer = V(1)) {
-  const h = (await s.hashAt(v, 0, through))!;
-  return s.evictBody(v, { kind: 'holders-confirmed', version: keyOf(v), through, hash: h, acks: [{ holder: 'p', version: keyOf(v), lines: through, hash: h, signature: 's' }] } as any);
-}
 /** One char per line: '.' served identical, 'E' evicted, '!' typed corrupt, 'X' WRONG BYTES (never allowed), '?' untyped error. */
 async function readAll(s: ChatStore, ls: Buffer[], v: Buffer = V(1)): Promise<string> {
   const out: string[] = [];
@@ -116,93 +109,6 @@ describe('F1 a parked file is bound to its own position and lines', () => {
   });
 });
 
-describe('F4 one lost or damaged index.bin after an eviction never hides the kept lines', () => {
-  const L = mk('k', 21);
-  async function setup() {
-    const t = await tmpRoot('r5-f4-');
-    const s = await open(t.dir);
-    for (let i = 0; i < 21; i += 3) await s.append(V(1), 0, i, L.slice(i, i + 3));
-    await evict(s, 12); await s.close();
-    return { t, ix: path.join(vdir(t.dir), 'index.bin') };
-  }
-  const damages: [string, (ix: string) => void][] = [
-    ['deleted', (ix) => fs.unlinkSync(ix)],
-    ['cut to its header', (ix) => fs.truncateSync(ix, 36)],
-    ['zeroed', (ix) => fs.writeFileSync(ix, Buffer.alloc(fs.statSync(ix).size))],
-    ['a record in the evicted prefix rotted', (ix) => { const b = fs.readFileSync(ix); b[36 + 116 * 5 + 7] ^= 0x01; fs.writeFileSync(ix, b); }],
-    ['replaced by another version\'s index', () => undefined],
-  ];
-  for (const [name, dmg] of damages) {
-    it(`index.bin ${name}: every intact kept line is served, nothing is quarantined, appends continue`, async () => {
-      const { t, ix } = await setup();
-      if (name.startsWith('replaced')) {
-        const s0 = await open(t.dir, opts, V(2)); const o = mk('other', 21); for (let i = 0; i < 21; i += 3) await s0.append(V(2), 0, i, o.slice(i, i + 3)); await s0.close();
-        fs.copyFileSync(path.join(vdir(t.dir, V(2)), 'index.bin'), ix);
-      } else dmg(ix);
-      const s = await open(t.dir);
-      const h = await s.head(V(1));                          // the old store threw `damaged` here and moved everything to aside/
-      expect(h.lines).toBe(21);
-      expect(h.evictedLines).toBe(12);
-      expect(await readAll(s, L)).toBe('E'.repeat(12) + '.'.repeat(9));
-      expect(fs.existsSync(path.join(t.dir, 'aside')) ? fs.readdirSync(path.join(t.dir, 'aside')).length : 0).toBe(0);
-      expect(await s.hashAt(V(1), 0, 12)).not.toBeNull();     // the boundary survives in the checkpoint
-      await s.append(V(1), 0, 21, mk('more', 2));
-      expect((await s.head(V(1))).lines).toBe(23);
-      expect((await s.verify(V(1))).ok).toBe(true);
-      await s.close();
-      const s2 = await open(t.dir);                           // and it stays healthy after another open
-      expect(await readAll(s2, L)).toBe('E'.repeat(12) + '.'.repeat(9));
-      await s2.close(); await t.cleanup();
-    });
-  }
-  it('restoreBody after the loss brings the evicted lines back and the index is whole again', async () => {
-    const { t, ix } = await setup(); fs.unlinkSync(ix);
-    const s = await open(t.dir);
-    expect((await s.restoreBody(V(1), L)).restoredLines).toBe(21);
-    expect(await readAll(s, L)).toBe('.'.repeat(21));
-    await s.close();
-    const s2 = await open(t.dir);
-    expect((await s2.head(V(1))).evictedLines).toBe(0);
-    expect(await readAll(s2, L)).toBe('.'.repeat(21));
-    expect(await s2.hashAt(V(1), 0, 5)).not.toBeNull();
-    expect((await s2.verify(V(1))).ok).toBe(true);
-    await s2.close(); await t.cleanup();
-  });
-});
-
-describe('F5 an older checkpoint after a later eviction', () => {
-  const L = mk('f', 30);
-  async function setup() {
-    const t = await tmpRoot('r5-f5-');
-    const s = await open(t.dir);
-    for (let i = 0; i < 30; i += 3) await s.append(V(1), 0, i, L.slice(i, i + 3));
-    await evict(s, 19);
-    const older = fs.readFileSync(path.join(vdir(t.dir), 'checkpoint.bin'));
-    await evict(s, 27); await s.close();
-    fs.writeFileSync(path.join(vdir(t.dir), 'checkpoint.bin'), older);          // the checkpoint says 19 again
-    return { t };
-  }
-  it('lines 19-26 read as evicted (not damaged) where the high-water record proves it', async () => {
-    const { t } = await setup();
-    const s = await open(t.dir);
-    const h = await s.head(V(1));
-    expect(h.evictedLines).toBe(27);
-    expect(h.damagedFromLine).toBeNull();
-    expect(await readAll(s, L)).toBe('E'.repeat(27) + '.'.repeat(3));
-    await s.close(); await t.cleanup();
-  });
-  it('without that proof the lines read as damaged, and ONE restoreBody call restores everything it was given', async () => {
-    const { t } = await setup();
-    fs.rmSync(path.join(t.dir, 'highwater'), { recursive: true });
-    const s = await open(t.dir);
-    expect((await readAll(s, L)).slice(19, 27)).toBe('!'.repeat(8));
-    expect((await s.restoreBody(V(1), L)).restoredLines).toBe(30);                // the old store restored 19 and needed a second call
-    expect(await readAll(s, L)).toBe('.'.repeat(30));
-    expect((await s.head(V(1))).damagedFromLine).toBeNull();
-    await s.close(); await t.cleanup();
-  });
-});
-
 describe('F3 a whole chat folder put back is reported, never silent, nothing is deleted', () => {
   const copyDir = (a: string, b: string) => fs.cpSync(a, b, { recursive: true });
   async function setup() {
@@ -282,39 +188,6 @@ describe('F3 a whole chat folder put back is reported, never silent, nothing is 
   });
 });
 
-describe('the pieces behind F4: every reader copes with an index whose evicted prefix has no records', () => {
-  const L = mk('q', 21);
-  async function lost() {
-    const t = await tmpRoot('r5-f4b-');
-    const s = await open(t.dir);
-    for (let i = 0; i < 21; i += 3) await s.append(V(1), 0, i, L.slice(i, i + 3));
-    await evict(s, 12); await s.close();
-    fs.unlinkSync(path.join(vdir(t.dir), 'index.bin'));
-    return { t, s: await open(t.dir) };
-  }
-  it('scrub, summary, reply ends, verify and a full resend from line 0 all work; hashAt inside the lost prefix says evicted; the boundary and the head answer', async () => {
-    const { t, s } = await lost();
-    expect((await s.scrubStep(V(1), { maxBytes: 1 << 20 })).damagedFromLine).toBeNull();
-    expect((await s.summary(V(1))).lines).toBe(21);
-    await s.replyEnds(V(1));
-    expect((await s.verify(V(1))).ok).toBe(true);
-    expect(await s.append(V(1), 0, 0, L)).toBe('ok');                         // a peer resends everything: the lost prefix is skipped, the kept lines are compared, nothing changes
-    expect((await s.head(V(1))).lines).toBe(21);
-    await expect(s.hashAt(V(1), 0, 5)).rejects.toMatchObject({ code: 'evicted' });
-    expect(await s.hashAt(V(1), 0, 12)).not.toBeNull(); expect(await s.hashAt(V(1), 0, 21)).not.toBeNull();
-    const seen: number[] = []; try { for await (const b of s.conversationLines(V(1), 0)) for (const x of b) seen.push(x.line); } catch (e: any) { expect(e.code).toBe('evicted'); }
-    await s.close(); await t.cleanup();
-  });
-  it('a second eviction after the loss moves the boundary on and a third open still serves every kept line', async () => {
-    const { t, s } = await lost();
-    await evict(s, 17); await s.close();
-    const s2 = await open(t.dir);
-    expect((await s2.head(V(1))).evictedLines).toBe(17);
-    expect(await readAll(s2, L)).toBe('E'.repeat(17) + '.'.repeat(4));
-    await s2.close(); await t.cleanup();
-  });
-});
-
 describe('the high-water record names its own points', () => {
   it('a head that falls BETWEEN two recorded points is still reported, using the nearest point below it', async () => {
     const t = await tmpRoot('r5-hw-');
@@ -368,60 +241,19 @@ describe('each identity check can be killed on its own (the second layer that al
     await s.append(V(1), 0, 0, mk('mine', 3)); expect((await s.head(V(1))).lines).toBe(3);
     await s.close(); await t.cleanup();
   });
-  it('a checkpoint statement that contradicts itself (more lines evicted than the head holds) is no evidence: the index and bodies stand on their own and nothing is rebuilt', async () => {
-    const t = await tmpRoot('r5-iso3-');
-    const L = mk('c', 12);
-    let s = await open(t.dir); for (let i = 0; i < 12; i += 3) await s.append(V(1), 0, i, L.slice(i, i + 3)); await s.close();
-    const st = await readCheckpointState(realFs, vdir(t.dir)); const cur = st.ck!;
-    await writeCheckpoint(realFs, vdir(t.dir), { ...cur, evLines: 20, evBytes: 99999, boundary: { h: cur.h, c: cur.c, convCount: 0, candN: -1, candId: null }, lostRecs: 0 }, st);   // a statement of 20 evicted lines with 12 in the head
-    s = await open(t.dir);
-    expect((await s.head(V(1))).lines).toBe(12);
-    expect(fs.existsSync(path.join(vdir(t.dir), 'replaced-index'))).toBe(false);            // no rebuild: the contradictory slot was simply not believed
-    await s.close(); await t.cleanup();
-  });
-  it('a checkpoint slot whose boundary flag contradicts its eviction count is not believed (checksum fixed up, so only the contradiction can catch it)', async () => {
-    const t = await tmpRoot('r5-iso4-');
-    const L = mk('d', 21);
-    const s = await open(t.dir); for (let i = 0; i < 21; i += 3) await s.append(V(1), 0, i, L.slice(i, i + 3)); await evict(s, 12); await s.close();
-    const cp = path.join(vdir(t.dir), 'checkpoint.bin'); const b = fs.readFileSync(cp);
-    const st0 = await readCheckpointState(realFs, vdir(t.dir));
-    const newest = st0.next === 0 ? 1 : 0;                                                     // `next` is the slot that would be overwritten: the other one is the newest
-    const at = newest * CHECKPOINT_SLOT;
-    b.writeUInt32BE(0, at + 228);                                                              // the "a boundary is present" flag cleared while 12 lines are evicted
-    b.writeUInt32BE(crc32(b, at, at + CHECKPOINT_SLOT - 4), at + CHECKPOINT_SLOT - 4);
-    fs.writeFileSync(cp, b);
-    const st1 = await readCheckpointState(realFs, vdir(t.dir));
-    expect(st1.slotsOk).toBe(1);                                                               // only the other slot is evidence
-    await t.cleanup();
-  });
-  it('a boundary in the checkpoint that disagrees with the index record at the eviction point is repaired by a rebuild (the checkpoint\'s boundary ends up equal to the true chain)', async () => {
-    const t = await tmpRoot('r5-iso5-');
-    const L = mk('e', 21);
-    let s = await open(t.dir); for (let i = 0; i < 21; i += 3) await s.append(V(1), 0, i, L.slice(i, i + 3)); await evict(s, 12);
-    const truth = await s.hashAt(V(1), 0, 12); await s.close();
-    const st = await readCheckpointState(realFs, vdir(t.dir)); const cur = st.ck!;
-    await writeCheckpoint(realFs, vdir(t.dir), { ...cur, boundary: { ...cur.boundary!, h: Buffer.alloc(32, 7) } }, st);     // a VALID statement with a wrong boundary
-    s = await open(t.dir);
-    expect((await s.head(V(1))).lines).toBe(21);
-    await s.close();
-    const after = await readCheckpoint(realFs, vdir(t.dir));
-    expect(after!.boundary!.h.toString('hex')).toBe(truth);
-    await t.cleanup();
-  });
 });
 
-describe('an older, SHORTER index after the whole index was lost once', () => {
-  it('an index with fewer records than the stand-in position the checkpoint names is re-derived, not walked (found by fuzz seed 27188: an untyped RangeError)', async () => {
+describe('an older, SHORTER index', () => {
+  it('an index with fewer records than the checkpoint names is re-derived from the bodies, never walked past its end', async () => {
     const t = await tmpRoot('r5-short-');
     const L = mk('y', 21);
     let s = await open(t.dir); await s.append(V(1), 0, 0, L.slice(0, 6)); await s.close();
     const ix = path.join(vdir(t.dir), 'index.bin'); const old = fs.readFileSync(ix);              // 6 records
-    s = await open(t.dir); for (let i = 6; i < 21; i += 3) await s.append(V(1), 0, i, L.slice(i, i + 3)); await evict(s, 12); await s.close();
-    fs.unlinkSync(ix); s = await open(t.dir); await s.head(V(1)); await s.close();                // the index is lost once: the stand-in at slot 11, lostRecs 12
+    s = await open(t.dir); for (let i = 6; i < 21; i += 3) await s.append(V(1), 0, i, L.slice(i, i + 3)); await s.close();
     fs.writeFileSync(ix, old);                                                                    // and an OLDER, shorter index (6 records) comes back
     s = await open(t.dir);
     expect((await s.head(V(1))).lines).toBe(21);
-    expect(await readAll(s, L)).toBe('E'.repeat(12) + '.'.repeat(9));
+    expect(await readAll(s, L)).toBe('.'.repeat(21));
     await s.close(); await t.cleanup();
   });
 });

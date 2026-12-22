@@ -1,5 +1,4 @@
-// The writer's signed heads that this device has SEEN, kept so it can serve "everything after N" to a third device and so a later
-// eviction proof has something to cite (plan section 4). One append-only file per version: heads/<wire id hex>.sh.
+// The writer's signed heads that this device has SEEN, kept so it can serve "everything after N" to a third device (plan section 4). One append-only file per version: heads/<wire id hex>.sh.
 //
 // WHAT A POINT IS: the writer's signature over (version, lines, chain value). A batch of lines can only be verified when the chain value at
 // its END is signed, so a device can serve a batch only if it holds a signed point where that batch ends. The WRITER does not need this file

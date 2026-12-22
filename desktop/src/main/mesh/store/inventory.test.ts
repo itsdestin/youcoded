@@ -15,19 +15,17 @@ const walk = (d: string, out: string[] = []): string[] => { for (const e of fs.r
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 describe('every file the store writes is in the inventory', () => {
-  it('a folder that has seen every operation (park, fork, evict, restore, heal, rebuild, quarantine, retire, control, extras) holds only inventoried names', async () => {
+  it('a folder that has seen every operation (park, fork, heal, rebuild, quarantine, retire, control, extras) holds only inventoried names', async () => {
     const t = await tmpRoot('inventory-');
     try {
       const vhex = V(1).toString('hex');
       const rows = (n: number, tag: string) => Array.from({ length: n }, (_, i) => cc.user(`${tag} ${i} ${'z'.repeat(30)}`));
       const L = rows(60, 'a');
-      const s = await openWith(t.dir, V(1), { chunkBytes: 900, proofVerifier: () => true });
+      const s = await openWith(t.dir, V(1), { chunkBytes: 900 });
       await s.registerVersion(V(2), { chatId: CHAT, runtime: 'native', parent: V(1) });
       for (let i = 0; i < 40; i += 8) await s.append(V(1), 0, i, L.slice(i, i + 8));
       await s.append(V(1), 0, 50, L.slice(50, 53));                                   // parked
       const h = (await s.hashAt(V(1), 0, 10))!;
-      await s.evictBody(V(1), { kind: 'holders-confirmed', version: vhex, through: 10, hash: h, acks: [{ holder: 'p', version: vhex, lines: 10, hash: h, signature: 's' }] });
-      await s.restoreBody(V(1), L.slice(0, 10));
       await s.forkVersion(V(1), 35, V(4)); await s.append(V(4), 0, 35, L.slice(35, 40));    // a takeover: a fork
       await s.append(V(1), 0, 52, L.slice(52, 55));                                   // parked again
       for (const p of await s.parkedList(V(1))) if (p.fromLine === 50) await s.releaseParked(V(1), p.name);   // the caller gives up on one park: it is kept in rejected/
@@ -43,7 +41,7 @@ describe('every file the store writes is in the inventory', () => {
       await s.close();
       // a rebuild keeps the old index under replaced-index/
       const ix = path.join(t.dir, 'versions', vhex, 'index.bin'); const ib = fs.readFileSync(ix); ib[recPos(4) + 3] ^= 1; fs.writeFileSync(ix, ib);
-      const s2 = await ChatStore.open(t.dir, { proofVerifier: () => true });
+      const s2 = await ChatStore.open(t.dir, {});
       await s2.head(V(1));
       // quarantine and an explicit set-aside
       await s2.setAsideDamaged(V(1));

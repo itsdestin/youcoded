@@ -38,7 +38,7 @@ async function buildBatchOnce(ctx: RepCtx, wire: Buffer, local: Buffer, writer: 
     outer: while (end < cap && lines.length < MAX_LINES_PER_FRAME) {
       const step = Math.min(READ_STEP, cap - end, MAX_LINES_PER_FRAME - lines.length);
       const got = await ctx.store.read(local, 0, end, end + step);
-      if (got === 'evicted') return { nak: 'evicted' };
+      if (got === 'evicted') return { nak: 'unavailable' };
       for (const l of got) {
         if (lines.length > 0 && bytes + l.length > PAYLOAD_BUDGET_BYTES) break outer;
         lines.push(l); bytes += l.length; end++;
@@ -66,7 +66,7 @@ async function buildBatchOnce(ctx: RepCtx, wire: Buffer, local: Buffer, writer: 
   if (!pt) return { nak: 'unavailable' };
   if (pt.lines - from > MAX_LINES_PER_FRAME) return { nak: 'unavailable' };
   const got = await ctx.store.read(local, 0, from, pt.lines);
-  if (got === 'evicted') return { nak: 'evicted' };
+  if (got === 'evicted') return { nak: 'unavailable' };
   const bytes = got.reduce((n, l) => n + l.length, 0);
   if (got.length > 1 && bytes > PAYLOAD_BUDGET_BYTES) return { nak: 'unavailable' };
   return { lines: got, end: pt.lines, head: { lines: pt.lines, hash: pt.hash, sig: pt.sig } };
@@ -147,14 +147,13 @@ async function answerNow(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue = f
     // while this copy is being repaired it cannot vouch for anything: say so, truthfully
     if (repairFrom(head) !== null) { sendNak(ctx, peer, wire, head.lines, 'unavailable'); return; }
     if (w.haveLines > head.lines) { sendNak(ctx, peer, wire, head.lines, 'gap'); return; }
-    let mine: string | null;
-    try { mine = await ctx.store.hashAt(v.local, 0, w.haveLines); } catch (e) { if (e instanceof StoreError && e.code === 'evicted') { sendNak(ctx, peer, wire, w.haveLines, 'evicted'); return; } throw e; }
+    const mine = await ctx.store.hashAt(v.local, 0, w.haveLines);
     if (mine !== hex(w.haveHash)) { sendNak(ctx, peer, wire, w.haveLines, 'not-a-prefix', mine); return; }
     let through = Math.min(w.through ?? head.lines, head.lines);
     // (no clamp to my newest signed point here: review 1 showed it redundant. buildBatch serves only up to a signed point on my chain and answers `unavailable` otherwise, so the clamp could only repeat that.)
     if (w.haveLines >= through) {
-      // level with me: say so with a signed ack of my head (this is how a device asks "do you still hold these lines?", F2); behind my signed points: say I cannot help
-      if (w.haveLines >= head.lines) { await sendAck(ctx, peer, wire, v.local, w.round); return; }
+      // level with me: say so with a signed ack of my head (F2); behind my signed points: say I cannot help
+      if (w.haveLines >= head.lines) { await sendAck(ctx, peer, wire, v.local); return; }
       sendNak(ctx, peer, wire, w.haveLines, 'unavailable'); return;
     }
     const key = keyOf(peer.hex, wire);
@@ -296,23 +295,20 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
 /** A peer's signed ack. Recorded only when it verifies AND matches my chain; the value may fall as well as rise (a peer can roll back). */
 export async function onAck(ctx: RepCtx, peer: PeerInfo, a: AckBody): Promise<void> {
   if (!ctx.directory.describe(a.version)) { ctx.bump('ack-unknown-version-ignored'); return; } // F6
-  if (!ctx.crypto.verify(peer.id, ackMessage(peer.id, a.version, a.lines, a.hash, a.round), a.sig)) { ctx.bump('ack-bad-signature'); return; }
+  if (!ctx.crypto.verify(peer.id, ackMessage(peer.id, a.version, a.lines, a.hash), a.sig)) { ctx.bump('ack-bad-signature'); return; }
   const wireHex = a.version.toString('hex');
   const v = await ctx.run(a.version, async () => {
     const x = await ctx.localOf(a.version);
     if (!x) return null;
     let mine: string | null = null;
-    try { mine = await ctx.store.hashAt(x.local, 0, a.lines); } catch (e) { if (!(e instanceof StoreError && e.code === 'evicted')) throw e; mine = 'evicted'; }
+    mine = await ctx.store.hashAt(x.local, 0, a.lines);
     return { x, mine };
   }).catch((e: unknown) => { noteFailure(ctx, { what: 'check an acknowledgement from another device', cause: e, where: 'mesh.replicator' }); return null; });
   if (!v) return;
-  // WHY the chain check: an ack by count alone would credit a peer holding DIFFERENT lines (invariant 4); an evicted value cannot be checked, so it is not credited either
+  // WHY the chain check: an ack by count alone would credit a peer holding DIFFERENT lines (invariant 4)
   if (v.mine !== a.hash.toString('hex')) { ctx.bump('ack-not-on-my-chain'); peer.acks.delete(wireHex); return; }
   const now = ctx.clock.now();
-  // WHY the round is checked: an ack that names a solicit round I never sent is not credited as an answer to one (it cannot be older than that solicit; a number I did not send proves nothing)
-  const run = ctx.runOf(a.version);
-  if (a.round !== 0 && !run.rounds.includes(a.round)) { ctx.bump('ack-round-unknown'); return; }
-  peer.acks.set(wireHex, { lines: a.lines, hash: a.hash.toString('hex'), sig: a.sig, at: now, round: a.round }); // set, never max(): it may be lower than before
+  peer.acks.set(wireHex, { lines: a.lines, hash: a.hash.toString('hex'), sig: a.sig, at: now }); // set, never max(): it may be lower than before
   // (review 2, findings 2 and 6: an ack no longer refreshes the sender's heads. A repairing device acks only what it can vouch for, and a refresh made BY the ack made the ack its own proof.)
   const key = keyOf(peer.hex, a.version);
   const s = ctx.sessions.get(key);

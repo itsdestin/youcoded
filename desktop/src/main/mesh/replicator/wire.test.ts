@@ -18,9 +18,9 @@ describe('replicator wire: round trips', () => {
     expect(parseLinesBody(via(linesBody(lb)))).toEqual(lb);
     const heads = { page: 0, of: 1, ask: true, heads: [{ version: v, lines: 9, hash: h32(), conversationHash: h32(3), stamp: 2, state: 'refilling' as const }] };
     expect(parseHeadsBody(via(headsBodyOf(heads)))).toEqual(heads);
-    const w = { version: v, haveLines: 4, haveHash: h32(4), through: null, intro: false, round: 0, cover: null };
+    const w = { version: v, haveLines: 4, haveHash: h32(4), through: null, intro: false, cover: null };
     expect(parseWantBody(via(wantBodyOf(w)))).toEqual(w);
-    const a = { version: v, lines: 4, hash: h32(5), round: 0, sig };
+    const a = { version: v, lines: 4, hash: h32(5), sig };
     expect(parseAckBody(via(ackBodyOf(a)))).toEqual(a);
     const n = { version: v, at: 4, why: 'not-a-prefix' as const, hashAtYourCount: h32(6) };
     expect(parseNakBody(via(nakBodyOf(n)))).toEqual(n);
@@ -120,11 +120,10 @@ describe('replicator wire: the other parsers refuse hostile shapes', () => {
 });
 
 describe('review 2 wire additions', () => {
-  it('a want carries a solicit round and a cover point; an ack signs its round; an intro signs its nonce', () => {
+  it('a want carries a cover point; an intro signs its nonce', () => {
     const v = Buffer.alloc(32, 7); const h = Buffer.alloc(32, 3); const sig = Buffer.alloc(64, 5);
-    const w = { version: v, haveLines: 4, haveHash: h, through: null, intro: false, round: 9, cover: { lines: 12, hash: h, sig } };
+    const w = { version: v, haveLines: 4, haveHash: h, through: null, intro: false, cover: { lines: 12, hash: h, sig } };
     expect(parseWantBody(via(wantBodyOf(w)))).toEqual(w);
-    expect(ackMessage(Buffer.alloc(16, 1), v, 5, h, 1).equals(ackMessage(Buffer.alloc(16, 1), v, 5, h, 2))).toBe(false); // the round is covered by the signature
     const base = { version: v, chatId: 'c', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9) };
     expect(introMessage({ ...base, nonce: Buffer.alloc(16, 1) }).equals(introMessage({ ...base, nonce: Buffer.alloc(16, 2) }))).toBe(false);
   });

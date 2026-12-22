@@ -174,7 +174,7 @@ describe('F2 an ack is a statement about a copy that still exists', () => {
     expect(ackOf(world, 'B', V)?.lines).toBe(5);
     await world.restart('A'); // A forgets everything in memory
     await world.elapse(30_000, 10_000);
-    await world.devs.A.rep.solicitAcks(V); await world.settle();
+    await world.devs.A.rep.askNow(V, world.ids.B.deviceId); await world.settle();
     expect(ackOf(world, 'B', V)?.lines).toBe(5);
   });
   it('a holder whose folder was put back loses its ack as soon as it says what it now holds', async () => {
@@ -346,7 +346,7 @@ describe('F6 a paired hostile device cannot make a device do unbounded work', ()
     for (let i = 0; i < 300; i++) {
       const v = wireId(`ghost-${i}`);
       sendLive(world, KIND_NAK, nakBodyOf({ version: v, at: 0, why: 'unavailable', hashAtYourCount: null }), 'A');
-      sendLive(world, KIND_WANT, wantBodyOf({ version: v, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: false, round: 0, cover: null }), 'A');
+      sendLive(world, KIND_WANT, wantBodyOf({ version: v, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: false, cover: null }), 'A');
     }
     await world.settle();
     const s = world.devs.A.rep.stateSizes();

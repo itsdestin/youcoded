@@ -125,7 +125,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       for (const k of ['pass', 'hold', 'fetchAfter', 'received', 'ring', 'setOnline']) { const f = c[k].bind(carrier); c[k] = (...a: unknown[]): unknown => { log(`${n}.${k}${k === 'pass' || k === 'hold' ? ' ' + String(a[0]).slice(0, 12) + ' ' + String(a[1]).slice(0, 8) : k === 'setOnline' ? ' ' + String(a[0]) : ''}`); return f(...a); }; }
     }
     const fsx = countingFs(storeFs ?? o.fsFor?.(n) ?? realFs);   // (counted so `settle` can tell file work is still running)
-    const store = await ChatStore.open(path.join(dirs[n], 'store'), { ...o.storeOpts, ...(fsx ? { fs: fsx } : {}), proofVerifier: () => true });
+    const store = await ChatStore.open(path.join(dirs[n], 'store'), { ...o.storeOpts, ...(fsx ? { fs: fsx } : {}) });
     let rep: Replicator | null = null;
     const link = new Link({
       identity: ids[n], setId, carrier, meshDir: dirs[n], secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),

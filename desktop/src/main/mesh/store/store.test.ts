@@ -30,7 +30,7 @@ describe('append / head / hashAt / read', () => {
     expect(await s.append(V(1), 0, 0, lines)).toBe('ok');
     const ref = refChains(lines);
     const head = await s.head(V(1));
-    expect(head).toMatchObject({ lines: lines.length, hash: ref.raw[lines.length], conversationHash: ref.conv, conversationLines: ref.convLines, evictedLines: 0 });
+    expect(head).toMatchObject({ lines: lines.length, hash: ref.raw[lines.length], conversationHash: ref.conv, conversationLines: ref.convLines });
     for (const n of [0, 1, 5, lines.length]) expect(await s.hashAt(V(1), 0, n)).toBe(ref.raw[n]);
     expect(await s.hashAt(V(1), 0, lines.length + 1)).toBeNull();
     const got = await s.read(V(1), 0, 3, 9);
@@ -407,61 +407,6 @@ describe('set-asides and forks', () => {
     expect((await s.setAsideDamaged(V(1))).asideName).toBe(asideName);                                      // idempotent
     expect(fs.readdirSync(path.join(t.dir, 'aside')).length).toBe(1);
   });
-});
-
-describe('eviction', () => {
-  const vhex = V(1).toString('hex');
-  // the store only evicts when its caller-supplied verifier says the proof is genuine
-  const accept = { proofVerifier: () => true };
-  const proofFor = async (s: ChatStore, through: number) => { const hash = (await s.hashAt(V(1), 0, through))!; return { kind: 'holders-confirmed' as const, version: vhex, through, hash, acks: [{ holder: 'dev-a', version: vhex, lines: through, hash, signature: 'sig' }] }; };
-
-  it('refuses without a well-formed proof, with a stale or foreign hash, or past the head', async () => {
-    const lines = Array.from({ length: 6 }, (_, i) => cc.user('e' + i));
-    const s = await openWith(t.dir, V(1), { chunkBytes: 64, ...accept });
-    await s.append(V(1), 0, 0, lines);
-    const good = await proofFor(s, 4);
-    const ackOf = (o: object) => [{ ...good.acks[0], ...o }];
-    for (const bad of [undefined, null, {}, { ...good, kind: 'x' }, { ...good, acks: [] }, { ...good, acks: ackOf({ holder: '' }) }, { ...good, acks: [...good.acks, ...good.acks] }, { ...good, through: 0 }, { ...good, hash: 'zz' }, { ...good, hash: 'ab'.repeat(32) }, { ...good, through: 7 }]) {
-      await rejects(s.evictBody(V(1), bad as any), 'bad-proof');
-    }
-    expect((await s.head(V(1))).evictedLines).toBe(0);
-    expect(await s.read(V(1), 0, 0, 6)).not.toBe('evicted');
-  });
-
-  it('evicts bodies, keeps chain values, serves reads as evicted, still answers hashAt and idempotent appends, restores', async () => {
-    const lines = Array.from({ length: 20 }, (_, i) => cc.user('e' + i + 'x'.repeat(40)));
-    const s = await openWith(t.dir, V(1), { chunkBytes: 256, ...accept });
-    await s.append(V(1), 0, 0, lines.slice(0, 12));
-    await s.append(V(1), 0, 12, lines.slice(12));
-    const ref = refChains(lines);
-    const r = await s.evictBody(V(1), await proofFor(s, 15));
-    expect(r.evictedLines).toBe(15); expect(r.freedBytes).toBeGreaterThan(0);
-    expect(await s.read(V(1), 0, 0, 3)).toBe('evicted');
-    expect(await s.read(V(1), 0, 14, 16)).toBe('evicted');
-    expect((await s.read(V(1), 0, 15, 20) as Buffer[]).length).toBe(5);
-    expect(await s.hashAt(V(1), 0, 7)).toBe(ref.raw[7]);
-    expect((await s.head(V(1))).hash).toBe(ref.raw[20]);
-    expect(await s.append(V(1), 0, 0, lines.slice(0, 10))).toBe('ok'); // overlap check uses the kept chain values
-    expect(await s.append(V(1), 0, 2, [cc.user('tampered')])).toBe('not-a-prefix');
-    const extra = cc.user('after eviction');
-    expect(await s.append(V(1), 0, 20, [extra])).toBe('ok'); // growing after eviction works
-    expect((await s.verify(V(1))).ok).toBe(true);
-    // wrong lines are refused and change nothing
-    const wrong = lines.slice(0, 15).map((l, i) => (i === 3 ? cc.user('wrong') : l));
-    await rejects(s.restoreBody(V(1), wrong), 'bad-argument');
-    expect(await s.read(V(1), 0, 0, 2)).toBe('evicted');
-    expect((await s.restoreBody(V(1), lines)).restoredLines).toBe(20);
-    expect(Buffer.concat(await s.read(V(1), 0, 0, 20) as Buffer[]).equals(Buffer.concat(lines))).toBe(true);
-    expect((await s.verify(V(1))).ok).toBe(true);
-    // evicted state survives reopen
-    await s.evictBody(V(1), await proofFor(s, 21));
-    await s.close();
-    const s2 = await ChatStore.open(t.dir, { chunkBytes: 256 });
-    expect((await s2.head(V(1))).evictedLines).toBe(21);
-    expect(await s2.read(V(1), 0, 0, 1)).toBe('evicted');
-    expect((await s2.head(V(1))).hash).toBe(refChains([...lines, extra]).raw[21]);
-  });
-
 });
 
 describe('extras', () => {

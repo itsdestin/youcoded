@@ -5,7 +5,6 @@
 // THE RULES (design, followed exactly):
 //   * A chat file is written ONLY if the store's copy is at least as long as, and has as a prefix, what the destination already holds ("the prefix rule"). A longer destination is left alone
 //     (it can only be newer); a destination that differs is never overwritten.
-//   * Chats whose lines were let go on this device (evicted) are SKIPPED, never stubbed: a stub would replace the full file on `main` for every old-system device.
 //   * Extra versions of a chat ("second versions") go out under the old conflict naming (`<id> (from <device>, <date>).jsonl`), so the old system treats them as it always has.
 //   * Deleted chats are NOT written (the old system has no tombstones) and are listed in a report file for the user, otherwise leaving them out would bring them back.
 //   * Nothing is ever deleted. Chat files in the working folders (`~/.claude/projects`) are not touched at all: the destination is today's sync copy under the Personal space.
@@ -31,7 +30,7 @@ export interface RollbackChat {
   title: string | null; project: string | null; lastUsedMs: number | null;
   deleted: boolean;
   /** Main version first (the order the chat list gives). */
-  versions: Array<{ version: string; lines: number; stored: 'here' | 'evicted' }>;
+  versions: Array<{ version: string; lines: number }>;
 }
 export interface RollbackSource {
   chats(): Promise<RollbackChat[]>;
@@ -43,7 +42,6 @@ interface RollbackReport {
   alreadyThere: number;
   keptLonger: string[];         // the destination was longer: left alone
   asVersions: string[];         // chat ids with an extra version written under the conflict name
-  skippedEvicted: string[];
   deleted: string[];            // listed for the user
   recordsWritten: number;
   problems: string[];
@@ -95,7 +93,7 @@ interface RollbackOptions {
 
 export async function exportStoreToOld(o: RollbackOptions): Promise<RollbackReport> {
   if (!path.isAbsolute(o.conversationsDir) || !path.isAbsolute(o.reportDir)) throw new Error('rollback folders must be absolute paths');
-  const rep: RollbackReport = { written: [], alreadyThere: 0, keptLonger: [], asVersions: [], skippedEvicted: [], deleted: [], recordsWritten: 0, problems: [] };
+  const rep: RollbackReport = { written: [], alreadyThere: 0, keptLonger: [], asVersions: [], deleted: [], recordsWritten: 0, problems: [] };
   for (const c of await o.source.chats()) {
     if (c.deleted) { rep.deleted.push(c.chatId); continue; }
     const provider = providerOf(c.runtime); const id = c.chatId.slice(c.chatId.indexOf(':') + 1);
@@ -103,7 +101,6 @@ export async function exportStoreToOld(o: RollbackOptions): Promise<RollbackRepo
     const dir = path.join(o.conversationsDir, provider, 'transcripts', key);
     let wroteMain = false;   // the main version's file is in place (written, equal or longer): only then is a record made
     for (const [i, v] of c.versions.entries()) {
-      if (v.stored === 'evicted') { rep.skippedEvicted.push(c.chatId); continue; }     // never a stub
       if (v.lines === 0) continue;
       try {
         const sv = await storeView(o.source, c.chatId, v);
@@ -137,11 +134,11 @@ export async function exportStoreToOld(o: RollbackOptions): Promise<RollbackRepo
   }
   // the list of deleted chats, for the user (the old system has no tombstones)
   await fsp.mkdir(o.reportDir, { recursive: true });
-  await fsp.writeFile(path.join(o.reportDir, 'rollback-report.json'), JSON.stringify({ deletedChats: rep.deleted, skippedBecauseLetGoOnThisDevice: [...new Set(rep.skippedEvicted)], extraVersionsWrittenUnderConflictNames: rep.asVersions }, null, 1));
+  await fsp.writeFile(path.join(o.reportDir, 'rollback-report.json'), JSON.stringify({ deletedChats: rep.deleted, extraVersionsWrittenUnderConflictNames: rep.asVersions }, null, 1));
   return rep;
 }
 
-/** The action for `SwitchEffects.run('export-store-to-old')`: ok only when nothing is left for a retry. Skipped evicted chats and deleted chats are not failures (they are reported). */
+/** The action for `SwitchEffects.run('export-store-to-old')`: ok only when nothing is left for a retry. Deleted chats are not failures (they are reported). */
 export async function exportOutcome(o: RollbackOptions): Promise<Outcome> {
   const r = await exportStoreToOld(o);
   return r.problems.length === 0 ? { ok: true } : { ok: false, reason: `${r.problems.length} chats could not be written back yet` };

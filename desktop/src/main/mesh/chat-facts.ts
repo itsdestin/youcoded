@@ -34,8 +34,8 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
     const isThis = r.hostDevice === d.self;
     const hostOn = isThis || d.online.has(r.hostDevice);
     const holdersOn = (!isThis && d.online.has(r.hostDevice)) || (main?.heldBy ?? []).some((h) => d.online.has(h));
-    // WHY "readable" is about line bodies on THIS disk: a chat can be listed (its title and host are known) while none of it has been copied here, or after this device let it go (storage policy "recent").
-    const readable = !!main && main.stored === 'here' && main.state !== 'not-copied-yet';
+    // WHY "readable" is about line bodies on THIS disk: a chat can be listed (its title and host are known) while none of it has been copied here.
+    const readable = !!main && main.state !== 'not-copied-yet';
     let contents: MeshChatFact['contents'];
     if (isThis) contents = 'here';
     // WHY `pulling`/`refilling` and not "behind by any lines": a chat that another device is typing into is always a few lines ahead of this copy; that is not "still downloading" and must not flicker a bar.

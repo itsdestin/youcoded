@@ -30,37 +30,23 @@ export function sendNak(ctx: RepCtx, peer: PeerInfo, wire: Buffer, at: number, w
 }
 
 /** Acknowledge what this device can VOUCH for, no more (review 2, finding 2): its head cut back to the first line the store reports damaged and, for a device that is not the writer, to the newest line
- *  a writer signature covers (`vouchLines`; the same cut `myEntries` makes for heads). `round` is 0, or the solicit round being answered (it is part of what is signed). */
-export async function sendAck(ctx: RepCtx, peer: PeerInfo, wire: Buffer, local: Buffer, round = 0): Promise<void> {
+ *  a writer signature covers (`vouchLines`; the same cut `myEntries` makes for heads). */
+export async function sendAck(ctx: RepCtx, peer: PeerInfo, wire: Buffer, local: Buffer): Promise<void> {
   const desc = ctx.directory.describe(wire);
   if (!desc) return;
   const h = await ctx.store.head(local);
   const v = await vouchLines(ctx, wire, local, desc, h);
-  // WHY a solicit (round > 0) re-reads this copy's BYTES first (storage review F1): an ack says "I hold these lines" and another device may let go its own good copy on that word. The chain values alone do not prove the
-  // bytes are readable: a silently rotted byte keeps its chain value. A copy that fails the check answers 0 lines (said by name in the counters), and goes through the normal damage path (scrub, refill from a peer).
-  if (round > 0 && v.lines > 0) {
-    const vr = await ctx.store.verify(local);
-    if (!vr.ok) {
-      ctx.bump('solicit-answered-damaged');
-      await onCorruptRead(ctx, wire, local);
-      const seed = await ctx.store.hashAt(local, 0, 0);
-      if (seed === null) return;
-      const raw0 = unhex(seed);
-      ctx.sendLive(KIND_ACK, ackBodyOf({ version: wire, lines: 0, hash: raw0, round, sig: ctx.crypto.sign(ackMessage(ctx.crypto.self, wire, 0, raw0, round)) }), peer.id);
-      return;
-    }
-  }
   const hash = v.lines === h.lines ? h.hash : await ctx.store.hashAt(local, 0, v.lines);
   if (hash === null) return;
   const raw = unhex(hash);
-  ctx.sendLive(KIND_ACK, ackBodyOf({ version: wire, lines: v.lines, hash: raw, round, sig: ctx.crypto.sign(ackMessage(ctx.crypto.self, wire, v.lines, raw, round)) }), peer.id);
+  ctx.sendLive(KIND_ACK, ackBodyOf({ version: wire, lines: v.lines, hash: raw, sig: ctx.crypto.sign(ackMessage(ctx.crypto.self, wire, v.lines, raw)) }), peer.id);
 }
 
 /** Ask the peer for the announcement of a version this device has not been told about (it answers with `rep.intro`, then I ask for the lines). */
 export function askIntro(ctx: RepCtx, peer: PeerInfo, wire: Buffer): void {
   // WHY bounded (review 5, finding 1): a frame about an unannounced version asks for its announcement; a peer that answers each request with another such frame made the two of us answer each other without end
   if (!peer.introOut.take()) { ctx.bump('intro-ask-rate-limited'); return; }
-  ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, round: 0, cover: null }), peer.id);
+  ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, cover: null }), peer.id);
 }
 
 /** A part of a line too large for one frame. Returns the whole line when the last part arrives, else null. Parts must come in order from part 0; anything else restarts.
@@ -137,7 +123,7 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   // at least `from` (a batch that starts past my head was dropped above), so my own chain value is always there.
   {
     let h: string | null;
-    try { h = await ctx.store.hashAt(v.local, 0, b.from); } catch (e) { if (e instanceof StoreError && e.code === 'evicted') { ctx.bump('lines-base-evicted'); return; } await storeFailed(ctx, peer, wire, e, b.from); return; }
+    try { h = await ctx.store.hashAt(v.local, 0, b.from); } catch (e) { await storeFailed(ctx, peer, wire, e, b.from); return; }
     if (h === null) { ctx.bump('lines-base-missing'); await ctx.want(wire, peer); return; }
     base = unhex(h); baseIsMine = true;
   }
@@ -148,9 +134,6 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     if (baseIsMine && b.from > 0 && !run.rewanted.has(peer.hex)) { run.rewanted.add(peer.hex); run.diverged = 'chain-mismatch'; await ctx.want(wire, peer, { haveLines: await restartPoint(ctx, wire), restart: true }); }
     throw new FrameReject('chain-mismatch');
   }
-  // STORAGE POLICY (design 5.8): lines that start inside the part this device let go of are the answer to an explicit fetch (`Replicator.fetchBodies`), never to a normal catch-up; they go to `restoreBody`, not `append`
-  // (append only CHECKS an evicted range, it never writes it back). Nobody asked: ignored, so a device never downloads a chat it let go of by itself.
-  if (head.evictedLines > 0 && b.from < head.evictedLines) { await takeBodies(ctx, peer, wire, v.local, head, b.from, lines); return; }
   if (staleFault) {
     // (the base of a faulted copy is always read from MY store, see above, so the chain check already proved the batch continues MY lines)
     // a batch that ENDS at my head must also reproduce my own chain value there: then the writer's current signed head is exactly my copy (nothing to append, the fault is just stale)
@@ -299,7 +282,6 @@ async function endorsedByWriter(ctx: RepCtx, wire: Buffer, local: Buffer, from: 
     }
     return false;
   } catch (e) {
-    if (e instanceof StoreError && e.code === 'evicted') return true; // cannot judge an evicted range: keep the copy and say so (loud) rather than discard
     throw e;
   }
 }
@@ -334,24 +316,4 @@ export async function restartPoint(ctx: RepCtx, wire: Buffer): Promise<number> {
   if (!h || h.lines < d.forkLine) return 0;
   const at = await ctx.store.hashAt(v.local, 0, d.forkLine).catch(() => null /* benign: cannot be read; ask from the start as before */);
   return at === d.forkHash.toString('hex') ? d.forkLine : 0;
-}
-
-/** Gather the lines a fetch asked for. They must arrive in order from line 0 (anything else is dropped and asked for again by the fetch's own retry). When every let-go line is here the store takes them in ONE call, which
- *  checks every one against the kept chain values before writing anything (crash-safe: either all back or none). Memory: a chat's let-go part is held until then (listed limitation). */
-async function takeBodies(ctx: RepCtx, peer: PeerInfo, wire: Buffer, local: Buffer, head: Head, from: number, lines: Buffer[]): Promise<void> {
-  const run = ctx.runOf(wire); const r = run.restore;
-  if (!r) { ctx.bump('lines-below-evicted-ignored'); return; }
-  const have = r.lines.length;
-  if (from > have) { ctx.bump('restore-gap'); return; }
-  const fresh = lines.slice(have - from, Math.max(0, head.lines - from));
-  for (const l of fresh) r.lines.push(l);
-  const n = r.lines.length;
-  // acknowledge the progress so the sender's window moves on; the lines are not on disk yet, but peers cross-check my heads (which say "refilling from 0") before they believe any ack of mine
-  const hash = await ctx.store.hashAt(local, 0, n);
-  if (hash !== null) { const raw = unhex(hash); ctx.sendLive(KIND_ACK, ackBodyOf({ version: wire, lines: n, hash: raw, round: 0, sig: ctx.crypto.sign(ackMessage(ctx.crypto.self, wire, n, raw, 0)) }), peer.id); }
-  if (n < head.evictedLines) return;
-  try { await ctx.store.restoreBody(local, r.lines); } catch (e) { r.lines = []; await storeFailed(ctx, peer, wire, e, from); return; }
-  r.lines = []; r.done = true; ctx.bump('bodies-restored');
-  ctx.advertise();
-  await ctx.reconsider(wire);
 }

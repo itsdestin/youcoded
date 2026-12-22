@@ -2493,7 +2493,7 @@ export class MeshService {
       mineByChat: mineByChatFromReplicator({ rep, store, self: this.id.deviceId }),
       feedView: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null, isFrozen: (c) => this.#continued.has(c) },
       rollbackSource: {
-        chats: async () => (await this.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines, stored: v.stored })) })),
+        chats: async () => (await this.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines })) })),
         lines: (v, a, b) => this.chatLines(v, a, b),
       },
       onChatImported: (c) => this.recordChat(c),
