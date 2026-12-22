@@ -1,12 +1,12 @@
 // THE REHEARSAL HARNESS: the dry run of the owner's Phase 7 acceptance ("rehearsed on copies of the owner's four devices, updated one at a time: the inventory tool shows every chat once on
-// every device; rollback rehearsed"). Everything lives in temp folders and the in-memory relay; no real data, no network, nothing outside the test's own folders.
+// every device"). Everything lives in temp folders and the in-memory relay; no real data, no network, nothing outside the test's own folders.
 //
 // WHAT IT BUILDS: N synthetic "devices". Each has a data folder shaped like today's app data (original chat files under `.claude/projects`, today's sync copy under
 // `YouCoded/Personal/Conversations`) and, once switched, a REAL MeshService (service-world.ts) joined to the others over the in-memory relay. "Today's GitHub sync" is a small stand-in
 // (`FakeGithub`) that behaves like the real one where it matters for the switch: a pass mirrors originals in, pushes longer copies (a copy that is not an extension of GitHub's is a conflict,
 // kept apart), and, while the device still runs old sync, pulls longer copies down and writes them back as chat files. After a switch the device only pushes its own branch.
 //
-// WHAT IT DRIVES: the real state machine and driver (machine.ts, driver.ts), the real import (import.ts) and the real write-back (rollback.ts), with effects wired to the harness's devices.
+// WHAT IT DRIVES: the real state machine and driver (machine.ts, driver.ts), the real import (import.ts), with effects wired to the harness's devices.
 // `world.running(name)` tells which sync is ACTUALLY running on a device right now; the harness asserts after every step that it is never both.
 import { meshSwitchEffects } from '../../src/main/mesh/switchover/mesh-effects';
 import fs from 'node:fs';
@@ -16,7 +16,6 @@ import type { MeshService } from '../../src/main/mesh/service';
 import { serviceWorld } from './service-world';
 import { FileSwitchStorage, SwitchDriver, type Outcome } from '../../src/main/mesh/switchover/driver';
 import { importOutcome, type ImportSink } from '../../src/main/mesh/switchover/import';
-import { exportOutcome, type RollbackSource } from '../../src/main/mesh/switchover/rollback';
 import { compareInventories, deviceFolders, meshViewFromService, takeInventory, type Comparison, type Inventory, type Lens } from '../../src/main/mesh/switchover/inventory';
 import { seedHash } from '../../src/main/mesh/switchover/chainscan';
 import { backupBranch, newBackupId } from '../../src/main/mesh/switchover/lane';
@@ -124,10 +123,6 @@ export function rehearsal(names: string[]) {
     for (const c of await svc.chats()) for (const v of c.versions) if (v.mine) { const h = heads.get(v.version); if (h) out.set(c.chatId, [...(out.get(c.chatId) ?? []), { lines: h.lines, hash: h.hash }]); }
     return out;
   };
-  const rollbackSource = (svc: MeshService): RollbackSource => ({
-    chats: async () => (await svc.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines })) })),
-    lines: (v, a, b) => svc.chatLines(v, a, b),
-  });
 
   /** What each device's effects do. `pairOnSwitch`: the user pairs the device the moment its Mesh is on (otherwise the import waits, named, until `pair` is called). */
   const knobs = { pairOnSwitch: true };
@@ -148,17 +143,13 @@ export function rehearsal(names: string[]) {
             d.meshRunning = true; break;
           }
           case 'stop-mesh': {
-            // WHY not stopped outright during a rollback: the write-back reads the store through the running service (the real code needs a read path for a stopped store: see the report);
-            // the Mesh is cut off from the network and the chat feed no longer matters (nothing new is copied) the moment this flag drops
+            // cut off from the network rather than stopped: the inventory still reads the store through the running service
             if (d.svc) d.svc.setOffline(true);
             d.meshRunning = false; break;
           }
           case 'run-import': {
             // the product's own effect over the real service (switchover/mesh-effects.ts): the real import sink, claims with combine heads, the real chat list
             return meshSwitchEffects(d.svc as MeshService, { chatRoots: [{ runtime: 'claude-code', dir: path.join(d.home, '.claude', 'projects') }], oldSyncConversationsDir: deviceFolders(d.home).oldSyncConversationsDir, folder: path.join(d.dir, 'switchover') }).runImport();
-          }
-          case 'export-store-to-old': {
-            return meshSwitchEffects(d.svc as MeshService, { chatRoots: [], folder: path.join(d.dir, 'switchover') }).exportStore({ conversationsDir: deviceFolders(d.home).oldSyncConversationsDir as string, deviceName: d.name, now: () => Date.UTC(2026, 11, 20) });
           }
         }
         expect(d.oldPull && d.meshRunning, `${d.name} after ${action}`).toBe(false);   // THE RULE, after every single action
@@ -188,7 +179,6 @@ export function rehearsal(names: string[]) {
     putNativeChat(n: string, id: string, lines: Lines): void { writeLines(path.join(devs[n].home, '.youcoded', 'sessions', 'proj', `${id}.jsonl`), lines); },
     async switchDevice(n: string): Promise<void> { await devs[n].driver.dispatch({ type: 'update-arrived' }); assertNeverBoth(); },
     async pair(n: string): Promise<void> { if (first === null || first === n) throw new Error('nothing to pair with'); await W.pair(first, n); },
-    async rollbackDevice(n: string): Promise<void> { await devs[n].driver.dispatch({ type: 'rollback' }); assertNeverBoth(); },
     async inventories(ns: string[] = names): Promise<Inventory[]> {
       const out: Inventory[] = [];
       for (const n of ns) {

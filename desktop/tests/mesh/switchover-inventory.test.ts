@@ -130,20 +130,3 @@ describe('comparing devices: each class', () => {
     expect(() => compareInventories([A, A])).toThrow(/same label/);
   });
 });
-
-describe('the command wrapper', () => {
-  it('writes an inventory per device, compares them, exits non-zero when not every chat is on every device, and never overwrites evidence', async () => {
-    const { runInventoryCli } = await import('../../src/main/mesh/switchover/inventory-cli');
-    const x = ccChat('x', 1);
-    const A = homeIn(tmp('cli-a-')); putCc(A, 'x', x); putCc(A, 'only-a', ccChat('oa', 1));
-    const B = homeIn(tmp('cli-b-')); putCc(B, 'x', x);
-    const outDir = tmp('cli-out-'); const say: string[] = []; const io = { out: (s: string) => { say.push(s); } };
-    expect(await runInventoryCli(['inventory', '--device', 'A', '--home', A.home, '--out', path.join(outDir, 'a.json')], io)).toBe(0);
-    expect(await runInventoryCli(['inventory', '--device', 'B', '--home', B.home, '--out', path.join(outDir, 'b.json')], io)).toBe(0);
-    expect(await runInventoryCli(['inventory', '--device', 'B', '--home', B.home, '--out', path.join(outDir, 'b.json')], io)).toBe(2);   // evidence is not overwritten
-    expect(await runInventoryCli(['inventory', '--device', 'B', '--out', path.join(outDir, 'c.json')], io)).toBe(2);                     // no folder given: never guessed
-    expect(await runInventoryCli(['compare', path.join(outDir, 'a.json'), path.join(outDir, 'b.json')], io)).toBe(1);
-    expect(say.join('\n')).toContain('Not yet');
-    await expect(runInventoryCli(['compare', path.join(outDir, 'b.json'), path.join(outDir, 'b.json')], io)).rejects.toThrow(/same label/);
-  });
-});

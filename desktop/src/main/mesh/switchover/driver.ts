@@ -13,9 +13,7 @@
 //   old-stopped saved, before its action    old-stopped          old (still pulling!) but never mesh  disable-old-pull, then moves to importing
 //   importing saved, mid-actions            importing            old OFF first, mesh maybe started    the same actions again; the import is idempotent (import.ts)
 //   mesh saved                              mesh                 mesh only                            starts the mesh (already running: no change)
-//   rolling-back saved, mid-write-back      rolling-back         neither                              stops the mesh, writes back again (only adds, never overwrites a longer file)
-//   rolled-back saved, before enable        rolled-back          neither (mesh stopped first)         stop-mesh, then enable-old-pull
-// At no row are both running. At no row is a chat file touched by the switch: the import only READS chat files, and the write-back only adds to today's folders under the prefix rule,
+// At no row are both running. At no row is a chat file touched by the switch: the import only READS chat files,
 // so data is never stranded: either a side is running, or the very next resume starts the one the phase names.
 //
 // An action that THROWS is treated like a kill: the saved phase stays and the error goes up to the caller (the next start resumes). An action that cannot finish for a NAMED reason
@@ -36,7 +34,7 @@ export interface SwitchStorage {
 
 interface Envelope { v: 1; sha: string; state: SwitchState }
 const shaOf = (s: SwitchState): string => createHash('sha256').update(JSON.stringify(s)).digest('hex');
-const PHASES = new Set(['old', 'finishing-old', 'old-stopped', 'importing', 'mesh', 'rolling-back', 'rolled-back']);
+const PHASES = new Set(['old', 'finishing-old', 'old-stopped', 'importing', 'mesh']);
 
 function parseEnvelope(raw: Buffer | undefined): SwitchState | 'bad' | null {
   if (!raw) return null;
@@ -71,7 +69,7 @@ export class FileSwitchStorage implements SwitchStorage {
 // ---------------------------------------------------------------------------------------------------------------------------------------------- running
 export type Outcome = { ok: true } | { ok: false; reason: string };
 export interface SwitchEffects {
-  /** Do one action. Must be safe to run twice. Actions that report an outcome (`run-last-sync`, `run-import`, `export-store-to-old`) return it; the rest return nothing. */
+  /** Do one action. Must be safe to run twice. Actions that report an outcome (`run-last-sync`, `run-import`) return it; the rest return nothing. */
   run(action: Action, state: SwitchState): Promise<Outcome | void>;
 }
 
@@ -136,9 +134,8 @@ export class SwitchDriver {
         const out = await this.effects.run(a, this.#state);
         if (a === 'run-last-sync' && out) next = out.ok ? { type: 'last-sync-ok' } : { type: 'last-sync-failed', reason: out.reason };
         else if (a === 'run-import' && out) next = out.ok ? { type: 'import-done' } : { type: 'import-failed', reason: out.reason };
-        else if (a === 'export-store-to-old' && out) next = out.ok ? { type: 'export-done' } : { type: 'export-failed', reason: out.reason };
         if (next) break;
-        if (a === 'run-last-sync' || a === 'run-import' || a === 'export-store-to-old') return;   // an outcome action that reported nothing: stop here, resume asks again
+        if (a === 'run-last-sync' || a === 'run-import') return;   // an outcome action that reported nothing: stop here, resume asks again
       }
       // old-stopped has one action and no outcome: once old sync is off the device moves on by itself
       if (!next && phase === 'old-stopped') next = { type: 'old-off-confirmed' };
