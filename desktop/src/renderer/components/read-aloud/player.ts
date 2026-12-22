@@ -8,7 +8,14 @@ export function createWebPlayer(): ReadAloudPlayer {
   let nextAt = 0;
   let paused = false;
   const live = new Set<AudioBufferSourceNode>();
-  const context = () => { if (!ctx || ctx.state === 'closed') { ctx = new AudioContext(); nextAt = 0; } return ctx; };
+  const context = () => {
+    if (!ctx || ctx.state === 'closed') {
+      ctx = new AudioContext(); nextAt = 0;
+      // Pause can be pressed while the voice is still loading, before there is a context to suspend.
+      if (paused) void ctx.suspend().catch(() => {}); // benign: suspending a brand new context that the browser refuses is harmless
+    }
+    return ctx;
+  };
 
   async function toBuffer(c: AudioContext, b: ReadAloudBuffer): Promise<AudioBuffer> {
     if (b.samples) {
