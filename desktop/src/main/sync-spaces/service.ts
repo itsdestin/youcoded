@@ -679,14 +679,21 @@ export async function syncSpacesRemoveProject(name: string) {
  *  re-materializing and detaches their live space via runDiscovery's toStop. */
 export async function syncSpacesStopProject(name: string) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
-  await setProjectStopped(roots.personalRoot, name, repoNameFor(name));
+  if (validateSyncName(name) !== null) return { ok: false as const, error: "This project's name can't be used by sync, so it couldn't be stopped. Nothing was changed." };
+  try {
+    await setProjectStopped(roots.personalRoot, name, repoNameFor(name));
+  } catch (err: any) {
+    logFn(`sync-spaces: could not stop "${name}": ${String(err?.message ?? err)}`);
+    return { ok: false as const, error: "Couldn't stop syncing this project. Try again." };
+  }
   await pushPersonal();
   if (engine) await engine.removeSpace(`project:${name}`);
   return { ok: true as const };
 }
 
 export async function syncSpacesEnable(enabled: boolean) {
-  manager!.setEnabled(enabled);
+  if (!manager) throw new Error('Sync is still starting up — try again in a moment');
+  manager.setEnabled(enabled);
   // Chain this toggle onto the previous one (see `transition` comment above).
   // The .catch() keeps a failed earlier transition from poisoning every later
   // toggle — its error was already reported to the caller who triggered it.
@@ -803,7 +810,10 @@ export async function syncSpacesCreateProject(name: string) {
       await transport.setRemote(space, await manager!.ensureRemote(space));
       // No initial syncSpace here: a freshly created folder is empty — the
       // first file change (debounce) or the 2-minute poll drives the first sync.
-    } catch { /* engine events surface the failure */ }
+    } catch (err: any) {
+      // The project exists either way; each later sync retries the online copy and reports its own failure.
+      logFn(`sync-spaces: could not attach "${name}": ${String(err?.message ?? err)}`);
+    }
   }
   return result;
 }
@@ -833,7 +843,9 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
         await transport.init(space);
         await transport.setRemote(space, await manager!.ensureRemote(space));
         void engine.syncSpace(space); // imported content should reach the remote now, not at the next poll
-      } catch { /* engine error events surface the failure (same contract as createProject) */ }
+      } catch (err: any) {
+        logFn(`sync-spaces: could not attach "${name}": ${String(err?.message ?? err)}`); // as in createProject
+      }
     }
   }
   return result;

@@ -223,6 +223,8 @@ const NON_FAST_FORWARD = /\[rejected\].*\((fetch first|non-fast-forward)\)|remot
 const excludeLineFor = (rel: string) => '/' + rel.replace(/[\\*?[\]!#]/g, '\\$&').replace(/ $/, '\\ ');
 const pathFromExcludeLine = (line: string) => line.slice(1).replace(/\\(.)/g, '$1');
 
+const LEFTOVER_MERGE_MS = 5 * 60_000;
+
 export class GitTransport implements SyncTransport {
   private deviceName: string;
   private maxFileBytes: number;
@@ -525,9 +527,26 @@ export class GitTransport implements SyncTransport {
     else await this.git(space, ['remote', 'add', 'origin', url]);
   }
 
+  private async abortMerge(space: SyncSpace): Promise<void> {
+    const r = await this.git(space, ['merge', '--abort']);
+    // Not thrown, the merge failure is the error to report; clearLeftoverMerge keeps the half merge from being committed.
+    if (r.code !== 0) this.log(`sync-spaces: ${space.id}: could not undo a failed merge: ${r.stderr.trim()}`);
+  }
+
+  /** A merge left half done (failed abort, crash) has conflict markers in the files, and `add -A` would commit and
+   *  send them. Undone once too old to be another copy of the app still resolving it; false means skip this cycle. */
+  private async clearLeftoverMerge(space: SyncSpace): Promise<boolean> {
+    let since: number;
+    try { since = (await fs.promises.stat(path.join(this.gitDir(space), 'MERGE_HEAD'))).mtimeMs; } catch { return true; }
+    if (Date.now() - since < LEFTOVER_MERGE_MS) return false;
+    this.assertLocalOk(space, 'merge --abort', await this.git(space, ['merge', '--abort']));
+    return true;
+  }
+
   /** Stage everything, unstage+exclude oversize files, commit, push. */
   async push(space: SyncSpace, message: string): Promise<PushResult> {
     this.reapStaleLocks(space); // heal an orphaned lock from a crashed prior write
+    if (!(await this.clearLeftoverMerge(space))) return { pushed: false, contacted: false, oversize: [] };
     const add = await this.stageAll(space);
     this.assertLocalOk(space, 'add', add, isLockContended);
     // Deliberately NO early return here on a lock-contended `add` (contrast
@@ -777,6 +796,7 @@ export class GitTransport implements SyncTransport {
    *  visible conflict copy. Both devices converge to identical trees. */
   async pull(space: SyncSpace): Promise<PullResult> {
     this.reapStaleLocks(space); // heal an orphaned lock from a crashed prior write
+    if (!(await this.clearLeftoverMerge(space))) return { updated: false, conflictCopies: [], contacted: false };
     // Snapshot local changes first so merge never runs on a dirty tree.
     const add = await this.stageAll(space);
     this.assertLocalOk(space, 'add', add, isLockContended);
@@ -957,7 +977,7 @@ export class GitTransport implements SyncTransport {
       // Abort restores the pre-merge tree; the next sync retries from clean.
       // Copies written so far are removed too — the retry writes them again,
       // and leaving them would pile up duplicates.
-      await this.git(space, ['merge', '--abort']);
+      await this.abortMerge(space);
       for (const c of copies) await fs.promises.rm(path.join(space.root, c), { force: true });
       throw e;
     }
@@ -973,7 +993,7 @@ export class GitTransport implements SyncTransport {
       // the abort itself is never blocked by one. (Historically a lock-caused
       // commit failure made this abort a silent no-op — it needs index.lock too —
       // leaving the repo mid-merge; the pre-merge reap removes that hazard.)
-      await this.git(space, ['merge', '--abort']);
+      await this.abortMerge(space);
       throw new Error(`Sync merge could not complete for ${space.id}: ${commit.stderr.trim() || 'git commit failed'}`);
     }
     for (const { rel, bytes } of keepLocal) await fs.promises.writeFile(path.join(space.root, rel), bytes);

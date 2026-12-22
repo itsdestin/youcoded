@@ -47,6 +47,29 @@ async function makeHarness(): Promise<TransportHarness> {
 describeTransportContract('GitTransport', makeHarness);
 
 describe('GitTransport specifics', () => {
+  // WHY: a merge left half done (a failed abort, or a crash) has conflict markers in the files; committing it sends them to every device.
+  it('a half-finished merge is undone, never committed or sent', async () => {
+    const h = await makeHarness();
+    try {
+      const a = await h.makeDeviceSpace(); const b = await h.makeDeviceSpace();
+      const gitB = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { env: { ...process.env, GIT_DIR: path.join(b.root, '.youcoded', 'sync.git'), GIT_WORK_TREE: b.root }, stdio: 'pipe' });
+      const file = (s: SyncSpace) => path.join(s.root, 'plan.md');
+      fs.writeFileSync(file(a), 'base\n'); await h.transport.push(a, 'base'); await h.transport.pull(b);
+      fs.writeFileSync(file(a), 'from A\n'); await h.transport.push(a, 'A');
+      fs.writeFileSync(file(b), 'from B\n'); gitB('commit', '-am', 'B'); gitB('fetch', 'origin');
+      expect(() => gitB('merge', 'origin/main')).toThrow();
+      // While it is recent it may be another copy of the app still working on it: left alone.
+      expect((await h.transport.push(b, 'sync')).pushed).toBe(false);
+      expect(fs.readFileSync(file(b), 'utf8')).toContain('<<<<<<<');
+      const old = new Date(Date.now() - 60 * 60_000);
+      fs.utimesSync(path.join(b.root, '.youcoded', 'sync.git', 'MERGE_HEAD'), old, old);
+      await h.transport.pull(b);
+      expect(fs.readFileSync(file(b), 'utf8')).toBe('from A\n');
+      await h.transport.push(b, 'sync'); await h.transport.pull(a);
+      expect(fs.readFileSync(file(a), 'utf8')).toBe('from A\n');
+    } finally { await h.cleanup(); }
+  });
+
   // WHY: the phone's git has an empty template folder, so `git init` makes no info/ and sync died with ENOENT.
   it('init works when git creates no info/ folder (the phone)', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-noinfo-'));
