@@ -1062,13 +1062,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     if (!bar) return;
     const area = bar.closest<HTMLElement>('[data-chat-drop]') ?? bar;
     // The desktop terminal view hides the box, so a file taken there would attach out of sight.
-    const listeners = (['drop', 'dragover', 'dragenter', 'dragleave'] as const).map((type) => {
-      const name = ({ drop: 'handleDrop', dragover: 'handleDragOver', dragenter: 'handleDragEnter', dragleave: 'handleDragLeave' } as const)[type];
-      const listener = (e: DragEvent) => { if (!dragRef.current.off) dragRef.current[name](e); };
-      area.addEventListener(type, listener);
-      return () => area.removeEventListener(type, listener);
-    });
-    return () => listeners.forEach((remove) => remove());
+    const run = (name: 'handleDrop' | 'handleDragOver' | 'handleDragEnter' | 'handleDragLeave') => (e: DragEvent) => { if (!dragRef.current.off) dragRef.current[name](e); };
+    const drop = run('handleDrop'), over = run('handleDragOver'), enter = run('handleDragEnter'), leave = run('handleDragLeave');
+    // Each event named in full: the wheel/touch listener guard reads these calls.
+    area.addEventListener('drop', drop);
+    area.addEventListener('dragover', over);
+    area.addEventListener('dragenter', enter);
+    area.addEventListener('dragleave', leave);
+    return () => {
+      area.removeEventListener('drop', drop);
+      area.removeEventListener('dragover', over);
+      area.removeEventListener('dragenter', enter);
+      area.removeEventListener('dragleave', leave);
+    };
   }, []);
 
   textRef.current = text;
