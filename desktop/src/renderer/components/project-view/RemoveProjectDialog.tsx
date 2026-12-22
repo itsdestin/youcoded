@@ -39,8 +39,8 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
   return (
     // One size for every kind.
     <Dialog open onClose={onCancel} layer={3} destructive size="panel" title="Remove project" screen={screen}>
-            {/* The shared one-job card with stacked buttons (red on top). */}
-            {/* A missing folder's two sentences are boxed too. */}
+      {/* The shared one-job card with stacked buttons (red on top). */}
+      {/* A missing folder's two sentences are boxed too. */}
       {kind === 'missing' ? (
         <OneJobCard actions={confirmButtons}>
           <OneJobText>
@@ -78,7 +78,7 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
             )}
           </OneJobText>
           {kind === 'synced' && <GithubBackupNote url={githubUrl ?? null} />}
-                {/* A tick before an action is the whole-line box. */}
+          {/* A tick before an action is the whole-line box. */}
           <ConsentRow checked={alsoDeleteHistory} onChange={setAlsoDeleteHistory}>
             Also delete YouCoded's file history for this project
             <span className="block text-3xs text-fg-muted">Which files the assistant made or changed here. Your files stay.</span>

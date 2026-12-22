@@ -6,7 +6,6 @@
 import { announceFailed } from '../../utils/announce';
 import { copyText } from '../context-menu/clipboard';
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type { ContextFile, ContextScope } from '../../../shared/project-context-types';
 import { ProjectDetailOverlay } from './ProjectDetailOverlay';
 import { useUnsavedGuard } from '../artifact-views/UnsavedChangesDialog';
@@ -216,7 +215,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
           </button>
         </>
       )}
-                {/* shell.showItemInFolder does nothing on remote/Android, so gate on openInOs. */}
+      {/* shell.showItemInFolder does nothing on remote/Android, so gate on openInOs. */}
       {getCapabilities().openInOs && (
         <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleReveal}>
           <FolderIcon size={13} />
@@ -235,7 +234,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
   const showMeta = file.scope !== 'project';
   const meta = showMeta ? (
     <>
-            {/* Small on purpose: a data-label chip in a tight strip. */}
+      {/* Small on purpose: a data-label chip in a tight strip. */}
       <span className="inline-flex items-center text-3xs font-medium text-fg-dim bg-inset border border-edge-dim rounded px-1.5 py-0.5">
         {SCOPE_LABEL[file.scope]}
       </span>
@@ -250,8 +249,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     </>
   ) : undefined;
 
-  // Portalled: Projects' scrolling body is masked, which traps a popup inside it under the phone's "Projects" head.
-  return createPortal(
+  return (
     <ProjectDetailOverlay title={file.label} onClose={close} tools={tools} meta={meta}>
         <ScreenMark name="projects/context/editor" />
       {unsavedDialog}
@@ -260,7 +258,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         <DiskConflictNotice disk={conflict.disk} draft={draft} onUseDisk={resolveUseDisk} onKeepMine={() => void doSave({ force: true })} />
       )}
       <div className="flex flex-col flex-1 min-h-0 px-5 py-4 gap-3">
-              {/* Always visible at the top: how far an edit reaches. */}
+        {/* Always visible at the top: how far an edit reaches. */}
         {!loadError && (isGlobal ? (
           <Callout tone="warning" title="Global file — affects every project." className="shrink-0">
             Editing this changes how Claude works in every folder on this machine, not just this project.
@@ -272,12 +270,12 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
           </div>
         ))}
 
-              {/* Why a write was refused. */}
+        {/* Why a write was refused. */}
         {saveError && (
           <FieldError as="div" className="shrink-0">{saveError}</FieldError>
         )}
 
-              {/* Loading / error / view / edit. */}
+        {/* Loading / error / view / edit. */}
         {loading ? (
           <div className="flex-1 min-h-0 flex items-center justify-center text-sm text-fg-muted">
             Loading…
@@ -305,7 +303,6 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         )}
       </div>
       </div>
-    </ProjectDetailOverlay>,
-    document.body,
+    </ProjectDetailOverlay>
   );
 }

@@ -132,13 +132,13 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
             {/* Choice 1: start new (inline name + create) */}
             <div className={`${CARD_LEVEL_1} p-3`}>
               <div className="text-sm-tight font-semibold text-fg">Start something new</div>
-                            {/* The sync promise drops where sync cannot run. */}
+              {/* The sync promise drops where sync cannot run. */}
               <div className="mt-0.5 text-xs text-fg-dim">
                 {getCapabilities().cloudSync ? 'Creates an empty project in YouCoded that syncs across your devices.' : 'Creates an empty project in YouCoded.'}
               </div>
-                            {/* Create submits this field, so it sits inside the field. */}
+              {/* Create submits this field, so it sits inside the field. */}
               <InputGroup className="mt-2">
-                                {/* No autoFocus: it would bias toward create-new and pre-arm Enter. */}
+                {/* No autoFocus: it would bias toward create-new and pre-arm Enter. */}
                 <InputGroup.Field
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -156,8 +156,8 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
               </InputGroup>
             </div>
 
-                      {/* Only the computer's own window has a folder picker (a phone's silently gives nothing),
-                          so hide the choice elsewhere. */}
+            {/* Only the computer's own window has a folder picker (a phone's silently gives nothing),
+                so hide the choice elsewhere. */}
             {getCapabilities().openInOs && (
               <button onClick={() => void pickExisting()} disabled={busy} className={CHOICE}>
                 <div className="text-sm-tight font-semibold text-fg">Use a folder already on this {deviceNoun()}</div>
@@ -183,7 +183,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
             </button>
           </>
         )}
-              {/* The design guide's error line. */}
+        {/* The design guide's error line. */}
         {error && <FieldError as="div">{error}</FieldError>}
         {syncOffNote}
       </div>

@@ -179,12 +179,12 @@ describe('opening a file from the Files tab', () => {
     const view = render(<Harness />);
     fireEvent.click(await findByHint(view.container, 'notes.md'));
     expect(harnessDispatch).toHaveBeenCalledWith({ type: 'ACTIVE_ARTIFACT_SET', sessionId: 'project-view', artifactId: 'f1' });
-    expect(queryByHint(view.container, 'Open with the default app')).toBeNull();
+    expect(queryByHint(document.body, 'Open with the default app')).toBeNull();
     // What App's reducer does with that action.
     act(() => {
       setArtifactState((st: any) => ({ ...st, activeArtifactBySession: { ...st.activeArtifactBySession, 'project-view': 'f1' } }));
     });
-    expect(await findByHint(view.container, 'Open with the default app')).toBeTruthy();
+    expect(await findByHint(document.body, 'Open with the default app')).toBeTruthy();
   });
 });
 

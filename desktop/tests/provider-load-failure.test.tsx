@@ -35,6 +35,30 @@ describe('new-session form when the model lists will not load', () => {
   });
 });
 
+it('lists a model that finished downloading while the form was open, so it can be started', async () => {
+  let progress: (p: { state: string }) => void = () => {};
+  const model = { id: 'tiny', providerId: 'local', label: 'Tiny' };
+  const catalog = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([model]);
+  (globalThis as any).window.claude = {
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
+    native: { supported: true },
+    providers: { list: vi.fn().mockResolvedValue([{ id: 'local', label: 'Local', ready: true, type: 'local-engine' }]), catalog },
+    models: {
+      memoryCheck: vi.fn().mockResolvedValue(null),
+      onDownloadProgress: (cb: typeof progress) => { progress = cb; return () => {}; },
+    },
+  };
+  function Form() {
+    const nb = useNativeBinding({ active: true, runtime: 'native', binding: { providerId: 'local', modelId: 'tiny' }, setBinding: () => {} });
+    return <div data-testid="form">{nb.nativeCreateBlocked ? 'blocked' : 'can start'}</div>;
+  }
+  render(<Form />);
+  await waitFor(() => expect(catalog).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId('form').textContent).toBe('blocked');
+  act(() => progress({ state: 'done' }));
+  await waitFor(() => expect(screen.getByTestId('form').textContent).toBe('can start'));
+});
+
 function Probe() {
   const a = useAvailabilityData();
   return <div data-testid="p">{a.loaded ? 'loaded' : 'not-loaded'}</div>;

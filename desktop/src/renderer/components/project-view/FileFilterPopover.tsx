@@ -51,7 +51,7 @@ function Chip({ active, onClick, multi, children }: {
 function Group({ label, multi, children }: { label: string; multi?: boolean; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-            {/* The design guide's section heading. */}
+      {/* The design guide's section heading. */}
       <SectionLabel>{label}</SectionLabel>
       <div className="flex flex-wrap gap-1.5" role={multi ? 'group' : 'radiogroup'} aria-label={label}>{children}</div>
     </div>
@@ -123,7 +123,7 @@ export function FileFilterPopover({
         )}
       </div>
       <Group label="Type" multi>
-                {/* "All types" is the cleared state, not a member of the selection. */}
+        {/* "All types" is the cleared state, not a member of the selection. */}
         <Chip multi active={types.size === 0} onClick={() => onTypesChange(new Set())}>
           All types
         </Chip>
@@ -149,7 +149,7 @@ export function FileFilterPopover({
           </Chip>
         ))}
       </Group>
-            {/* Rendered only when it has a control to show. */}
+      {/* Rendered only when it has a control to show. */}
       {(showDeletedAvailable || onShowHidden) && (
         <Group label="Visibility" multi>
           {showDeletedAvailable && (

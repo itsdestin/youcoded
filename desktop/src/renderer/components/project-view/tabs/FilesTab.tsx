@@ -567,7 +567,7 @@ function FilesTabImpl({
           <span className={`px-2.5 pt-2 pb-0.5 text-xs font-mono truncate w-full text-fg-2 shrink-0 ${isDeleted ? 'line-through' : ''}`}>
             {filename}
           </span>
-                    {/* Flat results show the folder; folder view shows the kind. */}
+          {/* Flat results show the folder; folder view shows the kind. */}
           <span className="px-2.5 pb-2.5 text-3xs text-fg-muted shrink-0 truncate">
             {flat && a.path.includes('/')
               ? a.path.slice(0, a.path.lastIndexOf('/'))
@@ -633,7 +633,7 @@ function FilesTabImpl({
         <span className="max-sm:hidden shrink-0 w-32 truncate text-3xs text-fg-muted">
           {itemsLabel(f)}
         </span>
-                {/* A folder has no single modified time. */}
+        {/* A folder has no single modified time. */}
         <span className="max-sm:hidden shrink-0 w-20" />
       </button>
     </Tooltip>
@@ -652,14 +652,14 @@ function FilesTabImpl({
               className="group relative flex flex-col h-44 text-left hover-lift"
               onClick={() => setCurrentDir(f.path)}
             >
-                        {/* The tab overlaps the body by 1px so the line stays whole with no seam at any zoom. */}
+              {/* The tab overlaps the body by 1px so the line stays whole with no seam at any zoom. */}
               <div className="relative -mb-px ml-4 h-3 w-14 rounded-t-md bg-panel border border-edge group-hover:border-accent/60 transition-colors" />
-                        {/* Body and footer in one bordered box; bg-panel to match the file cards. */}
+              {/* Body and footer in one bordered box; bg-panel to match the file cards. */}
               <div className="flex-1 min-h-0 flex flex-col rounded-lg border border-edge bg-panel overflow-hidden group-hover:border-accent/60 transition-colors">
                 <div className="flex-1 min-h-0 overflow-hidden">
                   {previewFiles.length > 0 ? (
                     <div className="flex flex-col gap-1.5 p-2.5">
-                                        {/* No overflow line: the count says it. */}
+                      {/* No overflow line: the count says it. */}
                       {previewFiles.map((s) => (
                         <div key={s.id} className="flex items-center gap-1.5 min-w-0">
                           <span className="text-fg-muted shrink-0"><MiniTypeIcon path={s.path} /></span>
@@ -674,7 +674,7 @@ function FilesTabImpl({
                     </div>
                   )}
                 </div>
-                            {/* Footer: name and count. */}
+                {/* Footer: name and count. */}
                 <div className="shrink-0 border-t border-edge-dim px-2.5 py-1.5 bg-panel">
                   <div className="text-xs font-mono text-fg-2 flex items-center gap-1.5">
                     <span className="text-accent shrink-0"><FolderCardIcon size={13} strokeWidth={1.5} /></span>
@@ -706,7 +706,7 @@ function FilesTabImpl({
     // `hidden` REPLACES the layout classes: with `flex` too, stylesheet order would decide.
     <div className={hidden ? 'hidden' : 'relative flex flex-col h-full overflow-hidden px-2 sm:px-4 pt-4 pb-4 gap-3 min-w-0 max-sm:h-auto max-sm:overflow-visible'}>
       {!hidden && currentDir && <ScreenMark name={`projects/files/folder/${currentDir}`} />}
-            {/* Breadcrumb and view switch; drawn even while flat so the switch stays reachable. */}
+      {/* Breadcrumb and view switch; drawn even while flat so the switch stays reachable. */}
       <TabHeading action={(
         <div className="flex items-center gap-0.5" role="radiogroup" aria-label="File view">
           {([
@@ -765,7 +765,7 @@ function FilesTabImpl({
       {loading && (
         <p className="text-sm text-fg-muted">Loading {noun}…</p>
       )}
-            {/* Full width: it stands in for the whole list. */}
+      {/* Full width: it stands in for the whole list. */}
       {flat && !allLoading && allError !== null && (
         <div className="mt-4">
           <ErrorState
@@ -775,7 +775,7 @@ function FilesTabImpl({
           />
         </div>
       )}
-            {/* An unreadable folder: reason and Retry, never "empty"; the breadcrumb stays above. */}
+      {/* An unreadable folder: reason and Retry, never "empty"; the breadcrumb stays above. */}
       {!flat && !folderLoading && folderError !== null && (
         <div className="mt-4">
           <ErrorState
@@ -785,7 +785,7 @@ function FilesTabImpl({
           />
         </div>
       )}
-            {/* The type-filter's empty line; search uses the EmptyState below. */}
+      {/* The type-filter's empty line; search uses the EmptyState below. */}
       {!loading && flat && !searching && flatResults.length === 0 && (
         <p className="text-sm text-fg-muted">Nothing matches the current filters.</p>
       )}
@@ -795,9 +795,9 @@ function FilesTabImpl({
         </p>
       )}
 
-            {/* p-2/-m-2 gives the hover scale room inside the scroll clip. */}
-            {/* grid-cols-2 on narrow: auto-fill would give one wide card at 390px. */}
-            {/* The list view needs none of that room. */}
+      {/* p-2/-m-2 gives the hover scale room inside the scroll clip. */}
+      {/* grid-cols-2 on narrow: auto-fill would give one wide card at 390px. */}
+      {/* The list view needs none of that room. */}
       <div ref={flatScrollRef} className={isList
         ? `flex-1 min-h-0 flex flex-col gap-2 content-start max-sm:overflow-visible ${
             flat ? 'scroll-mask scroll-mask--wide overflow-auto scrollbar-none' : 'overflow-hidden'}`
@@ -805,7 +805,7 @@ function FilesTabImpl({
         {flat
           ? (
             <>
-                      {/* Nothing matched: one empty state with a way out. */}
+              {/* Nothing matched: one empty state with a way out. */}
               {noSearchResults && (
                 <div className={fullW}>
                   <EmptyState
@@ -814,7 +814,7 @@ function FilesTabImpl({
                   />
                 </div>
               )}
-                      {/* The design guide's section heading. */}
+              {/* The design guide's section heading. */}
               {searching && !noSearchResults && (
                 <div className={`${fullW} px-0.5`}>
                   <SectionLabel className="mb-0.5">
@@ -825,7 +825,7 @@ function FilesTabImpl({
               {isList
                 ? <div className={fullW}><ListBox>{flatVisible.map(renderFileRow)}</ListBox></div>
                 : flatVisible.map(renderFileCard)}
-                      {/* The reveal's sentinel, keyed per view so a grid/list switch re-arms it. */}
+              {/* The reveal's sentinel, keyed per view so a grid/list switch re-arms it. */}
               {flatHasMore && (isList
                 ? <div key="list" ref={flatSentinelRef} className="h-px shrink-0" aria-hidden />
                 : <div key="grid" ref={flatSentinelRef} className="col-span-full h-px" aria-hidden />)}
@@ -837,7 +837,7 @@ function FilesTabImpl({
                 const capped = contentTruncated || displayCapped;
                 return (
                   <div className={`${fullW} min-w-0`}>
-                                      {/* Padding on a wrapper: SectionLabel takes no restyling. */}
+                    {/* Padding on a wrapper: SectionLabel takes no restyling. */}
                     <div className="px-0.5">
                       <SectionLabel className="mt-2 mb-1.5">
                         Matches by file contents ({shownRows}{capped ? '+' : ''})
@@ -850,7 +850,7 @@ function FilesTabImpl({
                         const expanded = expandedGroups.has(group.path);
                         return (
                           <div key={group.path} className="rounded-md border border-edge-dim overflow-hidden">
-                                                {/* Header toggles the hit list. */}
+                            {/* Header toggles the hit list. */}
                             <Tooltip text={group.path}>
                               <button
                                 type="button"
@@ -891,7 +891,7 @@ function FilesTabImpl({
             // Files first, as in the cards.
             <ListBox scrolls scrollRef={listScrollRef}>
               {folderVisible.map((e) => (e.kind === 'file' ? renderFileRow(e.file) : renderFolderRow(e.dir)))}
-                          {/* Sentinels go inside the box, which is what scrolls. */}
+              {/* Sentinels go inside the box, which is what scrolls. */}
               {folderRevealMore && <div ref={folderSentinelRef} className="h-px shrink-0" aria-hidden />}
               {needNextPage && <div ref={pageSentinelRef} className="h-px shrink-0" aria-hidden />}
               {moreError && <div className="p-2">{renderMoreError()}</div>}
@@ -899,7 +899,7 @@ function FilesTabImpl({
           )
           : (
             <>
-                          {/* Files before subfolders, as the listing sends them. */}
+              {/* Files before subfolders, as the listing sends them. */}
               {folderVisible.map((e) => (e.kind === 'file' ? renderFileCard(e.file) : renderFolderCard(e.dir)))}
               {folderRevealMore && <div key="grid-folder" ref={folderSentinelRef} className="col-span-full h-px" aria-hidden />}
               {needNextPage && <div key="grid-page" ref={pageSentinelRef} className="col-span-full h-px" aria-hidden />}
@@ -908,7 +908,7 @@ function FilesTabImpl({
           )}
       </div>
 
-            {/* The search walk hit a cap; never let a partial list read as complete. */}
+      {/* The search walk hit a cap; never let a partial list read as complete. */}
       {flat && truncated && (
         <p className="text-2xs text-fg-muted shrink-0">
           This folder is large — showing the first batch of files. Some documents deeper in the
@@ -916,9 +916,9 @@ function FilesTabImpl({
         </p>
       )}
 
-            {/* The open file, in the shared overlay. */}
-            {/* `!hidden`: a display:none overlay would still sit on the Escape stack (and Android back)
-                and eat the first press on another tab. The selection survives in ArtifactContext. */}
+                {/* The open file, in the shared overlay. */}
+      {/* `!hidden`: a display:none overlay would still sit on the Escape stack (and Android back)
+          and eat the first press on another tab. The selection survives in ArtifactContext. */}
       {activeArtifact && !hidden && (
         <ArtifactDetail
           artifact={activeArtifact}
@@ -1019,7 +1019,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
         >
           <ChatIcon className="w-3.5 h-3.5" />
           Comments
-                    {/* Open comments only; no "0". */}
+          {/* Open comments only; no "0". */}
           {commentsState.count > 0 && <span className="text-fg-muted">{commentsState.count}</span>}
         </button>
       )}
@@ -1045,10 +1045,10 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           Edit
         </button>
       ))}
-            {/* Desktop only, or the buttons render dead. */}
+      {/* Desktop only, or the buttons render dead. */}
       {canOpenInOs && (
         <>
-                    {/* Office files open in Office instead. */}
+          {/* Office files open in Office instead. */}
           {office ? (
             <Tooltip text={office.title}>
               <button type="button" className={TOOL_BTN_NEUTRAL} onClick={office.onClick}>
@@ -1070,12 +1070,12 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           </button>
         </>
       )}
-            {/* A phone gets Download instead of Open and Reveal. */}
+      {/* A phone gets Download instead of Open and Reveal. */}
       {isRemoteMode() && (
         <Tooltip text="Download">
           <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleDownload} aria-label="Download">
             <DownloadIcon size={13} />
-                      {/* Icon only at phone width, or the file name is crushed. */}
+            {/* Icon only at phone width, or the file name is crushed. */}
             {!narrowViewport && 'Download'}
           </button>
         </Tooltip>
@@ -1104,7 +1104,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   return (
     <ProjectDetailOverlay title={filename} onClose={handleClose} tools={tools} meta={meta}>
       {unsavedDialog}
-            {/* The viewer scrolls itself. */}
+      {/* The viewer scrolls itself. */}
       <div className="h-full min-h-0">
         <ActiveArtifactView
           ref={viewRef}

@@ -678,25 +678,25 @@ export function ProjectView(props: ProjectViewProps) {
         onBack={() => guardProjectEditor(() => dispatch({ type: 'PROJECT_VIEW_CLOSED' }))}
       />
 
-            {/* Framed pane. min-h-0, not overflow-hidden: the outline is a box-shadow just outside and
-                would be clipped. */}
+      {/* Framed pane. min-h-0, not overflow-hidden: the outline is a box-shadow just outside and
+          would be clipped. */}
       <div data-tab-push className="screen-body flex-1 flex min-h-0">
-                {/* Main column: hero, tabs, active tab. */}
-                {/* Narrow scrolls as ONE page; sm+ pins the hero and scrolls the body. */}
-                {/* The phone scroll and its fade mask sit on an inner box, or the mask would fade the
-                    pane's fill and corners. */}
+                    {/* Main column: hero, tabs, active tab. */}
+                    {/* Narrow scrolls as ONE page; sm+ pins the hero and scrolls the body. */}
+        {/* The phone scroll and its fade mask sit on an inner box, or the mask would fade the
+            pane's fill and corners. */}
         <main className="screen-pane screen-pane--frame flex-1 flex flex-col overflow-hidden min-w-0 rounded-xl bg-canvas">
         <div className="scroll-mask flex-1 min-h-0 flex flex-col max-sm:overflow-y-auto sm:overflow-hidden">
-                    {/* No projects at all: the explainer replaces hero and tabs. */}
-                    {/* Empty until the list answers, to avoid a flash of the wrong layout. */}
+          {/* No projects at all: the explainer replaces hero and tabs. */}
+          {/* Empty until the list answers, to avoid a flash of the wrong layout. */}
           {!indexLoaded && !indexFailed ? null : indexLoaded && projects.length === 0 ? (
             <ProjectsEmptyCard onAdd={handleAddProject} />
           ) : (
           <>
-                    {/* Hero and seg-row, at the same reading width as the body. */}
-                    {/* px-2 on narrow: stacked gutters ate 18% of a phone's width. */}
+          {/* Hero and seg-row, at the same reading width as the body. */}
+          {/* px-2 on narrow: stacked gutters ate 18% of a phone's width. */}
           <div className="w-full max-w-[1100px] mx-auto px-2 sm:px-4 pt-4 shrink-0 flex flex-col gap-3 sm:gap-4">
-                        {/* The synced description wins over the saved-folders one. */}
+            {/* The synced description wins over the saved-folders one. */}
             {activeProject ? (
               <ProjectHero
                 project={activeProject}
@@ -740,11 +740,11 @@ export function ProjectView(props: ProjectViewProps) {
               )
             )}
 
-                        {/* Seg-row: tabs on the left, the active tab's controls on the right. */}
-                        {/* Sticky on narrow so tabs survive page scroll. */}
+            {/* Seg-row: tabs on the left, the active tab's controls on the right. */}
+            {/* Sticky on narrow so tabs survive page scroll. */}
             <div className="flex items-center justify-between gap-3 flex-wrap max-sm:sticky max-sm:top-0 max-sm:z-10 max-sm:bg-canvas max-sm:py-2">
-                            {/* Segmented control; accent only on the active one. */}
-                            {/* Below 640px inactive segments are icon-only so all three fit. */}
+              {/* Segmented control; accent only on the active one. */}
+              {/* Below 640px inactive segments are icon-only so all three fit. */}
               <div
                 // The theme's control corner, not a fixed pill.
                 className="flex items-center gap-1 p-1 layer-surface !rounded-control-group max-sm:w-full max-w-full"
@@ -770,7 +770,7 @@ export function ProjectView(props: ProjectViewProps) {
                         aria-current={active ? 'page' : undefined}
                       >
                         <span className="shrink-0 inline-flex">{s.icon}</span>
-                                            {/* Hidden on an inactive narrow segment. */}
+                        {/* Hidden on an inactive narrow segment. */}
                         <span className={`truncate ${active ? '' : 'max-sm:hidden'}`}>{s.label}</span>
                         <span className={`text-2xs shrink-0 ${active ? 'opacity-80' : 'text-fg-muted max-sm:hidden'}`}>
                           {s.count}
@@ -781,9 +781,9 @@ export function ProjectView(props: ProjectViewProps) {
                 })}
               </div>
 
-                            {/* Files controls: search pill (filter and sort behind its sliders icon) and
-                                "+ Add file". The other tabs have no toolbar. */}
-                            {/* Own full-width row on narrow; side by side it overflowed. */}
+              {/* Files controls: search pill (filter and sort behind its sliders icon) and
+                  "+ Add file". The other tabs have no toolbar. */}
+              {/* Own full-width row on narrow; side by side it overflowed. */}
               {tab === 'files' && activeProject && (
                 <div className="w-full sm:w-auto flex items-center gap-2">
                   <SearchFilterPill
@@ -813,7 +813,7 @@ export function ProjectView(props: ProjectViewProps) {
                       />
                     )}
                   </SearchFilterPill>
-                                    {/* Hidden where writes are refused (remote): a dead button reads as broken. */}
+                  {/* Hidden where writes are refused (remote): a dead button reads as broken. */}
                   {getCapabilities().projectWrites && (
                     <Button
                       variant="secondary"
@@ -829,19 +829,19 @@ export function ProjectView(props: ProjectViewProps) {
             </div>
           </div>
 
-                    {/* Tab body, same max width. */}
-                    {/* On narrow it takes its natural height and the page scrolls. */}
+          {/* Tab body, same max width. */}
+          {/* On narrow it takes its natural height and the page scrolls. */}
           <div className="flex-1 overflow-hidden min-h-0 w-full max-w-[1100px] mx-auto max-sm:flex-none max-sm:overflow-visible">
-                        {/* Each tab is marked once loaded. */}
+            {/* Each tab is marked once loaded. */}
             {activeProject && tab === 'files' && <ScreenMark name="projects/files" />}
             {activeProject && tab === 'conversations' && conversations && <ScreenMark name="projects/conversations" />}
             {activeProject && tab === 'context' && context && <ScreenMark name="projects/context" />}
-                        {/* Files stays MOUNTED when hidden: it holds the project watcher, and rebuilding it
-                            froze the app. It also keeps your folder and open file. */}
+            {/* Files stays MOUNTED when hidden: it holds the project watcher, and rebuilding it
+                froze the app. It also keeps your folder and open file. */}
             {activeProject && (
               <FilesTab hidden={tab !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={setFileView} refreshKey={refreshKey} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
             )}
-                        {/* Keyed by project: a fresh 50-card window at the top. */}
+            {/* Keyed by project: a fresh 50-card window at the top. */}
             {activeProject && tab === 'conversations' && (
               <ConversationsTab key={activeProject.id} conversations={conversations} onOpenPreview={setPreviewSession} loadError={convError} onRetry={retryProjectLists} />
             )}
@@ -868,14 +868,14 @@ export function ProjectView(props: ProjectViewProps) {
                 onOpenInfo={setInfoScope}
               />
             )}
-                  {/* Memory → its page; project/global → Overview. */}
+            {/* Memory → its page; project/global → Overview. */}
             {infoScope && (
               <HowContextWorksPopup
                 initialTab={infoScope === 'memory' ? 'memory' : 'overview'}
                 onClose={() => setInfoScope(null)}
               />
             )}
-                  {/* Context editor overlay. */}
+            {/* Context editor overlay. */}
             {editingContext && activeProject && (
               <ContextEditorOverlay
                 project={activeProject}
@@ -890,7 +890,7 @@ export function ProjectView(props: ProjectViewProps) {
         </main>
       </div>
 
-            {/* Project switcher. */}
+      {/* Project switcher. */}
       {switcherOpen && (
         <ProjectSwitcher
           projects={projects}
@@ -903,7 +903,7 @@ export function ProjectView(props: ProjectViewProps) {
         />
       )}
 
-            {/* Remove confirm. It never deletes the folder or the user's files. */}
+      {/* Remove confirm. It never deletes the folder or the user's files. */}
       {deletingProject && (() => {
         const space = findSpaceFor(deletingProject.path, syncStatus);
         const kind = deletingProject.missing ? 'missing' : space ? 'synced' : 'folder';
@@ -921,11 +921,11 @@ export function ProjectView(props: ProjectViewProps) {
         );
       })()}
 
-            {/* Add-project flow. */}
+      {/* Add-project flow. */}
       {addOpen && (
         <AddProjectModal onClose={() => setAddOpen(false)} onAdded={(p) => void handleAdded(p)} />
       )}
-            {/* Turn-on-sync for the active project. */}
+      {/* Turn-on-sync for the active project. */}
       {turnOnSyncFor && (
         <ImportProjectModal
           sourcePath={turnOnSyncFor.path}
@@ -935,7 +935,7 @@ export function ProjectView(props: ProjectViewProps) {
         />
       )}
 
-            {/* "+ Add file" confirm; destLabel names the target folder. */}
+      {/* "+ Add file" confirm; destLabel names the target folder. */}
       {pendingImport && activeProject && (
         <ImportFileDialog
           sources={pendingImport.sources}
@@ -946,7 +946,7 @@ export function ProjectView(props: ProjectViewProps) {
           onCancel={() => setPendingImport(null)}
         />
       )}
-            {/* Import outcomes (see the state above for why a modal). */}
+      {/* Import outcomes (see the state above for why a modal). */}
       {importResult && (
         <>
           <Scrim layer={2} onClick={() => setImportResult(null)} />
@@ -958,7 +958,7 @@ export function ProjectView(props: ProjectViewProps) {
             className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 p-6 max-w-md w-[calc(100%-2rem)]"
           >
             <h3 className="text-lg font-semibold mb-2 text-fg">{importResult.title}</h3>
-                        {/* One line per file. */}
+            {/* One line per file. */}
             <div className="flex flex-col gap-1 mb-4 text-sm text-fg">
               {importResult.lines.map((line, i) => <span key={i}>{line}</span>)}
             </div>

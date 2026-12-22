@@ -122,19 +122,19 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
     <div ref={rootRef} className="absolute inset-0 flex flex-col">
       {/* min-h, not h: a failed save's message and Retry (below) are taller than the strip's
           44px; every other state keeps exactly that height. */}
-              {/* The line only on Home: over a document it doubled the editor card's own top edge. */}
+      {/* The line only on Home: over a document it doubled the editor card's own top edge. */}
       <div className={`min-h-11 shrink-0 flex items-center gap-2 px-2 ${active === HOME_TAB ? 'border-b border-edge-dim' : 'border-b border-transparent'}`}>
         <DocumentTabs label="Open documents" tabs={tabs} activeId={active} onSelect={selectTab} onClose={closeDoc} className="flex-1" />
         {front && (
           <div className="shrink-0 flex items-center gap-2 pl-2">
-                        {/* Save As / Export: its own slot, so it never hides "Saving…". */}
-                        {/* Truncated (full text on hover) so a long name never squeezes the tabs. */}
-                        {/* Edits kept for a file that changed since: the person chooses. */}
+            {/* Save As / Export: its own slot, so it never hides "Saving…". */}
+            {/* Truncated (full text on hover) so a long name never squeezes the tabs. */}
+            {/* Edits kept for a file that changed since: the person chooses. */}
             <OfficeRecoverOffer path={front.file.path} frame={frontFrame} className="max-w-xl" />
             {saveState.phase !== 'failed' && saveState.note && <Tooltip text={saveState.note}>
               <span className="text-2xs text-fg-muted truncate max-w-xs" role="status">{saveState.note}</span>
             </Tooltip>}
-                        {/* Saving is automatic, so this only confirms it — or gives main's reason with Retry. */}
+            {/* Saving is automatic, so this only confirms it — or gives main's reason with Retry. */}
             {saveState.phase === 'failed'
               ? <OfficeSaveFailed
                   path={front.file.path}
@@ -177,9 +177,9 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
             )}
           />
         )}
-                {/* Awake documents stay mounted (hidden ones sit idle) so switching is instant; an asleep
-                    one is not mounted. Not gated on the status load: a failed or reloading status must
-                    never unmount an editor with unsaved work. */}
+        {/* Awake documents stay mounted (hidden ones sit idle) so switching is instant; an asleep
+            one is not mounted. Not gated on the status load: a failed or reloading status must
+            never unmount an editor with unsaved work. */}
         {docs.filter((d) => !d.asleep).map((d) => (
           <EditorFrame
             key={d.file.path}
@@ -204,7 +204,7 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
       </div>
 
       {/* Only while on view: a mounted dialog would otherwise show over chat and hold Escape. */}
-            {/* Stays mounted while hidden (holding no Escape), so a restore under way finishes. */}
+      {/* Stays mounted while hidden (holding no Escape), so a restore under way finishes. */}
       <VersionsDialog file={versionsFor} shown={visible} onClose={() => showVersions(null)} />
       {/* Report bug / Diagnose for a New or Open that failed for an unknown reason. */}
       <BugReportPopup open={visible && !!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
@@ -272,7 +272,7 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
           <div className="flex items-center gap-3">
             <Eyebrow>Recent</Eyebrow>
             <div className="flex-1" />
-                      {/* Browse files, search to its right. */}
+            {/* Browse files, search to its right. */}
             <Button variant="secondary" size="sm" onClick={onPick}><MenuIcon name="folder" />Browse files</Button>
             {/* Only once there is something to search (an empty Home has nothing to narrow). */}
             {hasFiles && (
@@ -291,7 +291,7 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
             : <FileList files={recentShown} verb="Opened" actions={recentActions} preview={preview} />}
         </section>
 
-              {/* A file already under Recent is not repeated here. */}
+        {/* A file already under Recent is not repeated here. */}
         {projectShown.length > 0 && project && (
           <section className="flex flex-col gap-2">
             <Eyebrow>In {project.name}</Eyebrow>
@@ -452,7 +452,7 @@ function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; sho
   return (
     // busy while restoring, so nothing is typed between the save and the restore.
     <Dialog open={file !== null && shown} onClose={onClose} busy={restoring !== null} title="Versions" subtitle={file?.name} size="panel" screen="office/versions">
-            {/* One unlabelled card holds the explanation and the copies (a label would repeat the title). */}
+      {/* One unlabelled card holds the explanation and the copies (a label would repeat the title). */}
       {failed && <ErrorState message={failed.message} onRetry={() => void restore(failed.version)} />}
       <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
       <p className="text-xs text-fg-muted">

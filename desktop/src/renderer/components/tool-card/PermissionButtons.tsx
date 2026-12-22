@@ -265,9 +265,9 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   if (confirmingAlways) {
     return (
       <div className="px-3 py-2 space-y-2 border-t border-edge bg-inset/30">
-        {/* The header carries the ask so the body only has to carry the risk.
-            Naming the folder keeps the promise checkable — the remembered rule is
-            cwd-scoped, so "in this folder" alone would be unverifiable. */}
+            {/* The header carries the ask so the body only has to carry the risk.
+                Naming the folder keeps the promise checkable — the remembered rule is
+                cwd-scoped, so "in this folder" alone would be unverifiable. */}
         {/* The heading names what is actually being granted (compare R2·C): the
             shipped "this exact command" is FALSE the moment the only option is a
             named grant like "Always allow pushing to master", and ambiguous when

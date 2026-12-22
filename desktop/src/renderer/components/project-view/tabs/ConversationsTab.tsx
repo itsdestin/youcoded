@@ -42,7 +42,7 @@ const ConversationRow = React.memo(function ConversationRow({ session: c, tagsBy
       >
         <SessionCardTitle title={title} />
         <SessionCardTags session={c} tagsById={tagsById} />
-                {/* No project in the trail: the page is one project. */}
+        {/* No project in the trail: the page is one project. */}
         <SessionCardMeta session={c} showProject={false} />
       </button>
     </Tooltip>
@@ -75,7 +75,7 @@ function ConversationsTabImpl({ conversations, onOpenPreview, loadError, onRetry
 
   return (
     <div className="flex flex-col h-full overflow-hidden px-2 sm:px-4 pt-4 pb-4 gap-3 min-w-0 max-sm:h-auto max-sm:overflow-visible">
-            {/* Same heading row as the other tabs. */}
+      {/* Same heading row as the other tabs. */}
       <TabHeading>Recent conversations</TabHeading>
       {loading ? (
         <p className="text-sm text-fg-muted">Loading…</p>
@@ -93,7 +93,7 @@ function ConversationsTabImpl({ conversations, onOpenPreview, loadError, onRetry
           {visible.map((c) => (
             <ConversationRow key={c.sessionId} session={c} tagsById={registry.byId} onOpenPreview={onOpenPreview} />
           ))}
-                    {/* Draws the next chunk. */}
+          {/* Draws the next chunk. */}
           {hasMore && <div ref={sentinelRef} aria-hidden className="h-px shrink-0" />}
         </div>
       )}

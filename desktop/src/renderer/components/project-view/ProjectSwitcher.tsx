@@ -111,7 +111,7 @@ export function ProjectSwitcher({
         className="fixed left-1/2 top-[15%] -translate-x-1/2 w-[min(640px,92vw)] flex flex-col"
       >
         <ScreenMark name="projects/switcher" />
-                {/* The popups' tapered divider. */}
+        {/* The popups' tapered divider. */}
         <div className="dialog-header p-2.5 flex items-center gap-2">
           <span className="text-fg-muted pl-1">
             <SearchIcon size={17} />
@@ -125,11 +125,11 @@ export function ProjectSwitcher({
             onKeyDown={handleKeyDown}
             className="flex-1 bg-transparent outline-none text-base text-fg placeholder:text-fg-muted"
           />
-                    {/* The drawn ✕; Esc still closes. */}
+          {/* The drawn ✕; Esc still closes. */}
           <CloseButton label="Close project switcher" onClick={onClose} />
         </div>
 
-                {/* The design guide's section heading. */}
+        {/* The design guide's section heading. */}
         <div className="px-2 pt-2">
           <div className="px-2">
             <SectionLabel>Recent</SectionLabel>
@@ -180,7 +180,7 @@ export function ProjectSwitcher({
                   className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 text-left"
                   onClick={() => onSelect(p)}
                 >
-                                    {/* No letter tile: the name leads the row. */}
+                  {/* No letter tile: the name leads the row. */}
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5 min-w-0">
                       <span className="text-sm font-medium text-fg truncate">{shown}</span>
@@ -190,7 +190,7 @@ export function ProjectSwitcher({
                         {p.path}
                       </span>
                     </Tooltip>
-                                        {/* Description line, only when there is one. */}
+                    {/* Description line, only when there is one. */}
                     {desc && (
                       <Tooltip text={desc}>
                         <span className="block text-2xs italic text-fg-dim truncate">
@@ -199,9 +199,9 @@ export function ProjectSwitcher({
                       </Tooltip>
                     )}
                   </span>
-                                    {/* Counts and pill share a centre line (checked by `shoot --check`). */}
+                  {/* Counts and pill share a centre line (checked by `shoot --check`). */}
                   <span className="shrink-0 flex items-center gap-2" data-centres-agree="project-row-status">
-                                        {/* Counts: hidden below 640px and for a missing folder. */}
+                    {/* Counts: hidden below 640px and for a missing folder. */}
                     {!p.missing && (
                       <span data-counts="" className="hidden sm:inline text-2xs leading-none text-fg-muted shrink-0 whitespace-nowrap">
                         <b className="font-semibold text-fg-2">{filesLabel}</b> file{files === 1 ? '' : 's'}
@@ -217,7 +217,7 @@ export function ProjectSwitcher({
                         </span>
                       </Tooltip>
                     )}
-                                        {/* Sync status pill. */}
+                    {/* Sync status pill. */}
                     {sync && (
                       <Tooltip text={sync.detail}>
                         <span className="shrink-0 flex">
@@ -247,7 +247,7 @@ export function ProjectSwitcher({
           })}
         </div>
 
-                {/* Add a project, under the same tapered divider. */}
+        {/* Add a project, under the same tapered divider. */}
         <button
           type="button"
           // Centred.

@@ -2033,8 +2033,8 @@ function AppInner() {
     // etc.) because artifact operations may eventually consume chat/theme context.
     <ArtifactProvider store={artifactStore}>
     <div className={`app-shell flex w-screen h-full text-fg ${getPlatform() === 'android' && currentViewMode === 'terminal' ? '' : 'bg-canvas'}`}>
-      {/* Mount-only: listens for chat:export-snapshot from main, serializes
-          ChatState, and sends the snapshot back for remote-browser hydration. */}
+          {/* Mount-only: listens for chat:export-snapshot from main, serializes
+              ChatState, and sends the snapshot back for remote-browser hydration. */}
       {/* Mount-only: announces channels the remote WS server doesn't bridge
           yet, so a remote browser gets "X isn't available via remote access
           yet" instead of a silently empty panel. No-op on desktop. */}
@@ -2223,9 +2223,9 @@ function AppInner() {
                 <TerminalScrollButtons sessionId={sessionId} />
               )}
             </div>
-            {/* Always mounted so draft text survives chat↔terminal switches.
-               inert disables focus/keyboard/paste when hidden so keystrokes
-               reach xterm instead of the buried textarea. */}
+              {/* Always mounted so draft text survives chat↔terminal switches.
+                 inert disables focus/keyboard/paste when hidden so keystrokes
+                 reach xterm instead of the buried textarea. */}
               <div ref={bottomBarRef} className={`chrome-wrapper chrome-wrapper--bottom bg-canvas${currentViewMode === 'chat' ? ' bottom-float' : isTerminalTouch ? ' bottom-float bottom-docked' : ''}`} {...(currentViewMode !== 'chat' && !phoneTerminalLayout() ? { inert: true, style: { position: 'absolute', width: 0, height: 0, overflow: 'hidden' } as React.CSSProperties } : {})}>
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
@@ -2439,9 +2439,9 @@ function AppInner() {
         )}
       </div>
 
-      {/* The screens come BEFORE SettingsPanel: they share z-40 with the drawer's scrim and the later element wins, so a click beside
-          the drawer would land on the page. */}
-      {/* Projects, the full-screen file browser: the screen layer, below every dialog and popup. Draws nothing while closed. */}
+          {/* The screens come BEFORE SettingsPanel: they share z-40 with the drawer's scrim and the later element wins, so a click beside
+              the drawer would land on the page. */}
+          {/* Projects, the full-screen file browser: the screen layer, below every dialog and popup. Draws nothing while closed. */}
       {/* crashName/wanted/crashClose on each screen below: a crash or failed load inside it shows a contained notice with Try again and Close
           (components/deferred-screen.tsx) instead of taking the whole app down. */}
       <ProjectView

@@ -890,9 +890,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           onCancel={() => setDiscardAsk(null)}
         />
       )}
-      {/* Top bar. The filename/rename cluster and file actions collapse during a preview (`active` is null). The
-          conversation title takes the filename's slot, and this is the ONLY close button for either case:
-          SessionPreviewPane must not draw its own title/close row. */}
+          {/* Top bar. The filename/rename cluster and file actions collapse during a preview (`active` is null). The
+              conversation title takes the filename's slot, and this is the ONLY close button for either case:
+              SessionPreviewPane must not draw its own title/close row. */}
       {/* data-session-files-header, not border-b: the same tapered card-outline line as the file list's header and
           every shared popup (no full-width line in a popup or panel). */}
       <div data-session-files-header className="flex items-center gap-1 px-2 py-1.5 shrink-0">
@@ -1139,17 +1139,17 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   onCommentsStateChange={setCommentsState}
                 />
               </div>
-              {/* Floating Edit ↔ Save cluster, bottom-right of the doc pane.
-                  Pops IN when the artifact list collapses (doc goes full-width)
-                  and back OUT when the list reopens — kept mounted so both
-                  directions animate. While EDITING it stays visible regardless,
-                  so Save can never be hidden by opening the list. */}
-              {/* Doc comments: a right-aligned column. Bottom row [Comments] [Edit]; in Comments mode "Show
-                  resolved" and "Ask Your Assistant" float above it over the comment column, no panel of their
-                  own. The column ignores the pointer so gaps never block the document; each pill opts back in. */}
-              {/* The whole cluster shares Edit's pop (in when the list folds away, out when it reopens; always
-                  shown while editing so Save cannot hide). `inert` while faded, because each pill re-enables
-                  pointer events. Comments folds the list, like Edit. */}
+                  {/* Floating Edit ↔ Save cluster, bottom-right of the doc pane.
+                      Pops IN when the artifact list collapses (doc goes full-width)
+                      and back OUT when the list reopens — kept mounted so both
+                      directions animate. While EDITING it stays visible regardless,
+                      so Save can never be hidden by opening the list. */}
+                  {/* Doc comments: a right-aligned column. Bottom row [Comments] [Edit]; in Comments mode "Show
+                      resolved" and "Ask Your Assistant" float above it over the comment column, no panel of their
+                      own. The column ignores the pointer so gaps never block the document; each pill opts back in. */}
+                  {/* The whole cluster shares Edit's pop (in when the list folds away, out when it reopens; always
+                      shown while editing so Save cannot hide). `inert` while faded, because each pill re-enables
+                      pointer events. Comments folds the list, like Edit. */}
               {/* Ask Your Assistant at the foot of the comment column (w-60 = the margin's card width, right-2
                   the cards' inset). Shown only while the full column is on screen, not over the collapsed rail. */}
               {active && commentsState.paneVisible && (

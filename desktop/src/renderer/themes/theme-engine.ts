@@ -1,6 +1,7 @@
 import { contrastOfLuminance, mixRgb, parseHex, rgbLuminance, toHex } from './colour-math';
 import type { ThemeTokens, ThemeShape, ThemeFont, ThemeBackground, ThemeLayout, ThemeEffects, ThemeOverlay, ThemeDefinition, ChromeStyle } from './theme-types';
 // Dev-only `?chrome=` override; a no-op in production (workbench-mode.ts).
+import { paintedGlass } from './look-overrides';
 import { workbenchChromeStyle } from '../workbench-mode';
 import { isAllowedGoogleFontUrl, sanitizeCSS } from './theme-validator';
 
@@ -15,7 +16,6 @@ export function hasBackgroundLayer(bg: ThemeBackground | undefined): boolean {
  *  Claude Code's text reads over any image. Flat themes keep --canvas and their own
  *  `terminal-opacity`. */
 export const TERMINAL_WALLPAPER_OPACITY_FLOOR = 0.8;
-const TERMINAL_DEFAULT_OPACITY = 0.6;
 
 interface TerminalSurface {
   /** Which theme token xterm paints as its OPAQUE background, and what the
@@ -29,7 +29,7 @@ interface TerminalSurface {
  *  TerminalView calls it for the token name, since xterm needs a resolved colour, not var().
  *  A floor, not a fixed value: a pack may ask for more solidity, never less. */
 export function computeTerminalSurface(bg: ThemeBackground | undefined, reducedEffects = false): TerminalSurface {
-  const declared = bg?.['terminal-opacity'] ?? TERMINAL_DEFAULT_OPACITY;
+  const declared = paintedGlass(bg)['terminal-opacity'];
   // Reduced effects makes every surface solid, terminal included; the backing token is unchanged.
   if (reducedEffects) return { backing: hasBackgroundLayer(bg) ? 'panel' : 'canvas', opacity: 1 };
   if (!hasBackgroundLayer(bg)) return { backing: 'canvas', opacity: declared };
@@ -371,9 +371,6 @@ export function computeOverlayTokens(
   return result;
 }
 
-/** Opacity for a theme that declares blur without opacity: keeps it translucent. */
-const IMPLICIT_GLASS_OPACITY = 0.77;
-
 const LAYOUT_ATTRS = ['data-chrome-style', 'data-input-style', 'data-bubble-style', 'data-header-style', 'data-statusbar-style'] as const;
 
 // Reduced Effects rules in globals.css cannot reach a theme's custom_css, which may animate
@@ -490,16 +487,13 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
 
   // 4. Glass vars. Blur and opacity are independent; 0px blur + opacity 1 is a no-op.
   //    Reduced effects forces blur to 0 and panels/bubbles fully solid.
-  const rawPanelsBlur = theme.background?.['panels-blur'] ?? 0;
-  const rawBubbleBlur = theme.background?.['bubble-blur'] ?? 0;
-  const panelsBlur = reducedEffects ? 0 : rawPanelsBlur;
-  const bubbleBlur = reducedEffects ? 0 : rawBubbleBlur;
+  const glass = paintedGlass(theme.background);
+  const panelsBlur = reducedEffects ? 0 : glass['panels-blur'];
+  const bubbleBlur = reducedEffects ? 0 : glass['bubble-blur'];
   // Solid, not merely unblurred, under Reduced effects: otherwise the wallpaper shows sharp
   // behind text. Solid also needs no frosting, the main drawing cost without a GPU.
-  const panelsOpacity = reducedEffects ? 1 : theme.background?.['panels-opacity']
-    ?? (rawPanelsBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1);
-  const bubbleOpacity = reducedEffects ? 1 : theme.background?.['bubble-opacity']
-    ?? (rawBubbleBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1);
+  const panelsOpacity = reducedEffects ? 1 : glass['panels-opacity'];
+  const bubbleOpacity = reducedEffects ? 1 : glass['bubble-opacity'];
 
   root.style.setProperty('--panels-blur', `${panelsBlur}px`);
   root.style.setProperty('--panels-opacity', String(panelsOpacity));
@@ -508,12 +502,11 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
 
   // Terminal vars, read directly by TerminalView. Reduced effects zeros the blur and leaves
   // brightness alone.
-  const rawTerminalBlur = theme.background?.['terminal-blur'] ?? 8;
-  const terminalBlur = reducedEffects ? 0 : rawTerminalBlur;
+  const terminalBlur = reducedEffects ? 0 : glass['terminal-blur'];
   // Backing and opacity come from computeTerminalSurface so TerminalView can't disagree.
   // `--terminal-backing` also fills `.xterm-viewport` (globals.css), below the last cell row.
   const terminalSurface = computeTerminalSurface(theme.background, reducedEffects);
-  const terminalBrightness = theme.background?.['terminal-brightness'] ?? 0.86;
+  const terminalBrightness = glass['terminal-brightness'];
   root.style.setProperty('--terminal-xterm-opacity', String(terminalSurface.opacity));
   root.style.setProperty('--terminal-backing', `var(--${terminalSurface.backing})`);
   root.style.setProperty('--terminal-bg-blur', `${terminalBlur}px`);

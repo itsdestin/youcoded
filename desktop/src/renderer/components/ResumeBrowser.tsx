@@ -1116,19 +1116,19 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         }`}
       >
         <div className="min-w-0">
-          {/* ICON_GUTTER on the two upper rows, none on the bottom one — that
-              asymmetry is the whole point. The icon buttons are absolutely
-              positioned over the card's top-right corner, so the trigger can
-              span the FULL card width and the timestamp on the bottom row lands
-              flush with the card's right padding. Laying the icons out as flex
-              siblings instead (as this did) shortened the trigger by their
-              width, which left the date visibly short of the right edge. */}
-          {/* Title only. The "YouCoded" + "Coder"/"Assistant" badges that used
-              to lead this line are gone: they named the RUNTIME and the harness
-              preset, which is internal vocabulary, and they pushed the actual
-              conversation title right on every native row. The model chip on
-              the line below says the same thing in the user's terms — a model
-              name — and says it for Claude Code rows too. */}
+              {/* ICON_GUTTER on the two upper rows, none on the bottom one — that
+                  asymmetry is the whole point. The icon buttons are absolutely
+                  positioned over the card's top-right corner, so the trigger can
+                  span the FULL card width and the timestamp on the bottom row lands
+                  flush with the card's right padding. Laying the icons out as flex
+                  siblings instead (as this did) shortened the trigger by their
+                  width, which left the date visibly short of the right edge. */}
+              {/* Title only. The "YouCoded" + "Coder"/"Assistant" badges that used
+                  to lead this line are gone: they named the RUNTIME and the harness
+                  preset, which is internal vocabulary, and they pushed the actual
+                  conversation title right on every native row. The model chip on
+                  the line below says the same thing in the user's terms — a model
+                  name — and says it for Claude Code rows too. */}
           {/* Tag chips after the name. Pinned (the Priority flag) is the pin in the
               corner icons, not a chip. Complete has no chip: its state is the hide
               icon on the right of this row. */}
@@ -1537,11 +1537,11 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           {/* Between filters and list, where the person is looking when a Resume press fails. */}
           {notice && <ScreenNotice className="px-4 pb-2" notice={notice} onDismiss={onNoticeDismiss} />}
 
-          {/* Session list */}
-          {/* No flex-1: OverlayPanel only has max-h (indefinite height), which breaks
-              flex-grow in Chromium. Using default flex: 0 1 auto lets flex-shrink
-              clamp this div when content exceeds max-h so overflow-y: auto engages
-              and the list really scrolls (and fades). */}
+              {/* Session list */}
+              {/* No flex-1: OverlayPanel only has max-h (indefinite height), which breaks
+                  flex-grow in Chromium. Using default flex: 0 1 auto lets flex-shrink
+                  clamp this div when content exceeds max-h so overflow-y: auto engages
+                  and the list really scrolls (and fades). */}
           {/* WHY: the app's one content fade (.scroll-mask), not a painted band on
               glass. Keep the scroll container unpadded and the inner wrapper
               padded so the fade meets the list edge. */}

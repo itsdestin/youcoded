@@ -149,6 +149,15 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   // Load when native is picked in an open form, and again after a remote reconnect.
   const [reconnects, setReconnects] = useState(0);
   useOnRemoteReconnect(() => setReconnects((n) => n + 1));
+  // The model picker relists after a download; without this the form keeps its older list, which
+  // lacks the model just picked, and Create stays blocked.
+  const [downloaded, setDownloaded] = useState(0);
+  useEffect(() => {
+    const off = window.claude?.models?.onDownloadProgress?.((p: { state?: string }) => {
+      if (p?.state === 'done') setDownloaded((n) => n + 1);
+    });
+    return () => { off?.(); };
+  }, []);
   useEffect(() => {
     if (!nativeSupported || runtime !== 'native' || !active) return;
     let cancelled = false;
@@ -165,7 +174,7 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
       if (!cancelled) setLoadError(plainMessage(e, 'The lists did not come back.'));
     });
     return () => { cancelled = true; };
-  }, [nativeSupported, runtime, active, reconnects, retries]);
+  }, [nativeSupported, runtime, active, reconnects, downloaded, retries]);
 
   const readyProviders = providersList.filter((p) => p.ready);
   // Never substitute: an unavailable remembered model leaves the picker empty and Create gated.

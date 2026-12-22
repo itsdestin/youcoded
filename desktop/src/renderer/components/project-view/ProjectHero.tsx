@@ -259,18 +259,18 @@ export function ProjectHero({
         // Stacks below 640px. data-guide-anchor: the first-run tour rings this card.
     // once a project exists (a fresh install rings "Add a project" instead).
     <div className="layer-surface p-3 sm:p-5 flex flex-col gap-3 sm:gap-4" data-guide-anchor="project-hero">
-            {/* Content column plus the narrow-only cog, top right. */}
+      {/* Content column plus the narrow-only cog, top right. */}
       <div className="flex items-start justify-between gap-3">
-                {/* flex-1 is load-bearing: without it the column sizes to max-content and opening the
-                    description <textarea> narrows it, re-wrapping the text. */}
+        {/* flex-1 is load-bearing: without it the column sizes to max-content and opening the
+            description <textarea> narrows it, re-wrapping the text. */}
         <div className="flex-1 min-w-0">
-                  {/* The design guide's section heading. */}
+        {/* The design guide's section heading. */}
         <SectionLabel className="mb-1.5">
           Project
         </SectionLabel>
 
-                  {/* Switcher trigger. The name wraps, never truncates. */}
-                  {/* Renaming swaps the heading itself for the field. */}
+        {/* Switcher trigger. The name wraps, never truncates. */}
+        {/* Renaming swaps the heading itself for the field. */}
         {renaming ? (
           <TextInput
             size="sm"
@@ -299,7 +299,7 @@ export function ProjectHero({
           </Tooltip>
         )}
 
-                  {/* Path and owner/name are both click targets. */}
+        {/* Path and owner/name are both click targets. */}
         <div className="flex items-center gap-2 mt-1.5 min-w-0">
           <Tooltip text={canOpenInOs ? 'Open in File Explorer' : project.path}>
             <button
@@ -335,7 +335,7 @@ export function ProjectHero({
           )}
         </div>
 
-                  {/* Description, in curly quotes and italics: the user's own words. */}
+        {/* Description, in curly quotes and italics: the user's own words. */}
         {editingDesc ? (
           // A Textarea so the editor wraps like the text it replaces and the card does not
           // jump. Enter still commits.
@@ -381,7 +381,7 @@ export function ProjectHero({
           </button>
         )}
 
-                  {/* Stop-syncing confirm: the consequence is too long for a menu row. */}
+        {/* Stop-syncing confirm: the consequence is too long for a menu row. */}
         {confirmingStop && (
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-red-400/40 px-3 py-2">
             <span className="text-2xs text-fg-dim max-w-[22rem]">
@@ -396,7 +396,7 @@ export function ProjectHero({
           </div>
         )}
 
-                  {/* Counts. */}
+        {/* Counts. */}
         <div className="flex flex-wrap gap-4 mt-3 text-xs text-fg-muted">
           <span><b className="text-fg-2 font-semibold">{formatFileCount(stats.files, stats.filesTruncated)}</b> files</span>
           <span><b className="text-fg-2 font-semibold">{formatCount(stats.conversations)}</b> conversations</span>
@@ -406,7 +406,7 @@ export function ProjectHero({
 
         </div>
 
-                {/* Narrow-only cog. */}
+        {/* Narrow-only cog. */}
         {narrow && (
           <Tooltip text="Project settings">
             <button
@@ -426,13 +426,13 @@ export function ProjectHero({
         )}
       </div>
 
-            {/* Management actions left, New conversation right (always rendered). */}
+      {/* Management actions left, New conversation right (always rendered). */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                {/* The cluster renders at every width because the sync pill is in it; only the
-                    management buttons move to the cog. Rename is a nickname; its field is at the heading. */}
+        {/* The cluster renders at every width because the sync pill is in it; only the
+            management buttons move to the cog. Rename is a nickname; its field is at the heading. */}
         {(syncPill || !narrow) && (
           <div className="flex flex-wrap items-center gap-2">
-                        {/* Sync pill; its popover carries the state's action. */}
+            {/* Sync pill; its popover carries the state's action. */}
             {syncPill && (
               <button
                 type="button"
@@ -447,7 +447,7 @@ export function ProjectHero({
                     : 'border-edge-dim hover:bg-inset hover:border-edge'
                 }`}
               >
-                                {/* Plain dot, as in ProjectSwitcher. */}
+                {/* Plain dot, as in ProjectSwitcher. */}
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
                     sync!.dot.color === 'green' ? 'bg-green-400'
@@ -463,7 +463,7 @@ export function ProjectHero({
                 Rename
               </Button>
             )}
-                        {/* danger-outline: destructive actions read as such at rest. */}
+            {/* danger-outline: destructive actions read as such at rest. */}
             {!narrow && (canRemove ? (
               <Button variant="danger-outline" size="sm" onClick={onRemove}>
                 Remove from YouCoded
@@ -478,7 +478,7 @@ export function ProjectHero({
           </div>
         )}
 
-                {/* sm:ml-auto keeps it right even without the actions cluster. */}
+        {/* sm:ml-auto keeps it right even without the actions cluster. */}
         <Button
           size="lg"
           className="w-full sm:w-auto sm:shrink-0 sm:ml-auto"
@@ -499,7 +499,7 @@ export function ProjectHero({
         >
           {menuItems.map((item, i) => (
             <React.Fragment key={item.key}>
-                            {/* Keeps the destructive item from being hit by muscle memory. */}
+              {/* Keeps the destructive item from being hit by muscle memory. */}
               {item.danger && i > 0 && <div className="my-1 border-t border-edge-dim" />}
               <button
                 type="button"
@@ -517,7 +517,7 @@ export function ProjectHero({
         document.body,
       )}
 
-            {/* Sync popover, at every width: the only place for the real error and "Turn on sync". */}
+      {/* Sync popover, at every width: the only place for the real error and "Turn on sync". */}
       {syncPill && syncMenu.open && syncMenu.pos && createPortal(
         <OverlayPanel
           ref={syncMenu.menuRef}
@@ -526,7 +526,7 @@ export function ProjectHero({
           style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, width: SYNC_POPOVER_WIDTH, borderRadius: 'var(--radius-lg)' }}
         >
           <div className="flex items-center gap-1.5 mb-1.5">
-                          {/* Same dot as the pill. */}
+            {/* Same dot as the pill. */}
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
                 sync!.dot.color === 'green' ? 'bg-green-400'
@@ -547,7 +547,7 @@ export function ProjectHero({
               {syncPill.action.label}
             </Button>
           )}
-                    {/* Only arms the on-card confirm. Absent once stopped. */}
+          {/* Only arms the on-card confirm. Absent once stopped. */}
           {syncedFolderName && !sync?.stopped && (
             <>
               <div className="my-2.5 border-t border-edge-dim" />

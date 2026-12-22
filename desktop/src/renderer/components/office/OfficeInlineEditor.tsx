@@ -73,7 +73,7 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
 
   return (
     <div ref={rootRef} className="h-full flex flex-col">
-            {/* Fill and line sit on this outer box: the scroll fade is a mask and would fade them too. */}
+      {/* Fill and line sit on this outer box: the scroll fade is a mask and would fade them too. */}
       <div className="h-10 shrink-0 flex border-b border-edge-dim bg-panel">
       <div role="toolbar" aria-label="Formatting" className="scroll-mask scroll-mask--chips flex-1 min-w-0 flex items-center gap-1 px-2 select-none overflow-x-auto">
         {groups.map((g, i) => (
@@ -100,10 +100,10 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
         ))}
       </div>
       </div>
-            {/* A failed save shows its reason and actions here: Done and close wait on it rather than
-                drop the changes. */}
-            {/* Save As / Export: where the separate file went, or why it could not. */}
-            {/* Edits kept for a file that changed since: the person chooses. */}
+      {/* A failed save shows its reason and actions here: Done and close wait on it rather than
+          drop the changes. */}
+      {/* Save As / Export: where the separate file went, or why it could not. */}
+      {/* Edits kept for a file that changed since: the person chooses. */}
       <OfficeRecoverOffer path={file.path} frame={frame} className="shrink-0 px-3 py-1.5 border-b border-edge-dim" />
       {saveState.phase !== 'failed' && saveState.note && (
         <div className="shrink-0 px-3 py-1.5 text-2xs text-fg-muted border-b border-edge-dim" role="status">
@@ -121,7 +121,7 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
         </div>
       )}
       <div className="relative flex-1 min-h-0">
-                {/* Each document asks main for its own origin and shows its own loading state. */}
+        {/* Each document asks main for its own origin and shows its own loading state. */}
         <EditorFrame
           key={file.path}
           ref={frame}

@@ -208,7 +208,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
             </button>
             </Tooltip>
             )}
-            {/* No role tag: the helper's name already says it. */}
+                {/* No role tag: the helper's name already says it. */}
             {/* A CC subagent has no model line (Claude Code does not report which
                 model ran it), so its TYPE — Explore / Plan / general-purpose —
                 takes that slot: with `description` used as the name above, the
@@ -217,7 +217,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
             {run.model ? ` · on ${run.model.label}` : ''}
             {run.background && run.status === 'running' ? ' · in the background' : ''}
           </div>
-          {/* Top-right: Note / Stop while running, else the status pill. */}
+              {/* Top-right: Note / Stop while running, else the status pill. */}
           {/* Send-a-note / Stop go through the `specialists:*` channels, which
               only the native engine implements — a CC subagent gets the status
               pill instead. Offering dead buttons is worse than offering none. */}

@@ -42,17 +42,24 @@ export const GLASS_PRESETS: Record<Exclude<GlassPreset, 'custom'>, GlassValues> 
   solid:   { 'panels-blur': 12, 'panels-opacity': 0.97, 'bubble-blur': 8,  'bubble-opacity': 0.97 },
 };
 
-/** What a slider shows and seeds when the theme declares nothing. Only the terminal values
-*  match theme-engine's own fallbacks. */
-export const GLASS_DEFAULTS: Required<GlassValues> = {
-  'panels-blur': 24,
-  'panels-opacity': 0.88,
-  'bubble-blur': 16,
-  'bubble-opacity': 0.88,
-  'terminal-opacity': 0.6,
-  'terminal-blur': 8,
-  'terminal-brightness': 0.86,
-};
+/** Opacity for a theme that declares blur without opacity: keeps it translucent. */
+const IMPLICIT_GLASS_OPACITY = 0.77;
+
+/** The glass a theme really paints, gaps filled. The theme engine and the Fine-tune sliders both
+ *  read it, so a slider starts where the screen is. */
+export function paintedGlass(background: ThemeBackground | null | undefined): Required<GlassValues> {
+  const panelsBlur = background?.['panels-blur'] ?? 0;
+  const bubbleBlur = background?.['bubble-blur'] ?? 0;
+  return {
+    'panels-blur': panelsBlur,
+    'panels-opacity': background?.['panels-opacity'] ?? (panelsBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1),
+    'bubble-blur': bubbleBlur,
+    'bubble-opacity': background?.['bubble-opacity'] ?? (bubbleBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1),
+    'terminal-opacity': background?.['terminal-opacity'] ?? 0.6,
+    'terminal-blur': background?.['terminal-blur'] ?? 8,
+    'terminal-brightness': background?.['terminal-brightness'] ?? 0.86,
+  };
+}
 
 export function roundnessToShape(value: number) {
   const sm  = Math.round(value * 8);
@@ -135,7 +142,7 @@ export function parseLookOverrides(raw: unknown): LookOverrides {
   if (typeof r.roundness === 'number' && r.roundness >= 0 && r.roundness <= 1) out.roundness = r.roundness;
   if (r.glassCustom && typeof r.glassCustom === 'object') {
     const g: GlassValues = {};
-    for (const k of Object.keys(GLASS_DEFAULTS) as GlassField[]) {
+    for (const k of Object.keys(paintedGlass(null)) as GlassField[]) {
       const v = (r.glassCustom as Record<string, unknown>)[k];
       if (typeof v === 'number' && Number.isFinite(v)) g[k] = v;
     }

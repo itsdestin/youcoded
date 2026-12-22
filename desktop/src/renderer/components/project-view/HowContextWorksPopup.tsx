@@ -119,14 +119,14 @@ function TopicPage({ data }: { data: TopicPageData }) {
           <Icon size={20} />
         </span>
         <div className="min-w-0">
-                {/* text-base: it must not be bigger than the popup's title. */}
+          {/* text-base: it must not be bigger than the popup's title. */}
           <h3 className="text-base font-medium text-fg leading-tight font-mono">{data.heading}</h3>
           <p className="text-xs text-fg-muted mt-0.5">{data.tag}</p>
         </div>
       </div>
 
       {/* Facts strip: Scope · When it loads · Lives at */}
-            {/* No divider: no line crosses a popup. */}
+      {/* No divider: no line crosses a popup. */}
       <div className="flex flex-wrap gap-x-6 gap-y-2 mb-5">
         {data.facts.map(([label, value]) => (
           <div key={label}>
@@ -148,7 +148,7 @@ function TopicPage({ data }: { data: TopicPageData }) {
       {data.example && (
         <>
           <MicroLabel>Example</MicroLabel>
-                    {/* The scroll fade is a mask, so the frame sits outside the <pre> or it would fade too. */}
+          {/* The scroll fade is a mask, so the frame sits outside the <pre> or it would fade too. */}
           <div className="bg-inset border border-edge-dim rounded-lg overflow-hidden mt-1.5">
             <pre className="scroll-mask-x p-3 text-xs font-mono text-fg-2 overflow-x-auto whitespace-pre leading-relaxed mb-0">
               {data.example}
@@ -279,7 +279,7 @@ const OVERVIEW_LAYERS: OverviewLayer[] = [
 function OverviewPage() {
   return (
     <div>
-            {/* No second heading: the popup title already says it. */}
+      {/* No second heading: the popup title already says it. */}
       <p className="text-xs text-fg-muted mb-4">
         Everything Claude reads before it starts — and which wins when they disagree.
       </p>
@@ -363,10 +363,10 @@ export function HowContextWorksPopup({ initialTab, onClose }: HowContextWorksPop
       screen="projects/context/how"
     >
         {/* Body: left nav + scrollable content */}
-              {/* Below 640px the nav becomes a horizontal strip on top; beside the page it left ~136px. */}
+        {/* Below 640px the nav becomes a horizontal strip on top; beside the page it left ~136px. */}
         <div className="flex-1 flex flex-col sm:flex-row min-h-0 gap-2 sm:gap-0">
           {/* Left nav column */}
-                  {/* The scroll fade is a mask: it goes on an inner box so the divider is not faded. */}
+          {/* The scroll fade is a mask: it goes on an inner box so the divider is not faded. */}
           <div className="w-full sm:w-[190px] shrink-0 sm:border-r border-edge-dim flex min-h-0">
           <aside className="scroll-mask flex-1 min-w-0 min-h-0 p-2 flex flex-row sm:flex-col gap-1 overflow-x-auto sm:overflow-x-visible overflow-y-auto no-scrollbar sm:[scrollbar-width:auto]">
             {INFO_TABS.map((t) => {

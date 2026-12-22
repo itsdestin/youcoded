@@ -43,7 +43,7 @@ export const CheckIcon = ({ size }: { size?: number }) => (
 
 export const FolderIcon = ({ size }: { size?: number }) => (
   <Svg size={size}>
-        {/* Same reveal glyph as the SessionDrawer top bar. */}
+    {/* Same reveal glyph as the SessionDrawer top bar. */}
     <path d="M10.5 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.67.9l.81 1.2a2 2 0 0 0 1.69.9H20a2 2 0 0 1 2 2v3.5" />
     <path strokeWidth={1.5} d="M12.5 18.3s1.9-3.3 5.25-3.3S23 18.3 23 18.3s-1.9 3.3-5.25 3.3-5.25-3.3-5.25-3.3Z" />
     <circle cx="17.75" cy="18.3" r="1.3" fill="currentColor" stroke="none" />
@@ -52,7 +52,7 @@ export const FolderIcon = ({ size }: { size?: number }) => (
 
 export const LinkIcon = ({ size }: { size?: number }) => (
   <Svg size={size}>
-        {/* "Copy path": same glyph as the SessionDrawer top bar. */}
+    {/* "Copy path": same glyph as the SessionDrawer top bar. */}
     <path d="M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" />
     <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
     <path d="M10.5 16 13.5 10.5" />

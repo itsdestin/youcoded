@@ -28,3 +28,18 @@ describe('ModelPicker — closing while a load is in flight', () => {
     expect(list).toHaveBeenCalledTimes(3);
   });
 });
+
+it('lists a model downloaded to this computer before anything is searched or starred', async () => {
+  (window as any).claude = {
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
+    providers: {
+      list: vi.fn().mockResolvedValue([{ id: 'local', label: 'Local', ready: true, type: 'local-engine' }]),
+      catalog: vi.fn().mockResolvedValue([{ id: 'tiny-model', providerId: 'local', label: 'Tiny Model' }]),
+    },
+    models: { onDownloadProgress: () => () => {} },
+  };
+  render(<ModelPicker {...({ value: null, onSelect: () => {}, includeClaude: false } as any)} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+  expect(await screen.findByText('Tiny Model')).toBeInTheDocument();
+  cleanup(); delete (window as any).claude;
+});

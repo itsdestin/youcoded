@@ -361,7 +361,7 @@ export default function SessionStrip({
         onDrop={handleDrop}
         className={`session-strip relative flex items-center gap-0.5 ${phone ? 'cursor-pointer' : 'bg-inset'} rounded-full ${phone ? '' : 'px-1.5 py-0.5'} overflow-hidden min-w-0 shrink transition-shadow ${incomingDropActive ? 'ring-2 ring-accent/70' : ''}`}
       >
-        {/* ── Session pills ──────────────────────────────── */}
+            {/* ── Session pills ──────────────────────────────── */}
         {/* The phone shows only the current name, as a still truncating title: the desktop pill animates width
             and position as sessions switch and the row repacks. */}
         {phone ? (
@@ -550,7 +550,7 @@ export default function SessionStrip({
         {pillMenu && (
           <ContextMenu x={pillMenu.x} y={pillMenu.y} entries={pillMenuEntries} onClose={() => setPillMenu(null)} />
         )}
-        {/* END of the per-pill map — everything below is the strip's tail. */}
+            {/* END of the per-pill map — everything below is the strip's tail. */}
         {/* Overflow count: sessions open in this window that the strip couldn't fit.
             Purely an indicator — clicking the trigger (or this badge) opens the full list. */}
         {sessions.length - visibleSessions.length > 0 && !phone && (

@@ -1044,15 +1044,15 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             onReload={(modelId) => { void Promise.resolve(window.claude.models.load(modelId, sessionId)).catch((e) => announceFailed('reload the model', e)); }}
           />
         </div>
-        {/* Right frame edge / divider + Session Drawer — only shown when open.
-            projectRoot/projectId/projectName are resolved from the session's
-            cwd via listProjectsIndex() in the useEffect above. Until the lookup
-            completes they fall back to empty strings / 'project', which is safe
-            because SessionDrawer renders an empty list rather than crashing. */}
-        {/* Right slot: the game pane takes precedence over the artifact drawer
-            (App keeps them mutually exclusive, so normally only one is open).
-            Both render as a .drawer-pane so they share the framed chrome; the
-            game pane is narrower via --right-pane-width (set by App). */}
+            {/* Right frame edge / divider + Session Drawer — only shown when open.
+                projectRoot/projectId/projectName are resolved from the session's
+                cwd via listProjectsIndex() in the useEffect above. Until the lookup
+                completes they fall back to empty strings / 'project', which is safe
+                because SessionDrawer renders an empty list rather than crashing. */}
+            {/* Right slot: the game pane takes precedence over the artifact drawer
+                (App keeps them mutually exclusive, so normally only one is open).
+                Both render as a .drawer-pane so they share the framed chrome; the
+                game pane is narrower via --right-pane-width (set by App). */}
         {/* Gate the actual pane render on `visible`: in terminal view this
             ChatView is hidden and TerminalRightSlot renders the panel instead.
             Without this gate the drawer/game would mount in BOTH places at

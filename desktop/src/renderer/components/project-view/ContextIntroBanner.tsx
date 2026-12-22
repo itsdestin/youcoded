@@ -41,16 +41,16 @@ export function ContextIntroBanner() {
         <InfoIcon size={18} />
       </span>
       <div className="min-w-0">
-              {/* The design guide's section heading. */}
+        {/* The design guide's section heading. */}
         <SectionLabel className="mb-1">About context</SectionLabel>
-              {/* Plain words, no jargon. */}
+        {/* Plain words, no jargon. */}
         <p className="text-xs text-fg-2 leading-relaxed">
           These are the notes and rules YouCoded reads to understand how you want it to work. Some
           load every time you chat, some only in certain folders or situations. Open any file to see
           or edit what shapes Claude&rsquo;s behavior here.
         </p>
       </div>
-            {/* Smaller than the standard 28px button, which would crowd this compact corner. */}
+      {/* Smaller than the standard 28px button, which would crowd this compact corner. */}
       <CloseButton
         className="absolute top-2 right-2 w-6 h-6 rounded-md"
         title="Dismiss — won't show again"

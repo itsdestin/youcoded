@@ -12,7 +12,7 @@ export function TabHeading({ children, description, action }: {
   return (
     <div className="flex items-start justify-between gap-3 px-1 shrink-0 min-w-0">
       <div className="min-w-0">
-              {/* No heading while a search flattens the Files tree; the tools stay put. */}
+        {/* No heading while a search flattens the Files tree; the tools stay put. */}
         {children == null ? null : (
           <h2 className="text-base font-medium text-fg flex items-center gap-1.5 flex-wrap min-w-0">{children}</h2>
         )}

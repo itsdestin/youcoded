@@ -82,8 +82,8 @@ export function ImportFileDialog({
               {collisions.length} file{collisions.length === 1 ? '' : 's'} already
               exist{collisions.length === 1 ? 's' : ''} in this folder:
             </p>
-                        {/* Name them: one choice overwrites the whole batch, so a bare count is not enough.
-                            Capped so a large batch cannot push the buttons off screen. */}
+            {/* Name them: one choice overwrites the whole batch, so a bare count is not enough.
+                Capped so a large batch cannot push the buttons off screen. */}
             <ul className="scroll-mask max-h-24 overflow-y-auto text-xs font-mono text-fg-2 flex flex-col gap-0.5">
               {collisions.slice(0, MAX_NAMED_COLLISIONS).map((name) => (
                 <li key={name} className="truncate">{name}</li>

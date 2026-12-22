@@ -828,8 +828,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         </Tooltip>
       )}
 
-      {/* Session tags & note — fixed control (design §"In-session surface").
-          Hidden on Android (touch UI deferred); shown on desktop + remote. */}
+          {/* Session tags & note — fixed control (design §"In-session surface").
+              Hidden on Android (touch UI deferred); shown on desktop + remote. */}
       {/* data-guide-anchor: the first-run tour's tags stop rings this chip —
           it is the everyday way to tag a session or leave it a note. */}
       {!isAndroid() && (
@@ -878,10 +878,10 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         ) : null
       ))}
 
-      {/* Context remaining — clickable opens ContextPopup (compact/clear actions + explainer).
-          Renders as a percentage or as "used / window" per the contextDisplay pref;
-          the aria-label always states the percentage so the accessible name stays
-          stable and meaningful regardless of the visual mode. */}
+          {/* Context remaining — clickable opens ContextPopup (compact/clear actions + explainer).
+              Renders as a percentage or as "used / window" per the contextDisplay pref;
+              the aria-label always states the percentage so the accessible name stays
+              stable and meaningful regardless of the visual mode. */}
       {/* Antigravity feeds this same chip: agy reports the live context size (used / window), not per-turn tokens, so that is the only number shown for it,
           and no percentage is invented before agy has said a window. */}
       {show('context') && (contextPercent ?? agyContextPct) != null && (() => {
@@ -1254,8 +1254,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         </Tooltip>
       )}
 
-      {/* The background restore-pull chip was removed in sync-legacy-demolition —
-          there is no pull/restore path feeding it anymore. */}
+          {/* The background restore-pull chip was removed in sync-legacy-demolition —
+              there is no pull/restore path feeding it anymore. */}
 
       {/* "Backing up…" chip: only while a backup copy is really running (the backend says so) and the chip is on
           (state/backup-progress.ts). Same 'sync-warnings' switch as the sync pill, neutral, same pill markup. */}
@@ -1411,7 +1411,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         />
       )}
 
-      {/* Context popup — portal-rendered; position in tree is cosmetic. */}
+          {/* Context popup — portal-rendered; position in tree is cosmetic. */}
       {/* Native sessions have their own numbers: the CC fields (contextPercent /
           sessionStats) are always null for them, because a native session writes
           no statusline file. Feed the harness-derived figures so the popup shows

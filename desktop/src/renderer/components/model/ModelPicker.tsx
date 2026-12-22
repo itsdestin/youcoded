@@ -76,6 +76,8 @@ interface Entry {
   band?: number;
 }
 
+const downloadedHere = (e: Entry) => e.local && !e.unavailable;
+
 /**
  * Company mark + colour for a row. Claude Code rows are pinned to the mark the status-bar
  * chip uses, so a model keeps one identity. Null = caller shows ModelIcon, never a wrong mark.
@@ -577,18 +579,18 @@ export default function ModelPicker({
   const rows = useMemo(() => {
     const pool = (searching || activeFilter)
       ? entries
-      : entries.filter((e) => favorites.has(e.key) || (e.band !== undefined && !recommendedHidden));
+      : entries.filter((e) => favorites.has(e.key) || downloadedHere(e) || (e.band !== undefined && !recommendedHidden));
     const filtered = pool.filter((e) => {
       if (localOnly && !e.local) return false;
       if (sources.size && !sources.has(e.sourceId)) return false;
       if (!matchesQuery(q, e.label, e.sourceLabel)) return false;
       return true;
     });
-    // Favourites first (even over bands), then bands in order.
+    // Favourites, then models downloaded here, then bands in order.
+    const rank = (e: Entry) => (favorites.has(e.key) ? 0 : downloadedHere(e) ? 1 : 2);
     const sorted = filtered.slice().sort((a, b) => {
-      const fa = favorites.has(a.key) ? 0 : 1;
-      const fb = favorites.has(b.key) ? 0 : 1;
-      if (fa !== fb) return fa - fb;
+      const byRank = rank(a) - rank(b);
+      if (byRank !== 0) return byRank;
       return (a.band ?? Number.MAX_SAFE_INTEGER) - (b.band ?? Number.MAX_SAFE_INTEGER);
     });
     // The pin runs AFTER the band sort so it leads the whole list; skipped while searching.

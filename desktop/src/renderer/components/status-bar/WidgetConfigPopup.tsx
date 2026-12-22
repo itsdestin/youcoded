@@ -48,12 +48,12 @@ export function WidgetConfigPopup({ open, onClose, visible, toggle, relevance }:
 
   return createPortal(
     <>
-      {/* This popup already used the outer-flex-wrapper centering that Dialog
-          now owns -- it was one of the two places that had independently
-          discovered transform centering breaks a bounded scroll region. Its
-          "No flex-1" workaround is gone too: that was needed because its body
-          was a bare scrolling div with no min-height:0, which Dialog's body
-          supplies. */}
+          {/* This popup already used the outer-flex-wrapper centering that Dialog
+              now owns -- it was one of the two places that had independently
+              discovered transform centering breaks a bounded scroll region. Its
+              "No flex-1" workaround is gone too: that was needed because its body
+              was a bare scrolling div with no min-height:0, which Dialog's body
+              supplies. */}
       {/* No line under the title; an "Always on" section (model, permission, tag/note…) with greyed, locked-on
           toggles instead. */}
       <Dialog screen="chat/status-bar" open onClose={onClose} title="Status bar widgets" size="panel">

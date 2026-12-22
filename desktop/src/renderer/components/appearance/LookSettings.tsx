@@ -5,8 +5,8 @@ import { useState, type ReactNode } from 'react';
 import { useTheme } from '../../state/theme-context';
 import type { BubbleStyle, ChromeStyle, LoadedTheme } from '../../themes/theme-types';
 import {
-  GLASS_DEFAULTS, GLASS_PRESETS, LOOK_PARTICLES, hasAnyOverride, hasSeeThroughBackground, themeRoundness,
-  type GlassField, type GlassPreset, type GlassValues, type LookOverrides, type LookParticles,
+  GLASS_PRESETS, LOOK_PARTICLES, hasAnyOverride, hasSeeThroughBackground, paintedGlass, themeRoundness,
+  type GlassField, type GlassPreset, type LookOverrides, type LookParticles,
 } from '../../themes/look-overrides';
 import { TERMINAL_WALLPAPER_OPACITY_FLOOR } from '../../themes/theme-engine';
 import { Button, FoldRow, RadioGroup, SegmentedTabs, SettingRow, Slider, Toggle, FOCUS_RING } from '../ui';
@@ -212,8 +212,7 @@ export function GlassSettings({ active, raw, look, set, reducedEffects }: {
 
   // Seed Custom from what is painted.
   const setField = (field: GlassField, v: number) => {
-    const painted: GlassValues = {};
-    for (const s of GLASS_SLIDERS) painted[s.field] = active.background?.[s.field] ?? GLASS_DEFAULTS[s.field];
+    const painted = paintedGlass(active.background);
     const base = look.glass === 'custom' ? { ...painted, ...look.glassCustom } : painted;
     set({ ...look, glass: 'custom', glassCustom: { ...base, [field]: v } });
   };
@@ -246,7 +245,7 @@ export function GlassSettings({ active, raw, look, set, reducedEffects }: {
             const value = (look.glass === 'custom' ? look.glassCustom?.[s.field] : undefined)
               ?? active.background?.[s.field]
               ?? (look.glass && look.glass !== 'custom' ? GLASS_PRESETS[look.glass][s.field] : undefined)
-              ?? GLASS_DEFAULTS[s.field];
+              ?? paintedGlass(active.background)[s.field];
             return (
               <LookSlider
                 key={s.field}

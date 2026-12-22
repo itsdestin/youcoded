@@ -92,11 +92,11 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
       {/* Android only ever has one window, so the "in this window" scoping label is meaningless there */}
       {sessions.length > 0 && (!isAndroid() || phone) && (
         <>
-          {/* SectionLabel: the design guide's section heading.
-              Margin, not padding (px-3 pt-1.5) — SectionLabel owns only
-              margin/layout (design lint no-restyle), and margin keeps
-              this a flat sibling of the list below (SessionStrip.test.tsx
-              finds it via `heading.nextElementSibling`). */}
+              {/* SectionLabel: the design guide's section heading.
+                  Margin, not padding (px-3 pt-1.5) — SectionLabel owns only
+                  margin/layout (design lint no-restyle), and margin keeps
+                  this a flat sibling of the list below (SessionStrip.test.tsx
+                  finds it via `heading.nextElementSibling`). */}
           {/* WHY hidden when empty on the phone: the phone now opens on a past chat with nothing running (App,
               open-on-last-chat), so an empty "Active sessions" heading over nothing became the usual sight. */}
           {!(phone && sessions.filter((x) => !isPastTabId(x.id)).length === 0) && (

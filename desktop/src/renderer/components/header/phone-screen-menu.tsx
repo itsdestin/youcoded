@@ -155,12 +155,12 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
         <h2 className="text-base font-semibold text-fg truncate"><ThemeWordmark className="text-2xl" /></h2>
         <CloseButton onClick={onClose} label="Close menu" />
       </div>
-      {/* Search and New session float over the list's foot: pulled up by their own height, order 1 so
-          they sit between list and tiles, no backing (rows fade only at the list's own edge). The search
-          text stays 16px (globals.css): smaller makes iOS zoom on focus. Hidden while the New session
-          form is open, which replaces the list. */}
-      {/* data-tab-push="stay": no fade or move while the tab bar rises over it. A mask on a glass surface
-          switches its blur off. */}
+          {/* Search and New session float over the list's foot: pulled up by their own height, order 1 so
+              they sit between list and tiles, no backing (rows fade only at the list's own edge). The search
+              text stays 16px (globals.css): smaller makes iOS zoom on focus. Hidden while the New session
+              form is open, which replaces the list. */}
+          {/* data-tab-push="stay": no fade or move while the tab bar rises over it. A mask on a glass surface
+              switches its blur off. */}
       {/* While the text field (not the filter button) has focus the box stands alone above the keyboard:
           no New session button, no tab bar (phone-density.css, [data-menu-searching]). */}
       {!formOpen && <div data-tab-push="stay" data-menu-searching={typing ? '' : undefined} className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5"

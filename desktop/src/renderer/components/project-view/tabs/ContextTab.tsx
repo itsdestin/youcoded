@@ -120,7 +120,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
         const meta = GROUP_META[group.scope];
         return (
           <div key={group.scope} className="mb-5 shrink-0">
-                        {/* The shared heading row: description under the heading, (i) as its tool. */}
+            {/* The shared heading row: description under the heading, (i) as its tool. */}
             <div className="mb-2">
             <TabHeading
               description={meta.desc}
@@ -159,7 +159,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
                           <span className="text-sm font-medium font-mono text-fg truncate">{f.label}</span>
-                                            {/* Plain-text load badge. */}
+                          {/* Plain-text load badge. */}
                           <span className="inline-flex items-center text-3xs text-fg-dim bg-well border border-edge-dim rounded-full px-2 py-0.5 shrink-0">
                             {timingLabel(f)}
                           </span>

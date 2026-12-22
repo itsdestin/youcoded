@@ -515,7 +515,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
             )}
 
             {/* Effort and Fast are Claude Code only here; no card around them, both the same weight. */}
-          {/* Antigravity's Effort: the current family's own levels; no Auto, no Fast. */}
+            {/* Antigravity's Effort: the current family's own levels; no Auto, no Fast. */}
             {isAgy && agyLevels.length > 0 && (
               <div className="px-3 pt-1 pb-3">
                 <div className="space-y-1.5">

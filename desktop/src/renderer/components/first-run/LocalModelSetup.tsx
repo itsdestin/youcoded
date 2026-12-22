@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CuratedModel, DownloadProgress, FitEstimate, QuantOption } from '../../../shared/model-manager-types';
 import { LocalModelBrowser, RepoCard } from '../LocalModelBrowser';
-import { Button, LoadingState, SectionLabel } from '../ui';
+import { Button, ErrorState, LoadingState, SectionLabel } from '../ui';
 import { LocalAppConnect } from './LocalAppConnect';
 
 /**
@@ -21,6 +21,8 @@ const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
 
 export function LocalModelSetup({ onBack }: { onBack: () => void }) {
   const [info, setInfo] = useState<LocalSetupInfo | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<'suggested' | 'browse' | 'connect'>('suggested');
   const [expanded, setExpanded] = useState(false);
   const [downloads, setDownloads] = useState<Record<string, DownloadProgress>>({});
@@ -28,13 +30,22 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
 
   useEffect(() => {
     let alive = true;
+    setFailed(false);
     Promise.resolve((window as any).claude?.firstRun?.localSetup?.())
-      .then((i: LocalSetupInfo | null | undefined) => { if (alive && i?.suggested) setInfo(i); })
-      .catch(() => { /* build stage: an ErrorState with Retry belongs here */ });
+      .then((i: LocalSetupInfo | null | undefined) => { 
+        if (!alive) return;
+        if (i?.suggested) setInfo(i);
+        else setFailed(true);
+      })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [attempt]);
+
+  useEffect(() => {
     const off = window.claude?.models?.onDownloadProgress?.((p: DownloadProgress) => {
       setDownloads((prev) => ({ ...prev, [p.downloadId]: p }));
     });
-    return () => { alive = false; if (typeof off === 'function') off(); };
+    return () => { if (typeof off === 'function') off(); };
   }, []);
 
   if (view === 'connect') return <LocalAppConnect onBack={() => setView('suggested')} />;
@@ -62,7 +73,9 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
         </p>
       </div>
 
-      {!info ? (
+      {failed ? (
+        <ErrorState variant="inline" message="Couldn't load the suggested model." onRetry={() => setAttempt((n) => n + 1)} />
+      ) : !info ? (
         <LoadingState what="this computer" verb="Checking" />
       ) : (
         <>

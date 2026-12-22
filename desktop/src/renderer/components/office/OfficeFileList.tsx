@@ -148,7 +148,7 @@ export const OfficeFileRow = memo(function OfficeFileRow({ f, verb, when, action
       >
         <OfficeKindGlyph kind={f.kind} className="w-4 h-4 shrink-0 text-fg-2" />
         <div className="min-w-0 flex-1">
-                  {/* The same pencil, in the same place, as renaming a session in the switcher. */}
+          {/* The same pencil, in the same place, as renaming a session in the switcher. */}
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-sm text-fg truncate">{f.name}</span>
             <button
@@ -163,9 +163,9 @@ export const OfficeFileRow = memo(function OfficeFileRow({ f, verb, when, action
           </div>
           <div className="text-2xs text-fg-muted truncate">{f.folder}</div>
         </div>
-              {/* One shared slot for the time and the buttons (see SLOT_FADE). */}
+        {/* One shared slot for the time and the buttons (see SLOT_FADE). */}
         <div className="relative shrink-0 w-32 h-7">
-                  {/* Says WHICH time it is: Recent shows opened, the project list shows changed. */}
+          {/* Says WHICH time it is: Recent shows opened, the project list shows changed. */}
           <span className={`${TIME_CLASS} ${pointed ? '!opacity-0' : ''}`}>{verb} {when}</span>
           <div className={`${BUTTONS_CLASS} ${pointed ? '!opacity-100 !translate-x-0' : ''}`}>
             <RowButton label="Ask about this" onClick={() => askAbout(f)}><MenuIcon name="ask" /></RowButton>
@@ -178,7 +178,7 @@ export const OfficeFileRow = memo(function OfficeFileRow({ f, verb, when, action
         <ContextMenu x={menu.x} y={menu.y} anchor={rowRef.current ?? undefined}
           entries={menuFor(f, actions, () => setRenaming(true))} onClose={() => setMenu(null)} />
       )}
-          {/* Outside the row: React bubbles a portal's clicks up the tree, which would open the file. */}
+      {/* Outside the row: React bubbles a portal's clicks up the tree, which would open the file. */}
       {renaming && <RenameFileDialog f={f} actions={actions} onClose={() => { setRenaming(false); rowRef.current?.focus(); }} />}
     </>
   );
@@ -215,8 +215,8 @@ function RenameFileDialog({ f, actions, onClose }: { f: OfficeFile; actions: Off
         </>}>
           <div>
             <OneJobLabel htmlFor="office-file-name">File name</OneJobLabel>
-                    {/* The faint ending sits after the typed text: an invisible copy of that text pushes it
-                        into place, using the field's own size and padding. */}
+            {/* The faint ending sits after the typed text: an invisible copy of that text pushes it
+                into place, using the field's own size and padding. */}
             <div className="relative">
               <TextInput id="office-file-name" value={draft} disabled={saving} onChange={(e) => { setDraft(e.target.value); setError(null); }}
                 autoFocus onFocus={(e) => e.currentTarget.select()} maxLength={200} className="w-full" />

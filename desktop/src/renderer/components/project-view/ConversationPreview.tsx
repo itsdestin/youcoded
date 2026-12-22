@@ -95,9 +95,9 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
         onToggle={(next) => void meta.toggleFlag('complete', next)}
         className="px-1 py-1.5"
       />
-            {/* The shared session-details popup. */}
+      {/* The shared session-details popup. */}
       <Dialog noScreen="Session details again, from a project preview; photographed as chat/resume/organize" open={sheetOpen} onClose={() => setSheetOpen(false)} title="Session details" size="panel">
-              {/* An unreadable note is reported, never opened empty: a save writes the whole note. */}
+        {/* An unreadable note is reported, never opened empty: a save writes the whole note. */}
         {meta.unreadable ? (
           <ErrorState
             variant="inline"
@@ -139,7 +139,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
             />
             ) : null}
           </div>
-                {/* The Resume browser's action card, with tags and details (and so the date) on top. */}
+          {/* The Resume browser's action card, with tags and details (and so the date) on top. */}
           <div className="shrink-0 p-3 pt-0">
             <div className="rounded-lg border border-edge bg-panel shadow-[0_4px_16px_rgba(0,0,0,0.18)]">
               <div className="px-3 pt-2.5">

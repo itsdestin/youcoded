@@ -19,17 +19,17 @@ export function ProjectsEmptyCard({ onAdd }: ProjectsEmptyCardProps) {
         // The first-run tour rings this card when there is no project yet.
         data-guide-anchor="projects-empty"
       >
-                {/* The tour's buddy. Decorative; small={false} because this is hero-sized art. */}
+        {/* The tour's buddy. Decorative; small={false} because this is hero-sized art. */}
         <span aria-hidden="true" className="shrink-0 inline-flex">
           <ThemeMascot small={false} variant="welcome" fallback={WelcomeAppIcon} className="w-16 h-16 text-fg-dim" />
         </span>
         <div className="min-w-0 flex flex-col gap-3 items-center sm:items-start">
           <div>
-                      {/* The design guide's section heading. */}
+            {/* The design guide's section heading. */}
             <SectionLabel className="mb-1">Projects</SectionLabel>
             <h3 className="text-base font-semibold text-fg leading-snug">Projects keep your work together</h3>
           </div>
-                    {/* "Files", never "artifacts". */}
+          {/* "Files", never "artifacts". */}
           <p className="text-sm text-fg-2 leading-relaxed">
             A project is a folder on your {deviceNoun()} that you work in often: a class, a client,
             a hobby. The assistant remembers what you told it there, keeps those conversations
@@ -38,7 +38,7 @@ export function ProjectsEmptyCard({ onAdd }: ProjectsEmptyCardProps) {
           <p className="text-sm text-fg-2 leading-relaxed">
             Pick the folder you use most to start.
           </p>
-                    {/* The one primary button on this screen. */}
+          {/* The one primary button on this screen. */}
           <Button variant="primary" onClick={onAdd} data-guide-anchor="add-project" className="w-full">
             Add a project
           </Button>

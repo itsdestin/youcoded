@@ -11,8 +11,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 // testing only a class or only a stylesheet would miss a disconnected edge fade.
 describe('Project detail overlay', () => {
   it('renders a contained 8% divider and a 16px semibold title', () => {
-    const { container } = render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
-    const header = container.querySelector('[role="dialog"] > header')!;
+    render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
+    const header = document.querySelector('[role="dialog"] > header')!;
     expect(header.className).toContain('project-detail-header');
     expect(header.className).not.toContain('border-b');
     // Semibold: the shared popup title.
@@ -25,8 +25,8 @@ describe('Project detail overlay', () => {
     // Stand in for a browser without scroll-driven animations (Firefox remote): only there does
     // useScrollFade set the data-fade-* flags the CSS fallback reads.
     vi.spyOn(CSS, 'supports').mockReturnValue(false);
-    const { container } = render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
-    const body = container.querySelector('[role="dialog"] > .project-detail-scroll') as HTMLElement;
+    render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
+    const body = document.querySelector('[role="dialog"] > .project-detail-scroll') as HTMLElement;
     expect(body).not.toBeNull();
     expect(body.className).toContain('overflow-auto');
     expect(body.className).toContain('scroll-mask');

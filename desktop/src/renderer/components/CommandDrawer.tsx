@@ -223,7 +223,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
 
   return (
     <>
-      {/* Backdrop — L1 drawer scrim via layer-scrim class (theme-tinted). */}
+          {/* Backdrop — L1 drawer scrim via layer-scrim class (theme-tinted). */}
       {/* visibility as well as opacity: this scrim is ALWAYS mounted, and on wallpaper themes .layer-scrim has a
           backdrop blur that Chromium can still paint at opacity 0. */}
       <div
@@ -331,11 +331,11 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           </div>
         </div>
 
-        {/* Scrollable content.
-             "Add skills +" is the last box of whatever list is showing, so the
-             marketplace is always one click away. When a search has zero matches
-             it stands alone; when NOTHING is listed in browse mode an <EmptyState>
-             with a "Browse the Marketplace" button takes its place (P-9 #3). */}
+            {/* Scrollable content.
+                 "Add skills +" is the last box of whatever list is showing, so the
+                 marketplace is always one click away. When a search has zero matches
+                 it stands alone; when NOTHING is listed in browse mode an <EmptyState>
+                 with a "Browse the Marketplace" button takes its place (P-9 #3). */}
         {/* Padding lives on an inner wrapper so the scrolling element itself has
             no padding — the fade then meets the drawer's outer edges.
             The drawer's own overflow:hidden + rounded-t-xl clips the top corners. */}

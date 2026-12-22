@@ -1279,12 +1279,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             className="input-bar-textarea scroll-mask-source scrollbar-none relative block w-full bg-transparent text-sm text-transparent placeholder-fg-muted outline-none disabled:opacity-50 resize-none leading-snug p-0 m-0 align-middle break-words"
           />
           </div>
-          {/* The stop control sits immediately left of send (same size, shrink-0 so it doesn't squeeze the
-              textarea). `visible` is useStreamingGate(sessionId), "a turn is in flight and has not ENDED": it stays
-              through the amber stall warning and red parked card, when a user with no ESC key needs a way out. */}
-          {/* Voice prompting: the mic sits where the eye already goes to
-              send. Hidden entirely when the host has no speech engine
-              (remote browser, older builds) and in terminal view. */}
+              {/* The stop control sits immediately left of send (same size, shrink-0 so it doesn't squeeze the
+                  textarea). `visible` is useStreamingGate(sessionId), "a turn is in flight and has not ENDED": it stays
+                  through the amber stall warning and red parked card, when a user with no ESC key needs a way out. */}
+              {/* Voice prompting: the mic sits where the eye already goes to
+                  send. Hidden entirely when the host has no speech engine
+                  (remote browser, older builds) and in terminal view. */}
           {/* A group so gap-1 tightens only the mic-to-stop space. Rendered only when one of them shows, since an
               empty flex child would still claim a gap. */}
           {((!minimal && voice.supported) || showStop) && (
