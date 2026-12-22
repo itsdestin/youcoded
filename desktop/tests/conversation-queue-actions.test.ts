@@ -104,10 +104,18 @@ describe('queued message — dismiss, cancel and a dropped connection', () => {
   it('Cancel on a message already being sent says it was too late, not that the app cannot tell', async () => {
     (window as any).claude = { native: { queueRemove: vi.fn(async () => false), queueSendNow: vi.fn(async () => false) } };
     await make('native').cancel('s7', 'q1');
-    expect(toast).toHaveBeenLastCalledWith('Already sending — too late to cancel.');
+    expect(getChatNotice('s7')?.text).toBe('Already sending — too late to cancel.');
     await make('native').sendNow('s7', 'q1');
-    expect(toast).toHaveBeenLastCalledWith('Already sending.');
-    expect(getChatNotice('s7')).toBeUndefined();
+    expect(getChatNotice('s7')?.text).toBe('Already sending.');
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('says the same in a Claude Code chat', async () => {
+    (window as any).claude = { session: { queue: { action: vi.fn(async () => ({ status: 'rejected', message: 'Item is no longer waiting', reason: 'not-waiting' })) } } };
+    await make('claude').cancel('s7', 'q1');
+    expect(getChatNotice('s7')?.text).toBe('Already sending — too late to cancel.');
+    await make('claude').sendNow('s7', 'q1');
+    expect(getChatNotice('s7')?.text).toBe('Already sending.');
   });
 
   it('a Cancel or Edit that gets no answer says so', async () => {

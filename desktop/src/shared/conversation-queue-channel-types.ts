@@ -11,7 +11,7 @@ export type ConversationQueueAction =
   | { kind: 'stop' | 'clear' }
   // Did this queue ever accept this send? Asked for a saved send whose answer was lost (submit-outgoing.ts settleSavedQueueSend).
   | { kind: 'lookup'; queueId: string; sendId: string };
-export type QueueRefusalReason = 'too-many-files' | 'file-too-large' | 'file-unreadable';
+export type QueueRefusalReason = 'too-many-files' | 'file-too-large' | 'file-unreadable' | 'not-waiting';
 export type ConversationQueueReply =
   | { status: 'unavailable' }
   | { status: 'identity'; identity: ConversationQueueIdentity }
