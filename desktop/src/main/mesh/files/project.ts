@@ -34,7 +34,8 @@ import { removeToTrash, sweepHolding, type TrashFn } from './trash';
 import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../fs-durable';
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
-import { neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
+import { neverSyncRule, parseLsTree, scanTree, type Issue, type Scan, type TreeEntry } from './inbound';
+import { freeBytesNear } from './fetch-place';
 import { formatMbWhole } from '../../../shared/format-bytes';
 import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE, isLinked } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
@@ -96,6 +97,8 @@ export interface ProjectOptions {
   log?: (m: string) => void;
   maxBundleBytes?: number;
   maxFileBytes?: number;
+  /** Test seam: the room free near a path. Default: the real, async statfs. */
+  freeBytes?: (near: string) => Promise<number>;
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
@@ -117,6 +120,9 @@ export interface ProjectOptions {
 // How many rounds in a row the tidy-up may be skipped while other work waits (see gcLocked). It is not a hard cost: the tidy-up only counts a round and runs `git gc --auto`, which does nothing until a repack is really due.
 const GC_MAX_SKIPS = 20;
 /** The project folder is not there, cannot be read, or is empty while the history has files: a round must not read that as "the person deleted everything". */
+/** Room left alone when another device's files are written here, and the size of an update that is written without asking about room. */
+const KEEP_FREE_BYTES = 1024 ** 3;
+const SMALL_UPDATE_BYTES = 16 * 1024 ** 2;
 export class ProjectRootGone extends Error { constructor(readonly why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone') { super(`this project's folder is ${why === 'empty' ? 'empty' : why === 'missing' ? 'not found here' : why === 'other' ? 'now a different folder (it is never adopted)' : why === 'history-gone' ? 'here without its hidden history (it is not rebuilt on a guess)' : 'not readable'}`); } }
 
 interface State {
@@ -574,6 +580,21 @@ export class MeshProject {
     return this.finishApply(from, to);
   }
 
+  // WHY all the files TOGETHER against the room left: each file is under the size cap, but their sum was never looked at, and git keeps identical content
+  // once, so a transfer of a few kilobytes can unpack into more than the disk holds. Small updates always go through (a nearly full disk still syncs notes).
+  // WHY it waits (false) instead of throwing: a throw would end the whole round, so this device's own changes would stop going out too.
+  private async hasRoomFor(from: string | null, to: string): Promise<boolean> {
+    const list = async (c: string): Promise<TreeEntry[]> => parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', c])).out);
+    const had = new Map((from ? await list(from) : []).map((e) => [e.path, e.oid] as const));
+    const need = (await list(to)).reduce((n, e) => n + (had.get(e.path) === e.oid ? 0 : e.size ?? 0), 0);
+    if (need <= SMALL_UPDATE_BYTES) return true;
+    const free = await (this.o.freeBytes ?? freeBytesNear)(this.root).catch(() => Number.POSITIVE_INFINITY /* benign: free space cannot be read, so the write itself reports a full disk */);
+    if (need + KEEP_FREE_BYTES <= free) { this.warnedNoRoom = null; return true; }
+    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, why: `not enough room on this device for the incoming files (${Math.ceil(need / 1048576)} MB)` }); }
+    return false;
+  }
+  private warnedNoRoom: string | null = null;
+
   private async finishApply(from: string | null, to: string): Promise<string[]> {
     const fromTree = from ? (await this.hist.meta(from)).tree : EMPTY_TREE;
     const toTree = (await this.hist.meta(to)).tree;
@@ -995,6 +1016,7 @@ export class MeshProject {
       const changed = (await this.sgit.run(['diff', '--name-only', '-z', '--no-renames', head ?? EMPTY_TREE, r.head])).out.split('\0').filter(Boolean);
       if (changed.some((f) => heldPaths.has(f))) { this.log('an incoming change to a file that is still being written here waits until it settles'); return { updated: false, copies: [] }; }
     }
+    if (!(await this.hasRoomFor(head, r.head))) return { updated: false, copies: [] };
     const placed = await this.apply(head, r.head);
     // WHY here and not when a tip became a candidate (review S2): a merge that failed or was refused left `rejoined` set, our unrelated root went out and the peer marked us diverged for good. Once another device's history is really taken in, ours is no longer a stranger there and may be sent.
     if (this.state.rejoin && !this.state.rejoined) { this.state.rejoined = true; await this.saveState(); }
