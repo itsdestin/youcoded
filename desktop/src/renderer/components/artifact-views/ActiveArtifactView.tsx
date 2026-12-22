@@ -7,6 +7,7 @@ import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, is
 import { PartialFileBanner } from './PartialFileBanner';
 import { canEditArtifact, confirmMessage, draftFileStatus, absoluteArtifactPath } from './edit-permission';
 import { FileVersionsDialog } from './FileVersionsDialog';
+import { getCapabilities } from '../../platform';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import type { ArtifactRecord } from '../../../shared/artifacts/types';
 import { editTier, EDIT_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';

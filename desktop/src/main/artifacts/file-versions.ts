@@ -20,7 +20,7 @@ import { authorizeArtifactWrite } from './write-authorization';
 
 export interface FileVersionLimits { maxFileBytes: number; keepMs: number; maxPerFile: number; maxTotalBytes: number }
 
-export const FILE_VERSION_LIMITS: FileVersionLimits = {
+const FILE_VERSION_LIMITS: FileVersionLimits = {
   maxFileBytes: 20 * 1024 * 1024,
   keepMs: 30 * 24 * 60 * 60 * 1000,
   maxPerFile: 50,
@@ -64,7 +64,7 @@ export function neverKept(filePath: string, home: string = os.homedir()): boolea
 }
 
 /** The real path, also for a file (or folder) that is gone: the nearest existing folder is resolved, the rest kept. */
-export async function realPathOf(filePath: string): Promise<string> {
+async function realPathOf(filePath: string): Promise<string> {
   try {
     return await fsp.realpath(filePath);
   } catch (e) {
