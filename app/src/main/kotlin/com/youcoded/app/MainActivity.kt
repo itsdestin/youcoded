@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.youcoded.app.bridge.HostJsBridge
+import com.youcoded.app.runtime.BackendLog
 import com.youcoded.app.runtime.BackendService
 import com.youcoded.app.runtime.RuntimeInstaller
 import com.youcoded.app.ui.AppWebView
@@ -299,9 +300,9 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     /** The end of the backend's log, cut to what fits in a link (GitHub rejects very long ones): what a report would carry. */
     private fun startupLogLines(detail: String): List<String> {
-        var lines = runCatching {
-            java.io.File(RuntimeInstaller(applicationContext).userData, "backend.log").readLines().takeLast(40)
-        }.getOrElse { listOf(detail) }.ifEmpty { listOf(detail) }.map { it.take(400) }
+        val dir = RuntimeInstaller(applicationContext).userData
+        fun tail(name: String) = runCatching { java.io.File(dir, name).readLines() }.getOrDefault(emptyList())
+        var lines = BackendLog.report(tail(BackendLog.PREVIOUS), tail(BackendLog.CURRENT)).ifEmpty { listOf(detail) }.map { it.take(400) }
         while (Uri.encode(lines.joinToString("\n")).length > 5500 && lines.size > 1) lines = lines.drop(1)
         return lines
     }

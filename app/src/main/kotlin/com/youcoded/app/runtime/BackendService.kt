@@ -184,8 +184,7 @@ class BackendService : Service() {
             process = p
         }
         var ready = false
-        val log = File(installer.userData, "backend.log")
-        log.parentFile?.mkdirs()
+        val log = BackendLog.rotate(installer.userData)
         p.inputStream.bufferedReader().use { reader ->
             log.bufferedWriter().use { out ->
                 while (true) {
