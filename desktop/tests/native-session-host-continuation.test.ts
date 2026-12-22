@@ -487,7 +487,7 @@ describe('NativeSessionHost durable continuation', () => {
     const second = makeHost({ home, userData, fetchImpl: scriptedFetch([], [textStep('sum', SUMMARY_TEXT)]) });
     expect(await second.host.resume('private-reopen', cwd)).toBe(true);
     const resumed = (second.host as any).live.get('private-reopen').session;
-    expect(resumed.firstEventForCut(resumed.compactionCut(true))).toBeTruthy();
+    expect(resumed.log.firstEventForCut(resumed.compactionCut(true))).toBeTruthy();
     expect(await second.host.compact('private-reopen')).toEqual({ ok: true });
     await second.host.drain('private-reopen');
     expect(second.sessionStore.readEvents('private-reopen', cwd).filter(e =>

@@ -116,20 +116,20 @@ describe('HarnessSession accepted history', () => {
     // WHY: the flat accepted list is not a message index. A portable summary
     // may start at the tool group in the middle of this same user turn.
     expect(history.map((m: any) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
-    expect(session.firstEventForCut(0)).toBe(contentEvents[0].uuid);
-    expect(session.firstEventForCut(1)).toBe(contentEvents[1].uuid);
+    expect((session as any).log.firstEventForCut(0)).toBe(contentEvents[0].uuid);
+    expect((session as any).log.firstEventForCut(1)).toBe(contentEvents[1].uuid);
     // A tool-result cannot start the tail if its paired call is retired.
-    expect(session.firstEventForCut(2)).toBeNull();
-    expect(session.firstEventForCut(3)).toBe(contentEvents[4].uuid);
-    expect(session.firstEventForCut(4)).toBeNull();
+    expect((session as any).log.firstEventForCut(2)).toBeNull();
+    expect((session as any).log.firstEventForCut(3)).toBe(contentEvents[4].uuid);
+    expect((session as any).log.firstEventForCut(4)).toBeNull();
   });
 
   it('does not guess a portable resume point from a flat restored seed', () => {
     const session = makeSession({ model: scriptModel([{ text: 'unused' }]) });
     session.seedHistory([{ role: 'user', content: 'old' }, { role: 'assistant', content: 'same text' }] as any,
       { eventUuids: ['a', 'b'], revision: 2 });
-    expect(session.firstEventForCut(1)).toBeNull();
-    expect(session.firstEventForCut(0)).toBeNull();
+    expect((session as any).log.firstEventForCut(1)).toBeNull();
+    expect((session as any).log.firstEventForCut(0)).toBeNull();
   });
 
   it('a manual Retry drops the abandoned attempt\'s uuids and accepts the re-run\'s', async () => {
@@ -170,7 +170,7 @@ describe('HarnessSession accepted history', () => {
     expect(accepted.eventUuids).toContain(uuidOfText(events, 'visible partial'));
     expect(accepted.eventUuids).not.toContain(reasoning.uuid);
     expect(accepted.messages.at(-1)).toEqual({ role: 'assistant', content: 'visible partial' });
-    expect(session.firstEventForCut(1)).toBe(uuidOfText(events, 'visible partial'));
+    expect((session as any).log.firstEventForCut(1)).toBe(uuidOfText(events, 'visible partial'));
   });
 
   it('a reply whose thinking is kept starts its retained message at that thinking', async () => {
@@ -186,7 +186,7 @@ describe('HarnessSession accepted history', () => {
     expect(JSON.stringify(message.content)).toContain('secret reasoning');
     const reasoning = events.find((e) => e.type === 'assistant-thinking' && e.data.text === 'secret reasoning')!;
     // Thinking is always kept for the same model now (no setting), so it is part of the retained message and the cut point.
-    expect(session.firstEventForCut(1)).toBe(reasoning.uuid);
+    expect((session as any).log.firstEventForCut(1)).toBe(reasoning.uuid);
   });
 
   it('a steer and a rule injection each bump the revision without adding a uuid', async () => {
@@ -209,7 +209,7 @@ describe('HarnessSession accepted history', () => {
     await steered.send('go');
     expect(steered.acceptedHistory().eventUuids).toHaveLength(plain.eventUuids.length);
     expect(steered.acceptedHistory().revision).toBe(plain.revision + 1);
-    expect(steered.firstEventForCut(1)).toBeNull(); // later synthetic steer cannot be reconstructed from UUIDs
+    expect((steered as any).log.firstEventForCut(1)).toBeNull(); // later synthetic steer cannot be reconstructed from UUIDs
 
     const triggers: TriggerIndex = { match: () => [{ id: 'r1', source: '.claude/rules/api.md', body: 'Always validate input.' }] };
     const injected = build({ triggers });
@@ -217,7 +217,7 @@ describe('HarnessSession accepted history', () => {
     expect(injected.acceptedHistory().eventUuids).toHaveLength(plain.eventUuids.length);
     expect(injected.acceptedHistory().revision).toBe(plain.revision + 1);
     expect(JSON.stringify(injected.acceptedHistory().messages)).toContain('Always validate input');
-    expect(injected.firstEventForCut(1)).toBeNull(); // later injected rule also lacks an event
+    expect((injected as any).log.firstEventForCut(1)).toBeNull(); // later injected rule also lacks an event
   });
 
   it('labels a live skill invocation body as app-authored but not the user arguments event', async () => {

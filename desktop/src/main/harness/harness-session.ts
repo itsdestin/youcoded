@@ -34,6 +34,7 @@ import * as path from 'path';
 import type { LanguageModel, ModelMessage } from 'ai';
 import { ai } from './ai-sdk';
 import { SessionTools } from './session-tools';
+import { ModelHistory } from './model-history';
 import { CompactionSummary } from './compaction-summary';
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
@@ -793,7 +794,9 @@ function injectedLabel(meta?: InjectedMeta): string {
 }
 
 export class HarnessSession extends EventEmitter {
-  private history: ModelMessage[] = [];
+  private readonly log = new ModelHistory();
+  // Read-only here: every change goes through `log`, which keeps each message's events beside it.
+  private get history(): ModelMessage[] { return this.log.messages; }
   private abort: AbortController | null = null;
   private interrupted = false;
   /** The engine REFUSED the last request as too long while our own estimate said it fit (measured: ~22.6k of 32k).
@@ -831,51 +834,7 @@ export class HarnessSession extends EventEmitter {
   /** Which transcript events the CURRENT history is accepted from (cache Stage 4).
    *  Every `this.history` mutation below reports here — see accepted-history-capture.ts. */
   private capture = new AcceptedHistoryCapture();
-  // Positional provenance for portable tail cuts. Never infer an index from the
-  // capture's flat list: one assistant/tool message can consume several events.
-  private historyOrigins: Array<string[] | null> = [];
 
-  /** First event of a retained suffix, only when the entire map is aligned and
-   *  the cut begins at a distinct, event-backed message. No guessed resume point. */
-  firstEventForCut(cut: number): string | null {
-    if (!Number.isInteger(cut) || cut < 0 || cut >= this.history.length ||
-        this.historyOrigins.length !== this.history.length) return null;
-    const firstMessage = this.history[cut];
-    if (firstMessage.role === 'tool' && Array.isArray(firstMessage.content)) {
-      // WHY: a result alone cannot start a replayable suffix when its call was
-      // retired. Normal cut selection avoids this; the public lookup must also
-      // fail closed if a caller supplies an unsafe index.
-      const resultIds = new Set(firstMessage.content.filter(part => part.type === 'tool-result').map(part => part.toolCallId));
-      if (this.history.slice(0, cut).some(message => message.role === 'assistant' &&
-          Array.isArray(message.content) && message.content.some(part =>
-            part.type === 'tool-call' && resultIds.has(part.toolCallId)))) return null;
-    }
-    const origins = this.historyOrigins[cut];
-    const first = origins?.[0];
-    // WHY: a replay from this UUID must recover the WHOLE kept suffix. A
-    // synthetic steer/rule anywhere after it has no event and would disappear.
-    if (!first || this.historyOrigins.slice(cut).some(part => !part?.length || part.some(uuid => !uuid)) ||
-        this.historyOrigins.slice(0, cut).some(previous => previous?.includes(first))) return null;
-    return first;
-  }
-  /** The user-role event that opens the kept tail's turn, for the chat's dimming.
-   *  WHY: the marker lands AFTER the kept tail, so "dim everything above the
-   *  marker" faded messages the model still sees. A tail that starts inside a
-   *  turn keeps that whole turn bright (the conservative side). null when that
-   *  turn's opener is the previous summary or not event-backed: the renderer
-   *  then leaves its previous fade line where it was rather than guess. */
-  retainedTurnStart(cut: number): string | null {
-    if (this.historyOrigins.length !== this.history.length) return null;
-    for (let i = Math.min(cut, this.history.length - 1); i >= 0; i--) {
-      const message = this.history[i];
-      if (message.role !== 'user') continue;
-      if (typeof message.content === 'string' && message.content.startsWith('[Earlier conversation summary]\n')) return null;
-      // A project-rule injection has no event and no chat entry — look past it.
-      const uuid = this.historyOrigins[i]?.[0];
-      if (uuid) return uuid;
-    }
-    return null;
-  }
   /** The most recent stream attempt, for the ONE acceptance decision that happens
    *  outside the turn loop: send()'s catch, which pushes in-flight partial text
    *  after the step threw and so never saw a StepResult. */
@@ -1052,7 +1011,7 @@ export class HarnessSession extends EventEmitter {
     continuationBinding?: string; messageOrigins?: Array<string[] | null>;
     restoreMode?: 'exact' | 'reconstructed';
   }): void {
-    this.history = messages;
+    this.log.rewrite(messages);
     // WHY tag restored/rebuilt thinking with the route it was accepted under: dropForeignThinking treats an
     // untagged thinking block as foreign (a copied message loses its tag and must fail SAFE), so without
     // this a resumed chat would lose its kept thinking on the first request.
@@ -1061,10 +1020,10 @@ export class HarnessSession extends EventEmitter {
     this.reconcileTriggerVisibility();
     // WHY: only event-by-event origins prove a portable resume cut.
     const known = new Set(seed?.eventUuids ?? []);
-    this.historyOrigins = seed?.messageOrigins?.length === messages.length &&
+    this.log.load(messages, seed?.messageOrigins?.length === messages.length &&
       seed.messageOrigins.every(part => part === null || part.every(uuid => known.has(uuid)))
       ? seed.messageOrigins.map(part => part ? [...part] : null)
-      : messages.map(() => null);
+      : messages.map(() => null));
     // WHY: UUID/origin capture also seeds rebuilds; only restoreMode proves an exact accepted prefix.
     this.legacyReopenFit = (seed?.restoreMode ?? (seed ? 'exact' : 'reconstructed')) === 'reconstructed';
     this.failedCompactionRevision = null;
@@ -1215,9 +1174,9 @@ export class HarnessSession extends EventEmitter {
   private dropThinkingWhere(pred: (message: ModelMessage) => boolean): void {
     let changed = false;
     const origins: Array<string[] | null> = [];
-    this.history = this.history.flatMap((message, index) => {
+    const messages = this.history.flatMap((message, index) => {
       if (!holdsThinking(message) || !pred(message)) {
-        origins.push(this.historyOrigins[index] ?? null);
+        origins.push(this.log.origins[index] ?? null);
         return [message];
       }
       changed = true;
@@ -1226,7 +1185,7 @@ export class HarnessSession extends EventEmitter {
       origins.push(null);
       return [next];
     });
-    this.historyOrigins = origins;
+    this.log.load(messages, origins);
     // A strip rewrites history in place: the messages that survive no longer
     // descend byte-for-byte from the events they were accepted from, so any
     // checkpoint taken before this one is stale.
@@ -1416,7 +1375,7 @@ export class HarnessSession extends EventEmitter {
       uuid: randomUUID(), timestamp: Date.now(), data };
     if (!this.opts.commitCompaction) return event;
     if (this.abort?.signal.aborted || this.capture.revision !== sourceRevision) return null;
-    const resumeFromEventUuid = this.firstEventForCut(cut);
+    const resumeFromEventUuid = this.log.firstEventForCut(cut);
     const capture = this.capture.snapshot();
     const resumeIndex = resumeFromEventUuid ? capture.eventUuids.indexOf(resumeFromEventUuid) : -1;
     if (resumeIndex < 1) return null; // no known persisted prefix to cover
@@ -1492,8 +1451,7 @@ export class HarnessSession extends EventEmitter {
   private appendPathTriggers(triggers: readonly PathTrigger[], bounded = false): void {
     deliverRules(triggers, this.profile.injectionBudgetTokens, bounded,
       this.injectedTriggerIds, this.retainedTriggerMessages, content => {
-        this.historyOrigins.push(null);
-        this.history.push(markAppGenerated({ role: 'user', content }));
+        this.log.append(markAppGenerated({ role: 'user', content }), null);
         this.capture.mutated();
       });
   }
@@ -1771,53 +1729,33 @@ export class HarnessSession extends EventEmitter {
     // WHY: claim every billed summary request so far (retries and earlier failed summaries too), not just this one.
     const summaryUsage = this.summary.takeUsage();
     const committed = await this.commitSummaryCandidate({
-      summary, autoCompaction: true, retainedFromUuid: this.retainedTurnStart(cut),
+      summary, autoCompaction: true, retainedFromUuid: this.log.retainedTurnStart(cut),
       contextUsedAfter: this.previewReprojectedContext(estimateBefore, replacement),
       ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
       ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
     }, cut, sourceRevision);
     if (!committed) { this.summary.restoreUsage(summaryUsage); this.failedCompactionRevision = this.capture.revision; return false; }
-    // Every bail-out above returns before the first history mutation.
-    // WHY servedSkills too: a skill body in the retired span is now only in
-    // the summary, so the repeat guard must not call it "already loaded".
-    this.servedReads.clear(); this.servedSkills.clear();
-    // WHY the history swap happens BEFORE the emit (2026-09-16): the event now
-    // carries the window's occupancy AFTER this rewrite, and that number cannot
-    // be read off a history the rewrite has not landed in yet. emitEvent is
-    // synchronous, so announcing first would hand every listener a figure for a
-    // conversation that no longer exists. Nothing between the old positions read
-    // `this.history`, so the move is otherwise inert.
-    //
-    // The summarized-away span can hold a delivered image: forget what was shown,
-    // or a re-Read says "already visible" for an image no longer in history.
-    this.shownImages.clear();
-    this.history = replacement;
-    this.reconcileTriggerVisibility();
-    this.historyOrigins = [null, ...this.historyOrigins.slice(cut)];
-    this.reprojectContextUsed(estimateBefore);
-    // Existing frozen event (no new type). `summary` is the canonical field the
-    // renderer reads (types.ts / App.tsx / useBuddyFeed.ts). `autoCompaction` tags
-    // this as a SPONTANEOUS native compaction so the renderer surfaces the marker
-    // even though the manual-/compact `compactionPending` flag was never set —
-    // CC's own compact-summary events never carry it, so the manual path is
-    // untouched. `usage` is the summary call's own bill (see generateSummary),
-    // priced here so it can be totalled. The two context figures let the status
-    // bar re-base its gauge and the marker say what was actually freed.
-    this.emit('transcript-event', committed);
-    const summaryUuid = committed.uuid;
-    this.prefixMoved = true;   // the next request starts with the summary — a known full miss
-    // The new leading message IS that event's summary text, so the uuid enters
-    // BOTH lists: the transformation says how history was rewritten, while the
-    // accepted list is what the store turns into content references. Without the
-    // recordEvent the summary has no event to point at and gets persisted as a
-    // bounded copy of its own text (architecture doc → Capture: recordEvent
-    // covers "user-message, skill-invoked, tool-use, tool-result, compact-summary").
-    this.historyOrigins[0] = [summaryUuid];
-    this.capture.recordEvent(summaryUuid);
-    this.capture.markSummary(summaryUuid, this.historyOrigins[1]?.[0]);
+    this.adoptSummary(committed, replacement, cut, estimateBefore);
     this.failedCompactionRevision = null;
-    this.legacyReopenFit = false;
     return true;
+  }
+
+  /** Puts a committed summary in place of everything before `cut`, for both the automatic and the manual path. The
+   *  history is swapped BEFORE the event goes out: listeners run synchronously and the event reports the new size. */
+  private adoptSummary(committed: TranscriptEvent, replacement: ModelMessage[], cut: number, estimateBefore: number | null): void {
+    // What the retired span held is only in the summary now, so nothing may count as "already shown" or "already read".
+    this.shownImages.clear();
+    this.servedReads.clear(); this.servedSkills.clear();
+    this.log.replaceHead(replacement, cut);
+    this.reconcileTriggerVisibility();
+    this.reprojectContextUsed(estimateBefore);
+    this.emit('transcript-event', committed);
+    this.prefixMoved = true;   // the next request starts with the summary: a known full miss
+    // The leading message is this event's text; without recordEvent it would be saved as a copy of itself.
+    this.log.origins[0] = [committed.uuid];
+    this.capture.recordEvent(committed.uuid);
+    this.capture.markSummary(committed.uuid, this.log.origins[1]?.[0]);
+    this.legacyReopenFit = false; // the summary ends reconstructed-prefix recovery
   }
 
   /** Cut a tool result to the room the next request has left (tool-result-room.ts). `gathered` is the
@@ -1890,7 +1828,7 @@ export class HarnessSession extends EventEmitter {
     this.withdrawOrphanedPreparing(step.pendingPreparing);
     // WHY the real model maximum (review F3): doubling a cap already at the model's own maximum is a 400.
     if (cut.kind === 'split-tool-call' && cut.boostCap) this.pendingStepOptions = { maxTokensOverride: boostedOutputCap(this.maxOutputTokens, 1, this.modelOutputMax()) };
-    this.history.push(markAppGenerated({ role: 'user', content: cut.message })); this.historyOrigins.push(null); this.capture.mutated();
+    this.log.append(markAppGenerated({ role: 'user', content: cut.message }), null); this.capture.mutated();
     return 'continue';
   }
 
@@ -1912,8 +1850,7 @@ export class HarnessSession extends EventEmitter {
 
   private adoptImageRewrite(next: ModelMessage[] | null): boolean {
     if (!next) return false;   // never swap the array for a no-op: untouched messages keep their identity
-    this.history = next;
-    // historyOrigins needs no change: indices are unchanged.
+    this.log.rewrite(next);
     this.capture.mutated(); this.prefixMoved = true;
     this.shownImages.clear(); this.reconcileTriggerVisibility();
     return true;
@@ -2120,25 +2057,13 @@ export class HarnessSession extends EventEmitter {
       const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
       const summaryUsage = this.summary.takeUsage();   // WHY: same as maybeCompact
       const committed = await this.commitSummaryCandidate({
-        summary, retainedFromUuid: this.retainedTurnStart(cut),
+        summary, retainedFromUuid: this.log.retainedTurnStart(cut),
         contextUsedAfter: this.previewReprojectedContext(estimateBeforeSummary, replacement),
         ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
         ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
       }, cut, sourceRevision);
       if (!committed) { this.summary.restoreUsage(summaryUsage); return { ok: false, reason: 'summary-failed' }; }
-      this.shownImages.clear();
-      this.servedReads.clear(); this.servedSkills.clear(); // same reason as maybeCompact
-      this.history = replacement;
-      this.reconcileTriggerVisibility();
-      this.historyOrigins = [null, ...this.historyOrigins.slice(cut)];
-      this.reprojectContextUsed(estimateBeforeSummary);
-      this.emit('transcript-event', committed);
-      const summaryUuid = committed.uuid;
-      this.prefixMoved = true;   // same as the auto path: the next request is a known full miss
-      this.historyOrigins[0] = [summaryUuid];
-      this.capture.recordEvent(summaryUuid);   // same reasoning as maybeCompact's
-      this.capture.markSummary(summaryUuid, this.historyOrigins[1]?.[0]);
-      this.legacyReopenFit = false; // WHY: the committed summary ends reconstructed-prefix recovery.
+      this.adoptSummary(committed, replacement, cut, estimateBeforeSummary);
       return { ok: true };
     } finally {
       this.abort = null;
@@ -2161,9 +2086,8 @@ export class HarnessSession extends EventEmitter {
     this.opts.assertReady?.();
     if (this.abort) return { ok: false, reason: 'turn-in-flight' };
     const estimateBefore = this.rewriteBaseline();
-    this.history = [];
+    this.log.load([], []);
     this.reconcileTriggerVisibility();
-    this.historyOrigins = [];
     // What the model still holds after the barrier: the system prompt and the
     // tool schemas, not the conversation. Without this the status bar kept
     // showing the pre-clear window — the sharpest form of the staleness, since
@@ -2336,8 +2260,7 @@ export class HarnessSession extends EventEmitter {
     }
     const injected = injectedLabel(meta);
     const uuid = this.emitEvent('user-message', { text, injected, ...(meta ? { injectedMeta: meta } : {}) });
-    this.history.push(markAppGenerated({ role: 'user', content: text }));
-    this.historyOrigins.push([uuid]);
+    this.log.append(markAppGenerated({ role: 'user', content: text }), [uuid]);
     // WHY (cache Stage 4): this push is exactly beginTurn's user push — the
     // message text IS the emitted event's text — so it must be recorded the
     // same way. Without this the store has no event to reference and falls
@@ -2429,7 +2352,7 @@ export class HarnessSession extends EventEmitter {
   /** WHY: busy input shares the opening send's durable event/image/capture path. */
   private acceptUserMessage(text: string, modelPaths: ModelAttachment[], emit: () => string, appGenerated = false): void {
     appendUserHistory(text, modelPaths, emit, appGenerated, paths => this.imagePartsFor(paths),
-      markAppGenerated, this.history, this.historyOrigins, uuid => this.capture.recordEvent(uuid));
+      markAppGenerated, this.log.messages, this.log.origins, uuid => this.capture.recordEvent(uuid));
   }
 
   /** Restore an unaccepted ready head before the host's next drain. */
@@ -2453,7 +2376,7 @@ export class HarnessSession extends EventEmitter {
     this._currentUsageProgress = null;
     this.bashOutputReadsThisTurn = 0;   // G-1 (D7): the cap is per TURN, notice turns included
     if (text !== null) this.acceptUserMessage(text, attachments, emit, appGenerated);
-    else if (this.history.at(-1)?.role === 'assistant') { this.history.push(markAppGenerated({ role: 'user', content: CONTINUE_TURN_TEXT })); this.historyOrigins.push(null); this.capture.mutated(); }
+    else if (this.history.at(-1)?.role === 'assistant') { this.log.append(markAppGenerated({ role: 'user', content: CONTINUE_TURN_TEXT }), null); this.capture.mutated(); }
     this.abort = new AbortController();
     this.turnEverParked = false;   // cleared at the start of every turn — see field WHY
     this.lastStepPromptTokens = 0;   // a new turn always begins with a full prefill
@@ -2660,8 +2583,7 @@ export class HarnessSession extends EventEmitter {
         // transcript event, so it costs nothing on the frozen emit surface.
         if (this.pendingSteers.length > 0) {
           for (const s of this.pendingSteers.splice(0)) {
-            this.history.push({ role: 'user', content: `<steer>\n${s}\n</steer>` });
-            this.historyOrigins.push(null);
+            this.log.append({ role: 'user', content: `<steer>\n${s}\n</steer>` }, null);
             this.capture.mutated();   // history-only, exactly like an injection
           }
         }
@@ -2823,8 +2745,7 @@ export class HarnessSession extends EventEmitter {
           // whitespace-only partial is no partial at all, and recording it
           // leaves a junk assistant message in history for every later turn.
           if (step.text && step.text.trim().length > 0) {
-            this.history.push({ role: 'assistant', content: step.text });
-            this.historyOrigins.push(this.capture.attemptOrigins(step.attempt, true));
+            this.log.append({ role: 'assistant', content: step.text }, this.capture.attemptOrigins(step.attempt, true));
             // Only the TEXT deltas: the pushed string is exactly their
             // concatenation, and this attempt's reasoning never completed.
             this.capture.acceptAttemptText(step.attempt);
@@ -2863,18 +2784,17 @@ export class HarnessSession extends EventEmitter {
           const response = step.responseMessages.length > 0
             ? step.responseMessages
             : [this.keptAssistantMessage(step, this.continuationKey(model)) ?? this.assistantMessage(step.text, step.toolCalls)];
-          this.history.push(...response);
           // Multiple SDK messages cannot be matched to individual deltas without
           // a part-level correspondence. Fail closed for that response shape.
-          assistantOriginIndex = this.historyOrigins.length;
+          assistantOriginIndex = this.history.length;
           // WHY: SDK streams can emit reasoning that is absent from their final
           // response message. A resume at its UUID would begin before the actual
           // retained message; include reasoning only when the message kept it.
           const retainsReasoning = response.length === 1 && response[0].role === 'assistant' &&
             Array.isArray(response[0].content) && response[0].content.some(p => p.type === 'reasoning');
           const attemptOrigins = this.capture.attemptOrigins(step.attempt, !retainsReasoning);
-          this.historyOrigins.push(...response.map(() => response.length === 1 && response[0].role === 'assistant'
-            ? [...attemptOrigins] : null));
+          for (const message of response) this.log.append(message, response.length === 1 && response[0].role === 'assistant'
+            ? [...attemptOrigins] : null);
           this.capture.acceptAttempt(step.attempt);
           // WHY the clear lands HERE, not only at the next loop top: everything
           // between this push and that loop top can throw into send()'s catch —
@@ -2929,7 +2849,7 @@ export class HarnessSession extends EventEmitter {
             // WHY: a step that THOUGHT but wrote nothing gets told so before the plain retry (Hermes);
             // a bare retry sends the same request and tends to get the same silence.
             if ((step.reasoningText ?? '').trim() || step.reasoningSigned) {
-              this.history.push(markAppGenerated({ role: 'user', content: THOUGHT_BUT_NO_ANSWER_TEXT })); this.historyOrigins.push(null); this.capture.mutated();
+              this.log.append(markAppGenerated({ role: 'user', content: THOUGHT_BUT_NO_ANSWER_TEXT }), null); this.capture.mutated();
             }
             // Withdraw any preparing card the dead step left on screen — the
             // 'tool-calls' empty shape (announced call, dropped as malformed)
@@ -3018,8 +2938,8 @@ export class HarnessSession extends EventEmitter {
           const uuid = this.emitEvent('tool-use', { toolUseId: call.toolCallId, toolName: call.toolName, toolInput: call.input });
           this.capture.recordEvent(uuid);
           // Text/reasoning preceded tool-use in this same assistant message.
-          if (assistantOriginIndex >= 0 && this.historyOrigins[assistantOriginIndex])
-            this.historyOrigins[assistantOriginIndex]!.push(uuid);
+          if (assistantOriginIndex >= 0 && this.log.origins[assistantOriginIndex])
+            this.log.origins[assistantOriginIndex]!.push(uuid);
         }
 
         // Execute tool calls in the model's order; collect their results for the next step.
@@ -3078,8 +2998,7 @@ export class HarnessSession extends EventEmitter {
               supersedeToolGroup(step.toolCalls, i, resultParts, resultOrigins,
                 data => this.emitEvent('tool-result', data), (rem, text) => this.toolResultPart(rem, text),
                 uuid => this.capture.recordEvent(uuid), (parts, origins) => {
-                  this.history.push({ role: 'tool', content: parts });
-                  this.historyOrigins.push(origins);
+                  this.log.append({ role: 'tool', content: parts }, origins);
                 }, calls => this.injectPathTriggers(calls),
                 'Not run: newly applicable project instructions need review before changing this file.',
                 () => {
@@ -3123,8 +3042,7 @@ export class HarnessSession extends EventEmitter {
               }), (rem, text) => this.toolResultPart(rem, text));
             for (const origin of remaining.origins) recordResult(origin);
             resultParts.push(...remaining.parts);
-            this.history.push({ role: 'tool', content: resultParts });
-            this.historyOrigins.push([...resultOrigins]);
+            this.log.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
             forgetDiscardedReads(i);
             throw err;
             }
@@ -3138,8 +3056,7 @@ export class HarnessSession extends EventEmitter {
             canceled.origins.forEach(recordResult);
             resultParts.push(...canceled.parts);
             forgetDiscardedReads(i);
-            this.history.push({ role: 'tool', content: resultParts });
-            this.historyOrigins.push([...resultOrigins]);
+            this.log.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
             this.emitEvent('user-interrupt', abandonedTurnUsage());
             return;
           }
@@ -3152,8 +3069,7 @@ export class HarnessSession extends EventEmitter {
               (rem, text) => this.toolResultPart(rem, text));
             dismissed.origins.forEach(recordResult);
             resultParts.push(...dismissed.parts);
-            this.history.push({ role: 'tool', content: resultParts });
-            this.historyOrigins.push([...resultOrigins]);
+            this.log.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
             stopReason = DISMISSED_STOP_REASON;
             break turnLoop;
           }
@@ -3195,8 +3111,7 @@ export class HarnessSession extends EventEmitter {
           }));
           resultParts.push(this.toolResultPart(call, delivered.text, delivered.images));
         }
-        this.history.push({ role: 'tool', content: resultParts });
-        this.historyOrigins.push([...resultOrigins]);
+        this.log.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
         // Path-triggered content (M3 item 3): a project rule or a nested
         // AGENTS.md/CLAUDE.md governing a path this step just touched. Appended
         // AFTER the tool results so the model reads the rule alongside what it
@@ -3292,8 +3207,7 @@ export class HarnessSession extends EventEmitter {
       // rebuildHistory), so a whitespace-only partial never becomes a blank
       // assistant message live that a resume would then not reproduce.
       if (partialAssistantText.trim()) {
-        this.history.push({ role: 'assistant', content: partialAssistantText });
-        this.historyOrigins.push(this.lastAttempt === undefined ? null : this.capture.attemptOrigins(this.lastAttempt, true));
+        this.log.append({ role: 'assistant', content: partialAssistantText }, this.lastAttempt === undefined ? null : this.capture.attemptOrigins(this.lastAttempt, true));
         if (this.lastAttempt !== undefined) this.capture.acceptAttemptText(this.lastAttempt);
       } else if (this.lastAttempt !== undefined) {
         this.capture.abandonAttempt(this.lastAttempt);
