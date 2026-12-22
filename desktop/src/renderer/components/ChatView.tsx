@@ -107,12 +107,8 @@ interface Props {
   /** Plan-limit card's Switch providers button (Sign in with ChatGPT): opens
    *  the model picker. The banner shows it only for a plan-limit error. */
   onSwitchProviders?: () => void;
-  /** Plan-limit card's Upgrade plan button: opens OpenAI's upgrade page. */
-  onUpgradePlan?: () => void;
-  /** Official ChatGPT route's limit card: opens ChatGPT's usage page. */
-  onManageUsage?: () => void;
-  /** OpenRouter "not enough credit" card: opens OpenRouter's add-credit page. */
-  onAddCredit?: () => void;
+  /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */
+  accountLinks?: boolean;
   // Task 12 (docked strip, replaces Task 11's UserMessage-bubble affordances):
   // App owns the native:queue-remove invoke, the QUEUED_MESSAGE_REMOVED
   // dispatch, the toast state, and the input-bar ref the Edit flow refills —
@@ -151,7 +147,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -1367,13 +1363,10 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     // "Open settings" button that deep-links to Model Providers.
                     onOpenProviderSettings={onOpenProviderSettings}
                     onSwitchProviders={onSwitchProviders}
-                    onUpgradePlan={onUpgradePlan}
-                    onManageUsage={onManageUsage}
-                    onAddCredit={onAddCredit}
+                    accountLinks={accountLinks}
                     // Stalled card only. Retry re-runs the PARKED STEP — it is
-                    // deliberately NOT the native-send helper the old TODO here
-                    // pointed at, which sends a new user message and would fork
-                    // the conversation mid-turn.
+                    // deliberately NOT sendNativeMessage, which sends a new user
+                    // message and would fork the conversation mid-turn.
                     // An ENDED turn's Try again (error-card.questions#Q-1) runs the
                     // model again on the history as it stands — never a new message.
                     onRetry={state.attentionState === 'stalled'

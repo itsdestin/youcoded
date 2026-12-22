@@ -4195,9 +4195,7 @@ function AppInner() {
                       gamePane={s.id === sessionId ? activeSidePane : null}
                       onOpenProviderSettings={chatViewHandlers.openProviderSettings}
                       onSwitchProviders={chatViewHandlers.switchProviders}
-                      onUpgradePlan={chatViewHandlers.upgradePlan}
-                      onManageUsage={chatViewHandlers.manageUsage}
-                      onAddCredit={chatViewHandlers.addCredit}
+                      accountLinks
                       onCancelQueued={handleCancelQueued}
                       onEditQueued={handleEditQueued}
                       onSendQueuedNow={handleSendQueuedNow}
@@ -4226,9 +4224,7 @@ function AppInner() {
                   gamePane={pastTab.tabId === sessionId ? activeSidePane : null}
                   onOpenProviderSettings={chatViewHandlers.openProviderSettings}
                   onSwitchProviders={chatViewHandlers.switchProviders}
-                  onUpgradePlan={chatViewHandlers.upgradePlan}
-                  onManageUsage={chatViewHandlers.manageUsage}
-                  onAddCredit={chatViewHandlers.addCredit}
+                  accountLinks
                   onCancelQueued={handleCancelQueued}
                   onEditQueued={handleEditQueued}
                   onSendQueuedNow={handleSendQueuedNow}

@@ -150,7 +150,7 @@ describe('/usage in an Antigravity chat', () => {
 describe('the used-up plan card', () => {
   it('offers another model and no Try again or upgrade link', async () => {
     const onSwitch = vi.fn();
-    render(<AttentionBanner state="error" provider="antigravity" errorMessage="You have reached Antigravity's 5-hour limit for Gemini Models (Resets @ 6:43pm)." onSwitchProviders={onSwitch} onUpgradePlan={vi.fn()} onManageUsage={vi.fn()} onRetry={vi.fn()} />);
+    render(<AttentionBanner state="error" provider="antigravity" errorMessage="You have reached Antigravity's 5-hour limit for Gemini Models (Resets @ 6:43pm)." onSwitchProviders={onSwitch} accountLinks onRetry={vi.fn()} />);
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Switch providers']);
     fireEvent.click(screen.getByRole('button'));
     await waitFor(() => expect(onSwitch).toHaveBeenCalled());
