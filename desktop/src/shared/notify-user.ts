@@ -1,9 +1,10 @@
-// Shared vocabulary for "Notify user" (card #232): the assistant telling the person something specific, a finished piece, a
-// checkpoint, or a question it cannot go on without. Same surfaces as send-user-link.ts: the native harness tool, a second tool on the
-// per-session `youcoded` MCP server (Claude Code, Antigravity), and the renderer (the list's label; the chat draws nothing for it).
+// Shared vocabulary for "Notify user": the assistant telling the person something specific (a finished piece, a
+// checkpoint, a question it cannot go on without). Same surfaces as send-user-link.ts: the native harness tool, a
+// second tool on the per-session `youcoded` MCP server (Claude Code, Antigravity), and the renderer (the list's
+// label; the chat draws nothing for it).
 //
-// The APP still announces the end of every reply by itself ("Response ready", main/reply-attention.ts). A notification only makes that
-// more specific, or comes earlier, so a model that forgets this tool costs the person nothing.
+// The APP still announces the end of every reply by itself ("Response ready", main/reply-attention.ts). A
+// notification only makes that more specific or earlier, so a model that forgets this tool costs the person nothing.
 import { CLAUDE_CODE_MCP_SERVER_ID } from './send-user-link';
 
 export const NOTIFY_USER_TOOL = 'NotifyUser';
@@ -53,8 +54,8 @@ export const NOTIFY_USER_DESCRIPTION = [
 export const NOTIFY_LABEL_DESCRIPTION = `Two or three words, such as Draft ready or Tests passing. At most ${NOTIFY_LABEL_MAX} characters.`;
 export const NOTIFY_ANSWER_DESCRIPTION = 'Rare. True only when you are stopping and nothing at all can move forward until the user answers. Leave it out for an optional question, an offer to do more, or when other work can continue.';
 
-/** The sentence in the main instructions. WHY one is needed: measured 2026-10-26, a model that only had the tool's description did not call it.
- *  WHY no quotes, apostrophes or braces: Claude Code gets it on a command line, which Windows re-joins. */
+/** The sentence in the main instructions. Needed because a model with only the tool's description did not call it.
+ *  No quotes, apostrophes or braces: Claude Code gets it on a command line, which Windows re-joins. */
 export const NOTIFY_INSTRUCTION = 'The user may be in another conversation while you work. When you reach something worth coming back for, a finished result, a checkpoint they could steer from, or a question you cannot go on without, call the NotifyUser tool with a two or three word label. '
   + 'If they asked to hear about a step, call it right after that step, before you go on. Skip it for quick answers and while you only wait for background work.';
 

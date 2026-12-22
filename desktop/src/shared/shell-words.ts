@@ -188,7 +188,7 @@ const forPowerShell = (reading: Reading): boolean => reading === 'powershell' ||
 /** `posix` false: the command goes to PowerShell. */
 export function readingsOf(command: string, posix = true): Reading[] {
   if (!posix && (/[,\u2018-\u201e]|-[A-Za-z]+:/.test(command) || (/['"]/.test(command) && /[*?[~\\]/.test(command)))) {
-    // WHY `\"` as quotes inside quotes is a reading of its own (2026-12-21): in place of the other one it hid what came after `"C:\x\">nul`.
+    // WHY `\"` as quotes inside quotes is a reading of its own: in place of the other one it hid what came after `"C:\x\">nul`.
     return [...readingsOf(command), 'powershell', ...(command.includes('\\"') ? ['powershell-inner' as const] : [])];
   }
   if (/extglob/.test(command) && /[?*+@!]\(/.test(command)) return ['plain', 'bash-extglob'];
@@ -1168,7 +1168,7 @@ export function inlineShellScript(name: string, args: Word[]): string | null {
   return script ? script.value : null;
 }
 
-/** What `cmd /c …` and `powershell -Command …` run, or null. WHY (2026-12-21): `cmd /c rmdir /s /q C:\Users\me` removed the home folder with no
+/** What `cmd /c …` and `powershell -Command …` run, or null. WHY: `cmd /c rmdir /s /q C:\Users\me` removed the home folder with no
  *  question, because nothing looked behind the first word. WHY apart from inlineShellScript: that one also names the command on cards and in
  *  saved answers; this is only for the Windows checks, each of which reads it on top of the command as typed. */
 export function windowsScript(name: string, args: Word[]): string | null {

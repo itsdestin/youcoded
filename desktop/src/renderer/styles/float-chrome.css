@@ -1,4 +1,4 @@
-/* "FLOAT" chrome (chrome-style: 'float'): every WRAPPER loses its surface and every CONTROL wears one shared light surface (docs/archive/design/2026-09-20-minimalist-chrome/).
+/* "FLOAT" chrome (chrome-style: 'float'): every WRAPPER loses its surface and every CONTROL wears one shared light surface.
    Every rule is gated on [data-chrome-style='float'] (tests/float-chrome-pops.test.ts). The .chrome-glass override stays in globals.css, where its clip-path lives.
    !important: the theme engine injects glass rules after this file, and the controls carry Tailwind fills.
    Wallpaper-derived colours come from hooks/use-wallpaper-header-ink.ts. */
