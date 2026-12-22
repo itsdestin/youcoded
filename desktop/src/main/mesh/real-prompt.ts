@@ -3,6 +3,7 @@
 import type { RuntimeKind } from './store/chain';
 import type { ChatStore } from './store';
 import { stoppedTurnEnd } from './store/file-messages';
+import { analyseLine } from './store/classify';
 
 type Parsed = { type?: unknown; isMeta?: unknown; isSidechain?: unknown; isCompactSummary?: unknown; data?: { toolUseId?: unknown }; message?: { content?: unknown } };
 const parseLine = (line: Uint8Array): Parsed | null => {
@@ -79,19 +80,39 @@ export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'hea
 /**
  * HOW MUCH of a copy a new host starts with, as a count of lines: the one rule, for taking a chat over and for placing an entry an older build signed with no point.
  *  1. A SEALED head (the holder named its complete chat: no reply was running) is taken whole. Nothing is judged from the lines.
- *  2. Else what the current holder was HANDED when it took the chat (`handed`) is kept whole, and past it: through the last confirmed reply, or with none the last real prompt, then a stopped turn that ends the copy.
- *     A reply still being written when a device dropped off is past every one of these and stays out (it is the old holder's own copy).
+ *  2. Else it is kept through the LATEST of: what the current holder was HANDED when it took the chat (`handed`), the last confirmed reply, a stopped turn that ends the copy, and a last message NOTHING came back for.
+ *     With no finished reply and nothing handed, through the person's last real message.
+ *     A reply still being written when a device dropped off is past all of these and stays out, with its question (it is the old holder's own copy).
  * WHY whole ranges and no looking for a turn's end inside them (two-computer runs, two losses): each guess at where a finished turn ends cut off something the person had seen. A message stopped before anything came back leaves
- * NO mark at all (no interrupt line, no reply), and a finished reply carries no confirmation on the device that received it. 0 = nothing to continue.
+ * NO mark at all (no interrupt line, no reply line), and a finished reply carries no confirmation on the device that received it. 0 = nothing to continue.
  */
 export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'replyEnds'>, local: Buffer, runtime: RuntimeKind, o: { sealed: number | null; handed: number | null }): Promise<number> {
   if (o.sealed !== null) return o.sealed;
   const head = (await store.head(local)).lines;
   const ends = (await store.replyEnds(local)).confirmed;
   // WHY +1: a reply end is the 0-based POSITION of its last line, the point is a COUNT of lines kept
-  let at = ends.length ? Math.max(...ends) + 1 : await keepThroughLastPrompt(store, local, runtime);
-  if (o.handed !== null) at = Math.max(at, Math.min(o.handed, head));
-  if (at === 0) return 0;
-  const stopped = await stoppedTurnEnd(store as ChatStore, local, at, head, runtime);
-  return stopped === null ? at : stopped + 1;
+  const finished = Math.max(ends.length ? Math.max(...ends) + 1 : 0, o.handed === null ? 0 : Math.min(o.handed, head));
+  // (looked for from the FINISHED part, not from the last message: the stopped turn's own prompt is what tells it from a marker left over from before)
+  const stopped = await stoppedTurnEnd(store as ChatStore, local, finished, head, runtime);
+  const asked = await keepThroughLastPrompt(store, local, runtime);
+  const keepAsked = finished === 0 || (asked > finished && !(await carriedOn(store, local, asked, runtime)));
+  return Math.max(finished, keepAsked ? asked : 0, stopped === null ? 0 : stopped + 1);
+}
+
+/**
+ * Has the copy gone on past its first `from` lines with real content: a message from the person, or a reply? Bookkeeping, turn-time lines and Claude Code's own placeholder do not count.
+ * WHY: a seal says "this is the whole chat" only until the holder adds to it; a move that failed after sealing leaves the seal behind while the chat goes on (host-change.ts takeOver).
+ */
+export async function carriedOn(store: Pick<ChatStore, 'read' | 'head'>, local: Buffer, from: number, runtime: RuntimeKind): Promise<boolean> {
+  const head = (await store.head(local)).lines;
+  for (let a = from; a < head; a += 256) {
+    const got = await store.read(local, 0, a, Math.min(head, a + 256));
+    if (got === 'evicted') return false;
+    for (const line of got) {
+      if (isRealUserPrompt(runtime, line)) return true;
+      const info = analyseLine(runtime, line);
+      if (runtime === 'claude-code' ? info.kind === 'assistant' && !!info.model : info.kind === 'assistant') return true;
+    }
+  }
+  return false;
 }

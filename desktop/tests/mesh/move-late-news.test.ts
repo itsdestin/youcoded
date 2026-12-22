@@ -57,10 +57,10 @@ async function world(names: string[] = ['A', 'B']) {
   /** The devices that have a live session of the chat. */
   const running = new Set<string>(['A']);
   /** Devices whose program will not start ('false' = says no, 'throw' = fails), and every session the app was told to end. */
-  const broken = new Map<string, 'false' | 'throw'>(); const ended: string[] = [];
+  const broken = new Map<string, 'false' | 'throw'>(); const ended: string[] = []; const refusing = new Set<string>();
   const here = (): string => { const d = who.getStore(); if (!d) throw new Error('a call to the app with no device'); return d; };
   bindMoveHost({
-    hasSession: () => running.has(here()), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, canStart: async () => null,
+    hasSession: () => running.has(here()), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, canStart: async () => (refusing.has(here()) ? 'project-missing' : null),
     endSession: async () => { running.delete(here()); ended.push(here()); return { windowId: 1 }; },
     startSession: async () => { const how = broken.get(here()); if (how === 'throw') throw new Error('the program did not start'); if (how) return false; running.add(here()); return true; },
   });
@@ -93,7 +93,17 @@ async function world(names: string[] = ['A', 'B']) {
     await finish(s);
     return s.result;
   };
-  return { all, running, broken, ended, start, finish, move, hostsOn, deaf, continueHere };
+    /** One more finished turn, written by the app on A. */
+  const more = async (tag: string): Promise<void> => {
+    const rows = (await all.A.svc.chats()).find((r) => r.chatId === CHAT)!.lines;
+    fs.appendFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([cc.user(`question ${tag}`, { sessionId: SESSION, cwd: os.tmpdir() }), cc.block(`h-${tag}`, 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()]));
+    await who.run('A', () => all.A.svc.chatFeedPoke());
+    await W.until(async () => (await Promise.all(Object.values(all).map((d) => d.svc.chats()))).every((r) => (r.find((x) => x.chatId === CHAT)?.lines ?? 0) === rows + 3), 'every device holds the new turn', 30_000);
+    await W.inSync(60_000);
+  };
+  /** The main copy of the chat as `on` shows it. */
+  const mainText = async (on: string): Promise<string> => { const r = (await all[on].svc.chats()).find((x) => x.chatId === CHAT)!; const v = r.versions.find((x) => x.version === r.mainVersion)!; return Buffer.concat(await all[on].svc.chatLines(v.version, 0, v.lines)).toString('utf8'); };
+  return { all, refusing, more, mainText, running, broken, ended, start, finish, move, hostsOn, deaf, continueHere };
 }
 
 describe('a move asked of a device that has not heard the chat left it', () => {
@@ -217,16 +227,54 @@ describe('the chat does not start on the device it moved to', () => {
     expect([...running]).toEqual(['B']);
   }, 300_000);
 
-  it('asked by a third device, nothing runs but the chat is not lost: either side can bring it up', async () => {
-    const { running, broken, move } = await world(['A', 'B', 'C']);
-    broken.set('B', 'false');
+  it.each(['false', 'throw'] as const)('asked by a third device (the program %s): the device that was running it takes it back and runs it, and a later try works', async (how) => {
+    const { running, broken, move, hostsOn } = await world(['A', 'B', 'C']);
+    broken.set('B', how);
     expect(await move('C', 'B')).toMatchObject({ ok: false, reason: 'cannot-start' });
+    expect([...running], 'the chat does not end up running nowhere').toEqual(['A']);
+    for (const d of ['A', 'B', 'C']) expect(await hostsOn(d), d).toBe('A');
     expect(await move('C', 'B'), 'not remembered: asked again, it tries again').toMatchObject({ ok: false, reason: 'cannot-start' });
     broken.clear();
     expect(await move('C', 'B')).toMatchObject({ ok: true });
     expect([...running]).toEqual(['B']);
-    expect(await move('B', 'A')).toMatchObject({ ok: true });
-    expect([...running]).toEqual(['A']);
+  }, 300_000);
+
+  it('a chat that was closed on its device is not opened there by a failed move', async () => {
+    const { running, broken, move, hostsOn } = await world(['A', 'B', 'C']);
+    running.clear(); broken.set('B', 'false');
+    expect(await move('C', 'B')).toMatchObject({ ok: false, reason: 'cannot-start' });
+    expect([...running]).toEqual([]);
+    expect(await hostsOn('C'), 'it is A\'s again, not the device that cannot start it').toBe('A');
+  }, 300_000);
+});
+
+describe('a seal left by a move that failed is not used once the chat has gone on', () => {
+  it.each(['closed', 'asleep'] as const)('the holder\'s chat %s: a third device\'s move brings every turn', async (how) => {
+    const { all, refusing, running, more, move, mainText } = await world(['A', 'B', 'C']);
+    refusing.add('B');
+    expect(await move('A', 'B')).toMatchObject({ ok: false, reason: 'project-missing' });
+    expect(await who.run('A', () => all.A.svc.sealOf(CHAT)), 'the failed move left a seal').not.toBeNull();
+    refusing.clear();
+    await more('after-the-seal');
+    if (how === 'closed') running.clear(); else { all.A.carrier.setOnline(false); running.clear(); await W.elapse(5_000, 500); }
+    expect(await move('C', 'B')).toMatchObject({ ok: true });
+    expect([...running]).toEqual(['B']);
+    expect(await mainText('B')).toContain('question after-the-seal');
+  }, 300_000);
+});
+
+describe('a hand-over to a device that is then gone does not block the chat', () => {
+  it.each(['off', 'removed'] as const)('B takes the chat, nobody hears, B is %s: "Continue here" on a third device works', async (how) => {
+    const { all, running, move, continueHere } = await world(['A', 'B', 'C']);
+    // B's "I run it now" entry is lost: it never leaves B (B is then gone for good)
+    const c = all.B.carrier; const hold = c.hold.bind(c); c.hold = async (g, ...rest) => (g.startsWith('ctl.') ? 'stored' : hold(g, ...rest)); c.passFilter = (g) => (g.startsWith('ctl.') ? 'drop' : 'deliver');
+    expect(await move('A', 'B')).toMatchObject({ ok: true });
+    expect(await continueHere('C'), 'while B is on, its news is on the way').toMatchObject({ ok: false, failure: { reason: 'chat-checking' } });
+    all.B.carrier.setOnline(false); running.delete('B');
+    if (how === 'removed') await who.run('A', () => all.A.svc.removeDevice(all.B.svc.status().deviceId));
+    await W.elapse(10_000, 500);
+    expect(await continueHere('C')).toMatchObject({ ok: true });
+    expect([...running]).toEqual(['C']);
   }, 300_000);
 });
 
