@@ -43,7 +43,7 @@ import { CPace, calculateGenerator } from './cpace';
 import { MeshCryptoError } from './errors';
 import { fingerprintFor, deviceIdFor, INSPECT_CUSTOM, requireAgreeKey, signWith, verifySig, type DeviceIdentity } from './identity';
 import { openSecret, sealSecretTo } from './keygen';
-import { SET_SECRET_LENGTH } from './keys';
+import { SET_SECRET_LENGTH, MAX_KEPT_SECRETS } from './keys';
 import { MAX_ROSTER_ENTRIES, entryToValue, makeAddEntry, parseEntryValue, sanitizeDeviceName, sanitizePlatform, seenForNextEntry, verifyRosterLog, type RosterDevice, type RosterVerifier, type SignedEntry } from './roster';
 import { signApproval, verifyApproval } from './join-approval';
 import { MAX_KNOWN_KEYS, MAX_SET_DEVICES } from './limits';
@@ -63,7 +63,6 @@ export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 /** Digits of the matching number, a constant on both sides. One guess succeeds with probability 10^-SAS_DIGITS. */
 export const SAS_DIGITS = 6;
 const SAS_NONCE_BYTES = 16;
-const MAX_GENERATIONS = 256;
 const HALF_OPEN_TTL_MS = 60_000;
 
 /** Uniform random code. 256 is a multiple of 32, so masking gives each symbol exactly 1/32 (no bias). */
@@ -405,9 +404,14 @@ export class Existing {
         throw e;
       }
       if (this.#conns.size >= MAX_CONNECTIONS) {
-        // Bound memory: first drop half-open connections that have sat idle, then refuse.
+        // Bound memory: first drop half-open connections that have sat idle, then the oldest half-open one. WHY not just refuse: opening a connection costs nothing and tries no
+        // code, so a few of them shut the real device out. The real one confirms within one round trip; a connection past that stage is never dropped.
         for (const [k, v] of this.#conns) if (v.stage === 'await-confirm' && this.#now() - v.born > HALF_OPEN_TTL_MS) this.#conns.delete(k);
-        if (this.#conns.size >= MAX_CONNECTIONS) return [msg('busy')];
+        if (this.#conns.size >= MAX_CONNECTIONS) {
+          const oldest = [...this.#conns].find(([, v]) => v.stage === 'await-confirm');
+          if (!oldest) return [msg('busy')];
+          this.#conns.delete(oldest[0]);
+        }
       }
       const sid = sidFor(this.#invite.room);
       const cp = new CPace({ prs: this.#invite.secret, ci: PAIR_CI, sid, role: 'responder', generator: this.#generator });
@@ -815,6 +819,8 @@ export class NewDevice {
     let approval: Buffer | undefined;
     const me = verified.devices.get(toHex(this.#id.deviceId));
     if (!me || !ctEqual(me.signKey, this.#id.signKey) || !ctEqual(me.agreeKey, this.#id.agreeKey)) return this.failWith('roster does not contain me');
+    // WHY: `devices` lists removed devices too. A welcome from one, or one that would leave this device removed, is not a set to join.
+    if (verified.removed.has(toHex(eId)) || verified.removed.has(toHex(this.#id.deviceId))) return this.failWith('welcome shows a removed device');
     if (this.#merge) {
       // WHY (a third set cannot be spliced in): what this person agreed to is the OFFER. The welcome's roster must hold exactly the offered devices (plus this one), or the
       // pairing is refused and nothing is stored.
@@ -834,7 +840,7 @@ export class NewDevice {
     }
     const sealed = asMap(w.secrets, 'secrets');
     const gens = Object.keys(sealed);
-    if (gens.length === 0 || gens.length > MAX_GENERATIONS) return this.failWith('secrets');
+    if (gens.length === 0 || gens.length > MAX_KEPT_SECRETS) return this.failWith('secrets');
     const secrets = new Map<number, Buffer>();
     for (const g of gens) {
       const gen = asUint(Number(g), 'gen', 0xffffffff);

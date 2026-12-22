@@ -56,6 +56,12 @@ describe('MeshKeyStore', () => {
     expect(listFiles(d)).toEqual(['keys.bin']);
     if (process.platform !== 'win32') expect(fs.statSync(path.join(d, 'keys.bin')).mode & 0o777).toBe(0o600);
   });
+  // WHY: saving had no limit and loading stopped at 256 secrets, so the 257th made a key file this device could never open again.
+  it('a set with more than 256 secrets still opens after a restart', async () => {
+    const d = tmp();
+    await new MeshKeyStore(d, os()).update((k) => { for (let g = 1; g <= 300; g++) k.secrets.set(g, Buffer.alloc(32, g % 250)); });
+    expect((await new MeshKeyStore(d, os()).load())!.secrets.size).toBe(300);
+  });
   it('secrets, set id and the save counter survive a restart', async () => {
     const d = tmp();
     const s = new MeshKeyStore(d, os());

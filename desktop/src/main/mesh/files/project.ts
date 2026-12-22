@@ -35,7 +35,7 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
-import { neverSyncRule, parseLsTree, scanTree, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -64,7 +64,7 @@ export type FilesEvent =
   | { type: 'diverged'; project: string; sender: string; tip: string }
   | { type: 'bundle-rejected'; project: string; sender: string; why: string }
   | { type: 'unsafe-outgoing'; project: string; issues: Issue[] }
-  | { type: 'blocked'; project: string; why: string }
+  | { type: 'blocked'; project: string; why: string; noRoom?: true }
   | { type: 'kept-local'; project: string; paths: string[] }
   | { type: 'folder-mismatch'; project: string; paths: string[] }
   | { type: 'merged'; project: string; copies: string[] };
@@ -105,6 +105,8 @@ export interface ProjectOptions {
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
+  /** This device cannot write some file names (Windows, the default there; see inbound.ts windowsCannotWrite). A test passes true. */
+  windowsNames?: boolean;
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
   crash?: (point: string) => void;
@@ -220,7 +222,14 @@ export class MeshProject {
 
   /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */
   private get keepOut(): ((rel: string) => boolean) | undefined { return this.o.projectId === PERSONAL_FILES_ID ? isAppPersonalPath : undefined; }
-  private scanOptions(): ScanOptions { return { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, keepOut: this.keepOut }; }
+  private scanOptions(): ScanOptions { return { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, windowsNames: this.windowsNames, keepOut: this.keepOut }; }
+  private get windowsNames(): boolean { return this.o.windowsNames ?? process.platform === 'win32'; }
+  /** Never create, change or remove this path in the folder. WHY by name too, not only the scan of the new version: a DELETION is not in it, and on Windows "notes." would reach the file "notes". */
+  private neverHere(p: string): boolean { return this.windowsNames && windowsCannotWrite(p); }
+  /** Files of this project that are not on this device because it cannot write their names, for a screen to list. Read from the history, so it survives a restart. */
+  notWrittenHere(): Promise<string[]> {
+    return this.serial(async () => { const head = await this.head(); return head ? [...(await this.ownScanOf(head)).unwritable] : []; });
+  }
 
   private log(m: string): void { (this.o.log ?? (() => {}))(`[mesh-files] ${this.o.projectId}: ${m}`); }
   /** Devices that asked for an update in this run (onWant). */
@@ -542,18 +551,18 @@ export class MeshProject {
     if (!cur) return;
     const curEntries = await this.entriesOf(cur);
     const prevEntries = await this.entriesOf(prev);
-    const hiddenCur = hiddenCopies(curEntries);
-    const hiddenPrev = hiddenCopies(prevEntries);
+    const hiddenCur = new Set([...hiddenCopies(curEntries)].filter((p) => !this.neverHere(p)));
+    const hiddenPrev = new Set([...hiddenCopies(prevEntries)].filter((p) => !this.neverHere(p)));
     const scan = await this.ownScanOf(cur);
     // WHY the old blob too: an update can change a copy AND make it a duplicate in one step. The file on disk then still holds the OLD text, which
     // matches neither the new bytes nor "unchanged", so comparing with the new blob alone left a stale file that no later check could see (the file is
     // skip-worktree, so `status` is silent): heads equal, status clean, folders different (seed 4002)
     for (const p of hiddenCur) { if (!(await this.removeIfUnchanged(p, curEntries.get(p)!)) && prevEntries.has(p)) await this.removeIfUnchanged(p, prevEntries.get(p)!); }
     for (const p of hiddenPrev) {
-      if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p)) continue;
+      if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p)) continue;
       if (!(await this.lstatOrNull(path.join(this.root, p)))) await this.writeBlob(p, curEntries.get(p)!, (await this.hist.treeEntries(cur)).get(p)!.mode);
     }
-    const skip = [...new Set([...hiddenCur, ...scan.dropped])].filter((p) => curEntries.has(p));
+    const skip = [...new Set([...hiddenCur, ...scan.dropped, ...scan.unwritable])].filter((p) => curEntries.has(p));
     // clear the mark first for paths that are visible again, so a stale mark never hides a real edit
     if (skip.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: skip.join('\0') + '\0' });
     const unmark = [...hiddenPrev, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
@@ -604,6 +613,7 @@ export class MeshProject {
   private tmpCounter = 0;
   /** Write one blob into the folder atomically: temp file in our own folder (same file system), then rename. */
   private async writeBlob(rel: string, oid: string, mode: string): Promise<void> {
+    await this.assertPlainPath(rel); // WHY here and not only at the callers: one caller (a copy coming back into view) did not check, and a link would send the write outside the project
     const bytes = (await this.sgit.bytes(['cat-file', 'blob', oid])).out;
     const tmpDir = path.join(this.meshDir, 'tmp');
     await this.rootStill(); await this.gone(() => ensureDirOne(tmpDir));
@@ -650,7 +660,7 @@ export class MeshProject {
     if (need <= SMALL_UPDATE_BYTES) return true;
     const free = await (this.o.freeBytes ?? freeBytesNear)(this.root).catch(() => Number.POSITIVE_INFINITY /* benign: free space cannot be read, so the write itself reports a full disk */);
     if (need + KEEP_FREE_BYTES <= free) { this.warnedNoRoom = null; return true; }
-    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, why: `not enough room on this device for the incoming files (${Math.ceil(need / 1048576)} MB)` }); }
+    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, noRoom: true, why: `not enough room on this device for the incoming files (${Math.ceil(need / 1048576)} MB)` }); }
     return false;
   }
   private warnedNoRoom: string | null = null;
@@ -660,7 +670,7 @@ export class MeshProject {
     const toTree = (await this.hist.meta(to)).tree;
     const toEntries = await this.hist.treeEntries(to);
     const scan = await this.ownScanOf(to);
-    const skip = new Set([...scan.dropped, ...hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))]);
+    const skip = new Set([...scan.dropped, ...scan.unwritable, ...hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))]);
     const raw = (await this.sgit.run(['diff-tree', '-r', '--raw', '-z', '--no-renames', fromTree, toTree])).out.split('\0');
     const changes: Array<{ path: string; base: string | null; next: { oid: string; mode: string } | null }> = [];
     for (let i = 0; i + 1 < raw.length; i += 2) {
@@ -671,7 +681,7 @@ export class MeshProject {
     const copies: string[] = []; const keptLocal: string[] = [];
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
     for (const c of changes) {
-      if (skip.has(c.path) || c.next !== null) continue;
+      if (skip.has(c.path) || this.neverHere(c.path) || c.next !== null) continue;
       await this.assertPlainPath(c.path);
       const full = path.join(this.root, c.path);
       const st = await this.lstatOrNull(full);
@@ -720,7 +730,7 @@ export class MeshProject {
   private async verifyFolder(allowed: Set<string>, hidden: Set<string>): Promise<void> {
     const st = (await this.sgit.run(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean);
     const bad = new Set(st.map((l) => l.slice(3)).filter((p) => !allowed.has(p)));
-    for (const p of hidden) if (await this.lstatOrNull(path.join(this.root, p))) bad.add(p);
+    for (const p of hidden) if (!this.neverHere(p) && await this.lstatOrNull(path.join(this.root, p))) bad.add(p);
     if (bad.size) this.emit({ type: 'folder-mismatch', project: this.o.projectId, paths: [...bad].sort().slice(0, 50) });
   }
 
@@ -1454,7 +1464,8 @@ export class MeshProject {
       const head = await this.head();
       const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
       const dirty = head ? await this.dirtyFiles() : [];
-      return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type) : null, dirty };
+      // WHY no-room by itself: the caller tells the person why the copy failed, and "out of room" must not read as "unsafe files"
+      return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type === 'blocked' && refused.noRoom ? 'no-room' : refused.type) : null, dirty };
     });
   }
 

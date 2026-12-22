@@ -197,7 +197,8 @@ export class DeviceCore {
       // trusted as current, so it can neither split the members nor stay in the hands of a device that is no longer one of them.
       if (!h.stmt || removedKey(h.stmt.removed) !== key || !active.has(toHex(h.stmt.minter))) continue;
       const minter = toHex(h.stmt.minter);
-      if (!best || minter < best.minter) best = { label, minter };
+      // WHY the label too: one minter can hold two here (it made a second after losing the first), and every device must seal under the same one
+      if (!best || minter < best.minter || (minter === best.minter && label < best.label)) best = { label, minter };
     }
     return best ? best.label : null;
   }

@@ -171,9 +171,9 @@ export const makeRemoveEntry = (signer: DeviceIdentity, target: Bytes, seen: Byt
 /** A device's first entry of its own: "I finished joining". Until a device has signed something it is only "pending" (review N8). */
 export const makeHelloEntry = (signer: DeviceIdentity, seen: Bytes[], at: number): SignedEntry => signEntry(signer, { kind: 'hello', body: {}, seen, at });
 /** The ONE super-host role marker. A device signs "the super-host is `to`" or "there is none" (`to: null`, which is how the holder switches off).
- *  WHY a single statement about the whole set: the newest wins (by signed time, then by signer id, then by entry id) and every device honours only the newest, so a holder that
+ *  WHY a single statement about the whole set: the newest wins (one written after seeing another; between two that did not see each other, signed time, then signer id, then entry id) and every device honours only the newest, so a holder that
  *  was asleep during a move stops acting by itself when it sees the newer one. WHY only the holder's own statement may TAKE the role (`to` must be the signer, see `fold`): any
- *  member could otherwise name a device that never agreed, and the set would believe someone keeps its chats. A removed device's statement is voided like a rename (GATED). */
+ *  member could otherwise name a device that never agreed, and the set would believe someone keeps its chats. A removed device's statement is voided like any other entry of its own. */
 export const makeSuperHostEntry = (signer: DeviceIdentity, to: Bytes | null, seen: Bytes[], at: number): SignedEntry =>
   signEntry(signer, { kind: 'super-host', body: { to: to === null ? null : Buffer.from(to) }, seen, at });
 function readSuperHost(body: unknown): Buffer | null {
@@ -248,7 +248,10 @@ export const ROSTER_REMOVE_RESERVE = 64;
  *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/round3.test.ts. */
 // WHY no limit on how many devices one signer may add or remove (2026-12-22): there used to be 4 adds and 8 removals for the life of a device, which
 // ordinary re-pairing used up, silently. What bounds the work and the size of the set is MAX_KNOWN_KEYS (keys ever named) and MAX_SET_DEVICES.
-const GATED = new Set(['add', 'remove', 'rename', 'super-host']);
+// WHY every kind of entry is judged against its signer's removal, not a list of kinds: the list missed the joining entries, and a kind added later must be covered
+// without anyone remembering to add it. `merge` alone still counts when written at the same moment as the removal (never after seeing it): it records older groups whose
+// chats were already handed over, and dropping it would make those unreadable. join-sets.ts legacySetIds ranks a removed device's records last.
+const COUNTS_BESIDE_REMOVAL = new Set(['merge']);
 
 interface Computed {
   setId: Buffer;
@@ -563,7 +566,7 @@ export class RosterVerifier implements VerifiedRoster {
     const voidedPos = new Set<number>();
     const facts = new Map<string, EntryFacts>();
     const removalsOf = new Map<string, number[]>();
-    const roleVotes: Array<{ at: number; signer: string; id: string; to: string | null }> = []; // every effective `super-host` statement; the winner is picked after the loop
+    const roleVotes: Array<{ at: number; signer: string; id: string; to: string | null; pos: number }> = []; // every effective `super-host` statement; the winner is picked after the loop
     const killers = new Map<string, number[]>(); // target -> positions of the removals taken as effective
     void pos;
     for (const q of eff) {
@@ -585,11 +588,12 @@ export class RosterVerifier implements VerifiedRoster {
       } else {
         const ip = admitted.get(signer);
         if (ip === undefined || !inClosure(p, ip)) { isVoid = true; why = 'no-intro'; } // no effective introduction among its ancestors
-        else if (GATED.has(e.kind)) {
+        else {
           for (const q of killers.get(signer) ?? []) {
             if (q === p || inClosure(q, p)) continue; // made before the removal and seen by it: it stands
             if (inClosure(p, q)) { knew = true; isVoid = true; why = 'knew-removal'; break; } // it knew it was removed
             concurrent = true;
+            if (COUNTS_BESIDE_REMOVAL.has(e.kind)) continue;
             // concurrent with its own removal: void, except one half of a mutual removal
             let allowed = false;
             if (e.kind === 'remove' && targetOf(p) === toHex(order[q].device) && !inClosure(p, q)) {
@@ -622,7 +626,7 @@ export class RosterVerifier implements VerifiedRoster {
           const to = readSuperHost(e.body);
           // WHY ignored, not counted as "none": a statement naming someone else must not move the role OR take it away from its holder
           const named = to === null ? null : toHex(to);
-          if (named === null || named === signer) roleVotes.push({ at: roleAt(e.at), signer, id: idHex, to: named });
+          if (named === null || named === signer) roleVotes.push({ at: roleAt(e.at), signer, id: idHex, to: named, pos: p });
         } else if (e.kind === 'remove') {
           const target = targetOf(p);
           if (!devices.has(target)) { isVoid = true; why = 'unknown-target'; } // names a device nobody introduced
@@ -638,11 +642,13 @@ export class RosterVerifier implements VerifiedRoster {
     const removalsHex = new Map<string, string[]>();
     for (const [t, ps] of removalsOf) removalsHex.set(t, ps.map((q) => toHex(order[q].id)));
     // WHY decided here, after every removal is known: a statement signed by a device that is removed (and gated void) never gets here, and a statement NAMING a removed or unknown device counts as "none".
-    // Newest first by the clamped signed time, then the lower signer id, then the lower entry id: a pure function of the held set, so every device that holds the same entries agrees.
+    // "Newest" is what was written knowing the others: a statement another one had seen (it is among its ancestors) is out, whatever its clock said, so a device whose date is far ahead
+    // cannot hold the role for good. Only statements that did not see each other are ordered by the clamped signed time, then signer id, then entry id: a pure function of the held set.
     let superHost: Computed['superHost'];
     if (roleVotes.length) {
-      roleVotes.sort((a, b) => b.at - a.at || (a.signer < b.signer ? -1 : a.signer > b.signer ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      const w = roleVotes[0];
+      const latest = roleVotes.filter((v) => !roleVotes.some((o) => o !== v && inClosure(o.pos, v.pos)));
+      latest.sort((a, b) => b.at - a.at || (a.signer < b.signer ? -1 : a.signer > b.signer ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const w = latest[0];
       superHost = { to: w.to !== null && devices.has(w.to) && !removed.has(w.to) ? w.to : null };
     }
     return { out: { setId, devices, removed, confirmed, voided, facts, admitted, removalsOf: removalsHex, superHost }, voidedPos };

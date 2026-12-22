@@ -156,6 +156,14 @@ describe('pairing a box with no screen', () => {
     expect(JSON.parse(reply)).toEqual({ ok: false, error: 'unknown-command' });
   });
 
+  it('a line that is too long ends the connection even when it arrives with its line break', async () => {
+    const box = await mk('Pi', true);
+    const f = path.join(tmp('sock4-'), 'control.sock');
+    socks.push(await startControlSocket(box, f));
+    const got = await new Promise<string>((res) => { let all = ''; const c = net.connect(f); c.on('connect', () => c.write(`{"cmd":"status","pad":"${'x'.repeat(10_000)}"}\n`)); c.on('data', (d) => { all += d.toString(); c.end(); }); c.on('close', () => res(all)); c.on('error', () => res(all)); });
+    expect(got).toBe('');
+  });
+
   it('a stale socket file is replaced, but a regular file at that path is never deleted', async () => {
     relay = await new FakeRelay().ready();
     const box = await mk('Pi', true);
