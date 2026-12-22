@@ -1,13 +1,5 @@
-/**
- * SyncPanel.tsx — Sync Management UI for YouCoded.
- *
- * V2 redesign: Supports multiple named backend instances with per-instance
- * sync/storage mode. Replaces the old 3-card grid with a dynamic instance
- * list, add-backend flow, per-backend overflow menu, and manual push/pull.
- *
- * This file is the Settings row and the popup's shell (which view is showing, the warnings' fixes); each
- * section of the popup is its own Sync*.tsx file.
- */
+/** SyncPanel.tsx — the Backup & sync settings row and the popup's shell (which view shows, the warnings' fixes).
+ * Each section of the popup is its own Sync*.tsx file. */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -80,9 +72,7 @@ const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
       ],
     },
     {
-      // WHY (lease-handoff deck Q-5, 2026-09-21): the only place handoff rules
-      // appeared was the takeover dialog itself — mid-task. Destin chose a
-      // short paragraph here over a full section.
+      // The takeover dialog is the only other place the handoff rules appear, and by then the user is mid-task.
       heading: 'Using the same conversation on two devices',
       paragraphs: [HANDOFF_EXPLANATION],
     },
@@ -102,10 +92,8 @@ const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
 // --- Helpers ---
 
 
-// Map the derived sync display state to a status-dot tailwind class.
-// All three helpers keep the dot, label, and badge in lock-step — the old
-// time-only derivation could read "Synced 3m ago" while the popup showed
-// red warnings; routing everything through deriveSyncState prevents that.
+// Dot class for the display state. Dot, label and badge all come from one state so the row cannot say "Synced" while
+// the popup shows warnings.
 function dotColorForState(state: SyncDisplayState): string {
   switch (state.kind) {
     case 'unconfigured': return 'bg-fg-muted/40';
@@ -145,7 +133,7 @@ function primaryLabelForState(state: SyncDisplayState, loading: boolean): string
 function badgeForState(state: SyncDisplayState): React.ReactNode {
   if (state.kind === 'failing') {
     return (
-      // The count's words in the text colour, the state in the tint and outline (small-fixes-3#SF3-10).
+      // The count is in the text colour; the state is in the tint and outline.
       <span className="px-1.5 py-0.5 rounded-full border border-red-400/40 bg-red-400/15 text-fg-2 text-4xs font-medium shrink-0">
         {state.warningCount}
       </span>
@@ -158,8 +146,7 @@ function badgeForState(state: SyncDisplayState): React.ReactNode {
       </span>
     );
   }
-  // Every other current kind has no badge — enumerate them explicitly so a
-  // new variant can't silently fall through to "no badge" without review.
+  // Every other kind is listed so a new one cannot fall through to "no badge" unreviewed.
   if (
     state.kind === 'unconfigured' ||
     state.kind === 'syncing' ||
@@ -202,10 +189,8 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
     return () => clearTimeout(timer);
   }, [loadStatus]);
 
-  // Keep the compact row fresh: patch sync fields from the 10s status:data push
-  // so "Last synced X ago" doesn't freeze on the value captured at mount.
-  // (Full status still comes from getSyncStatus — status:data only has the
-  // live-updating fields: lastSyncEpoch, syncInProgress, backupMeta, warnings.)
+  // Keep the row's "Last synced X ago" fresh from the 10s status:data push, which carries only the live-updating
+  // fields.
   useEffect(() => {
     const handler = window.claude?.on?.statusData?.((data: any) => {
       if (!data) return;
@@ -219,21 +204,8 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
           // Keep per-device recency live between full refetches (same pattern as
           // lastSyncEpoch). Absent on the push → keep the last-known map.
           lastSyncByDevice: data.lastSyncByDevice ?? prev.lastSyncByDevice,
-          // Fix (2026-07-26): warnings drive the row's red "Sync failing" dot +
-          // badge, and used to be frozen at the ONE mount-time getSyncStatus().
-          // This component mounts with the APP (DesktopSettings renders
-          // unconditionally inside the always-mounted settings drawer), so that
-          // fetch lands ~35s before SyncService.runHealthCheck() finishes
-          // rewriting .sync-warnings.json — the row captured the PREVIOUS
-          // session's warnings and, with nothing else refetching them (the
-          // popup's refreshStatus only auto-fires when the LEGACY .sync-marker
-          // epoch advances, and that file doesn't exist on a spaces-only
-          // install), stayed red for the whole app run while the popup two
-          // clicks away read green off its own fresh fetch. buildStatusData
-          // re-reads the warnings file every cycle, so the push is the
-          // authoritative source — App.tsx's gear danger-dot already uses it.
-          // `Array.isArray` not `??`: absent means "no news" (an older remote
-          // host omits the field), empty array means "all clear".
+          // The push re-reads the warnings file every cycle; the mount-time read lands before the health check
+          // rewrites it. Absent means no news (older host); an empty array means all clear.
           warnings: Array.isArray(data.syncWarnings) ? data.syncWarnings : prev.warnings,
         };
       });
@@ -250,12 +222,8 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
     }
   }, [autoOpen, open, onAutoOpenHandled]);
 
-  // Sync-spaces status for the compact row (2026-07-22 fix): the row used to
-  // derive from the LEGACY rclone status alone — `hasBackends` counts only
-  // Drive/iCloud backends — so a device running only the primary GitHub sync
-  // (on and green in the popup) read "Not configured" with a gray dot.
-  // Fetched on the same deferred schedule as the legacy status; kept fresh by
-  // the engine's own event push (same subscription the popup uses).
+  // The legacy status counts only Drive/iCloud backups, so GitHub sync is read separately for the row and kept fresh
+  // by the engine's events.
   const [rowSpaces, setRowSpaces] = useState<any>(null);
   const loadRowSpaces = useCallback(async () => {
     const fn = window.claude?.syncSpaces?.status;
@@ -277,11 +245,8 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
   const syncCount = status?.backends?.filter(b => b.syncEnabled).length ?? 0;
   const storageCount = status?.backends?.filter(b => !b.syncEnabled).length ?? 0;
 
-  // Single derivation: compact row dot + label + badge all flow from this
-  // state. Severity-aware so the row can never read "Synced" while warnings
-  // are active — across BOTH sync systems (deriveSettingsRowState). The
-  // sync-spaces half rides the same pinned deriveSyncBoxState ladder the
-  // popup's Sync box uses, so row and popup can never disagree.
+  // One state drives dot, label and badge, across both sync systems (deriveSettingsRowState), on the same ladder as
+  // the popup's sync box.
   const rowBox = rowSpaces?.enabled
     ? deriveSyncBoxState({
         pendingEnable: false,
@@ -304,10 +269,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
     rowBox ? { enabled: true, box: rowBox, lastSyncAt: rowLastSyncAt } : null,
   );
 
-  // Gate dot color on `loading` to keep it in sync with the "Loading..." label.
-  // Without this gate, once `status` arrived the dot could flip to a real
-  // color during the brief render window before `setLoading(false)` fires,
-  // while `primaryLabelForState` was still returning "Loading...".
+  // Gate the dot on `loading`, so it cannot turn a real colour while the label still says "Loading...".
   const dotColor = loading ? 'bg-fg-muted/40' : dotColorForState(display);
   const primaryLabel = primaryLabelForState(display, loading);
   const badge = badgeForState(display);
@@ -319,9 +281,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
   return (
     <>
       <SettingRow
-        // WHY: the icon slot holds the same 16px outline icon as every other
-        // settings row (cloud + upload arrow); the status dot moved down next to
-        // the "Last synced\u2026" line it describes (Destin, 2026-09-16).
+        // The same 16px outline icon as other rows; the status dot sits next to "Last synced…".
         icon={
           <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
             <path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.24" />
@@ -410,11 +370,8 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
     } catch {}
   }, [claude, onRefresh]);
 
-  // While the popup is open, patch live-updating fields from the 10s status:data
-  // push AND refetch full status when the global marker advances so per-backend
-  // lastPushEpoch values stay in sync with the compact header.
-  // Ref-tracked epoch avoids scheduling refreshStatus from inside a setState
-  // updater (which is a React anti-pattern and was unreliable).
+  // While open, patch live fields from the status push, and refetch when the global marker advances. The epoch is in
+  // a ref so no refetch is scheduled from a setState updater.
   const lastSeenEpochRef = useRef<number | null>(initialStatus?.lastSyncEpoch ?? null);
   useEffect(() => {
     const handler = (window as any).claude?.on?.statusData?.((data: any) => {
@@ -450,9 +407,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
     };
   }, [refreshStatus]);
 
-  // WHY a short poll while a copy runs (backup fixes 2026-11-18, B-1): the row's "Uploading..." comes from the backend,
-  // and the ~10 s status push is too slow to show the moment a long first upload finishes (or its failure). Only while
-  // some backup is copying; it stops by itself.
+  // The status push is too slow to show a long upload finishing or failing, so poll while some backup is copying.
   const anyCopying = !!status?.backends?.some(b => b.syncing);
   useEffect(() => {
     if (!anyCopying) return;
@@ -502,11 +457,8 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
         await (window as any).claude.shell.openExternal(action.payload.url);
         break;
       case 'retry':
-        // WHY the shared handler (error inventory 2026-09-10, false message 1): this
-        // case ran its own copy of the upload and set 'uploaded' without reading the
-        // answer — pushBackend never throws, it RETURNS { success: false } — so a failed
-        // upload read "Uploaded!". handlePushBackend reads it. One path, so the warning's
-        // Retry and the menu's "Upload now" cannot drift apart again.
+        // One upload path for this Retry and the menu's "Upload now": pushBackend returns { success: false } rather
+        // than throwing, and handlePushBackend reads it.
         await handlePushBackend(action.payload.backendId);
         break;
       case 'dismiss':
@@ -553,10 +505,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
       {/* fill, not a fixed 640px: this panel swaps between its main view, the
           setup wizard and the explainer, and would otherwise resize under the
           cursor on every step. */}
-      {/* D1: ONE header for every view this panel switches between. Title, back
-          affordance and scroll body are all derived from the same state that
-          picks the body below, so they cannot disagree about which view you are
-          on — which is what four separately-maintained headers could. */}
+      {/* One header for every view: title, back and scroll body derive from the same state that picks the body. */}
       {/* The loading view above carries no screen mark on purpose: `shoot`
           waits for this one, so a picture never shows the spinner. */}
       <Dialog
@@ -597,17 +546,11 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
             initialType={addType ?? undefined}
             existingBackends={(status?.backends ?? []).map(b => ({ type: b.type, config: b.config }))}
             onComplete={async (instance) => {
-              // WHY no catch (error inventory 2026-09-10, false message 2): a `catch {}`
-              // here swallowed a failed save, and the wizard shows its error box ONLY when
-              // this rejects — so it announced "You're all set!" for a backup never written.
+              // No catch: the wizard shows its error box only when this rejects.
               const added = await claude.sync.addBackend(instance);
               await refreshStatus();
-              // WHY the first upload runs in the background (backup fixes 2026-11-18, B-1; Destin: close, show progress
-              // on the row): with conversations and project files now copied as well, a first upload can take many
-              // minutes, and the wizard sat open the whole time. It closes the moment the backup is SAVED. The row says
-              // "Uploading…" from the backend's own state, and a failure lands in the same red box under the row as a
-              // failed "Upload now" — exactly what Sign in again (onReconnect below) already does.
-              // Auto-backup off: nothing is attempted and nothing is claimed.
+              // The first upload runs in the background (it can take minutes); the row shows "Uploading…" and any
+              // failure. With auto-backup off, nothing is attempted.
               if (instance.syncEnabled && typeof added?.id === 'string') void handlePushBackend(added.id);
             }}
             onClose={closeWizard}
@@ -639,9 +582,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
             }}
           />
         ) : (
-        // D1: header, close and scroll body all come from the shell now.
-        // WHY space-y-4 (fix batch 1, 2026-09-24): design guide Settings
-        // spacing, 16px between groups — was space-y-6 (24px).
+        // 16px between groups (design guide, Settings spacing).
         <div className="space-y-4">
             {actionFailure && (
               <div ref={failureRef} className="scroll-mt-2">
@@ -669,14 +610,12 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
               />
             )}
 
-            {/* Removed projects and their GitHub backups (backlog row 10) — RemovedProjectsCard. */}
+            {/* Removed projects and their GitHub backups. */}
             <RemovedProjectsCard removed={main.spacesStatus?.removed} />
 
             <SyncLogSection log={log} />
 
-            {/* Empty state before the first sync status arrives. Copy fix: this
-                used to say "Install the YouCoded toolkit" — the toolkit is
-                deprecated and the app owns sync natively now. */}
+            {/* Empty state before the first status arrives. */}
             {!status && !loading && (
               <div className="text-center py-6">
                 <div className="text-fg-muted text-sm mb-1">No sync data</div>

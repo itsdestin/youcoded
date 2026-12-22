@@ -12,31 +12,24 @@ export interface RemoteConfig {
   hasPassword: boolean;
   keepAwakeHours: number;
   clientCount: number;
-  // True when the current password is shorter than the 8-char minimum (a
-  // password set before the rule, or by hand-editing the config file). Drives a
-  // gentle note; never forces a change. 2026-09-10 security review, #5.
+  // The saved password is shorter than the minimum (set before the rule, or by hand): a gentle note, never a forced
+  // change.
   weakPassword?: boolean;
 }
 
-/**
- * A row in the device list. Contract R7/R11: a device that has paired stays here, named,
- * marked Online or Offline, until it is unpaired. The old shape was a live CONNECTION —
- * an address and how long ago it connected — so a device that closed its browser vanished
- * and could never be unpaired.
- */
+/** A paired device stays listed, Online or Offline, until it is unpaired; a live connection alone could not be
+ * unpaired once it closed. */
 export interface RemoteDeviceRow {
   id: string;
   name: string;
   online: boolean;
   createdAt: number;
   lastSeenAt: number;
-  /** Signed out after DEVICE_EXPIRY_DAYS unused: shown as a quiet row until the owner removes it (card #216). */
+  /** Unused for DEVICE_EXPIRY_DAYS: signed out, and listed until removed. */
   expired?: boolean;
 }
 
-// The minimum length for a new remote-access password. Mirrors
-// MIN_REMOTE_PASSWORD_LENGTH in main/remote-config.ts (renderer can't import
-// from main). 2026-09-10 security review, #5.
+// Mirrors MIN_REMOTE_PASSWORD_LENGTH in main/remote-config.ts (the renderer cannot import from main).
 export const MIN_REMOTE_PASSWORD_LENGTH = 8;
 
 /** `open` is the Settings panel: the reads wait for it to slide in, and closing it forgets a typed password. */
@@ -47,8 +40,7 @@ export function useRemoteAccess(open: boolean) {
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [passwordStatus, setPasswordStatus] = useState<'idle' | 'saving' | 'saved' | 'too-short'>('idle');
-  // WHY a held timer (found by verify under load, waiting-notice T5): the 2 s "Saved" reset below was never cancelled, so a panel closed
-  // inside those 2 s still ran it afterwards (and in a test, after the page was gone: "window is not defined").
+  // The timer is held so the "Saved" reset can be cancelled if the panel closes first.
   const passwordResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(passwordResetTimer.current), []);
   const [loading, setLoading] = useState(true);
@@ -82,10 +74,7 @@ export function useRemoteAccess(open: boolean) {
     return () => clearTimeout(_deferTimer);
   }, [open]);
 
-  // The panel's four reads. Its own function so a remote reconnect can repeat them while the
-  // panel is open. WHY (2026-09-11 phone pass sweep): they ran once per open, so one read
-  // lost during a phone's drop left the Remote access panel empty or wrong until it was
-  // closed and reopened. The reconnect re-read leaves the setup steps where they are.
+  // The panel's reads, repeatable on a remote reconnect while it is open; a re-read leaves the setup steps alone.
   function loadRemotePanel() {
     const claude = (window as any).claude;
     if (!claude?.remote) return;
@@ -106,8 +95,7 @@ export function useRemoteAccess(open: boolean) {
 
   const handleSetPassword = useCallback(async () => {
     if (!newPassword.trim()) return;
-    // Length rule (2026-09-10 security review, #5). Checked here for the message,
-    // and enforced again in the main handler, which returns false if it's short.
+    // Checked here for the message; main enforces it too.
     if (newPassword.length < MIN_REMOTE_PASSWORD_LENGTH) {
       setPasswordStatus('too-short');
       return;
@@ -144,16 +132,8 @@ export function useRemoteAccess(open: boolean) {
     setSetupCheck(null);
   }, []);
 
-  /**
-   * The end-of-setup check (contract row R1). WHY it exists: setup used to declare
-   * success the moment `tailscale up` returned — a claim about a command, not about the
-   * server. This asks the host what its listener is actually doing and repeats that
-   * answer verbatim, including the reason when the answer is no.
-   *
-   * It stops there deliberately. Nothing here has contacted the user's other device, so
-   * nothing here may imply the other device works; the strip says a device still has to
-   * be paired.
-   */
+  /** After setup, ask the host what its listener is doing and repeat that, including the reason when it is not
+   * listening. It cannot say the other device works. */
   const runSetupCheck = useCallback(async () => {
     setSetupStatus('checking');
     const remote = (window as any).claude?.remote;
@@ -222,14 +202,8 @@ export function useRemoteAccess(open: boolean) {
   }, []);
 
   const handleUnpairDevice = useCallback(async (deviceId: string) => {
-    // WHY the row goes even when the device is offline: unpairing is a change to the
-    // record, not to a connection. Disconnect used to be the only option and left the
-    // credential valid, so the device came straight back.
-    // WHY the answer is read: the host returns false for an id it does not have — a row
-    // the panel is showing from a stale list. Removing it regardless told the user a
-    // device had lost access when nothing had changed, which is the same false success
-    // in the other direction. On a refusal or a failure the list is re-read instead, so
-    // what is on screen is what the host actually has.
+    // Unpairing changes the record, so it works for an offline device. The host returns false for an unknown id;
+    // then, or on failure, re-read the list.
     const removed = await (window as any).claude.remote.devices.unpair(deviceId).catch(() => false);
     if (removed === false) {
       const fresh = await (window as any).claude.remote.devices?.list?.().catch(() => null);

@@ -91,12 +91,10 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
     <>
       <div className="flex-1 px-4 pt-2 pb-4 space-y-2">{/* WHY pt-2: header-line gap = the 8px between rows (Destin, surface-levels#SL-13) */}
 
-        {/* Account leads the stack — your identity is the first thing settings should show (Destin, 2026-07-08).
-            GitHub (and future providers) live inside it on the Connected accounts page. */}
+        {/* Account first: who you are. GitHub and other providers are on its Connected accounts page. */}
         <AccountSection />
 
-        {/* Assistant settings sits right under Account (Destin, 2026-09-08). Claude Code's own preferences
-            popup is offered on a computer only. */}
+        {/* Claude Code's own preferences popup is offered on a computer only. */}
         <AssistantSettingsRow
           defaults={defaults}
           onDefaultsChange={handleDefaultsChange}
@@ -109,26 +107,22 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
 
         <ThemeButton onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} />
 
-        {/* WHY hidden wherever the buddy cannot exist: the floater is a separate always-on-top computer window. Asks the
-            screen's own `buddy` ability (shared/capabilities.ts) instead of guessing from the device kind, so a laptop
-            on remote access no longer shows a row that cannot act. */}
+        {/* The floater is a separate always-on-top computer window, so ask the screen's `buddy` ability rather than
+            guessing from the kind of device. */}
         {getCapabilities().buddy && <BuddyButton />}
 
         {!phoneApp && <SoundButton />}
 
         <PerformanceButton />
 
-        {/* WHY hidden where `cloudSync` is false (the iPhone, card #352; Destin 2026-12-12 "we can hide github for
-            now"): GitHub sync and Drive backup both need a program iOS cannot start, so every choice inside was a dead
-            end. Bringing it back is card #352. */}
+        {/* Hidden where `cloudSync` is false (iPhone): GitHub sync and Drive backup need programs iOS cannot start. */}
         {getCapabilities().cloudSync && <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />}
 
         {phoneApp
           ? <ConnectToDesktopButton />
           : <RemoteAccessSettings open={open} onReportIssue={(c) => setReportContext(c ?? {})} />}
 
-        {/* Help & feedback — the tour, tips, the community, bug reports, the
-            version (first-run guide design 2026-09-10 §1.6). */}
+        {/* Help & feedback: the tour, tips, community, bug reports, version. */}
         <div data-guide-anchor="help">
         <SettingRow
           icon={

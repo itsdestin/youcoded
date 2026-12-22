@@ -28,10 +28,8 @@ export function useBackupActions({ status, refreshStatus, reloadLog, failAction,
   const syncingRef = useRef(false);
   const toggleBusyRef = useRef(false);
   const additionalToggleRef = useRef<() => Promise<void>>(async () => {});
-  // Local "additional backups master intent". The derived master-on is
-  // backends.some(syncEnabled), which can NEVER be true with zero backends — so this
-  // lets the master toggle reveal the inline Drive/iCloud picker on an empty list
-  // without persisting anything. Reset whenever the master is turned back off.
+  // The master toggle is derived from backends.some(syncEnabled), so with no backends this is what reveals the
+  // picker. Nothing is saved.
   const [additionalIntent, setAdditionalIntent] = useState(false);
   // Per-backend action feedback
   const [actionFeedback, setActionFeedback] = useState<Record<string, string>>({});
@@ -51,7 +49,7 @@ export function useBackupActions({ status, refreshStatus, reloadLog, failAction,
     setSyncing(true);
     try {
       const res = await claude.sync.force();
-      // `force` answers { success:false, error } instead of throwing; it used to be dropped here.
+      // `force` answers { success:false, error } instead of throwing.
       if (res && res.success === false) failAction("Couldn't back up everything", res.error ? { message: res.error } : '', handleForceSync);
       else clearFailure();
       await refreshStatus();
@@ -61,13 +59,8 @@ export function useBackupActions({ status, refreshStatus, reloadLog, failAction,
     setSyncing(false);
   }, [claude, refreshStatus, failAction, clearFailure]);
 
-  // Per-backend actions
-  // WHY (Destin, batch 1 deck E-1 then E-1b): a bare "Error" that vanished after two seconds
-  // told the user nothing, and every error state must offer an action. A failure is now a full
-  // error block under its row — Retry always, Report bug whenever the cause is not known — and
-  // stays until the next upload; only a success clears itself. An empty reason means the upload
-  // was skipped (another backup held the lock), and no answer at all is "couldn't confirm",
-  // never a guessed failure.
+  // A failed upload stays as an error block under its row (Retry, plus Report bug when the cause is unknown) until
+  // the next upload. An empty reason means it was skipped.
   const handlePushBackend = useCallback(async (id: string) => {
     setUploadFailure(prev => { if (!prev[id]) return prev; const n = { ...prev }; delete n[id]; return n; });
     setActionFeedback(prev => ({ ...prev, [id]: 'uploading' }));
@@ -97,8 +90,6 @@ export function useBackupActions({ status, refreshStatus, reloadLog, failAction,
     }), 2000);
   }, [claude, refreshStatus]);
 
-  // handlePullBackend ("Download now") was removed in sync-legacy-demolition —
-  // the pull path is gone. Only the "Upload now" backup action remains.
 
   const handleToggleSync = useCallback(async (id: string, syncEnabled: boolean) => {
     try {
@@ -125,17 +116,12 @@ export function useBackupActions({ status, refreshStatus, reloadLog, failAction,
     return () => { clearTimeout(timer); document.removeEventListener('click', handler); };
   }, [menuOpenId]);
 
-  // Additional-backups master toggle. WHY: there is no dedicated "additional backups
-  // enabled" flag yet (deferred follow-up) — the master state is DERIVED from whether
-  // ANY backend has syncEnabled. So the toggle maps to: OFF -> pause every active
-  // backend, ON -> resume every paused backend. Non-destructive (never removes a
-  // backend). With zero backends, turning ON just reveals the inline picker
-  // (additionalIntent) — actually adding a backend is what persists anything.
+  // The master toggle is derived from the backends: OFF pauses every active one, ON resumes every paused one; none
+  // are removed. With none, ON only reveals the picker.
   const runAdditionalToggle = useCallback(async () => {
     const list = status?.backends ?? [];
     const on = list.some(b => b.syncEnabled) || additionalIntent;
-    // A rejection mid-loop used to escape as an unhandled error, leaving some backups changed and some not with no word.
-    // The status refresh runs either way so the rows show what really happened; Try again re-runs the toggle.
+    // A rejection mid-loop can leave some changed; refresh either way so the rows show what happened.
     const runAll = async (enabled: boolean) => {
       try {
         for (const b of list) if (enabled ? !b.syncEnabled : !!b.syncEnabled) await claude.sync.updateBackend(b.id, { syncEnabled: enabled });
@@ -189,8 +175,7 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
   // On a phone an entry that cannot copy anything does not count: "Back up all now" would do nothing.
   const anyActive = list.some(b => b.syncEnabled && !(onOwnPhone() && backupEntryNotice(b.type)));
   const isOffline = (status?.warnings ?? []).some(w => w.code === 'OFFLINE');
-  // WHY (backup fixes 2026-11-18): on a phone running its own backend no kind of second copy can be
-  // started, so with nothing already saved this card would be a switch that leads nowhere.
+  // A phone running its own backend cannot start any second copy, so with none saved there is no card.
   if (onOwnPhone() && list.length === 0) return null;
 
   const sub =
@@ -199,29 +184,19 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
     list.length > 0 ? `${pausedCount} destination${pausedCount === 1 ? '' : 's'} paused` :
     'A second copy on top of GitHub — Drive or iCloud';
 
-  // Card-levels trial: fix batch 1 went flat here to kill a box-
-  // inside-box bug, leaving no first-level card at all, unlike every
-  // sibling here. Now ONE level-1 card; destinations are level-2.
-  // WHY its own label (nothing-bare-2#N2-5, Destin: "additional backups now
-  // appear to be under main backups"): once the first card has a label,
-  // every card on the page needs one, or the next reads as filed under it.
-  // WHY folded on a phone (density-review D-4): the tallest section, set up once, pushed this popup past one
-  // screen. The row summarises it and opens itself on a problem, so a failure is never hidden behind it.
+  // One level-1 card with its own label; destinations are level-2. Folded on a phone (the popup is too tall), opening
+  // itself on a problem.
   const anyError = list.some(b => b.lastError != null) || Object.keys(uploadFailure).length > 0;
   const summary = additionalBackupsSummary(list, masterOn, anyError);
   const body = (<>
-      {/* WHY `header` (Destin, 2026-09-28): this row IS the card's header —
-          a boxed row here read as a card inside the card. */}
+      {/* `header`: this row is the card's header, so it has no box of its own. */}
       <SettingRow
         variant="item"
         header
         title={<span className="flex items-center gap-2">Keep a second copy<Badge>Optional</Badge></span>}
         description={sub}
         control={
-          // Shared Toggle (spec changes 15/16) — same 36x20 geometry, but the
-          // on-state is the theme accent instead of hardcoded green-600.
-          // handleAdditionalToggle derives the direction itself from the
-          // backend list, so the `next` value it's handed is ignored.
+          // handleAdditionalToggle derives the direction from the backends, so `next` is ignored.
           <Toggle
             checked={masterOn}
             onChange={() => void handleAdditionalToggle()}
@@ -247,18 +222,14 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
               : (b.syncEnabled && b.connected) ? 'bg-green-400 ring-2 ring-green-400/25'
               : 'bg-fg-muted/40';
             const failure = uploadFailure[b.id];
-            // A GitHub backup set up before it was removed (small-fixes-2), or a Google Drive
-            // backup on a phone (backup fixes 2026-11-18 — a phone has no tool to run it):
-            // kept and shown honestly — its settings and what is already on GitHub / Drive are
-            // never touched — with Remove inside a notice ("Problem on a list item").
+            // A backup this device cannot run (GitHub type, or Drive on a phone) is kept untouched and shown with
+            // Remove in a notice.
             const notice = backupEntryNotice(b.type);
             const unsupported = notice !== null;
             const noticeText = notice ? backupEntryText(notice) : null;
             return (
               <React.Fragment key={b.id}>
-              {/* WHY always the plain nested box (nothing-bare-3#N3-2, Destin: "styled more
-                  like typical second level cards"): the status light already carries
-                  green/red; a tinted box per state made it a one-off look. */}
+              {/* Always the plain nested box: the status light already carries green or red. */}
               {/* The row's box holds its own notice (guide "A notice about one thing sits
                   inside that thing" — Local models' interrupted download), so it is a column. */}
               <div className={CARD_LEVEL_2}>
@@ -277,25 +248,19 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
                      !b.syncEnabled ? 'Auto-backup paused' :
                      'Never backed up'}
                   </div>
-                  {/* WHY plain text, not amber/blue/green (guide:
-                      no coloured body text for messages; matches
-                      the status light above, which already
-                      carries the state). */}
+                  {/* Plain text: the status light carries the colour. */}
                   {isPending && !actionFeedback[b.id] && !copying && (
                     <span className="text-4xs font-medium text-fg-muted">Changes pending upload</span>
                   )}
                 </div>
-                {/* WHY a status pill at the top right instead of bare text under the name (Destin, backup-fixes
-                    deck U-1: "this should be a standard status indicator ... at the top right of the google drive
-                    box"): the shared Pill (dot + word, tint carries the colour) is the same one Subagents rows and
-                    the friends panel use. It REPLACES the status light while a copy runs or has just finished, so
-                    the row never shows two statuses at once; the light returns afterwards. Wording unchanged. */}
+                {/* The Pill replaces the status light while a copy runs or has just finished, so a row never shows
+                    two statuses. */}
                 {(actionFeedback[b.id] || copying) ? (
                   <Pill tone={actionFeedback[b.id] === 'uploaded' ? 'ok' : 'info'} dot>
                     {actionFeedback[b.id] === 'uploaded' ? 'Uploaded!' : 'Uploading...'}
                   </Pill>
                 ) : (
-                  /* Status light (state at a glance) — controls moved into the cog menu. */
+                  /* Status light; the controls are in the cog menu. */
                   <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${unsupported ? 'bg-fg-muted/40' : lightClass}`} />
                 )}
                 {/* Cog menu (replaces the old ⋯ kebab + per-row on/off toggle). Not on an
@@ -355,31 +320,23 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
         </div>
       )}
 
-      {/* Inline picker — master on but nothing connected yet (initialType
-          skips the type picker). Real Button now (card-levels trial). */}
+      {/* With nothing connected yet, pick a type directly. */}
       {masterOn && list.length === 0 && <BackupTypePicker onPick={onAdd} />}
 
       {/* Add-a-backup + compact "Back up all now" (replaces the standalone Back
           up now row; keeps handleForceSync's syncing state + label behavior). */}
       {list.length > 0 && (
         <div className="space-y-1.5">
-          {/* WHY a plain outlined button, not dashed (fix batch 1,
-              2026-09-24): design guide "Groups are flat … no
-              dashed 'add' boxes — use a normal outlined full-width
-              button." Was a `border-dashed` override on `secondary`
-              (spec decision 64) — that exception is retired. */}
+          {/* "Add" is a plain outlined full-width button, never a dashed box. */}
           {(backupTypeOffered('drive') || backupTypeOffered('icloud')) && <Button
             variant="secondary"
             onClick={() => onAdd()}
-            // w-full only (fix batch 2): the same height as "Back up all
-            // now" under it — two stacked follow-up buttons, one size.
+            // Same height as "Back up all now" under it.
             className="w-full"
           >
             ＋ Add a backup
           </Button>}
-          {/* WHY a full-width outlined Button (fix batch 2 — decisions.md
-              "Follow-up actions", settings-pieces#P-3; Destin named "back up
-              all now button" in B1-6): never underlined text. */}
+          {/* An action under a group is a full-width outlined button. */}
           {anyActive && (
             <Button
               variant="secondary"
@@ -449,12 +406,6 @@ function ConfirmDialog({
   return createPortal(
     // Overlay layer L3 — destructive confirmations use OverlayPanel destructive variant.
     <>
-      {/* The `confirmColor: 'red' | 'blue'` prop is gone. There was exactly one call
-          site and it passed "red", so the whole blue branch — border, header tint,
-          header text, and a `bg-blue-600 hover:bg-blue-500 text-white` confirm button
-          — was unreachable. It was also one of the last hardcoded-blue survivors spec
-          change 55 exists to kill, so it's deleted rather than migrated. This dialog
-          is now unconditionally destructive, which is what it always rendered as. */}
       <Dialog
         open
         onClose={onCancel}
@@ -466,14 +417,7 @@ function ConfirmDialog({
         // correct here rather than a prop, since nothing else renders this.
         screen="settings/sync/remove-backend"
       >
-        {/* The hand-rolled tinted header is gone. Tranche 2 recorded the confirm
-            cards as residue — "titling them is a copy decision, not a mechanical
-            one" — but that is not true of THIS one: it already receives a
-            `title` prop and was only passing it as an aria-label while drawing
-            the visible heading itself. Dialog's `destructive` already tints the
-            panel, so the header tint was saying the same thing twice. */}
-        {/* WHY the shared one-job card (popup-cards-8#Q-2, Destin picked "Box them all": every small popup is the shared one-job card, the short ones too): the words and the stacked buttons, red
-            on top (guide "Destructive confirm"), in one card at the other popups' width. */}
+        {/* The shared one-job card: the words, then stacked buttons with the destructive one on top. */}
         <OneJobCard actions={<>
           <Button variant="danger" onClick={onConfirm}>{confirmLabel}</Button>
           <Button variant="secondary" onClick={onCancel}>Cancel</Button>

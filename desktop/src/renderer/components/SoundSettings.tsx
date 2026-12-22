@@ -13,13 +13,8 @@ import {
   type SoundCategory,
 } from '../utils/sounds';
 
-/** Preset selector — stock sounds + custom sound file option.
- *
- *  Selecting a sound PLAYS it. That is deliberate (Destin's call 2026-07-26):
- *  with one shared list behind a category toggle, "assign" and "audition" are
- *  the same intent, so a separate play button was just a second thing to aim
- *  at. The whole tile is the hit target — the radio is a visual mark, not the
- *  only place you can click. */
+/** Stock sounds plus a custom file. Selecting a sound plays it: assigning is how you listen, so there is no
+ * separate play button. */
 function PresetSelector({ selectedId, onSelect, customName }: {
   selectedId: string;
   onSelect: (id: string) => void;
@@ -92,9 +87,7 @@ export function SoundCategorySection({ category, label, description, dotColor }:
     });
   }, [category]);
 
-  // Selecting auditions it. Previously the only way to hear a stock sound was
-  // to assign it, which was the bug; the fix is that assigning is now also how
-  // you listen, rather than adding a second control to aim at.
+  // Selecting auditions it.
   const handleSelect = useCallback((id: string) => {
     setPresetId(id);
     setSelectedPresetId(category, id);
@@ -111,7 +104,6 @@ export function SoundCategorySection({ category, label, description, dotColor }:
       // Auto-select the custom sound after picking it
       setPresetId(CUSTOM_SOUND_ID);
       setSelectedPresetId(category, CUSTOM_SOUND_ID);
-      // Preview it
       playPreview(CUSTOM_SOUND_ID, category);
     } catch { /* dialog cancelled or not available */ }
   }, [category]);
@@ -120,7 +112,7 @@ export function SoundCategorySection({ category, label, description, dotColor }:
   const handleClearCustom = useCallback(() => {
     setCustomSoundPath(category, null);
     setCustomPath(null);
-    // If custom was selected, fall back to first stock preset
+    // If custom was selected, fall back to the first stock preset.
     if (presetId === CUSTOM_SOUND_ID) {
       const fallback = STOCK_PRESETS[0].id;
       setPresetId(fallback);
@@ -260,7 +252,6 @@ export default function SoundButton() {
       >
                 {/* Master volume */}
                 <section>
-                  {/* WHY SectionLabel (fix batch 2): the guide's small label — normal case, no spaced-out capitals. */}
                   <SectionLabel className="mb-2">Volume</SectionLabel>
                   <div className={`${CARD_LEVEL_1} px-3 py-2.5 flex items-center gap-3`}>{/* WHY a card: nothing bare on the popup (popup-spacing SP-1; Remote access) */}
                     {/* Mute toggle */}
@@ -280,19 +271,15 @@ export default function SoundButton() {
                         )}
                       </svg>
                     </button>
-                    {/* WHY the shared Slider (Destin, submit-ticket-5#ST5-5: "use for volume too"). */}
                     <Slider min={0} max={1} step={0.05} value={volume} aria-label="Volume"
                       aria-valuetext={`${Math.round(volume * 100)}%`} onChange={setVolumeValue} />
                     <span className="text-3xs text-fg-muted w-8 text-right">{Math.round(volume * 100)}%</span>
                   </div>
                 </section>
 
-                {/* One shared sound list behind a category toggle, rather than
-                    two independent lists of the same 15 presets stacked on top
-                    of each other. `key` remounts the section on switch so its
-                    useState initializers re-read that category's saved values. */}
+                {/* One list behind a category toggle; `key` remounts it so its initial state re-reads that
+                    category's saved values. */}
                 <section>
-                  {/* WHY SectionLabel (fix batch 2): the guide's small label — normal case, no spaced-out capitals. */}
                   <SectionLabel className="mb-2">Notification</SectionLabel><div className={`${CARD_LEVEL_1} p-3`}>{/* WHY: tabs, switch and sound list are one idea, so one card (SP-1) */}
                   <SegmentedTabs
                     variant="contained"

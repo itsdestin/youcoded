@@ -4,22 +4,16 @@ import { Button, StatusStrip, ErrorState } from './ui';
 export interface TailscaleInfo {
   installed: boolean;
   connected: boolean;
-  /**
-   * WHICH prerequisite is missing, from Tailscale's own backend state. Optional because
-   * the Android bridge answers this channel too and can only see whether the app is
-   * installed. Absent means "we do not know" — never a reason to guess one.
-   */
+  /** Which prerequisite is missing, from Tailscale's own state. Absent means unknown (Android can only see whether
+   * the app is installed), so never guess a reason. */
   state?: 'not-installed' | 'signed-out' | 'stopped' | 'running' | 'unknown';
   ip: string | null;
   hostname: string | null;
   url: string | null;
 }
 
-/**
- * The end-of-setup check (contract row R1). It reports what the host itself says — the
- * listener's own state — never what the settings were set to. It also cannot say the
- * other device works, because no other device has been contacted.
- */
+/** What the server itself reports, never what the settings say. It cannot say another device works: none has been
+ * contacted. */
 export interface SetupCheck {
   listening: boolean;
   /** The address a device would open, when there is one. */
@@ -35,16 +29,8 @@ export interface RemoteStatus {
   port: number;
 }
 
-/**
- * The server's reason, said in words. WHY not just show what came back: a beta tester
- * reading `listen EADDRINUSE: address already in use 100.64.0.70:9900` had no idea what
- * was wrong or what to do, and the error standard asks for detail that is accurate AND
- * specific — not for the raw text of whichever layer spoke last.
- *
- * Only codes we actually recognise are translated, and the original is kept after the
- * explanation. Anything unrecognised is passed through untouched rather than described
- * with a guess.
- */
+/** The server's reason in words. Only recognised codes are translated, keeping the original after; anything else
+ * passes through untouched. */
 export function plainReason(reason: string): string {
   if (/EADDRINUSE/.test(reason)) {
     return `Another program on this computer is already using that address, so remote access could not start. Close it and try again. (${reason})`;
@@ -60,17 +46,8 @@ export function plainReason(reason: string): string {
 
 export type SetupStatus = 'idle' | 'confirm' | 'installing' | 'authenticating' | 'checking' | 'checked' | 'error';
 
-/**
- * The prerequisite the host can actually observe, one status line and one button each
- * (contract row R5). WHY it is driven by `tailscale.state` and not by `connected` alone:
- * "signed out" and "switched off" need different next steps, and the panel used to send
- * everyone to the same place — or, when the state was simply unknown, tell them to go
- * open an app that may not be the problem.
- *
- * Exported for `SettingsPanel.test.tsx`: these two are the whole of what the user
- * reads during setup, and reaching them through the full Settings tree would test the
- * tree instead of the copy.
- */
+/** One status line and one button per prerequisite, driven by `tailscale.state`: signed out and switched off need
+ * different next steps. Exported for SettingsPanel.test.tsx. */
 export function renderPrerequisite(
   tailscale: TailscaleInfo | null,
   hasPassword: boolean,
@@ -98,8 +75,7 @@ export function renderPrerequisite(
     );
   }
   if (!tailscale.connected) {
-    // The honest fallback: installed, not connected, and Tailscale did not say why.
-    // The old copy asserted the VPN was off and told the user to go turn it on.
+    // Installed and not connected, with no reason given.
     return (
       <StatusStrip tone="warn" action={<Button size="sm" onClick={onConnect}>Connect</Button>}>
         Tailscale is installed, but it isn&apos;t connected.
@@ -111,10 +87,7 @@ export function renderPrerequisite(
     return <StatusStrip tone="warn">Set a password below to finish enabling remote access.</StatusStrip>;
   }
   if (!tailscale.url) {
-    // Installed, connected, password set — and still no address. Tailscale's status gave no
-    // IP and the fallback lookup failed too. This used to fall off the end of the function
-    // to "Not set up yet." with a Set up button, which walks a fully configured machine back
-    // into the installer. What is actually missing is the address, so that is what it says.
+    // Connected with a password but no address: say the address is what is missing, rather than restarting setup.
     return (
       <StatusStrip tone="warn" action={<Button size="sm" onClick={onConnect}>Try again</Button>}>
         Tailscale is connected, but it hasn&apos;t given this computer an address yet.
@@ -124,13 +97,8 @@ export function renderPrerequisite(
   return notSetUp;
 }
 
-/**
- * Setup in motion, and the check that ends it. WHY the last step is a check and not a
- * success message: the old flow said "Tailscale is connected" the moment the auth command
- * returned, which is a claim about a setting rather than about the server. It now asks the
- * host what its listener is doing and repeats that answer, and it says plainly that no
- * other device has been tried — because none has.
- */
+/** Setup in progress, ending in a check: it repeats what the server is doing and says no other device has been
+ * tried. */
 export function renderSetupProgress(
   setupStatus: SetupStatus,
   setupError: string,
@@ -152,9 +120,7 @@ export function renderSetupProgress(
     );
   }
   if (setupStatus === 'installing') {
-    // K5. Every branch below was its own shape: centred green text, centred muted
-    // text, a bare button with no message at all. The WORDS were mostly fine —
-    // seven of eleven carry over verbatim. It was eleven shapes.
+    // Each state is one status strip.
     return <StatusStrip tone="busy" detail="This may take a few minutes">Installing Tailscale…</StatusStrip>;
   }
   if (setupStatus === 'authenticating') {
@@ -184,11 +150,8 @@ export function renderSetupProgress(
     );
   }
   if (setupStatus === 'error') {
-    // `{setupError || 'Setup failed'}` replaced a missing reason with a hardcoded
-    // guess and left the user two words and no next step — the exact pattern
-    // docs/error-message-standards.md forbids. When we HAVE the real reason we show
-    // it with Retry; when we do not, we say so without inventing a cause and hand
-    // over the two actions the standard mandates.
+    // With a reason, show it with Retry; without one, say so and offer Report bug and Diagnose (docs/error-message-
+    // standards.md).
     return setupError ? (
       <ErrorState mode="recoverable" message={plainReason(setupError)} onRetry={onRunSetup} variant="inline" />
     ) : (

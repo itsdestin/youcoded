@@ -1,15 +1,5 @@
-// Settings → Local Models: engine controls, the model folders, the Models card
-// (LocalModelBrowser.tsx) and detectors for other local apps (Ollama / LM
-// Studio). Desktop-only surface —
-// the whole section is gated on window.claude.native.supported so production
-// builds (native.supported false until Phase 2) render nothing.
-//
-// Styling mirrors ProvidersSection: plain-word status (never ●◐○ glyphs),
-// consequence-gated destructive actions. Card-levels sweep (2026-09-27):
-// top-level cards ("Models", "Other local apps") are `CARD_LEVEL_1`
-// (`bg-inset/50`); everything nested one level in (RepoCard, LocalModelRow,
-// a detected app, a quant option) is `CARD_LEVEL_2` — they used to share the
-// SAME `bg-inset/50` as their own parent card, a box wearing its box's look.
+// Settings → Local Models: engine controls, model folders, the Models card (LocalModelBrowser.tsx) and other local
+// apps. Desktop-only, gated on native.supported. Top cards are CARD_LEVEL_1, nested ones CARD_LEVEL_2.
 import { useState } from 'react';
 import EngineCard from './EngineCard';
 import { ModelFoldersCard } from './ModelFoldersCard';
@@ -30,8 +20,7 @@ export default function LocalModelsSection() {
         {/* Engine controls (install / backend / context length). */}
         <EngineCard showDetails />
 
-        {/* Card #333: the folders models are read from (the app's own, plus any the user added - an
-            external drive). Above the Models card, which lists what is in them. */}
+        {/* The folders models are read from; above the Models card, which lists what is in them. */}
         <ModelFoldersCard />
 
         {/* One search-driven browser: installed + recommended by default, then
@@ -57,7 +46,7 @@ function OtherLocalApps() {
   const [hits, setHits] = useState<DetectedEndpoint[] | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [added, setAdded] = useState<Record<string, boolean>>({});
-  // WHY: an upsert failure used to be a silent no-op — surface it per hit.
+  // Surface an upsert failure per hit.
   const [addError, setAddError] = useState<Record<string, string>>({});
 
   const detect = async () => {
@@ -85,8 +74,7 @@ function OtherLocalApps() {
   };
 
   return (
-    // Change 25: in-panel row surface — see the "Models" card above.
-    // Card-levels sweep: LEVEL-1, same as "Models".
+    // A level-1 card, like "Models".
     <div className={`${CARD_LEVEL_1} px-3 py-2.5`}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-fg font-medium">Other local apps</p>
@@ -109,7 +97,7 @@ function OtherLocalApps() {
             {hits.map((hit) => {
               const isAdded = hit.alreadyAdded || added[hit.baseUrl];
               return (
-                // Card-levels sweep: nested inside "Other local apps" (level-1), so LEVEL-2.
+                // Nested in "Other local apps", so level 2.
                 <div key={hit.baseUrl} className={`${CARD_LEVEL_2} px-3 py-2.5`}>
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">

@@ -16,15 +16,12 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onSendInput: (text: string) => void;
-  /** Run a slash command through the slash dispatcher — the path that reaches a
-   *  native session's harness. onSendInput pipes raw text at a PTY those
-   *  sessions do not have, which is why the theme-build button was dead there. */
+  /** Runs a slash command through the dispatcher, which reaches a native session's harness; onSendInput only types
+   * at a terminal, which those sessions do not have. */
   onRunCommand?: (command: string) => void;
   hasActiveSession: boolean;
-  // Task 10: Settings → Specialists needs the active conversation's working
-  // folder so the roster it shows includes that project's OWN .claude/agents
-  // specialists, not just the two global sources. Undefined when there is no
-  // active session — the section just shows the global sources then.
+  // The active conversation's folder, so Specialists also lists that project's own .claude/agents. Undefined with no
+  // active session.
   activeSessionCwd?: string;
   onOpenThemeMarketplace?: () => void;
   onPublishTheme?: (slug: string) => void;
@@ -38,8 +35,7 @@ interface Props {
   onProvidersAutoOpenHandled?: () => void;
   specialistsAutoOpen?: boolean;
   onSpecialistsAutoOpenHandled?: () => void;
-  // Help & feedback → "Show me around" replays the buddy's tour (first-run
-  // guide design 2026-09-10 §1.6). The phone app has no tour.
+  // Help & feedback → "Show me around" replays the buddy's tour. The phone app has no tour.
   onShowMeAround?: () => void;
 }
 
@@ -48,11 +44,8 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
   // Phone layout: Settings is a page pushed from the full-screen menu, not the desktop drawer (render below).
   const phone = usePhoneLayout();
   const noChatYet = usePhoneNoChatYet();
-  // Slide polish: track animation window so CSS can reduce backdrop-filter cost
-  // and suppress scrollbar-thumb while the 300ms transform is running. Also
-  // keeps the Scrim mounted during the close animation so it can fade out
-  // instead of popping. `hasOpened` prevents the first render from showing a
-  // stale scrim before the user has ever opened the panel.
+  // `animating` marks the 300ms slide so CSS can cheapen the blur, and keeps the Scrim mounted while closing.
+  // `hasOpened` stops a stale scrim on first render.
   const [animating, setAnimating] = useState(false);
   const [hasOpened, setHasOpened] = useState(open);
   const outerScrollRef = useScrollFade<HTMLDivElement>();
@@ -95,25 +88,11 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
         />
       )}
 
-      {/* Panel — outer handles slide animation (transform), inner carries
-          .settings-drawer glass. backdrop-filter on a transformed element
-          breaks sampling in Chrome; moving it to an untransformed child
-          is the common workaround. `will-change: transform` promotes the
-          layer up front so the first frame doesn't hitch on layer creation.
-          `data-animating` drives CSS that reduces backdrop-filter cost and
-          hides the scrollbar-thumb during the slide (both ramp back in via
-          CSS transitions on transitionend). */}
+      {/* Outer element slides (transform), inner one carries the glass: Chrome's backdrop-filter breaks on a
+          transformed element. `data-animating` cheapens it during the slide. */}
       <div
-        // max-sm:w-full — below 640px this becomes a full-screen page rather
-        // than a 320px drawer. The flat w-80 was most of the "settings look
-        // odd on mobile" problem: its own child popups already clamp to
-        // min(380px, 88vw), so on a phone they rendered WIDER than the drawer
-        // that launched them and straddled it, visually detached from the row
-        // that was tapped. Full-width makes the drawer the widest surface again.
-        // WHY phone-page-shell and the right-hand side on a phone (Destin, 2026-12-09: Settings "feels like it just
-        // links into the desktop settings slide"): there it is a page pushed from the menu, so it comes in from the
-        // right as the menu leaves to the left, on the same curve and speed (globals.css → "Phone pages"), and Back
-        // sends it out to the right as the menu returns. A computer keeps the left-hand drawer.
+        // Below 640px it is a full-screen page: the w-80 drawer was narrower than its own popups. On a phone it is
+        // pushed from the menu, so it comes in from the right (globals.css "Phone pages").
         data-tab-scope
         className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
           phone ? `w-full phone-page-shell phone-page ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
@@ -124,38 +103,18 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
         }}
       >
         <div
-          // WHY no right-hand line on a phone (Destin, 2026-12-10: Settings "has a visible margin/border on the right
-          // side"): the line is the edge of the computer's side drawer; a phone's Settings fills the screen, so there
-          // it was a stray line down the right edge.
+          // No right-hand line on a phone: that line is the edge of the computer's side drawer, and here the page
+          // fills the screen.
           className={`settings-drawer flex flex-col h-full ${phone ? '' : 'border-r border-edge-dim'}`}
           data-animating={animating ? 'true' : undefined}
         >
           {phone && <WallpaperBackdrop />}
-          {/* Header — sits outside the scrolling body so it doesn't fade when
-              content scrolls. `settings-drawer-header` adds extra top padding
-              on macOS so the title clears the native traffic lights (which
-              sit at window top-left and can't be moved).
-
-              Change 50 REVERSED (Destin, 2026-07-24, after seeing it in dev): the
-              headerless drawer was approved on 2026-07-16 and built, then rejected
-              on sight. Esc and click-outside do work, but the title row is what
-              tells you WHICH drawer this is, and the ✕ is the affordance a
-              non-technical user actually looks for. Design rule 12 therefore gets
-              NO Settings-drawer exception — the drawer keeps its header like every
-              other overlay. Do not re-delete this without asking.
-
-              The ✕ itself does not revert: it comes back as the shared
-              <CloseButton> rather than the bare `text-lg w-8 h-8` button it was,
-              because every other closer in the app went through that component in
-              tranche 2 (change 76). It also gains a focus ring and an accessible
-              name — the old one announced as just "✕". */}
-          {/* Phone layout (Destin, 2026-12-10: "update settings page so the header spacing/font size more closely
-              resembles the youcoded tab"): the ☰ menu's head (dialog-header, min-h-12 px-3 py-2) and a title at its height. */}
+          {/* Header, outside the scrolling body so it does not fade. Keep it (with the shared ✕): it says which
+              drawer this is. `settings-drawer-header` clears macOS's traffic lights. */}
+          {/* The phone's header matches the ☰ menu's head. */}
           <div className={phone ? 'settings-drawer-header dialog-header shrink-0 flex items-center justify-between gap-2 min-h-12 px-3 py-2' : 'settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3'}>
-            {/* Phone (Destin, 2026-12-10: "i want the settings page to use the same X styling as the other tabs instead of a
-                back arrow"): the title at left and the shared ✕ at right, as Projects, Pages and Games have (PhonePlaceTop).
-                The ✕ goes back to the chat, as theirs do; the phone's back-swipe still returns to the menu. The header itself
-                stays (Change 50 above). */}
+            {/* The phone has the same title-left, ✕-right header as Projects, Pages and Games; ✕ goes back to the
+                chat. */}
             <h2 className={phone ? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'}>Settings</h2>
             {/* Hidden on a phone until the first chat exists: no chat to go back to (phone-first-session.tsx). */}
             {!(phone && noChatYet) && <CloseButton
@@ -188,8 +147,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
             />
           </div>
           </div>
-          {/* Phone: the tab bar at the foot, as under Projects, Pages and Games (Destin, 2026-12-10: "the bottom nav should
-              still be visible at the bottom of settings, as it is for the other pages"). */}
+          {/* Phone: the tab bar stays at the foot, as under Projects, Pages and Games. */}
           {phone && footOn && <PhonePlaceFoot current="settings" />}
         </div>
       </div>
@@ -197,10 +155,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
   );
 }
 
-// WHY there is no "Package tier" row any more (Destin, 2026-12-07): the old Android app installed extra programs per
-// tier; since the 2026-10-14 rebuild neither phone could act on the choice (both answered "Core" and installed
-// nothing), so the row let people pick something that silently did nothing. Removed on both phones.
 
-// WHY (2026-10-05): the shell re-renders on every session switch and used to rebuild this whole
-// tree each time while closed. See memo-while-closed.ts.
+// The shell re-renders on every session switch; this keeps a closed panel from being rebuilt each time (memo-while-
+// closed.ts).
 export default memoWhileClosed(SettingsPanel);

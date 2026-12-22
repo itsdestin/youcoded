@@ -11,13 +11,8 @@ import type { SyncStatus } from './sync-backup-types';
 import type { FailAction } from './use-sync-action-failure';
 import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, SectionLabel, Toggle } from './ui';
 
-// Module-level cache of the last session.browse() result. WHY: the popup
-// re-fetches conversations every time it opens, so the Conversations count
-// pill flashed "0" for a beat before the real number arrived. Seeding the
-// popup's state from the last-known list shows the previous count instantly
-// while the fresh fetch updates it in place. Module scope is the lightest
-// fix — Devices/Projects don't flash because their fetches are fast local
-// reads, so only this slower browse() call needs a cache.
+// Last session.browse() result, kept across popup openings so the Conversations count does not flash 0 while it is
+// fetched again.
 let conversationsCache: PastSession[] | null = null;
 
 /** The card's state, held by the popup: it starts loading as the popup opens and survives a visit to the wizard. */
@@ -28,33 +23,22 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   // Devices in the synced registry — lifted out of the old YourDevices component so
   // the "Devices" count tab and its list share ONE fetch. null = not loaded yet.
   const [devices, setDevices] = useState<DeviceRow[] | null>(null);
-  // Past conversations across all projects — only used for the Conversations count +
-  // list. There's no dedicated count IPC, so we reuse session.browse(). Seeded from
-  // the module-level cache so reopening the popup shows the last-known count
-  // immediately instead of flashing 0. null = never loaded in this app run.
+  // For the Conversations count and list (there is no count call). Seeded from the module cache; null means never
+  // loaded.
   const [conversations, setConversations] = useState<PastSession[] | null>(conversationsCache);
   // Local "a syncNow() is in flight" flag — drives the blue "Syncing…" header while the
   // box's Sync now / Try again runs (spacesStatus carries no live in-progress signal).
   const [spacesSyncing, setSpacesSyncing] = useState(false);
-  // Cross-device sync spaces (spec 2026-07-03) — separate from the backend backups
-  // above. Status refetches whenever the engine emits an event so the list and
-  // per-space connected/local state stay live.
+  // Cross-device sync spaces, separate from the backups. Refetched on every engine event.
   const [spacesStatus, setSpacesStatus] = useState<any>(null);
   // Local error from the enable toggle itself (a rejected invoke — e.g. bridge
   // timeout on Android, which has no syncspaces handlers yet). Rendered in the
   // same red note slot as engine error events below.
   const [spacesError, setSpacesError] = useState<string | null>(null);
-  // First enable provisions GitHub repos and can take seconds — without a
-  // visible pending state the checkbox reads as "didn't take" to a non-developer.
-  // false = no toggle in flight; 'on'/'off' = which direction. The direction
-  // matters: the header must only show "Setting up…" for an ENABLE in flight —
-  // the old boolean showed it during disable too, and (worse) let it mask the
-  // real hydrating/error states while enable() awaited the first personal pull.
+  // The first enable creates GitHub repos and takes seconds. The direction is kept so "Setting up…" shows only for an
+  // enable.
   const [enabling, setEnabling] = useState<false | 'on' | 'off'>(false);
-  // GitHub connection state (device-flow modal). Sync's primary channel needs a
-  // GitHub sign-in; we surface a "Connect GitHub…" affordance whenever the
-  // structured github:status reports not-authed (NOT by parsing space-manager's
-  // error strings — those are a pinned UI contract we display verbatim).
+  // GitHub sign-in state. "Connect GitHub…" follows github:status, never a parse of the engine's error strings.
   const [githubStatus, setGithubStatus] = useState<{ installed: boolean; authed: boolean; login?: string } | null>(null);
   const [showConnectGithub, setShowConnectGithub] = useState(false);
   // When an enable attempt fails on a GitHub problem, remember it so a
@@ -70,14 +54,8 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   const spacesEnabledRef = useRef(false);
   useEffect(() => { spacesEnabledRef.current = !!spacesStatus?.enabled; }, [spacesStatus]);
 
-  // "Show details" on the sync error box (fix batch 2): a button inside the
-  // box now, not a native <details>, so its open state lives here.
   const [showSyncDetails, setShowSyncDetails] = useState(false);
-  // Load synced-spaces status now, and re-load on every engine event so the
-  // section reflects sync activity (conflicts, connect/disconnect) live.
-  // catch {} matches the component's other fetches: a rejected invoke (e.g.
-  // 30s bridge timeout on Android, which has no syncspaces handlers yet) must
-  // not become an unhandled promise rejection — the section just stays empty.
+  // Load sync-spaces status now and on every engine event. A rejected call just leaves the section empty.
   const refreshSpacesStatus = useCallback(async () => {
     try { setSpacesStatus(await (window as any).claude.syncSpaces.status()); } catch {}
   }, []);
@@ -96,9 +74,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   }, []);
   useEffect(() => { void refreshGithubStatus(); }, [refreshGithubStatus]);
 
-  // Called by the modal after a successful connect: refresh both GitHub and
-  // sync status, and if the user was mid-enable (an enable failed on a GitHub
-  // problem), re-run enable so sync lights up without a second click.
+  // After a connect: refresh both statuses, and re-run an enable that failed on GitHub.
   const handleGithubConnected = useCallback(async () => {
     await refreshGithubStatus();
     if (wasMidEnableRef.current) {
@@ -106,10 +82,8 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
       await handleSpacesEnableRef.current?.(true);
       return;
     }
-    // Reconnect while sync was already enabled (expired token → red header →
-    // "Connect GitHub…"): kick a sync immediately so the header heals now,
-    // not at the next 120s poll. Method-guarded like every syncSpaces call;
-    // enabledRef (not spacesStatus) avoids a stale closure here.
+    // Sync already on (an expired token): sync at once so the header heals now rather than at the next poll. The ref
+    // avoids a stale closure.
     if (spacesEnabledRef.current) {
       setSpacesError(null);
       try { await (window as any).claude?.syncSpaces?.syncNow?.(); } catch { /* error events surface it */ }
@@ -120,24 +94,13 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   // red note slot and re-fetch status so the checkbox reflects reality instead
   // of silently staying out of sync with the engine.
   const handleSpacesEnable = useCallback(async (enabled: boolean) => {
-    // Preflight (2026-07-22): if GitHub isn't ready, route the user straight
-    // into the connect flow instead of letting enable() fail into an error
-    // state they then have to recover from. wasMidEnableRef makes the completed
-    // connect resume the enable automatically. Fetched FRESH here — not from
-    // githubStatus state — because the post-connect resume re-enters this
-    // callback through a ref whose closure still holds the pre-connect status,
-    // and a stale "unauthed" would reopen the modal in a loop. A missing
-    // handler (older shim / Android) resolves null and skips the preflight
-    // rather than blocking the toggle on an unknown.
+    // Without GitHub, open the connect flow instead of letting enable fail. Read fresh: the post-connect resume re-
+    // enters through a stale closure and would reopen the modal. No handler: skip.
     if (enabled) {
       const statusFn = (window as any).claude?.github?.status;
       const gs = typeof statusFn === 'function' ? await statusFn().catch(() => null) : null;
       if (gs) setGithubStatus(gs);
-      // Gate on authed ONLY (Phase 2): a stored app token with no gh CLI is a
-      // fully working state (REST provisioning + in-transport credentials), so
-      // requiring `installed` here would bounce already-connected users into
-      // the modal. gh-missing is handled INSIDE the modal (Install CLI button)
-      // for users who do need to connect.
+      // Gate on `authed` only: a stored token with no gh CLI works. A missing CLI is handled inside the modal.
       if (gs && !gs.authed) {
         wasMidEnableRef.current = true;
         setShowConnectGithub(true);
@@ -149,11 +112,8 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
       const status = await claude.syncSpaces.enable(enabled);
       setSpacesStatus(status);
       setSpacesError(null);
-      // enable() deliberately does NOT reject on provisioning failures (they
-      // ride error events) — so a resolved enable is not proof of success.
-      // If any active space came back without a remote, provisioning failed;
-      // arm the same connect-then-resume recovery the rejection path uses,
-      // and refresh github:status so the error CTA is accurate.
+      // enable() does not reject on provisioning failures, so check for a space with no remote and arm the same
+      // connect-then-resume recovery.
       const unprovisioned = enabled && ((status?.spaces ?? []) as any[])
         .some((s) => s.state !== 'stopped' && !s.remote);
       wasMidEnableRef.current = unprovisioned;
@@ -175,19 +135,13 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   }, [claude, refreshSpacesStatus, refreshGithubStatus]);
   useEffect(() => { handleSpacesEnableRef.current = handleSpacesEnable; }, [handleSpacesEnable]);
 
-  // Device registry fetch (lifted from YourDevices). Method-exists guard so remote /
-  // older Android without the handler degrades to an empty list instead of throwing.
-  // Returns the list it fetched as well as storing it: handleRemoveDevice has to
-  // inspect the FRESH list synchronously (React state won't have updated yet).
+  // A screen without the handler gets an empty list. Returns the list too: handleRemoveDevice checks the fresh one.
   const loadDevices = useCallback(async (): Promise<DeviceRow[]> => {
     const fn = (window as any).claude?.syncSpaces?.listDevices;
     if (typeof fn !== 'function') { setDevices([]); return []; }
     try {
       const list = await fn();
-      // Fix: the method EXISTING doesn't mean it answered with a list. Android's
-      // stub replies { ok:false, error:'not-implemented-on-mobile' } and the remote
-      // shim always RESOLVES (it never rejects on ok:false), so a non-array lands
-      // here and .map()/.some() would throw and take the whole Devices tab down.
+      // A handler can exist and still answer { ok:false } rather than a list, which would crash .map().
       const rows = Array.isArray(list) ? list : [];
       setDevices(rows);
       return rows;
@@ -198,16 +152,13 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     if (typeof fn !== 'function') return;
     try {
       const res = await fn(id, name);
-      // The handler answers { ok:false } for a failed rename; the old name simply came back with no word (card #134).
+      // A failed rename answers { ok:false }.
       if (res && res.ok === false) failAction("Couldn't rename this device", res.error ? { message: res.error } : '', () => { void handleRenameDevice(id, name); });
       else clearFailure();
     } catch (e) { failAction("Couldn't rename this device", e, () => { void handleRenameDevice(id, name); }); }
     await loadDevices(); // re-fetch so the fold-on-read authoritative name is shown
   }, [loadDevices, failAction, clearFailure]);
-  // Returns a plain-words failure note, or null on success — DevicesTab renders it.
-  // Discarding the result would be wrong: both handlers answer { ok:false } for a
-  // real failure and { ok:false, error } for the self-guard, so silence would leave
-  // the user staring at a row that didn't go away with no idea why.
+  // Returns a plain-words failure note, or null on success; handlers answer { ok:false } rather than throwing.
   const handleRemoveDevice = useCallback(async (id: string): Promise<string | null> => {
     const fn = window.claude?.syncSpaces?.removeDevice;
     if (typeof fn !== 'function') return 'Removing devices is not available here.';
@@ -224,9 +175,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     // otherwise stay non-committal — we genuinely don't know why it failed, and
     // guessing a cause here would be a misleading error.
     if (!res?.ok) return res?.error || 'Could not remove this device.';
-    // ok:true is not proof the row is gone: a peer's sync can bring a conflict
-    // copy back right after the delete (a locked file now fails as ok:false).
-    // Trust the refetch over the answer — but say nothing about a cause we can't see.
+    // ok:true is not proof: a peer's sync can bring the row back. Trust the refetched list, and claim no cause.
     if (after.some(d => d.id === id)) return 'This device is still listed. The remove did not take.';
     return null;
   }, [loadDevices]);
@@ -245,8 +194,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
         conversationsCache = fresh;
         setConversations(fresh);
       } catch {
-        // On failure keep the last-known list (a slightly stale count beats
-        // flashing back to 0); [] only when nothing was ever loaded.
+        // Keep the last-known list on failure; [] only if nothing was ever loaded.
         setConversations(conversationsCache ?? []);
       }
     })();
@@ -257,21 +205,14 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   // flag whether it resolved or failed. Used by the box's "Sync now" and "Try again".
   const runSpacesSyncNow = useCallback(() => {
     setSpacesSyncing(true);
-    // Clear the PREVIOUS attempt's error before retrying. Without this, the
-    // "Try again" button could never turn the header green again: a failure set
-    // spacesError and nothing ever cleared it, so a succeeding retry still read
-    // as "Couldn't sync". A retry that fails again re-sets it in the catch.
+    // Clear the previous error first, or a successful retry would still read "Couldn't sync".
     setSpacesError(null);
     void (window as any).claude.syncSpaces.syncNow()
       .catch((err: any) => setSpacesError(plainMessage(err)))
       .finally(() => setSpacesSyncing(false));
   }, []);
 
-  // Recent sync events for DISPLAY only. `hub-status` entries drive the
-  // "Instant sync" status line below (that's their surface); `projects-changed`
-  // is a pure list-refresh signal (2026-07-13) with no user-facing notice.
-  // Filtering both out keeps the conflict/error notices clean. The raw events
-  // stay in spacesStatus.recentEvents — only the display is filtered.
+  // Events shown to the user: `hub-status` feeds the instant-sync line and `projects-changed` only refreshes lists.
   const visibleSpaceEvents = ((spacesStatus?.recentEvents ?? []) as any[])
     .filter(e => e.type !== 'hub-status' && e.type !== 'projects-changed');
 
@@ -288,29 +229,18 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     setShowSyncDetails, countTab, setCountTab, devices, conversations, visibleSpaceEvents,
     handleSpacesEnable, handleRenameDevice, handleRemoveDevice, runSpacesSyncNow,
   } = main;
-  // An error only counts while it's UNRESOLVED — i.e. no later
-  // 'synced' for that same space. The old scan took the newest error
-  // in the never-cleared last-50 buffer, so a single transient
-  // watcher hiccup kept this header red for ~100 minutes while syncs
-  // succeeded behind it. Ordering + per-space scoping live in the
-  // pure helper the project dots already use (sync-dot-state.ts).
+  // An error counts only until a later 'synced' for the same space (sync-dot-state.ts).
   const engineError = latestUnresolvedError(spacesStatus as unknown as SyncStatusData | null);
   const errorMsg = spacesError ?? engineError?.message;
   const enabled = !!spacesStatus?.enabled;
   const githubUnauthed = !!(githubStatus && !githubStatus.authed);
-  // Coded auth failure (expired/revoked token, never-connected
-  // device). githubUnauthed alone misses the stored-but-expired
-  // token case: github:status still reads authed because a token
-  // EXISTS — only the engine's 401/auth-refused error knows it
-  // stopped working. Matches the machine code, never the prose.
+  // An expired token still reads as signed in to github:status; only the engine's error code shows it stopped
+  // working.
   const authError = engineError?.errorCode === 'github-auth';
   const login = githubStatus?.login;
 
-  // Resolve the single header state via the pure, pinned ladder
-  // (sync-dot-state.ts). Green is evidence-gated there: every
-  // active space provisioned AND the Personal space has completed
-  // a first real sync — a never-synced device reads as
-  // setup/hydrating, never "All synced" (the beta.8 VM bug).
+  // One header state from the pinned ladder (sync-dot-state.ts). Green needs evidence: every space provisioned and a
+  // first real sync done.
   const hk = deriveSyncBoxState({
     pendingEnable: enabling === 'on',
     enabled,
@@ -348,34 +278,21 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
   const syncedSub = ['GitHub', login, instant, lastRel].filter(Boolean).join(' · ');
   const syncingSub = ['GitHub', login].filter(Boolean).join(' · ');
 
-  // The raw space-manager error string is developer-grade git stderr
-  // (e.g. "fatal: Unable to create '…/index.lock': File exists"). Per
-  // docs/error-message-standards.md we surface a plain-language SUMMARY
-  // as the sub-text and keep the raw text behind a "Show details"
-  // disclosure below — never a wall of jargon as the primary message.
+  // The raw error is git output: show a plain summary and keep the raw text behind "Show details" (docs/error-
+  // message-standards.md).
   const errorSummary = errorMsg ? summarizeSpaceSyncError(errorMsg as string, engineError?.errorCode) : null;
   const sub =
     hk === 'setup' ? 'Creating your private repositories — a few seconds.' :
     hk === 'off' ? 'Turn on to back up and sync across your devices' :
     hk === 'waiting-github' ? 'Connect your account to start syncing' :
-    // WHY the account line, not the error (fix batch 2, 2026-09-26 —
-    // decisions.md P-2): the header stays an ordinary setting row;
-    // the problem itself moves into the danger box below, in normal
-    // grey text. It used to be this sub-line, painted red.
+    // The header stays an ordinary row; the problem goes in the danger box below, in grey text.
     hk === 'error' ? syncingSub :
-    // First sync: repos exist but this device hasn't finished its
-    // first pull. Named honestly — "Setting up… a few seconds" over
-    // a multi-minute download read as a stall (2026-07-20 report).
+    // A first pull can take minutes, so say so.
     hk === 'hydrating' ? 'This can take a few minutes on first sync.' :
     hk === 'syncing' ? syncingSub :
     syncedSub;
 
-  // Not-enabled + error + GitHub-authed collapses to the plain 'off'
-  // header (only error + UNauthed gets 'waiting-github'), which used to
-  // hide the failure entirely — e.g. an enable attempt that failed for a
-  // non-GitHub reason looked like nothing happened. Surface the error in
-  // the same danger box the enabled+error state uses — the same
-  // plain-language summary, raw text behind "Show details".
+  // An enable that failed for a non-GitHub reason collapses to 'off'; show its error in the same danger box.
   const offError = hk === 'off' && errorSummary ? errorSummary.summary : null;
   // The one problem sentence the danger box shows, if any.
   const problem = hk === 'error'
@@ -408,12 +325,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
       </Button>
     ) : null;
 
-  // WHY inside the box, at the right (fix batch 2, 2026-09-26 —
-  // decisions.md "Errors and warnings in a setting", settings-
-  // pieces#P-2): Show details, Connect GitHub and Try again are the
-  // problem's own actions, so they sit in the problem's box. Order is
-  // outlined first, the one filled main action (Try again) last, so it
-  // lands at the far right like every button pair in the app.
+  // The problem's own buttons sit inside its box: outlined first, the filled Try again last (far right).
   const errorActions = problem ? (
     <>
       <Button
@@ -424,10 +336,8 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
       >
         {showSyncDetails ? 'Hide details' : 'Show details'}
       </Button>
-      {/* Offered only when the failure IS a GitHub sign-in problem (the
-          coded 'github-auth' error). "GitHub reads signed out" alone was
-          not proof — sync can run on the system's own gh login — so the
-          button appeared beside unrelated failures (Destin, 2026-09-16). */}
+      {/* Offered only for the coded 'github-auth' error: sync can run on the system's own gh login while github
+          reads signed out. */}
       {hk === 'error' && authError && (
         <Button variant="secondary" size="sm" onClick={() => setShowConnectGithub(true)}>
           Connect GitHub…
@@ -454,8 +364,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
       return conversations?.find(c => c.sessionId === id)?.name ?? f;
     });
 
-  // Card-levels trial: the old "well card" is now LEVEL-1 like every
-  // other top-level box here; `p-3 space-y-2.5` replaces `border-t` dividers.
+  // A level-1 card like the other top-level boxes.
   return (<div>
     <SectionLabel className="mb-2">Main backup</SectionLabel>{/* WHY: a label, never a card, first under the title (nothing-bare NB-3) */}
     <div className={`${CARD_LEVEL_1} overflow-hidden`}>
@@ -468,14 +377,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
               <div className="text-2xs mt-0.5 leading-relaxed text-fg-muted">{sub}</div>
             </div>
           </div>
-          {/* Enable toggle — migrated to the shared Toggle (spec changes
-              15/16). The geometry is unchanged (this row's 36x20 IS the
-              primitive's), but the on-state moves off hardcoded green-600
-              onto the theme accent, and the disabled dimming now comes from
-              the primitive instead of the local opacity-50/cursor-wait pair.
-              onChange gets the NEXT value, so we pass it straight through
-              — same flip direction the old !enabled click had, because
-              `checked` is toggleOn (pending direction, else enabled). */}
+          {/* onChange passes the next value; `checked` is the pending direction, else enabled. */}
           <Toggle
             checked={toggleOn}
             onChange={(next) => void handleSpacesEnable(next)}
@@ -488,18 +390,8 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
         {cta && (
           <div className="flex items-center justify-end gap-2">{cta}</div>
         )}
-        {/* WHY a danger Callout SUB-BOX here (fix batch 2, 2026-09-26 —
-            decisions.md P-2): the problem is the same tinted box as every
-            warning in the app (the "too big to sync" box below is the
-            reference), sitting inside the sync setting's own container,
-            text in normal grey, its buttons inside it at the right.
-            Before: a red sub-line under the title, a bare "▸ Show
-            details" on the left and Try again floating on the right —
-            Destin: "sync errors and show details dropdown are not
-            styled properly" (fix batch 1, B1-6).
-            The raw git text stays behind Show details
-            (error-message-standards.md); it opens under the sentence, so
-            the buttons never move. */}
+        {/* The problem is the same tinted box as other warnings, with its buttons inside; raw text opens under the
+            sentence so the buttons never move. */}
         {problem && (
           <Callout tone="danger" actions={errorActions}>
             {problem}
@@ -515,8 +407,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
             <div
               role="tablist"
               aria-label="Synced content"
-              // WHY flex-wrap + tighter phone gap (Destin, 2026-11-01: "conversations pill inaccessible"): on a phone the
-              // third pill ran off the card's edge where it could not be tapped; now it drops to a second line if needed.
+              // flex-wrap so the third pill cannot run off the card on a phone.
               className="flex flex-wrap gap-2 max-sm:gap-1.5"
               onKeyDown={(e) => {
                 // Left/Right arrow roving between the three pills.
@@ -589,21 +480,14 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
         {/* Conflict / oversize notice / Sync now — enabled & not errored only. */}
         {enabled && !errorMsg && (
           <div className="space-y-2">
-            {/* WHY a warning Callout, not amber text (fix batch 2 — design
-                guide "Status and notices": never coloured body text; every
-                warning is the one tinted box). Same words. */}
+            {/* A warning is the tinted box, never coloured body text. */}
             {conflict && (
               <Callout tone="warning">
                 Conflicting changes were saved in separate files. Look for “(from …)” in their names.
               </Callout>
             )}
             {notice && <p className="text-xs text-fg-muted">{notice.message}</p>}
-            {/* The app's warning card, collapsed to one informative line
-                (review, 2026-09-16); it opens to the reason and the names.
-                WHY bare names, not each its own box (round 4 — Destin:
-                "bare names like they were before, inside ONE shared
-                container, not 3 separate boxes"): the Callout itself is
-                that one shared container — a name is a plain line in it. */}
+            {/* One collapsed line that opens to the reason; the file names are plain lines inside the one box. */}
             {oversizeLine && (
               <Callout tone="warning" collapsible title={oversizeLine.header}>
                 {oversizeLine.body}
@@ -612,10 +496,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
                 </div>
               </Callout>
             )}
-            {/* .catch (inside runSpacesSyncNow) routes a failed invoke into the error box.
-                WHY a full-width outlined Button (fix batch 2 — decisions.md
-                "Follow-up actions", settings-pieces#P-3): an action under a
-                group is never underlined text. */}
+            {/* An action under a group is a full-width outlined button. */}
             <Button variant="secondary" onClick={runSpacesSyncNow} className="w-full">Sync now</Button>
           </div>
         )}

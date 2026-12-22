@@ -19,18 +19,16 @@ export default function ConnectToDesktopButton() {
   const [connecting, setConnecting] = useState(false);
   // A connect or disconnect that failed, with what Try again runs.
   const [connectError, setConnectError] = useState<{ message: string; retry: () => void } | null>(null);
-  // A saved computer that could not be saved or removed, with the action to try again.
-  // WHY: while paired, Save and Remove really ask the phone's own runtime now, and that can
-  // fail or time out; before, the failure went nowhere and the row just stayed.
+  // A save or remove of a paired computer that failed, with the action to try again: both ask the phone's runtime,
+  // which can fail or time out.
   const [deviceError, setDeviceError] = useState<{ message: string; retry: () => void } | null>(null);
   const [showConnectForm, setShowConnectForm] = useState(false);
   const [formName, setFormName] = useState('Desktop');
   const [formHost, setFormHost] = useState('');
   const [formPort, setFormPort] = useState('9900');
   const [formPassword, setFormPassword] = useState('');
-  // WHY three answers (Destin, 2026-11-10): the warning used to ask the backend, which cannot see the phone's Tailscale and
-  // always said "not connected" — so it showed with Tailscale on and could not be allowed to block anything. The phone app
-  // now answers itself: true, false, or null when it cannot tell (then no warning and nothing blocked).
+  // true, false, or null when the phone app cannot tell (then no warning and nothing blocked). Only the phone itself
+  // can see its Tailscale.
   const [tailscaleOn, setTailscaleOn] = useState<boolean | null>(null);
   // "Try anyway": the check could be wrong on an unusual phone, and a wrong "off" must never lock anyone out.
   const [tailscaleOverride, setTailscaleOverride] = useState(false);
@@ -43,8 +41,7 @@ export default function ConnectToDesktopButton() {
 
   // Track connection mode
   useEffect(() => {
-    // WHY: the unsubscribe used to be returned from the .then callback, which React ignores, so listeners leaked.
-    // Keep it and call it on unmount (and skip subscribing if we unmounted before the import finished).
+    // Keep the unsubscribe and call it on unmount (a value returned from .then is ignored by React).
     let live = true;
     let unsub: (() => void) | undefined;
     import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
@@ -203,13 +200,9 @@ export default function ConnectToDesktopButton() {
               {tailscaleBlocks && (
                 <Callout
                   tone="warning"
-                  // WHY no warning triangle (final-review#ST-30, Destin: "remove the
-                  // exclamation triangle thing in front of tailscale not connected"):
-                  // the box's amber tint already says "warning", and it was the only
-                  // notice in the app with a glyph of its own.
+                  // No warning icon: the box's amber tint already says warning.
                   title="Turn on Tailscale to connect"
-                  // WHY buttons, and the sections below hidden (Destin, 2026-11-10: "it still lets me click desktop to
-                  // connect, despite the fact that it obviously won't work … probably too subtle given its significance").
+                  // With Tailscale off the sections below are hidden: connecting cannot work.
                   actionsPlacement="below"
                   actions={
                     <>
@@ -227,9 +220,7 @@ export default function ConnectToDesktopButton() {
                 <div className="bg-green-400/10 border border-green-400/25 rounded-lg p-3">
                   <div className="flex items-center gap-2 mb-2">
                     <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
-                    {/* WHY plain text (guide: success lines lose their
-                        colour — only the dot stays green): was a hand-rolled
-                        text-green-400 sentence. */}
+                    {/* Plain text; only the dot is green. */}
                     <span className="text-xs text-fg-2 font-medium">
                       Connected to {connectedDeviceName || 'Desktop'}
                     </span>
@@ -253,7 +244,7 @@ export default function ConnectToDesktopButton() {
                 <ErrorState mode="recoverable" message={deviceError.message} onRetry={deviceError.retry} variant="inline" />
               )}
 
-              {/* Saved devices and Add device hide while Tailscale is off (Destin, 2026-11-10: "kinda just clutter"); Try anyway brings them back. */}
+              {/* Saved devices and Add device hide while Tailscale is off; Try anyway brings them back. */}
               {!tailscaleBlocks && pairedDevices.length > 0 && (
                 <section>
                   {/* WHY SectionLabel, sentence case (labels batch, guide: no
@@ -261,12 +252,7 @@ export default function ConnectToDesktopButton() {
                   <SectionLabel className="mb-2">Saved devices</SectionLabel>
                   <div className="space-y-2">
                     {pairedDevices.map(device => (
-                      // K6. The row was already two controls in a flex box: a
-                      // borderless <button> wrapping the name so the whole thing
-                      // connects, plus a bare ✕. SettingRow expresses exactly
-                      // that — onClick makes the row the hit target and stops the
-                      // control's click from bubbling into it, so Remove no
-                      // longer risks also firing Connect.
+                      // SettingRow's onClick makes the whole row connect, and keeps the ✕ from also firing it.
                       <SettingRow
                         key={`${device.host}:${device.port}`}
                         variant="item"
@@ -295,14 +281,12 @@ export default function ConnectToDesktopButton() {
               {/* Add new device */}
               {!tailscaleBlocks && !remoteConnected && !connecting && (
                 <section>
-                  {/* WHY "Add device": sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
+                  {/* Sentence case, and the same words in aria-label, titles and hints. */}
                   {pairedDevices.length > 0 && (
                     <SectionLabel className="mb-2">Add device</SectionLabel>
                   )}
-                  {/* WHY the add-device buttons and their how-to line share one card (final-review
-                      #ST-21/#PR-7, the one popup rule): the buttons sat bare on the popup and the
-                      line floated loose at its foot (guide: text that describes a card lives in it).
-                      The line now shows only while there is something to add. */}
+                  {/* The add-device buttons and their how-to line share one card; the line shows only while there
+                      is something to add. */}
                   {!showConnectForm ? (
                     <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
                       <p className="text-2xs text-fg-muted">
@@ -318,13 +302,8 @@ export default function ConnectToDesktopButton() {
                       </Button>
                     </div>
                   ) : (
-                    // The shared first-level card (it was the same look hand-typed, outline missing).
                     <div className={`${CARD_LEVEL_1} space-y-3 p-3`}>
-                      {/* All four fields were the same bg-well / rounded-sm /
-                          focus:border-fg-muted recipe; they're the shared FIELD surface
-                          now (change 20). The Cancel + Save row below stays outside as a
-                          form footer — it sits under the whole form, not beside one
-                          field, so it is NOT an InputGroup. */}
+                      {/* The Cancel + Save row is a form footer under all the fields, not an InputGroup. */}
                       <div>
                         {/* WHY: field captions drop the spaced-caps eyebrow +
                             sentence case (labels batch). */}

@@ -6,14 +6,10 @@ import { plainMessage } from '../utils/ipc-error';
 export type FailAction = (message: string, e: unknown, retry: () => void) => void;
 
 export function useSyncActionFailure() {
-  // WHY (card #134, error inventory Settings rows for Back up all now / Pause / Remove / Edit / Dismiss / rename device /
-  // all-backups toggle): each of these ended in `catch {}`, so a failed action looked like a button that did nothing, and a
-  // failed save looked saved. One notice at the top of the main view says which action failed, with the real reason under
-  // Details and Try again re-running that same action. A success clears it.
+  // A failed action must not look like a dead button: one notice names it, with the reason under Details and Try
+  // again. A success clears it.
   const [actionFailure, setActionFailure] = useState<{ message: string; details?: string; retry: () => void } | null>(null);
-  // N2 (Destin): scroll the failure notice into view when a NEW failure arrives. The effect depends on the notice object, which
-  // is created once per failure, so ordinary re-renders and later successes do not scroll. Reduced motion (the OS setting or the
-  // app's Reduced effects) jumps instead of animating.
+  // Scroll a new failure into view (only the notice object changing triggers it); reduced motion jumps.
   const failureRef = useRef<HTMLDivElement>(null);
   const { reducedEffects } = useTheme();
   useEffect(() => {

@@ -60,11 +60,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   /** Both actions of a general error open the app's bug report, which also collects the logs. */
   onReportIssue: (context?: ReportContext) => void;
 }) {
-  // WHY the controls stay and are disabled rather than hidden: host administration is
-  // refused over the remote socket, so leaving them live means a phone taps them and gets
-  // an error every time; hiding them contradicts contract row R4, which promises Enabled,
-  // Password and Keep awake stay exactly where they are. Disabled, with the reason, is the
-  // only option that is both true and keeps the panel recognisable.
+  // From a remote screen the host refuses these, so they stay visible but disabled, with the reason.
   const [hostOnly, setHostOnly] = useState(false);
   useEffect(() => {
     let live = true;
@@ -121,9 +117,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   }, [open]);
 
   const hasClients = clients.length > 0;
-  // WHY this reads `status` and not `config.enabled`: the indicator used to go green
-  // because the switch was on, so a server whose port never bound still reported Connected
-  // and the reason was only in a log nobody sees.
+  // Read `status`, not `config.enabled`: a switched-on server whose port never bound is not connected.
   const listening = status?.state === 'listening';
   const isFullyConnected = listening && tailscale?.installed && tailscale?.connected;
   const statusText = loading
@@ -140,19 +134,13 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
             ? 'Tailscale not connected'
             : 'Enabled · No Tailscale';
 
-  // Tailscale is the transport under a fully-connected session — the old UI
-  // showed a separate "Tailscale" tag next to the title whenever installed;
-  // folding it into the subtitle only when it adds information (fully
-  // connected) avoids a redundant "Tailscale not connected · Tailscale".
+  // Tailscale is named in the subtitle only when fully connected, to avoid "Tailscale not connected · Tailscale".
   const subtitle = isFullyConnected ? `${statusText} · Tailscale` : statusText;
 
   return (
     <>
       <SettingRow
-        // WHY: the icon slot holds the same 16px outline icon as every other
-        // settings row (a phone with signal waves — "reach this computer from
-        // your phone"); the status dot moved down next to the status line it
-        // describes (Destin, 2026-09-16).
+        // The same 16px outline icon as other rows; the status dot sits next to the status line.
         icon={
           <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
             <rect x="4" y="5" width="10" height="16" rx="2" />
@@ -171,11 +159,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
         onClick={() => setOpen(true)}
       />
 
-      {/* D1, finished: BOTH views use the shell's header and scroll body now.
-          The main view used to paint its own — an h2, a CloseButton, and a
-          scroll-fade wrapper — which is the exact set of things D1
-          exists to own, and the exact set two of SettingsPopup's seven callers
-          got wrong. The body keeps the Dialog's own 16px group gap. */}
+      {/* Both views use the Dialog's own header and scroll body. */}
       <Dialog screen="settings/remote"
         open={open}
         onClose={() => setOpen(false)}
@@ -197,14 +181,8 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                   <LoadingState what="remote access" />
                 ) : (
                   <>
-                    {/* Setup banner — shown when no clients connected. WHY a
-                        headed level-1 card (card-levels sweep, round 2 — this
-                        replaces the fix-batch-2 "no outer box" provisional,
-                        now decided): the intro text sat loose on the popup
-                        background with the status strip below it and nothing
-                        tying them together. One card, headed like "Server",
-                        settles it — the status strip's own bg-inset already
-                        reads as level-2 nested inside. */}
+                    {/* Setup banner, shown while no device is connected: one headed card holding the intro and the
+                        status strip. */}
                     {!hasClients && (
                       <section>
                         <SectionLabel className="mb-2">Status</SectionLabel>
@@ -243,16 +221,11 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
 
                     {/* Server settings */}
                     <section>
-                      {/* WHY SectionLabel + space-y-2 (fix batch 1, 2026-09-24; 8px since popup-spacing#SP-5):
-                          design guide small label (normal case) and Settings
-                          spacing (6px between rows) — was a hand-typed uppercase
-                          eyebrow (mb-3) over rows separated by py-2 wrappers. */}
                       <SectionLabel className="mb-2">Server</SectionLabel>
 
                       <div className="space-y-2">
-                        {/* onClick keeps the whole-row hit target the <label> used
-                            to give this; SettingRow stops the toggle's own click
-                            from bubbling back into it. */}
+                        {/* onClick keeps the whole row clickable; SettingRow stops the toggle's click from reaching
+                            it twice. */}
                         <SettingRow
                           variant="item"
                           title="Enabled"
@@ -269,23 +242,15 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                           <FieldError as="p" size="2xs">{plainReason(enableError)}</FieldError>
                         )}
                         {saveNotices.enabled}
-                        {/* A bind failure was logged and nowhere else. Specific and accurate
-                            when the OS gave us a reason; never a guess. */}
+                        {/* Say why the port did not bind, using the system's reason when there is one. */}
                         {!enableError && status?.state === 'failed' && (
                           <FieldError as="p" size="2xs">
                             {status.reason ? `Not running: ${plainReason(status.reason)}` : 'Not running.'}
                           </FieldError>
                         )}
 
-                        {/* WHY FieldRow, hint above the control (fix batch 1,
-                            2026-09-24 — design guide "Settings" → wide controls
-                            go below the title+hint; decisions.md settings-screens
-                            audit named this row's old shape — hint BELOW the
-                            field — as the exact anti-pattern K2 retired
-                            everywhere else. The Set button stays INSIDE the field
-                            (rule: a text box with its own action). "Saved" and
-                            Generate move to one row under the field instead of
-                            beside the title and below-right of it. */}
+                        {/* A wide control goes under its title and hint (FieldRow); the Set button stays inside the
+                            field. */}
                         <FieldRow title="Password" hint={`At least ${MIN_REMOTE_PASSWORD_LENGTH} characters.`}>
                           <InputGroup size="sm">
                             <InputGroup.Field
@@ -297,12 +262,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               aria-label="Remote access password"
                               disabled={hostOnly}
                             />
-                            {/* WHY a small FILLED button (fix batch 2, 2026-09-26 —
-                                decisions.md "Button inside a text box", settings-
-                                pieces#P-5): a text box's own action is a small filled
-                                button inside the box at the right, like the message
-                                box. It was an outlined button — Destin: "that 'set'
-                                button doesn't match any existing style" (B1-5). */}
+                            {/* A text box's own action is a small filled button inside it. */}
                             <Button
                               size="sm"
                               onClick={onSetPassword}
@@ -311,11 +271,8 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               {passwordStatus === 'saved' ? '✓' : passwordStatus === 'saving' ? '...' : 'Set'}
                             </Button>
                           </InputGroup>
-                          {/* Generate is GONE (Destin, fix batch 1 B1-5: "the generate
-                              button should just be removed").
-                              "Saved", not "Set": the button inside the field already
-                              says Set. Grey, not green (fix batch 2): the guide keeps
-                              status colours out of text. */}
+                          {/* "Saved", not "Set": the button already says Set. Grey, as status colours stay out of
+                              text. */}
                           {config?.hasPassword && (
                             <p className="text-3xs text-fg-muted">Saved</p>
                           )}
@@ -325,12 +282,10 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             <FieldError as="p">Use at least {MIN_REMOTE_PASSWORD_LENGTH} characters.</FieldError>
                           )}
                           {saveNotices.password}
-                          {/* The disconnect warning (2026-09-10 security review, #5). */}
+                          {/* The disconnect warning. */}
                           <p className="text-3xs text-fg-muted">
                             Changing the password disconnects every device; each reconnects with the new one.
                           </p>
-                          {/* A warning is the tinted notice box, not amber text (fix
-                              batch 2 — design guide "Status and notices"). Same words. */}
                           {config?.weakPassword && passwordStatus !== 'too-short' && (
                             <Callout tone="warning">
                               Your current password is short. Consider setting a longer one.
@@ -338,9 +293,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                           )}
                         </FieldRow>
 
-                        {/* Keep awake — level-1 card: was a bare div sitting loose
-                            between Password's card and the background ("sits loose").
-                            variant="nested" matches every other nested track. */}
+                        {/* Keep awake. */}
                         <div className={`${CARD_LEVEL_1} px-3 py-2`}>
                           <div className="flex items-center justify-between mb-1">
                             <span className="text-xs text-fg-2">Keep awake</span>
@@ -360,11 +313,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                       </div>
                     </section>
 
-                    {/* Add device — requires Tailscale running, otherwise tailscale.url is null.
-                        Was a soft-blue tinted outline (bg-blue-500/10 + text-blue-400) that matched
-                        no variant. Destin's call (spec §11.8 A): plain `secondary`. Unlike the
-                        orange billing button, nothing here is a warning — the blue was decorative,
-                        not signal. */}
+                    {/* Add device needs Tailscale running (otherwise there is no url). */}
                     {tailscale?.installed && tailscale?.connected && tailscale?.url && config?.hasPassword && (
                       <Button
                         onClick={() => { onSetShowAddDevice(!showAddDevice); setJustOpenedAddDevice(!showAddDevice); }}
@@ -391,20 +340,15 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               variant="item"
                               icon={<span className={`w-2 h-2 rounded-full shrink-0 ${row.online ? 'bg-green-400' : 'bg-fg-faint'}`} />}
                               title={row.name}
-                              // WHY (card #216): an expired phone is already signed out, so its row says so in
-                              // plain words, sits muted, and offers only "Remove" (no confirm: nothing is lost).
+                              // An expired device is already signed out: it says so, muted, and offers only Remove,
+                              // with no confirm.
                               className={row.expired ? 'opacity-60' : ''}
                               description={row.expired ? `Signed out after ${DEVICE_EXPIRY_DAYS} days unused`
                                 : revoking === row.id
                                 ? 'Unpair this device? It must pair again to reconnect.'
                                 : hostOnly ? `${row.online ? 'Online' : 'Offline'} · unpair on the computer itself`
                                   : `${row.online ? 'Online' : 'Offline'}${lastUsedText(row.online, row.lastSeenAt)}`}
-                              // WHY disabled rather than live on a phone: the host refuses this
-                              // over the remote socket, exactly as it refuses the password. Left
-                              // live, the row vanished from the list while the device kept full
-                              // access — the refusal came back as an ordinary value and nothing
-                              // read it. The refusal is a rejection now, and the button is not
-                              // offered here at all.
+                              // The host refuses Unpair from a remote screen, so the button is disabled there.
                               control={row.expired
                                 ? <Button variant="ghost" size="sm" disabled={hostOnly} aria-label={`Remove ${row.name}`} onClick={() => onUnpairDevice(row.id)}>Remove</Button>
                                 : revoking === row.id
@@ -419,7 +363,6 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                       </section>
                     )}
 
-                    {/* Add device overlay — LEVEL-1 (card-levels sweep). */}
                     {showAddDevice && tailscale?.url && (
                       <section ref={addDeviceRef} className={`${CARD_LEVEL_1} p-3`}>
                         <div className="flex items-center justify-between mb-2">
@@ -438,10 +381,6 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                       <SectionLabel className="mb-2">Tailscale</SectionLabel>
 
                       {tailscale?.installed ? (
-                        // space-y-2 (8px between neighbouring boxes, popup-spacing#SP-5) replaces the
-                        // py-2 each bare row used to carry its own spacing with —
-                        // the rows are carded now, so the gap belongs between
-                        // them, not inside them.
                         <div className="space-y-2">
                           {/* Distinguish "installed and connected" from "installed but VPN off" —
                               previously detection conflated the two and forced the not-installed branch. */}
@@ -459,12 +398,8 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               </RowStatus>
                             }
                           />
-                          {/* WHY the address lives here and not only behind Add device: it
-                              appeared during setup and then disappeared the moment setup
-                              finished, so at the one point a user wants to type it into a
-                              phone there was nowhere to look it up. An IP on its own is not
-                              that address — the port is half of it — which is why this row
-                              replaces the bare IP rather than sitting beside it. */}
+                          {/* The address stays visible after setup, with the port: it is what a user types into a
+                              phone. */}
                           <SettingRow
                             variant="item"
                             title="Address"
@@ -480,15 +415,11 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                           />
                         </div>
                       ) : (
-                        // Level-1 card (round 4): was a bare div, the one row
-                        // under this heading with no card, unlike Status/Address.
                         <div className={`${CARD_LEVEL_1} p-3`}>
                           <p className="text-xs text-fg-muted mb-2">
                             Tailscale is not installed. It creates a secure private network so you can access YouCoded from anywhere.
                           </p>
-                          {/* WHY w-full (fix batch 1, 2026-09-24): the one action
-                              alone on its own row — design guide "a lone action
-                              is full width". */}
+                          {/* A lone action is full width. */}
                           <Button
                             variant="secondary"
                             className="w-full"

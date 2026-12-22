@@ -40,17 +40,14 @@ export function SyncLogSection({ log }: { log: ReturnType<typeof useSyncLog> }) 
           {logLines.length === 0 ? (
             !logError && <div className="text-2xs text-fg-muted px-2 py-3">No sync log entries yet.</div>
           ) : (
-            // WHY two boxes (2026-10-15, the one scroll fade): the fade is a mask, so on the
-            // bordered box it would fade the border and fill too. The outer box frames;
-            // the inner one scrolls and fades the log lines only.
+            // Two boxes: the scroll fade is a mask, so on the bordered box it would fade the border too.
             <div className="rounded-lg bg-inset/40 border border-edge-dim overflow-hidden">
             <div ref={logScrollRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none max-h-48">
               <pre className="text-3xs text-fg-dim font-mono px-2 py-2 whitespace-pre-wrap break-all leading-relaxed">
                 {logLines.map((line, i) => {
                   try {
                     const entry = JSON.parse(line);
-                    // The level in the text colour with a status dot (small-fixes-3#SF3-10):
-                    // "[ERROR]" / "[WARN]" were red / amber words.
+                    // Level in the text colour with a status dot.
                     const levelDot = entry.level === 'ERROR' ? 'bg-red-400'
                       : entry.level === 'WARN' ? 'bg-amber-500'
                       : null;
@@ -69,8 +66,7 @@ export function SyncLogSection({ log }: { log: ReturnType<typeof useSyncLog> }) 
             </div>
             </div>
           )}
-          {/* Outlined, full width (fix batch 2): a follow-up action under a
-              group is never bare text. */}
+          {/* A follow-up action under a group is a full-width outlined button. */}
           <Button
             variant="secondary"
             onClick={() => { void load(); }}

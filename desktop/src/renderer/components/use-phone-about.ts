@@ -3,13 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 /** How long the panel slides in; refreshes wait for it (bridge calls during the slide visibly stuttered it). */
 const SLIDE_MS = 350;
 
-/**
- * The phone app's version and build, for the About row.
- *
- * WHY read once while Settings is still closed, then refresh quietly (Destin, 2026-11-04: Settings "briefly flash[es]
- * 'loading'"): the panel stays mounted while closed, so the answer is there before the first open. `loading` can only
- * be true if Settings is opened before that first read has answered.
- */
+/** The phone app's version and build for About. Read while Settings is still closed so it does not flash
+ * "Loading..."; later opens refresh quietly. */
 export function usePhoneAbout(open: boolean) {
   const [loading, setLoading] = useState(true);
   const [about, setAbout] = useState<{ version: string; build: string } | null>(null);

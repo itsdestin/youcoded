@@ -18,16 +18,13 @@ export interface SyncStatus {
   backends: BackendInstanceStatus[];
   lastSyncEpoch: number | null;
   backupMeta: { last_backup: string; platform: string; toolkit_version: string } | null;
-  // Fix: was string[] — now matches getSyncStatus() which returns SyncWarning[].
   warnings: SyncWarning[];
   syncInProgress: boolean;
   syncingBackendId: string | null;
   copyingBackendIds?: string[];
   syncedCategories: string[];
-  // Per-device sync recency: key = device machineId (= the row's `d.id`), value =
-  // epoch-ms of that device's most recent successful sync. Carried over the
-  // SyncHub Durable Object (never git). Optional — an older main process that
-  // doesn't populate it makes device rows fall back to the launch-time value.
+  // Per device: key is its machineId, value the epoch-ms of its last successful sync. Optional; without it rows fall
+  // back to the launch-time value.
   lastSyncByDevice?: Record<string, number>;
 }
 

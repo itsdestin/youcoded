@@ -11,25 +11,15 @@ import { quantOptionKey } from '../../shared/model-manager-types';
 import { SizeAndFit, activeDownload, DownloadProgressRow, type QuantWithFit, LocalBrandMark } from './local-model-fit';
 import { LocalModelRow } from './LocalModelRow';
 
-// The few quants a non-technical user should see first (spec §4 — a raw 15–24
-// row list is hostile). Everything else hides behind "Show all N".
+// The few quants shown first; the raw list is long. The rest is behind "Show all N".
 const RECOMMENDED_QUANTS = new Set(['UD-Q4_K_XL', 'Q4_K_M', 'Q8_0']);
-// WHY case-folded: some publishers (Mungert, Google's QAT repos) write quants in
-// lowercase (`q4_k_m`), which the parser now keeps verbatim. Without folding,
-// those repos would never show a recommended quant and the one-click download
-// would pick the smallest file instead.
+// Case-folded: some publishers write quants in lowercase, which the parser keeps.
 const isRecommendedQuant = (quant: string) => RECOMMENDED_QUANTS.has(quant.toUpperCase());
 
 const key = (repo: string, quant: string) => `${repo}::${quant}`;
 
-/**
- * The Models card — search, installed and recommended, with its own data.
- *
- * WHY it is its own export (first-run local models, round 3 review B-3, Destin
- * 2026-09-14: "this list should match the search/list provided in the assistant
- * settings -> local models download screen"): first-run's "Choose a different
- * model" renders THIS component, so the two lists cannot drift apart.
- */
+/** The Models card with its own data. Its own export because first-run's "Choose a different model" renders it, so
+ * the two lists cannot drift apart. */
 export function LocalModelBrowser() {
   const supported = window.claude?.native?.supported === true;
 
@@ -43,9 +33,7 @@ export function LocalModelBrowser() {
   const [curated, setCurated] = useState<CuratedModel[] | null>(null);
   const [installed, setInstalled] = useState<InstalledLocalModel[] | null>(null);
 
-  // WHY the two reads' failures are kept (error inventory 2026-09-10, Settings rows 59 and 96): a failed
-  // read became an empty list, so "Installed" and "Recommended" silently vanished and downloaded models
-  // looked gone. Lists already on screen stay (they are real); the failure is shown above them.
+  // A failed read is kept and shown above the lists already on screen; an empty list would look like lost models.
   const [installedError, setInstalledError] = useState<string | null>(null);
   const [curatedError, setCuratedError] = useState<string | null>(null);
 
@@ -68,16 +56,14 @@ export function LocalModelBrowser() {
     const seen = new Set<string>();
     const off = window.claude.models.onDownloadProgress((p: DownloadProgress) => {
       setDownloads((prev) => ({ ...prev, [p.downloadId]: p }));
-      // Refresh on the FIRST event for a download (a brand-new one has no row in
-      // the list yet) and on every terminal state (spec §3.5a). No race: the
-      // manifest is written synchronously inside start(), before any event.
+      // Refresh on a download's first event (it has no row yet) and on every terminal state. The manifest is written
+      // before any event, so there is no race.
       const first = !seen.has(p.downloadId);
       seen.add(p.downloadId);
       if (first || p.state === 'done' || p.state === 'error' || p.state === 'cancelled') {
         void refreshInstalled();
       }
     });
-    // Adding or removing a model folder changes what is installed (card #333).
     const offFolders = onModelFoldersChanged(() => { void refreshInstalled(); });
     return () => { off(); offFolders(); };
   }, [supported, refreshInstalled, loadCurated]);
@@ -145,15 +131,8 @@ function ModelBrowser({
 
   // Installed (filtered) + in-progress / partial downloads.
   const installedFiltered = (installed ?? []).filter((m) => matches(m.id, m.quant, m.quantDescription));
-  // A download and its disk row are ONE row — matched on repo + quant, both of
-  // which a row carries from its manifest (spec §3.5a). The NEWEST event wins,
-  // in any state: ulids sort by creation time, so after Resume the fresh
-  // attempt's events replace the failed attempt's error line.
-  //
-  // COMPLETE rows are matched too, since T15: a vision model's weights finish
-  // before its projector does, so the row that has to show that second leg's
-  // progress is a complete one. The pair can only ever name one row — repo +
-  // quant fixes the filenames, and so the model id.
+  // A download and its disk row are one row, matched on repo + quant; the newest event wins. Complete rows match too:
+  // a vision file downloads after the weights.
   const progressFor = (m: InstalledLocalModel): DownloadProgress | undefined =>
     m.repo
       ? Object.values(downloads)
@@ -176,20 +155,15 @@ function ModelBrowser({
   const toggle = (repo: string) => setExpandedRepo((cur) => (cur === repo ? null : repo));
 
   return (
-    // Change 25: in-panel row surface, matching EngineCard and "Other local
-    // apps" — the three are siblings in this panel and shared one class string.
-    // Card-levels sweep (2026-09-27): this is the LEVEL-1 card.
+    // A level-1 card, matching EngineCard and "Other local apps".
     <div className={`${CARD_LEVEL_1} px-3 py-2.5`}>
       <p className="text-xs text-fg font-medium mb-2.5">Models</p>
 
-      {/* Card #333: when downloads are set to go to a drive that is unplugged, say so here, by name. */}
+      {/* Says when the download drive is unplugged, by name. */}
       <DownloadFolderNotice />
 
       {/* Search — filters recommended/installed locally, searches Hugging Face. */}
-      {/* Change 77: the clear-X was already an inside-the-field action, faked with
-          `absolute` positioning plus a hand-tuned pr-8 to keep the text off it.
-          InputGroup makes it a real inline child, so the reserved space can no
-          longer drift out of sync with the icon. */}
+      {/* The clear ✕ is a real inline child of the field, so its space cannot drift from the icon. */}
       <InputGroup className="w-full mb-3">
         <InputGroup.Field
           value={query}
@@ -220,8 +194,6 @@ function ModelBrowser({
           {/* Installed (+ in-progress) */}
           {installedFiltered.length > 0 && (
             <div className="space-y-2">
-              {/* WHY SectionLabel (fix batch 1, 2026-09-24): design guide small
-                  label — normal case, no letter-spacing. */}
               <SectionLabel>Installed</SectionLabel>
               {installedFiltered.map((m) => (
                 <LocalModelRow key={m.id} model={m} progress={progressFor(m)} onRefresh={onRefreshInstalled} />
@@ -282,13 +254,8 @@ function ModelBrowser({
   );
 }
 
-// One model repo — used for both recommended (autoResolve) and Hugging Face
-// (resolve-on-expand) rows. Collapsed: name + a quick Download of the default
-// quant. Expanded: the full quant list (recommended-first, "Show all N").
-//
-// Exported (named) for the same reason SizeLine and LocalModelRow are: a test
-// can pin this card's page structure without booting the whole section and its
-// models API.
+// One model repo, recommended or from Hugging Face: collapsed with a quick Download, expanded with every quant.
+// Exported so a test can pin its structure.
 export function RepoCard({
   repo, label, sub, preferredQuant, autoResolve, downloads, quantOptsByKeyRef, expanded, onToggle,
 }: {
@@ -337,7 +304,7 @@ export function RepoCard({
     : undefined;
   const dl = chosen ? activeDownload(downloads, repo, chosen) : undefined;
 
-  // Card #45: a Gemma model asks first (Cancel / Download); everything else starts at once.
+  // A Gemma model asks first; everything else starts at once.
   const gemmaGate = useGemmaTermsGate(repo, true);
   const startDefault = () => gemmaGate.ask(() => void startDefaultNow());
   const startDefaultNow = async () => {
@@ -354,23 +321,12 @@ export function RepoCard({
   const hiddenCount = (quants ?? []).length - visible.length;
 
   return (
-    // Card-levels sweep (2026-09-27): nested inside the "Models" level-1 card
-    // above (ModelBrowser), so this is LEVEL-2 — was quietly wearing the same
-    // `bg-inset/50` as its own parent (a box-inside-box the same look hid).
+    // Nested inside the "Models" card, so level 2.
     <div className={`${CARD_LEVEL_2} px-3 py-2.5`}>
       <div className="flex items-start gap-2">
-        {/* Round 2 (P-1 note): the expand affordance is the same right-hand chevron every
-            navigating row has, turned down while open — never a leading "›" text toggle. */}
-        {/* WHY this expand trigger is a <div role="button"> and not a <button>:
-            the size figure inside it is itself a button (it opens the "What this
-            needs" bubble), and a button inside a button is invalid HTML. The
-            browser silently rearranges the page when it sees one — React printed
-            two errors every time Model Providers opened — and the inner button
-            can stop receiving its own presses, which would take the size
-            breakdown with it. Same shape SkillCard.tsx already uses for its
-            favourite star. The keyboard handler checks the event came from this
-            row itself, so pressing Enter on the size figure opens the bubble
-            instead of collapsing the card underneath it. */}
+        {/* A chevron turned down while open. */}
+        {/* A div role="button", not a button: the size figure inside is a button, and buttons cannot nest. The key
+            handler checks the event came from this row. */}
         <div
           role="button"
           tabIndex={0}
@@ -392,8 +348,7 @@ export function RepoCard({
             {chosen && (
               <SizeAndFit q={chosen} testId="repo-size-line" />
             )}
-            {/* Grey, not amber (fix batch 2): the guide keeps status colours out
-                of text; the Retry box opens when the row is expanded. */}
+            {/* Grey text; the Retry box opens when the row is expanded. */}
             {loadState === 'error' && quants === null && (
               <p className="text-3xs text-fg-muted mt-0.5">Couldn't reach Hugging Face — expand to retry</p>
             )}
@@ -412,18 +367,13 @@ export function RepoCard({
       </div>
       {gemmaGate.dialog}
       {dl && <DownloadProgressRow dl={dl} />}
-      {/* WHY ErrorState (small-fixes-1): this was a red box with nothing to press. The guide's
-          rule is that a failed action's notice takes the place of the button it came from and
-          carries Try again itself (guide "Status and notices"; the plugin page's failed
-          install is the same shape), so Download hides while it shows. */}
+      {/* The failure takes Download's place and carries Try again. */}
       {dlError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={dlError} onRetry={() => void startDefault()} />}
 
       {/* Expanded: the full quant list. */}
       {expanded && (
         <div className="mt-2 pl-5">
           {loadState === 'loading' && <p className="text-3xs text-fg-muted px-1">Loading versions…</p>}
-          {/* WHY ErrorState, not an underlined text link (fix batch 1
-              addendum, 2026-09-24): Retry is a real button, never bare text. */}
           {loadState === 'error' && (
             <ErrorState
               variant="inline"
@@ -436,9 +386,7 @@ export function RepoCard({
               {visible.map((qq) => (
                 <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} />
               ))}
-              {/* WHY outlined (guide: secondary actions are outlined, never
-                  bare text — "Show more" is named explicitly): was a
-                  hand-rolled underline-on-hover text button. */}
+              {/* A secondary action is an outlined button, never bare text. */}
               {!showAll && hiddenCount > 0 && (
                 <Button variant="secondary" size="sm" onClick={() => setShowAll(true)}>
                   Show all {(quants ?? []).length}
@@ -458,7 +406,7 @@ function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFi
   // must reach the user instead of vanishing into an unhandledrejection.
   const [dlError, setDlError] = useState<string | null>(null);
 
-  // Card #45: a Gemma model asks first (Cancel / Download); everything else starts at once.
+  // A Gemma model asks first; everything else starts at once.
   const gemmaGate = useGemmaTermsGate(repo);
   const startDownload = () => gemmaGate.ask(() => void startDownloadNow());
   const startDownloadNow = async () => {
@@ -471,10 +419,7 @@ function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFi
   };
 
   return (
-    // Card-levels sweep: nested inside a RepoCard (level-2), so this reuses
-    // level-2 too rather than the retired one-off `bg-well` look — a third
-    // visual level isn't earned here, it's the same "nested box" job one
-    // layer deeper.
+    // Nested in a RepoCard, at the same level 2.
     <div className={`${CARD_LEVEL_2} px-2 py-1.5`}>
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">

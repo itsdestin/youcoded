@@ -15,12 +15,8 @@ export function SyncWarningsSection({ warnings, openDetails, setOpenDetails, onD
   return (
     <div>
       <SectionLabel className="mb-2">Warnings</SectionLabel>
-      {/* WHY Callout with actions (fix batch 2, 2026-09-26 — design guide
-          "Status and notices", decisions.md P-2): each warning is the one
-          tinted notice box, title in its colour, text grey, and its buttons
-          INSIDE it at the right. It was a hand-rolled tinted card with a
-          bare "Show error details" triangle and Fix/Dismiss at the LEFT.
-          Order: outlined buttons first, the filled fix last (far right). */}
+      {/* Each warning is one tinted notice with its buttons inside at the right: outlined first, the filled fix
+          last. */}
       <div className="space-y-1.5">
         {warnings.map((w) => {
           const detailsKey = `${w.code}:${w.backendId ?? ''}`;
@@ -54,11 +50,8 @@ export function SyncWarningsSection({ warnings, openDetails, setOpenDetails, onD
             <Callout
               key={detailsKey}
               tone={isSyncAlarm(w) ? 'danger' : w.level === 'danger' ? 'info' : 'warning'} // never set up: calm, not red (isSyncAlarm)
-              // WHY 'below' only for the four backup-settings notices (Destin, backup-fixes deck U-3..U-6: "put dismiss /
-              // button at bottom right"): the words run full width and the button sits at the bottom right. Every other
-              // warning keeps the side-by-side default. Callout already offered this option; nothing shared changed.
-              // WHY an exact list, not "starts with CONFIG_": CONFIG_MISSING (the backup tool's own config warning) shares
-              // the prefix and was never part of that request, so a prefix test quietly restyled it too.
+              // Only the four backup-settings notices put buttons below. An exact list: CONFIG_MISSING shares the
+              // prefix and is not one of them.
               actionsPlacement={['CONFIG_RESTORED', 'CONFIG_SALVAGED', 'CONFIG_DAMAGED', 'CONFIG_WRITE_FAILED'].includes(w.code) ? 'below' : 'right'}
               title={w.title}
               actions={actions}

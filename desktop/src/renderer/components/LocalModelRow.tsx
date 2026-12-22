@@ -21,11 +21,8 @@ function percentOf(onDisk: number, total: number | null): number | null {
   return Math.min(100, Math.round((onDisk / total) * 100));
 }
 
-/** The name a person recognises, with the two machine suffixes stripped:
- *  the quality tag (now shown on its own line below) and the -00001-of-00004
- *  split marker (a split model is ONE model; its part count already appears in
- *  the progress line while it downloads). "Qwen3.5-9B-Q8_0" → "Qwen3.5-9B".
- *  Destin, 2026-08-27: quality belongs on the detail line, not in the title. */
+/** The model's name without the quality tag and the -00001-of-00004 split marker: a split model is one model, and
+ * quality shows on the detail line. */
 function displayName(model: InstalledLocalModel): string {
   let name = stripSplitSuffix(model.id);
   if (model.quant) {
@@ -36,15 +33,7 @@ function displayName(model: InstalledLocalModel): string {
   return name || model.id;
 }
 
-/* The coloured banner strip that used to run across the top of a row that was
- * not simply "finished" (green Downloading/Verifying, amber "Download
- * interrupted", red "Damaged") — and the mask geometry that curved it into the
- * card's corners — is GONE (fix batch 2, 2026-09-26). Destin: "these top
- * banners are still unlike anything else in the app. it should match other
- * existing warning/error styles" (fix batch 1, B1-3); decisions.md "Problem on
- * a list item" (settings-pieces#P-4): the shared warning/error box INSIDE the
- * item's card, the item's options inside that box, no coloured strips. A live
- * download now says "Downloading"/"Verifying" in its progress line instead. */
+/* A problem shows as a notice box inside the row's card, with its options inside it. */
 
 // Exported (named) so tests can pin each row state without booting the whole
 // LocalModelsSection (which needs the full models API mocked).
@@ -52,15 +41,13 @@ export function LocalModelRow({
   model, progress, onRefresh,
 }: {
   model: InstalledLocalModel;
-  /** The NEWEST download-progress event for this model this session, in ANY
-   *  state — matched on repo + quant by the parent (spec §3.5a). Undefined
-   *  when nothing has been downloaded this session. */
+  /** The newest download event for this model this session, in any state. Undefined when nothing was downloaded. */
   progress?: DownloadProgress;
   onRefresh: () => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
-  // Card #333: a model in a folder the user ADDED asks in a popup that names the drive and lists the files
-  // (approved). The app's own folder keeps the in-row ask.
+  // A model in a folder the user added is deleted through a popup naming the drive and files; the app's own folder
+  // asks in the row.
   const [popupOpen, setPopupOpen] = useState(false);
   const inAddedFolder = !!model.folder;
   const away = !!model.folder && !model.folder.connected;
@@ -68,30 +55,22 @@ export function LocalModelRow({
   const [busy, setBusy] = useState(false);
   // Failures of the buttons on this row (resume refused, delete failed).
   const [actionError, setActionError] = useState<string | null>(null);
-  // Which button failed, so its notice can carry Try again for that same thing (small-fixes-1:
-  // the box used to have nothing to press). Resume's failure already sits in the interrupted
-  // notice, beside its own Resume button.
+  // Which button failed, so its notice can offer Try again for that.
   const [failedAction, setFailedAction] = useState<'vision' | 'delete' | 'resume' | null>(null);
   // A download failure with no button to retry it opens the bug report (never a guessed fix).
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
-  // Per-model Settings disclosure (deck Q-2 pick a) — collapsed by default so a
-  // non-developer sees the row exactly as before; the controls inside each carry
-  // an (i). Only a complete model has settings to offer.
+  // Per-model Settings, closed by default; only a complete model has any.
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Photo-only build: one row (the fixture with a load-failure state, the
   // richest Settings dialog) opens by name — every row registers the same
   // name, so only that one is `enabled`.
   useScreenOpen('settings/assistant/local/model-settings', () => setSettingsOpen(true), undefined, model.id === 'Qwen3.5-9B-Q8_0');
 
-  // S-3: fetch the vision file for a model whose family has one. Progress then
-  // arrives on the same download stream as any other download for this row.
+  // Fetches the vision file; progress arrives on the usual download stream.
   const addVision = async () => {
     setBusy(true);
     setActionError(null);
-    // plainMessage, not e.message: Electron wraps the reason in "Error invoking
-    // remote method 'models:add-vision': …", and the reason here is often the
-    // operating system's own words about a file it could not move — which the
-    // user needs, and cannot find behind the prefix.
+    // plainMessage, not e.message: Electron wraps the reason, which is often the operating system's own words.
     try { await window.claude.models.addVision(model.id); await onRefresh(); }
     catch (e) { setActionError(plainMessage(e, 'Could not add vision to this model.')); setFailedAction('vision'); }
     finally { setBusy(false); }
@@ -103,26 +82,18 @@ export function LocalModelRow({
   const total = live ? live.totalBytes : model.totalSizeBytes;
   const pct = percentOf(onDisk, total);
 
-  // A stopped download is a PROBLEM on this item, shown as the shared notice box
-  // inside the card with the item's options in it (fix batch 2 — decisions.md
-  // P-4). Not while a download is live (it is moving again) or while the
-  // delete confirmation is up (that has its own box).
+  // A stopped download is a problem: shown in a notice with its options. Not while live again or while the delete
+  // confirmation is up.
   const problem: 'interrupted' | 'damaged' | null = live ? null
     : model.status === 'unfinished' ? 'interrupted'
     : model.status === 'untraceable' ? 'damaged'
     : null;
 
-  // WHY a download's own failure is read from the progress stream: resume()
-  // returns the moment the download STARTS, so a click handler never sees an
-  // HTTP error or an integrity failure — those arrive later as an 'error'
-  // event, and this line is the only place that message reaches the user.
+  // resume() returns when the download starts, so a later failure only arrives on the progress stream.
   const downloadError = progress?.state === 'error' ? (progress.message ?? 'Download failed') : null;
   const error = actionError ?? downloadError;
 
-  // Every catch in this file goes through plainMessage, not e.message: Electron
-  // wraps the real reason in "Error invoking remote method '<channel>': Error: …",
-  // and these lines are the ONLY place the real reason (the disk guard's number,
-  // Hugging Face's status, the OS's word about a file) reaches the user.
+  // Every catch here uses plainMessage: these lines are the only place the real reason reaches the user.
   const resume = async () => {
     setBusy(true);
     setActionError(null);
@@ -131,7 +102,6 @@ export function LocalModelRow({
       await onRefresh();
     } catch (e) {
       // Surface the real refusal (disk guard, already downloading, no manifest).
-      // A resume that silently did nothing was the original PartialRow bug.
       setActionError(plainMessage(e, 'Could not resume the download.'));
       setFailedAction('resume');
     } finally {
@@ -143,11 +113,8 @@ export function LocalModelRow({
     setBusy(true);
     setActionError(null);
     try {
-      // If the event stream still shows this download running, stop it and AWAIT
-      // the 'cancelled' event FIRST — removing the .partial out from under an
-      // open write stream races. The row hides Delete while a download is live
-      // (Destin, 2026-08-27), so this is the guard for a STALE stream: progress
-      // events lag the real download, and a click can land inside that window.
+      // Progress events lag, so a download may still be live: cancel it and await 'cancelled' before removing the
+      // .partial, or it races the open write stream.
       if (live) {
         await new Promise<void>((resolve) => {
           const off = window.claude.models.onDownloadProgress((p: DownloadProgress) => {
@@ -158,8 +125,7 @@ export function LocalModelRow({
           setTimeout(() => { off(); resolve(); }, 5000);
         });
       }
-      // A model in an added folder sends the names the popup SHOWED; main refuses if the fresh list differs,
-      // so nothing is removed that the user was not shown (code review F8).
+      // Send the file names the popup showed; main refuses if its fresh list differs.
       await window.claude.models.delete(model.id, model.folder && model.files ? model.files.map((f) => f.name) : undefined);
       setConfirming(false);
       setPopupOpen(false);
@@ -174,24 +140,14 @@ export function LocalModelRow({
     }
   };
 
-  // Quality tag + its plain-language gloss, now a line of its own for EVERY
-  // state — an interrupted download used to be the only row that never said
-  // which version of the model it was (Destin, 2026-08-27).
+  // The quality tag and its plain gloss, shown for every state.
   const quality = [model.quant, model.quantDescription].filter(Boolean).join(' · ');
 
-  // A bar is drawn whenever a download is short of its total — at rest as well
-  // as in flight. A paused download used to render its progress as grey text
-  // while the same row mid-download got a bar, which made the state hardest to
-  // see exactly when it mattered most.
+  // A bar whenever a download is short of its total, moving or paused.
   const showBar = Boolean(live) || (model.status === 'unfinished' && pct != null);
 
-  // The progress numbers ride ABOVE the bar, centred on it, rather than sitting
-  // under the model name (Destin, 2026-08-27): they describe the bar, so they
-  // belong with it. A row with no bar has nothing to caption, and shows its size
-  // under the name as before.
-  // WHY the state word leads the line (fix batch 2): the banner that used to
-  // name a live download ("Downloading" / "Verifying") is gone, so the line
-  // over the bar says it instead — same word, normal grey text.
+  // The progress line sits above the bar it describes and leads with the state word. A row with no bar shows its size
+  // under the name.
   const liveWord = live ? (live.state === 'verifying' ? 'Verifying' : 'Downloading') : null;
   const progressText = showBar
     ? (liveWord ? `${liveWord} · ` : '')
@@ -204,52 +160,36 @@ export function LocalModelRow({
     : `${gb(model.sizeBytes)} downloaded`;
 
   return (
-    // No coloured border or strip any more (fix batch 2): every row is the same
-    // plain card; a problem shows as the notice box inside it, below.
-    // Card-levels sweep: nested inside the "Models" level-1 card, so LEVEL-2.
-    // A model on a drive that is not plugged in stays in its place, dimmed, saying so, with no buttons
-    // (approved); it returns to normal by itself when the drive is back.
+    // Every row is the same plain level-2 card. A model on an unplugged drive stays, dimmed, with no buttons, until
+    // the drive returns.
     <div className={`${CARD_LEVEL_2}${away ? ' opacity-60' : ''}`} data-away={away ? 'true' : undefined}>
       <div className="px-3 pt-2 pb-2">
         <div className="flex items-center justify-between gap-3">
           <LocalBrandMark id={model.id} />
           <div className="min-w-0 flex-1">
-            {/* title= carries the full id on hover: the name is truncated by the
-                buttons beside it, and the tail is what tells two builds apart.
-                Native title is the app's documented tool for a plain hover hint
-                (ui/AnchorTip.tsx header). */}
+            {/* title= gives the full id: the name is truncated, and its tail tells builds apart. */}
             <Tooltip text={model.id}>
               <p className="text-xs text-fg font-medium truncate flex items-center gap-1.5">
                 <span className="truncate">{displayName(model)}</span>
-                {/* S-3 / round-2 P-6: an eye for a model that sees images, a page for
-                    text-only; the words live in the hover bubble. */}
+                {/* An eye for vision, a page for text only; the words are in the hover bubble. */}
                 {model.status === 'complete' && <ModalityMark vision={model.vision ?? 'none'} />}
               </p>
             </Tooltip>
             {subtitle && <p className="text-3xs text-fg-muted">{subtitle}</p>}
-            {/* Its own line, in full — Destin, 2026-08-27 (A3). It is free to wrap;
-                the room came from the detail line above, which handed its state
-                word ("Downloading…") to the progress line over the bar. */}
+            {/* Its own line, free to wrap. */}
             {quality && <p className="text-3xs text-fg-muted">{quality}</p>}
-            {/* S-3: "Add vision (0.9 GB)" — the projector this download never fetched.
-                One step: download it and move the model into its own folder so the
-                engine pairs the two. A text line under the name rather than a third
-                button: three buttons beside the name squeezed it to one letter at
-                the dialog's width (seen in the first workbench capture). */}
-            {/* WHY a small outlined Button (fix batch 2 — decisions.md "Follow-up
-                actions"): underlined text is only for a link inside a sentence,
-                never for an action. Still under the name, for the same reason. */}
+            {/* "Add vision" downloads the missing file and moves the model into its own folder. A line under the
+                name, as a third button would squeeze the name. */}
+            {/* An action is a small outlined button, never underlined text. */}
             {model.status === 'complete' && model.vision === 'available' && !live && !confirming && !(failedAction === 'vision' && actionError) && (
               <Button variant="secondary" size="sm" onClick={() => void addVision()} disabled={busy} className="mt-1">
                 {busy ? 'Adding vision…' : `Add vision${model.visionBytes ? ` (${gb(model.visionBytes)})` : ''}`}
               </Button>
             )}
           </div>
-          {/* The row's own buttons at the right. A stopped download has none
-              here: its Resume/Delete moved INTO its notice box below. */}
-          {/* WHY at the right (Destin, after-build walkthrough): the "<drive> not connected" pill sits where
-              Settings/Delete sit on a normal row, vertically centred like them, so the name line stays clean.
-              It may shrink (and truncate) before it squeezes the name on a narrow screen. */}
+          {/* A stopped download has no buttons here; they are inside its notice. */}
+          {/* The "not connected" pill sits where the buttons normally do, and truncates before it squeezes the
+              name. */}
           {away && (
             <div className="flex items-center shrink min-w-0 max-w-[45%]" data-testid="away-pill">
               <Pill tone="warning" dot className="min-w-0 !shrink"><span className="truncate">{model.folder!.name} not connected</span></Pill>
@@ -257,8 +197,7 @@ export function LocalModelRow({
           )}
           {!confirming && !problem && !away && (
             <div className="flex items-center gap-1.5 shrink-0">
-              {/* Outlined, not bare text (fix batch 2 — decisions.md "Secondary
-                  buttons", final#F-2: never bare text beside another button). */}
+              {/* Outlined: never bare text beside another button. */}
               {model.status === 'complete' && !live && (
                 <Button
                   variant="secondary"
@@ -271,11 +210,8 @@ export function LocalModelRow({
                 </Button>
               )}
               {live ? (
-                // The ONLY control while bytes are moving. "Pause" rather than
-                // "Cancel" because every downloaded byte is kept — that is the
-                // whole point of this feature (Destin, 2026-08-27). Delete is
-                // deliberately absent here: two stop-shaped buttons differing
-                // only in whether you lose 74 GB is a mistake waiting to happen.
+                // The only control while downloading. "Pause" because every byte is kept; no Delete, which looks
+                // alike but loses them.
                 <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(live.downloadId)}>
                   Pause
                 </Button>
@@ -296,17 +232,7 @@ export function LocalModelRow({
           </div>
         )}
 
-        {/* WHY a notice box with the options inside it (fix batch 2, 2026-09-26
-            — decisions.md "Problem on a list item", settings-pieces#P-4): the
-            shared warning/error box sits INSIDE the item's card, its text grey,
-            and the item's own options (Resume, Delete) sit inside it at the
-            right — outlined Delete first, the filled Resume last. It replaces the
-            amber "Download interrupted" / red "Damaged" strips across the top of
-            the card. Delete stays danger-outline: it throws away downloaded
-            bytes. A failed Resume/Delete shows its reason in the same box.
-            The damaged explanation used to hide behind an (i) and a "Why can't
-            this be resumed?" line; it is the box's text now, so there is no
-            separate explanation link. */}
+        {/* The notice holds the row's options, outlined Delete then filled Resume, and any failure of theirs. */}
         {problem && !confirming && (
           <Callout
             tone={problem === 'damaged' ? 'danger' : 'warning'}
@@ -356,18 +282,13 @@ export function LocalModelRow({
             </div>}
           </div>
         )}
-        {/* WHY ErrorState (small-fixes-1): this was a red box with nothing to press — a dead end
-            (error-message-standards "Every error state offers an action"). Each failure carries
-            Try again for the button it came from, which hides meanwhile (the plugin page's failed
-            install is the same shape). A download that failed later, with no button to repeat
-            it, offers Report bug. A stopped download's error is shown inside its own notice box
-            above instead (fix batch 2), not twice. */}
+        {/* Each failure offers Try again for its button (hidden meanwhile); one with no button to repeat offers
+            Report bug. A stopped download's error is in its notice instead. */}
         {error && !popupOpen && !(problem && !confirming) && (() => {
           const retry = actionError && failedAction === 'vision' ? () => void addVision()
             : actionError && failedAction === 'delete' ? () => void remove()
             : actionError && failedAction === 'resume' ? () => void resume()
-            // A download that failed after it started: which download it was is not known here,
-            // so no Try again is guessed — the row's own buttons stay, plus Report bug.
+            // Which download failed is not known here, so offer Report bug rather than guess a retry.
             : null;
           const keep = actionError && failedAction === 'delete' && confirming
             ? [{ label: 'Keep', onClick: () => { setConfirming(false); setActionError(null); setFailedAction(null); } }]
@@ -383,8 +304,7 @@ export function LocalModelRow({
         )}
         <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
 
-        {/* Round 2 P-14 (Destin): the settings open in a small dialog on its own layer,
-            not inline under the row. */}
+        {/* Settings open in a dialog on its own layer. */}
         {settingsOpen && (
           <ModelSettingsDialog open modelId={model.id} name={displayName(model)} onClose={() => setSettingsOpen(false)} />
         )}
@@ -393,10 +313,8 @@ export function LocalModelRow({
   );
 }
 
-/** The delete ask for a model in a folder the user added (card #333, popup chosen in the design deck): names
- *  the drive, the folder, and EVERY file that will be removed with its size, then Keep or a red button that
- *  carries the total. The list is the one main computed with the model and removes exactly - nothing else on
- *  the drive is touched. */
+/** Delete for a model in an added folder: names drive, folder and every file with its size. The list is the one
+ * main computed and removes exactly. */
 function DeleteFromFolderDialog({ model, busy, error, onKeep, onDelete }: {
   model: InstalledLocalModel; busy: boolean; error: string | null; onKeep: () => void; onDelete: () => void;
 }) {
@@ -420,8 +338,7 @@ function DeleteFromFolderDialog({ model, busy, error, onKeep, onDelete }: {
   );
 }
 
-/** P-6: the modality mark beside an installed model's name — an eye when it sees
- *  images, a page when it is text-only — with the words in a hover bubble. */
+/** The mark beside a model's name: an eye for vision, a page for text only, with a hover bubble. */
 function ModalityMark({ vision }: { vision: 'ready' | 'available' | 'none' }) {
   const sees = vision === 'ready';
   const icon = sees ? (

@@ -4,8 +4,7 @@ import { createPortal } from 'react-dom';
 import { useEscClose } from '../hooks/use-esc-close';
 import { CARD_LEVEL_1, Dialog, SectionLabel } from './ui';
 
-// WHY groups (nothing-bare#NB-3/NB-4): a label above every card, never a card straight
-// under the popup title, and the table split into small labelled groups.
+// Grouped, with a label above every card.
 const SHORTCUT_GROUPS: { label: string; rows: { keys: string; description: string }[] }[] = [
   { label: 'Views', rows: [
     { keys: 'Ctrl + `', description: 'Toggle between chat and terminal' },   // P-7: 'view' trimmed so the label holds one line at 420px
@@ -35,13 +34,8 @@ export default function ShortcutsPopup({ open, onClose }: { open: boolean; onClo
   if (!open) return null;
   return createPortal(
     <>
-      {/* P-8/P-7 (2026-08-28): was size="prompt" (340px) with its own header and
-          scrollBody={false} — at that width four labels wrapped to two lines AND
-          the last three of the thirteen rows fell outside the dialog's 476px cap
-          with no scroll region anywhere, so they could never be read. The shared
-          header + scrolling body (scrollBody defaults true) fixes the reachability;
-          "panel" (420px) stops the wrapping. The grid keeps the key chips in their
-          own column so a long label can never push one out of line. */}
+      {/* "panel" width and the dialog's scrolling body: narrower, labels wrap and the last rows cannot be reached.
+          The grid keeps key chips in their own column. */}
       <Dialog screen="settings/shortcuts" open onClose={onClose} size="panel" title="Keyboard shortcuts">
         {SHORTCUT_GROUPS.map((g) => (
           <section key={g.label}>
