@@ -151,6 +151,17 @@ describe('artifact tool-use tracker', () => {
     });
   });
 
+  it('MakeDocument is recorded as a new file only once it worked', () => {
+    const { tracker, appendVersion } = makeTracker();
+    tracker.handle(toolUse(1, { tool: 'MakeDocument', toolUseId: 'bad', path: 'bad.docx' }));
+    tracker.handle(toolUse(2, { tool: 'MakeDocument', toolUseId: 'good', path: 'budget.xlsx' }));
+    expect(appendVersion).not.toHaveBeenCalled();
+    tracker.handle(toolResult('bad', { isError: true }));
+    tracker.handle(toolResult('good'));
+    expect(appendVersion).toHaveBeenCalledTimes(1);
+    expect(appendVersion).toHaveBeenCalledWith(ROOT, 'sess-1', expect.objectContaining({ path: 'budget.xlsx', type: 'create', toolUseId: 'good' }));
+  });
+
   describe('SendUserFile → delivered versions', () => {
     it('records nothing on the call and one delivered version per file on the successful result', () => {
       const { tracker, appendVersion } = makeTracker();

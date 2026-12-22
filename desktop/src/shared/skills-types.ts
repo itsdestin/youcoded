@@ -6,7 +6,8 @@ import type { FeaturedData, PackageInfo } from './types';
 export type InstallResult =
   // `commit`: the upstream sha installed (when the catalog listed one), so Update tells "repo moved" from
   // "version bumped".
-  | { status: 'installed'; type?: 'plugin' | 'prompt'; commit?: string }
+  // `keptCopy`: an update found the folder changed (or unknown) and set the old one aside here.
+  | { status: 'installed'; type?: 'plugin' | 'prompt'; commit?: string; keptCopy?: string }
   | { status: 'already_installed'; via: string; type?: 'plugin' | 'prompt' }
   | { status: 'failed'; error: string; type?: 'plugin' | 'prompt' }
   | { status: 'installing'; type?: 'plugin' | 'prompt' };
@@ -14,7 +15,7 @@ export type InstallResult =
 /** A removed plugin/prompt, or the refusal for one the app ships with (`bundled`). */
 export type SkillUninstallResult = { type: 'plugin' | 'prompt' } | { ok: false; error: 'bundled'; type: 'plugin' };
 
-export interface SkillUpdateResult { ok: boolean; newVersion?: string; error?: string }
+export interface SkillUpdateResult { ok: boolean; newVersion?: string; error?: string; keptCopy?: string }
 
 export type SkillFeatured = FeaturedData;
 export type MarketplacePackages = Record<string, PackageInfo>;

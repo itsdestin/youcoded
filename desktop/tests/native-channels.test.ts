@@ -33,8 +33,8 @@ describe('what is in the table and who may call it', () => {
   it('every native, permission(s), specialists, model and handoff request name in the contract has an entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !NOT_ENTRIES.has(v));
-    // 24 native + permission:respond + 3 permissions + 8 specialists + 3 model + 7 handoff; a new one must be decided here.
-    expect(names.length).toBe(46);
+    // 26 native + permission:respond + 3 permissions + 8 specialists + 3 model + 7 handoff; a new one must be decided here.
+    expect(names.length).toBe(48);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
