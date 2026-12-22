@@ -91,10 +91,10 @@ const MAX_RECONNECT_ATTEMPTS = 10;
  * the saved key; the others say nothing, so the key must not be deleted for them. */
 export type SignInFailure =
   | { kind: 'refused'; reason: string }
-  | { kind: 'unreachable' | 'closed' };
+  | { kind: 'unreachable' | 'closed' | 'no-answer' };
 export type SavedKeySignInEvent =
   | { type: 'refused'; reason: string }
-  | { type: 'failed'; kind: 'unreachable' | 'closed' };
+  | { type: 'failed'; kind: 'unreachable' | 'closed' | 'no-answer' };
 
 /** Refusals after which the saved key can never work. Not `no-password-configured`: the key works again once
  * remote access is switched back on. */
@@ -1097,7 +1097,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         retireSocket(socket);
         ws = null;
         setConnectionState('disconnected');
-        reject(signInError('Your computer didn’t answer the sign-in.', { kind: 'closed' }));
+        reject(signInError('Your computer didn’t answer the sign-in.', { kind: 'no-answer' }));
       }, SIGN_IN_TIMEOUT_MS);
       setConnectionState('authenticating');
       if (socket.protocol === TOOK_FRAMES_PROTOCOL) return;   // the computer took them from the opening request

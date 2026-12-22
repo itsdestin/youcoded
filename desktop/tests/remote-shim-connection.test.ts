@@ -992,8 +992,11 @@ describe('remote-shim — overlapping connections', () => {
       await vi.advanceTimersByTimeAsync(59_000);
       expect(FakeWebSocket.instances).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(events).toEqual([{ type: 'failed', kind: 'closed' }]);
+      expect(events).toEqual([{ type: 'failed', kind: 'no-answer' }]);
       expect(FakeWebSocket.instances.length).toBeGreaterThan(1);
+      // The words on screen must not claim the computer hung up: it was the phone that gave up.
+      const { signInFailureText } = await import('../src/renderer/saved-computer-notices');
+      expect(signInFailureText(events[0])).toBe("Your computer didn't answer the sign-in.");
     });
   });
 

@@ -26,7 +26,10 @@ export function droppedByComputerNotice(reason: string): string {
 /** A typed-password sign-in that failed, in words. Each says only what the failure proves: a phone with no signal
  *  is not a wrong password. */
 export function signInFailureText(failure: SignInFailure): string {
-  if (failure.kind !== 'refused') return failure.kind === 'unreachable' ? "Can't reach your computer." : 'Your computer closed the connection before sign-in finished.';
+  // 'no-answer': the phone gave up waiting, so saying the computer closed the connection would be untrue.
+  if (failure.kind !== 'refused') {
+    return { unreachable: "Can't reach your computer.", closed: 'Your computer closed the connection before sign-in finished.', 'no-answer': "Your computer didn't answer the sign-in." }[failure.kind];
+  }
   if (failure.reason === 'no-password-configured') return 'This computer has no remote access password yet. Set one on the computer itself, in Settings → Remote access.';
   if (failure.reason === 'invalid-credentials') return 'Invalid password';
   // The computer pauses tries after repeated wrong ones.
