@@ -12,10 +12,12 @@ export function useStatusUsage(runtime: SessionRuntime, usagePlan: 'claude' | 'c
   const [shown, setShown] = useState<UsagePopupTarget | null>(null);
   const close = useCallback(() => setShown(null), []);
   // photo-only build: the window on each kind of account.
-  useScreenOpen('chat/usage', (sub) => setShown(sub === 'chatgpt' || sub === 'openrouter'
-    ? { initial: sub, screen: `chat/usage/${sub}` }
-    : sub === '24h' ? { initial: 'claude-code', initialRange: '24h', screen: 'chat/usage/24h' }
-      : { initial: 'claude-code', screen: 'chat/usage' }), ['chatgpt', 'openrouter', '24h']);
+  useScreenOpen('chat/usage', (sub) => {
+    setShown(sub === 'chatgpt' || sub === 'openrouter'
+      ? { initial: sub, screen: `chat/usage/${sub}` }
+      : sub === '24h' ? { initial: 'claude-code', initialRange: '24h', screen: 'chat/usage/24h' }
+        : { initial: 'claude-code', screen: 'chat/usage' });
+  }, ['chatgpt', 'openrouter', '24h']);
 
   const here = usageSupported();
   const account: UsageProviderId = runtime === 'antigravity' || usagePlan === 'antigravity' ? 'antigravity'
