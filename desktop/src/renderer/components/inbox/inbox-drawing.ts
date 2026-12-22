@@ -60,3 +60,37 @@ export const NOTES = {
   likes: ['Designs come to you before building', 'Short sign-up forms', 'Nothing goes public without your yes'],
   did: [{ when: 'Today, 9:10', what: 'Started Plant reminders' }, { when: 'Yesterday, 16:40', what: 'Closed Seed list, finished' }],
 };
+
+/** A card written for someone who remembers nothing (Destin, manager-chat E-1: "literally no context … on vacation for 5 weeks").
+ *  Every field is required on purpose: a chat could not put a card here with one missing. */
+export interface ColdCard {
+  id: string; kind: InboxKind; status: string; tone: PillTone;
+  /** The bigger job, in the words the person used when they asked for it. Leads the card: a chat's own name means nothing later. */
+  job: string; project: string; step: string;
+  ask: string;
+  started: string; now: string; about: string;
+  /** Each choice and what follows from it. Suggested one first. */
+  choices: { label: string; leads: string; }[];
+  effort: string; holding: string; undo: string; waited: string;
+  typed?: true;
+}
+export const COLD: ColdCard[] = [
+  { id: 'c1', kind: 'question', status: 'Question', tone: 'danger', job: 'Let people sign up online', project: 'Garden planner', step: 'Step 4 of 5', waited: '12 min',
+    ask: 'Should new members have to give a phone number?',
+    started: 'On November 14 you asked for a way to join the garden club without calling you.',
+    now: 'The sign-up page is built and works. It asks for a name and an email. Nobody can see it yet.',
+    about: 'You used to call people when a plot opened up. The page can collect numbers for that, or you can email instead.',
+    choices: [{ label: 'Leave it out', leads: 'More people finish signing up. You email them when a plot opens.' }, { label: 'Ask for it', leads: 'You can call people. Some will give up on the form.' }],
+    effort: 'Quick, about 1 minute', holding: 'Opening sign-ups', undo: 'Easy to change later', typed: true },
+  { id: 'c2', kind: 'permission', status: 'Permission', tone: 'danger', job: 'Free up space on your laptop', project: 'Photo sorter', step: 'Step 2 of 3', waited: '35 min',
+    ask: 'Can it delete 214 duplicate photos?',
+    started: 'On December 2 you said your laptop was almost full.', now: 'It found 214 photos that exist twice. Deleting the copies frees 3 GB.', about: 'One of each photo stays.',
+    choices: [{ label: 'Delete them', leads: 'The copies are gone for good.' }, { label: "Don't allow", leads: 'Nothing is deleted.' }],
+    effort: 'Quick, about 1 minute', holding: 'Freeing up space', undo: "Can't be undone" },
+  { id: 'c3', kind: 'question', status: 'Question', tone: 'danger', job: 'Let people sign up online', project: 'Garden planner', step: 'Step 5 of 5', waited: '2 hr',
+    ask: 'What should the welcome email say?',
+    started: '', now: '', about: '', choices: [], effort: 'Needs thought, about 10 minutes', holding: 'Nothing yet', undo: 'Easy to change later' },
+  { id: 'c4', kind: 'finished', status: 'Finished', tone: 'ok', job: 'Send the December newsletter', project: 'Newsletter', step: 'Step 3 of 3', waited: '3 hr',
+    ask: 'The newsletter is ready for you to read.',
+    started: '', now: '', about: '', choices: [], effort: 'About 5 minutes', holding: 'Sending it', undo: 'Easy to change until sent' },
+];

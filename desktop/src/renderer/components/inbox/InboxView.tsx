@@ -2,29 +2,14 @@
 //
 // WHY it follows AutomationsView: Destin asked for a built-in page (manager-chat D-2), and Automations is
 // the built-in page that already lists what waits for him: same heading row, raised cards and status pills.
-// `?inbox=list|cards|split|stopped|notes` picks the drawing.
+// `?inbox=list|cards|split|stopped|notes` picks the drawing; ColdCards.tsx has the later ones.
 import React, { useState } from 'react';
-import { Button, Chip, Pill, Select, TextInput } from '../ui';
+import { Button, Chip, Pill, TextInput } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
 import { ScreenMark } from '../../shoot-mode';
-import { NEEDS_YOU, NOTES, STOPPED, WORKING, type InboxItem, type InboxKind } from './inbox-drawing';
-
-const PATHS: Record<InboxKind, string> = {
-  question: 'M9.2 9a2.8 2.8 0 1 1 4 2.6c-.8.4-1.2 1-1.2 1.9M12 17h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
-  permission: 'M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3zM12 9v4M12 16h.01',
-  stopped: 'M10 9v6M14 9v6M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
-  finished: 'M8.5 12.2l2.4 2.4 4.8-5M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
-};
-function Glyph({ kind }: { kind: InboxKind }) {
-  return (
-    <span aria-hidden="true" className="shrink-0 w-9 h-9 rounded-md bg-inset border border-edge-dim flex items-center justify-center text-fg-2">
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round"><path d={PATHS[kind]} /></svg>
-    </span>
-  );
-}
-const Heading = ({ children, count }: { children: React.ReactNode; count?: number }) => (
-  <h3 className="text-base font-medium text-fg px-1">{children}{count != null && <span className="ml-2 text-sm font-normal text-fg-muted">{count}</span>}</h3>
-);
+import { NEEDS_YOU, NOTES, STOPPED, WORKING, type InboxItem } from './inbox-drawing';
+import { Bar, Glyph, Heading } from './InboxParts';
+import { ColdCards } from './ColdCards';
 
 function Top({ item }: { item: InboxItem }) {
   return (
@@ -104,19 +89,6 @@ function Working({ rows }: { rows: typeof WORKING }) {
     </section>
   );
 }
-/** The first group's heading with the page's tools at its right. WHY no "Inbox" title: the window's top strip already says it. */
-function Bar({ count }: { count: number }) {
-  const [project, setProject] = useState('all');
-  return (
-    <div className="flex items-center gap-2">
-      <Heading count={count}>Needs you</Heading>
-      <div className="flex-1" />
-      <Select size="sm" className="w-36" aria-label="Project" value={project} onChange={setProject}
-        options={[{ value: 'all', label: 'All projects' }, { value: 'garden', label: 'Garden planner' }, { value: 'photo', label: 'Photo sorter' }]} />
-      <Button variant="secondary" size="sm">Notes</Button>
-    </div>
-  );
-}
 function Notes() {
   const card = 'bg-panel border border-edge rounded-lg p-4 flex flex-col gap-2 card-raised text-sm';
   const Head = ({ t, add }: { t: string; add?: boolean }) => <div className="flex items-center gap-2 min-h-7"><span className="text-sm font-medium text-fg flex-1">{t}</span>{add && <Button variant="secondary" size="sm">Edit</Button>}</div>;
@@ -152,7 +124,7 @@ export function InboxView({ chatRoom = 0 }: { chatRoom?: number }) {
     <div className="scroll-mask absolute inset-0 overflow-y-auto" style={chatRoom ? { paddingRight: chatRoom } : undefined}>
       <ScreenMark name="inbox" />
       <div className={`w-full ${wide} mx-auto px-4 py-6 flex flex-col gap-6`}>
-        {v === 'notes' ? <Notes /> : v === 'stopped' ? (
+        {v === 'full' || v === 'short' || v === 'jobs' || v === 'away' ? <ColdCards view={v} /> : v === 'notes' ? <Notes /> : v === 'stopped' ? (
           <section className="flex flex-col gap-3">{STOPPED.map((i) => <FullCard key={i.id} item={i} />)}</section>
         ) : (
           <>

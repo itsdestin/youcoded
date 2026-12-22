@@ -184,8 +184,9 @@ const PAGES_LIST: readonly ScreenEntry[] = [
   { ...pg('pages/focus/page-kit-pieces#phone-layout', 'view', 'kit', 'narrow'), params: { pagesKit: 'layout' }, viewport: PHONE },
   // Finance dashboard mockup (design stage, 2026-10-05).
   // Drawn options for the manager and Inbox design round (components/inbox/): nothing behind them works.
-  ...['list', 'cards', 'split', 'stopped', 'notes'].map((v) => ({ ...pg(`inbox#${v}`, 'view', 'manager'), params: { inbox: v }, newIn: 'after' as const })),
+  ...['list', 'cards', 'split', 'stopped', 'notes', 'full', 'short', 'jobs', 'away'].map((v) => ({ ...pg(`inbox#${v}`, 'view', 'manager'), params: { inbox: v }, newIn: 'after' as const })),
   { ...pg('inbox#phone', 'view', 'manager', 'narrow'), params: { inbox: 'list' }, viewport: PHONE, newIn: 'after' as const },
+  { ...pg('inbox#full-phone', 'view', 'manager', 'narrow'), params: { inbox: 'full' }, viewport: PHONE, newIn: 'after' as const },
   { ...pg('inbox#manager', 'view', 'manager', 'page-chat'), params: { inbox: 'list', pageChat: 'open', seed: 'bubbles-manager-cc' }, newIn: 'after' as const },
   pg('pages/page/page-money', 'view', 'money'),
   // The page's assistant beside Money, floating over the page, open and hidden (pages-finish step 3, round 3),
