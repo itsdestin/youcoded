@@ -715,8 +715,7 @@ function removeCommentRangeAndReference(doc: Document, id: string, tolerateMissi
   const start = findByAttr(doc, 'w:commentRangeStart', 'w:id', id);
   const end = findByAttr(doc, 'w:commentRangeEnd', 'w:id', id);
   const ref = findByAttr(doc, 'w:commentReference', 'w:id', id);
-  // `tolerateMissing` (delete-thread's reply cleanup): remove whichever of the
-  // three exist instead of refusing when one is absent.
+  // `tolerateMissing` (the deletes): remove whichever of the three exist instead of refusing.
   if (!tolerateMissing && (!start || !end || !ref)) return false;
   if (tolerateMissing) {
     if (!start && !end && !ref) return false;
@@ -1129,7 +1128,7 @@ async function mutateEditReply(
   return { ok: true, bytes, reply: { id: args.replyId, author: personAuthor(author), text, createdAt: parseDate(date) } };
 }
 
-/** Deleting a thread's first comment deletes the whole thread. Only the root normally has a range. */
+/** Deleting a thread's first comment deletes the whole thread. */
 async function mutateDeleteThread(
   currentBytes: Buffer,
   args: { id: string }

@@ -1,6 +1,7 @@
 // Threaded comments inside an Excel file. A thread is `threadedComment{N}.xml` plus a legacy
 // placeholder `<comment>` (author `tc={root GUID}`) and a VML shape, which Excel requires. Genuine
 // Notes are never shown or touched. Byte layout follows real Excel; see shared-fixtures/doc-comments.
+// Never use exceljs here: `cell.note` cannot tell a Note from a threaded placeholder.
 import { randomUUID } from 'crypto';
 import JSZip from 'jszip';
 import { elementsByTag, nextRelId, parseXml, writePart } from './ooxml';
@@ -209,7 +210,8 @@ function tcTag(prefix: string, local: string): string {
   return prefix ? `${prefix}:${local}` : local;
 }
 
-/** The shape of a threaded placeholder, which differs from a legacy Note's. */
+/** The shape of a threaded placeholder, which differs from a legacy Note's. No <x:Locked>/<x:LockText>:
+ *  real Excel omits them on threaded placeholders. */
 function buildThreadedVmlShape(doc: Document, idNumber: number, col: number, row: number): Element {
   const shape = doc.createElement('v:shape');
   setOrderedAttributes(shape, [
@@ -778,7 +780,8 @@ function ensurePersonsPart(archive: XlsxArchive): void {
   archive.contentTypesChanged = true;
 }
 
-/** Reuses the `providerId="YouCoded"` person with this display name. */
+/** Reuses the `providerId="YouCoded"` person with this display name. A new one has no `userId`, as in
+ *  Google Sheets. */
 function resolveOrCreatePerson(archive: XlsxArchive, author: CommentAuthor): string {
   ensurePersonsPart(archive);
   const displayName = displayNameFor(author);
@@ -944,7 +947,8 @@ async function resolveWorksheetForSelector(
   return { ok: true, ctx: ctxResult.ctx };
 }
 
-/** Removes the thread, its placeholder and its shape (matched by row and column). */
+/** Removes the thread, its placeholder and its shape (matched by row and column). The <author> entry
+ *  stays: `authorId` is positional, so removing one renumbers the rest. */
 function removeThreadFromWorksheet(ctx: WorksheetContext, cell: string, rootEl: Element): void {
   const rootId = rootEl.getAttribute('id') ?? '';
   for (const reply of repliesOfRoot(ctx.threadedDoc!, rootId)) {
@@ -1352,9 +1356,11 @@ async function mutateAddXlsxComment(
   const ctx = wsResult.ctx;
   const cellAddr = args.selector.selector.cell;
 
+  // A real file can hold several threads on one cell; this app adds only one.
   if (ctx.threadedDoc && findAnyRootAtRef(ctx.threadedDoc, cellAddr)) {
     return { ok: false, error: 'cell-already-has-comment' };
   }
+  // Excel's handling of a Note and a thread on one cell is unverified.
   if (ctx.commentsDoc && findGenuineNoteAtCell(ctx.commentsDoc, cellAddr)) {
     return { ok: false, error: 'cell-has-note' };
   }
