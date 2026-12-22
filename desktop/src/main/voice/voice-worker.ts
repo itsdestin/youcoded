@@ -1,94 +1,40 @@
-// The speech worker — a separate little program that does nothing but listen.
+// The speech worker, a separate utilityProcess because recognition is a long
+// blocking calculation. The parent passes the data folder as argv[2]; all paths
+// come from voice-pin.ts.
 //
-// WHY IT IS A SEPARATE PROGRAM AT ALL. Turning a stretch of sound into words is
-// one long, uninterruptible calculation: measured on this machine, hearing 12
-// seconds of speech takes about 280 milliseconds of solid work. If that happened
-// inside the app itself, everything else in the app — the chat, the buttons, the
-// terminal — would freeze for that long, over and over, the whole time the
-// microphone is open. So Electron forks this file into its own process
-// (`utilityProcess`), the app hands it sound down a pipe, and it hands words
-// back. The app stays smooth no matter how hard this file is working.
-//
-// HOW IT IS STARTED. The parent (voice-service.ts) forks this file and passes
-// the app's data folder as the first argument, because a forked process cannot
-// ask Electron where that folder is. Everything on disk is then resolved by
-// voice-pin.ts — this file builds no paths of its own, by design, so there is
-// exactly one place that knows the layout.
-//
-// THE ONE IDEA THAT EXPLAINS THE REST — "re-hearing". The speech engine we chose
-// (Parakeet) has no way to be fed sound a bit at a time and asked "what's new?".
-// It only answers the question "what does this whole recording say?". So to show
-// words while somebody is still talking, we re-ask it the same question every
-// couple of hundred milliseconds, each time with a slightly longer recording.
-// Every answer replaces the last one. That is why the words on screen can shuffle
-// and re-punctuate themselves as you speak, and it is the reason for the grey
-// text rule: see `splitAtLastSentenceEnd` in shared/voice-types.ts, which is THE
-// implementation of that rule and is imported here rather than repeated.
-//
-// Design: docs/archive/specs/2026-09-05-voice-prompting-technical-design.md
-//         → "Main — src/main/voice/" → voice-worker.ts.
+// Parakeet cannot stream, so we "re-hear" a growing recording every few hundred
+// ms; each answer replaces the last (hence grey text: splitAtLastSentenceEnd).
 import * as path from 'path';
 import { createRequire } from 'module';
 import { verifyVoiceVocabularyAsset } from './voice-recognizer-vocabulary';
 import { splitAtLastSentenceEnd } from '../../shared/voice-types';
 import { addonPath, wrapperEntryPath, modelDir, MODEL_FILES } from './voice-pin';
 
-// ---------------------------------------------------------------------------
-// The numbers, all in one place
-// ---------------------------------------------------------------------------
-
-/** Everything here assumes 16,000 sound measurements per second, mono — what the
- *  microphone worklet in the renderer produces and what Parakeet was trained on. */
+/** 16 kHz mono, what the renderer worklet produces and Parakeet expects. */
 export const VOICE_SAMPLE_RATE = 16_000;
 
-/** One "frame" is a tenth of a second of sound. Loudness is measured per frame,
- *  and every timing decision below counts frames rather than samples, so the
- *  arithmetic stays readable. */
+/** 100 ms; all timing counts frames. */
 export const FRAME_SAMPLES = VOICE_SAMPLE_RATE / 10;
 
-/** Below this loudness we call a frame silence.
- *
- *  The scale is 0 (digital silence) to 1 (as loud as the format can record), and
- *  0.01 is roughly "a quiet room with a laptop fan". It is deliberately generous:
- *  the only two things this number decides are WHERE to break a long dictation
- *  and WHEN a sentence has ended, and being a little too eager on either is
- *  invisible to the user, while being too strict means never breaking at all. The
- *  microphone's own two-second silence stop lives in the service, not here. */
+/** Below this RMS (0..1) a frame is silence. Generous on purpose: it only places
+ *  cuts. The 2 s microphone stop lives in the service. */
 export const SPEECH_RMS_FLOOR = 0.01;
 
-/** A stretch of speech is never closed off before it is this long, so ordinary
- *  pauses between words do not chop a sentence into fragments. */
+/** Don't cut sooner, so ordinary pauses don't fragment sentences. */
 export const COMMIT_MIN_SECONDS = 5;
 
-/** …and once it IS that long, this much quiet ends it. Eight tenths of a second
- *  is longer than the gap between words and shorter than a thinking pause. */
+/** Then this much quiet ends the stretch. */
 export const COMMIT_PAUSE_SECONDS = 0.8;
 
-/** Somebody talking without pausing cannot be re-heard forever: every pass costs
- *  the WHOLE stretch, so a 60-second monologue would cost more than a second per
- *  pass and the words would visibly lag behind the voice. At this length we break
- *  it ourselves — but at the quietest moment we can find, not exactly here. */
+/** Every pass re-hears the whole stretch, so long monologues get cut. */
 export const HARD_CUT_SECONDS = 15;
 
-/** The breathing room between one pass finishing and the next starting. It is a
- *  gap AFTER completion, never a repeating alarm clock — see `scheduleNextPass`. */
+/** Gap AFTER a pass completes, not an interval. */
 export const PASS_GAP_MS = 200;
 
-/** How long a pass over `n` seconds of sound is expected to take, in
- *  milliseconds, on the machine this was measured on.
- *
- *  WHY THIS EXISTS: the parent service needs a number it can hold the worker to.
- *  A worker that crashes is easy to notice; a worker that quietly wedges — the
- *  engine needs 1.14 GB of memory, and a laptop that is short of it will swap
- *  rather than fail — is not, and the symptom is a microphone stuck on
- *  "Finishing…" forever with no error. So this worker announces the length of
- *  every pass before it starts it, the service turns that length into an
- *  expected cost with this function, and a pass that overruns that by a wide
- *  multiple is treated as a dead worker.
- *
- *  Measured 2026-09-05 at 4 threads, real model, real audio: 1s → 44 ms,
- *  6s → 155 ms, 12s → 282 ms, 24s → 563 ms. Between measured points we
- *  interpolate; past the last one we continue at the last measured slope. */
+/** Expected pass cost, so the service can treat a wedged worker (e.g. swapping)
+ *  as dead instead of showing "Finishing…" forever. Measured points,
+ *  interpolated, extrapolated at the last slope. */
 const MEASURED_PASS_COST: ReadonlyArray<readonly [seconds: number, ms: number]> = [
   [1, 44], [6, 155], [12, 282], [24, 563],
 ];
@@ -103,58 +49,37 @@ export function expectedPassMs(segmentSeconds: number): number {
       return y0 + ((segmentSeconds - x0) / (x1 - x0)) * (y1 - y0);
     }
   }
-  // Longer than anything measured: keep going at the last known rate rather than
-  // pretending the curve flattens. (It should never happen — HARD_CUT_SECONDS is
-  // 15 — but a number that silently under-estimates would be a false alarm.)
+  // Keep the last rate: under-estimating would be a false alarm.
   const [xa, ya] = table[table.length - 2];
   const [xb, yb] = table[table.length - 1];
   return yb + (segmentSeconds - xb) * ((yb - ya) / (xb - xa));
 }
 
-// ---------------------------------------------------------------------------
-// The messages this worker understands and speaks
-// ---------------------------------------------------------------------------
-
-/** Sent to the worker by voice-service.ts. */
 export type VoiceWorkerInbound =
-  /** Open the microphone session. Sound may arrive before the engine has finished
-   *  loading; it is kept and folded into the first pass. */
+  /** Audio may arrive while loading; it is kept. */
   | { type: 'start' }
-  /** One immutable worker configuration, sent before the first start only. */
+  /** Sent once, before the first start. */
   | { type: 'vocabulary'; phrases: readonly string[] }
-  /** One slice of microphone sound, as raw 16-bit samples. */
+  /** Raw 16-bit samples. */
   | { type: 'audio'; chunk: ArrayBuffer }
-  /** Close the microphone: one last pass, then exactly one `final`. */
+  /** One last pass, then exactly one `final`. */
   | { type: 'stop' }
-  /** Throw everything away and say nothing at all. */
+  /** Emit nothing at all. */
   | { type: 'cancel' };
 
-/** Sent back to voice-service.ts. */
 export type VoiceWorkerOutbound =
-  /** The engine finished loading and is now hearing whatever was queued. */
   | { type: 'ready' }
-  /** Something went wrong. `message` is the engine's or the operating system's
-   *  OWN words, forwarded untouched — never a guess (docs/error-message-standards.md).
-   *  `stage` says which half failed, because they mean different things to the
-   *  user: `load` is "the engine will not start on this computer" (a download to
-   *  re-do, a system library to install), while `pass` is "the engine started but
-   *  choked on this piece of sound". */
+  /** The engine's or OS's own words. `load` = engine won't start here; `pass` = it
+   *  choked on this sound. */
   | { type: 'error'; stage: 'load' | 'pass'; message: string }
-  /** "I am starting to re-hear a stretch this many seconds long." THIS is the
-   *  acknowledgement the service turns into a deadline (see `expectedPassMs`). */
+  /** The service turns this into a deadline (expectedPassMs). */
   | { type: 'pass-begin'; segmentSeconds: number }
-  /** "…and that pass took this long." */
   | { type: 'pass-end'; segmentSeconds: number; ms: number }
-  /** Live words. `committed` renders solid, `tail` renders grey. */
+  /** `committed` renders solid, `tail` grey. */
   | { type: 'partial'; committed: string; tail: string }
-  /** The whole utterance. Exactly one of these follows every `stop`. */
+  /** Exactly one follows every `stop`. */
   | { type: 'final'; text: string };
 
-// ---------------------------------------------------------------------------
-// Small pure helpers — the pieces the tests can check on their own
-// ---------------------------------------------------------------------------
-
-/** Turn the renderer's raw 16-bit sound into the -1..1 numbers the engine wants. */
 export function int16ToFloat32(chunk: ArrayBuffer): Float32Array {
   const ints = new Int16Array(chunk);
   const out = new Float32Array(ints.length);
@@ -162,8 +87,6 @@ export function int16ToFloat32(chunk: ArrayBuffer): Float32Array {
   return out;
 }
 
-/** Loudness of one stretch of sound: the "root mean square", which is just the
- *  usual way of averaging a wave that swings equally above and below zero. */
 export function rmsOf(samples: Float32Array, from: number, count: number): number {
   let sum = 0;
   const end = Math.min(from + count, samples.length);
@@ -172,7 +95,7 @@ export function rmsOf(samples: Float32Array, from: number, count: number): numbe
   return Math.sqrt(sum / n);
 }
 
-/** How many seconds of quiet are sitting at the END of the loudness readings. */
+/** Seconds of quiet at the end. */
 export function trailingSilenceSeconds(frames: readonly number[]): number {
   let quiet = 0;
   for (let i = frames.length - 1; i >= 0; i -= 1) {
@@ -182,31 +105,19 @@ export function trailingSilenceSeconds(frames: readonly number[]): number {
   return quiet / 10;
 }
 
-/** Has anybody actually spoken yet? (A microphone that has only ever heard a fan
- *  must not "commit a sentence" made of nothing.) */
+/** So a fan alone never commits a sentence. */
 export function heardSpeech(frames: readonly number[]): boolean {
   return frames.some((f) => f >= SPEECH_RMS_FLOOR);
 }
 
-/** Should this stretch be closed off because the speaker paused? */
 export function shouldCommitOnPause(segmentSeconds: number, frames: readonly number[]): boolean {
   if (segmentSeconds <= COMMIT_MIN_SECONDS) return false;
   if (!heardSpeech(frames)) return false;
   return trailingSilenceSeconds(frames) >= COMMIT_PAUSE_SECONDS;
 }
 
-/** Where to break a stretch that has gone on too long without a pause.
- *
- *  WHY NOT SIMPLY AT 15 SECONDS: 15 seconds is very likely to land in the middle
- *  of a word, and a word cut in half is heard as two wrong words — the user sees
- *  gibberish appear in solid black text. So we look at the last second of sound,
- *  which we have already measured the loudness of anyway, pick the quietest tenth
- *  of a second in it, and break there. In real speech that is a gap between
- *  words, so the break is invisible. If somebody really has not drawn breath for
- *  a second, we still break at the quietest point available, which is the best
- *  guess anyone can make.
- *
- *  Returns a number of samples: everything before it is closed off. */
+/** Where to cut a too-long stretch: the quietest tenth of the last second, so a
+ *  word isn't split. Returns a sample count. */
 export function hardCutSamples(frames: readonly number[], totalSamples: number): number {
   const lookback = Math.min(10, frames.length); // the last second, in frames
   if (lookback === 0) return totalSamples;
@@ -215,25 +126,15 @@ export function hardCutSamples(frames: readonly number[], totalSamples: number):
   for (let i = first; i < frames.length; i += 1) {
     if (frames[i] < frames[quietest]) quietest = i;
   }
-  // Break at the END of the quietest tenth of a second, so the silence itself
-  // belongs to the stretch being closed and the next stretch opens on speech.
+  // Cut after the quiet frame so the next stretch opens on speech.
   return Math.min(totalSamples, (quietest + 1) * FRAME_SAMPLES);
 }
 
-/** Glue finished stretches back into one piece of text with single spaces. */
 export function joinSegments(parts: readonly string[]): string {
   return parts.map((p) => p.trim()).filter(Boolean).join(' ');
 }
 
-// ---------------------------------------------------------------------------
-// Loading the engine
-// ---------------------------------------------------------------------------
-
-/** The two objects we need out of sherpa-onnx. Typed loosely on purpose: the
- *  package is not an npm dependency of this app (it is downloaded at runtime into
- *  the user's data folder), so there are no type definitions to import, and a
- *  hand-written interface would be a second, quieter claim about an API we do not
- *  control. */
+/** Loosely typed: sherpa-onnx is downloaded at runtime, not a dependency. */
 export interface SherpaModule {
   OfflineRecognizer: {
     createAsync(config: unknown): Promise<{
@@ -244,40 +145,21 @@ export interface SherpaModule {
   };
 }
 
-/** Load the downloaded speech engine, by absolute path.
- *
- *  TWO REQUIRES, IN THIS ORDER, AND THAT IS THE WHOLE POINT OF THIS FUNCTION.
- *  The engine is two files sitting side by side: a native library
- *  (`sherpa-onnx.node`, real compiled machine code) and a small JavaScript
- *  wrapper around it. If we only loaded the wrapper, the wrapper's own loader
- *  would catch a native-library failure, throw the real reason away, and print
- *  advice about an environment variable that has nothing to do with how we
- *  install it — so the user would be told to fix something that is not broken.
- *  Loading the native library ourselves FIRST means whatever the operating system
- *  actually said (a missing system library, a wrong architecture, a truncated
- *  download) reaches the user untouched.
- *
- *  Both paths come from voice-pin.ts. Nothing here builds a path.
- *
- *  `requireModule` is injectable only so the tests can exercise the failure
- *  handling without shipping a real 20 MB native library into the test suite. */
+/** Loads the native addon BEFORE the JS wrapper: the wrapper's loader swallows
+ *  the real error and gives irrelevant advice. `requireModule` is for tests. */
 export function loadSherpa(
   userDataPath: string,
   requireModule?: (absolutePath: string) => unknown,
 ): SherpaModule {
   const addon = addonPath(userDataPath);
   const wrapper = wrapperEntryPath(userDataPath);
-  // Resolve from the addon's own directory. We only ever pass absolute paths, so
-  // the base is irrelevant to resolution — but it must be a real file path,
-  // because this file is compiled to CommonJS in production and loaded by a
-  // module runner in tests, and those two disagree about what `require` is.
+  // Needs a real file path: compiled to CommonJS in prod, module runner in tests.
   const req = requireModule ?? createRequire(addon);
 
   try {
     req(addon);
   } catch (err) {
-    // Verbatim. docs/error-message-standards.md: specific and accurate, or
-    // general and non-committal — never a hardcoded guess at the cause.
+    // Verbatim (docs/error-message-standards.md).
     throw new Error(
       `The speech engine could not be loaded from ${addon}: ${err instanceof Error ? err.message : String(err)}`,
     );
@@ -292,28 +174,22 @@ export function loadSherpa(
   }
 }
 
-/** The recogniser, reduced to the one thing this worker asks of it. */
 export interface RecognizerLike {
-  /** Hear this stretch of sound from the beginning and return what it says. */
   decode(samples: Float32Array): Promise<string>;
 }
 
-/** Build the real recogniser. Async because construction takes about a second,
- *  and the worker must keep accepting sound from the microphone while it waits. */
+/** Construction takes about a second. */
 export async function createRecognizer(
   userDataPath: string, sherpa: SherpaModule, phrases: readonly string[] = [], vocabularyAssetPath?: string,
 ): Promise<RecognizerLike> {
-  // WHY: capture before the asynchronous asset check/load; Save cannot change a
-  // running recording's native hotword graph, including its later final passes.
+  // Captured before the async load: Save cannot change a running recording.
   const hotwords = phrases.join('/');
   const bpeVocab = hotwords ? await verifyVoiceVocabularyAsset(vocabularyAssetPath) : undefined;
   const models = modelDir(userDataPath);
   const recognizer = await sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: VOICE_SAMPLE_RATE, featureDim: 80 },
     modelConfig: {
-      // The filenames come from the pin, not from here. voice-pin.ts already
-      // names them as what the archive must contain; spelling them twice means a
-      // re-pinned model passes every test and then fails at load.
+      // Filenames come from the pin, so a re-pin can't pass tests and fail at load.
       transducer: {
         encoder: path.join(models, MODEL_FILES.encoder),
         decoder: path.join(models, MODEL_FILES.decoder),
@@ -325,9 +201,7 @@ export async function createRecognizer(
       debug: 0,
       ...(hotwords ? { modelingUnit: 'bpe', bpeVocab } : {}),
     },
-    // WHY: the native NeMo TDT hotword path requires beam search. Keep the exact
-    // greedy defaults for empty lists; conservative fixed values were measured
-    // with complete speech/noise fixtures, not a transcript replacement rule.
+    // Native TDT hotwords require beam search; empty lists keep greedy defaults.
     ...(hotwords ? { decodingMethod: 'modified_beam_search', maxActivePaths: 2, hotwordsScore: 0.5 } : {}),
   });
   return {
@@ -342,45 +216,28 @@ export async function createRecognizer(
   };
 }
 
-// ---------------------------------------------------------------------------
-// The re-hear loop
-// ---------------------------------------------------------------------------
-
 export interface VoiceWorkerDeps {
-  /** Builds the recogniser on first `start`. */
   create: () => Promise<RecognizerLike>;
-  /** Sends a message back to the app. */
   send: (message: VoiceWorkerOutbound) => void;
-  /** Runs something after a delay. Injected so a test can prove that the ONLY
-   *  delay this worker ever asks for is the gap after a completed pass. */
+  /** Injected to prove the only delay is the post-pass gap. */
   schedule?: (fn: () => void, ms: number) => void;
-  /** The clock, for measuring how long a pass took. */
   now?: () => number;
 }
 
-/**
- * Holds the open stretch of sound and drives the re-hear loop.
- *
- * The vocabulary, once:
- *   - a **stretch** (the code says "segment") is the sound since the last time we
- *     decided a sentence had finished;
- *   - **committed** text is every finished stretch, joined — it renders solid;
- *   - the **tail** is whatever has come since the last full stop inside the open
- *     stretch — it renders grey, because the engine may still rewrite it.
- */
+/** Holds the open stretch and drives the re-hear loop. A stretch ("segment") is
+ *  sound since the last finished sentence; committed text is solid; the tail
+ *  after the last full stop is grey. */
 export class VoiceWorkerCore {
   private readonly deps: Required<VoiceWorkerDeps>;
 
-  /** The open stretch of sound, and how much of the buffer is really in use. */
   private buffer = new Float32Array(VOICE_SAMPLE_RATE * 20);
   private length = 0;
 
-  /** Loudness of each completed tenth of a second of the open stretch. */
+  /** Loudness per completed tenth of a second. */
   private frames: number[] = [];
-  /** Samples of the tenth-of-a-second currently being filled. */
+  /** Samples of the frame being filled. */
   private pending: number[] = [];
 
-  /** Finished stretches, in order. */
   private segments: string[] = [];
 
   private recognizer: RecognizerLike | null = null;
@@ -389,19 +246,11 @@ export class VoiceWorkerCore {
   private stopping = false;
   private passRunning = false;
   private passScheduled = false;
-  /** Sound has arrived that no pass has heard yet.
-   *
-   *  WHY (2026-09-30): the loop used to re-hear the same recording every 200 ms
-   *  whether or not anything new had arrived. When the microphone died mid-
-   *  sentence that kept a processor core busy for nothing — and, worse, every one
-   *  of those pointless passes made the host send "still working", which kept the
-   *  composer's "voice stopped responding" clock from ever running out. A pass
-   *  now needs new sound, or a stop, to run. */
+  /** Sound no pass has heard. A pass needs new sound or a stop: idle re-hearing
+   *  burns a core and keeps the host's "stopped responding" clock alive. */
   private unheard = false;
 
-  /** Bumped by `start` and `cancel`. A pass that finishes after its generation
-   *  has moved on says nothing — that is how `cancel` manages to emit nothing at
-   *  all even when the engine was mid-sentence. */
+  /** Bumped by start/cancel so stale passes stay silent. */
   private generation = 0;
 
   constructor(deps: VoiceWorkerDeps) {
@@ -427,12 +276,11 @@ export class VoiceWorkerCore {
     this.reset();
     this.listening = true;
     this.stopping = false;
-    // Any pass still scheduled belongs to the session before; its timer checks
-    // the generation and stands down (scheduleNextPass).
+    // An old scheduled pass stands down on the generation check.
     this.passScheduled = false;
 
     if (this.recognizer || this.loading) {
-      // Already have (or are building) an engine — sound simply starts piling up.
+      // Engine exists or is loading.
       this.maybeRunPass();
       return;
     }
@@ -440,36 +288,19 @@ export class VoiceWorkerCore {
     this.deps.create().then(
       (recognizer) => {
         this.loading = false;
-        // Fix (whole-branch review F7, and worse than it was filed as): this used
-        // to check the generation and hand back without ever assigning, which
-        // threw away a minute of loading whenever the user tapped the mic and
-        // changed their mind. The real damage was the tap AFTER that one: it saw
-        // `loading` still true, returned early to wait for this callback — and
-        // this callback, holding the older generation, returned without building
-        // anything. Nothing was left to finish the load, so the second dictation
-        // sat there until the sixty-second load deadline gave up on it.
-        //
-        // The engine belongs to no particular turn, so it is kept unconditionally.
-        // What the generation decided is only whether anyone is still waiting.
+        // Keep the engine whatever the generation: it belongs to no turn, and dropping it
+        // left the next tap waiting on a load nobody would finish.
         this.recognizer = recognizer;
-        // `ready` goes out whatever happened while we waited: it is what stops
-        // the host's sixty-second load clock, which is armed once per worker and
-        // not once per turn. Staying quiet here would get a perfectly healthy
-        // engine killed a minute later for "not finishing loading".
+        // Always send `ready`: it stops the host's once-per-worker load clock.
         this.deps.send({ type: 'ready' });
-        // Cancelled meanwhile: engine kept, nothing to decode. But a STOP that
-        // arrived while loading is still waiting for its words — see stop().
+        // Cancelled meanwhile; a STOP that arrived during loading still wants its words.
         if (!this.listening && !this.stopping) return;
-        // Whatever the user said during that first second is already in the
-        // buffer and goes into the very first pass. Nothing is dropped.
+        // Sound buffered during loading goes into the first pass.
         this.maybeRunPass();
       },
       (err: unknown) => {
         this.loading = false;
-        // Reported unconditionally, for the same reason: the host throws a
-        // failed engine away when it hears this, and swallows the message itself
-        // if the turn it belonged to is already over. Staying silent left the
-        // next tap hanging on a load that had already failed.
+        // Always report: the host discards a failed engine on this.
         this.deps.send({
           type: 'error',
           stage: 'load',
@@ -479,9 +310,8 @@ export class VoiceWorkerCore {
     );
   }
 
-  /** One slice of microphone sound. */
   audio(samples: Float32Array): void {
-    if (!this.listening) return; // stopped or cancelled: the microphone is closed
+    if (!this.listening) return; // microphone is closed
     this.append(samples);
     this.maybeRunPass();
   }
@@ -490,28 +320,19 @@ export class VoiceWorkerCore {
     if (!this.listening && !this.stopping) return;
     this.listening = false;
     this.stopping = true;
-    // If a pass is running we cannot start another — the final pass happens the
-    // moment that one lands (see `onPassComplete`).
-    //
-    // Fix (2026-09-30): the same goes for an engine still LOADING. Stopping then
-    // used to answer straight away with nothing, because there was no engine to
-    // hear the sound — so the first short dictation after launch, or after the
-    // ten-minute idle unload, silently came back empty. Now the stop waits; the
-    // load's own callback runs the final pass over everything that was said.
+    // A running pass or a loading engine will run the final pass when it lands;
+    // answering now would return empty after launch or idle unload.
     if (!this.passRunning && !this.loading) this.runFinalPass();
   }
 
   cancel(): void {
-    // Everything goes, and nothing is said. The generation bump is what silences
-    // a pass that is already in flight.
+    // The bump silences an in-flight pass.
     this.generation += 1;
     this.listening = false;
     this.stopping = false;
     this.passScheduled = false;
     this.reset();
   }
-
-  // -- internals ------------------------------------------------------------
 
   private reset(): void {
     this.length = 0;
@@ -531,9 +352,7 @@ export class VoiceWorkerCore {
     this.length += samples.length;
     if (samples.length > 0) this.unheard = true;
 
-    // Roll the loudness readings forward a tenth of a second at a time. The
-    // renderer sends roughly that much per message, but nothing here depends on
-    // it: a slice of any size lands in the right frames.
+    // Fill frames; chunk size is irrelevant.
     for (let i = 0; i < samples.length; i += 1) {
       this.pending.push(samples[i]);
       if (this.pending.length === FRAME_SAMPLES) {
@@ -544,24 +363,17 @@ export class VoiceWorkerCore {
     }
   }
 
-  /** Throw away the first `count` samples of the open stretch — used when a
-   *  stretch is closed off and the leftover sound starts the next one. */
+  /** Drop the first `count` samples of a closed stretch. */
   private dropSamples(count: number): void {
     const keep = Math.max(0, this.length - count);
     this.buffer.copyWithin(0, count, this.length);
     this.length = keep;
     const droppedFrames = Math.floor(count / FRAME_SAMPLES);
     this.frames = this.frames.slice(droppedFrames);
-    // And throw away the part-filled frame. WHY it matters: frame k is only at
-    // buffer sample k * FRAME_SAMPLES while the two stay in step. Leaving these
-    // samples behind put every later frame boundary out by however much of a
-    // frame the closed stretch ended mid-way through — so the hard cut landed a
-    // tenth of a second late, INSIDE the next word, which is precisely the
-    // "a word cut in half is heard as two wrong words" this cut exists to avoid.
-    // Measured 2026-09-05: 14.7 s instead of 14.6 s after a non-aligned commit.
+    // Drop the partial frame too, or later frame boundaries drift and the hard cut
+    // lands inside a word.
     this.pending = [];
-    // The sound left over after the break has never been heard on its own, so
-    // the next pass must still run even if the microphone sends nothing more.
+    // The leftover was never heard on its own.
     this.unheard = this.length > 0;
   }
 
@@ -569,24 +381,20 @@ export class VoiceWorkerCore {
     return this.length / VOICE_SAMPLE_RATE;
   }
 
-  /** Start a pass, if one can start right now. */
   private maybeRunPass(): void {
     if (this.passRunning || this.passScheduled) return;
-    if (!this.recognizer) return;          // still loading — the sound waits
+    if (!this.recognizer) return; // still loading: the sound waits
     if (!this.listening && !this.stopping) return;
-    // A waiting stop goes first, even with no sound at all: it is owed exactly
-    // one `final`, and "nothing was heard" is still an answer (runFinalPass).
+    // A waiting stop goes first: it is owed one `final`, even if empty.
     if (this.stopping) { this.runFinalPass(); return; }
     if (this.length === 0 || !this.unheard) return;
     this.runPass();
   }
 
-  /** Decide how much of the open stretch this pass should hear, and whether the
-   *  stretch is being closed off. */
+  /** How much to hear, and whether it closes the stretch. */
   private planPass(): { samples: number; closes: boolean } {
     if (shouldCommitOnPause(this.openSeconds, this.frames)) {
-      // The speaker stopped. The whole stretch, silence and all, becomes one
-      // finished sentence.
+      // Speaker stopped: the whole stretch is one sentence.
       return { samples: this.length, closes: true };
     }
     if (this.openSeconds >= HARD_CUT_SECONDS) {
@@ -599,16 +407,13 @@ export class VoiceWorkerCore {
     const plan = this.planPass();
     const generation = this.generation;
     const segmentSeconds = plan.samples / VOICE_SAMPLE_RATE;
-    // The sound this pass hears is copied out now, so that sound still arriving
-    // down the pipe cannot change what the engine is looking at mid-pass.
+    // Copy, so arriving sound can't change what the engine reads.
     const audio = this.buffer.slice(0, plan.samples);
-    // Everything up to here is now being heard; sound arriving mid-pass sets
-    // this again in append().
+    // append() sets it again.
     this.unheard = false;
 
     this.passRunning = true;
-    // The acknowledgement the service holds us to. Sent BEFORE the work starts,
-    // because its whole purpose is to bound work that may never finish.
+    // Sent BEFORE the work: it bounds work that may never finish.
     this.deps.send({ type: 'pass-begin', segmentSeconds });
     const started = this.deps.now();
 
@@ -627,51 +432,33 @@ export class VoiceWorkerCore {
     err: unknown,
   ): void {
     this.passRunning = false;
-    // Cancelled, or a new session started while this pass was in flight: say
-    // nothing whatsoever. This is `cancel`'s "emit nothing" promise.
-    //
-    // Fix (2026-09-30): but DO hand the engine to whoever is waiting now. A new
-    // session that started (and maybe already stopped) while this stale pass was
-    // running was refused a pass by the "one at a time" rule, and nothing woke
-    // it once the stale pass landed — so its stop never got a `final`, the
-    // composer sat on "Finishing…" for twenty seconds, and the host then killed
-    // the engine as wedged.
+    // Stale: say nothing, but give a waiting newer session its pass, or its stop
+    // never gets a `final`.
     if (generation !== this.generation) { this.maybeRunPass(); return; }
 
     this.deps.send({ type: 'pass-end', segmentSeconds, ms: this.deps.now() - started });
 
     if (err) {
-      // A pass that throws is the service's problem to turn into one terminal
-      // error — the worker reports the engine's own words.
+      // One terminal error with the engine's own words.
       this.deps.send({
         type: 'error',
         stage: 'pass',
         message: err instanceof Error ? err.message : String(err),
       });
-      // AND it really does stop the loop now. Without this the next `audio`
-      // message walked straight back into a pass that throws again, so a
-      // permanently broken engine sent one error per chunk for as long as the
-      // microphone stayed open — the comment above used to claim otherwise.
+      // Stop listening, or a broken engine errors once per chunk.
       this.listening = false;
-      // A `stop` was already waiting on this pass. `stop()` declines to run the
-      // final pass while one is in flight, so returning here parked the worker
-      // forever: the composer sat on "Finishing…" and every sentence the user had
-      // already watched turn black died with the session, because emitFinal is the
-      // only thing that reads them. The service is owed exactly one terminal event
-      // — answer with the words we have. Found reviewing T4, 2026-09-05.
+      // stop() skipped the final pass because this one was running; still owe `final`.
       if (this.stopping) this.emitFinal();
       return;
     }
 
     if (plan.closes) {
-      // This stretch is finished: its words move into the solid text for good,
-      // and the sound that arrived after the break starts the next stretch.
+      // Commit; sound after the cut starts the next stretch.
       this.segments.push(text.trim());
       this.dropSamples(plan.samples);
       this.deps.send({ type: 'partial', committed: joinSegments(this.segments), tail: '' });
     } else {
-      // THE grey/solid rule, and the only implementation of it — imported, never
-      // re-written here (shared/voice-types.ts).
+      // The only implementation of the grey/solid rule (shared/voice-types.ts).
       const split = splitAtLastSentenceEnd(text);
       this.deps.send({
         type: 'partial',
@@ -683,29 +470,21 @@ export class VoiceWorkerCore {
     this.scheduleNextPass();
   }
 
-  /** WHY THIS IS NOT A TIMER. If passes were started by a repeating clock, then
-   *  on a slow machine — or simply on a long sentence, where a pass costs half a
-   *  second — the alarms would arrive faster than the work finishes and pile up
-   *  on top of each other until the worker drowned. Chaining instead means there
-   *  is never more than one pass in flight, on any machine, and the loop
-   *  naturally slows down exactly as much as the machine needs it to. */
+  /** Chained, not a timer: at most one pass in flight on any machine. */
   private scheduleNextPass(): void {
     if (this.stopping) { this.runFinalPass(); return; }
     if (!this.listening) return;
     this.passScheduled = true;
     const generation = this.generation;
     this.deps.schedule(() => {
-      // A stale timer must not clear the flag: cancel/emitFinal already did, and
-      // by now it may belong to the NEXT session's own scheduled pass.
+      // A stale timer must not clear a newer session's flag.
       if (generation !== this.generation) return;
       this.passScheduled = false;
       this.maybeRunPass();
     }, PASS_GAP_MS);
   }
 
-  /** The last pass, after `stop`: hear whatever is left, then say the whole thing
-   *  once. Exactly one `final` per `stop` — never zero (the box would listen
-   *  forever) and never two (the words would be pasted twice). */
+  /** After `stop`: exactly one `final`, never zero or two. */
   private runFinalPass(): void {
     this.stopping = false;
     if (!this.recognizer || this.length === 0) {
@@ -723,8 +502,7 @@ export class VoiceWorkerCore {
     this.recognizer.decode(audio).then(
       (text) => {
         this.passRunning = false;
-        // Stale (cancelled meanwhile): silent, but wake whoever waits now — the
-        // same fix, for the same reason, as in onPassComplete.
+        // Stale: silent, but wake the waiter.
         if (generation !== this.generation) { this.maybeRunPass(); return; }
         this.deps.send({ type: 'pass-end', segmentSeconds, ms: this.deps.now() - started });
         this.segments.push(text.trim());
@@ -734,8 +512,7 @@ export class VoiceWorkerCore {
         this.passRunning = false;
         if (generation !== this.generation) { this.maybeRunPass(); return; }
         this.deps.send({ type: 'pass-end', segmentSeconds, ms: this.deps.now() - started });
-        // Even a failed last pass still answers: the service is owed exactly one
-        // terminal event, and the words heard before the failure are real.
+        // A failed last pass still answers with the words heard.
         this.deps.send({
           type: 'error',
           stage: 'pass',
@@ -757,13 +534,7 @@ export class VoiceWorkerCore {
   }
 }
 
-// ---------------------------------------------------------------------------
-// The process itself
-// ---------------------------------------------------------------------------
-
-/** Wire a core up to Electron's parent-process pipe. Exported (rather than run at
- *  the bottom of this file unconditionally) so that importing this module in a
- *  test does not try to talk to a parent that is not there. */
+/** Exported, so importing in a test doesn't reach for a parent. */
 export function runWorker(userDataPath: string, port: {
   on(event: 'message', cb: (e: { data: VoiceWorkerInbound }) => void): void;
   postMessage(message: VoiceWorkerOutbound): void;
@@ -775,8 +546,7 @@ export function runWorker(userDataPath: string, port: {
     send: (message) => port.postMessage(message),
   });
   port.on('message', (e) => {
-    // WHY: large saved lists exceed Windows argv limits. The host sends one
-    // ordered configuration message before start; ignore all later changes.
+    // Only the first vocabulary message counts.
     if (e.data.type === 'vocabulary') {
       if (!configured) { phrases = Object.freeze([...e.data.phrases]); configured = true; }
       return;
@@ -787,11 +557,9 @@ export function runWorker(userDataPath: string, port: {
   return core;
 }
 
-// Electron's utilityProcess gives the forked file a `parentPort`. Nothing else
-// does, which is exactly the test for "am I really running as the worker?".
+// `parentPort` exists only in a utilityProcess child.
 const parentPort = (process as unknown as { parentPort?: Parameters<typeof runWorker>[1] }).parentPort;
 if (parentPort) {
-  // The app's data folder, handed down as the first argument because a forked
-  // process cannot ask Electron for it.
+  // A forked process cannot ask Electron for the data folder.
   runWorker(process.argv[2], parentPort, process.argv[3]);
 }

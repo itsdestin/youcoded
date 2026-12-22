@@ -1,8 +1,5 @@
-// The seam between the three places that must share one media runner without importing each other (card 267):
-//   create-runtime.ts   hands native sessions `services.media` BEFORE the session-live publisher exists,
-//   ipc-handlers.ts     builds the real runner (it owns liveFacts) and installs it here,
-//   ipc/media.ts        the media:* channels read the installed support.
-// Until installed, a media call answers "not ready" instead of throwing (a session can start before registerIpcHandlers finishes).
+// Lets create-runtime, ipc-handlers (which builds the runner) and ipc/media.ts share one runner without importing each other.
+// Until installed, a media call answers "not ready".
 import type { ToolServices } from '../harness/tools/types';
 import type { MediaSupport } from './wiring';
 
@@ -18,6 +15,5 @@ function mediaToolService(): NonNullable<ToolServices['media']> {
   };
 }
 
-/** What a chat's tools get, by host. WHY nothing on the iPhone: making is not offered there yet (capabilities.ts IOS_LOCAL_CAPABILITIES says
- *  so), but the assistant was still handed the tool, so it could offer a paid picture the app says it cannot make. */
+/** None on iOS: capabilities.ts says making is not offered there. */
 export function mediaServiceFor(os: 'android' | 'ios' | null): Pick<ToolServices, 'media'> { return os === 'ios' ? {} : { media: mediaToolService() }; }

@@ -1,16 +1,6 @@
-// Is this transcript event a message the PERSON typed? (card 267, design §4 "Full Auto".)
-//
-// WHY exact and narrow: the Full Auto gate bounces the first paid media call back to the assistant and then
-// waits for "a new message from him". A background notice, a slash command or a helper's report must never
-// count, or the assistant could re-attempt in the same breath and the bounce would prove nothing. Anything
-// uncertain is NOT human (fail closed: the gate stays shut and the card is shown instead).
-//
-// Row kinds checked (a fixture each in tests/media-human-user.test.ts):
-//  - native notices carry `data.injected` (specialist report, shell-complete ...);
-//  - slash commands carry `data.slashCommand`;
-//  - sub-agent rows carry `data.parentAgentToolUseId`;
-//  - Claude Code's task notices arrive as their own 'background-task' event type, and meta rows are dropped
-//    by the watcher, but if either ever reached here as text they start with their wrapper tags.
+// Is this transcript event a message the PERSON typed? The Full Auto gate waits for one after bouncing the first paid media call,
+// so notices, slash commands and helper reports must not count. Uncertain = not human (fail closed).
+// Excluded rows: `injected`, `slashCommand`, `parentAgentToolUseId`, wrapper tags (tests/media-human-user.test.ts).
 const WRAPPER_START = /^\s*<(task-notification|system-reminder|command-name|command-message|local-command-stdout|local-command-stderr)\b/;
 
 export function isHumanUserMessage(ev: unknown): boolean {
@@ -23,8 +13,7 @@ export function isHumanUserMessage(ev: unknown): boolean {
   if (d.slashCommand) return false;
   if (d.injected !== undefined || d.injectedMeta !== undefined) return false;
   if (d.isMeta || d.meta) return false;
-  // Claude Code's own origin stamp (transcript-watcher): a person's row has none, 'human', or 'composer' (the app's queue). Anything else
-  // (task-notification, peer, plugin, ...) is not the person.
+  // Claude Code's origin stamp: a person's row has none, 'human' or 'composer'.
   if (d.originKind !== undefined && d.originKind !== 'human' && d.originKind !== 'composer') return false;
   if (WRAPPER_START.test(d.text)) return false;
   return true;

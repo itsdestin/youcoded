@@ -1,20 +1,10 @@
-// YouCoded Pages — the store behind `window.claude.pages` (Phase 1).
-// Design: youcoded-dev/docs/archive/specs/2026-09-17-youcoded-pages-phase1-technical-design.md
+// The store behind `window.claude.pages`. A page is a folder (page.html, page.json, optional data.json)
+// in the Personal space's or a project's Pages/; plain files, so sync needs nothing page-specific. Ids
+// are `personal:<slug>` / `project:<name>:<slug>`, so they match across devices.
 //
-// A page is a folder: page.html (the document), page.json (name, description,
-// icon) and an optional data.json ({ savedAt, data }) the app writes for the
-// page. Two homes: the Personal sync space's Pages/ and a project's visible
-// Pages/. Everything here is plain files so sync carries pages with nothing
-// Pages-specific in sync; ids are `personal:<slug>` / `project:<name>:<slug>`
-// so they match across devices and a synced pin file means the same thing
-// everywhere (review F3).
-//
-// Conflict copies ("<base> (from <device>, <date>).<ext>") are OURS, written
-// after THEIRS was checked out, so mtime says nothing about which save was
-// later (review F2). data.json and page.json carry a stamp inside and fold by
-// it; page.html has none, so the sync policy stands: the checked-out file wins
-// and the copy is removed. All folding and writing goes through
-// mutateFileUnderLock, like the naming store.
+// Sync conflict copies are OUR version, written after theirs was checked out, so mtime cannot order
+// them: JSON files fold by their inner stamp; for page.html the checked-out file wins. All folding and
+// writing is under mutateFileUnderLock.
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -45,9 +35,7 @@ async function newerThan(file: string, savedAt: unknown, time: number): Promise<
 }
 const PINS_DIR = '.pins';
 const ICONS: ReadonlySet<string> = new Set(['page', 'timer', 'notes', 'paint', 'chart', 'calendar', 'list', 'game', 'money']);
-// "<base> (from <device>, <date>).<ext>" — the transport's conflict-copy shape
-// (sync-spaces/guards.ts), matched for .json AND .html; store-core's matcher is
-// .json-only.
+// The sync transport's conflict-copy name, for .json and .html.
 const CONFLICT_RE = /^(.+?) \(from [^,()]+, [^()]+\)\.(json|html)$/;
 
 export interface PagesStoreDeps {
@@ -67,11 +55,8 @@ export interface PagesStoreDeps {
   /** Per-page freshness, kept in memory by the service and never on disk
    *  (design §3: approvals must not share a 60-a-minute write path). */
   refreshState?: (pageId: string) => PageRefreshState | undefined;
-  /** Whether the built-in Office page is listed: the add-on is installed (officeAvailable).
-   *  WHY here: the Office page opens and pins like any page, and PageHost closes a
-   *  page the list does not carry — so without this row the Office page could not be opened
-   *  outside the workbench. Remote clients get the row too; their renderer hides it, because
-   *  they cannot run Office (office-availability.ts). Absent: never listed. */
+  /** Whether the built-in Office page is listed (add-on installed). PageHost closes a page the list does
+   *  not carry. Remote clients get the row and hide it. */
   officeListed?: () => Promise<boolean>;
 }
 
@@ -96,10 +81,8 @@ export class PagesStore {
   private byId = new Map<string, Located>();
   constructor(private readonly deps: PagesStoreDeps) {}
 
-  /** WHY: true when the latest list() may have left out a page that is really
-   *  there (a half-written page.json, a missing page.html, an unreadable
-   *  folder). Callers that delete records for "pages that are gone" must not
-   *  act on such a listing. */
+  /** The last list() may have missed a real page (half-written, unreadable). Do not delete records for
+   *  "gone" pages on such a listing. */
   lastListPossiblyIncomplete = false;
 
   // ── Listing ──────────────────────────────────────────────────────────────
@@ -115,9 +98,7 @@ export class PagesStore {
     const builtins: PageSummary[] = (await this.deps.officeListed?.().catch(() => false))
       ? [{ ...OFFICE_PAGE_SUMMARY, pinned: pinned.has(OFFICE_PAGE_ID) }]
       : [];
-    // ONE read of the approvals file per listing, not one per page. An
-    // unreadable one (a newer version's file) reads as "nothing is approved",
-    // which pauses every connected page rather than guessing at a grant.
+    // An unreadable file reads as "nothing approved".
     let saved: ConnectionsSnapshot = { pages: {}, keys: {} };
     try { saved = (await this.deps.connections?.read()) ?? saved; } catch { saved = { pages: {}, keys: {} }; }
     const out: PageSummary[] = [...builtins];
@@ -126,15 +107,13 @@ export class PagesStore {
     for (const h of homes) {
       let entries: import('node:fs').Dirent[] = [];
       try { entries = await fs.readdir(h.root, { withFileTypes: true }); } catch (e) {
-        // WHY: no Pages folder inside a folder that exists is normal (no pages yet);
-        // any other failure (unmounted drive, missing project folder, permissions) means pages we cannot see.
+        // A missing Pages/ is normal; other failures mean pages we cannot see.
         const missing = (e as NodeJS.ErrnoException)?.code === 'ENOENT'
           && await pathExists(path.dirname(h.root));
         if (!missing) incomplete = true;
         continue;
       }
-      // Case-insensitive uniqueness within a home (review F11): the first
-      // wins in directory order; a colliding twin is skipped, not merged.
+      // Slugs are unique ignoring case; the first wins.
       const seen = new Set<string>();
       for (const e of entries) {
         if (!e.isDirectory() || !safeSlug(e.name) || e.name.startsWith('.')) continue;
@@ -155,9 +134,7 @@ export class PagesStore {
         const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
         next.set(id, { id, dir, slug: e.name, home: h.home });
         const approvals = saved.pages[approvalKey(h.home, e.name)] ?? {};
-        // WHY a program line is approved only while its FILE still hashes to what was allowed (spec
-        // 2026-10-16, program card: "If the file changes, the page asks again"). A missing file is not
-        // approved either. Read once per program line per listing, and the file itself only when it moved.
+        // A program line is approved only while its file still hashes to what was allowed.
         const isApproved = new Map<string, boolean>();
         for (const m of manifest.connections) {
           let ok = approvals[m.id]?.fingerprint === fingerprint(m);
@@ -168,15 +145,13 @@ export class PagesStore {
           isApproved.set(m.id, ok);
         }
         const allApproved = manifest.connections.length > 0 && manifest.connections.every((c) => isApproved.get(c.id));
-        // Session and program lines say nothing about the page's code (their approval follows the
-        // declaration / the program file), so they stay out of the "code changed" comparison.
+        // Session and program lines are not about the page's code.
         const notCodeIds = new Set(manifest.connections.filter((c) => c.kind === 'session' || c.kind === 'program').map((c) => c.id));
         // Session, chats and program lines fetch nothing, so they alone give the page no "last updated" band.
         const reachesNetwork = manifest.connections.some((c) => c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program');
         const connections: PageConnectionStatus[] = manifest.connections.map((m) => {
           const approved = isApproved.get(m.id) === true;
-          // An approved device is shown at the address the person allowed; one
-          // still waiting shows the page's suggestion, for the card to edit.
+          // An approved device shows the allowed address; a waiting one the suggestion.
           const c = approved ? withApprovedAddress(m, approvals[m.id]?.address) : m;
           return {
             ...c,
@@ -195,18 +170,11 @@ export class PagesStore {
           updatedAt: new Date(updated).toISOString(),
           htmlStamp: Math.round(htmlStat.mtimeMs),
           ...(connections.length ? { connections } : {}),
-          // The band only appears once the page can actually reach something:
-          // a time beside a paused page would be a time for nothing.
-          // WHY a network line too: a page whose only line opens a new
-          // conversation (spec 2026-10-14) fetches nothing, so a permanent
-          // "Not updated yet" beside its name would be a time for nothing.
+          // No "last updated" band until the page can actually reach something over the network.
           ...(allApproved && reachesNetwork
             ? { refresh: this.deps.refreshState?.(id) ?? { at: null, failed: false } }
             : {}),
-          // Only once everything is approved: a page still waiting for a yes
-          // is already showing its approval card, which says more. A session
-          // line's approval is not about the code (spec 2026-10-14, §3), so it
-          // is left out of the comparison even if a record carries a hash.
+          // Only once all is approved (a waiting page already shows its card).
           ...(allApproved && await this.codeMovedSince(dir, htmlStat.mtimeMs, Object.entries(approvals).filter(([cid]) => !notCodeIds.has(cid)).map(([, a]) => a.htmlHash))
             ? { codeChanged: true }
             : {}),

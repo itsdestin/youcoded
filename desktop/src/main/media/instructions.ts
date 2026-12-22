@@ -1,9 +1,5 @@
-// What the model is told about making pictures, sound and video (card 267, design §4 "Instructions").
-// Native sessions get MEDIA_DOCTRINE in the system prompt (prompts/shared-doctrine.ts, only when the tools are attached) plus the
-// tool descriptions; Claude Code gets the same text through the relay's MCP `instructions` and descriptions (task 5).
-//
-// WHY the wording leans on "clearly asked": Destin's rule (deck row ask-first) is that paid making is never offered unprompted, and that
-// free ways with their pros and cons are suggested first when they fit.
+// What the model is told about making media (Claude Code gets the same text through the relay). Product rule: paid making is never
+// offered unprompted, and fitting free ways are suggested first.
 export const MEDIA_DOCTRINE = [
   'Making a picture, sound or video costs the user real money. Use make_picture, make_sound or make_video only when the user clearly asked for a picture, a spoken sound or a video to be made (or edited) and you are sure what they want; never offer paid making on your own.',
   'Before using it, say in a sentence or two which free ways might do the job (a diagram or chart you draw in code, an SVG, an HTML page, a 3D scene in Blender, a stock photo they already have) and what each gives up, then let them choose.',

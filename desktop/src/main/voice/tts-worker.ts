@@ -1,12 +1,6 @@
-// The read-aloud voice's own program (card 267 task 9, design §9): sherpa-onnx's OfflineTts in a separate utility process, never in main.
-//
-// WHY a separate process: making one sentence of speech is one long calculation (measured 2026-12-13 on this machine: about 4.5 seconds of
-// audio in 0.2 s, and loading the voice takes 1.2 s). Done inside the app it would freeze the chat for that long, over and over. Forked like
-// voice-worker.ts: the parent passes the app's data folder, all paths come from tts-pin.ts / voice-pin.ts.
-//
-// THE QUEUE IS BOUNDED. A long message is half an hour of sound; making all of it at once would hold ~160 MB. The worker stays at most
-// TTS_AHEAD sentences ahead of what the page has finished playing (the page says so with `ack`), so memory stays a few sentences.
-// One reading at a time: a new `speak` replaces the old one; `stop` ends it without any event (the page already knows).
+// sherpa-onnx OfflineTts in its own utility process: synthesis is a long blocking
+// calculation. The queue is bounded to TTS_AHEAD sentences past what the page has
+// played (`ack`). A new `speak` replaces the reading; `stop` sends no event.
 import * as fs from 'fs';
 import * as path from 'path';
 import { createRequire } from 'module';
@@ -15,15 +9,13 @@ import { TTS_AHEAD, TTS_TOKENS_FILE, TTS_VOICES_FILE, BASIC_MODEL_FILE, PACK_MOD
 import { BASIC_DEFAULT_VOICE, clampSpeed, type BasicLang } from '../../shared/tts-types';
 import { splitForEngine } from '../../shared/split-speech';
 
-/** WHY a ceiling: one very long "sentence" (a list line, a table row; sentencesOf only cuts at . ! ? before a capital) went to the engine whole, and under load a single generate took minutes
- *  and could not be interrupted. Each call now gets at most this many characters (the very first of a reading fewer, so sound starts fast), cut at commas, then spaces (owner report 2026-12-19). */
+/** A generate can't be interrupted and long "sentences" took minutes, so cap each
+ *  call (the first smaller, so sound starts fast). */
 const TTS_FIRST_PART_CHARS = 80, TTS_MAX_PART_CHARS = 150;
 
 export { TTS_AHEAD };
 
-// Thread count. Kitten: MEASURED 2026-12-21 on this 32-thread machine while it was under heavy load (load average ~31), runtime 1.13.7,
-// a 100-character sentence, median of 5 runs, two alternating rounds: 1 thread 1085-1110 ms for 9.8 s of sound, 2 threads 695-723 ms (about 35% quicker); at speed 2: 537-594 ms vs 369-396 ms.
-// Load time was 0.3-0.4 s either way. Two threads it is: still about 13x faster than talking, and it does not take the whole machine.
+// Measured: 2 threads are ~35% quicker than 1 and leave the machine usable.
 const KITTEN_THREADS = 2;
 
 export type TtsWorkerIn =
@@ -35,7 +27,7 @@ export type TtsWorkerOut =
   | { type: 'chunk'; readId: string; seq: number; sentence: number; sampleRate: number; samples: Float32Array }
   | { type: 'done'; readId: string }
   | { type: 'error'; readId: string; message: string }
-  /** Sent once when a speak has finished being handled however it ended (done, error, stopped, replaced). The computer uses it to know the process is free again. */
+  /** Sent once however a speak ends, so the service knows the process is free. */
   | { type: 'settled'; readId: string };
 
 export interface TtsEngine { sampleRate: number; generate(text: string, sid: number, speed: number): Float32Array }
@@ -43,22 +35,22 @@ export interface TtsEngine { sampleRate: number; generate(text: string, sid: num
 export interface TtsWorkerDeps {
   create(lang: BasicLang): Promise<TtsEngine>;
   send(m: TtsWorkerOut): void;
-  /** Lets a waiting message (stop, ack) be handled between two sentences. In the real process: setImmediate. */
+  /** Lets a stop/ack be handled between sentences. */
   yieldTurn(): Promise<void>;
 }
 
 export class TtsWorkerCore {
-  /** One loaded voice per language used since the process started. WHY never dropped here: an engine's memory is only given back when JavaScript
-   *  happens to collect it. The service keeps this to TTS_MAX_LANGS by starting a fresh process instead, which gives everything back for certain. */
+  /** Never dropped here (engine memory returns only on GC); the service restarts
+   *  the process past TTS_MAX_LANGS. */
   private engines = new Map<BasicLang, Promise<TtsEngine>>();
-  /** The current reading's id, or null. Changing it is how a reading is cancelled. */
+  /** Changing it cancels the reading. */
   private current: string | null = null;
   private acked = -1;
   private wake: (() => void) | null = null;
   private loop: Promise<void> = Promise.resolve();
   constructor(private readonly d: TtsWorkerDeps) {}
 
-  /** Resolves when the running reading has ended (done, error or stopped). For the tests. */
+  /** For tests. */
   settled(): Promise<void> { return this.loop; }
 
   handle(m: TtsWorkerIn): void {
@@ -84,15 +76,15 @@ export class TtsWorkerCore {
       engine = await e;
     }
     catch (e) {
-      this.engines.delete(lang); // WHY: a failed load may be tried again by the next reading
+      this.engines.delete(lang); // a failed load may be retried
       if (this.current === readId) { this.current = null; this.d.send({ type: 'error', readId, message: (e as Error)?.message ?? String(e) }); }
       return;
     }
     let seq = 0;
     for (let i = Math.max(0, m.from); i < m.sentences.length; i++) {
-      // WHY parts of one sentence share its number: the page highlights by sentence, and Pause resumes from a sentence.
+      // Parts share the sentence number: highlight and Pause work per sentence.
       for (const part of splitForEngine(m.sentences[i], seq === 0 ? TTS_FIRST_PART_CHARS : TTS_MAX_PART_CHARS, TTS_MAX_PART_CHARS)) {
-        // WHY wait here, per part: the bound. Woken by an ack (room to make more) or by stop / a new speak.
+        // The bound; woken by ack, stop or a new speak.
         while (this.current === readId && seq - (this.acked + 1) >= TTS_AHEAD) await new Promise<void>((r) => { this.wake = r; });
         this.wake = null;
         if (this.current !== readId) return;
@@ -109,30 +101,25 @@ export class TtsWorkerCore {
   }
 }
 
-/** Load sherpa-onnx's OfflineTts from the downloaded runtime and the KittenTTS model (the YouCoded basic voice). `requireModule` is injectable for tests.
- *  The model is loaded lazily on the first reading, kept warm until ten idle minutes (tts-service.ts) and then freed by ending the whole process. */
+/** `requireModule` is for tests. Freed by ending the process. */
 export async function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown, lang: BasicLang = 'en'): Promise<TtsEngine> {
   const addon = addonPath(userDataPath);
   const req = requireModule ?? createRequire(addon);
   let sherpa: { OfflineTts: new (config: unknown) => { sampleRate: number; generate(r: { text: string; sid: number; speed: number; enableExternalBuffer?: boolean }): { samples: Float32Array } } };
   try { req(addon); sherpa = req(wrapperEntryPath(userDataPath)) as typeof sherpa; }
   catch (err) { return Promise.reject(new Error(`The speech engine could not be loaded: ${err instanceof Error ? err.message : String(err)}`)); }
-  // WHY these configs: sherpa-onnx's own examples (https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kitten.html): model, voices.bin (the speakers), tokens and the
-  // espeak-ng speech data. Kitten replaced eSpeak NG as the basic voice on 2026-12-21; Kokoro was dropped the same day.
-  // THREADS: see KITTEN_THREADS above (measured).
+  // Configs follow sherpa-onnx's Kitten example.
   const dir = modelDirFor(userDataPath, lang);
-  // WHY looked for: the pronunciation data comes with the English voice, or alone when only another language was downloaded (tts-pin.ts).
+  // The pronunciation data may come with the English voice or alone.
   const dirs = speechDataDirs(userDataPath);
   const dataDir = await fs.promises.access(path.join(dirs[0], 'phontab')).then(() => dirs[0], () => dirs[1]);
   const kitten = { model: path.join(dir, lang === 'en' ? BASIC_MODEL_FILE : PACK_MODEL_FILE), voices: path.join(dir, TTS_VOICES_FILE), tokens: path.join(dir, TTS_TOKENS_FILE), dataDir };
   let tts: InstanceType<typeof sherpa.OfflineTts>;
   try { tts = new sherpa.OfflineTts({ model: { kitten, numThreads: KITTEN_THREADS, provider: 'cpu', debug: false }, maxNumSentences: 1 }); }
   catch (err) { return Promise.reject(new Error(`The basic voice could not be loaded: ${err instanceof Error ? err.message : String(err)}`)); }
-  // WHY enableExternalBuffer:false: by default sherpa-onnx hands back samples in memory it owns (an
-  // "external" buffer). Electron's V8 memory cage refuses those, so inside the app every reading failed with
-  // "External buffers are not allowed" — plain Node (where the earlier synthesis check ran) accepts them.
-  // false makes sherpa copy the samples into an ordinary buffer. Found on the first real run, 2026-12-13.
-  // WHY speed goes to the model's own setting (1 = normal): the engine makes the sound at that pace, instead of the page resampling finished sound.
+  // enableExternalBuffer:false: Electron's memory cage refuses sherpa-owned buffers
+  // ("External buffers are not allowed"), though plain Node accepts them.
+  // Speed goes to the model, not resampling.
   return Promise.resolve({ sampleRate: tts.sampleRate, generate: (text, sid, speed) => tts.generate({ text, sid, speed, enableExternalBuffer: false }).samples });
 }
 
@@ -146,6 +133,6 @@ function runTtsWorker(userDataPath: string, port: { on(e: 'message', cb: (ev: { 
   return core;
 }
 
-// Electron's utilityProcess gives the forked file a `parentPort`; nothing else does (same test voice-worker.ts uses).
+// Only a utilityProcess child has `parentPort`.
 const parentPort = (process as unknown as { parentPort?: Parameters<typeof runTtsWorker>[1] }).parentPort;
 if (parentPort) runTtsWorker(process.argv[2], parentPort);

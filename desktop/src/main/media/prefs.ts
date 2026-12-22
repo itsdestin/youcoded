@@ -10,32 +10,27 @@ export interface MediaPrefs {
   v: 1;
   lastMaker: Partial<Record<MediaKind, string>>;
   voice: string | null;
-  /** The Read aloud voice (card 267 task 9): never chosen = the device's own default (a Linux computer: the basic voice; anything else: its own voice). */
+  /** Never chosen = the device's own default voice. */
   readAloud: ReadAloudSettings;
 }
 const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: SPEED_DEFAULT });
 const defaults = (): MediaPrefs => ({ v: 1, lastMaker: {}, voice: null, readAloud: defaultReadAloud() });
 function parseReadAloud(j: any): ReadAloudSettings {
   return {
-    // WHY anything unknown means "not chosen" (null), never cloud: a surprise value must never silently turn on a paid voice. null = the device's own default
-    // (a Linux computer: the basic voice; any other device: its own voice).
-    // WHY 'basic' is just one more accepted word: a file saved before it existed has no basicVoice and keeps its mode, voices and cloud choice untouched (no rewrite, no migration step to get wrong).
-    // WHY parseTier: a file saved while Kokoro existed says mode 'builtin'; that engine is gone, so it reads as 'basic' (the file itself is not rewritten).
+    // Unknown = null, never cloud: a surprise value must not turn on a paid voice. parseTier reads the removed Kokoro 'builtin' as 'basic'.
     mode: parseTier(j?.mode),
     makerId: typeof j?.makerId === 'string' ? j.makerId : null,
     voice: typeof j?.voice === 'string' ? j.voice : null,
-    // WHY the list check: only the offered speakers exist in the downloaded model; and WHY the old eSpeak names ('en-us', 'gmw/en'...) land on null (the default voice)
-    // instead of failing: a file saved while the basic voice was eSpeak keeps its mode 'basic' and simply reads in the new default voice.
+    // Only speakers in the downloaded model; old eSpeak names become the default.
     basicVoice: parseBasicVoice(j?.basicVoice),
     basicByLang: parseBasicByLang(j?.basicByLang),
-    // WHY clamped on every read: the file is hand-editable and a phone can send a value; a stray one must never reach an engine (a speed of 0 or 1000 breaks them).
+    // Clamped on read: a stray speed breaks engines.
     speed: clampSpeed(j?.speed),
     deviceVoice: typeof j?.deviceVoice === 'string' && j.deviceVoice.length <= 500 ? j.deviceVoice : null,
   };
 }
 
-// WHY lenient parsing, unlike the spend ledger: this file holds no money. A corrupt or odd file
-// just means "forget my last choice", so it falls back to defaults rather than refusing.
+// Lenient, unlike the ledger: no money here.
 function parse(raw: string | null): MediaPrefs {
   if (!raw) return defaults();
   try {
@@ -52,7 +47,7 @@ function parse(raw: string | null): MediaPrefs {
 export class MediaPrefsStore {
   private readonly file: string;
   constructor(opts: { homeRoot?: string; file?: string } = {}) {
-    // Same ~/.youcoded location NativeHome uses; injectable so tests never touch the real one.
+    // Same ~/.youcoded NativeHome uses.
     this.file = opts.file ?? path.join(opts.homeRoot ?? os.homedir(), '.youcoded', 'media-prefs.json');
   }
 
@@ -60,8 +55,7 @@ export class MediaPrefsStore {
     try { return parse(await fs.readFile(this.file, 'utf8')); } catch { return defaults(); }
   }
 
-  /** Merge a patch; a `lastMaker` patch changes only the kinds it names. Locked because the dev
-   *  and built apps share this folder. */
+  /** `lastMaker` changes only the kinds named. Locked: dev and built apps share the folder. */
   async update(patch: { lastMaker?: MediaPrefs['lastMaker']; voice?: string | null; readAloud?: Partial<ReadAloudSettings> }): Promise<MediaPrefs> {
     let out = defaults();
     const ok = await mutateFileUnderLock(this.file, (raw) => {

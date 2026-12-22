@@ -1,6 +1,4 @@
-// Builds the media machinery once (card 267 task 4) and answers the questions the session code asks of it:
-//   the runner (native tools + the Claude Code relay in task 5 call runner.run),
-//   the ask book, the chat keys, the ledger, and media:answer / media:info / media:read.
+// Builds the media machinery once (runner, ask book, chat keys, ledger) and answers media:answer / info / read.
 import { promises as fs, constants as fsConstants } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -20,27 +18,25 @@ import * as openrouter from './providers/openrouter';
 import { makeSound } from './providers/sound';
 import { CloudReadAloud } from './read-aloud';
 
-/** Largest made file main will hand to a window, and to a phone (a phone's link is slower and smaller-screened). */
+/** Largest made file handed to a window or phone. */
 const MEDIA_READ_MAX_BYTES = 40 * 1024 * 1024;
 export const MEDIA_READ_REMOTE_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface MediaSupportDeps {
   registry: { rowsOfType(type: any): any[]; keyForRow(id: string): Promise<string | undefined> };
   records: { facts(id: string): { permissionMode: string | null; humanUserUuid?: string } | null; hookPermissionModeOf(id: string): string | null };
-  /** Publishes the media-ask fact (SessionLiveFacts.mediaAsk). */
   publishAsk: (sessionId: string, ask: MediaAskFact | null) => void;
-  /** Publishes the media-jobs fact (SessionLiveFacts.mediaJobs): the videos this chat is making. */
   publishJobs: (sessionId: string, jobs: MediaJobFact[]) => void;
   /** Is this session's id also its conversation's lasting id? (chat-keys.ts) */
   ownsLastingId: (sessionId: string) => boolean;
   isClaude: (sessionId: string) => boolean;
   log: (level: 'INFO' | 'WARN', msg: string, data?: unknown) => void;
-  /** The computer's own actions on a file, injected so main/media never imports electron (the real ones are main/media/os-actions.ts). */
+  /** Injected so media never imports electron (os-actions.ts). */
   os: {
-    /** Opens the file with the system's default app; resolves '' on success (shell.openPath's convention) or an error string. */
+    /** '' on success, else an error string. */
     open(file: string): Promise<string>;
     reveal(file: string): void;
-    /** The save dialog: the chosen path, or undefined when the person cancelled. `parent` is the calling window's web contents. */
+    /** Undefined when cancelled. `parent` is the calling window's web contents. */
     pickSavePath(defaultName: string, parent?: unknown): Promise<string | undefined>;
   };
   /** Test seams. */
@@ -57,7 +53,7 @@ export interface MediaSupport {
   ledger: MediaLedger;
   chatKeys: ChatKeys;
   jobs: MediaJobs;
-  /** A chat was just opened or resumed: tell its windows about any video still being made. */
+  /** A chat opened or resumed. */
   republishJobs(sessionId: string): void;
   stopVideo(sessionId: string, mediaId: string): Promise<MediaFileActionResult>;
   answer(req: MediaAnswerRequest): MediaAnswerResult;
@@ -71,9 +67,7 @@ export interface MediaSupport {
 
 export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
   const ledger = d.ledger ?? new MediaLedger();
-  // WHY started now and not at the first call: the spending record loads off the main thread once; a corrupt file is logged at startup,
-  // and every call still refuses (runner.ensureReady) until it has loaded.
-  // WHY the poller starts only after the record loaded: it adopts the videos of an app that died, which lives in that record.
+  // The record loads at startup (calls refuse until then); the poller starts after it, since orphan videos live there.
   const jobs: MediaJobs = new MediaJobs({
     ledger, keyForRow: (id) => d.registry.keyForRow(id), video: { pollVideo, downloadVideo }, writeLabel, log: d.log,
     publish: (chatKey, facts) => { for (const sid of chatKeys.sessionsOf(chatKey)) d.publishJobs(sid, facts); },
@@ -95,7 +89,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
 
   const readAloud = new CloudReadAloud({ runner, ledger, registry: d.registry as any, sound: makeSound, chatKeyOf: (id) => chatKeys.keyOf(id), log: d.log });
 
-  /** A made file this chat owns, or why not. The chat key is resolved HERE from the session id: a screen never names a path or a chat. */
+  /** Security: the chat key comes from the session id; a screen never names a path or a chat. */
   function recordFor(sessionId: string, mediaId: string): { rec: FileRecord } | { error: string } {
     if (typeof sessionId !== 'string' || typeof mediaId !== 'string' || !/^m_[0-9a-f]{8,}$/.test(mediaId)) return { error: 'no such file' };
     const key = chatKeys.keyOf(sessionId);
@@ -103,7 +97,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
     if (!rec || !key || rec.chatKey !== key) return { error: 'no such file' };
     return { rec };
   }
-  /** The file at the recorded real path, only if it still IS that path (a swapped-in symlink fails the realpath comparison). */
+  /** Only if the path still IS itself (a swapped-in symlink fails). */
   async function resolve(rec: FileRecord): Promise<{ size: number } | null> {
     try {
       const real = await fs.realpath(rec.path);
@@ -113,7 +107,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
     } catch { return null; }
   }
 
-  /** The recorded path of this chat's file, only if it still IS that path. The path never leaves main. */
+  /** The path never leaves main. */
   async function livePath(sessionId: string, mediaId: string): Promise<{ file: string; name: string } | { error: string }> {
     const r = recordFor(sessionId, mediaId);
     if ('error' in r) return { error: r.error };
@@ -126,12 +120,12 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
     republishJobs(sessionId) { const k = chatKeys.keyOf(sessionId); if (k) jobs.republish(k); },
     async stopVideo(sessionId, mediaId) {
       const key = typeof sessionId === 'string' ? chatKeys.keyOf(sessionId) : null;
-      // WHY the chat key comes from the session id: a screen can only stop a video of the chat it is showing.
+      // A screen can only stop its own chat's video.
       return key && typeof mediaId === 'string' && (await jobs.stop(key, mediaId)) ? { ok: true } : { ok: false, error: 'no such video' };
     },
     answer: (req) => asks.answer(req),
     async info(sessionId, mediaId) {
-      // A video still being made is in no file index yet: the job list answers for it (a job another running app owns is in the ledger).
+      // A video still being made is only in the job list.
       const key = typeof sessionId === 'string' ? chatKeys.keyOf(sessionId) : null;
       if (key && jobs.factsFor(key).some((f) => f.mediaId === mediaId && f.state === 'making')) return { ok: true, info: { mediaId, kind: 'video', name: '', jobState: 'making', onThisComputer: false } };
       const r = recordFor(sessionId, mediaId);
@@ -139,7 +133,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
       const f = await resolve(r.rec);
       const { rec } = r;
       const v = rec as FileRecord & VideoFileExtras;
-      // A video that never arrived is a file-index row with no path: it says what became of it.
+      // A video that never arrived has a row with no path.
       if (v.jobState) return { ok: true, info: { mediaId, kind: 'video', name: rec.name ?? '', maker: rec.maker, jobState: v.jobState, jobReason: v.jobReason, chargeId: v.chargeId, service: v.service, jobDetail: v.jobDetail, onThisComputer: false } };
       return { ok: true, info: {
         ...(v.durationSec !== undefined ? { durationSec: v.durationSec } : {}),
@@ -164,7 +158,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
       try {
         const dest = await d.os.pickSavePath(f.name, parent);
         if (!dest) return { ok: true, canceled: true };
-        // WHY copyFile (a stream in the OS, never the whole file in memory): rule 1, main never blocks; the bytes stay exactly the file's own, label included.
+        // copyFile: never the whole file in memory.
         await fs.copyFile(f.file, dest);
         return { ok: true };
       } catch { return { ok: false, error: 'could not save it' }; }
@@ -172,15 +166,14 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
     async clearUnconfirmed(sessionId, chargeId) {
       const key = typeof sessionId === 'string' ? chatKeys.keyOf(sessionId) : null;
       if (!key || typeof chargeId !== 'string' || !/^ch_[0-9a-f-]{8,}$/.test(chargeId)) return { ok: false, error: 'no such charge' };
-      // WHY the chat key comes from the session id: a screen can only clear a charge of the chat it is showing.
+      // A screen can only clear its own chat's charge.
       try { await ledger.clearUnconfirmed(key, chargeId); return { ok: true }; } catch { return { ok: false, error: 'no such charge' }; }
     },
     async read(sessionId, mediaId, opts) {
       const r = recordFor(sessionId, mediaId);
       if ('error' in r) return { ok: false, error: r.error };
       const cap = opts?.remote ? MEDIA_READ_REMOTE_MAX_BYTES : MEDIA_READ_MAX_BYTES;
-      // WHY one open handle: the size is checked on the SAME file that is then read, so the file cannot be swapped or grown between a
-      // path-based stat and the read. O_NOFOLLOW refuses a symlink at the recorded path; the realpath check refuses one in a parent folder.
+      // One handle, so the file cannot be swapped or grown between check and read. O_NOFOLLOW and realpath refuse symlinks.
       let h: Awaited<ReturnType<typeof fs.open>> | null = null;
       try {
         const real = await fs.realpath(r.rec.path);
@@ -189,14 +182,12 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
         const st = await h.stat();
         if (!st.isFile()) return { ok: false, error: 'not on this computer' };
         if (st.size > cap) return { ok: false, error: 'too large to send here' };
-        // read at most cap + 1 bytes: a file that grew past the check still cannot exceed the cap
+        // At most cap + 1 bytes.
         const buf = Buffer.alloc(Math.min(st.size, cap) + 1);
         const { bytesRead } = await h.read(buf, 0, buf.length, 0);
         if (bytesRead > cap || bytesRead > st.size) return { ok: false, error: 'too large to send here' };
         const mime = r.rec.mime ?? 'application/octet-stream';
-        // WHY no base64 on the desktop door: Electron copies a Uint8Array between processes as it is, so a big video does not make main build a ~53 MB text
-        // string in one blocking step (performance rule 1). The remote door (phone, browser) gets the same bytes: remote-server sends them as one binary frame,
-        // and only turns them into text for an older page that cannot read one.
+        // Raw bytes, not base64: building a huge string would block main. The remote door sends a binary frame.
         return { ok: true, mime, bytes: new Uint8Array(buf.buffer, buf.byteOffset, bytesRead), sizeBytes: bytesRead };
       } catch { return { ok: false, error: 'not on this computer' }; }
       finally { await h?.close().catch(() => {}); } // benign: closing a file handle we are done with

@@ -57,9 +57,7 @@ const writeLocks = new Map<string, Promise<unknown>>();
 function withWriteLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
   const prior = writeLocks.get(lockKey) ?? Promise.resolve();
   const settled = prior.then(fn, fn);
-  // Chain a NEVER-REJECTING tracker so one failed mutation doesn't poison the
-  // lock for the next caller — `settled` itself (returned below) still
-  // carries this call's own real outcome, including a rejection.
+  // The stored tracker never rejects, so one failed write does not poison the next.
   writeLocks.set(
     lockKey,
     settled.then(
@@ -121,7 +119,7 @@ export async function writeFileMutation<Extra extends Record<string, unknown>, E
       return { ok: false, error: 'write-failed' };
     }
 
-    // Verify, with AUTOMATIC ROLLBACK on failure.
+    // Verify, rolling back on failure.
     let verified: boolean;
     try {
       verified = (await xmlPartsStayWellFormed(newBytes, originalBytes)) && (await verify(newBytes, extra, originalBytes));
@@ -129,8 +127,7 @@ export async function writeFileMutation<Extra extends Record<string, unknown>, E
       verified = false;
     }
     if (!verified) {
-      // Restored from memory, never by renaming the backup: a rename cannot cross drives (another disk,
-      // a USB stick, a network share) and would leave the rejected file in place.
+      // Restored from memory: renaming the backup cannot cross drives and would leave the rejected file.
       try {
         await atomicWrite(absolutePath, originalBytes, { fsync: true });
       } catch {
@@ -142,8 +139,7 @@ export async function writeFileMutation<Extra extends Record<string, unknown>, E
   });
 }
 
-/** JSZip's internal per-entry record for an archive it LOADED — the same
- *  internal zip-size-guard.ts already relies on for `uncompressedSize`. */
+/** JSZip's internal record for an entry of a loaded archive (as zip-size-guard.ts reads it). */
 interface LoadedEntryData {
   _data?: { crc32?: number; uncompressedSize?: number };
 }
@@ -158,8 +154,7 @@ async function xmlPartsStayWellFormed(newBytes: Buffer, originalBytes: Buffer): 
   try {
     after = await JSZip.loadAsync(newBytes);
   } catch {
-    // Not an archive at all: nothing here to judge. Each format's own verify
-    // already refuses bytes it cannot open.
+    // Not an archive: each format's own verify refuses it.
     return true;
   }
   let before: JSZip | null;

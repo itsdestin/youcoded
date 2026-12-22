@@ -1,17 +1,7 @@
-// A page's LIVE connection to its approved home device (spec
-// 2026-10-04-page-live-socket-and-camera-video.md, Part 1).
-//
-// WHY: the one-shot exchange (page-socket.ts) answers a question and hangs up.
-// "A card changes the moment the device does" needs a connection that stays
-// open, so this module keeps one — under every rule the one-shot has (the same
-// access check, run again on EVERY connect; the key only inside the approved
-// greeting; every received message redacted) plus the rules a long-lived
-// connection needs: who owns it, how many there can be, how fast, how big, how
-// it recovers, and when it must stop.
-//
-// Main is the only place any of this is decided. The renderer (PageHost) and
-// the page are untrusted callers that name a page and a frame; main generates
-// the socket id and remembers the owner (a window or a remote client).
+// A page's live connection to its approved home device. It keeps every rule of the one-shot exchange
+// (page-socket.ts: access re-checked on EVERY connect, key only in the approved greeting, messages
+// redacted) and adds ownership, counts, rates, sizes, reconnect and lease. Main alone decides these:
+// renderer and page are untrusted, so main mints the socket id and remembers its owner.
 import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
 import { redact, type PageRateGate } from './page-fetch';
@@ -76,9 +66,8 @@ export function defaultConnect(url: string, headers: Record<string, string>): Li
     followRedirects: false,
     // ws closes the connection (code 1009) on anything bigger.
     maxPayload: LIVE_LIMITS.inMessageBytes,
-    // WHY no handshakeTimeout: the module's own open timer (openWaitMs) is the one owner of
-    // "10 s to open". A second, equal timer inside ws fired first and turned a first attempt
-    // that should end with a plain reason into a ten-minute reconnect loop.
+    // No handshakeTimeout: openWaitMs's own timer owns it. A second one turned a failed first attempt into
+    // a ten-minute reconnect loop.
   });
 }
 
@@ -129,8 +118,7 @@ export class PageLiveSockets {
     if (typeof req?.page !== 'string' || !req.page || typeof req.frame !== 'string' || !req.frame || typeof req.url !== 'string' || req.url.length > 2048) {
       return refusal('That page asked for a live connection the app could not read.');
     }
-    // Caps (2 per page, 4 per window or client, 8 per app) are counted on the
-    // records, which exist from this moment, so two quick opens cannot both pass.
+    // Caps are counted on records that exist from here, so two quick opens cannot both pass.
     const all = [...this.sockets.values()];
     if (all.filter((s) => s.page === req.page).length >= LIVE_LIMITS.perPage) return refusal(`A page may keep at most ${LIVE_LIMITS.perPage} live connections open.`);
     if (all.filter((s) => s.owner.key === owner.key).length >= LIVE_LIMITS.perOwner) return refusal(`This window may keep at most ${LIVE_LIMITS.perOwner} live connections open.`);
@@ -163,8 +151,7 @@ export class PageLiveSockets {
     const now = Date.now();
     s.sentAt = s.sentAt.filter((t) => now - t < 1000);
     if (s.sentAt.length >= LIVE_LIMITS.sendsPerSecond) return refusal('That page is sending faster than the app allows. Slow down and try again.');
-    // WHY counted before the check: a refused message still costs main a parse and a
-    // string, so a page cannot spam bad messages past the 20-a-second rule.
+    // Counted before the check, so bad messages cannot be spammed past the rate.
     s.sentAt.push(now);
     // The checked, re-serialised text is what is sent (see checkOutgoingSocketMessage).
     const vetted = checkOutgoingSocketMessage(req.text, s.deny);
@@ -220,8 +207,7 @@ export class PageLiveSockets {
   private async connectOnce(s: Live): Promise<{ kind: 'started' } | { kind: 'aborted' } | { kind: 'refused'; message: string; transient: boolean }> {
     const gen = ++s.gen;
     s.tries++;
-    // WHY released at once: the gate counts opens per minute; a socket that
-    // lives for hours must not hold one of the page's in-flight slots.
+    // Released at once: the gate counts opens per minute; a long-lived socket must not hold a slot.
     if (!(await this.deps.gate.acquire(s.page))) return { kind: 'refused', message: 'This page is opening live connections faster than the app allows. It will be able to try again shortly.', transient: true };
     this.deps.gate.release(s.page);
     if (s.closed || gen !== s.gen) return { kind: 'aborted' };
@@ -229,8 +215,7 @@ export class PageLiveSockets {
     if (s.closed || gen !== s.gen) return { kind: 'aborted' };
     if (!access.ok) {
       const r = access.refusal;
-      // A failed home-address look-up may pass on the next try; an approval,
-      // key or address that is refused will not, so it is never retried.
+      // A failed home-address look-up is retried; a refused approval or key never is.
       return { kind: 'refused', message: r.ok ? 'Refused.' : r.message, transient: !r.ok && r.reason === 'network' };
     }
     s.connectionId = access.connection.id;
@@ -272,13 +257,10 @@ export class PageLiveSockets {
     const tooBig = `${host} sent a message larger than the app will pass to a page, so the live connection was closed.`;
     ws.on('error', (e) => {
       if (s.closed || gen !== s.gen) return;
-      // WHY here and not only in 'close': for a message over the limit, ws closes with 1009 AND emits this
-      // error first. Treating the error as an ordinary drop made the later close "stale", so the socket
-      // reconnected for ten minutes, re-downloading the same oversized message each time.
+      // ws emits this AND closes with 1009; treated as a drop it would reconnect and refetch for ten minutes.
       if ((e as { code?: string })?.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') { this.finish(s, tooBig, true); return; }
       const why = `Lost the connection to ${host}. ${redact(e?.message ?? '', s.secrets)}`.trim();
-      // The first attempt that fails before opening (refused, unreachable, handshake cut off) ends with a
-      // plain reason, the same as one that never answers; only a socket that has worked is retried.
+      // Only a socket that has worked is retried; a first failure to open ends with a reason.
       if (!opened && s.tries <= 1) this.finish(s, why, true); else this.dropped(s, why);
     });
     ws.on('close', (code) => {
@@ -320,9 +302,7 @@ export class PageLiveSockets {
     }
   }
 
-  /** A connection that stayed open (readyStableMs after the login reply, or stableMs
-   *  when there is none): the backoff starts over. A close before that is NOT this,
-   *  so a device that logs in and then drops straight away keeps backing off. */
+  /** Only a connection that stayed open restarts the backoff, so login-then-drop keeps backing off. */
   private markStable(s: Live): void { s.attempt = 0; s.downSince = null; }
 
   // ── What the device says ───────────────────────────────────────────────
@@ -335,9 +315,7 @@ export class PageLiveSockets {
     }
     const raw = data.toString();
     const bytes = Buffer.byteLength(raw);
-    // Flood accounting: one-second buckets in a ring, plus a running total, so a message
-    // costs the same however many arrived before it (a device sending thousands of tiny
-    // messages must not make each one slower). The window is the last floodBuckets seconds.
+    // One-second buckets plus a running total: constant cost per message, however many arrive.
     const slot = Math.floor(Date.now() / 1000);
     const gap = Math.min(slot - s.flowSlot, LIVE_LIMITS.floodBuckets);
     for (let i = 1; i <= gap; i++) { const k = (s.flowSlot + i) % LIVE_LIMITS.floodBuckets; s.flowTotal -= s.flow[k]; s.flow[k] = 0; }
@@ -348,10 +326,7 @@ export class PageLiveSockets {
       this.finish(s, 'The device sent more than the app will pass to a page, so the live connection was closed.', true);
       return;
     }
-    // Reply-type detection: the exact `type` of a login reply, after JSON.parse of
-    // THAT reply. WHY only while `watching`: the login reply comes before any event, so
-    // once it was seen, parsing every later (mostly tiny) push could never matter and
-    // only cost main time per state change. Big messages are never parsed.
+    // The login reply's `type`. Parsed only while still awaited, so later pushes cost main nothing.
     let authFailed = false;
     if (s.watching && raw.length <= 4096) {
       let type: unknown;
@@ -369,7 +344,7 @@ export class PageLiveSockets {
     // Redacted per message BEFORE batching, so a key can never ride a batch.
     s.batch.push(redact(raw, s.secrets));
     if (authFailed) {
-      // The wrong key will be wrong again: never retried (a burst of failed logins can get the computer banned).
+      // Never retried: repeated failed logins can get the computer banned.
       this.finish(s, 'The device refused the saved key. Remove this connection on the page and add the key again.', true);
       return;
     }
@@ -402,9 +377,8 @@ export class PageLiveSockets {
   private deliver(s: Live, event: PageSocketEvent): void {
     if (s.closed) return;
     const r = s.owner.push(event);
-    // A remote client that is not reading fast enough loses THIS socket, never its connection to the computer.
-    // WHY told ('closed' with the reason): the page's handle would otherwise stay 'open' for good, sending
-    // into nothing. The one small closing frame still goes through a backlog (see sendToClient).
+    // A slow remote client loses this socket, not its connection, and is told, or the page's handle stays
+    // 'open' for good.
     if (r === 'backed-up') this.finish(s, 'Your phone is not keeping up with this live connection, so it was closed.', true);
     else if (r === 'gone') this.finish(s, 'The window that held this connection went away.', false);
   }

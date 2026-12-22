@@ -1,25 +1,9 @@
-// What the person allowed a page to reach, and which saved key it uses.
-//
-// Design: youcoded-dev/docs/archive/specs/2026-09-20-youcoded-pages-phase2-technical-design.md §3
-//
-// `<userData>/page-connections.json`, per install and NEVER synced — the same
-// reasoning as providers/secrets-store.ts: a key is machine-bound ciphertext,
-// so an approval that travelled without it would be a promise the other
-// machine cannot keep. This file holds POINTERS only; every key value lives in
-// SecretsStore (safeStorage), which refuses a plaintext fallback by design.
-//
-// Three rules from design review 1 are load-bearing here:
-//   * finding 3 — a key is keyed by service AND address, so a second page
-//     cannot point your OpenWeather key at its own collector.
-//   * finding 5 — a project page's approval is keyed by the project's
-//     CANONICAL PATH, never its display name, so two clones both called
-//     `dashboard` do not share a grant.
-//   * finding 10 — an unknown `version` refuses everything with a plain
-//     message rather than parsing what it half-understands.
-//
-// Freshness is deliberately NOT here: a fetch can happen 60x a minute and
-// approvals must not share a hot write path. It lives in memory, in
-// pages-service.ts.
+// What the person allowed a page to reach, and which saved key it uses, in
+// <userData>/page-connections.json: per install, never synced (a key is machine-bound ciphertext).
+// Only pointers live here; key values are in SecretsStore. A key is keyed by service AND address, so a
+// second page cannot point your key at its own collector; a project page by its canonical path, so two
+// clones named alike share no grant; an unknown `version` refuses everything.
+// Freshness stays in memory (pages-service.ts), off this write path.
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -38,17 +22,11 @@ export interface PageApproval {
   /** page-connections.ts fingerprint(): the approval lapses when this moves. */
   fingerprint: string;
   approvedAt: string;
-  /** sha256 of page.html as it was then. RECORDED ONLY — whether rewriting a
-   *  page's code should make it ask again is a question for Destin (design
-   *  review 1, finding 5), so nothing reads this yet. */
+  /** Hash of page.html when allowed. A rewritten page shows "code changed"; it does not ask again. */
   htmlHash: string;
-  /** A device connection only: the address the person allowed, which may
-   *  differ from the page's suggestion (home-device deck, Q-address). What is
-   *  contacted is this, never the manifest. */
+  /** Device connections: the address the person allowed. It, never the manifest's, is contacted. */
   address?: string;
-  /** A `program` line only: SHA-256 of the program file as it was when the person allowed it
-   *  (spec 2026-10-16). The listing treats the line as approved only while the file still hashes to this,
-   *  so an edited program asks again — "changed code never inherits trust" (Pages scope §9). */
+  /** `program` lines: the file's SHA-256 when allowed. An edited program asks again. */
   programHash?: string;
 }
 
@@ -72,14 +50,12 @@ interface ConnectionsFile {
 export const UNKNOWN_VERSION_MESSAGE =
   'The saved page connections on this computer were written by a newer version of YouCoded, so they cannot be read here. Nothing was changed.';
 
-/** Thrown when the file cannot be honoured as written. The caller shows the
- *  message; it never guesses a cause (docs/error-message-standards.md). */
+/** The file cannot be honoured as written; the caller shows the message. */
 export class ConnectionsUnreadableError extends Error {}
 
 const EMPTY: ConnectionsFile = { version: VERSION, pages: {}, keys: {} };
 
-/** The key an approval is recorded under. A project page carries the project's
- *  canonical path, not its folder name (finding 5). */
+/** A project page is keyed by its canonical path, not its folder name. */
 export function approvalKey(home: PageHome, slug: string): string {
   return home.kind === 'project' ? `project@${canonicalize(home.path, null)}:${slug}` : `personal:${slug}`;
 }
@@ -103,17 +79,15 @@ export interface ConnectionsSnapshot {
 export class PageConnectionsStore {
   private readonly file: string;
 
-  // WHY public: the Plaid bank list (plaid.ts) lives beside this file under the same keychain, so the pages
-  // service builds it from these two rather than threading two more arguments through ipc-handlers.
+  // Public: plaid.ts's bank list is built from these two.
   constructor(readonly userDataDir: string, readonly secrets: SecretsStore) {
     this.file = path.join(userDataDir, CONNECTIONS_FILE);
   }
 
   // ── Reading ──────────────────────────────────────────────────────────────
 
-  /** Throws ConnectionsUnreadableError when the file names a version we do not
-   *  understand. A damaged file is copied aside and reads as EMPTY: the person approves again,
-   *  whereas guessing at half a record could hand a page a grant nobody gave it. */
+  /** Throws ConnectionsUnreadableError on an unknown version. A damaged file is set aside and reads as
+   *  empty: the person approves again rather than a page getting a guessed grant. */
   async read(): Promise<ConnectionsSnapshot> {
     let raw: string;
     try { raw = await fs.readFile(this.file, 'utf8'); }
@@ -141,9 +115,7 @@ export class PageConnectionsStore {
 
   // ── Writing ──────────────────────────────────────────────────────────────
 
-  /** Encrypt and remember one key. Throws with a showable message when the
-   *  computer has no keychain — SecretsStore refuses a plaintext fallback by
-   *  design, and the caller must then record NO approval (finding 11). */
+  /** Throws a showable message when there is no keychain; the caller must then record no approval. */
   async saveKey(service: string, address: string, plaintext: string, placement: { in: 'header' | 'query'; param: string; scheme: 'bearer' | 'token' | 'none' }): Promise<PageKeyRecord> {
     const id = savedKeyId(service, address);
     // Reuse the existing ref when there is one, so replacing a key rotates it
@@ -176,9 +148,8 @@ export class PageConnectionsStore {
     });
   }
 
-  /** Delete a saved key and every approval that was standing on it, then the
-   *  secret itself. Cutting the approvals too is the point: leaving them would
-   *  show a page as connected while every request it makes is unauthenticated. */
+  /** Delete a saved key and every approval standing on it: a page left "connected" would make
+   *  unauthenticated requests. */
   async deleteSavedKey(service: string, address: string): Promise<void> {
     const id = savedKeyId(service, address);
     const record = (await this.read()).keys[id];
@@ -204,15 +175,9 @@ export class PageConnectionsStore {
   }
 
   /**
-   * Drop what nothing points at any more: approvals whose page is gone, and
-   * keys no page uses. Deleting the last user of a key deletes its secret too,
-   * so `native-secrets.json` never accumulates blobs nothing can name.
-   *
-   * WHY the caller passes the live sets rather than this class computing them:
-   * an empty page list is a normal transient state (the Personal sync root can
-   * be absent for a moment at startup), and pruning against one would silently
-   * revoke every grant on the machine. The caller only prunes after a listing
-   * it trusts, and never prunes on an empty one.
+   * Drop approvals whose page is gone and keys (with their secrets) nothing uses. The caller passes the
+   * live sets and only after a listing it trusts: an empty list can be a momentarily absent sync root,
+   * and pruning against it would revoke every grant.
    */
   async prune(livePageKeys: ReadonlySet<string>, usedKeyIds: ReadonlySet<string>): Promise<void> {
     const orphanedRefs: string[] = [];
@@ -234,12 +199,7 @@ export class PageConnectionsStore {
     for (const ref of orphanedRefs) await this.secrets.delete(ref).catch(() => { /* inert without its pointer */ });
   }
 
-  /**
-   * Read-modify-write inside cas-write's mkdir lock — the pattern
-   * secrets-store.ts and pages-store.ts already use, so two YouCoded processes
-   * sharing one userData cannot interleave and lose a grant. `mutate` returns
-   * false to skip the write entirely.
-   */
+  /** Read-modify-write under the cross-process lock. `mutate` returning false skips the write. */
   private async mutate(mutate: (cur: ConnectionsFile) => boolean): Promise<void> {
     let refused: string | null = null;
     const ok = await mutateFileUnderLock(this.file, (onDisk) => {
@@ -262,9 +222,6 @@ function parseFile(file: string, raw: string): ConnectionsSnapshot {
   const parsed = parseStoreText(file, raw);
   if (!parsed) return { pages: {}, keys: {} };
   const o = parsed as Partial<ConnectionsFile>;
-  // finding 10: a version we do not know refuses EVERYTHING with a plain
-  // sentence. Reading the parts that happen to look familiar would be exactly
-  // the half-understanding the refusal exists to prevent.
   if (o.version !== VERSION) throw new ConnectionsUnreadableError(UNKNOWN_VERSION_MESSAGE);
   return { pages: cleanPages(o.pages), keys: cleanKeys(o.keys) };
 }
@@ -301,9 +258,7 @@ function cleanKeys(raw: unknown): Record<string, PageKeyRecord> {
   for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
     const e = entry as Partial<PageKeyRecord> | null;
     if (!e || typeof e.secretRef !== 'string' || !e.secretRef || typeof e.param !== 'string' || !e.param) continue;
-    // A record written before schemes existed had none; only the query case
-    // was ever valid bare, so an older header record reads as 'none' (what it
-    // actually sent) rather than silently changing to Bearer.
+    // A record from before schemes existed sent the bare value, so it stays 'none', not Bearer.
     const scheme = e.scheme === 'bearer' || e.scheme === 'token' ? e.scheme : 'none';
     out[id] = { secretRef: e.secretRef, in: e.in === 'query' ? 'query' : 'header', param: e.param, scheme: e.in === 'query' ? 'none' : scheme };
   }

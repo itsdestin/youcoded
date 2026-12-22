@@ -1,5 +1,4 @@
-// The Antigravity plan's 5-hour and weekly limits, read with `agy usage --json` (a local command of agy's own; it starts no chat turn).
-// WHY one reader for the whole app: the limits belong to the account, not to a chat, and each read starts a process (about 3 seconds).
+// The plan's limits from `agy usage --json` (starts no chat turn). One reader app-wide: per account, and each read takes ~3 s.
 import os from 'node:os';
 import { buildAgyEnv } from './acp-client';
 import { isRecord } from './acp-types';
@@ -10,7 +9,7 @@ import type { AgyUsage, AgyUsageGroup, AgyUsageWindow } from '../../shared/agy-u
 const READ_TIMEOUT_MS = 30_000;
 /** Never more often than this, however many chats ask. */
 export const USAGE_MIN_GAP_MS = 60_000;
-/** Numbers older than this are dropped as soon as a refresh fails: by then they may belong to another account or describe a long-gone limit. */
+/** Older numbers are dropped when a refresh fails: they may be another account's. */
 export const USAGE_MAX_AGE_MS = 30 * 60_000;
 
 /** The share left (0-1) as the answer's own text gives it: one tab-separated line per limit, "Gemini Models<TAB>Five Hour Limit Remaining<TAB>96%<TAB>...". */
@@ -27,8 +26,7 @@ function windowOf(group: string, buckets: unknown[], id: string, response: unkno
   const b = buckets.find((x): x is Record<string, unknown> => isRecord(x) && x.window === id);
   if (!b) return undefined;
   const resets_at = typeof b.reset_time === 'string' ? b.reset_time : '';
-  // WHY the text as a second source: agy leaves empty fields out of its answer, so a limit at exactly 0 may arrive without its number, and
-  // dropping it would hide the limit at the one moment it matters.
+  // agy omits empty fields, so a limit at exactly 0 may have only the text.
   const left = typeof b.remaining_fraction === 'number' && Number.isFinite(b.remaining_fraction) ? b.remaining_fraction : leftInText(response, group, b.name);
   if (left === undefined) {
     log?.('antigravity gave no number for a limit', { group, window: id });
@@ -36,11 +34,11 @@ function windowOf(group: string, buckets: unknown[], id: string, response: unkno
   }
   // agy reports the fraction LEFT; every usage bar in the app shows the percent USED.
   const used = Math.min(100, Math.max(0, (1 - left) * 100));
-  // WHY the 99 cap: exactly 100 means "used up" to the limit message, so rounding must never turn a sliver that is left into it.
+  // Capped at 99: exactly 100 means "used up" to the limit message.
   return { utilization: left > 0 ? Math.min(99, Math.round(used)) : 100, resets_at };
 }
 
-/** Parse the command's output. Null when it is not a usable answer (never a guess, never zeros). Shape: tests/fixtures/agy/usage.json. */
+/** Null when unusable, never zeros. Shape: tests/fixtures/agy/usage.json. */
 export function parseAgyUsage(stdout: string, log?: Log): AgyUsage | null {
   let root: unknown;
   try { root = JSON.parse(stdout); } catch { return null; /* benign: not JSON means no reading; the caller keeps the last one */ }
@@ -50,7 +48,7 @@ export function parseAgyUsage(stdout: string, log?: Log): AgyUsage | null {
   const out: AgyUsage = [];
   for (const g of data.groups) {
     if (!isRecord(g) || typeof g.name !== 'string' || !Array.isArray(g.buckets)) continue;
-    // WHY the description: it is the only place agy says which models share a limit ("Models within this group: A, B, C").
+    // The description is the only place agy says which models share a limit.
     const listed = typeof g.description === 'string' ? g.description.slice(g.description.indexOf(':') + 1) : '';
     const five_hour = windowOf(g.name, g.buckets, '5h', root.response, log);
     const seven_day = windowOf(g.name, g.buckets, 'weekly', root.response, log);
@@ -80,7 +78,7 @@ export class AgyUsageReader {
   private cancelLater: (() => void) | null = null;
   private waiters: Array<(usage: AgyUsage | null) => void> = [];
   private disposed = false;
-  /** Bumped by clear(), so a read that began before a sign-out cannot bring the old account's numbers back. */
+  /** Bumped by clear(), so an older read cannot restore the old account's numbers. */
   private epoch = 0;
   onChange: () => void = () => undefined;
 
@@ -88,10 +86,7 @@ export class AgyUsageReader {
 
   current(): AgyUsage | null { return this.latest; }
 
-  /**
-   * Ask for a fresh reading; returns at once. A request inside the minute (or during a read) is remembered and served by ONE read when the
-   * minute is up. WHY not dropped: the last turn of a burst is the one whose cost the person wants to see.
-   */
+  /** Returns at once. A request inside the minute or during a read is served by ONE later read, so a burst's last turn is counted. */
   refresh(): void {
     if (this.disposed || this.cancelLater) return;
     const wait = this.lastStart + USAGE_MIN_GAP_MS - this.now();
@@ -99,7 +94,7 @@ export class AgyUsageReader {
     this.cancelLater = (this.deps.later ?? later)(() => { this.cancelLater = null; this.refresh(); }, Math.max(wait, 1000));
   }
 
-  /** The next reading that STARTS from now on (null if it fails). Used after a failed turn, when an older reading proves nothing. */
+  /** The next reading that STARTS from now (null if it fails). */
   nextReading(): Promise<AgyUsage | null> {
     if (this.disposed) return Promise.resolve(null);
     const answer = new Promise<AgyUsage | null>((resolve) => { this.waiters.push(resolve); });
@@ -107,13 +102,13 @@ export class AgyUsageReader {
     return answer;
   }
 
-  /** True when a reading is running or may start now (the minute since the last one is up): asking would not wait out the minute. */
+  /** True when asking would not wait out the minute. */
   readingSoon(): boolean { return !!this.reading || this.lastStart + USAGE_MIN_GAP_MS - this.now() <= 0; }
 
-  /** The reading that is running now, else the next one. For a person who just asked to see the numbers. */
+  /** The running reading, else the next. */
   soonestReading(): Promise<AgyUsage | null> { return this.reading ?? this.nextReading(); }
 
-  /** Forget the numbers (agy said the person is signed out: they belong to an account that is no longer there). */
+  /** Signed out: the numbers belong to a gone account. */
   clear(): void {
     this.epoch += 1;
     if (!this.latest) return;
@@ -121,7 +116,7 @@ export class AgyUsageReader {
     this.onChange();
   }
 
-  /** Nobody is left to show numbers to: drop the read that is waiting for its minute. One already running finishes by itself. */
+  /** Drop the waiting read; a running one finishes. */
   stopWaiting(): void {
     this.cancelLater?.();
     this.cancelLater = null;
@@ -144,14 +139,14 @@ export class AgyUsageReader {
     try {
       const agy = await this.deps.findAgy();
       if (agy) {
-        // WHY the temp folder: the command is about the account; it must not pick up any project's Antigravity settings.
+        // Temp folder: must not pick up a project's Antigravity settings.
         const r = await (this.deps.run ?? runAgyCommand)(agy, ['usage', '--json'], buildAgyEnv(process.env), os.tmpdir(), READ_TIMEOUT_MS, this.stop.signal);
         usage = r.code === 0 ? parseAgyUsage(r.stdout, this.deps.log) : null;
         if (!usage) this.deps.log?.('antigravity usage could not be read', { code: r.code });
       }
     } catch (e) { this.deps.log?.('antigravity usage could not be read', { error: failureKind(e) }); }
     this.reading = null;
-    // WHY a failed read keeps the last numbers for a while: a blink to nothing would look like a fault. Not for ever: USAGE_MAX_AGE_MS.
+    // A failed read keeps the last numbers until USAGE_MAX_AGE_MS.
     if (usage && epoch === this.epoch && !this.disposed) {
       this.readAt = this.now();
       const changed = JSON.stringify(usage) !== JSON.stringify(this.latest);

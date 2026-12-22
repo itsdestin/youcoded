@@ -1,13 +1,5 @@
-// Computer programs a page may run (Pages scope §9, spec 2026-10-16).
-//
-// A page lists a program file kept in its OWN folder in page.json (`kind: "program"`). The person's
-// approval card says it runs with this computer account's full access, and the approval is tied to the
-// file's exact contents: edit the file and the page asks again (the listing in pages-store.ts compares
-// `hashProgramFile` to the hash recorded at approval). This file is the half that RUNS it.
-//
-// WHY every step is asynchronous: one thread serves every window (performance rule 1,
-// main-blocking-calls.test.ts). The program is spawned, fed on stdin, and read through events; nothing here
-// waits on the file system or the child with a blocking call.
+// Runs a program a page keeps in its OWN folder. The approval says it runs with the computer account's
+// full access and is tied to the file's exact contents. Everything here is asynchronous.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -35,8 +27,7 @@ function interpreterFor(file: string): { command: string; env: Record<string, st
   return null;
 }
 
-/** The program file's path and SHA-256, or null when it is missing, not a plain file, or a link (a link
- *  could be re-pointed outside the page's folder after the person said yes). Reads the whole file, once. */
+/** Null when missing, not a plain file, or a link (which could be re-pointed outside the folder). */
 export async function hashProgramFile(dir: string, file: string): Promise<string | null> {
   try {
     const full = path.join(dir, file);
@@ -132,9 +123,7 @@ export class PageProgramRunner {
         out.push(b);
       });
       child.stderr.on('data', (b: Buffer) => {
-        // Only the end of stderr is ever returned, so older chunks are dropped as soon as the newer ones
-        // alone cover the tail. A program that talks on stderr forever therefore costs no memory; the
-        // time limit ends it.
+        // Only stderr's tail is returned, so older chunks are dropped.
         err.push(b); errBytes += b.length;
         while (err.length > 1 && errBytes - err[0].length >= STDERR_TAIL) errBytes -= err.shift()!.length;
       });

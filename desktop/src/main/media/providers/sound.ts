@@ -1,4 +1,4 @@
-// Picks the sound client by the maker's service. Each makeSound makes ONE request, no retry (design §6).
+// Picks the sound client; ONE request, no retry.
 import type { SoundRequest, SoundResult } from '../types';
 import { makeSound as googleSound } from './google-speech';
 import { makeSound as openaiSound } from './openai-speech';
