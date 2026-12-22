@@ -57,6 +57,8 @@ export interface SessionOps {
   transcriptPage(req: TranscriptPageRequest): Promise<TranscriptPageResult>;
   /** The phantom-record gate: may a write reach the conversation store for this id? */
   canWriteStoreRecord(sessionId: string): boolean;
+  /** The id a chat's record is saved under; null when it ended before it had one (nothing may be written). */
+  storeIdOf(sessionId: string): string | null;
   /** The one way a session-scoped push leaves the core: the session's windows, every phone, and its record. */
   publish: Publish;
   /** The computer's reading of a Claude Code session's live facts. */
@@ -426,8 +428,9 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_SET_FLAG, kind: 'handle',
     handler: async ({ sessionId, flag, value }) => {
       if (!SESSION_FLAG_NAMES.includes(flag as SessionFlagName)) return { ok: false as const, error: `unknown flag: ${flag}` };
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       try {
         // Flags are STORE-ONLY. Phantom-record gate: only write when `resolved` is a CLAUDE id (the mapping
         // is known) or the id is not a live desktop session (Resume Browser rows pass claude ids for past
@@ -446,8 +449,9 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_SET_TAG, kind: 'handle',
     handler: async ({ sessionId, tagId, value }) => {
       if (typeof tagId !== 'string' || !tagId.startsWith('tag_')) return { ok: false as const, error: `invalid tag id: ${tagId}` };
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       const key = tagFlagKey(tagId);
       try {
         // Same phantom-record gate as set-flag. Tags are stored as `tag:<id>` flags; the provider is derived,
@@ -464,8 +468,9 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.SESSION_SET_NOTE, kind: 'handle',
     handler: async ({ sessionId, note }) => {
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       const text = String(note ?? '');
       if (text.length > 8000) return { ok: false as const, error: 'note exceeds 8000 characters' };
       try {
@@ -484,7 +489,8 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_GET_META, kind: 'handle',
     handler: async ({ sessionId }) => {
       const store = getConversationStore();
-      const resolved = ops().sessionIdMap.get(sessionId) || sessionId;
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { tags: [], note: '', supported: false, unsupportedReason: "This session ended before anything was saved, so it can't be tagged." };
       // `unreadable` is not "none": a blank would become the baseline for a note write and lose the
       // real note. An absent record is a real "none".
       if (!store) return { tags: [], note: '', supported: true, unreadable: "conversation storage isn't available" };

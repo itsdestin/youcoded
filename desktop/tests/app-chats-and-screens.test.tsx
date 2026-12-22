@@ -520,12 +520,12 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect(active()).toBe(a);
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
     expect(composer().disabled).toBe(true);
-    // Closing it needs no prompt and asks the computer nothing: the chat is already gone there.
+    // Closing it needs no prompt. The one thing asked of the computer is to drop it, so it is not offered at next launch.
     const before = asked.length;
     await openStrip();
     await click(button('Close session', row(a)), `close ${a}`);
     expect(await openIds()).not.toContain(a);
-    expect(asked.slice(before).map((q) => q[0])).not.toContain('session.destroy');
+    expect(asked.slice(before).filter((q) => q[0] === 'session.destroy')).toEqual([['session.destroy', a]]);
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
   });

@@ -1101,6 +1101,39 @@ describe('session:create Claude Code resume names the pill', () => {
     await resume(handler);
     await vi.waitFor(() => expect(renamedTo(mockWindow.webContents.send)).toEqual(['what did we decide about the scroll bug']));
   });
+
+  // A crashed chat keeps its tab, so its tags and note can still be set: they belong to the conversation, never to the tab's id.
+  const crash = async (opts: Record<string, unknown>) => {
+    let live: any;
+    const on = vi.fn();
+    const { handler } = setup({
+      on,
+      createSession: vi.fn(() => (live = { id: 'desktop-cc-1', name: 'x', cwd: tmpHome, status: 'active', provider: 'claude' })),
+      getSession: vi.fn(() => live),
+    });
+    await handler('session:create')({ sender: { id: 1 } }, { provider: 'claude', cwd: tmpHome, name: 'x', skipPermissions: false, ...opts });
+    live = undefined;
+    for (const [, exit] of on.mock.calls.filter((c: any) => c[0] === 'session-exit')) exit('desktop-cc-1', 1, 'claude');
+    return (channel: string, payload: object) => handler(channel)({ sender: { id: 1 } }, { sessionId: 'desktop-cc-1', ...payload });
+  };
+  const record = (id: string) => path.join(tmpConvRoot, 'claude', `${id}.json`);
+
+  it('saves a crashed chat\'s note on its conversation', async () => {
+    const ask = await crash({ resumeSessionId: CONV });
+    expect(await ask('session:set-note', { note: 'why it died' })).toEqual({ ok: true });
+    expect((await ask('session:get-meta', {})).note).toBe('why it died');
+    expect(fs.existsSync(record(CONV))).toBe(true);
+    expect(fs.existsSync(record('desktop-cc-1'))).toBe(false);
+  });
+
+  it('refuses to save for a chat that crashed before it had a conversation', async () => {
+    const ask = await crash({});
+    expect((await ask('session:set-note', { note: 'n' })).ok).toBe(false);
+    expect((await ask('session:set-tag', { tagId: 'tag_x', value: true })).ok).toBe(false);
+    expect((await ask('session:set-flag', { flag: 'priority', value: true })).ok).toBe(false);
+    expect((await ask('session:get-meta', {})).supported).toBe(false);
+    expect(fs.existsSync(record('desktop-cc-1'))).toBe(false);
+  });
 });
 
 // Native sessions are real Conversation Store records. Tests do a full round trip (write, then read through get-meta

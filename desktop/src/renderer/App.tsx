@@ -709,7 +709,7 @@ function AppInner() {
         moveWords(id, pastTabId(refused.conversation));
       }
       // WHY: after a reload nobody hears the answer to the reopening, so a chat that was listed may still be refused. Its words go back to the past chat.
-      if (exitCode === 0) for (const [conversation, at] of recoveredRef.current ?? []) if (at === id) { recoveredRef.current!.set(conversation, null); moveWords(id, pastTabId(conversation)); }
+      for (const [conversation, at] of recoveredRef.current ?? []) if (at === id) { recoveredRef.current!.set(conversation, null); moveWords(id, pastTabId(conversation)); }
       // A taken-over chat keeps its tab and its messages so clicking it shows the Moved screen: no "session died", no
       // SESSION_REMOVE. Exit or Resume frees it.
       if (registry.get().moved.has(id)) {
@@ -1428,6 +1428,9 @@ function AppInner() {
   const removeSessionLocally = useCallback((id: string) => {
     forgetNativeStartup(id);
     const remaining = registry.get().sessions.filter((s) => s.id !== id);
+    // WHY a crashed chat still asks: nothing is left to stop, but the computer must not offer it again at next launch.
+    // benign: if this never arrives the chat is only offered under Welcome back once more
+    if (registry.get().ended.has(id)) void Promise.resolve(window.claude.session.destroy(id)).catch(() => {});
     registry.dispatch({ type: 'remove', id });
     setSessionId((curr) => (curr !== id ? curr : (remaining.length > 0 ? remaining[remaining.length - 1].id : null)));
     // WHY (R-4): the same tidy-up as the session:destroyed handler
@@ -1973,7 +1976,7 @@ function AppInner() {
   const handleCloseSession = useCallback((id: string, name?: string) => {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
-    // A crashed chat is gone on the computer: nothing to ask, and destroy() would never answer.
+    // A crashed chat is gone on the computer: nothing to ask.
     if (pendingRef.current?.close(id) || registry.get().ended.has(id)) { removeSessionLocally(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {

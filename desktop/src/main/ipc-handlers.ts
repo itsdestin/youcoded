@@ -605,6 +605,16 @@ export function registerIpcHandlers(
     return started ? result : { ...result, reused: true as const };
   };
 
+  // An ended chat keeps the id it is saved under, for what is still set on its leftover tab. null = it ended before
+  // it had one, and saving under the screen's own id would seed a junk record that syncs to every device.
+  const endedChats = new Map<string, string | null>();
+  const storeIdOf = (sessionId: string): string | null => {
+    const live = sessionIdMap.get(sessionId);
+    if (live) return live;
+    const ended = endedChats.get(sessionId);
+    return ended === undefined ? sessionId : ended;
+  };
+
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
   // phone run this one body, so a phone's close also releases the hold and forgets it for Welcome back.
   const destroySession = async (sessionId: string): Promise<boolean> => {
@@ -641,6 +651,9 @@ export function registerIpcHandlers(
       sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, 0]);
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
+      untrackWelcomeBack(sessionId);
+    } else if (endedChats.has(sessionId)) {
+      // A crashed chat has nothing left to destroy; closing its tab still means "don't reopen it".
       untrackWelcomeBack(sessionId);
     }
     return result;
@@ -1237,6 +1250,7 @@ export function registerIpcHandlers(
       }
       lastModelSeen.delete(claudeId);
     }
+    if (claudeId || !endedChats.has(sessionId)) endedChats.set(sessionId, claudeId ?? null);
     sessionIdMap.delete(sessionId);
     admittedResumes.delete(sessionId);
     awaitingFirstResumeHook.delete(sessionId);
@@ -1256,7 +1270,7 @@ export function registerIpcHandlers(
   // session:menu-lock / :set-flag / :set-tag are table entries (main/ipc/session.ts).
 
   const naming = createSessionNamingOps({
-    runtime, sessionIdMap,
+    runtime, storeIdOf,
     onRenamed: (desktopId, name) => {
       sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
       broadcastRename(desktopId, name);
@@ -1362,7 +1376,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, storeIdOf, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
     naming,
   });
   // Last, so a table entry can never shadow a hand-written handler (Electron throws on a second one at startup).
