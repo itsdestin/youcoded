@@ -4,6 +4,8 @@ import type { SessionStatusColor } from '../StatusDot';
 import InputBar, { type InputBarHandle } from '../InputBar';
 import ChatView from '../ChatView';
 import SessionStrip from '../SessionStrip';
+import { CloseChatPrompt } from '../CloseChatPrompt';
+import { CLOSE_PROMPT_SUPPRESS_KEY } from '../CloseSessionPrompt';
 import { ArtifactProvider, createArtifactStore } from '../../state/ArtifactContext';
 import { useAttentionSummary } from '../../hooks/useAttentionSummary';
 import { useSessionDefaults } from '../../hooks/useSessionDefaults';
@@ -112,7 +114,13 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     if (info?.id) select(info.id);
     return undefined;
   }, [select]);
-  const closeSession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  // Ask first, as the main window does, unless "Don't show again" is set (one stored setting for both).
+  const [closePromptFor, setClosePromptFor] = useState<string | null>(null);
+  const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  const closeSession = useCallback((id: string) => {
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') destroySession(id);
+    else setClosePromptFor(id);
+  }, [destroySession]);
   // These screens exist only in the main window, so the buddy brings it up with that screen open.
   const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
   const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
@@ -216,6 +224,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
           {/* An unknown provider reads as Claude Code, so nothing is sent until the chat's own row is in. */}
           <InputBar ref={inputBarRef} sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onResumeCommand={openResume} onOpenModelPicker={openModelPicker} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
+        <CloseChatPrompt
+          chatId={closePromptFor}
+          name={sessions.find((s) => s.id === closePromptFor)?.name}
+          onDismiss={() => setClosePromptFor(null)}
+          onClose={destroySession}
+        />
       </div>
       </CompactSurfaceContext.Provider>
     </ArtifactProvider>

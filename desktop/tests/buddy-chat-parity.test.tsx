@@ -16,6 +16,7 @@ import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { requestOpenRouterKeyBox } from '../src/renderer/openrouter-key-request';
+import { CLOSE_PROMPT_SUPPRESS_KEY } from '../src/renderer/components/CloseSessionPrompt';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 let send: ReturnType<typeof vi.fn>;
@@ -119,5 +120,27 @@ describe('buddy buttons whose screen is in the main window', () => {
     openMain.mockClear();
     act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }); // "Manage models…"
     expect(openMain).toHaveBeenLastCalledWith({ show: 'providers', keyBox: false });
+  });
+});
+
+describe('closing a chat from the buddy', () => {
+  const destroy = () => (window as any).claude.session.destroy as ReturnType<typeof vi.fn>;
+
+  it('asks first, as the main window does', async () => {
+    claudeStub({ provider: 'native' });
+    Object.assign((window as any).claude.session, { getMeta: async () => ({ supported: true, tags: [], note: '' }) });
+    await openBuddy();
+    act(() => { seen.strip.onCloseSession('s1'); });
+    expect(destroy()).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Close session' })); });
+    expect(destroy()).toHaveBeenCalledWith('s1');
+  });
+
+  it('closes at once after "Don\'t show again"', async () => {
+    claudeStub({ provider: 'native' });
+    window.localStorage.setItem(CLOSE_PROMPT_SUPPRESS_KEY, '1');
+    await openBuddy();
+    act(() => { seen.strip.onCloseSession('s1'); });
+    expect(destroy()).toHaveBeenCalledWith('s1');
   });
 });
