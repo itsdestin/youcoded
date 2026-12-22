@@ -1096,7 +1096,8 @@ function AppInner() {
       // reading one also asks for newer limits.
       const offlineOk = isAgy ? isAgyUsageCard(entry.name) : runsWithoutConnection(entry.name, () => getUsageSnapshot(sessionId) !== null);
       if (!hint && !offlineOk && listPressRefused()) return;
-      inputBarRef.current?.clear();
+      // WHY only a "/" search: there the box holds just the search. From the compass it holds the person's own message.
+      if (drawerSearchMode) inputBarRef.current?.clearSlashSearch();
 
       // Antigravity: the agent's own command, run by sending `/name args` as the prompt text (agy reads it). A command that takes arguments puts
       // `/name ` in the message box for the person to finish; one without runs now. Never interpreted by YouCoded.
@@ -1121,7 +1122,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused, drawerSearchMode],
   );
 
   const handleSelectSkill = useCallback(
@@ -1130,7 +1131,7 @@ function AppInner() {
       setDrawerOpen(false);
       setDrawerFilter(undefined);
       if (!runsWithoutConnection(skill.prompt, () => getUsageSnapshot(sessionId) !== null) && listPressRefused()) return;
-      inputBarRef.current?.clear();
+      if (drawerSearchMode) inputBarRef.current?.clearSlashSearch();
 
       // A skill whose prompt is a slash command goes through the dispatcher. Not gated on `handled`: a prompt naming another
       // skill carries its intent on the unhandled branch.
@@ -1154,7 +1155,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused, drawerSearchMode],
   );
 
   /** Adopt the create ANSWER ahead of queued announcements, respecting recovery/transfer selection. */

@@ -45,6 +45,7 @@ export const modelSwitchFailedAgain = (model: string): string => `Couldn't switc
 
 // ---- Can't be done here or now ----
 export const commandNotInNativeChat = (command: string): string => `${command} isn't available in YouCoded-runtime sessions yet.`;
+export const commandNeedsEmptyBox = (command: string): string => `Send or clear your message first, then choose ${command}.`;
 export const SKILL_CANT_START_NATIVE = "That skill can't be started from here in a YouCoded-runtime session yet.";
 const WAIT_OR_STOP = 'Stop the current turn (or wait for it to finish) and try again.';
 /** `doing` is "compact", "clear" or "start a skill". */

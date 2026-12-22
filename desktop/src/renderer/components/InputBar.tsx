@@ -35,7 +35,7 @@ import BrailleBurst from './BrailleBurst';
 import FlowingKeywordsText from './FlowingKeywords';
 import StopButton from './StopButton';
 import { isTypingTarget } from '../utils/is-typing-target';
-import { SEND_HELD_BACK } from '../utils/notice-words';
+import { SEND_HELD_BACK, commandNeedsEmptyBox } from '../utils/notice-words';
 // Central slash-command router. All /-prefixed messages flow through here
 // so interception is consistent between typed input and drawer selection.
 import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-dispatcher';
@@ -52,7 +52,7 @@ import { joinDrafts, readComposerDraft, writeComposerDraft, tokenizeComposeRefs 
 import { optimisticScreen, connected } from '../state/pending-action';
 import { NOT_CONNECTED_DRAFT_KEPT } from '../state/not-connected';
 import { reportSendFailure } from '../state/native-send-copy';
-import { raiseCommandNotHere } from '../state/raise-notice';
+import { raiseCommandNotHere, raiseNotice } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
 import type { SessionProvider } from '../../shared/types';
 import { isClaudeCode } from '../../shared/session-capabilities';
@@ -77,7 +77,8 @@ const isInteractiveTarget = (el: Element | null | undefined): boolean => {
 export interface InputBarHandle {
   queueDraftSnapshot: () => import('../state/queued-edit-actions').QueueDraftSnapshot;
   fillQueuedDraftIfCurrent: (before: import('../state/queued-edit-actions').QueueDraftSnapshot, text: string, files: string[]) => boolean;
-  clear: () => void;
+  /** Empties a "/" search after its command was picked from the list. Anything else in the box, and attached files, stay. */
+  clearSlashSearch: () => void;
   // Queue edits check the live draft before taking ownership; initialInput is one-shot.
   /** True when the composer currently holds a non-empty (trimmed) draft. */
   hasDraft: () => boolean;
@@ -349,12 +350,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (inputRef.current) inputRef.current.value = shown;
       return true;
     },
-    clear: () => {
-      clearRecoveryDraft(`composer:${sessionId}`);
-      setText('');
-      setAttachments([]);
-      if (inputRef.current) inputRef.current.style.height = 'auto';
-    },
+    clearSlashSearch: () => { if (textValue.current.startsWith('/')) setText(''); },
     // Read the LIVE DOM value, not the `text` closure (as send()'s currentText does): stale closure.
     hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0,
     // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
@@ -659,7 +655,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (!d || d.sessionId !== sessionId) return;
       e.preventDefault(); // WHY: tells a button outside the chat (Build new theme) that a message box took it (run-settings-command.ts)
       if (d.send) { sendMessageRef.current?.(d.text, [], false); return; } // WHY sendMessage, not the box: a draft in progress is left alone
-      if (!(inputRef.current?.value ?? '').trim() && attachmentsRef.current.length === 0) setText(d.text);
+      // WHY textValue, not the textarea: a "/" search cleared in this same click has not been redrawn yet.
+      if (!textValue.current.trim() && filesValue.current.length === 0) setText(d.text);
+      else raiseNotice(sessionId, 'warn', 'command-needs-empty-box', commandNeedsEmptyBox(d.text.trim()));
     };
     window.addEventListener(AGY_COMMAND_EVENT, listener);
     return () => window.removeEventListener(AGY_COMMAND_EVENT, listener);
