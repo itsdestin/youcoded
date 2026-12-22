@@ -89,6 +89,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'share-usage', name: 'Share anonymous usage numbers', group: 'Accounts and sign-in',
     channels: ['analytics:'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'A browser cannot read or change it. The phone-app cell has not been tried on a phone.' },
+  { id: 'usage-view', name: 'See what you used, by day, account and model', group: 'Accounts and sign-in',
+    channels: ['usage:'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'Computer only by the owner\'s decision (card 231). A phone or browser keeps the website links on its usage chips.' },
 
   // ── Chat, files and projects ──────────────────────────────────────────────────────────────────────────────────────
   { id: 'built-in-assistant', name: 'The built-in assistant (its own models and keys)', group: 'Chat, files and projects',
