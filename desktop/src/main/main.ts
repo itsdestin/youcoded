@@ -42,7 +42,6 @@ import { agyAccountLocked } from './agy/account';
 import { createElectronPlatform, sendSyncEventToWindows } from './electron-platform';
 import { RemoteConfig } from './remote-config';
 import { LocalSkillProvider } from './skill-provider';
-import { CommandProvider } from './command-provider';
 import { shouldAutoApprove, shouldAutoApproveDocComment } from './permission-auto-approve';
 import { trackOutsideComments, judgeCommentAsk } from './cc-outside-comments';
 import { getPermissionOverrides, setForgetSessionAttention } from './app-signals';
@@ -50,12 +49,18 @@ import { IPC, type AttentionState, type AttentionSummary, type SessionOwnershipA
 import { VITE_DEV_PORT } from '../shared/ports';
 import { wireDevLoadRecovery } from './dev-load-recovery';
 import { log, rotateLog } from './logger';
-import { startPluginOffSwitch } from './plugin-blocklist';
 import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
 import { isSmokeTest, reportWhenRendered } from './smoke-probe';
 import { watchDrawingStatus } from './drawing-status';
 import { hangDeps, installCrashDiagnostics, reportPreviousCrashes, wireWindowHangDiagnostics } from './crash-diagnostics';
 import { canDeliverToRenderer, sendToRenderer, wireRendererRecovery } from './renderer-recovery';
+import { cleanupLegacyYoucodedCore } from './legacy-cleanup';
+import { destroySocialHandlers } from './social-handlers';
+import { setSyncService } from './sync-state';
+import {
+  startCoreServices, runLaunchChores, startAnnouncements, startAccountServices,
+  createConversationLeases, createChatGptAuth, createLateFirstRun, startBackgroundServices,
+} from './launch-chores';
 import { registerThemeProtocol } from './theme-protocol';
 import { safeOpenExternal, secureAppWindow } from './window-hardening';
 import { officeIpc } from './ipc/office'; // the table's Office channels reach the modules below through this (ipc/office.ts)
@@ -69,41 +74,31 @@ import { relaunchApp } from './linux-relaunch';
 import { createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
 import { isAppPageUrl } from './app-navigation';
-import { FirstRunManager, healBackupConfig, markSetupCompleted, setupIsUsable, type FirstRunNativeDeps } from './first-run';
+import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
 import { bindFirstRunManager } from './ipc/first-run';
 // Sign in with ChatGPT (backend design 2026-09-05 §1): the account object is
 // built HERE, inside createWindow, and handed to the IPC layer and both
 // first-run managers. It needs its own SecretsStore over the same encrypted
 // file ipc-handlers' store uses (precedent: mcp-reconciler.ts) — one file, one
 // lock, two readers.
-import { ChatGptAuth } from './providers/chatgpt-auth';
-import { SecretsStore } from './providers/secrets-store';
+import type { ChatGptAuth } from './providers/chatgpt-auth';
 import { getSecretStorage } from './providers/secret-storage';
-import { SyncService } from './sync-service';
-import { setSyncService, getSyncConfig } from './sync-state';
 // Cross-device sync spaces (spec 2026-07-03) — folder-based sync engine.
-import { startSyncSpaces, stopSyncSpaces, setSyncSpacesRemoteBroadcaster, setSyncSpacesWindowBroadcaster, setSyncSpacesAuthStore, hubLeaseRequest, setSyncSpacesLeaseEventListener, getManagedRoots, syncSpacesSyncNowAwaited } from './sync-spaces/service';
-import { loadSpaceBackupTargets } from './sync-spaces/backup-targets';
-import { createGithubClient, setGithubClient } from './github-client';
+import { stopSyncSpaces, setSyncSpacesWindowBroadcaster } from './sync-spaces/service';
 // Plan 2b Task 8: conversation-lease lifecycle. The lease client coordinates
 // which device "holds" a conversation so two devices don't append to the same
 // transcript. Constructed in the main process (needs userData-scoped device id).
-import { getDeviceIdentity, getMachineIdentity } from './device-identity';
-import { createLeaseClient, sweepExpiredLeases, type LeaseClient } from './conversations/lease-client';
+import type { LeaseClient } from './conversations/lease-client';
 // Plan 2b Task 9: the requester-side takeover flow (ask-hand-off, poll, pull,
 // acquire). Built here where deviceId + hubLeaseRequest + materializeOne +
 // syncSpacesSyncNow are all reachable, then passed to registerIpcHandlers.
-import { createRequesterTakeover } from './conversations/takeover';
-import { upsertSelf } from './sync-spaces/device-registry';
 // Conversation Store (Phase 2a): records + transcript sync ride the personal
 // space. Imported statically like the sync-spaces stop so the non-async quit
 // handler can call stopConversationStore() directly.
-import { startConversationStore, stopConversationStore, materializeOne, resumeSweeps, HANDOFF_SYNC_TIMEOUT_MS } from './conversations/service';
-import { runSlugRepair } from './conversations/slug-repair';
-import { startChatsearchIndex, stopChatsearchIndex } from './chatsearch-index/index-service';
-import { startOutboxDrain, stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
+import { stopConversationStore } from './conversations/service';
+import { stopChatsearchIndex } from './chatsearch-index/index-service';
+import { stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { stopProjectWatchers } from './artifacts/project-watcher';
-import { startTagRegistry } from './conversations/tag-registry-service';
 // Welcome back (design 2026-09-24 §1): the per-install "sessions open at last
 // shutdown" list. Its own file (userData, never synced) — see T1's WHY there.
 import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-store';
@@ -112,11 +107,6 @@ import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-st
 // see close-request-manager.ts's header WHY.
 import { createCloseRequestManager, createUpdatePromptTracker, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
 import { randomUUID } from 'crypto';
-import { createAuthStore } from './marketplace-auth-store';
-import { registerMarketplaceApiHandlers } from './marketplace-api-handlers';
-import { reconcileInstalls } from './install-reconcile';
-import { startSocial, destroySocialHandlers } from './social-handlers';
-import { initArcadeOps } from './arcade-handlers';
 import { startVoice, shutdownVoiceHandlers } from './voice/voice-handlers';
 import { BuddyWindowManager } from './buddy-window-manager';
 import { createBuddyTray } from './buddy-tray';
@@ -258,17 +248,9 @@ const closeRequests = createCloseRequestManager({
   genId: () => randomUUID(),
 });
 const updatePromptTracker = createUpdatePromptTracker(closeRequests);
-// Plan 2b Task 8: the conversation-lease client + this install's device identity.
-// Constructed inside createWindow (before registerIpcHandlers) but referenced
-// again in the app-ready sync block, so they live at module scope. The holder
-// takeover handler is routed through a mutable ref that ipc-handlers fills in
-// (it needs sessionIdMap, which is local to registerIpcHandlers).
+// Built inside createWindow; the quit path and the post-window services read them.
+let conversationLeases: ReturnType<typeof createConversationLeases> | null = null;
 let leaseClient: LeaseClient | null = null;
-let deviceIdentity: { id: string } | null = null;
-// The per-MACHINE id backing the device registry — distinct from deviceIdentity
-// (per-INSTALL, for leases). null = no durable machine identity: register nothing.
-let machineIdentity: { id: string } | null = null;
-const holderTakeoverRef: { fn: (sessionId: string, from?: { deviceId: string; device: string }, transferNonce?: string) => void } = { fn: () => {} };
 // WHY lazy root: the dev userData override is applied later, before the first session; never stage into the built app's profile.
 const sessionManager = new SessionManager({ claudeControls: new ClaudeControlBridge(() => path.join(app.getPath('userData'), 'claude-control')) });
 
@@ -314,55 +296,9 @@ windowRegistry.on('changed', broadcastWindowState);
 const pipeName = hookPipeName();
 sessionManager.setPipeName(pipeName);
 const hookRelay = new HookRelay(pipeName);
-// WHY: a deleted socket file left new sessions on "Initializing session…" — re-create it per session.
-sessionManager.on('session-created', () => { void hookRelay.ensureListening(); });
-// Hold /reload-plugins broadcasts away from sessions whose TUI is showing a
-// live permission/AskUserQuestion menu — typing into that menu presses Enter
-// on the highlighted option and silently answers the prompt (stray-Enter fix).
-sessionManager.setReloadPluginsGate((sessionId) => hookRelay.hasPendingPermission(sessionId));
-// An ask for a session this app does not own can never show a card: pass it
-// straight back to Claude Code's own prompt, undecided (hook-relay.ts).
-hookRelay.setSessionGate((sessionId) => sessionManager.hasSession(sessionId));
 const remoteConfig = new RemoteConfig();
 const skillProvider = new LocalSkillProvider();
-skillProvider.ensureMigrated();
-// Fix (Track B minor hardening review): ensureBundledPluginsInstalled() and
-// repairPackageVersions() both write ~/.claude/youcoded-skills.json's
-// `packages` map. Firing them back to back with two bare `void` calls only
-// stayed safe because reconcileBundledPlugins() (called by
-// ensureBundledPluginsInstalled) suspends at its first `await this.fetchIndex()`
-// before any recordPackageInstall/updatePackageVersion call, so repair's
-// fully-synchronous body always ran to completion first by accident — add
-// one `await` inside repairPackageVersions() later and the two would
-// silently interleave writes to the same in-memory config object. Wrapping
-// in an async IIFE makes the ordering explicit: repair (still synchronous
-// today, so this costs nothing at boot) completes before reconcile is even
-// started. See the WHY on repairPackageVersions() in skill-provider.ts for
-// what breaks without the repair (permanently stale "Update available"
-// state for every in-repo plugin other than the three bundled ids).
-// Plugin off-switch (plugin-blocklist.ts): launch + hourly; open chats reload plugins on a change.
-startPluginOffSwitch(skillProvider, () => sessionManager.broadcastReloadPlugins());
-void (async () => {
-  await skillProvider.repairPackageVersions();
-  // Fire-and-forget: install bundled plugins if missing. Silent retry on
-  // every launch. See docs/archive/specs/2026-04-20-bundled-default-plugins-design.md.
-  void skillProvider.ensureBundledPluginsInstalled();
-})();
-
-// commandProvider is constructed after skillProvider so it can read skills
-// for dedup. getProjectCwd returns the most recently active session's cwd,
-// or null if no sessions exist yet.
-const commandProvider = new CommandProvider(
-  () => skillProvider.getInstalled(),
-  () => {
-    const sessions = sessionManager.listSessions();
-    return sessions[0]?.cwd ?? null;
-  },
-);
-
-// When skills change (plugin install/uninstall), invalidate the command
-// cache so skill-name dedup re-evaluates.
-skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
+const commandProvider = startCoreServices(sessionManager, hookRelay, skillProvider);
 // WHY (2026-10-01 one-core R5-2): the remote snapshot provider that used to be passed here (a copy of every window's chat
 // state, requestMergedChatSnapshot) is gone: a phone fills each session from the computer's record through `session:open`.
 // WHY (2026-09-29 one-core R1): built once in createWindow, read by RemoteServer through an accessor
@@ -985,86 +921,17 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   // perf mark above — the main window, not a detached or buddy window.
   if (isSmokeTest()) reportWhenRendered(mainWindow.webContents);
 
-  // Plan 2b Task 8: construct the conversation-lease client. Lazy accessors —
-  // the hub socket + managed roots don't exist yet at this point (they're wired
-  // in the app-ready sync block below), so hubRequest/personalRoot read them
-  // lazily. onTakeoverRequest routes through holderTakeoverRef, which
-  // registerIpcHandlers fills in (it owns sessionIdMap).
-  deviceIdentity = getDeviceIdentity(app.getPath('userData'));
-  // Per-MACHINE id for the device registry, from the BUILT app's userData — so a
-  // dev profile heartbeats the machine's real row instead of minting its own.
-  // In the built app this resolves the id getDeviceIdentity just wrote; ordinary
-  // dev profiles read across to the built app's dir.
-  machineIdentity = getMachineIdentity(BUILT_APP_USER_DATA);
-  leaseClient = createLeaseClient({
-    deviceId: deviceIdentity.id,
-    deviceName: os.hostname(),
-    // Lease files live in userData, NOT in the personal sync space. They are a
-    // 30s-per-session heartbeat; while they lived in the space, every renew became
-    // a git commit — 93% of all file-changes in the real Personal repo, 30k
-    // commits / 673 MB, and the bloat pushed catch-up syncs past GIT_TIMEOUT so a
-    // device that fell behind could never recover (2026-07-30).
-    //
-    // Resolved AFTER the DEV_PROFILE setPath above, so a dev instance gets its own
-    // lease dir — deliberately matching deviceIdentity, which is also per-INSTALL
-    // (dev + built app must stay distinguishable as lease holders).
-    //
-    // TRADE-OFF: the file is the fallback consulted when the HUB is down, and it
-    // no longer reaches other devices. A peer's lease is now invisible in that
-    // window, so query() reports free and the caller proceeds optimistically.
-    // Accepted because the hub is the source of truth, the file was always
-    // "best-effort", and a lease never BLOCKS anything (never-block rule) — it
-    // only warns. Losing a warning in a narrow hub-down window is far cheaper
-    // than an unusable backup repo.
-    leaseDir: () => path.join(app.getPath('userData'), 'Leases'),
-    hubRequest: hubLeaseRequest,
-    onTakeoverRequest: (sid, from, transferNonce) => holderTakeoverRef.fn(sid, from, transferNonce),
-  });
-  // Nothing else ever deleted expired lease files — deleteLeaseFile only runs on a
-  // clean release, so every crash/force-quit leaked one permanently (59 of 60 were
-  // stale on the machine that surfaced this). Cheap, synchronous, dir-local.
-  try { sweepExpiredLeases(path.join(app.getPath('userData'), 'Leases')); } catch { /* best-effort */ }
+  conversationLeases = createConversationLeases(app.getPath('userData'), BUILT_APP_USER_DATA);
+  leaseClient = conversationLeases.leaseClient;
 
-  // Plan 2b Task 9: build the requester-side takeover flow. It reuses the SAME
-  // lease client (takeover/query/acquire), nudges a personal-space sync, pulls the
-  // peer's final turn via materializeOne, and force-acquires through the hub
-  // directly (the reviewed lease client has no force method). "Held by US" is now
-  // decided inside query() via the per-install deviceId (self flag), so no
-  // selfDevice label is threaded here — a hostname label would collide when two
-  // installs share a hostname (the dev instance + built app dogfood gate).
-  const requester = createRequesterTakeover({
-    leaseClient,
-    // Waits for the push to land (the requester pulls the holder's final turn
-    // right after this), bounded so a slow network can't wedge the resume.
-    syncNow: () => syncSpacesSyncNowAwaited('personal', HANDOFF_SYNC_TIMEOUT_MS),
-    materializeOne: (id) => materializeOne(id),
-    forceAcquire: (id) => hubLeaseRequest('force-acquire', id, deviceIdentity!.id),
-    delay: (ms) => new Promise((r) => setTimeout(r, ms)),
-  });
-
-  // Sign in with ChatGPT (backend design 2026-09-05 §1, §6). The kill switch
-  // (read here for the account object; also read in create-runtime.ts, headless-boot.ts, preload.ts
-  // and remote-server.ts — corrected 2026-12 hygiene, it was never "read once"):
-  // YOUCODED_CHATGPT=0 turns the whole feature off. Built HERE, after the dev-profile userData
-  // override near the top of this file and never beside `remoteServer` (built before that override:
-  // an instance there would read/write the BUILT app's native-secrets.json and chatgpt-account.json
-  // from a dev instance). Constructed even under the switch: it is the file reader the launch-time
-  // auth check needs, so a ChatGPT-only install is not locked out; createRuntime applies the
-  // switch to everything user-facing.
-  const chatgptEnabled = process.env.YOUCODED_CHATGPT !== '0';
-  chatgptAuth = new ChatGptAuth({
-    userDataDir: app.getPath('userData'),
-    secrets: new SecretsStore(app.getPath('userData'), platform.secretStorage),
-    appVersion: app.getVersion(),
+  // Built here, after the dev-profile userData override, never beside remoteServer: a dev instance would otherwise
+  // read and write the built app's secrets.
+  const chatgpt = createChatGptAuth({
+    userData: app.getPath('userData'), secretStorage: platform.secretStorage,
     openExternal: (url) => safeOpenExternal(url).then(() => undefined),
-    // The object still exists under the kill switch (the launch check reads the
-    // account file through it), but it must not talk to OpenAI: the poll
-    // refreshes the token, and a rejected refresh deletes the saved sign-in.
-    // Turning the feature off must never sign anyone out (review T4 F1).
-    pollUsage: chatgptEnabled,
-    // WHY: OpenAI's official route is built in but OFF until the Codex route breaks (Destin, 2026-10-05; chatgpt-route-watch.yml).
-    route: process.env.YOUCODED_CHATGPT_ROUTE === 'official' ? 'official' : 'codex',
   });
+  chatgptAuth = chatgpt.chatgptAuth;
+  const { chatgptEnabled } = chatgpt;
 
   // One-core R1: the runtime is built where registerIpcHandlers used to build it inline; both doors get this one.
   nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(),
@@ -1072,9 +939,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
   { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
   const ipcWiring = registerIpcHandlers(ipcMain, sessionManager, mainWindow, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
-    { client: leaseClient, setHolderTakeover: (fn) => { holderTakeoverRef.fn = fn; }, requester,
-      deviceId: deviceIdentity.id, machineId: machineIdentity?.id ?? '' },
-    nativeRuntime, welcomeBackStore);
+    conversationLeases.wiring, nativeRuntime, welcomeBackStore);
   cleanupIpcHandlers = ipcWiring.cleanup;
   watchUnsavedEdits(); // unsaved files refuse a quit before teardown (unsaved-quit.ts, fix rounds 9–10)
   cancelWindowHandoffs = (id) => ipcWiring.handoffAttempts?.cancelOwner(`window:${id}`);
@@ -1087,79 +952,25 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     // Not a first-run — but verify Claude Code can actually run.
     // If auth is missing, re-trigger first-run at the auth step so the user
     // isn't dropped into an app that can't create sessions.
-    // Lazy auth verification — on the first getState() call from the renderer,
-    // check if Claude Code is actually authenticated. If not, spin up the
-    // first-run flow at the auth step. This handles: user quit mid-auth,
-    // user installed toolkit manually but never logged in, corrupted state, etc.
-    let lateFirstRunManager: FirstRunManager | null = null;
-    let lateAuthCheck: Promise<any> | null = null;
-    // WHY (2026-09-30 one-core R3-3): first-run:state is a table entry (main/ipc/first-run.ts); this is the
-    // answer it gives when no wizard was needed at launch, and the manager it hands the other channels.
-    const lateFirstRunState = () => {
-      // If we already spun up a late first-run manager, delegate to it
-      if (lateFirstRunManager) {
-        try { return lateFirstRunManager.getState(); }
-        catch { return { currentStep: 'COMPLETE' }; }
-      }
-      // One-time async auth check — share the promise so concurrent calls
-      // (e.g., React StrictMode double-mount) don't register duplicate handlers
-      if (!lateAuthCheck) {
-        lateAuthCheck = (async () => {
-          try {
-            // Provider-aware since Sign in with ChatGPT (backend design
-            // 2026-09-05 §5, review R3-2). This branch removed the wizard's
-            // Skip link, so forcing AUTHENTICATE here is a lock-out, not a
-            // nudge — and the old Claude-only check would have locked out a
-            // ChatGPT-only install (every launch), an install running on an
-            // OpenRouter key, and anyone whose `claude` CLI broke. Order is
-            // load-bearing: the LOCAL reads first, the `claude auth status`
-            // spawn last, so a signed-in ChatGPT account never pays for it.
-            // chatgptAuth is read directly (not via the registry row) so the
-            // kill switch, which removes the row, cannot lock anyone out either.
-            const { detectAuth } = require('./prerequisite-installer');
-            const usable = await setupIsUsable({
-              isSignedIn: () => chatgptAuth!.isSignedIn(),
-              hasUsableProvider,
-              antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
-              detectAuth,
-            });
-            if (usable) return { currentStep: 'COMPLETE' };
-
-            // Auth missing — spin up first-run at the auth step
-            log('WARN', 'Main', 'Setup complete but auth missing — showing auth screen');
-            // Record that setup itself is DONE before demoting the wizard's
-            // saved step. WHY: forceStep() overwrites the saved step (COMPLETE)
-            // with AUTHENTICATE and writes it to disk. If the user closes the
-            // window without signing in, the next launch sees a state file that
-            // no longer says COMPLETE and treats this months-old install as a
-            // brand-new machine — re-running the Node/Git/Claude installers and,
-            // with the Skip link gone, stranding them on a "Try again" screen.
-            // With the flag set, the next launch comes back through THIS check.
-            await markSetupCompleted();
-            lateFirstRunManager = new FirstRunManager();
-            lateFirstRunManager.forceStep('AUTHENTICATE');
-            wireSetupDownloadHandoff(() => lateFirstRunManager, ipcWiring.firstRunDeps);
-
-            // Wire up events (but skip FIRST_RUN_STATE — the table's first-run:state answers from here)
-            lateFirstRunManager.on('state-changed', (state) => {
-              try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.FIRST_RUN_STATE, state); } catch {}
-            });
-            lateFirstRunManager.on('launch-wizard', () => {
-              log('INFO', 'FirstRun', 'Late first-run complete, transitioning to normal app');
-            });
-
-            return lateFirstRunManager.getState();
-          } catch {
-            return { currentStep: 'COMPLETE' }; // Can't check — don't block
-          }
-        })();
-      }
-      return lateAuthCheck;
-    };
+    const late = createLateFirstRun({
+      side: 'Main',
+      chatgptAuth,
+      hasUsableProvider,
+      antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
+      onReopened: (manager) => {
+        wireSetupDownloadHandoff(() => manager, ipcWiring.firstRunDeps);
+        manager.on('state-changed', (state) => {
+          try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.FIRST_RUN_STATE, state); } catch { /* benign: the window is closing */ }
+        });
+        manager.on('launch-wizard', () => {
+          log('INFO', 'FirstRun', 'Late first-run complete, transitioning to normal app');
+        });
+      },
+    });
     // The other first-run channels find the late manager through getManager, and the ChatGPT arm stays
     // gated on the kill switch (an ungated arm would open a browser tab and bind port 1455 with the
     // feature turned off — review T4 F3).
-    bindFirstRunManager({ getManager: () => lateFirstRunManager, getState: lateFirstRunState, chatgptAuth: chatgptEnabled ? chatgptAuth : null });
+    bindFirstRunManager({ getManager: late.getManager, getState: late.getState, chatgptAuth: chatgptEnabled ? chatgptAuth : null });
   }
 
   // Adversarial review 2026-09-27, finding #2: `shouldAutoApproveDocComment`
@@ -1439,124 +1250,22 @@ void app.whenReady().then(async () => {
   // mark[n] − mark[n−1]. This mark makes that prelude work show up as itself.
   perfMark('main:chore:prelude:done');
 
-  // Install hook relay entries in Claude Code settings.
-  //
-  // Skipped in dev profile so that running `npm run dev` from a worktree
-  // doesn't overwrite ~/.claude/settings.json with paths under that worktree
-  // — those paths break the user's installed app the moment the worktree is
-  // removed. Dev piggybacks on whatever hook paths the built app last wrote.
-  //
-  // WHY one call (2026-09-16 audit W3/D5): the scripts are staged once per
-  // build (a version stamp in the stable dir) and the settings entries are
-  // written only when they differ; `repaired` replaces the pre-scan that used
-  // to parse the file a second time just to log a stale-path warning — the
-  // diagnostic for the "stuck on Initializing" symptom after a removed dev
-  // worktree.
-  let installLocked = false; // card #11 b: a locked settings.json is retried once in the background (startLaunchSettingsRetry), never by waiting longer here
-  if (!process.env.YOUCODED_PROFILE) {
-    try {
-      const { runInstallHooksChore } = require('./launch-settings-chores');
-      const r = await runInstallHooksChore({ version: app.getVersion(), packaged: app.isPackaged });
-      installLocked = r.refused === 'locked';
-      if (r.skippedWorktree) log('WARN', 'Main', 'Hook scripts live inside a dev worktree — install-hooks skipped (set YOUCODED_PROFILE when running dev)');
-      else {
-        if (r.repaired > 0) log('WARN', 'Main', 'Stale hook commands repaired', { count: r.repaired });
-        if (r.repairedFile) log('WARN', 'Main', 'Claude settings file was unreadable — backed up and rewritten with the hooks', { backupPath: r.repairedFile.backupPath });
-        if (r.refused) log('WARN', 'Main', 'Hook entries not written', { refused: r.refused });
-        else log('INFO', 'Main', 'Hooks installed', { copied: r.copied, written: r.written });
+  await runLaunchChores({
+    side: 'Main', packaged: app.isPackaged, installHooks: !process.env.YOUCODED_PROFILE, sessionManager, hookRelay,
+    afterHookRelay: () => {
+      // The Browser: pushes to windows + the Claude Code relay, in the background (browser-main.ts).
+      startBrowserSupport(sessionManager);
+      // Older installs still have the youcoded-core clone; delete it, and the settings reconcile prunes its entries.
+      try {
+        const legacy = cleanupLegacyYoucodedCore();
+        if (legacy.removed) log('INFO', 'Main', 'Legacy youcoded-core clone removed', { path: legacy.path });
+        else if (legacy.error) log('WARN', 'Main', 'Legacy youcoded-core cleanup failed', { path: legacy.path, error: legacy.error });
+      } catch (e) {
+        log('ERROR', 'Main', 'Failed to run legacy cleanup', { error: String(e) });
       }
-    } catch (e) {
-      log('ERROR', 'Main', 'Failed to install hooks', { error: String(e) });
-    }
-  } else {
-    log('INFO', 'Main', `Dev profile '${process.env.YOUCODED_PROFILE}' — skipping install-hooks (using built app paths)`);
-  }
-  perfMark('main:chore:install-hooks:done');
-
-  try {
-    await hookRelay.start();
-  } catch (e) {
-    log('ERROR', 'Main', 'Failed to start hook relay', { error: String(e) });
-    sessionManager.setPipeName(''); // WHY: never hand sessions a socket name we could not make private (hook-relay.ts); with none, hook scripts do nothing
-  }
-  perfMark('main:chore:hook-relay:done');
-
-  // The Browser: pushes to windows + the Claude Code relay, in the background (browser-main.ts).
-  startBrowserSupport(sessionManager);
-
-  // Legacy cleanup: youcoded-core was deprecated 2026-04. Users who
-  // upgraded from a prior version still have the legacy clone at
-  // ~/.claude/plugins/youcoded-core/ with stale settings.json entries
-  // pointing into it. Delete the directory; the reconcileHooks() call
-  // below prunes the orphaned entries via pruneDeadPluginHooks().
-  try {
-    const { cleanupLegacyYoucodedCore } = require('./legacy-cleanup');
-    const legacyResult = cleanupLegacyYoucodedCore();
-    if (legacyResult.removed) {
-      log('INFO', 'Main', 'Legacy youcoded-core clone removed', { path: legacyResult.path });
-    } else if (legacyResult.error) {
-      log('WARN', 'Main', 'Legacy youcoded-core cleanup failed', { path: legacyResult.path, error: legacyResult.error });
-    }
-  } catch (e) {
-    log('ERROR', 'Main', 'Failed to run legacy cleanup', { error: String(e) });
-  }
-  perfMark('main:chore:legacy-cleanup:done');
-
-  // Three settings.json chores in ONE locked read/write (2026-09-16 audit W4/D5;
-  // the order is the one they always ran in — see launch-settings-chores.ts):
-  //  1. Decomposition v3 §9.2: reconcile plugin hooks-manifest.json — adds
-  //     missing required hooks, updates stale paths, enforces MAX timeout,
-  //     prunes plugin-owned entries whose script file is gone. Never removes
-  //     user-added hooks. Runs after install-hooks so the app's own relay
-  //     entries win any ordering contention.
-  //  2. Force CC's prompt-suggestion feature off — its ghost text interacts
-  //     badly with our chat→PTY write path (`docs/cc-dependencies.md` →
-  //     "Prompt suggestion (force-disabled by app)").
-  //  3. Seed a transcript-retention default so Claude Code's 30-day cleanup
-  //     doesn't silently delete Resume Browser history (retention-default.ts).
-  // The prompt-suggestion and retention-default marks below stay for the perf
-  // rig's chore table; they now measure nothing of their own.
-  try {
-    const { runSettingsChores, startLaunchSettingsRetry } = require('./launch-settings-chores');
-    const r = await runSettingsChores();
-    startLaunchSettingsRetry({ installLocked, choresLocked: r.refused === 'locked' }, (level: 'INFO' | 'WARN', msg: string, data?: Record<string, unknown>) => log(level, 'Main', msg, data));
-    log('INFO', 'Main', 'Plugin hooks reconciled', r.hooks);
-    if (r.promptSuggestion.changed) log('INFO', 'Main', 'Prompt suggestion force-disabled', { prior: r.promptSuggestion.prior });
-    if (r.retention.changed) log('INFO', 'Main', 'Seeded cleanupPeriodDays default', { effective: r.retention.effective });
-    if (r.repaired) log('WARN', 'Main', 'Claude settings file was unreadable — backed up and rewritten', { backupPath: r.repaired.backupPath });
-    if (r.refused) log('WARN', 'Main', 'Settings chores not written', { refused: r.refused });
-  } catch (e) {
-    log('ERROR', 'Main', 'Failed to run settings chores', { error: String(e) });
-  }
-  perfMark('main:chore:hook-reconcile:done');
-  perfMark('main:chore:prompt-suggestion:done');
-  perfMark('main:chore:retention-default:done');
-
-  // WHY no cleanupStaleDownloads here any more (#183 T2): the sweep must know which file is the
-  // pending update before it deletes anything, so update-service runs it after the first successful
-  // release check, async.
-  perfMark('main:chore:stale-downloads:done');
-
-  // Decomposition v3 §9.3 + native MCP phase 1 Task 7: reconcile plugin
-  // mcp-manifest.json AND the YouCoded MCP registry into ~/.claude.json
-  // mcpServers. reconcileMcp() is now async (registry secrets decrypt via
-  // Electron's safeStorage) — awaited so a rejection lands in this catch
-  // instead of becoming an unhandled promise rejection.
-  try {
-    const { reconcileMcp } = require('./mcp-reconciler');
-    const mcpSummary = await reconcileMcp();
-    log('INFO', 'Main', 'MCP servers reconciled', mcpSummary);
-  } catch (e) {
-    log('ERROR', 'Main', 'Failed to reconcile MCP servers', { error: String(e) });
-  }
-  perfMark('main:chore:reconcile-mcp:done');
-
-  try {
-    const { startAnnouncementService } = require('./announcement-service');
-    startAnnouncementService();
-  } catch (e) {
-    log('ERROR', 'Main', 'Failed to start announcement service', { error: String(e) });
-  }
+    },
+  });
+  startAnnouncements('Main');
   perfMark('main:chore:announcements:done');
 
   // The withdrawn protection overrides switch themselves off, once (Assistant
@@ -1609,24 +1318,7 @@ void app.whenReady().then(async () => {
   await startOffice(app); // sealed office:// origins, the office:* handlers and live comments (office/office-boot.ts)
   perfMark('main:chore:office-protocol:done');
 
-  // Marketplace auth store — instantiated once at startup, passed to IPC handlers.
-  // The auth store holds the bearer token in the main process only; the token
-  // never crosses the contextBridge into the renderer.
-  const marketplaceAuthStore = createAuthStore(app.getPath('userData'));
-  registerMarketplaceApiHandlers(marketplaceAuthStore, skillProvider);
-  // Catch-up for sessions that signed in before reconcile existed, and for
-  // plugins installed on another device since last launch. No-ops when signed
-  // out; never awaited (bookkeeping must not delay startup).
-  void reconcileInstalls(marketplaceAuthStore, skillProvider);
-  // Accounts Phase 2 — social graph (friends/requests/blocks) IPC. Shares the
-  // same token-bound auth store; handlers live in a sibling module to keep the
-  // account file focused on auth + marketplace writes. windowRegistry +
-  // remoteServer let the presence relay reach every local window and
-  // any connected remote browser.
-  startSocial(marketplaceAuthStore, windowRegistry, remoteServer);
-  // Games arcade scores. Same token-bound store; its own module for
-  // the same reason social has one — the account file stays about auth.
-  initArcadeOps(marketplaceAuthStore);
+  const marketplaceAuthStore = startAccountServices(app.getPath('userData'), skillProvider, windowRegistry, remoteServer);
   // Voice typing (design 2026-09-05). WITHOUT THIS LINE the six `voice:*`
   // channels exist in preload.ts and nothing answers them, so tapping the
   // microphone would hang forever — the feature would ship dead. It takes only
@@ -1828,124 +1520,20 @@ void app.whenReady().then(async () => {
     attentionSummary: () => buildAttentionSummary(),
   });
 
-  // Start native sync service — owns push/pull lifecycle, background timer,
-  // session-end sync. Replaces bash hook sync when app is running.
   useFetchForNetworkCheck((url, init) => net.fetch(url, init)); // WHY: the online check goes through the system proxy (network-check.ts)
-  const syncService = new SyncService();
-  setSyncService(syncService);
-  syncService.start().catch(e => log('ERROR', 'Main', 'SyncService start failed', { error: String(e) }));
-
-  // Shared GitHub client (Phase 2, 2026-07-22 sync-setup overhaul): token
-  // custody (safeStorage in the PER-INSTALL userData dir — never ~/.claude or
-  // a synced space) + REST repo provisioning. MUST be registered before
-  // startSyncSpaces: provisioning and the transport's credential provider
-  // read it via getGithubClient().
-  setGithubClient(createGithubClient({
-    storageDir: app.getPath('userData'),
-    // WHY getSecretStorage, not Electron's safeStorage: on Linux its first wallet call is made by a helper process, so reading
-    // the token at launch never freezes the app (recoverable-safe-storage.ts). Same ciphertext either way.
+  startBackgroundServices({
+    side: 'Main',
+    userData: app.getPath('userData'),
+    // Not Electron's safeStorage: on Linux its first wallet call would freeze the app (recoverable-safe-storage.ts).
     safeStorage: getSecretStorage(),
-    log: (m) => log('INFO', 'GithubClient', m),
-  }));
-
-  // Cross-device sync spaces (spec 2026-07-03). Roots always ensured (the
-  // session picker lists them); the engine runs only when the user enabled
-  // sync. Wire the remote broadcaster first so engine events fired during the
-  // initial reconcile still reach any already-connected remote clients.
-  setSyncSpacesRemoteBroadcaster((e) => remoteServer.broadcast({ type: 'syncspaces:event', payload: e }));
-  // SyncHub reads the marketplace token to auth its WebSocket. Reuse
-  // the same auth store the social/marketplace handlers own; getToken() is read
-  // lazily per-connect so sign-in/out mid-session is picked up without a restart.
-  // Must be set before startSyncSpaces so a sync enabled at boot can connect.
-  setSyncSpacesAuthStore(marketplaceAuthStore);
-  // Plan 2b Task 8: route hub lease events to the lease client, which filters to
-  // sessions THIS device actually holds before driving the handoff.
-  //
-  // BOTH 'takeover-request' AND 'taken' drive the holder teardown:
-  //   - 'takeover-request': a peer asked politely — interrupt, flush, release so it
-  //     can acquire. The requester is waiting on our release.
-  //   - 'taken': a peer FORCE-acquired the lease (its user confirmed the steal after
-  //     we didn't respond in time). The lease is already gone; if we don't interrupt
-  //     + flush NOW, our in-flight turn never reaches the space and the requester
-  //     resumes a stale copy (the 2026-07-18 lost-turns bug). handleTakeoverRequest's
-  //     held.has() guard no-ops the ATTACKER (who doesn't hold the session) so only
-  //     the VICTIM tears down — the 'taken' frame carries no deviceId to compare.
-  //
-  // KNOWN RESIDUAL WINDOW: on 'taken' the requester has already force-acquired and is
-  // pulling immediately, so it may grab the pre-flush copy. The holder's awaited flush
-  // (HANDOFF_SYNC_TIMEOUT_MS) shrinks this from "never flushes" to a ~1s race, but
-  // fully closing it needs the requester to wait on a holder ack — the deferred
-  // holder-ack protocol (investigation Fix 4). Do not assume 'taken' => turn saved.
-  setSyncSpacesLeaseEventListener((ev) => {
-    if (ev.kind === 'takeover-request' || ev.kind === 'taken') {
-      leaseClient?.handleTakeoverRequest(ev.sessionId, ev.from, ev.transferNonce, ev.senderDeviceId);
-    }
+    authStore: marketplaceAuthStore,
+    leaseClient: leaseClient!,
+    machineId: conversationLeases!.machineIdentity?.id ?? null,
+    devicePlatform: process.platform,
+    remoteServer,
+    outboxBroadcast,
   });
-  startSyncSpaces(
-    async () => {
-      // Daily dated backup targets come from the SAME backend config the legacy
-      // system uses — drive + iCloud only (GitHub is sync, not backup; spec §11).
-      // getSyncConfig is async and exposes the backends array as `.backends`
-      // (each BackendInstance carries type-specific fields in `.config`).
-      // WHY: paused destinations did not consent to automatic spaces snapshots;
-      // manual Upload now remains independently available in the sync panel.
-      return loadSpaceBackupTargets(getSyncConfig);
-    },
-    (m) => log('INFO', 'SyncSpaces', m),
-    // Durable machineId → keys the hub's per-device sync-recency map (same id the
-    // device registry rows use). Null on machines without a built-app identity.
-    machineIdentity?.id ?? null,
-  ).catch(e => log('ERROR', 'Main', 'SyncSpaces start failed', { error: String(e) }));
 
-  // Device registry: stamp this MACHINE's record (friendly
-  // name + lastSeen) on launch so the "Your devices" list is never empty. No-op
-  // when sync is off (no personal root yet).
-  //
-  // Keys on machineIdentity, NOT deviceIdentity: deviceIdentity is per-INSTALL, so
-  // registering it gave every YOUCODED_PROFILE its own permanent "GalaxyBook" row.
-  // A null machineIdentity means no durable id (no built app on this machine, or
-  // the id write failed) — register NOTHING. Registering an ephemeral id would
-  // leave a fresh orphan row on every launch, which is the same bug, worse.
-  try {
-    const pr = getManagedRoots()?.personalRoot;
-    if (pr && machineIdentity) void upsertSelf(pr, { id: machineIdentity.id, platform: process.platform }).catch(() => { /* best-effort */ });
-    else if (pr) log('INFO', 'Main', 'Device registry: no durable machine identity — skipping self-registration');
-  } catch { /* sync not configured */ }
-
-  // Conversation Store (Phase 2a): records + transcript sync ride the personal
-  // space. Started after startSyncSpaces because getManagedRoots() must be
-  // populated (its synchronous prologue creates the roots before its first
-  // await, so the roots exist by the time this line runs). startConversationStore
-  // resolves fast — the first-run reconcile inside is detached (may mirror GBs).
-  // Fix: pauseSweeps quiesces the startup reconcile/materialize kicks (and any
-  // trigger that fires while the repair runs) so the one-shot slug repair
-  // below never races them — a race here re-quarantines and re-resurrects
-  // records on every launch (found on the real-data run, see resumeSweeps'
-  // caller-side note and pauseSweeps' WHY in conversations/service.ts).
-  // .finally ALWAYS resumes, even if the repair throws, so a bad repair can't
-  // leave sync mirroring silently disabled forever.
-  // WHY the bg: marks: the store start and slug repair run detached, after the
-  // window, so the chore marks above never saw them — yet on a big history the
-  // repair is the longest thing a launch does (logs: 16-24 s every launch).
-  perfMark('bg:conversation-store:start');
-  startConversationStore({ pauseSweeps: true })
-    .then(() => { perfMark('bg:slug-repair:start'); return runSlugRepair(); })   // idempotent; runs with the sweeps quiesced
-    .catch(e => log('ERROR', 'Main', 'ConversationStore start / slug repair failed', { error: String(e) }))
-    .finally(() => { perfMark('bg:slug-repair:done'); resumeSweeps(); });
-
-  // Tag registry (design §"Storage & sync layout") — same Personal sync space,
-  // resolved after managed roots exist (same ordering as startConversationStore).
-  startTagRegistry();
-
-  // After the store AND tag registry — the index denormalizes both.
-  startChatsearchIndex();
-  // WHY after the index: the drainer reads the same store root; requests it
-  // applies trigger the index rebuild through emitConversationMetaChanged.
-  startOutboxDrain(outboxBroadcast);
-
-  // The legacy session-end backup push (SyncService.pushSession) was removed in
-  // sync-legacy-demolition. Conversations now travel via the sync-spaces
-  // conversation store, so there is no session-exit backup hook here anymore.
   perfMark('main:post-window:done');
 });
 

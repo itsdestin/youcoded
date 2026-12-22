@@ -31,7 +31,7 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.git']);
 const ALLOWED: Record<string, [number, string]> = {
   // KEEPERS: cleanup of the old plugin on devices that still have it
   'src/main/legacy-cleanup.ts': [4, 'deletes the old ~/.claude/plugins/youcoded-core clone at launch'],
-  'src/main/main.ts': [4, 'calls legacy-cleanup and logs its result'],
+  'src/main/main.ts': [3, 'calls legacy-cleanup and logs its result'],
   'src/main/launch-settings-chores.ts': [1, 'comment on the cleanup-before-hook-reconcile order'],
   'src/main/hook-reconciler.ts': [5, 'ownedLegacyRoots prunes stale hook entries left by the deleted clone'],
   'scripts/install-hooks.js': [2, 'statusline detect: user settings.json may still point into the old clone'],

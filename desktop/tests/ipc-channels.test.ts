@@ -1905,6 +1905,7 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
     // one-core R1 hoist moved it out of ipc-handlers.ts); both doors read the switched value.
     const handlers = read('src', 'main', 'create-runtime.ts');
     const main = read('src', 'main', 'main.ts');
+    const chores = read('src', 'main', 'launch-chores.ts'); // both boot files build the account object here
     // 1. The handlers, the provider row and the catalog.
     expect(handlers, 'the kill switch no longer gates the user-facing handle')
       .toMatch(/chatgptForUi[^\n]*process\.env\.YOUCODED_CHATGPT !== '0'/);
@@ -1912,9 +1913,9 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
     //    refreshes the token, and a rejected refresh deletes the saved sign-in -
     //    so an ungated poll turns "turn the feature off" into "sign the user
     //    out", the opposite of what the switch promises.
-    expect(main, 'ChatGptAuth is constructed without the pollUsage gate')
+    expect(chores, 'ChatGptAuth is constructed without the pollUsage gate')
       .toMatch(/pollUsage:\s*chatgptEnabled/);
-    expect(main, 'the kill switch is not read into chatgptEnabled')
+    expect(chores, 'the kill switch is not read into chatgptEnabled')
       .toMatch(/const chatgptEnabled = process\.env\.YOUCODED_CHATGPT !== '0'/);
     // 3. The first-run arm, which would otherwise still open a browser tab and
     //    bind port 1455 with the feature turned off.
@@ -1927,9 +1928,9 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
   });
 
   it('re-showing the setup wizard marks setup complete first, so it cannot strand an established install', () => {
-    const main = read('src', 'main', 'main.ts');
+    const main = read('src', 'main', 'launch-chores.ts'); // createLateFirstRun, used by both boot files
     const i = main.indexOf("forceStep('AUTHENTICATE')");
-    expect(i, 'main.ts no longer re-shows the wizard - update this guard').toBeGreaterThan(0);
+    expect(i, 'the wizard is no longer re-shown - update this guard').toBeGreaterThan(0);
     // The 400 characters before it must contain the completion mark. WHY:
     // forceStep() writes 'AUTHENTICATE' to the state file and isFirstRun() reads
     // exactly that - so without the mark, closing the window without signing in
