@@ -34,13 +34,12 @@ export function withAnnouncedName<T extends { id: string; name?: string }>(prev:
  * pills when the reply arrives would drop a conversation that is alive. A failed ask changes nothing: the next reconnect asks again.
  */
 export function useDropEndedSessionsOnReconnect(
-  sessionsRef: { current: ReadonlyArray<{ id: string }> },
-  movedRef: { current: ReadonlyMap<string, unknown> },
+  registry: { get(): { sessions: ReadonlyArray<{ id: string }>; moved: ReadonlyMap<string, unknown> } },
   remove: (id: string) => void,
 ): void {
   useOnRemoteReconnect(() => {
-    const keep = (id: string) => String(id).startsWith('pending-handoff:') || movedRef.current.has(id);
-    const heldThen = sessionsRef.current.map((s) => ({ id: s.id }));
+    const keep = (id: string) => String(id).startsWith('pending-handoff:') || registry.get().moved.has(id);
+    const heldThen = registry.get().sessions.map((s) => ({ id: s.id }));
     void (window.claude.session.list() as Promise<unknown>).then((list) => { for (const id of endedSessionIds(heldThen, list, keep)) remove(id); }).catch(() => {});
   });
 }

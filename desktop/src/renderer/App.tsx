@@ -1,6 +1,8 @@
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { pendingModelAfterClose } from './state/closed-session-state';
-import { nativeModelChangedHandler, withSessionModel } from './state/session-model-update';
+import { nativeModelChangedHandler } from './state/session-model-update';
+import { useSessionRegistry } from './hooks/useSessionRegistry';
+import { arriving, matchModelAlias, matchPermissionMode, NATIVE_MODES, type ViewMode } from './state/session-registry';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
@@ -197,8 +199,6 @@ import { useBrowserBackDismiss } from './hooks/use-browser-back';
 import { shouldForwardEscToPty } from './state/should-forward-esc-to-pty';
 import { NARROW_VIEWPORT_QUERY } from './hooks/use-narrow-viewport';
 
-type ViewMode = 'chat' | 'terminal';
-
 // Detect buddy mode from URL query param — computed at module scope, before component render
 const buddyMode = new URLSearchParams(
   typeof window !== 'undefined' ? window.location.search : ''
@@ -268,58 +268,11 @@ function sameIds(prev: string[] | undefined, next: unknown): string[] {
 }
 const NO_IDS: string[] = [];
 
-// Match a raw model id (e.g. 'claude-sonnet-4-6') back to a status-bar
-// ModelAlias (e.g. 'claude-sonnet-4-6' → 'sonnet'). Returns 'unknown' — never
-// a guessed alias — when the string is missing or doesn't match anything
-// YouCoded recognizes (crash/resume state with a model id that predates this
-// build, a wiring bug upstream, etc.) so the badge can say so honestly instead
-// of silently mislabeling the session as whatever the previous default was.
-function matchModelAlias(modelStr?: string | null): ModelAlias | 'unknown' {
-  // WHY shared helper (2026-12 hygiene): this used to re-implement the substring match without
-  // lowercasing, so an id like "Claude-Sonnet-4-6" read as unknown here but matched elsewhere.
-  return (modelStr ? claudeAliasForModelId(modelStr) : null) ?? 'unknown';
-}
-
 // For call sites that need a REAL model to send to CC (new/resumed session
 // creation) rather than something to display — 'unknown' is only ever a
 // display sentinel and must never be sent as a literal `/model unknown`.
 function realModelAlias(model: ModelAlias | 'unknown'): ModelAlias {
   return model === 'unknown' ? 'sonnet' : model;
-}
-
-const VALID_PERMISSION_MODES: PermissionMode[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass'];
-
-// Same idea as matchModelAlias for permission mode: only accept a value that's
-// actually one of CC's known modes, otherwise surface 'unknown' rather than
-// defaulting to 'normal' and implying a permission posture that may not be real.
-function matchPermissionMode(mode?: string | null): PermissionMode | 'unknown' {
-  return VALID_PERMISSION_MODES.includes(mode as PermissionMode) ? (mode as PermissionMode) : 'unknown';
-}
-
-const VALID_NATIVE_MODES: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
-type SetNativeModes = React.Dispatch<React.SetStateAction<Map<string, NativePermissionMode | 'unknown'>>>;
-
-// Ask the host for a native session's current mode and seed the chip, unless
-// something (a push, a click) already set it. WHY one helper: this used to run
-// only on session:created, so a reloaded window or a reconnecting phone — which
-// learn their sessions from the session list instead — never asked and showed
-// the 'ask' fallback whatever the session was really running on.
-function seedNativeMode(sessionId: string, set: SetNativeModes): void {
-  const get = (window as any).claude?.native?.getPermissionMode;
-  if (!get) return;
-  (get(sessionId) as Promise<string>).then((mode) => {
-    // Unrecognized response → 'unknown', not a silent 'ask' guess: an
-    // older/remote host that answered with something we don't understand
-    // could actually be sitting on 'full-auto', and showing 'ASK FIRST'
-    // in that case would understate what the session is allowed to do.
-    set((prev) => prev.has(sessionId) ? prev : new Map(prev).set(
-      sessionId, VALID_NATIVE_MODES.includes(mode as NativePermissionMode) ? (mode as NativePermissionMode) : 'unknown',
-    ));
-  }).catch(() => {
-    // getPermissionMode unavailable (remote/older host) — we genuinely
-    // don't know the mode, so say so instead of defaulting to 'ask'.
-    set((prev) => prev.has(sessionId) ? prev : new Map(prev).set(sessionId, 'unknown'));
-  });
 }
 
 // WHY deferred (2026-10-22 phone speed, Destin chose it): these screens were in the code a phone downloads and runs before
@@ -349,11 +302,11 @@ function AppInner() {
   });
 
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [sessions, setSessions] = useState<any[]>([]);
-  // Ref mirror of `sessions` for handlers that need to read the latest list
-  // without re-subscribing on every change (e.g. the artifact tool-use handler
-  // which needs to resolve cwd by sessionId).
-  const sessionsRef = useRef<any[]>([]);
+  // The open chats and everything remembered per chat (state/session-registry.ts). Handlers registered once read
+  // registry.get(), which is current; the render reads the fields below.
+  const [chats, registry] = useSessionRegistry();
+  const { sessions, views: viewModes, permissionModes, nativeModes: nativePermissionModes, models: sessionModels,
+    started: initializedSessions, quiet: quietStarts, moved: movedSessions } = chats;
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -390,7 +343,7 @@ function AppInner() {
     // the chip while the continue uses the chat's own model. The next open sets it again from the chat (pastAsk effect).
     const prev = prevPastTabKeyRef.current;
     prevPastTabKeyRef.current = pastTabKey;
-    if (prev && prev !== pastTabKey) setSessionModels((m) => { if (!m.has(prev)) return m; const n = new Map(m); n.delete(prev); return n; });
+    if (prev && prev !== pastTabKey) registry.dispatch({ type: 'model', id: prev, model: undefined });
   }, [pastTabKey]);
   // The phone's open-on-last-chat (see phoneLayout below): the chat closed last, skipped when picking the one to show
   // next, and past chats whose read failed, never retried in a loop.
@@ -406,22 +359,23 @@ function AppInner() {
   // chats are announced BEFORE they start, and taken away again when that fails. `shown`: it took the screen at once ("Resuming…"). It does not
   // when the person moved on, nor when its own past chat is on screen with a message just sent: that chat keeps its timeline until the answer.
   const unansweredRef = useRef(new Map<string, { conversation: string; shown: boolean }>());
+  // WHY the drawn list and not registry.has: leftSince sets it against the screen as drawn. A chat announced a moment ago
+  // is not there yet, and counting it would read a second announcement in the same moment as the person having moved on.
+  const drawnSessionsRef = useRef(sessions);
+  drawnSessionsRef.current = sessions;
   /** Did the person go elsewhere since they asked for this reopening? `sessionTab`: the tab it opens in. */
   const leftSince = (from: ScreenPlace, conversation: string, sessionTab: string): boolean => movedOn(from, openSessionIdRef.current,
-    [sessionTab, pastTabId(conversation)], (id) => isPastTabId(id) || sessionsRef.current.some((s) => s.id === id));
+    [sessionTab, pastTabId(conversation)], (id) => isPastTabId(id) || drawnSessionsRef.current.some((s) => s.id === id));
   /** The app itself changed the screen, for a chat that opened: whoever had not moved on still has not. WHY not "was on the screen it left":
    *  two can open in one moment, before the first is drawn. WHY the typing too: what they typed until now was in that chat's own tab. */
   const screenMoved = (to: string): void => { for (const [conversation, place] of reopeningRef.current) if (!leftSince(place, conversation, conversation)) Object.assign(place, placeNow(to)); };
   // Conversations whose waiting message came back from a reload, and the open chat it went to (null: not open yet).
   const recoveredRef = useRef<Map<string, string | null> | null>(null);
-  // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
-  const [quietStarts, setQuietStarts] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
   // WHY one writer for "show this chat's terminal" outside handleToggleView: an Antigravity chat has no terminal pane, so these programmatic
   // requests (a card's open-terminal event, a refused send, Preferences > Advanced) would otherwise store 'terminal' for it and show an empty pane.
   const showTerminalView = useCallback((sid: string) => {
-    if (sessionsRef.current.find((x) => x.id === sid)?.provider === 'antigravity') return;
-    setViewModes((prev) => new Map(prev).set(sid, 'terminal'));
+    if (registry.find(sid)?.provider === 'antigravity') return;
+    registry.dispatch({ type: 'view', id: sid, view: 'terminal' });
   }, []);
   // The focused conversation, readable from mount-once effects (the
   // deliverable auto-open rule needs it without re-subscribing per switch).
@@ -447,7 +401,6 @@ function AppInner() {
   const [windowDirectory, setWindowDirectory] = useState<any>(null);
   const [leaderWindowId, setLeaderWindowId] = useState<number>(-1);
   const isLeader = myWindowId != null && leaderWindowId === myWindowId;
-  const [viewModes, setViewModes] = useState<Map<string, ViewMode>>(new Map());
   const [statusData, setStatusData] = useState<StatusDataState>({
     usage: null, chatgptUsage: null, agyUsage: null, announcement: null, updateStatus: null,
     model: null, contextMap: {}, gitBranchMap: {}, sessionStatsMap: {},
@@ -455,20 +408,10 @@ function AppInner() {
     syncWarnings: [],
     lastSyncEpoch: null, syncInProgress: false, backupMeta: null,
   });
-
-  // 'unknown' is a display-only sentinel (never fed back into the real
-  // PermissionMode enforcement logic) — see matchPermissionMode below.
+  // Read by feeds registered once, which need today's numbers and not the ones at mount.
   const statusDataRef = useRef(statusData);
   statusDataRef.current = statusData;
-  const [permissionModes, setPermissionModes] = useState<Map<string, PermissionMode | 'unknown'>>(new Map());
-  // Native sessions carry a SEPARATE permission mode (harness policy, not a CC
-  // PTY mode). Kept in its own map so the two unions never mix; default 'ask' is
-  // read lazily (no per-session seeding) since NativeSessionHost also defaults to
-  // 'ask' and the chip is the only setter. Task 13.
-  const [nativePermissionModes, setNativePermissionModes] = useState<Map<string, NativePermissionMode | 'unknown'>>(new Map());
-  // Sessions that have received their first hook event (Claude is initialized).
-  // Until this fires, show an "Initializing" overlay to prevent premature input.
-  const [initializedSessions, setInitializedSessions] = useState<Set<string>>(new Set());
+
   // Has the list of open sessions arrived from this computer at least once? The welcome screen
   // must not call anyone a first-time user before it has — see first-run-screen.ts.
   const [sessionListLoaded, setSessionListLoaded] = useSessionListLoaded(sessionId, isRemoteMode()); // WHY (#146): also saves this window's chat; see desktop-place.ts
@@ -518,7 +461,7 @@ function AppInner() {
         // WHY: a user close abandons the attempt; its writer (if any) is being
         // torn down, so do not surface it as a tab the user just closed.
         if (!tab && result?.status !== 'admitted') return;
-        setSessions((prev) => [...prev, ...held.filter((info) => !prev.some((s) => s.id === info.id))]);
+        registry.dispatch({ type: 'add', arriving: held.map((info) => ({ info })) });
         for (const info of held) dispatch({ type: 'SESSION_INIT', sessionId: info.id });
       },
       (tabId, info, detach) => pendingAdmitRef.current(tabId, info, detach),
@@ -593,33 +536,6 @@ function AppInner() {
   }, []);
   // Track which sessions the user has "seen" (switched to after activity completed)
   const [resumeRequested, setResumeRequested] = useState(false);
-  // Plan 2b "Moved Gate" (2026-07-14). Sessions another device took over: we keep
-  // the pill and render <MovedGate> (instead of chat/terminal) when it's clicked.
-  // The RENDER reads `movedSessions` state; the `destroyedHandler` — registered
-  // once in a mount effect whose only dep is the stable `dispatch`, so its closure
-  // captured `movedSessions` at mount (permanently the initial empty Map) — reads
-  // `movedSessionsRef.current` instead. recordMoved/clearMoved keep the state and
-  // the ref in lockstep, the ref updated synchronously so the destroy handler
-  // (which fires ms after the moved push) reliably sees the entry.
-  // provider: which runtime the moved session ran as. Threaded so MovedGate's
-  // Resume takes the native path (pre-resume model picker) for a native session
-  // rather than launching it as CC (which would find no JSONL and spawn blank).
-  type MovedInfo = { device?: string; claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string };
-  const [movedSessions, setMovedSessions] = useState<Map<string, MovedInfo>>(new Map());
-  const movedSessionsRef = useRef(movedSessions);
-  const recordMoved = useCallback((sessionId: string, info: MovedInfo) => {
-    const next = new Map(movedSessionsRef.current);
-    next.set(sessionId, info);
-    movedSessionsRef.current = next;
-    setMovedSessions(next);
-  }, []);
-  const clearMoved = useCallback((sessionId: string) => {
-    if (!movedSessionsRef.current.has(sessionId)) return;
-    const next = new Map(movedSessionsRef.current);
-    next.delete(sessionId);
-    movedSessionsRef.current = next;
-    setMovedSessions(next);
-  }, []);
   // Await explicit handoff/retry consent. No lease is held while asking;
   // ownership and failure cleanup belong to the backend's session creation.
   const { prompt: takeoverPrompt, ask: askTakeover, answer: resolveTakeover } = useTakeoverPrompts();
@@ -744,9 +660,7 @@ function AppInner() {
   const welcomeForm = useNewSessionForm({ active: welcomeFormOpen });
   const { load: loadWelcomeForm, setRuntime: setWelcomeRuntime, setBinding: setWelcomeBinding } = welcomeForm;
 
-  // Per-session model state — keyed by sessionId, same pattern as permissionModes.
   // 'unknown' is a display-only sentinel — never a real /model target.
-  const [sessionModels, setSessionModels] = useState<Map<string, ModelAlias | 'unknown'>>(new Map());
   const currentModel: ModelAlias | 'unknown' = sessionId ? (sessionModels.get(sessionId) ?? 'unknown') : 'sonnet';
   const [pendingModel, setPendingModel] = useState<ModelAlias | null>(null);
   // WHY (R-4): the session:destroyed handler is a mount-time closure, so it reads the open chat through a ref.
@@ -785,10 +699,8 @@ function AppInner() {
   // (see useSessionDefaults for why).
   const sessionDefaults = useSessionDefaults(settingsOpen);
 
-  // The detector's startup safety net asks "still starting?" — the init gate's answer, via a ref.
-  const initializedRef = useRef(initializedSessions);
-  initializedRef.current = initializedSessions;
-  const isStarting = useCallback((sid: string) => !initializedRef.current.has(sid), []);
+  // The detector's startup safety net asks "still starting?" — the init gate's answer.
+  const isStarting = useCallback((sid: string) => !registry.get().started.has(sid), [registry]);
   usePromptDetector({ isStarting });
   // Recovers chat→PTY submits that get lost on Windows ConPTY when Claude is
   // busy — see useSubmitConfirmation for the full mechanism. Pass active
@@ -912,7 +824,7 @@ function AppInner() {
   const guardedPtySend = useCallback((sid: string, text: string, notice?: 'model-switch'): boolean => {
     // Honest guard (M1): refuse before sending, so callers' `if (!guardedPtySend)`
     // bails actually fire for native/destroyed sessions and skip optimistic writes.
-    if (!canPtySend(sessionsRef.current.find((x) => x.id === sid), chatStateMapRef.current.get(sid))) return false;
+    if (!canPtySend(registry.find(sid), chatStateMapRef.current.get(sid))) return false;
     if (notifyIfPtyBlocked(sid)) return false;
     sendClaudeCommand(sid, text, notice);
     return true;
@@ -923,7 +835,7 @@ function AppInner() {
   // and a `nativeAction` (the harness's); the dispatcher stays provider-agnostic
   // and the choice is made here, where the provider is known.
   //
-  // Reads the provider from sessionsRef rather than the `isNativeSession` value
+  // Reads the provider from the registry rather than the `isNativeSession` value
   // declared later in this component — a ref lookup can't be caught out by
   // declaration order, and this helper is called from several places.
   // Returns true when the result was consumed here, so callers know whether to
@@ -931,11 +843,11 @@ function AppInner() {
   // "/x isn't available here": the chat's strip for a built-in assistant chat; a plain terminal session has no message box (so no strip),
   // so there it stays a floating notice — and says its own sentence, since the native-runtime one would be a lie there.
   const commandNotHere = useCallback((sid: string, command: string) => {
-    if (sessionsRef.current.find((x) => x.id === sid)?.provider === 'shell') setToast(`${command} isn't available in a terminal session — it's a Claude Code command.`);
+    if (registry.find(sid)?.provider === 'shell') setToast(`${command} isn't available in a terminal session — it's a Claude Code command.`);
     else raiseCommandNotHere(sid, command);
   }, []);
   const runSlashResult = useCallback((sid: string, result: DispatcherResult): boolean => {
-    const provider = sessionsRef.current.find((x) => x.id === sid)?.provider;
+    const provider = registry.find(sid)?.provider;
     const route = routeSlashResult(provider, result);
     switch (route.via) {
       case 'native':
@@ -967,7 +879,7 @@ function AppInner() {
 
   // Cancel / Edit / Send now on a queued message (state/conversation-queue-actions.ts).
   const [queueActions] = useState(() => createConversationQueueActions({
-    provider: sid => sessionsRef.current.find(s=>s.id===sid)?.provider,
+    provider: sid => registry.find(sid)?.provider,
     composer: () => inputBarRef.current, session: sid => chatStateMapRef.current.get(sid), dispatch, toast: setToast,
   }));
 
@@ -1074,8 +986,7 @@ function AppInner() {
   // connected and watching at that moment, and the list/created announcements carry the flag only as of when they were sent.
   useEffect(() => {
     if (!phoneSummaries) return;
-    const started = startedFromSummaries(phoneSummaries, initializedRef.current);
-    if (started.length) setInitializedSessions((prev) => { const n = new Set(prev); for (const id of started) n.add(id); return n; });
+    registry.dispatch({ type: 'started', ids: startedFromSummaries(phoneSummaries, registry.get().started) });
   }, [phoneSummaries]);
   const sessionStatuses = useStableStatuses(useMemo(() => {
     const m = new Map<string, SessionStatusColor>();
@@ -1193,10 +1104,10 @@ function AppInner() {
   // The buddy chat is showing one of this window's sessions: its red failure dot was looked at too. (Blue is the computer's to clear.)
   useEffect(() => window.claude?.buddy?.onSeenInBuddy?.((sid: string) => markFailureSeen(sid)), []);
 
-  // Buddy "open main app" → its viewed session; sessionsRef keeps this subscription stable.
+  // Buddy "open main app" → its viewed session.
   useEffect(() => {
     const off = window.claude?.buddy?.onFocusSession?.((sid: string) => {
-      if (sessionsRef.current.some((s: any) => s.id === sid)) {
+      if (registry.has(sid)) {
         // WHY: reused-writer create replies send this same focus request as the buddy.
         if (recoveryBatchRef.current || pendingRef.current?.active) { selectCreatedSession(sid); return; }
         noteSwitchIntent('other'); // switch marks: the buddy window asked for this one
@@ -1244,10 +1155,8 @@ function AppInner() {
   // chip that read the 'ask' fallback before the session had its real mode.
   useEffect(() => {
     const off = window.claude.native?.onPermissionMode?.((e) => {
-      if (!e?.sessionId || !VALID_NATIVE_MODES.includes(e.mode as NativePermissionMode)) return;
-      setNativePermissionModes((prev) => prev.get(e.sessionId) === e.mode
-        ? prev
-        : new Map(prev).set(e.sessionId, e.mode as NativePermissionMode));
+      if (!e?.sessionId || !NATIVE_MODES.includes(e.mode as NativePermissionMode)) return;
+      registry.dispatch({ type: 'nativeMode', id: e.sessionId, mode: e.mode as NativePermissionMode });
     });
     return off;
   }, []);
@@ -1298,64 +1207,30 @@ function AppInner() {
       if (asked && shown) { moveWords(pastTabId(conversation), info.id); screenMoved(info.id); }
       const mine = !asked && wasStartedHere(info.id); // WHY not for a reopening: it would use up the mark of a new chat still starting
       const waiting = pendingRef.current?.active;
-      // Exact conversation match only: another conversation opened meanwhile must appear at once.
-      if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId)
-        deferredCreatedRef.current.set(info.id, info);
-      else {
-        // A chat nobody started here takes the screen by itself. A replayed announcement, or one that may not take the screen, changes nothing.
-        if (!asked && !mine && mayTakeScreen() && !batchHoldsScreen && !sessionsRef.current.some((s) => s.id === info.id)) screenMoved(info.id);
-        // WHY here, not inside the updater below: updaters run at the next
-        // render and must be pure, so a dispatch in there landed AFTER a
-        // resume's first page (which then had no chat state to land in) and
-        // tripped React's "Cannot update a component while rendering" error.
-        // SESSION_INIT is has()-guarded, so a replayed announcement for a
-        // session that already exists changes nothing.
-        dispatch({ type: 'SESSION_INIT', sessionId: info.id });
-        const recovering = recoveryBatchRef.current; // snapshot before the batch's finally can run
-        setSessions((prev) => {
-        // Deduplicate — replay buffers resend session:created for existing sessions
-        if (prev.some((s) => s.id === info.id)) return withAnnouncedName(prev, info);
-        // Only auto-focus genuinely new sessions (not replayed ones) — and on a remote
-        // client not before its place is decided: the restore sends every session as
-        // session:created ahead of the hydrate.
-        if (shown) selectCreatedSession(info.id, recovering);
-        return [...prev, info];
-      });
-      }
-      // Native harness sessions (roadmap Phase 1+) are chat-first — they have
-      // no PTY, so 'terminal' would be an empty pane. Claude sessions also
-      // default to chat. (Gemini, the old terminal-only provider, is gone.)
-      // A shell session is the opposite: it IS a terminal and has no chat at
-      // all, so it opens on the terminal (and stays there — see currentViewMode).
+      // A shell session IS a terminal and has no chat, so it opens (and stays) there; everything else opens on chat.
       const defaultView = info.provider === 'shell' ? 'terminal' : 'chat';
-      setViewModes((prev) => prev.has(info.id) ? prev : new Map(prev).set(info.id, defaultView));
-      setPermissionModes((prev) => prev.has(info.id) ? prev : new Map(prev).set(info.id, matchPermissionMode(info.permissionMode)));
-      setSessionModels((prev) => {
-        if (prev.has(info.id)) return prev;
-        return new Map(prev).set(info.id, matchModelAlias(info.model));
-      });
+      // Ready at once unless it is a Claude Code chat still waiting for its first hook. Native and shell chats have
+      // no hooks; a running Claude Code chat is announced without `awaitingStart` (a reconnecting phone).
+      const arrival = arriving(info, { view: defaultView, started: announcedAsStarted(info) || (!!info.provider && info.provider !== 'claude') });
+      // Exact conversation match only: another conversation opened meanwhile must appear at once.
+      if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId) {
+        deferredCreatedRef.current.set(info.id, info);
+        registry.dispatch({ type: 'add', listed: false, arriving: [arrival] });
+      } else {
+        // A chat nobody started here takes the screen by itself. A replayed announcement, or one that may not take the screen, changes nothing.
+        if (!asked && !mine && mayTakeScreen() && !batchHoldsScreen && !registry.has(info.id)) screenMoved(info.id);
+        // WHY first: a resume's first page needs a chat state to land in. A replay changes nothing.
+        dispatch({ type: 'SESSION_INIT', sessionId: info.id });
+        const known = registry.has(info.id);
+        registry.dispatch({ type: 'add', rename: true, arriving: [arrival] });
+        // Only a genuinely new chat takes focus, and on a remote client not before its place is decided: the restore
+        // sends every chat as session:created ahead of the hydrate.
+        if (!known && shown) selectCreatedSession(info.id, recoveryBatchRef.current);
+      }
       // A shell session is made by Settings' "Run in terminal" button, which sits
       // on top of the app — without closing Settings the user would never see the
       // terminal that just opened with their command typed into it.
       if (info.provider === 'shell') setSettingsOpen(false);
-      // Native harness sessions (roadmap Phase 1+) have no hook relay, so they'd
-      // never trigger the "first hook = initialized" gate. Mark them ready
-      // immediately. A shell session has no hook relay either (it is spawned with
-      // no pipe), so this already covers it.
-      // A Claude Code session announced as already STARTED (no `awaitingStart`) is initialized too (one-core sync-fix2): a reconnecting phone is sent every live session
-      // as `session:created`, and one it had never seen — started while it was away — used to sit on "Initializing session…" with a "check terminal view" button,
-      // because the only other way in (the first hook event) had already happened. A brand-new session still carries `awaitingStart` until its first hook.
-      if (announcedAsStarted(info)) {
-        setInitializedSessions((prev) => (prev.has(info.id) ? prev : new Set(prev).add(info.id)));
-      }
-      if (info.provider && info.provider !== 'claude') {
-        setInitializedSessions((prev) => {
-          if (prev.has(info.id)) return prev;
-          const next = new Set(prev);
-          next.add(info.id);
-          return next;
-        });
-      }
       // Seed the native permission chip from the harness's ACTUAL starting mode
       // (a fresh Coder preset starts on 'auto-edit', not the default 'ask') —
       // fetch async and validate against the known modes, mirroring
@@ -1363,7 +1238,7 @@ function AppInner() {
       // sessions (both flow through session:created). Skip if already seeded.
       // This read can land before the host has the real mode; the
       // native:permission-mode push below corrects it.
-      if (info.provider === 'native') seedNativeMode(info.id, setNativePermissionModes);
+      if (info.provider === 'native') registry.askNativeMode(info.id);
     });
 
     const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
@@ -1381,17 +1256,9 @@ function AppInner() {
       // Plan 2b Moved Gate: this session was TAKEN OVER, not closed. Keep its pill
       // (so clicking it hits the gate), skip the "session died" banner
       // (SESSION_PROCESS_EXITED), and DON'T wipe chat state (SESSION_REMOVE) — the
-      // gate replaces the view; state is freed on Exit/Resume. Read the REF, not
-      // `movedSessions`: this handler's mount-effect closure captured the state at
-      // mount (empty), so a state read here would never see the moved entry.
-      if (movedSessionsRef.current.has(id)) {
-        // Drop from the aux maps (inert once the gate owns the view). Dropping
-        // initializedSessions also keeps the input bar disabled as defence-in-depth.
-        setViewModes((prev) => { const n = new Map(prev); n.delete(id); return n; });
-        setPermissionModes((prev) => { const n = new Map(prev); n.delete(id); return n; });
-        setNativePermissionModes((prev) => { const n = new Map(prev); n.delete(id); return n; });
-        setSessionModels((prev) => { const n = new Map(prev); n.delete(id); return n; });
-        setInitializedSessions((prev) => { if (!prev.has(id)) return prev; const n = new Set(prev); n.delete(id); return n; });
+      // gate replaces the view; state is freed on Exit/Resume.
+      if (registry.get().moved.has(id)) {
+        registry.dispatch({ type: 'takenOver', id });
         return;
       }
       // Fire BEFORE removing the session from state — the reducer needs the
@@ -1399,40 +1266,18 @@ function AppInner() {
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
-      setSessions((prev) => {
-        const remaining = prev.filter((s) => s.id !== id);
-        // Auto-switch to another session when closing the active one
-        setSessionId((curr) => {
-          if (isRemoteMode()) {
-            // Batch 2 (§3): open what the desktop is showing, or the first remaining when
-            // that IS the one that went away. A decided place, like the hydrate's.
-            if (curr === id) placeDecidedRef.current = true;
-            return chooseAfterDestroyed({ destroyedId: id, currentId: curr, remainingIds: remaining.map((s) => s.id), focusSessionId });
-          }
-          if (curr !== id) return curr;
-          return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
-        });
-        return remaining;
-      });
-      setViewModes((prev) => {
-        const next = new Map(prev);
-        next.delete(id);
-        return next;
-      });
-      setPermissionModes((prev) => {
-        const next = new Map(prev);
-        next.delete(id);
-        return next;
-      });
-      setNativePermissionModes((prev) => {
-        const next = new Map(prev);
-        next.delete(id);
-        return next;
-      });
-      setSessionModels((prev) => {
-        const next = new Map(prev);
-        next.delete(id);
-        return next;
+      const remaining = registry.get().sessions.filter((s) => s.id !== id);
+      registry.dispatch({ type: 'remove', id });
+      // Auto-switch to another session when closing the active one
+      setSessionId((curr) => {
+        if (isRemoteMode()) {
+          // Batch 2 (§3): open what the desktop is showing, or the first remaining when
+          // that IS the one that went away. A decided place, like the hydrate's.
+          if (curr === id) placeDecidedRef.current = true;
+          return chooseAfterDestroyed({ destroyedId: id, currentId: curr, remainingIds: remaining.map((s) => s.id), focusSessionId });
+        }
+        if (curr !== id) return curr;
+        return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
       });
       // WHY (R-4): a still-pending model switch used to outlive its closed chat.
       setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
@@ -1442,12 +1287,6 @@ function AppInner() {
       // its id, but its ChatView remounts and re-lists its files. (Not on ownership-
       // lost: that session lives on in another window and may be dragged back here.)
       dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
-      setInitializedSessions((prev) => {
-        if (!prev.has(id)) return prev;
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
       confirmPending(`close:${id}`);
     });
 
@@ -1487,15 +1326,10 @@ function AppInner() {
         if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && !isRemoteMode()) a.silent = true;
       });
       // First hook event for a session = Claude is initialized
-      if (event.sessionId) {
-        setInitializedSessions((prev) => {
-          if (prev.has(event.sessionId)) return prev;
-          const next = new Set(prev);
-          next.add(event.sessionId);
-          // Broadcast so other devices transition out of Initializing too
-          window.claude?.remote?.broadcastAction({ type: '_SESSION_INITIALIZED', sessionId: event.sessionId });
-          return next;
-        });
+      if (event.sessionId && !registry.get().started.has(event.sessionId)) {
+        registry.dispatch({ type: 'started', ids: [event.sessionId] });
+        // Broadcast so other devices transition out of Initializing too
+        window.claude?.remote?.broadcastAction({ type: '_SESSION_INITIALIZED', sessionId: event.sessionId });
       }
     });
 
@@ -1533,15 +1367,13 @@ function AppInner() {
     const liveOff = attachSessionLiveFeed({
       batcher: transcriptBatcher,
       contextTokens: (sid) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
-      isNative: (sid) => sessionsRef.current.find((x) => x.id === sid)?.provider === 'native',
-      setChipModel: (sid, alias) => setSessionModels((prev) => (prev.get(sid) === alias ? prev : new Map(prev).set(sid, alias as ModelAlias))),
-      setSessionModel: (sid, model) => setSessions((prev) => prev.map((x) => (x.id === sid && x.model !== model ? { ...x, model } : x))),
+      isNative: (sid) => registry.find(sid)?.provider === 'native',
+      setChipModel: (sid, alias) => registry.dispatch({ type: 'model', id: sid, model: alias as ModelAlias }),
+      setSessionModel: (sid, model) => registry.dispatch({ type: 'patch', id: sid, patch: { model } }),
     });
 
     const renamedHandler = window.claude.on.sessionRenamed((sid, name) => {
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sid ? { ...s, name } : s)),
-      );
+      registry.dispatch({ type: 'patch', id: sid, patch: { name } });
     });
 
     // Plan 2b Moved Gate: another device took over this session's lease. Record
@@ -1551,13 +1383,13 @@ function AppInner() {
     // resume params so the gate's "Resume on this device" needs no extra lookup.
     const movedHandler = (window.claude.on as any).sessionMoved?.((payload: { sessionId: string; device?: string; claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string }) => {
       if (!payload?.sessionId) return;
-      recordMoved(payload.sessionId, {
+      registry.dispatch({ type: 'moved', id: payload.sessionId, info: {
         device: payload.device,
         claudeSessionId: payload.claudeSessionId,
         projectSlug: payload.projectSlug,
         projectPath: payload.projectPath,
         provider: payload.provider,
-      });
+      } });
       dispatch({ type: 'SESSION_MOVED', sessionId: payload.sessionId, device: payload.device });
     });
 
@@ -1646,12 +1478,7 @@ function AppInner() {
       }
       // Handle session initialization sync (not a chat reducer action)
       if (action.type === '_SESSION_INITIALIZED' && action.sessionId) {
-        setInitializedSessions((prev) => {
-          if (prev.has(action.sessionId)) return prev;
-          const next = new Set(prev);
-          next.add(action.sessionId);
-          return next;
-        });
+        registry.dispatch({ type: 'started', ids: [action.sessionId] });
         return;
       }
       dispatch(action);
@@ -1664,10 +1491,7 @@ function AppInner() {
     const sessionPermissionModeHandler = (window.claude.on as any).sessionPermissionMode?.((sid: string, mode: string) => {
       const valid: PermissionMode[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass'];
       if (!valid.includes(mode as PermissionMode)) return;
-      setPermissionModes((prev) => {
-        if (prev.get(sid) === mode) return prev;
-        return new Map(prev).set(sid, mode as PermissionMode);
-      });
+      registry.dispatch({ type: 'permissionMode', id: sid, mode: mode as PermissionMode });
       confirmPending(`mode:${sid}`);
     });
 
@@ -1699,13 +1523,13 @@ function AppInner() {
     // Note: the transcript event payload does NOT include cwd — only sessionId.
     // We resolve cwd by looking up the session in the sessions state. Because
     // the handler is registered in a useEffect that doesn't re-subscribe on
-    // sessions changes, we read via sessionsRef.current to always see fresh data.
+    // sessions changes, we read the registry to always see fresh data.
     // The handler itself lives in state/artifact-tool-use-tracker.ts (pinned by
     // tests/artifacts/artifact-tool-use-tracker.test.ts). It appends one version
     // per tracked tool call and refreshes the session's drawer list ONCE per
     // burst — see the WHY there for the 2026-08-15 out-of-memory incident.
     const artifactTracker = createArtifactToolUseTracker({
-      getSessions: () => sessionsRef.current,
+      getSessions: () => registry.get().sessions,
       getSessionArtifacts: (sessionId) => artifactStateRef.current.sessionArtifacts[sessionId] ?? [],
       appendVersion: (projectRoot, sessionId, args) =>
         window.claude.artifacts?.appendVersion?.(projectRoot, sessionId, args) ?? Promise.resolve(),
@@ -1847,7 +1671,7 @@ function AppInner() {
     // WHY only what is watched on a phone (one-core R5-3): refilling opens (watches) the conversation, and a phone must not start
     // receiving all of them again just because the connection came back. The rest keep their position and catch up when next opened.
     const watched = remoteWatch.watchedIds();
-    const ids = (watched ?? sessionsRef.current.map((x: any) => x.id)).filter((id: string) => !String(id).startsWith('pending-handoff:') && !isPastTabId(id));
+    const ids = (watched ?? registry.get().sessions.map((x: any) => x.id)).filter((id: string) => !String(id).startsWith('pending-handoff:') && !isPastTabId(id));
     // R6-2: changes whose answer was lost are settled against what the fills just put on the screen.
     refillRetry.cancel();
     void Promise.all(ids.map((id: string) => firstPages.refill(id, { fresh }))).then((outcomes) => {
@@ -1855,7 +1679,7 @@ function AppInner() {
       if (isRemoteMode()) refillRetry.start(ids, outcomes); // the failed ones are tried again on their own (refill-retry.ts)
     });
   }, [firstPages, reportFillRound, remoteWatch, refillRetry]);
-  useOnRemoteReconnect(() => fillAgain(false)); useDropEndedSessionsOnReconnect(sessionsRef, movedSessionsRef, (id) => goneRef.current(id)); // sync-fix3
+  useOnRemoteReconnect(() => fillAgain(false)); useDropEndedSessionsOnReconnect(registry, (id) => goneRef.current(id)); // sync-fix3
   useSendReconcile(); // what became of a message sent as the connection dropped (one-core R5-4b)
   useStaleSends(); // a sent bubble is never pinned at the bottom forever waiting for its echo (stale-sends.ts, 2026-11-18)
   // The computer says this window's fill of a conversation never completed (its hold expired): fill it again from a fresh page.
@@ -1915,6 +1739,15 @@ function AppInner() {
     }
   }, [sessions, sessionListLoaded, moveWords, returnWords]);
 
+  // The computer's list of chats, taken in. One still on its startup dialogs keeps the "Initializing" cover
+  // (SessionInfo.awaitingStart). session:created never fired for these, so their model and mode are learned here.
+  const addListed = useCallback((list: any[]) => {
+    for (const s of list) dispatch({ type: 'SESSION_INIT', sessionId: s.id });
+    const started = new Set(startedIds(list));
+    registry.dispatch({ type: 'add', arriving: list.map((s) => arriving(s, { started: started.has(s.id) })) });
+    for (const s of list) if (s.provider === 'native') registry.askNativeMode(s.id);
+  }, [dispatch, registry]);
+
   useEffect(() => {
     const epoch = sessionEpochRef.current;
     return loadSessionList(() => epoch === sessionEpochRef.current, (list) => {
@@ -1929,39 +1762,9 @@ function AppInner() {
         return;
       }
 
-      // Fix: this per-session seeding used to run INSIDE the setSessions updater
-      // below. Updaters must be PURE — React re-invokes them (concurrent
-      // rendering, StrictMode) and keeps only the returned value, so nested
-      // dispatch/setState calls could be replayed or dropped on the floor. That
-      // left the session list populated while the model/permission maps stayed
-      // empty, which surfaces as "Model unknown" / "PERMISSION UNKNOWN" chips
-      // after a reload. Every setter here is has()-guarded, so running it across
-      // the whole list (rather than only the not-yet-known ones) is idempotent
-      // and never clobbers what session:created already seeded.
-      const fills: Promise<string>[] = [];
-      for (const s of list) {
-        dispatch({ type: 'SESSION_INIT', sessionId: s.id });
-        // Fill it from the computer's record. (The old `toEnd` here — a renderer rebuilt while its sessions kept running must read to the
-        // end of the file — is what every fill does now.) A phone fills only the conversation it opens on, below (one-core R5-3).
-        if (!isRemoteMode()) fills.push(loadFirstPage(s.id));
-        setViewModes((vm) => vm.has(s.id) ? vm : new Map(vm).set(s.id, 'chat'));
-        setPermissionModes((pm) => pm.has(s.id) ? pm : new Map(pm).set(s.id, matchPermissionMode(s.permissionMode)));
-        // These sessions were already running before this window's event
-        // handlers attached (e.g. a remote reconnect) — session:created never
-        // fired for them, so this is the only place their model gets seeded.
-        setSessionModels((sm) => sm.has(s.id) ? sm : new Map(sm).set(s.id, matchModelAlias(s.model)));
-        // Same reason for the native permission chip, which otherwise showed
-        // the 'ask' fallback after a reload whatever the real mode was.
-        if (s.provider === 'native') seedNativeMode(s.id, setNativePermissionModes);
-      }
-
-      // Pure updater — dedup against whatever session:created already added.
-      setSessions((prev) => {
-        const existingIds = new Set(prev.map((s) => s.id));
-        const newSessions = list.filter((s) => !existingIds.has(s.id));
-        if (newSessions.length === 0) return prev;
-        return [...prev, ...newSessions];
-      });
+      // Fill each from the computer's record; a phone fills only the conversation it opens on, below (one-core R5-3).
+      addListed(list);
+      if (!isRemoteMode()) for (const s of list) void loadFirstPage(s.id);
       if (isRemoteMode()) {
         const choice = decideRemotePlace(list.map((s: any) => s.id));
         setSessionId((prev) => prev ?? choice);
@@ -1971,17 +1774,9 @@ function AppInner() {
       } else {
         setSessionId((prev) => prev ?? chooseDesktopPlaceFromList(list, mayAutoSelect())); // WHY (#146): reopen the chat this window was on after a reload; see desktop-place.ts
       }
-      // Existing sessions that have STARTED skip the "Initializing" cover; one
-      // still on its startup dialogs does not (SessionInfo.awaitingStart).
-      setInitializedSessions((prev) => {
-        const next = new Set(prev);
-        for (const id of startedIds(list)) next.add(id);
-        return next;
-      });
-
       // History: filled above (and by the session-list effect for every other entry point) from the computer's record.
     });
-  }, [dispatch, loadFirstPage, reportFillRound]);
+  }, [addListed, loadFirstPage, reportFillRound]);
 
   // Multi-window ownership wiring (Phase 2 of detach feature).
   // Subscribes to directory/leader/ownership pushes from main and mutates
@@ -2031,27 +1826,13 @@ function AppInner() {
         setSessionId(sid);
         return;
       }
-      setSessions((prev) => {
-        // WHY: a boot-time list can race the queued ownership payload. Even if
-        // it listed the session first, retain the transferred unsent draft.
-        if (prev.some((s) => s.id === sid)) return 'initialAttachments' in sessionInfo
-          ? prev.map((s) => s.id === sid ? { ...s, initialInput: sessionInfo.initialInput,
-            initialAttachments: sessionInfo.initialAttachments } : s) : prev;
-        return [...prev, sessionInfo];
-      });
+      // WHY: a boot-time list can race the queued ownership payload. Even if
+      // it listed the session first, retain the transferred unsent draft.
+      if (registry.has(sid) && 'initialAttachments' in sessionInfo) registry.dispatch({ type: 'patch', id: sid,
+        patch: { initialInput: sessionInfo.initialInput, initialAttachments: sessionInfo.initialAttachments } });
+      // A transfer never fires session:created here. One already started on the source gets no "Initializing" cover.
+      registry.dispatch({ type: 'add', arriving: [arriving(sessionInfo, { started: !sessionInfo.awaitingStart })] });
       dispatch({ type: 'SESSION_INIT', sessionId: sid });
-      // Native harness sessions (roadmap Phase 1+) are chat-first — they have
-      // no PTY, so 'terminal' would be an empty pane. Claude sessions also
-      // default to chat. (Gemini, the old terminal-only provider, is gone.)
-      const defaultView = 'chat';
-      setViewModes((prev) => prev.has(sid) ? prev : new Map(prev).set(sid, defaultView));
-      setPermissionModes((prev) => prev.has(sid) ? prev : new Map(prev).set(sid, matchPermissionMode(sessionInfo.permissionMode)));
-      // A window-transfer handoff never fires session:created here — this is
-      // the only place this window seeds the transferred session's model.
-      setSessionModels((prev) => prev.has(sid) ? prev : new Map(prev).set(sid, matchModelAlias(sessionInfo.model)));
-      // Transferred sessions were already initialized on the source — skip the
-      // "Initializing" overlay, it would flash briefly before replay completes.
-      if (!sessionInfo.awaitingStart) setInitializedSessions((prev) => (prev.has(sid) ? prev : new Set(prev).add(sid)));
       if (freshWindow) setSessionId(sid);
       // Fill from the computer's record (one-core R5-2): the newest page read to the end of the file, the record's recent past (a native
       // answer still streaming exists only in memory) and what only memory holds (an ask still waiting, a helper's run, the idle
@@ -2079,21 +1860,14 @@ function AppInner() {
 
     const cleanupLost = det.onOwnershipLost?.((payload: any) => {
       const { sessionId: sid } = payload;
-      setSessions((prev) => {
-        const remaining = prev.filter((s) => s.id !== sid);
-        setSessionId((curr) => {
-          if (curr !== sid) return curr;
-          return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
-        });
-        return remaining;
+      const remaining = registry.get().sessions.filter((s) => s.id !== sid);
+      registry.dispatch({ type: 'release', id: sid });
+      setSessionId((curr) => {
+        if (curr !== sid) return curr;
+        return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
       });
-      setViewModes((prev) => { const n = new Map(prev); n.delete(sid); return n; });
-      setPermissionModes((prev) => { const n = new Map(prev); n.delete(sid); return n; });
-      setNativePermissionModes((prev) => { const n = new Map(prev); n.delete(sid); return n; });
-      setInitializedSessions((prev) => {
-        if (!prev.has(sid)) return prev;
-        const n = new Set(prev); n.delete(sid); return n;
-      });
+      // A model switch being checked on this chat would wait forever once another window has it.
+      setPendingModel((prev) => pendingModelAfterClose(prev, sid, openSessionIdRef.current));
       // Use SESSION_REMOVE — NOT SESSION_PROCESS_EXITED — because the session
       // is still alive, just owned by another window now.
       dispatch({ type: 'SESSION_REMOVE', sessionId: sid });
@@ -2127,13 +1901,8 @@ function AppInner() {
       if (mode === 'local') setConversationStatus(undefined);
       // Whatever the last computer said about past conversations was about THAT computer.
       setHasResumable(null);
-      setSessions([]);
+      registry.dispatch({ type: 'reset' });
       setSessionId(null);
-      setViewModes(new Map());
-      setPermissionModes(new Map());
-      setNativePermissionModes(new Map());
-      setSessionModels(new Map());
-      setInitializedSessions(new Set());
       dispatch({ type: 'RESET' });
 
       // Reload session list from the new server
@@ -2146,15 +1915,7 @@ function AppInner() {
           if (isRemoteMode()) decideRemotePlace([]);
           return;
         }
-        setSessions(list);
-        for (const s of list) {
-          dispatch({ type: 'SESSION_INIT', sessionId: s.id });
-          setViewModes((vm) => new Map(vm).set(s.id, 'chat'));
-          setPermissionModes((pm) => new Map(pm).set(s.id, matchPermissionMode(s.permissionMode)));
-          setSessionModels((sm) => new Map(sm).set(s.id, matchModelAlias(s.model)));
-          // A new computer's sessions: ask each native one for its real mode.
-          if (s.provider === 'native') seedNativeMode(s.id, setNativePermissionModes);
-        }
+        addListed(list);
         // Never over a place already on screen: this reply can land after another decision chose one (T4 review, 7).
         if (isRemoteMode()) {
           const choice = decideRemotePlace(list.map((s: any) => s.id));
@@ -2162,12 +1923,10 @@ function AppInner() {
         } else {
           setSessionId((prev) => prev ?? (mayAutoSelect() ? list[0].id : null));
         }
-        // Existing sessions that have started (not those still on startup dialogs)
-        setInitializedSessions(new Set(startedIds(list)));
       });
     });
     return () => { stopList(); unsub(); };
-  }, [dispatch]);
+  }, [dispatch, addListed]);
 
   // Its red failure dot goes when you open the chat.
   useEffect(() => { if (sessionId) markFailureSeen(sessionId); }, [sessionId]);
@@ -2250,13 +2009,9 @@ function AppInner() {
     setDrawerFilter(undefined);
   }, []);
 
-  // A Claude Code session's model, in BOTH places it is read: the status bar chip
-  // (sessionModels) and the session itself, which the All Sessions menu labels its row
-  // from. Writing only the first left the menu on the old model (UX tester, 2026-09-26).
   const rememberSessionModel = useCallback((sid: string, m: ModelAlias) => {
-    setSessionModels((prev) => new Map(prev).set(sid, m));
-    setSessions((prev) => withSessionModel(prev, sid, m));
-  }, []);
+    registry.dispatch({ type: 'switchedModel', id: sid, model: m });
+  }, [registry]);
 
   // Shared core for any "switch THIS session to model X" flow — Shift+Space
   // cycling and the typed `/model <alias>` chat command both route through
@@ -2432,7 +2187,7 @@ function AppInner() {
     // check below would read that undefined entry as drift, fire a spurious
     // GLOBAL setPreference() for a session the user didn't pick and this window
     // no longer owns, and resurrect the map entry the gate just cleaned up.
-    if (movedSessionsRef.current.has(sessionId)) return;
+    if (registry.get().moved.has(sessionId)) return;
     if (!activeSessionModel) return;
 
     const currentAlias = sessionModels.get(sessionId);
@@ -2445,10 +2200,10 @@ function AppInner() {
       // Drift detected — reconcile silently. Also the self-heal path for a pill
       // stuck on the 'unknown' sentinel: the moment a real model shows up in
       // the transcript, this overwrites it. setPreference persists to disk
-      // (so next session boots with the correct default); setSessionModels
+      // (so next session boots with the correct default); the registry
       // updates the status-bar pill + Shift+Space cycle start point.
       (window.claude as any).model?.setPreference(activeSessionModel);
-      setSessionModels((prev) => new Map(prev).set(sessionId, activeSessionModel));
+      registry.dispatch({ type: 'model', id: sessionId, model: activeSessionModel });
     }
   }, [sessionId, activeSessionModel, sessionModels, pendingModel]);
 
@@ -2465,7 +2220,7 @@ function AppInner() {
     // so the thing /usage is entirely made of can be tested without rendering
     // App (no test imports this file). This wrapper only gathers the inputs.
     (sid: string) => {
-      const info = sessionsRef.current.find((x) => x.id === sid);
+      const info = registry.find(sid);
       // A session bound to the ChatGPT plan reports THAT plan's windows on the
       // card (questions deck Q-4a); every other session keeps Claude's.
       // info.providerType is what the session itself says it is billed to; the
@@ -2517,7 +2272,7 @@ function AppInner() {
   const runSlash = (sid: string, raw: string): boolean => runSlashResult(sid, dispatchSlashCommand({
     raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
     // Native /clear is durable-first — see deferUiEffectsToRuntime.
-    deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sid)?.provider === 'native',
+    deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
   }));
 
   const handleSelectCommand = useCallback(
@@ -2529,7 +2284,7 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
-      const isAgy = sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity';
+      const isAgy = registry.find(sessionId)?.provider === 'antigravity';
       const hint = isAgy ? (entry as CommandEntry & { inputHint?: string }).inputHint : undefined;
       // An Antigravity command with a hint only fills the box; every other one there is sent, even those YouCoded would answer by itself elsewhere.
       // WHY the usage card is asked first in an Antigravity chat: it never needs the connection; its snapshot is not read here, because
@@ -2618,15 +2373,8 @@ function AppInner() {
   const adoptCreatedSession = useCallback((info: any, recovering = false, takeScreen = true) => {
     placeDecidedRef.current = true;
     dispatch({ type: 'SESSION_INIT', sessionId: info.id });
-    setSessions((prev) => (prev.some((s) => s.id === info.id) ? prev : [...prev, info]));
-    setViewModes((vm) => (vm.has(info.id) ? vm : new Map(vm).set(info.id, 'chat')));
-    setPermissionModes((pm) => (pm.has(info.id) ? pm : new Map(pm).set(info.id, matchPermissionMode(info.permissionMode))));
-    setSessionModels((sm) => (sm.has(info.id) ? sm : new Map(sm).set(info.id, matchModelAlias(info.model))));
-    // Same rule as the announcement handler: only Claude Code sessions wait for a first hook
-    // event, so anything else is ready as soon as it exists.
-    if (info.provider && info.provider !== 'claude') {
-      setInitializedSessions((prev) => (prev.has(info.id) ? prev : new Set(prev).add(info.id)));
-    }
+    // Same rule as the announcement handler: only Claude Code chats wait for a first hook event.
+    registry.dispatch({ type: 'add', arriving: [arriving(info, { started: !!info.provider && info.provider !== 'claude' })] });
     if (takeScreen) selectCreatedSession(info.id, recovering);
   }, [dispatch, selectCreatedSession]);
 
@@ -2654,13 +2402,10 @@ function AppInner() {
     // flashes a red "Model unknown" in between (Destin, 2026-12-07).
     const pick = pastPickRef.current?.tabId === t.tabId ? pastPickRef.current.choice : null;
     const carried = matchModelAlias(pick?.runtime === 'claude' ? pick.alias : t.chat.lastUsedModel?.modelId);
-    setSessionModels((m) => {
-      const n = new Map(m); n.delete(t.tabId);
-      if (carried !== 'unknown' && (n.get(info.id) ?? 'unknown') === 'unknown') n.set(info.id, carried);
-      return n;
-    });
+    if (carried !== 'unknown' && (registry.get().models.get(info.id) ?? 'unknown') === 'unknown') registry.dispatch({ type: 'model', id: info.id, model: carried });
+    registry.dispatch({ type: 'model', id: t.tabId, model: undefined });
     holdHistoryUntilPage(info.id);
-    setQuietStarts((prev) => new Set(prev).add(info.id));
+    registry.dispatch({ type: 'quiet', id: info.id });
     setPastTab(null);
     setSessionId((id) => (id === t.tabId ? info.id : id));
   };
@@ -2690,12 +2435,12 @@ function AppInner() {
     // WHY (Destin, 2026-12-07: "\"model unknown\" should probably never show, and should be pre-filled with hte known
     // last model"): the status bar names the model the chat last ran on, from the same record Resume pre-fills from.
     const pastAlias = matchModelAlias(chat.lastUsedModel?.modelId);
-    if (pastAlias !== 'unknown') setSessionModels((m) => new Map(m).set(tabId, pastAlias));
+    if (pastAlias !== 'unknown') registry.dispatch({ type: 'model', id: tabId, model: pastAlias });
     const next = { tabId, chat, returnTo: prev ? prev.returnTo : sessionId, resuming: false, filling: true };
     pastTabRef.current = next;
     setPastTab(next);
     setSessionId(tabId);
-    setViewModes((vm) => new Map(vm).set(tabId, 'chat'));
+    registry.dispatch({ type: 'view', id: tabId, view: 'chat' });
     // The chat's files, for the Session files button: read by the conversation's own id (there is no open session),
     // shown under this tab. Nothing listed is not an error: the panel says so itself.
     if (chat.projectPath) {
@@ -2734,7 +2479,7 @@ function AppInner() {
     dispatch({ type: 'SESSION_REMOVE', sessionId: t.tabId });
     setSessionId((id) => {
       if (id !== t.tabId) return id;
-      const list = sessionsRef.current;
+      const list = registry.get().sessions;
       return t.returnTo && list.some((x) => x.id === t.returnTo) ? t.returnTo : (list[0]?.id ?? null);
     });
   };
@@ -2747,7 +2492,7 @@ function AppInner() {
   // On a phone with nothing else open, Back only opens the menu: the past chat IS the screen there (it would come
   // straight back otherwise, phoneLayout below).
   useEscClose(!!pastTab && sessionId === pastTab.tabId && !pastTab.resuming, useCallback(() => {
-    if (!(phoneLayoutRef.current && sessionsRef.current.length === 0)) dropPastTabRef.current();
+    if (!(phoneLayoutRef.current && registry.get().sessions.length === 0)) dropPastTabRef.current();
     reopenPhoneMenu();
   }, []));
 
@@ -2809,19 +2554,9 @@ function AppInner() {
   pendingAdmitRef.current = (tabId, info, detach) => {
     const draft = inputBarRef.current?.readDraftPayload(tabId) ?? { text: '', attachments: [] };
     inputBarRef.current?.transferDraft(tabId, info.id);
-    setSessions((prev) => {
-      const without = prev.filter((s) => s.id !== tabId && s.id !== info.id);
-      const at = prev.findIndex((s) => s.id === tabId);
-      const next = [...without];
-      next.splice(at < 0 ? next.length : Math.min(at, next.length), 0,
-        { ...info, initialInput: draft.text, initialAttachments: draft.attachments });
-      return next;
-    });
+    registry.dispatch({ type: 'admit', tabId, info: { ...info, initialInput: draft.text, initialAttachments: draft.attachments },
+      permissionMode: matchPermissionMode(info.permissionMode), model: matchModelAlias(info.model), started: info.provider === 'native' });
     setSessionId((id) => id === tabId ? info.id : id);
-    setViewModes((prev) => new Map(prev).set(info.id, 'chat'));
-    setPermissionModes((prev) => prev.has(info.id) ? prev : new Map(prev).set(info.id, matchPermissionMode(info.permissionMode))); // WHY keep (2026-11-01): the footer's real mode may land first; overwriting it with the seeded 'normal' showed NORMAL until the first reply
-    setSessionModels((prev) => new Map(prev).set(info.id, matchModelAlias(info.model)));
-    if (info.provider === 'native') setInitializedSessions((prev) => new Set(prev).add(info.id));
     dispatch({ type: 'SESSION_INIT', sessionId: info.id });
     void loadFirstPage(info.id, info.provider === 'claude' && pendingTab ? {
       claudeSessionId: pendingTab.conversationId, projectSlug: pendingTab.projectSlug,
@@ -2881,7 +2616,7 @@ function AppInner() {
       // setting it here would leave a stale error that appears when the LAST chat is later closed. An Antigravity start failure (not installed,
       // signed out ...) must still not vanish silently behind a chat that is already open.
       const agy = agyErrorCopy(err?.message);
-      const otherChatsOpen = !!agy && sessionsRef.current.length > 0;
+      const otherChatsOpen = !!agy && registry.get().sessions.length > 0;
       // WHY startArgs and not whatever startArgsRef holds by now: another chat may have been started while this one was still starting, and
       // "again" must mean the chat that failed.
       if (!otherChatsOpen) { startArgsRef.current = startArgs; setStartFailed(err?.message ? String(err.message) : ''); }
@@ -2895,7 +2630,7 @@ function AppInner() {
     // resolves the header-derived harnessId, so a resumed pill's announcement
     // can carry undefined; the returned SessionInfo has the resolved identity.
     if (info?.harnessId) {
-      setSessions((prev) => prev.map((s) => (s.id === info.id ? { ...s, harnessId: info.harnessId } : s)));
+      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId } });
     }
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.
@@ -2910,16 +2645,9 @@ function AppInner() {
   // death banner (SESSION_PROCESS_EXITED) — the session moved, it didn't die.
   const removeSessionLocally = useCallback((id: string) => {
     forgetNativeStartup(id);
-    setSessions((prev) => {
-      const remaining = prev.filter((s) => s.id !== id);
-      setSessionId((curr) => (curr !== id ? curr : (remaining.length > 0 ? remaining[remaining.length - 1].id : null)));
-      return remaining;
-    });
-    setViewModes((prev) => { const n = new Map(prev); n.delete(id); return n; });
-    setPermissionModes((prev) => { const n = new Map(prev); n.delete(id); return n; });
-    setNativePermissionModes((prev) => { const n = new Map(prev); n.delete(id); return n; });
-    setSessionModels((prev) => { const n = new Map(prev); n.delete(id); return n; });
-    setInitializedSessions((prev) => { if (!prev.has(id)) return prev; const n = new Set(prev); n.delete(id); return n; });
+    const remaining = registry.get().sessions.filter((s) => s.id !== id);
+    registry.dispatch({ type: 'remove', id });
+    setSessionId((curr) => (curr !== id ? curr : (remaining.length > 0 ? remaining[remaining.length - 1].id : null)));
     // WHY (R-4): the same tidy-up as the session:destroyed handler
     setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
     markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
@@ -2929,15 +2657,13 @@ function AppInner() {
     dispatch({ type: 'SESSION_REMOVE', sessionId: id });
     // WHY: drop the gone session's file-pane entries too (they were never freed).
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
-    clearMoved(id);
-  }, [dispatch, dispatchArtifact, clearMoved]);
+  }, [dispatch, dispatchArtifact, registry]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
   useEffect(() => { goneRef.current = removeSessionLocally; }, [removeSessionLocally]);
   // R6-2: a phone's instant Close and mode chip; the computer's own window takes the old direct paths.
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
   const { stripSessions, modePending, closeNow, cycleNativeNow, cycleClaudeNow } = usePhoneSessionActions({
-    sessionId, sessions, setSessionId, removeSessionLocally, permissionModes, nativePermissionModes, setPermissionModes, setNativePermissionModes,
-    validNativeModes: VALID_NATIVE_MODES, refill: refillQuiet,
+    sessionId, sessions, setSessionId, removeSessionLocally, registry, refill: refillQuiet,
   });
   useEffect(() => {
     // WHY: a remote reconnect has a NEW owner; the server already canceled
@@ -3015,11 +2741,9 @@ function AppInner() {
           if (waiting) returnWords(tab.tabId, waiting);
           // The past tab this came from (if any) goes, bubble and all: its words wait in this tab's box instead.
           if (pastTabRef.current?.chat.sessionId === claudeSessionId) dropPastTabRef.current();
-          setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider }]);
+          registry.dispatch({ type: 'add', arriving: [{ info: { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider }, view: 'chat', started: true }] });
           setSessionId(tab.tabId);
           placeDecidedRef.current = true;
-          setViewModes((prev) => new Map(prev).set(tab.tabId, 'chat'));
-          setInitializedSessions((prev) => new Set(prev).add(tab.tabId));
           setResumeRequested(false);
           setPendingNativeResume(null);
           if (!savedName) {
@@ -3029,7 +2753,7 @@ function AppInner() {
               const row = rows.find((entry) => entry.sessionId === claudeSessionId);
               if (typeof row?.name === 'string' && row.name.trim() && attempt.active?.tabId === tab.tabId) {
                 attempt.rename(tab.tabId, row.name);
-                setSessions((prev) => prev.map((s) => s.id === tab.tabId ? { ...s, name: row.name } : s));
+                registry.dispatch({ type: 'patch', id: tab.tabId, patch: { name: row.name } });
               }
             }).catch(() => {});
           }
@@ -3100,7 +2824,7 @@ function AppInner() {
       // can't seed it synchronously), so the live pill would read "Assistant" for
       // a resumed Coder session. The returned SessionInfo carries the resolved id.
       if (nativeSession.harnessId) {
-        setSessions((prev) => prev.map((s) => (s.id === nativeSession.id ? { ...s, harnessId: nativeSession.harnessId } : s)));
+        registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId } });
       }
       // A reused writer stays in its owner window; transferring from here
       // would create an empty window before ownership validation refuses it.
@@ -3118,7 +2842,7 @@ function AppInner() {
       // WHY before, not after: the resumed chat reuses its saved id, so anything still held under it belongs to an earlier open of it. Doing
       // it after would also wipe the commands/mode main pushes while the chat is being re-attached.
       // Not when that chat is already open here: resume then just returns the live one (`reused`) and its state is current.
-      if (!sessionsRef.current.some((x) => x.id === claudeSessionId)) forgetAgySide(claudeSessionId);
+      if (!registry.has(claudeSessionId)) forgetAgySide(claudeSessionId);
       const agySession = await resume(buildSessionCreateArgs({
         name: RESUMING_NATIVE, // WHY: a placeholder main's title feeder recognises, so the chat is still auto-titled
         cwd,
@@ -3234,7 +2958,7 @@ function AppInner() {
     prevSwitchSessionRef.current = sessionId;
     if (prev === sessionId) return;
     if (!sessionId) { announceNoSession(); return; }
-    // `sessions` of THIS render, not sessionsRef (a passive effect refreshes that one later, so a just-created session would read stale).
+    // `sessions` of THIS render.
     const provider = sessions.find((s: any) => s.id === sessionId)?.provider;
     announceSwitch({
       sessionId, record: prev !== null, viewMode: currentViewMode,
@@ -3259,9 +2983,9 @@ function AppInner() {
       // still lands here, so refuse rather than trust the callers.
       // WHY Antigravity only (not hasNoPty): an Antigravity chat has no terminal pane at all (an xterm mounted for nothing), while a native chat's
       // terminal view has always been reachable with Ctrl+` (SessionTerminal mounts it on first show). The header hides both toggles.
-      const toggled = sessionsRef.current.find((x) => x.id === sessionId)?.provider;
+      const toggled = registry.find(sessionId)?.provider;
       if (toggled === 'shell' || toggled === 'antigravity' || pendingRef.current?.active?.tabId === sessionId) return;
-      setViewModes((prev) => new Map(prev).set(sessionId, mode));
+      registry.dispatch({ type: 'view', id: sessionId, view: mode });
       // Batch 2 (§5): no broadcast. This screen's switch is this screen's own —
       // the Android-only `switch-view` broadcast moved the desktop and every
       // other phone along with it (contract R4).
@@ -3465,9 +3189,8 @@ function AppInner() {
       // the remote path converts a host throw into a resolved {ok:false,...}
       // object (remote-shim). Storing that would corrupt the chip's
       // PERMISSION_DISPLAY lookup — leave state unchanged on anything unexpected.
-      const VALID: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
-      if (VALID.includes(applied as NativePermissionMode)) {
-        setNativePermissionModes((prev) => new Map(prev).set(sessionId, applied as NativePermissionMode));
+      if (NATIVE_MODES.includes(applied as NativePermissionMode)) {
+        registry.dispatch({ type: 'nativeMode', id: sessionId, mode: applied as NativePermissionMode });
       } else {
         console.error('Native permission mode not applied:', applied);
       }
@@ -3501,12 +3224,12 @@ function AppInner() {
     // fish complete-and-search) edits the line they are about to run. This is
     // the guard that makes pty-input-gate's "exactly once, at creation, and
     // never again" true.
-    if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell') return;
+    if (registry.find(sessionId)?.provider === 'shell') return;
     // Antigravity's modes are its own and are set through its process, not a terminal key (state/agy-mode.ts).
-    if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity') { cycleAgyMode(sessionId); return; }
+    if (registry.find(sessionId)?.provider === 'antigravity') { cycleAgyMode(sessionId); return; }
     // WHY isClaudeCode: only Claude Code cycles modes by Shift+Tab into a PTY. A native chat has no PTY; without
     // this the optimistic mode state is written and \x1b[Z is sent to a session with nothing to read it.
-    if (!isClaudeCode(sessionsRef.current.find((x) => x.id === sessionId)?.provider)) return;
+    if (!isClaudeCode(registry.find(sessionId)?.provider)) return;
     // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
     // would go to it, and the optimistic chip would show a mode never applied.
     // Hook-reported cards keep today's behaviour, so only the screen verdict.
@@ -3526,7 +3249,7 @@ function AppInner() {
     const next = cycle[(idx + 1) % cycle.length];
     const apply = () => {
       if (cycleClaudeNow(sessionId, currentPermissionMode, next)) return;
-      setPermissionModes((prev) => new Map(prev).set(sessionId, next));
+      registry.dispatch({ type: 'permissionMode', id: sessionId, mode: next });
       // Send Shift+Tab to the PTY to cycle Claude Code's permission mode
       window.claude.session.sendInput(sessionId, '\x1b[Z');
     };
@@ -3933,13 +3656,8 @@ function AppInner() {
     }
   }, [removeSessionLocally, closeNow]);
   const handleReorderSessions = useCallback((fromIndex: number, toIndex: number) => {
-    setSessions(prev => {
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
-      return next;
-    });
-  }, []);
+    registry.dispatch({ type: 'reorder', from: fromIndex, to: toIndex });
+  }, [registry]);
   const toggleGamePanel = useCallback(() => gameDispatch({ type: 'TOGGLE_PANEL' }), [gameDispatch]);
   const toggleSettings = useCallback(() => setSettingsOpen(prev => !prev), []);
   // Photo-only build: `shoot` opens these screens by name (shoot-app-screens.ts).
@@ -4224,7 +3942,7 @@ function AppInner() {
                   onExit={() => removeSessionLocally(sessionId)}
                   onResume={() => {
                     // Capture resume params BEFORE removeSessionLocally clears the entry.
-                    const info = movedSessionsRef.current.get(sessionId);
+                    const info = registry.get().moved.get(sessionId);
                     // Drop the dead pill first so resume creates a fresh one (no duplicate).
                     removeSessionLocally(sessionId);
                     if (info?.claudeSessionId && info.projectSlug && info.projectPath) {
@@ -4470,7 +4188,7 @@ function AppInner() {
                         // WHY not openWelcomeForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was
                         // filled in (the folder and the other fields were never reset). Not over a chat that opened meanwhile.
                         if (runtime === 'antigravity') void started.then((answer) => {
-                          if (answer !== 'declined' || sessionsRef.current.length > 0) return;
+                          if (answer !== 'declined' || registry.get().sessions.length > 0) return;
                           welcomeForm.applyModelChoice({ runtime: 'antigravity', modelId: agyModel });
                           setWelcomeFormOpen(true);
                         });
@@ -4628,7 +4346,7 @@ function AppInner() {
           // WHY a module: an Antigravity chat runs it as if typed in its message box; the others as before (run-settings-command.ts).
           runSettingsCommand(command, {
             sessionId,
-            provider: sessionsRef.current.find((x) => x.id === sessionId)?.provider,
+            provider: registry.find(sessionId)?.provider,
             runThroughDispatcher: (raw) => runSlash(sessionId, raw),
             sendToTerminal: (text) => guardedPtySend(sessionId, text),
             notHere: (cmd) => commandNotHere(sessionId, cmd),
@@ -4791,7 +4509,7 @@ function AppInner() {
           // WHY three-way (merge): master compared native vs not; with Antigravity a Claude pick must not land on an Antigravity chat either.
           if (!pastPickFits(t.chat.provider, c)) return;
           setPastPick({ tabId: t.tabId, choice: c });
-          if (c.runtime === 'claude') { const alias = matchModelAlias(c.alias); if (alias !== 'unknown') setSessionModels((m) => new Map(m).set(t.tabId, alias)); }
+          if (c.runtime === 'claude') { const alias = matchModelAlias(c.alias); if (alias !== 'unknown') registry.dispatch({ type: 'model', id: t.tabId, model: alias }); }
         } : undefined}
         // Effort on an unopened Antigravity chat: kept for when it is continued, like the model pick (pastAgyEffort).
         onPickEffortForLater={pastOnScreen && pastTab?.chat.provider === 'antigravity' ? (level) => {
@@ -4805,7 +4523,7 @@ function AppInner() {
         currentModelId={currentSession?.provider === 'native' || currentSession?.provider === 'antigravity' ? currentSession?.model : undefined}
         // WHY the chat comes from the popup: a switch can answer after the user moved to another chat, and the model belongs to the
         // chat it was switched in, never whichever chat is on screen by then (session-model-update.ts).
-        onNativeModelChanged={nativeModelChangedHandler(setSessions)}
+        onNativeModelChanged={nativeModelChangedHandler(registry.dispatch)}
         // U11 Summarize and switch: the chat's usual compacting card. The switch
         // call's answer ends it (awaitsResult), never the 3-minute watchdog.
         onNativeSummaryPending={(sid, pending, operationId) => dispatch(pending

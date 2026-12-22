@@ -312,6 +312,34 @@ describe('App: a model switch', () => {
     expect(chip()).toBe(before.chip);
     expect(await listed()).toBe(before.row);
   });
+
+  it('stops being checked when the chat moves to another window', async () => {
+    const preference = vi.fn(async () => {});
+    await mount(3, (claude) => {
+      const model = claude.model;
+      claude.model = new Proxy({}, { get: (_t, k: string) => (k === 'setPreference' ? preference : model[k]) });
+    });
+    const [a, , c] = app.sessionIds;
+    const turn = async (id: string, uuid: string) => {
+      const event = (e: Record<string, unknown>) => app.emit('transcriptEvent', { sessionId: id, timestamp: Date.now(), ...e });
+      await event({ type: 'user-message', uuid: `u-${uuid}`, data: { text: 'hi' } });
+      await event({ type: 'assistant-text', uuid: `t-${uuid}`, data: { text: 'yes', model: 'claude-sonnet-4-6' } });
+      await event({ type: 'turn-complete', uuid: `tc-${uuid}`, data: {} });
+      await app.wait(1000);
+    };
+    // c's model is known before a's is switched, so only a check of the switch could write a preference for c.
+    await app.switchTo(c);
+    await turn(c, 'w1');
+    await app.switchTo(a);
+    await key({ key: ' ', shiftKey: true });
+    await act(async () => { windows.lost!({ sessionId: a }); });
+    await app.wait(1000);
+    expect(Object.keys(await stripRows())).not.toContain(a); // c, last in the list, takes the screen
+    preference.mockClear();
+
+    await turn(c, 'w2');
+    expect(preference.mock.calls).toEqual([]);
+  });
 });
 
 describe('App: what a chat you are not looking at is doing', () => {
@@ -593,5 +621,24 @@ describe('App: what the computer reported after the window opened', () => {
     await act(async () => { late!([{ id: 'left-behind', name: 'theirs', cwd: '/there', provider: 'claude' }]); });
     await app.wait(1000);
     expect(await openIds()).toEqual(app.sessionIds);
+  });
+
+  it('tells other devices once that a chat has started, even when React renders twice', async () => {
+    const told: string[] = [];
+    asked = [];
+    app = await mountBusyApp({
+      sessions: 1,
+      strict: true,
+      firstScreenOnly: true,
+      beforeMount: (claude) => {
+        const { remote } = claude;
+        claude.remote = new Proxy({}, {
+          get: (_t, k: string) => (k === 'broadcastAction' ? (a: any) => told.push(a.sessionId) : remote[k]),
+        });
+      },
+    });
+    await announce('new-1', { awaitingStart: true });
+    await app.emit('hookEvent', { type: 'SessionStart', sessionId: 'new-1', payload: {} });
+    expect(told).toEqual(['new-1']);
   });
 });
