@@ -137,6 +137,19 @@ deb:
 rpm:
   afterInstall: linux/after-install.sh
   afterRemove: linux/after-remove.sh
+  # WHY written out: the same two libraries as the deb (see there). The first nine are electron-builder's own rpm defaults; "(a or b)" covers
+  # Fedora / Red Hat names and openSUSE names.
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - libXScrnSaver
+    - (libXtst or libXtst6)
+    - xdg-utils
+    - at-spi2-core
+    - (libuuid or libuuid1)
+    - (mesa-libgbm or libgbm1)
+    - (alsa-lib or libasound2)
 pacman:
   afterInstall: linux/after-install.sh
   afterRemove: linux/after-remove.sh
@@ -150,6 +163,8 @@ pacman:
     - libxss
     - libnotify
     - alsa-lib
+    # Arch ships libgbm inside mesa; a server has neither until asked for
+    - mesa
 npmRebuild: false
 # WHY (2026-11-04): Electron 44's own download marks every file writable by any user (0666/0777); this hook takes the
 # group/other write bit off before fuses and signing. See the script's header. Pinned by tests/after-pack-permissions.test.ts.

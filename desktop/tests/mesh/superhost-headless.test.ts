@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hostOs } from '../../src/main/headless/host-os';
 import { installUnit, uninstallUnit, unitText, UNIT_NAME } from '../../src/main/headless/superhost-unit';
 import { runCli, superHostPaths, type CliEnv } from '../../src/main/headless/superhost-cli';
@@ -240,7 +240,7 @@ describe('pairing a box with no screen', () => {
       expect(JSON.parse(fs.readFileSync(path.join(w.p.userData, 'mesh-switch.json'), 'utf8'))).toEqual({ enabled: true });
       const unit = path.join(w.p.configDir, 'systemd', 'user', UNIT_NAME);
       expect(fs.readFileSync(unit, 'utf8')).toContain(`ExecStart="${path.join(w.p.userData, 'app', 'youcoded')}" "${path.join(w.p.userData, 'app', 'resources', 'app.asar', 'dist', 'main', 'headless', 'superhost-main.js')}" start`);
-      expect(m.calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl show-user u --property=Linger --value', 'loginctl enable-linger u']);
+      expect(m.calls).toEqual(['systemctl --user daemon-reload', `systemctl --user is-enabled ${UNIT_NAME}`, `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl show-user u --property=Linger --value', 'loginctl enable-linger u']);
       expect(out.join('\n')).toContain('Turned on running with nobody logged in.');
       expect(out.join('\n')).toContain('Tip: Claude can run commands on this computer.');
       expect(out.indexOf('Done. This computer is now your super-host.')).toBeGreaterThan(out.findIndex((l) => l.startsWith('Tip:')));
@@ -424,7 +424,8 @@ describe('pairing a box with no screen', () => {
         if (args.includes('is-active')) return { code: on ? 0 : 3, out: on ? 'active\n' : 'inactive\n' };
         return { code: 0, out: args.includes('show-user') ? 'yes\n' : '' };
       };
-      const cli: CliEnv = { ...f.cli, target, run, prepareAppImage: async () => { prepared++; return true; } };
+      const startBackend = async () => { f.seen.starts++; on = o.comesUp ?? true; return { kill: () => { f.seen.kills++; on = false; } }; };
+      const cli: CliEnv = { ...f.cli, target, run, startBackend, prepareAppImage: async () => { prepared++; return true; } };
       return { f, cli, sw, kept, prepared: () => prepared, isOn: () => on, turnOn: () => { on = true; } };
     };
     const DISABLE = `systemctl --user disable --now ${UNIT_NAME}`;
@@ -458,8 +459,8 @@ describe('pairing a box with no screen', () => {
       const b = await setUp(); const out: string[] = [];
       expect(await runCli(['setup'], b.cli, io([], out))).toBe(0);
       expect(b.prepared()).toBe(0);
-      expect(b.f.seen.starts).toBe(0);
-      expect(b.sw.enabled && b.isOn()).toBe(true);
+      expect(b.f.seen.starts).toBe(1);                     // its own short-lived copy; the service is switched on only once that works
+      expect(b.sw.enabled).toBe(true);
       expect(out[0]).toBe('Turning the super-host back on...');
       expect(out.join('\n')).not.toContain('Type the code');
       expect(out).toContain('Done. This computer is now your super-host.');
@@ -469,7 +470,8 @@ describe('pairing a box with no screen', () => {
       const b = await setUp({ comesUp: false }); const out: string[] = [];
       expect(await runCli(['setup'], b.cli, io([], out))).toBe(1);
       expect(b.sw.enabled).toBe(false);
-      expect(out).toContain(`It did not start. To see why, run: journalctl --user -u ${UNIT_NAME}`);
+      expect(out).toContain(`It did not start. Look at ${b.f.p.log}.`);
+      expect(b.f.calls.some((c) => c.includes(' enable '))).toBe(false);
     });
 
     it('setup from another AppImage than the kept one still puts that file in place first', async () => {
@@ -477,6 +479,101 @@ describe('pairing a box with no screen', () => {
       const cli = { ...b.cli, env: { ...b.cli.env, APPIMAGE: path.join(b.cli.home, 'Downloads', 'Newer.AppImage') } };
       await runCli(['setup'], cli, io([], []));
       expect(b.prepared()).toBe(1);
+    });
+
+    // ---- review F3: an older AppImage must not take the place of a newer kept one, and a setup that fails must leave the kept copy as it was
+    const withVersions = async (kept: string, mine: string, o: { fail?: boolean } = {}) => {
+      const b = await setUp(); const layout = path.join(b.f.p.userData, 'app', 'resources', 'app.asar');
+      fs.mkdirSync(layout, { recursive: true }); fs.writeFileSync(path.join(layout, 'package.json'), JSON.stringify({ version: kept }));
+      const src = path.join(b.cli.home, 'Downloads', 'Y.AppImage'); fs.mkdirSync(path.dirname(src), { recursive: true }); fs.writeFileSync(src, `mine ${mine}`);
+      fs.writeFileSync(b.kept, `kept ${kept}`);
+      const cli: CliEnv = { ...b.cli, appVersion: mine, env: { ...b.cli.env, APPIMAGE: src }, prepareAppImage: async (_c, l) => { fs.rmSync(l.target); fs.writeFileSync(l.target, fs.readFileSync(src)); return true; }, ...(o.fail ? { startBackend: async () => { throw new Error('no'); } } : {}) };
+      return { ...b, cli, copy: () => fs.readFileSync(b.kept, 'utf8') };
+    };
+    it.each([['1.3.0', '1.4.0'], ['2.0.0-beta.3', '2.0.0']])('setup from an older AppImage (%s is older than the kept %s) does not replace the kept copy', async (mine, kept) => {
+      const b = await withVersions(kept, mine); const out: string[] = [];
+      expect(await runCli(['setup'], b.cli, io([], out))).toBe(0);
+      expect(b.copy()).toBe(`kept ${kept}`);
+      expect(out).toContain(`The super-host already has a newer YouCoded (${kept}), so this older one (${mine}) was not put in its place.`);
+    });
+    it('setup from a newer AppImage replaces it, and one that then fails puts the old one back', async () => {
+      const good = await withVersions('1.3.0', '1.4.0');
+      expect(await runCli(['setup'], good.cli, io([], []))).toBe(0);
+      expect(good.copy()).toBe('mine 1.4.0');
+      expect(fs.existsSync(`${good.kept}.before-setup`)).toBe(false);
+      const bad = await withVersions('1.3.0', '1.4.0', { fail: true });
+      const said: string[] = [];
+      expect(await runCli(['setup'], bad.cli, io([], said))).toBe(1);
+      expect(said[0]).toBe('Starting the super-host on this computer...');   // never a silent minute before the failure
+      expect(bad.copy()).toBe('kept 1.3.0');
+      expect(fs.existsSync(`${bad.kept}.before-setup`)).toBe(false);
+    });
+
+    // ---- review F4: Ctrl+C or a dropped connection while turning it back on leaves it off
+    it('Ctrl+C while it is being turned back on leaves it off and ends the copy that was started', async () => {
+      const b = await setUp(); let done: Promise<unknown> = Promise.resolve();
+      const cli: CliEnv = { ...b.cli, onInterrupt: (fn) => { b.f.seen.interrupt = () => { done = Promise.resolve(fn()); }; return () => undefined; }, target: () => ({ ...b.cli.target!(''), status: async () => { if (!b.isOn()) throw new Error('superhost-not-running'); return { inSet: true, alone: false, keeper: false, holder: 'Laptop', online: true, deviceId: 'x' }; } }) };
+      void runCli(['setup'], cli, { readLine: () => new Promise(() => { b.f.seen.interrupt!(); }), print: () => undefined, sleep: async () => undefined });
+      await vi.waitFor(() => expect(b.f.seen.kills).toBe(1));
+      await done;
+      expect(b.sw.enabled).toBe(false);
+      expect(b.f.calls.some((c) => c.includes(' enable '))).toBe(false);
+    });
+
+    // ---- review F5: turning it back on never takes the role from another device without asking
+    const elsewhere = async (o: { online?: boolean; holder?: string | null; keeper?: boolean } = {}) => {
+      const b = await setUp(); let took = 0;
+      const target = () => ({ ...b.cli.target!(''), status: async () => { if (!b.isOn()) throw new Error('superhost-not-running'); return { inSet: true, alone: false, keeper: o.keeper ?? false, holder: o.holder === undefined ? 'Laptop' : o.holder, online: o.online ?? true, deviceId: 'x' }; }, makeSuperHost: async () => { took++; return { ok: true }; } });
+      return { ...b, cli: { ...b.cli, target } as CliEnv, took: () => took };
+    };
+    const ASK = 'Laptop is the super-host now. This moves the role here. Laptop stays paired and keeps its copy.';
+    it.each([['just Enter', ['']], ['no', ['n']], ['a closed connection', [] as string[]]])('asked and answered %s: nothing changes and it stays off', async (_n, lines) => {
+      const b = await elsewhere(); const out: string[] = [];
+      expect(await runCli(['setup'], b.cli, io([...lines], out))).toBe(1);
+      expect(out).toContain(ASK);
+      expect(out).toContain('Nothing was changed. The super-host stays off.');
+      expect(b.took()).toBe(0); expect(b.sw.enabled).toBe(false); expect(b.f.seen.kills).toBe(1);
+    });
+    it('asked and answered y: the role moves and it is turned on', async () => {
+      const b = await elsewhere(); const out: string[] = [];
+      expect(await runCli(['setup'], b.cli, io(['y'], out))).toBe(0);
+      expect(b.took()).toBe(1); expect(b.sw.enabled).toBe(true);
+      expect(out).toContain('Done. This computer is now your super-host.');
+    });
+    it('when the other devices cannot be reached, it turns on without claiming the role', async () => {
+      const b = await elsewhere({ online: false, holder: null }); const out: string[] = [];
+      expect(await runCli(['setup'], b.cli, io([], out))).toBe(0);
+      expect(b.took()).toBe(0); expect(b.sw.enabled).toBe(true);
+      expect(out).toContain("Can't reach your other devices, so the super-host role was left as it was.");
+      expect(out).toContain('Done. The super-host is on.');
+    });
+
+    // ---- review F6: unpacking happens under its own long limit, before the service is enabled
+    it('unpacks under a long limit before it enables the service', async () => {
+      const b = await setUp(); const order: Array<[string, number | undefined]> = [];
+      const cli: CliEnv = { ...b.cli, run: async (cmd, args, ms) => { order.push([args.includes('enable') ? 'enable' : cmd, ms]); return b.cli.run!(cmd, args, ms); } };
+      expect(await runCli(['setup'], cli, io([], []))).toBe(0);
+      const unpack = order.findIndex(([c]) => c === '/bin/sh');
+      expect(unpack).toBeGreaterThanOrEqual(0);
+      expect(order[unpack][1]).toBeGreaterThanOrEqual(15 * 60_000);
+      expect(unpack).toBeLessThan(order.findIndex(([c]) => c === 'enable'));
+    });
+
+    // ---- review F7
+    it('stop waits longer than systemd may take to end it (90 s)', async () => {
+      const b = await setUp({ enabled: true }); b.turnOn(); let limit: number | undefined;
+      const cli: CliEnv = { ...b.cli, run: async (cmd, args, ms) => { if (args.includes('disable')) limit = ms; return b.cli.run!(cmd, args, ms); } };
+      await runCli(['stop'], cli, io([], []));
+      expect(limit).toBeGreaterThan(90_000);
+    });
+    it.each(['setup', 'status', 'stop', 'pair'])('%s is refused as root or with sudo', async (cmd) => {
+      const f = fake(); const out: string[] = [];
+      expect(await runCli([cmd], { ...f.cli, uid: 0, normalUsers: async () => ['pat'] }, io([], out))).toBe(1);
+      expect(out).toEqual(['Run this as your own user, without sudo.']);
+      expect(f.calls).toEqual([]);
+      out.length = 0;
+      expect(await runCli([cmd], { ...f.cli, uid: 0, normalUsers: async () => [] }, io([], out))).toBe(1);
+      expect(out).toEqual(['Do not run this as root. Make a normal user first (adduser youcoded), log in as it, and run setup there.']);
     });
 
     it('status during a restart says it is starting, not stopped', async () => {

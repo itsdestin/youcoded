@@ -895,6 +895,12 @@ export class MeshService {
     const legacy = this.roster.activeDevices().filter((d) => d.keeper === true).map((d) => toHex(d.deviceId)).sort();
     return legacy[0] ?? null;
   }
+  /** The name of ANOTHER device that the set's latest statement makes the super-host, or null. For asking a person before the role is moved away from it, so an unconfirmed statement counts too. */
+  superHostElsewhere(): string | null {
+    const to = this.superHostId() ?? this.roster.superHostEntry()?.to ?? null;
+    if (!to || to === toHex(this.id.deviceId)) return null;
+    return this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? null;
+  }
   /** The super-host as a list: empty or ONE id (kept as a list because holding-policy, the path carrier and the keeper path were built for several). */
   keepers(): string[] { const id = this.superHostId(); return id ? [id] : []; }
   isKeeper(deviceHex: string): boolean { return this.superHostId() === deviceHex; }

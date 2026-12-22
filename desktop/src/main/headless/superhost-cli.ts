@@ -12,6 +12,7 @@ import os from 'os';
 import path from 'path';
 import { installUnit, uninstallUnit, UNIT_NAME } from './superhost-unit';
 import { pairWithoutScreen, type PairIo } from './superhost-pair';
+import { compareVersions } from '../update-manifest-verify';
 import { socketTarget, type PairTarget } from './superhost-control';
 import { AppImageDownloadError, appImageLayout, defaultDownloadDir, downloadOfficialAppImage, installAppImageFile, readSkippedVersion, realSourceDeps, writePreStart, type AppImageLayout } from './superhost-appimage';
 
@@ -24,7 +25,10 @@ export interface CliEnv {
   /** Start the windowless backend detached from this terminal; its words go to `logFile`. `cmd` is exactly what the start-at-login unit runs. The answer ends that one process. */
   startBackend?: (logFile: string, cmd: StartCommand) => Promise<Started | void>;
   /** Call `fn` if the person presses Ctrl+C or the connection drops; returns the way to stop listening. */
-  onInterrupt?: (fn: () => void) => () => void;
+  onInterrupt?: (fn: () => void | Promise<void>) => () => void;
+  /** Who is running this (0 = root or sudo), and the computer's ordinary users. */
+  uid?: number;
+  normalUsers?: () => Promise<string[]>;
   /** The processor type (process.arch). */
   arch?: string;
   /** The version of the app this command runs from: the floor for the first AppImage download. */
@@ -45,6 +49,9 @@ function ownVersion(): string {
 }
 export const realCliEnv = (launcherPath: string): CliEnv => ({
   env: process.env, home: os.homedir(), nodePath: process.execPath, launcherPath, platform: process.platform, appVersion: ownVersion(),
+  uid: process.getuid?.(),
+  normalUsers: async () => (await fs.promises.readFile('/etc/passwd', 'utf8').catch(() => '' /* benign: unreadable means none found, and root is refused either way */))
+    .split('\n').map((line) => line.split(':')).filter((f) => Number(f[2]) >= 1000 && Number(f[2]) < 65534 && !/(nologin|false)$/.test(f[6] ?? '')).map((f) => f[0]),
   run: (cmd, args, timeoutMs) => new Promise((res) => execFile(cmd, args, { timeout: timeoutMs ?? 30_000 }, (err, out, errOut) => res({ code: err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0, out: `${out}${errOut}` }))),
   startBackend: async (logFile, cmd) => {
     await fs.promises.mkdir(path.dirname(logFile), { recursive: true, mode: 0o700 });
@@ -57,7 +64,8 @@ export const realCliEnv = (launcherPath: string): CliEnv => ({
   },
   onInterrupt: (fn) => {
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
-    const on = (): void => { fn(); process.exit(130); };
+    // WHY waited for (review F4): tidying up runs commands (switching it back off), which must finish before this process goes
+    const on = (): void => { void Promise.resolve(fn()).finally(() => process.exit(130)); };
     for (const s of signals) process.on(s, on);
     return () => { for (const s of signals) process.off(s, on); };
   },
@@ -78,6 +86,9 @@ const REASONS: Record<string, string> = {
   'no-secret-store': 'The key store is not ready.',
 };
 const MAX_START_WAIT = 120; // x 500 ms
+const UNPACK_MS = 15 * 60_000;
+// WHY longer than systemd's own 90 s: it may take that long to end a stuck process, and giving up sooner reported a failure that was not one (review F7)
+const STOP_MS = 150_000;
 
 /** The command the person can actually type on THIS install, to put in front of `setup`, `status` or `stop`.
  *  A package has `youcoded-superhost`; an AppImage has no such command, only the file itself (the kept copy once it exists: the download may be deleted). */
@@ -123,6 +134,15 @@ function downloadFailureLines(e: unknown): string[] {
   return ["Could not download the super-host's copy of YouCoded.", 'Check the internet connection, then run setup again.'];
 }
 
+/** Extract the kept AppImage. WHY its own step with its own long limit (review F6): on a slow computer it takes minutes, and inside the service's start it was cut off and tried again and again. */
+async function unpack(c: CliEnv, l: AppImageLayout, io: PairIo): Promise<boolean> {
+  await writePreStart(l.preStart);
+  const r = await c.run!('/bin/sh', [l.preStart, l.target, l.appDir], UNPACK_MS);
+  if (r.code === 0) return true;
+  io.print('Could not unpack the super-host\'s copy of YouCoded.'); io.print(`To try again, run: ${await commandName(c)} setup`);
+  return false;
+}
+
 /** Put the super-host's own AppImage in place and extract it. From an AppImage: that file is copied. From a package: the official AppImage is downloaded and checked. Prints and returns false on failure. */
 export async function prepareAppImage(c: CliEnv, l: AppImageLayout, io: PairIo): Promise<boolean> {
   const p = superHostPaths(c);
@@ -136,10 +156,7 @@ export async function prepareAppImage(c: CliEnv, l: AppImageLayout, io: PairIo):
       await installAppImageFile(d.file, l.target);
       await fs.promises.rm(dir, { recursive: true, force: true });
     }
-    await writePreStart(l.preStart);
-    const r = await c.run!('/bin/sh', [l.preStart, l.target, l.appDir], 15 * 60_000);
-    if (r.code !== 0) { io.print('Could not unpack the super-host\'s copy of YouCoded.'); io.print(`To try again, run: ${await commandName(c)} setup`); return false; }
-    return true;
+    return await unpack(c, l, io);
   } catch (e) {
     for (const x of downloadFailureLines(e)) io.print(x);
     return false;
@@ -168,7 +185,7 @@ async function stopSuperHost(c: CliEnv, io: PairIo): Promise<number> {
   const [state, setUp] = [await unitState(c), await isSetUp(p.configDir)];
   const running = state === 'active' || state === 'activating' || (await isUp(c, p.socket)) !== null;
   // asked even when it is already off: one stopped by hand would otherwise still start at the next boot
-  const off = setUp || running ? await c.run!('systemctl', ['--user', 'disable', '--now', UNIT_NAME]) : { code: 0 };
+  const off = setUp || running ? await c.run!('systemctl', ['--user', 'disable', '--now', UNIT_NAME], STOP_MS) : { code: 0 };
   const t = await isUp(c, p.socket); // one started by hand, outside systemd
   if (t) await t.quit().catch(() => ({ ok: false }));
   if (setUp && off.code !== 0) { io.print('Could not turn the super-host off.'); io.print(`To do it yourself, run: systemctl --user disable --now ${UNIT_NAME}`); return 1; }
@@ -177,10 +194,26 @@ async function stopSuperHost(c: CliEnv, io: PairIo): Promise<number> {
   return 0;
 }
 
+const keptPresent = (l: AppImageLayout): Promise<boolean> => fs.promises.access(l.target).then(() => true, () => false /* benign: no copy yet */);
+
+/** The version of the unpacked kept copy (its own package.json, inside app.asar); '' when it cannot be read. */
+const unpackedVersion = (l: AppImageLayout): Promise<string> => fs.promises.readFile(path.join(l.appDir, 'resources', 'app.asar', 'package.json'), 'utf8')
+  .then((t) => String((JSON.parse(t) as { version?: unknown }).version ?? '')).catch(() => '' /* benign: unknown, so the file the person ran is used */);
+
+/** Is the other AppImage that runs `setup` OLDER than the kept copy (review F3)? Unpacks the kept one to ask it. Null when not, or when that cannot be told. */
+async function olderThanKept(c: CliEnv, l: AppImageLayout): Promise<{ kept: string; mine: string } | null> {
+  const mine = c.appVersion ?? '';
+  if (!c.env.APPIMAGE || c.env.APPIMAGE === l.target || !mine || !(await keptPresent(l))) return null;
+  await writePreStart(l.preStart);
+  if ((await c.run!('/bin/sh', [l.preStart, l.target, l.appDir], UNPACK_MS)).code !== 0) return null; // a kept copy that does not unpack is worth replacing
+  const kept = await unpackedVersion(l);
+  return kept && compareVersions(kept, mine) > 0 ? { kept, mine } : null;
+}
+
 /** Can `setup` simply switch it back on? Set up before, its own copy still there, and not run from a different AppImage (that one is meant to be put in place first). */
 async function canTurnBackOn(c: CliEnv, layout: AppImageLayout): Promise<boolean> {
   if (c.env.APPIMAGE && c.env.APPIMAGE !== layout.target) return false;
-  return (await isSetUp(superHostPaths(c).configDir)) && fs.promises.access(layout.target).then(() => true, () => false /* benign: no copy, so setup fetches one as the first time */);
+  return (await isSetUp(superHostPaths(c).configDir)) && keptPresent(layout);
 }
 
 async function setup(c: CliEnv, io: PairIo): Promise<number> {
@@ -190,55 +223,74 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
   if ((c.arch ?? process.arch) !== 'x64') { for (const l of downloadFailureLines(new AppImageDownloadError('unsupported-arch'))) io.print(l); return 1; }
   const layout = appImageLayout(c.env.HOME || c.home, p.userData);
   const startCmd = superHostCommand(layout, p.userData);
-  // WHY one object for "the copy this setup started": setup that does not finish must end it (VM test: a cancelled setup left it running, and status said "running").
-  // A super-host that was already running is not ours and is left exactly as it was.
-  const ours: { proc: Started | null; started: boolean } = { proc: null, started: false };
-  let turnedOn = false; // this run switched a stopped one back on; if it does not finish, off again
+  // Everything this run has changed, so that a setup that does not finish (failed, cancelled, Ctrl+C, a dropped connection) can put it back. A super-host that
+  // was already running is not ours and is left exactly as it was.
+  const ours: { proc: Started | null; started: boolean; enabled: boolean; replaced: boolean } = { proc: null, started: false, enabled: false, replaced: false };
+  const before = `${layout.target}.before-setup`;
   const abandon = async (t: PairTarget | null): Promise<void> => {
-    if (turnedOn) { turnedOn = false; await c.run!('systemctl', ['--user', 'disable', '--now', UNIT_NAME]); }
-    if (!ours.started) return;
-    ours.started = false;
-    if (t) { await t.quit().catch(() => ({ ok: false })); for (let i = 0; i < 40 && (await isUp(c, p.socket)); i++) await io.sleep(250); }
-    ours.proc?.kill();
-  };
-  const stopListening = c.onInterrupt!(() => { if (ours.started) ours.proc?.kill(); });
-  let target = await isUp(c, p.socket);
-  try {
-    if (!target && (await canTurnBackOn(c, layout))) {
-      // WHY this short way: after `stop`, nothing needs fetching, unpacking or pairing again (the package route would otherwise download the whole app once more)
-      io.print('Turning the super-host back on...');
-      await writePreStart(layout.preStart);
-      await installUnit(p.configDir, unitInput(c, layout, p.userData));
-      const wasOn = (await c.run!('systemctl', ['--user', 'is-enabled', UNIT_NAME])).code === 0;
-      await c.run!('systemctl', ['--user', 'daemon-reload']);
-      await c.run!('systemctl', ['--user', 'enable', '--now', UNIT_NAME]);
-      turnedOn = !wasOn;
-      for (let i = 0; i < MAX_START_WAIT && !target; i++) { await io.sleep(500); target = await isUp(c, p.socket); }
-      if (!target) { io.print(`It did not start. To see why, run: journalctl --user -u ${UNIT_NAME}`); await abandon(null); return 1; }
+    if (ours.enabled) { ours.enabled = false; await run('systemctl', ['--user', 'disable', '--now', UNIT_NAME], STOP_MS); }
+    if (ours.started) {
+      ours.started = false;
+      if (t) { await t.quit().catch(() => ({ ok: false })); for (let i = 0; i < 40 && (await isUp(c, p.socket)); i++) await io.sleep(250); }
+      ours.proc?.kill();
     }
+    // the kept copy goes back only after the copy started from the new one has been asked to end
+    if (ours.replaced) { ours.replaced = false; await fs.promises.rename(before, layout.target); await fs.promises.rm(before, { force: true }); }
+  };
+  let target = await isUp(c, p.socket);
+  const stopListening = c.onInterrupt!(() => abandon(target));
+  try {
+    let turningBackOn = false;
+    const wasSetUp = await isSetUp(p.configDir);
     if (!target) {
       // WHY only when nothing is running: a super-host that is already up has its own copy and updates it itself; running setup again must not download or unpack anything
-      if (!(await (c.prepareAppImage ?? prepareAppImage)(c, layout, io))) return 1;
-      io.print('Starting the super-host on this computer...');
+      const older = await olderThanKept(c, layout);
+      if (older) io.print(`The super-host already has a newer YouCoded (${older.kept}), so this older one (${older.mine}) was not put in its place.`);
+      if (older || (await canTurnBackOn(c, layout))) {
+        // WHY this short way: after `stop`, nothing needs fetching or pairing again (the package route would otherwise download the whole app once more)
+        turningBackOn = wasSetUp;
+        if (turningBackOn) io.print('Turning the super-host back on...');
+        if (!(await unpack(c, layout, io))) return 1;
+      } else {
+        // WHY a second name for the kept copy first (review F3): a setup that fails later must not have replaced it
+        if (await keptPresent(layout)) { await fs.promises.rm(before, { force: true }); await fs.promises.link(layout.target, before); ours.replaced = true; }
+        if (!(await (c.prepareAppImage ?? prepareAppImage)(c, layout, io))) { await abandon(null); return 1; }
+      }
+      if (!turningBackOn) io.print('Starting the super-host on this computer...');
       await switchMeshOnHere(p.userData);
-      try { ours.proc = (await c.startBackend!(p.log, startCmd)) || null; } catch { io.print(`Could not start it. Look at ${p.log}.`); return 1; }
+      // WHY our own copy and not the service (review F4): nothing is enabled until everything else has worked, so any way out leaves it off
+      try { ours.proc = (await c.startBackend!(p.log, startCmd)) || null; } catch { io.print(`Could not start it. Look at ${p.log}.`); await abandon(null); return 1; }
       ours.started = true;
       for (let i = 0; i < MAX_START_WAIT && !target; i++) { await io.sleep(500); target = await isUp(c, p.socket); }
       if (!target) { io.print(`It did not start. Look at ${p.log}.`); await abandon(null); return 1; }
     }
     const t = target;
-    const st = await t.status();
+    let st = await t.status();
     if (!st.inSet || st.alone) {
       if ((await pairWithoutScreen(t, io)) !== 'paired') { await abandon(t); return 1; }
+      st = await t.status();
     }
-    if (!(await t.status()).keeper) {
+    // WHY (review F5): a box that was off has old news. Before saying who the super-host is, wait to hear from the other devices.
+    if (wasSetUp) st = await caughtUp(t, io);
+    const offline = wasSetUp && st.online === false;
+    let holds = st.keeper;
+    if (offline) io.print("Can't reach your other devices, so the super-host role was left as it was.");
+    else if (!holds) {
+      if (wasSetUp && st.holder && !(await askToMove(io, st.holder))) {
+        const running = !ours.started;
+        await abandon(t);
+        io.print(running ? 'Nothing was changed.' : 'Nothing was changed. The super-host stays off.');
+        return 1;
+      }
       const r = await t.makeSuperHost();
       if (!r.ok) { io.print(`Could not make this computer the super-host. ${REASONS[r.reason ?? ''] ?? 'Try again.'}`); await abandon(t); return 1; }
+      holds = true;
     }
     // asked while something is still running to answer; a failed look says nothing rather than guessing
     const claudeRefusal = (await t.claude().catch(() => ({ refusal: null }))).refusal;
-    const code = await startAtLogin(c, io, t, ours.started);
-    ours.started = false; // from here the unit owns the process
+    const code = await startAtLogin(c, io, t, ours, holds);
+    if (ours.replaced && code === 0) { ours.replaced = false; await fs.promises.rm(before, { force: true }); }
+    ours.started = false; ours.enabled = false; // from here the unit owns the process
     if (code === 0 && !!claudeRefusal) io.print("Claude chats can't run here until Claude Code is installed and signed in on this computer.");
     return code;
   } catch (e) {
@@ -247,8 +299,22 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
   } finally { stopListening(); }
 }
 
+/** Waits (briefly) until this box is connected to the others and has had a moment to hear what changed while it was off. */
+async function caughtUp(t: PairTarget, io: PairIo): Promise<Awaited<ReturnType<PairTarget['status']>>> {
+  for (let i = 0; i < 40 && (await t.status()).online === false; i++) await io.sleep(500);
+  if ((await t.status()).online !== false) await io.sleep(5_000);
+  return t.status();
+}
+
+/** The same words the app uses when the role is moved. No is what Enter, a closed connection and anything but y means. */
+async function askToMove(io: PairIo, holder: string): Promise<boolean> {
+  io.print(`${holder} is the super-host now. This moves the role here. ${holder} stays paired and keeps its copy.`);
+  return /^y(es)?$/i.test(((await io.readLine('Move it here? (y/N): ')) ?? '').trim());
+}
+
 /** The second half of setup: the unit, start at login, staying on with nobody logged in. */
-async function startAtLogin(c: CliEnv, io: PairIo, t: PairTarget, weStarted: boolean): Promise<number> {
+async function startAtLogin(c: CliEnv, io: PairIo, t: PairTarget, ours: { started: boolean; enabled: boolean }, holds: boolean): Promise<number> {
+  const weStarted = ours.started;
   const p = superHostPaths(c); const run = c.run!;
   const layout = appImageLayout(c.env.HOME || c.home, p.userData);
   const startCmd = superHostCommand(layout, p.userData);
@@ -259,6 +325,8 @@ async function startAtLogin(c: CliEnv, io: PairIo, t: PairTarget, weStarted: boo
     for (let i = 0; i < 40 && (await isUp(c, p.socket)); i++) await io.sleep(250);
   }
   const reload = await run('systemctl', ['--user', 'daemon-reload']);
+  // WHY noted BEFORE enabling: an interrupt from here on switches it back off if it was off (review F4)
+  ours.enabled = (await run('systemctl', ['--user', 'is-enabled', UNIT_NAME])).code !== 0;
   const enable = reload.code === 0 ? await run('systemctl', ['--user', 'enable', '--now', UNIT_NAME]) : reload;
   if (enable.code !== 0) {
     if (weStarted) await c.startBackend!(p.log, startCmd).catch(() => undefined /* benign: the message below already tells the person it is not set up */);
@@ -276,7 +344,7 @@ async function startAtLogin(c: CliEnv, io: PairIo, t: PairTarget, weStarted: boo
   }
   // WHY a tip here: the box can run commands for Claude, so what it holds matters (wording to be edited by the owner)
   io.print('Tip: Claude can run commands on this computer. Use a computer or account that holds nothing sensitive.');
-  io.print('Done. This computer is now your super-host.');
+  io.print(holds ? 'Done. This computer is now your super-host.' : 'Done. The super-host is on.');
   return 0;
 }
 
@@ -284,7 +352,13 @@ async function startAtLogin(c: CliEnv, io: PairIo, t: PairTarget, weStarted: boo
 export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<number> {
   const real = realCliEnv(c.launcherPath);
   const full: CliEnv = { ...c, run: c.run ?? real.run, startBackend: c.startBackend ?? real.startBackend, onInterrupt: c.onInterrupt ?? real.onInterrupt };
-  const [cmd] = argv; const p = superHostPaths(full);
+  const [cmd] = argv;
+  // WHY refused (review F7): as root or with sudo this would set up root's own separate copy, and give Claude root's reach over the whole computer
+  if (['setup', 'status', 'stop', 'pair'].includes(cmd) && full.uid === 0) {
+    io.print((await full.normalUsers?.())?.length ? 'Run this as your own user, without sudo.' : 'Do not run this as root. Make a normal user first (adduser youcoded), log in as it, and run setup there.');
+    return 1;
+  }
+  const p = superHostPaths(full);
   const dryRun = argv.includes('--dry-run');
   const configDir = flag(argv, '--config-dir') ?? p.configDir;
   if (cmd === 'setup') return setup(full, io);

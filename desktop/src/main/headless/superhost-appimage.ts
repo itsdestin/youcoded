@@ -53,29 +53,35 @@ export const PRE_START_SCRIPT = `#!/bin/sh
 #  * "$d.tries" counts failed starts in a row; before the start after the 3rd one, "$a.prev" is put back and a note left in "$d.rolledback" (status reads it).
 # WHY failures and not starts (VM test): counting every start within two minutes put a good version back and barred it, just from stops, reboots and setup's own unpacking.
 a="$1"; d="$2"; why="$3"
-t="$d.tries"; note="$d.rolledback"; started="$d.started"; ready="$d.ready"; now=$(date +%s)
+t="$d.tries"; note="$d.rolledback"; started="$d.started"; ready="$d.ready"; stopping="$d.stopping"; now=$(date +%s)
 number() { n=""; if [ -f "$1" ]; then read n rest < "$1" || true; fi; case "$n" in ''|*[!0-9]*) n=0;; esac; echo "$n"; }
 # WHY the failures name their file (not "is it newer than them"): a computer with no battery clock can jump in time, and a different file must still start from zero
 this_file() { stat -c '%i.%s.%Y' "$a" 2>/dev/null || stat -f '%i.%z.%m' "$a" 2>/dev/null; }
 failures() { n=""; of=""; if [ -f "$t" ]; then read n of < "$t" || true; fi; case "$n" in ''|*[!0-9]*) n=0;; esac; [ "$of" = "$1" ] || n=0; echo "$n"; }
-keep_previous() { if [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then ln -f "$a" "$a.prev" 2>/dev/null || cp -p "$a" "$a.prev" 2>/dev/null || true; fi; }
+# WHY the computer's running time and not the calendar: a clock that jumps (no battery, first network sync) must not make a build look proven or unproven
+uptime_s() { u=""; if [ -r /proc/uptime ]; then read u x < /proc/uptime || true; fi; u=\${u%%.*}; case "$u" in ''|*[!0-9]*) u=$(date +%s);; esac; echo "$u"; }
+# which file the extracted copy was made from
+unpacked() { n=""; if [ -f "$d/.from-appimage" ]; then read n x < "$d/.from-appimage" || true; fi; echo "$n"; }
+# WHY only this (review F1): a build is good once it SAID it was up and then ran two minutes from that moment; unpacking time and hangs count for nothing
+proven() { s=$(number "$ready"); n=$(uptime_s); [ "$s" -gt 0 ] && [ $((n - s)) -ge 120 ]; }
+keep_previous() { if [ -x "$d/youcoded" ] && [ "$(unpacked)" = "$(this_file)" ]; then ln -f "$a" "$a.prev" 2>/dev/null || cp -p "$a" "$a.prev" 2>/dev/null || true; fi; }
 if [ "$why" = healthy ]; then rm -f "$t"; keep_previous; exit 0; fi
 if [ "$why" = stopped ]; then
-  s=$(number "$started")
-  if [ "$s" -gt 0 ] && [ $((now - s)) -ge 120 ]; then rm -f "$t"; keep_previous; exit 0; fi
+  if proven; then rm -f "$t"; keep_previous; exit 0; fi
   case "$EXIT_STATUS" in 3|4) exit 0;; esac                  # 3 refused on purpose, 4 the password keeper is locked: not this version's fault
   if [ "\${SERVICE_RESULT:-success}" = success ]; then
     # a stop, a reboot or a clean signal. The one failure that looks clean: it left by itself, saying all is well, before it was ever up
-    if [ "$EXIT_CODE" != exited ] || [ "$EXIT_STATUS" != 0 ] || [ -f "$ready" ]; then exit 0; fi
+    if [ "$EXIT_CODE" != exited ] || [ "$EXIT_STATUS" != 0 ] || [ -f "$ready" ] || [ -f "$stopping" ]; then exit 0; fi
   elif [ "$EXIT_CODE" = killed ] && [ -f "$ready" ]; then
     case "$EXIT_STATUS" in TERM|KILL|INT|HUP) exit 0;; esac   # somebody ended a super-host that was up and working
+  elif [ "$EXIT_CODE" = killed ] && [ -f "$stopping" ]; then exit 0   # asked to stop, then ended by force
   fi
   # the failure belongs to the file that was STARTED: an update may already have put a new one in place
   ran=""; if [ -f "$started" ]; then read x ran < "$started" || true; fi
   printf '%s %s\\n' $(($(failures "$ran") + 1)) "$ran" > "$t"
   exit 0
 fi
-rm -f "$ready"
+rm -f "$ready" "$stopping"
 printf '%s %s\\n' "$now" "$(this_file)" > "$started"
 force=0
 # a different file from the one that failed (an update, or setup run with a newer download) counts zero here, so it is never put back
@@ -84,14 +90,16 @@ if [ "$(failures "$(this_file)")" -ge 3 ] && [ -f "$a.prev" ] && [ ! "$a.prev" -
   # WHY the failed version is written down (review follow-up): the night update must not fetch the same bad version again; it skips any version at or below this one. Asked of the build that is failing (its own package.json); if it cannot answer, nothing is recorded.
   bad=$(ELECTRON_RUN_AS_NODE=1 "$d/youcoded" -e 'process.stdout.write(String(require(process.argv[1]).version))' "$d/resources/app.asar/package.json" 2>/dev/null) || bad=""
   case "$bad" in ''|*[!0-9A-Za-z.+-]*) bad="";; esac
-  if mv -f "$a.prev" "$a"; then [ -n "$bad" ] && printf '%s\\n' "$bad" > "$d.skip"; touch "$a"; force=1; printf '%s\\n' "$now" > "$note"; rm -f "$t"; fi
+  # WHY a second name, not a move: "$a.prev" stays, so there is never a moment with no known good copy
+  if { ln -f "$a.prev" "$a.back" 2>/dev/null || cp -p "$a.prev" "$a.back"; } && mv -f "$a.back" "$a"; then [ -n "$bad" ] && printf '%s\\n' "$bad" > "$d.skip"; force=1; printf '%s\\n' "$now" > "$note"; rm -f "$t"; fi
 fi
-if [ "$force" = 0 ] && [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then exit 0; fi
+# WHY the file's identity and not "is it newer": putting an older file back, or a clock that jumped, must still unpack
+if [ "$force" = 0 ] && [ -x "$d/youcoded" ] && [ "$(unpacked)" = "$(this_file)" ]; then exit 0; fi
 extract() {
   w="$d.new"; rm -rf "$w"; mkdir -p "$w" || return 1
   if ! ( cd "$w" && "$a" --appimage-extract >/dev/null 2>&1 ) || [ ! -x "$w/squashfs-root/youcoded" ]; then rm -rf "$w"; return 1; fi
   rm -rf "$d"; mv "$w/squashfs-root" "$d" || return 1
-  touch "$d/.from-appimage"; rmdir "$w"
+  this_file > "$d/.from-appimage"; rmdir "$w"
 }
 if extract; then exit 0; fi
 echo "The new copy of YouCoded could not be unpacked." >&2
@@ -105,19 +113,21 @@ exit 1
 
 /** The super-host says it is up (the start script treats a later outside kill as harmless), and after two minutes that this version is good. */
 export async function reportUp(appDir: string): Promise<void> {
-  await fs.promises.writeFile(`${appDir}.ready`, `${Math.floor(Date.now() / 1000)}\n`, { mode: 0o600 });
+  // the computer's running time, the same number the start script compares it with
+  const up = await fs.promises.readFile('/proc/uptime', 'utf8').then((t) => Math.floor(Number(t.split(' ')[0])), () => Math.floor(Date.now() / 1000) /* benign: not Linux; the script falls back the same way */);
+  await fs.promises.writeFile(`${appDir}.ready`, `${up}\n`, { mode: 0o600 });
 }
 export const HEALTHY_AFTER_MS = 120_000;
 
 /** The little of `process` this needs (a test gives its own). */
 export interface StopSource { pid: number; once(sig: NodeJS.Signals, fn: () => void): unknown; listenerCount(sig: NodeJS.Signals): number; kill(pid: number, sig: NodeJS.Signals): unknown }
 
-/** WHY: asked to stop while still starting, the super-host exits cleanly with 0, which to systemd looks like a broken build quitting by itself. The same note as
- *  "up" is left, so the start script does not count it. Written at once because the process is on its way out. */
+/** WHY: asked to stop while still starting, the super-host exits cleanly with 0, which to systemd looks like a broken build quitting by itself. A note of its own
+ *  (never the "up" one: that would let an unproven build count as proven) tells the start script not to count it. Written at once because the process is on its way out. */
 export function noteWhenAskedToStop(appDir: string, proc: StopSource = process): void {
   for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     proc.once(sig, () => {
-      try { fs.writeFileSync(`${appDir}.ready`, 'asked to stop\n', { mode: 0o600 }); } catch { /* benign: the worst case is one stop counted as a failed start */ }
+      try { fs.writeFileSync(`${appDir}.stopping`, 'asked to stop\n', { mode: 0o600 }); } catch { /* benign: the worst case is one stop counted as a failed start */ }
       if (proc.listenerCount(sig) === 0) proc.kill(proc.pid, sig); // nothing else is listening yet: end as we would have
     });
   }

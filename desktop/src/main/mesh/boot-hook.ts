@@ -14,7 +14,8 @@ import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
 import { MESH_RELAY_URL } from '../../shared/mesh-protocol';
 import { NativeHome } from '../native-home';
-import { setMeshStartFailed } from './active';
+import { setMeshStartFailed, setMeshStartTrouble } from './active';
+import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
@@ -152,7 +153,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       } else
       sealer = sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os' ? insecureTestSealer({ testMode: true }) : safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage);
     } catch (e) {
-      if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true); return null; }
+      if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true); setMeshStartTrouble('other'); return null; }
       throw e;
     }
     if (dry) {
@@ -294,13 +295,14 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const handle: MeshHandle = { stop: async () => { if (running === handle) { running = null; runningSvc = null; } await teardown(); } };
     running = handle; runningSvc = svc;
     return handle;
-  } catch {
+  } catch (failure) {
     // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
     event('start-failed');
     // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
     await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
     // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
     setMeshStartFailed(true);
+    setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
     return null;
   }
 }

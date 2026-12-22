@@ -10,6 +10,10 @@ describe('the Linux package on a server with no desktop', () => {
     const deb = /\ndeb:\n((?: .*\n)+)/.exec(read('electron-builder.yml'))![1];
     for (const dep of ['libgtk-3-0', 'libnss3', 'libgbm1', 'libasound2t64 | libasound2']) expect(deb).toContain(`- ${dep}\n`);
   });
+  it.each([['rpm', ['(mesa-libgbm or libgbm1)', '(alsa-lib or libasound2)', 'nss', 'gtk3']], ['pacman', ['mesa', 'alsa-lib', 'nss', 'gtk3']]])('the %s package asks for the graphics-buffer and sound libraries by that distribution\'s names', (kind, deps) => {
+    const block = new RegExp(`\\n${kind}:\\n((?: .*\\n)+)`).exec(read('electron-builder.yml'))![1];
+    for (const dep of deps) expect(block).toContain(`- ${dep}\n`);
+  });
   it('the youcoded-superhost command drops an APPIMAGE left by some other program, so setup never copies that program', () => {
     expect(read('linux', 'youcoded-superhost')).toContain('exec env -u APPIMAGE ELECTRON_RUN_AS_NODE=1');
   });
