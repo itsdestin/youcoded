@@ -106,6 +106,13 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
     if (!open) setShowInfo(false);
   }, [open]);
 
+  // The question, progress and result are drawn at the top; the button that asks may be far below.
+  const setupRef = useRef<HTMLElement>(null);
+  const setupRunning = setupStatus !== 'idle';
+  useEffect(() => {
+    if (setupRunning) setupRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [setupRunning]);
+
   const hasClients = clients.length > 0;
   // Read `status`, not `config.enabled`: a switched-on server whose port never bound is not connected.
   const listening = status?.state === 'listening';
@@ -171,9 +178,9 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                   <LoadingState what="remote access" />
                 ) : (
                   <>
-                    {/* Setup banner while no device is connected. */}
-                    {!hasClients && (
-                      <section>
+                    {/* Setup banner while no device is connected, or while setup is under way. */}
+                    {(!hasClients || setupRunning) && (
+                      <section ref={setupRef}>
                         <SectionLabel className="mb-2">Status</SectionLabel>
                         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
                         <p className="text-xs text-fg-2">

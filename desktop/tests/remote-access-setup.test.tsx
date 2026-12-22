@@ -92,6 +92,24 @@ describe('where the app cannot install Tailscale itself', () => {
   });
 });
 
+describe('Install Tailscale further down, with devices already paired', () => {
+  it('asks where it can be seen', async () => {
+    const missing: Record<string, unknown> = { installed: false, connected: false, state: 'not-installed', ip: null, hostname: null, url: null };
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    claude({
+      detectTailscale: vi.fn(async () => missing),
+      devices: { list: vi.fn(async () => [{ id: 'p', name: 'My phone', online: false, createdAt: 0, lastSeenAt: 0 }]) },
+    });
+    await openRemote();
+    await click('Install Tailscale');
+    screen.getByRole('button', { name: 'Install' });
+    screen.getByRole('button', { name: 'Cancel' });
+    expect(scrolled).toHaveBeenCalled();
+    delete (Element.prototype as any).scrollIntoView;
+  });
+});
+
 describe('setup checks this computer at the end', () => {
   it('signs in without the install question, then reports what the server says', async () => {
     const detectTailscale = vi.fn(async () => running).mockResolvedValueOnce(signedOut).mockResolvedValueOnce(signedOut);
