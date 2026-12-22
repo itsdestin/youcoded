@@ -18,6 +18,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
+import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { ReplyAttention } from '../src/main/reply-attention';
 
 // The screens App loads on demand are warmed too: a first open would otherwise wait on real file reads the fake clock cannot advance.
@@ -70,6 +71,7 @@ afterEach(() => {
   finally {
     cleanup();
     setConnectionMode('local');
+    resetFloatingNotices(); // module-level: a notice left waiting would sit in front of the next test's
     vi.useRealTimers();
   }
 });
@@ -495,6 +497,34 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await click(button('Resume'), 'resume');
     expect(created.map((o) => o.resumeSessionId)).toEqual(['conv-a']);
     expect(await openIds()).not.toContain(a);
+  });
+
+  it('a new chat that fails to start beside open ones says so, and Try again runs the same start', async () => {
+    const tries: any[] = [];
+    let failNext = false;
+    await mount(3, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'create'
+          ? (o: any) => {
+            tries.push(o);
+            if (!failNext) return session.create(o);
+            failNext = false;
+            return Promise.reject(new Error('the folder is gone'));
+          }
+          : session[k]),
+      });
+    });
+    tries.length = 0;
+    failNext = true;
+    await openStrip();
+    await click(button('+New session'), 'New session');
+    await click(button('Create session'), 'Create session');
+    expect(document.body.textContent).toContain("Couldn't start the session: the folder is gone");
+    await click(button('Try again'), 'try again');
+    expect(tries).toHaveLength(2);
+    expect(tries[1]).toEqual(tries[0]);
+    expect(document.body.textContent).not.toContain("Couldn't start the session");
   });
 
   it('a shell tab that ends with an error code just closes', async () => {
