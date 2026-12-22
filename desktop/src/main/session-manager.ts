@@ -1,4 +1,5 @@
 import { claudeBox } from './claude-box';
+import { hostOs } from './headless/host-bridge';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import type { ToolServerConfig } from './agy/tool-files';
 import type { ClaudeControlBridge } from './claude-control-bridge';
@@ -17,7 +18,7 @@ import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
-import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode } from './claude-start-mode';
+import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode, appendedSystemPrompt, refreshUserSystemPrompt } from './claude-start-mode';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
 import { browserRelayAttachment } from './assistant-browser/claude-code-browser-mcp';
@@ -58,6 +59,12 @@ export interface CreateSessionOpts {
   binding?: ModelBinding;
   /** Native harness preset ('assistant' | 'coder'), fresh create only; on resume it comes from the header. */
   preset?: string;
+  /** The page this chat is the assistant for (pages-finish step 3). Echoed on SessionInfo so a window adds the
+   *  chat without switching to it. */
+  pageId?: string;
+  /** Claude Code only: extra instructions for the model (`--append-system-prompt`), the page's opening note.
+   *  Set by main from `pageId`, never taken from a caller. */
+  appendSystemPrompt?: string;
   /** Optional text to prefill into the input bar after the session is selected.
    *  Forwarded into SessionInfo so the renderer can pick it up on session-created. */
   initialInput?: string;
@@ -191,6 +198,7 @@ export class SessionManager extends EventEmitter {
     super();
     this.controlOptions = options;
     void refreshUserDefaultMode(); // learn the person's own default mode before the first session starts
+    void refreshUserSystemPrompt();
     // WHY: a secret/held poll cannot outlive its app-owned CLI, including natural worker failures.
     if (options.claudeControls) {
       this.on('session-exit', (id: string) => options.claudeControls!.closeSession(id));
@@ -234,7 +242,7 @@ export class SessionManager extends EventEmitter {
   getPtySize(id: string): { cols: number; rows: number } | null { return this.ptySizes.get(id) ?? null; }
 
   /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
-  async primeStartMode(cwd: string | undefined): Promise<void> { await refreshProjectDefaultMode(cwd); }
+  async primeStartMode(cwd: string | undefined): Promise<void> { await Promise.all([refreshProjectDefaultMode(cwd), refreshUserSystemPrompt()]); }
 
   createSession(opts: CreateSessionOpts): SessionInfo {
     // Every door mints sessions here, some with no name, and an undefined name crashes the header.
@@ -326,7 +334,7 @@ export class SessionManager extends EventEmitter {
     const args: string[] = [];
     // The mode Claude Code is told to start in, and so what the badge shows at once (claude-start-mode.ts).
     const startMode = claudeStartMode(!!opts.skipPermissions, projectDefaultMode(resolvedCwd) ?? userDefaultMode());
-    void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); // for the next session (claude-start-mode.ts)
+    void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); void refreshUserSystemPrompt(); // for the next session (claude-start-mode.ts)
     if (!isShell) {
       args.push(...startMode.args);
       if (opts.resumeSessionId) {
@@ -334,6 +342,11 @@ export class SessionManager extends EventEmitter {
       }
       if (opts.model) {
         args.push('--model', opts.model);
+      }
+      // The page's opening note (pages-finish step 3): instructions, not a message, so the chat starts empty.
+      // CC-coupled (docs/cc-dependencies.md): `--append-system-prompt <text>`.
+      if (opts.appendSystemPrompt) {
+        args.push('--append-system-prompt', opts.appendSystemPrompt);
       }
       // Short name: socket paths cap near 108 chars. Not in the box, which cannot see the phone's temp folder.
       if (this.controlOptions.claudeMessagingSocketDir && !box) {
@@ -347,7 +360,9 @@ export class SessionManager extends EventEmitter {
       if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
       // Not in the box: these helpers need this backend's Node and a local socket. The prompt goes only
       // with the tool it names.
-      if (appendPrompt && !box) args.push('--append-system-prompt', appendPrompt);
+      // One flag for both: a repeated one replaces the earlier.
+      const appended = appendedSystemPrompt(box ? undefined : appendPrompt);
+      if (appended) args.push('--append-system-prompt', appended);
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The doc-comments queue starts and stops in ipc-handlers.ts, not here (its watcher would leak in tests).
@@ -638,7 +653,8 @@ export class SessionManager extends EventEmitter {
     }
     // Page data: UpdatePageData is deliberately not pre-approved.
     try {
-      const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
+      // No page tools on an iPhone: Pages are not offered there.
+      const pages = hostOs() === 'ios' ? null : deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
       if (pages) { mcpConfigPaths.push(pages.configPath); Object.assign(servers, pages.servers); allowedToolNames.push(...pages.allowedTools); }
     } catch (err) {
       log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });

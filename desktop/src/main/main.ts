@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, webContents, dialog, net } from 'electron';
 import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
+import { documentPrintService } from './office/html-to-pdf';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
 // A write to a closed stdout/stderr throws EPIPE, which with no listener kills the main process over a log line.
@@ -21,6 +22,7 @@ import { hookWindowTargets } from './hook-window-route';
 import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
 import { bindApp } from './ipc/app';
+import { startDesktopAlerts } from './system-notifications-desktop';
 import { bindWindow } from './ipc/window';
 import { pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
@@ -52,6 +54,8 @@ import { registerThemeProtocol } from './theme-protocol';
 import { safeOpenExternal } from './window-hardening';
 // the table's Office channels reach the modules below through this (ipc/office.ts)
 import { startOffice } from './office/office-boot';
+import { WALL_SCHEME_PRIVILEGES, registerWallProtocol } from './wall/wall-protocol';
+import { getWallRegistry } from './wall/wall-registry';
 import { getOfficeSessions, quitOfficeSessions } from './office/office-session-registry';
 import { flushOfficeComments } from './office/office-comments';
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';
@@ -72,6 +76,7 @@ import { stopSyncSpaces, setSyncSpacesWindowBroadcaster } from './sync-spaces/se
 import type { LeaseClient } from './conversations/lease-client';
 // Imported statically so the non-async quit path can call stopConversationStore() directly.
 import { stopConversationStore } from './conversations/service';
+import { getAutomationsService } from './automations/automations-service';
 import { stopChatsearchIndex } from './chatsearch-index/index-service';
 import { stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { stopProjectWatchers } from './artifacts/project-watcher';
@@ -258,6 +263,8 @@ protocol.registerSchemesAsPrivileged([
   // Office: a standard secure origin per document. No bypassCSP, service workers, CORS or stream: the editor only
   // fetches its own origin.
   { scheme: 'office', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // The walled-off address for pages and HTML previews (pages sharing task 18): the same standard+secure shape as office:, its own origin per document (wall/wall-protocol.ts).
+  { ...WALL_SCHEME_PRIVILEGES },
 ]);
 
 
@@ -429,7 +436,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   const { chatgptEnabled } = chatgpt;
 
   // The one runtime both the computer's windows and phones use.
-  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(),
+  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(), documents: documentPrintService(),
     agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
   { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
@@ -450,6 +457,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
       chatgptAuth,
       hasUsableProvider,
       antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
+      claudeAccount: nativeRuntime.claudeAccount,
+      askNow: true,
       onReopened: (manager) => {
         wireSetupDownloadHandoff(() => manager, ipcWiring.firstRunDeps);
         manager.on('state-changed', (state) => {
@@ -701,6 +710,7 @@ void app.whenReady().then(async () => {
 
   await startOffice(app); // sealed office:// origins, the office:* handlers and live comments (office/office-boot.ts)
   perfMark('main:chore:office-protocol:done');
+  registerWallProtocol(getWallRegistry()); // ycwall:// documents for pages and HTML previews (wall/wall-protocol.ts)
 
   const marketplaceAuthStore = startAccountServices(app.getPath('userData'), skillProvider, windowRegistry, remoteServer);
   // Without this the voice:* channels have no handler and the microphone hangs.
@@ -726,6 +736,12 @@ void app.whenReady().then(async () => {
   });
   buddyManagerRef = buddyManager; // for createAppWindow's 'closed' handler
   if (nativeRuntime) nativeRuntime.replyScreens.buddySession = () => buddyManager.watchedSession();
+  if (nativeRuntime) {
+    startDesktopAlerts({
+      userData: app.getPath('userData'), runtime: nativeRuntime, sessionManager, windows: windowRegistry,
+      buddySession: () => buddyManager.watchedSession(), mainWindow: () => mainWindow,
+    });
+  }
 
   // attention:report / attention:get-summary are table entries (ipc/app.ts).
   bindApp({ reportAttention: attention.report, attentionSummary: attention.summary });
@@ -771,6 +787,9 @@ function shutdownApp(): Promise<void> {
 }
 
 async function runShutdown(): Promise<void> {
+  // WHY first: from here on, an automation run whose program ends was cut off by the app closing, not failed,
+  // so it stays resumable and is not recorded as failed (AutomationRunner.beginQuit).
+  try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet, so there is no run to protect */ }
   // Untrack only once the unsaved-files gate has passed, and before the flush below writes it.
   for (const sid of takeUntrackForTeardown()) welcomeBackStore?.untrack(sid);
   // The install's prepare step runs alongside the rest of teardown.

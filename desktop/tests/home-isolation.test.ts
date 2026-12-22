@@ -15,7 +15,7 @@ describe('test-suite home isolation', () => {
     expect(os.homedir()).not.toBe(process.env.YOUCODED_REAL_HOME);
     // A fixed name is shared by every checkout, and one run then deletes another's folder.
     expect(path.basename(os.homedir())).toMatch(/-\d+$/);
-    expect(path.basename(os.tmpdir())).toMatch(/^youcoded-vitest-tmp-\d+$/);
+    expect(path.basename(os.tmpdir())).toMatch(/^yt\d+$/);
   });
 
   it('creates the sandbox Local AppData folder before native child processes start', () => {

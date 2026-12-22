@@ -15,7 +15,7 @@ function remove(dir: string): void {
 /** Removes what killed runs left. Nothing older than a day belongs to a live run. */
 function sweepAbandoned(root: string): void {
   for (const name of fs.readdirSync(root)) {
-    if (!/^youcoded-vitest-(home|tmp)-\d+$/.test(name)) continue;
+    if (!/^(youcoded-vitest-home-|yt)\d+$/.test(name)) continue;
     const full = path.join(root, name);
     try { if (Date.now() - fs.statSync(full).mtimeMs > DAY_MS) remove(full); }
     catch { /* benign: another run removed it first */ }
@@ -24,8 +24,8 @@ function sweepAbandoned(root: string): void {
 
 export default function setup() {
   const testHome = process.env.YOUCODED_TEST_HOME || path.join(os.tmpdir(), `youcoded-vitest-home-${process.pid}`);
-  const testTmp = process.env.YOUCODED_TEST_TMP || path.join(os.tmpdir(), `youcoded-vitest-tmp-${process.pid}`);
-  sweepAbandoned(path.dirname(testHome));
+  const testTmp = process.env.YOUCODED_TEST_TMP || path.join(os.tmpdir(), `yt${process.pid}`);
+  for (const root of new Set([path.dirname(testHome), path.dirname(testTmp)])) sweepAbandoned(root);
   // Pids are reused, so an older run's folder may still be here.
   remove(testHome);
   remove(testTmp);

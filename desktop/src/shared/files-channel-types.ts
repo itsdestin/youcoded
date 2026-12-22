@@ -13,8 +13,10 @@ import type { resolveConversations, readConversation } from '../main/chatsearch-
 import type { getPagesService } from '../main/pages/pages-service';
 import type { ensureProjectCoalesced } from '../main/artifacts/project-manager';
 import type { readFileHead } from '../main/fs-read-head';
+import type { findFiles } from '../main/artifacts/find-files';
 import type { ChatsearchReadRequest } from './chatsearch-refs';
-import type { PageFetchRequest, PageProgramResult, PlaidResult, PageSocketCall, PageSocketOpenResult, PageSocketCallResult, PageVideoStartRequest, PageVideoCall, PageVideoStartResult } from './pages-types';
+import type { AutomationRun, AutomationSummary } from './automation-types';
+import type { PageFetchRequest, PageFileEntry, PageFilesRequest, PageFilesResult, PageProgramResult, PlaidResult, PageSocketCall, PageSocketOpenResult, PageSocketCallResult, PageVideoStartRequest, PageVideoCall, PageVideoStartResult } from './pages-types';
 
 type Answer<F extends (...a: any[]) => any> = Awaited<ReturnType<F>>;
 type PagesService = NonNullable<ReturnType<typeof getPagesService>>;
@@ -88,10 +90,30 @@ export interface FilesChannelTypes {
   'pages:get': { request: { id: string }; response: unknown };
   'pages:set-pinned': { request: { id: string; pinned: boolean }; response: unknown };
   'pages:set-data': { request: { id: string; data: unknown; edit?: unknown }; response: unknown };
-  'pages:approve': { request: { id: string; keys: Record<string, string>; addresses?: Record<string, string> }; response: PagesAnswer<'approve'> | { ok: false; message: string } };
+  'pages:approve': { request: { id: string; keys: Record<string, string>; addresses?: Record<string, string>; folders?: Record<string, string>; acknowledgedPrograms?: string[] }; response: PagesAnswer<'approve'> | { ok: false; message: string } };
   'pages:remove-connection': { request: { id: string; connectionId: string }; response: PagesAnswer<'removeConnection'> };
+  'pages:open-website': { request: { id: string; url: string; remember: boolean; open: boolean }; response: PagesAnswer<'openWebsite'> | { ok: false; message: string; pages: [] } };
+  'pages:forget-open-site': { request: { id: string; site: string }; response: PagesAnswer<'forgetOpenSite'> };
+  'pages:assistant-chats': { request: { id: string }; response: PagesAnswer<'assistantChatsOf'> };
+  'pages:versions': { request: { id: string }; response: PagesAnswer<'listVersions'> };
+  'pages:restore-version': { request: { id: string; at: number }; response: PagesAnswer<'restoreVersion'> };
+  'pages:files': { request: { id: string; request: PageFilesRequest }; response: PageFilesResult };
+  'pages:choose-folder': { request: void; response: { ok: true; token: string; display: string } | { ok: false; message?: string } };
+  'pages:set-folder': { request: { id: string; connectionId: string; token: string }; response: PagesAnswer<'setFolder'> };
+  'pages:forget-file': { request: { id: string; connectionId: string; fileId: string }; response: PagesAnswer<'forgetFile'> };
+  'pages:list-folder': { request: { id: string; ask: string; folder: string }; response: { ok: true; entries: PageFileEntry[] } | { ok: false; message: string } };
   'pages:refresh': { request: { id: string }; response: PagesAnswer<'refresh'> };
   'pages:saved-keys': { request: void; response: PagesAnswer<'savedKeys'> };
+  'pages:delete': { request: { id: string; deleteAutomations: string[] }; response: PagesAnswer<'deletePage'> };
+  // ── Automations (pages-finish step 4): every change answers with the fresh list ──
+  'automations:list': { request: void; response: AutomationSummary[] };
+  'automations:runs': { request: { id: string }; response: AutomationRun[] };
+  'automations:save': { request: { job: AutomationSummary }; response: AutomationSummary[] };
+  'automations:set-enabled': { request: { id: string; enabled: boolean }; response: AutomationSummary[] };
+  'automations:run-now': { request: { id: string }; response: AutomationSummary[] };
+  'automations:answer': { request: { id: string; allow: boolean; note?: string; fromNowOn?: boolean }; response: AutomationSummary[] };
+  'automations:remove': { request: { id: string }; response: AutomationSummary[] };
+  'automations:page-start': { request: { pageId: string; job?: string; event?: string; data?: string }; response: { ok: boolean; message?: string } };
   'pages:delete-saved-key': { request: { service: string; address: string }; response: PagesAnswer<'deleteSavedKey'> };
   'pages:fetch': { request: { id: string; request: PageFetchRequest }; response: PagesAnswer<'fetch'> | { ok: false; reason: 'network'; message: string } };
   'pages:plaid': { request: { id: string; request: unknown }; response: PlaidResult };
@@ -110,4 +132,6 @@ export interface FilesChannelTypes {
   'fs:read-head': { request: { filePath: string; maxBytes?: number }; response: Answer<typeof readFileHead> };
   /** Phone only: the attach button hands a file to the computer, which answers where it landed. */
   'file:upload': { request: { name?: string; data: string }; response: { path: string } | { error: string } };
+  'fs:find-files': { request: { folder: string; query: string }; response: Answer<typeof findFiles> };
+  'fs:save-pasted-text': { request: { text: string }; response: string | null };
 }

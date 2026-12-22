@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import type { SkillEntry } from '../shared/types';
-import { YOUCODED_PLUGINS_DIR } from './claude-code-registry';
+import { pluginsRoot } from './plugin-home';
 
 export type ComponentKind = 'skill' | 'command' | 'agent';
 
@@ -31,7 +31,7 @@ async function resolvePluginDir(id: string): Promise<string | null> {
   // Legacy installs sit directly under ~/.claude/plugins.
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
   if (await exists(topLevel)) return topLevel;
-  const marketplace = path.join(YOUCODED_PLUGINS_DIR, id);
+  const marketplace = path.join(pluginsRoot(), id);
   if (await exists(marketplace)) return marketplace;
   return null;
 }
