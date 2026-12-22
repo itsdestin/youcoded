@@ -34,7 +34,9 @@ vi.mock('../src/main/artifacts/project-file-discovery', () => ({ invalidateDisco
 vi.mock('../src/main/artifacts/project-manager', () => ({
   ensureProject: m.ensureProject, ensureProjectCoalesced: m.ensureProjectCoalesced, applyGitTreatmentCoalesced: m.applyGitTreatmentCoalesced,
 }));
-vi.mock('../src/main/artifacts/cas-write', () => ({ sweepStaleTmp: m.sweepStaleTmp }));
+vi.mock('../src/main/artifacts/cas-write', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/main/artifacts/cas-write')>(), sweepStaleTmp: m.sweepStaleTmp,
+}));
 vi.mock('../src/main/artifacts/project-watcher', () => ({
   watchProject: m.watchProject, unwatchProject: m.unwatchProject, dropSubscriber: m.dropSubscriber,
   noteOwnWrite: m.noteOwnWrite, invalidateSidecarIdCache: m.invalidateSidecarIdCache,

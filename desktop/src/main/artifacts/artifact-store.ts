@@ -3,7 +3,7 @@ import { join, dirname, extname, basename, relative, isAbsolute } from 'path';
 import { ProjectSidecar, ArtifactRecord } from '../../shared/artifacts/types';
 import { newArtifactId, newVersionId } from '../../shared/artifacts/ulid';
 import { SIDECAR_SCHEMA_VERSION } from '../../shared/artifacts/types';
-import { casWrite, CAS_REPLACE_ANY, type CasExpectation } from './cas-write';
+import { casWrite, CAS_REPLACE_ANY, renameReplacing, type CasExpectation } from './cas-write';
 import { migrateRelativeExternals } from '../../shared/artifacts/migrate-relative-externals';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { isAbsoluteRecorded, judgeRelativeRecord } from './write-authorization';
@@ -612,7 +612,7 @@ export async function renameArtifact(
   } catch { /* ENOENT — the name is free */ }
 
   try {
-    await fs.rename(oldAbs, newAbs);
+    await renameReplacing(oldAbs, newAbs);
   } catch (e: any) {
     return { ok: false, error: e?.code === 'ENOENT' ? 'file-missing' : 'rename-failed' };
   }

@@ -16,7 +16,7 @@ import { listProjects, removeProject } from '../artifacts/central-index';
 import { listProjectsIndex } from '../artifacts/projects-index';
 import { invalidateDiscoveryCache } from '../artifacts/project-file-discovery';
 import { ensureProject, ensureProjectCoalesced, applyGitTreatmentCoalesced } from '../artifacts/project-manager';
-import { sweepStaleTmp } from '../artifacts/cas-write';
+import { sweepStaleTmp, renameReplacing } from '../artifacts/cas-write';
 import { watchProject, unwatchProject, dropSubscriber, noteOwnWrite, invalidateSidecarIdCache } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { importFile } from '../artifacts/import-file';
@@ -361,7 +361,7 @@ export const artifactsChannels: MainChannelDef[] = [
         const origMode = await fs.promises.stat(realPath).then((s) => s.mode & 0o7777).catch(() => null); // benign: no original file yet, keep default mode
         await fs.promises.writeFile(tmpPath, newContent, 'utf8');
         if (origMode !== null) await fs.promises.chmod(tmpPath, origMode);
-        await fs.promises.rename(tmpPath, realPath);
+        await renameReplacing(tmpPath, realPath);
       } catch (e) {
         try { await fs.promises.unlink(tmpPath); } catch { /* already gone */ }
         throw e;
