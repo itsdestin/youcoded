@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+/** The buddy is a small version of the main chat: what its message box, list and queue do must match. */
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { render, screen, cleanup, act, fireEvent } from '@testing-library/react';
+
+const seen = vi.hoisted(() => ({ chat: null as any, strip: null as any }));
+vi.mock('../src/renderer/components/ChatView', () => ({ default: (p: any) => { seen.chat = p; return <div />; } }));
+vi.mock('../src/renderer/components/SessionStrip', () => ({ default: (p: any) => { seen.strip = p; return <div />; } }));
+vi.mock('../src/renderer/hooks/useAttentionSummary', () => ({ useAttentionSummary: () => ({ perSession: {} }) }));
+vi.mock('../src/renderer/hooks/useSessionDefaults', () => ({ useSessionDefaults: () => ({}) }));
+vi.mock('../src/renderer/hooks/useChromeMeasurements', () => ({ useChromeMeasurements: () => {} }));
+vi.mock('../src/renderer/hooks/useStaleSends', () => ({ useStaleSends: () => {} }));
+vi.mock('../src/renderer/components/buddy/useBuddyFeed', () => ({ useBuddyFeed: () => {} }));
+import { BuddyChat } from '../src/renderer/components/buddy/BuddyChat';
+import { ChatProvider } from '../src/renderer/state/chat-context';
+import { SkillProvider } from '../src/renderer/state/skill-context';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
+
+let send: ReturnType<typeof vi.fn>;
+let sendInput: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  seen.chat = null; seen.strip = null;
+  (globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
+  send = vi.fn().mockResolvedValue({ status: 'sent' });
+  sendInput = vi.fn();
+});
+afterEach(cleanup);
+
+function claudeStub(session: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  (window as any).claude = {
+    detach: { getDirectory: async () => ({ windows: [{ sessions: [{ id: 's1', name: 'One', ...session }] }] }), onDirectoryUpdated: () => () => {} },
+    buddy: { getViewedSession: async () => 's1', setSession: vi.fn(), openMain: vi.fn() },
+    native: { supported: true, send },
+    session: { sendInput, destroy: vi.fn(), queue: { action: vi.fn().mockResolvedValue({ status: 'unavailable' }) } },
+    skills: { list: async () => [], getFavorites: async () => [], getChips: async () => [], getCuratedDefaults: async () => [] },
+    ...extra,
+  };
+}
+
+async function openBuddy() {
+  const view = render(<ChatProvider><SkillProvider><BuddyChat /></SkillProvider></ChatProvider>);
+  await vi.waitFor(() => expect(seen.chat?.provider ?? seen.chat).toBeTruthy());
+  await act(async () => {});
+  return view;
+}
+
+async function typeAndSend(text: string) {
+  const box = screen.getByRole('textbox');
+  fireEvent.change(box, { target: { value: text } });
+  await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+}
+
+describe('sending from the buddy', () => {
+  it('a YouCoded-model chat sends down the native channel, never into a terminal', async () => {
+    claudeStub({ provider: 'native' });
+    await openBuddy();
+    await typeAndSend('hello there');
+    await vi.waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send.mock.calls[0][0]).toBe('s1');
+    expect(sendInput).not.toHaveBeenCalled();
+  });
+});

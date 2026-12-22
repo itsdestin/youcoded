@@ -182,12 +182,13 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
           sessionActive
           compact
           cwd={current?.cwd}
-          provider={(current as any)?.provider}
-          model={(current as any)?.model}
-          providerType={(current as any)?.providerType}
+          provider={current?.provider}
+          model={current?.model}
+          providerType={current?.providerType}
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
-          <InputBar sessionId={viewedSession} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          {/* An unknown provider reads as Claude Code, so nothing is sent until the chat's own row is in. */}
+          <InputBar sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
       </div>
       </CompactSurfaceContext.Provider>
