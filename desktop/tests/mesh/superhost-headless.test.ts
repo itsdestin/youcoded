@@ -502,7 +502,9 @@ describe('pairing a box with no screen', () => {
       expect(good.copy()).toBe('mine 1.4.0');
       expect(fs.existsSync(`${good.kept}.before-setup`)).toBe(false);
       const bad = await withVersions('1.3.0', '1.4.0', { fail: true });
-      expect(await runCli(['setup'], bad.cli, io([], []))).toBe(1);
+      const said: string[] = [];
+      expect(await runCli(['setup'], bad.cli, io([], said))).toBe(1);
+      expect(said[0]).toBe('Starting the super-host on this computer...');   // never a silent minute before the failure
       expect(bad.copy()).toBe('kept 1.3.0');
       expect(fs.existsSync(`${bad.kept}.before-setup`)).toBe(false);
     });

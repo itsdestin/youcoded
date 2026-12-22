@@ -240,6 +240,7 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
   let target = await isUp(c, p.socket);
   const stopListening = c.onInterrupt!(() => abandon(target));
   try {
+    let turningBackOn = false;
     const wasSetUp = await isSetUp(p.configDir);
     if (!target) {
       // WHY only when nothing is running: a super-host that is already up has its own copy and updates it itself; running setup again must not download or unpack anything
@@ -247,14 +248,15 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
       if (older) io.print(`The super-host already has a newer YouCoded (${older.kept}), so this older one (${older.mine}) was not put in its place.`);
       if (older || (await canTurnBackOn(c, layout))) {
         // WHY this short way: after `stop`, nothing needs fetching or pairing again (the package route would otherwise download the whole app once more)
-        if (wasSetUp) io.print('Turning the super-host back on...');
+        turningBackOn = wasSetUp;
+        if (turningBackOn) io.print('Turning the super-host back on...');
         if (!(await unpack(c, layout, io))) return 1;
       } else {
         // WHY a second name for the kept copy first (review F3): a setup that fails later must not have replaced it
         if (await keptPresent(layout)) { await fs.promises.rm(before, { force: true }); await fs.promises.link(layout.target, before); ours.replaced = true; }
         if (!(await (c.prepareAppImage ?? prepareAppImage)(c, layout, io))) { await abandon(null); return 1; }
       }
-      if (!wasSetUp) io.print('Starting the super-host on this computer...');
+      if (!turningBackOn) io.print('Starting the super-host on this computer...');
       await switchMeshOnHere(p.userData);
       // WHY our own copy and not the service (review F4): nothing is enabled until everything else has worked, so any way out leaves it off
       try { ours.proc = (await c.startBackend!(p.log, startCmd)) || null; } catch { io.print(`Could not start it. Look at ${p.log}.`); await abandon(null); return 1; }
