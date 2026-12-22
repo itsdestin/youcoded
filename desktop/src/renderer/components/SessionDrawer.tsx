@@ -1091,6 +1091,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               projectRoot={projectRoot}
               relPath={active.path}
               fileName={fileName}
+              artifactId={active.id}
               onBack={closeGitReview}
               onRequestDiscard={(willTrash) => setDiscardAsk({ willTrash })}
               externalError={discardError}

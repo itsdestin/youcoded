@@ -21,7 +21,11 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
     // Strip inherited GIT_DIR etc.: they silently retarget every call away from `cwd`.
     // GIT_LITERAL_PATHSPECS: a name like `[id]` would otherwise match as a pattern, and
     // Discard/Stage would hit (and lose edits in) another file.
-    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' };
+    // GIT_OPTIONAL_LOCKS=0: `git status` would otherwise take .git/index.lock just to refresh the index. Our own
+    // watcher sees that and asks again, forever, and a commit running at the same moment fails on the lock.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1', GIT_OPTIONAL_LOCKS: '0',
+    };
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
     delete env.GIT_INDEX_FILE;

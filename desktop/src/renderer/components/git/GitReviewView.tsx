@@ -1,10 +1,11 @@
-// The drawer's review sub-view: a live read of git state (staging is the real index), refreshed
-// on git:changed. The drawer's top bar stays in the host.
+// The drawer's review sub-view: a live read of git state (staging is the real index), refreshed on git:changed
+// (.git) and when the file itself changes. The drawer's top bar stays in the host.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { UnifiedDiff } from '../diff/UnifiedDiff';
 import { formatRelativeTime } from '../../utils/format-time';
 import { Button, CheckboxMark, Chip, ErrorState, Pill, Textarea, Tooltip } from '../ui';
 import { GitReviewCard } from './GitReviewCard';
+import { changeTouchesFile } from '../../hooks/useGitFileStatus';
 import type { GitFileReviewResult, GitLogEntry } from '../../../shared/git-types';
 import type { StructuredPatchHunk } from '../../../shared/types';
 
@@ -13,6 +14,8 @@ export interface GitReviewViewProps {
   /** project-root-relative path of the file under review (artifact.path) */
   relPath: string;
   fileName: string;
+  /** the watcher names a tracked file by this id, not its path */
+  artifactId?: string | null;
   onBack: () => void;
   /** open the discard confirm; willTrash = HEAD has no copy */
   onRequestDiscard: (willTrash: boolean) => void;
@@ -43,7 +46,7 @@ const OP_FAILED: Record<OpKind, string> = {
 };
 
 export function GitReviewView({
-  projectRoot, relPath, fileName, onBack, onRequestDiscard,
+  projectRoot, relPath, fileName, artifactId, onBack, onRequestDiscard,
   externalError, onExternalErrorClear,
 }: GitReviewViewProps) {
   const [review, setReview] = useState<GitFileReviewResult | null>(null);
@@ -86,8 +89,23 @@ export function GitReviewView({
     // Only listens: the `git:watch` subscription that produces these events is the host
     // footer's (useGitFileStatus).
     const off = gitApi()?.onChanged?.(() => refresh()) ?? (() => {});
-    return () => { aliveRef.current = false; off(); };
-  }, [refresh]);
+    // An edit to the file never touches .git, and a stale diff means Include and Revert act on unseen lines.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const offArtifacts = window.claude?.artifacts?.onChanged?.((evt: unknown) => {
+      if (!changeTouchesFile(evt, projectRoot, relPath, artifactId)) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(refresh, 300);
+    }) ?? (() => {});
+    // The project watcher skips dot-folders and nested repos; coming back from another editor covers those.
+    window.addEventListener('focus', refresh);
+    return () => {
+      aliveRef.current = false;
+      if (timer) clearTimeout(timer);
+      off();
+      offArtifacts();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [refresh, projectRoot, relPath, artifactId]);
 
   const toggle = (key: string) => setExpanded((prev) => {
     const next = new Set(prev);

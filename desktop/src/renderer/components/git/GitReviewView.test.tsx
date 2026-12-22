@@ -452,3 +452,43 @@ describe('GitReviewView failed reads', () => {
     await waitFor(() => expect(screen.queryByText("Couldn't load more history.")).toBeNull());
   });
 });
+
+// git:changed only covers .git. An edit to the file itself has to re-read the diff, or Include and Revert act on
+// lines that were never shown.
+describe('GitReviewView when the file changes on disk', () => {
+  function mountWatching() {
+    let fire: (evt: unknown) => void = () => {};
+    const fileReview = vi.fn(async () => review);
+    (window as any).claude = {
+      git: { fileReview, commitFileDiff: vi.fn(), stage: vi.fn(), unstage: vi.fn(), commit: vi.fn(), onChanged: vi.fn(() => () => {}) },
+      artifacts: { onChanged: vi.fn((cb: (evt: unknown) => void) => { fire = cb; return () => {}; }) },
+    };
+    render(<GitReviewView projectRoot="/proj" relPath="src/f.ts" artifactId="art_f" fileName="f.ts" onBack={() => {}} onRequestDiscard={() => {}} />);
+    return { fileReview, fire: (evt: unknown) => fire(evt) };
+  }
+
+  it('reads again for this file, once for a burst', async () => {
+    const { fileReview, fire } = mountWatching();
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(1));
+    fire({ projectRoot: '/proj', artifactId: 'art_f' });
+    fire({ projectRoot: '/proj', artifactId: 'src/f.ts' });
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(2));
+  });
+
+  it('ignores another file and another project', async () => {
+    const { fileReview, fire } = mountWatching();
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(1));
+    fire({ projectRoot: '/proj', artifactId: 'src/other.ts' });
+    fire({ projectRoot: '/elsewhere', artifactId: 'art_f' });
+    // settle (negative assertion): longer than the 300ms debounce.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(fileReview).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads again when the window is focused, for files the project watcher does not cover', async () => {
+    const { fileReview } = mountWatching();
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(1));
+    fireEvent.focus(window);
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(2));
+  });
+});
