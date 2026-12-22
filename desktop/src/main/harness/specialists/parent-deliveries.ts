@@ -38,6 +38,9 @@ export class ParentDeliveries {
   // Background-command notices: not helper runs, delivered the same way, in memory only.
   private pendingHostNotices = new Map<string, Array<{ text: string; meta?: InjectedMeta }>>();
 
+  // Entries with a delivery pass running. Weak: the mark dies with that chat generation.
+  private draining = new WeakSet<LiveEntry>();
+
   constructor(private host: DeliveryHost) {}
 
   hasWaiting(sessionId: string): boolean {
@@ -57,10 +60,6 @@ export class ParentDeliveries {
 
   /** A helper can finish after its parent was destroyed. */
   clearFallbacks(): void { this.inMemoryFallback.clear(); }
-
-  private report(parentId: string, input: Parameters<typeof formatSpecialistReport>[1]): { text: string; reportPath?: string } {
-    return formatSpecialistReport({ nativeHome: this.host.nativeHome, parent: this.host.get(parentId) }, input);
-  }
 
   private clearFallbackForRun(parentId: string, rec: DelegationRecord): void {
     // A new run may have started; remove only this run's copy.
@@ -164,7 +163,7 @@ export class ParentDeliveries {
     // A path is reused, or `body` rewritten, only when it is known to be the full report: the file was read, or
     // nothing was ever spilled.
     const bodyIsFull = readSucceeded || !rec.reportPath;
-    const spilled = this.report(sessionId, {
+    const spilled = formatSpecialistReport(this.host, {
       parentId: sessionId, childId: rec.childId, specialist, title: rec.title, body: rawBody, concurrentReporters,
       reportPath: readSucceeded ? rec.reportPath : undefined,
       bodyIsFull,
@@ -236,16 +235,16 @@ export class ParentDeliveries {
   async drainDeliveries(sessionId: string, entry: LiveEntry, mode: 'turn' | 'splice' | 'boundary'): Promise<void> {
     // A notice turn has boundaries of its own; items being injected are already marked, so they cannot consume
     // themselves.
-    const outerDrain = entry.deliveryDraining;
+    const outerDrain = this.draining.has(entry);
     if (outerDrain && mode !== 'boundary') return;
-    entry.deliveryDraining = true;
+    this.draining.add(entry);
     try {
       let version: number | undefined;
       do {
         version = entry.deliveryVersion;
         await this.drainDeliveriesInner(sessionId, entry, mode);
       } while (this.host.get(sessionId) === entry && !entry.holdDeliveries && !entry.quiescing && entry.deliveryVersion !== version);
-    } finally { entry.deliveryDraining = outerDrain; }
+    } finally { if (!outerDrain) this.draining.delete(entry); }
   }
 
   private async drainDeliveriesInner(sessionId: string, entry: LiveEntry, mode: 'turn' | 'splice' | 'boundary'): Promise<void> {

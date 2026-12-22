@@ -279,6 +279,7 @@ export const IPC = {
   SYNC_FORCE: 'sync:force',
   SYNC_GET_LOG: 'sync:get-log',
   SYNC_DISMISS_WARNING: 'sync:dismiss-warning',
+  SYNC_START_FRESH: 'sync:start-fresh',
   // Cross-device sync spaces (spec 2026-07-03) — distinct from the legacy sync:* above
   SYNC_SPACES_STATUS: 'syncspaces:status',
   SYNC_SPACES_ENABLE: 'syncspaces:enable',
@@ -440,6 +441,9 @@ export const IPC = {
   SESSION_ATTENTION_SUMMARY: 'session:attention-summary',
   ATTENTION_REPORT: 'attention:report',
   ATTENTION_GET_SUMMARY: 'attention:get-summary',
+  // Card #232: every screen says what it has in front; the computer answers "play the ready sound" to one window and every phone.
+  ATTENTION_PRESENCE: 'attention:presence',
+  ATTENTION_CHIME: 'attention:chime',
   // Settings → Development feature (bug report, contribute, known issues)
   DEV_LOG_TAIL: 'dev:log-tail',
   DEV_DIAGNOSTICS: 'dev:diagnostics',
@@ -1143,6 +1147,8 @@ interface BridgeListeners {
   sessionLive(cb: (live: import('./session-live-types').SessionLive) => void): () => void;
   /** Per-session summaries pushed about every session (one-core R5-3): `{ summaries: { [sessionId]: SessionSummary } }`. */
   sessionSummary(cb: (payload: { summaries: Record<string, import('./session-summary-types').SessionSummary> }) => void): () => void;
+  /** Play the "response ready" sound now (card #232: the computer decides when, once per burst). */
+  attentionChime(cb: () => void): () => void;
   sessionRenamed(cb: (sessionId: string, name: string) => void): BridgeHandler;
   sessionMoved(cb: (payload: { sessionId: string; device?: string; claudeSessionId?: string; projectSlug?: string; projectPath?: string }) => void): BridgeHandler;
   sessionMetaChanged(cb: (sessionId: string, meta: { flag: string; value: boolean }) => void): () => void;

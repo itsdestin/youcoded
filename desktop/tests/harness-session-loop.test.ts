@@ -3652,7 +3652,7 @@ describe('HarnessSession keeps over-limit pictures out of model memory and recov
   const expectStripHeld = (session: HarnessSession) => {
     const history = (session as any).history as any[];
     expect(JSON.stringify(history)).not.toContain('PRIVATE-THOUGHT');
-    expect((session as any).historyOrigins).toHaveLength(history.length);
+    expect((session as any).modelHistory.origins).toHaveLength(history.length);
   };
 
   it('safety net: collapses the offending image to the note, retries ONCE, the turn completes, no tool rerun', async () => {

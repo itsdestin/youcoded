@@ -264,7 +264,7 @@ describe('live facts and the summary', () => {
     r.begin(S);
     expect(r.summary(S)).toMatchObject({ queuedCount: 2 });
     // sync-fix3: no screen read the summary's mode or model, so it carries neither (the fill hands a late screen the chips).
-    expect(Object.keys(r.summary(S)!).sort()).toEqual(['attention', 'awaitingCount', 'hasHistory', 'queuedCount', 'started', 'working']);
+    expect(Object.keys(r.summary(S)!).sort()).toEqual(['attention', 'awaitingCount', 'hasHistory', 'lastMessageAt', 'queuedCount', 'started', 'working']);
     queue = [];
     expect(r.summary(S)!.queuedCount).toBe(0);
   });

@@ -103,7 +103,7 @@ describe('HarnessSession.clearHistory', () => {
 
   function session() {
     const s = new HarnessSession(OPTS as any, async () => new MockLanguageModelV4({ doStream: async () => ({ stream: new ReadableStream({ start(c) { c.close(); } }) as any }) }) as any);
-    (s as any).history = [
+    (s as any).modelHistory.messages = [
       { role: 'user', content: 'q1' },
       { role: 'assistant', content: 'a1' },
     ];

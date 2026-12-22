@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({ sent: new Map<number, Array<{ channel: string; arg
 vi.mock('electron', () => {
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
-  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn() }));
+  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn(), isDestroyed: () => false }));
   return {
     app: { isPackaged: false, getPath: vi.fn(() => '/tmp'), getVersion: vi.fn(() => '0.0.0-test'), whenReady: vi.fn(() => new Promise(() => {})), on: vi.fn(), quit: vi.fn(), setAppUserModelId: vi.fn(), commandLine: { appendSwitch: vi.fn() }, getGPUInfo: vi.fn(() => new Promise(() => {})) },
     ipcMain: { handle: vi.fn(), on: vi.fn() },

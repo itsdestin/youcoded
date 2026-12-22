@@ -195,7 +195,6 @@ export interface LiveEntry {
   // real injections, so a failed write never asks the model twice.
   deliveryVersion?: number;
   injectedReports?: Set<string>;
-  deliveryDraining?: boolean;
   noticeReceipts?: number;
   // Set only on a helper, so destroy() can de-register it without reading disk.
   parentSessionId?: string;

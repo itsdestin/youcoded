@@ -50,7 +50,7 @@ vi.mock('electron', () => {
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
   // A reused writer's focus request focuses its window (ipc-handlers createSession).
-  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn() }));
+  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn(), isDestroyed: () => false }));
   return {
     // whenReady must never resolve — otherwise main.ts runs its entire init chain
     // (createWindow, RemoteServer, SyncService, etc.) which hits unmocked APIs.
@@ -117,6 +117,8 @@ vi.mock('../src/main/harness/native-session-host', () => {
     getHarnessId(_id: string) { return undefined; }
 
     getBinding(_id: string) { return undefined; }
+
+    captureHandoffWriter(_id: string) { return null; }
 
     modelForSession(_id: string) { return undefined; }
     async localModelForSession(_id: string) { return null; }

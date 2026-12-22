@@ -64,7 +64,7 @@ export function appendUserHistory(
   text: string, modelPaths: ModelAttachment[], emit: () => string, appGenerated: boolean,
   imageParts: (paths: ModelAttachment[]) => UserPart[],
   markAppGenerated: (message: ModelMessage) => ModelMessage,
-  history: ModelMessage[], origins: Array<string[] | null>, record: (uuid: string) => void,
+  append: (message: ModelMessage, origins: string[]) => void, record: (uuid: string) => void,
 ): void {
   const parts = imageParts(modelPaths);
   const uuid = emit();
@@ -73,8 +73,7 @@ export function appendUserHistory(
   const message = (parts.length
     ? { role: 'user', content: [{ type: 'text', text }, ...parts] } as ModelMessage
     : { role: 'user', content: text } as ModelMessage);
-  history.push(appGenerated ? markAppGenerated(message) : message);
-  origins.push([uuid]);
+  append(appGenerated ? markAppGenerated(message) : message, [uuid]);
   record(uuid);
 }
 

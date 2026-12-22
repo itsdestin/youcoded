@@ -312,6 +312,9 @@ export class WindowRegistry extends EventEmitter {
     if (this.windows.get(windowId)?.kind === 'main') this.lastFocusedMain = windowId;
   }
 
+  /** The main window used last, else the leader: the ONE window that plays a sound meant for the whole computer (card #232). */
+  getLastFocusedMainId(): number | undefined { return this.lastFocusedMain ?? this.getLeaderId(); }
+
   /** The last-focused main window's selection, else the leader's, else null. */
   getFocusSessionId(): string | null {
     if (this.lastFocusedMain !== undefined) {
