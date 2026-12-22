@@ -45,7 +45,9 @@ export class IntegrationInstaller {
 
   constructor(deps: IntegrationInstallerDeps = {}) {
     this.deps = deps;
-    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+    // Built before the app's channels register: a full disk must not leave a window with nothing behind it.
+    try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); }
+    catch (err) { console.warn('[integrations] could not create the cache folder:', err); }
   }
 
   async listCatalog(): Promise<IntegrationIndex> {

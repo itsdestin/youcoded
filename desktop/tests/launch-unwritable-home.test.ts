@@ -20,6 +20,13 @@ describe('launch on a full or read-only disk', () => {
     expect(() => provider.ensureMigrated()).not.toThrow();
   });
 
+  it('the integrations list is built', async () => {
+    const { IntegrationInstaller } = await import('../src/main/integration-installer');
+    vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+    vi.spyOn(fs, 'mkdirSync').mockImplementation(full as never);
+    expect(() => new IntegrationInstaller()).not.toThrow();
+  });
+
   it('the theme watcher starts', async () => {
     const { startThemeWatcher } = await import('../src/main/theme-watcher');
     vi.spyOn(fs, 'mkdirSync').mockImplementation(full as never);
