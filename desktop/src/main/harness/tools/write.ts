@@ -100,7 +100,19 @@ async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext):
         isError: true,
       };
     }
-    const old = oldBuf ? oldBuf.toString('utf8') : '';
+    // As in Edit: a lenient decode of a legacy encoding would write every unreadable byte back as U+FFFD, for good.
+    let old = '';
+    if (oldBuf) {
+      try { old = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(oldBuf); }
+      catch {
+        return {
+          text: `Write rejected: ${args.file_path} is not valid UTF-8 text (it looks like UTF-16, Latin-1, Windows-1252 or another encoding), `
+            + 'so overwriting it would destroy its special characters. The file was left unchanged. Write a new file under another name, '
+            + 'or change it with a shell command that keeps its encoding.',
+          isError: true,
+        };
+      }
+    }
     // An existing file keeps its line endings and BOM.
     const final = exists ? preserveFormat(old, args.content) : args.content;
     await fs.promises.mkdir(path.dirname(abs), { recursive: true });
