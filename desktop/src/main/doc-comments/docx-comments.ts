@@ -1,6 +1,7 @@
 // Comments inside a Word file: read and write `word/comments.xml`, `commentsExtended.xml` and the
 // ranges in `document.xml`. Runs in the main process (linkedom, no browser DOMParser), so the
 // assistant can use it with no window open.
+import path from 'path';
 import { randomBytes } from 'crypto';
 import JSZip from 'jszip';
 import { elementsByTag, nextRelId, parseXml, writePart } from './ooxml';
@@ -753,7 +754,7 @@ function markPartNames(zip: JSZip, relsXml: string | null): string[] {
   for (const rel of relsXml === null ? [] : elementsByTag(parseXml(relsXml), 'Relationship')) {
     const target = rel.getAttribute('Target');
     if (!target || !/\/(footnotes|endnotes|header|footer)$/.test(rel.getAttribute('Type') ?? '')) continue;
-    const name = target.startsWith('/') ? target.slice(1) : `word/${target}`;
+    const name = target.startsWith('/') ? target.slice(1) : path.posix.join('word', target);
     if (zip.file(name)) names.add(name);
   }
   return [...names];
@@ -867,7 +868,8 @@ function removeCommentExtensionEntries(archive: LoadedArchive, paraId: string): 
 
 function countAttrOccurrences(xml: string, tag: string, attr: string, value: string): number {
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`<${tag}\\b[^>]*\\b${attr}="${escaped}"`, 'g');
+  // XML allows either quote style.
+  const re = new RegExp(`<${tag}\\b[^>]*\\b${attr}=(["'])${escaped}\\1`, 'g');
   return (xml.match(re) ?? []).length;
 }
 

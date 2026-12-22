@@ -63,12 +63,13 @@ const marked = (id: number) =>
   `<w:commentRangeStart w:id="${id}"/>${RUN}<w:commentRangeEnd w:id="${id}"/><w:r><w:commentReference w:id="${id}"/></w:r>`;
 
 // Comment 0 has one reply (comment 1); both are marked in `part`, an unrelated header is not.
-async function threadIn(part: string, root: string, body = marked(0) + marked(1)) {
+async function threadIn(part: string, root: string, body = marked(0) + marked(1), relTarget?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'ycd-delete-marks-'));
   const zip = new JSZip();
   zip.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/><Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml"/></Types>');
   zip.file('word/document.xml', `<w:document ${NS}><w:body><w:p>${RUN}</w:p></w:body></w:document>`);
   zip.file(part, `<${root} ${NS}><w:p>${body}</w:p></${root}>`);
+  if (relTarget) zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="${relTarget}"/></Relationships>`);
   zip.file('word/header9.xml', `<w:hdr ${NS} ><w:p>${RUN}</w:p></w:hdr>`);
   const comment = (id: number, pid: string) =>
     `<w:comment w:id="${id}" w:author="P" w:date="2026-01-01T00:00:00Z"><w:p w14:paraId="${pid}"><w:r><w:t>Text.</w:t></w:r></w:p></w:comment>`;
@@ -141,5 +142,26 @@ describe('deleting a comment whose reference shares its run with content', () =>
   it('removes a run that holds only its properties and the mark', async () => {
     const { documentXml } = await deleteFrom(`${RUN}<w:r>${PROPS}${MARK}</w:r>`);
     expect(documentXml).not.toContain('CommentReference');
+  });
+});
+
+// XML allows either quote style, and a relationship may point outside `word/`.
+describe('deleting a comment whose marks are written unusually', () => {
+  const single = marked(0).replace(/w:id="0"/g, "w:id='0'");
+
+  it.each([
+    ['word/header1.xml', 'w:hdr', undefined],
+    ['other/top.xml', 'w:hdr', '../other/top.xml'],
+  ])('removes single-quoted marks from %s', async (part, root, relTarget) => {
+    const { target, finish } = await threadIn(part, root, single, relTarget);
+    expect(await deleteDocxComment({ absolutePath: target, path: 'f.docx', id: 'w-0' })).toEqual({ ok: true });
+    const { after } = await finish();
+    expect(after.part).not.toMatch(/comment(RangeStart|RangeEnd|Reference)/);
+  });
+
+  it('refuses when a single-quoted mark would be left behind', async () => {
+    const { result, unchanged } = await deleteFrom(RUN + "<!-- <w:commentReference w:id='0'/> -->");
+    expect(result).toEqual({ ok: false, error: 'verify-failed' });
+    expect(unchanged).toBe(true);
   });
 });
