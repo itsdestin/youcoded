@@ -262,7 +262,7 @@ describe('a chat opened where its assistant never was', () => {
 describe('every tool has a switch or is harmless', () => {
   it('a new tool must be put in a group, or named here', () => {
     const grouped = new Set(TOOL_GROUPS.flatMap((g) => g.tools));
-    const harmless = ['TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink', 'Skill', 'Task', 'ModelSearch', 'NotifyUser'];
+    const harmless = ['TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink', 'ProposeAutomation', 'Skill', 'Task', 'ModelSearch', 'NotifyUser'];
     const loose = [...NATIVE_TOOL_NAMES, ...CONDITIONAL_TOOL_NAMES].filter((n) => !grouped.has(n) && !harmless.includes(n));
     expect(loose).toEqual([]);
   });

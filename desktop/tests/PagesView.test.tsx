@@ -95,16 +95,22 @@ describe('Pages first-run placement', () => {
     expect(await screen.findByText('Pages are little apps you describe')).toBeInTheDocument();
     expect(screen.queryByText('No page selected')).not.toBeInTheDocument();
     expect(screen.queryByText('No pages yet. Create one below.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Make a page' }));
+    // The card's one button is "Add a page": it opens the three choices; the first of them is the old "Make a page".
+    expect(screen.queryByRole('button', { name: 'Make a page' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a page' }));
+    expect(onCreatePage).not.toHaveBeenCalled();
+    expect(screen.getByText('Create a page')).toBeInTheDocument();
+    expect(screen.getByText(/marketplace/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Create a page/ }));
     expect(onCreatePage).toHaveBeenCalledOnce();
   });
 
-  it('hides the empty sidebar and offers only Make a page', async () => {
+  it('hides the empty sidebar and offers only Add a page', async () => {
     snapshot.current.pages = [];
     mount();
     await screen.findByText('Pages are little apps you describe');
     expect(document.querySelector('.screen-pane--panel')).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Make a page' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Add a page' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Manage pages' })).not.toBeInTheDocument();
   });
 
@@ -122,7 +128,7 @@ describe('Pages first-run placement', () => {
     mount(true);
     const manager = screen.getByRole('heading', { name: 'Manage pages' }).closest('.fixed')!;
     expect(manager).not.toHaveTextContent('Pages are little apps you describe');
-    expect(manager).toHaveTextContent('Make a page');
+    expect(manager).toHaveTextContent('Add a page');
   });
 });
 

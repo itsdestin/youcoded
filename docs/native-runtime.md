@@ -1161,6 +1161,10 @@ cap is gone). `BashOutput` reads new output since the last look (or lists this c
   refuses to read `.kind` off the union at all. KillShell's own result is its notice (none sent);
   a user Stop IS reported; conversation-closed / app-quit have no session left to tell.
   <!-- verify: {"path": "youcoded/desktop/src/main/harness/harness-session.ts", "contains": "shell-complete"} -->
+- **Leftovers (`server &`).** A second after the shell exits, a process group still holding the
+  output is adopted as a run that follows the group. Only Stop or KillShell ends it: chat close and
+  quit leave it alone, because it may be an app with unsaved work. The call's administrator access
+  ends with the shell, not with the leftover.
 - **`BashOutput` is exempt from the doom-loop window and capped at 8 reads per turn (D7)** —
   a poll is supposed to repeat; the flat cap covers the chatty-build case the old
   "three empty checks" idea missed. Both companions are always-allowed (`rulesForMode`).

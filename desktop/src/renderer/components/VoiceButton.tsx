@@ -122,6 +122,10 @@ function Spinner() {
   );
 }
 
+// Failures the app words itself, safe to show as the card's sentence; anything else stays under Details behind the
+// general one. A phone adds its error's name in brackets, which goes under Details too.
+const OWN_REASON = /^(?:Voice typing is already listening in another YouCoded window\. Stop it there first\.|Voice stopped because the microphone stopped sending sound\.|Voice stopped responding — nothing came back for \d+ seconds\. The microphone was closed\.|Your phone's speech recognition stopped responding\. Anything it had already heard is in the box\.|(?:Your phone's speech recognition [^().]+\.|Your phone could not record from the microphone\.|Microphone permission was not granted\.)(?= \(ERROR_))/;
+
 const firstLine = (t: string) => t.split('\n')[0];
 const restLines = (t: string) => t.split('\n').slice(1).join('\n').trim();
 
@@ -221,9 +225,8 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   const handleClick = (fromMenu = false) => {
     if (longPressed.current) { longPressed.current = false; return; }   // the press that opened the menu must not also start listening
     if (menu && !fromMenu) { setMenu(false); return; }
-    if (error) { setOpen((v) => !v); return; }
-    // With a "nothing was heard" card up, the mic means try again.
-    if (notice && state === 'ready' && !listening) { onClearError(); setOpen(false); onStart(); return; }
+    // After a failed dictation, or a "nothing was heard" card, the mic means try again.
+    if ((error || notice) && state === 'ready' && !listening) { onClearError(); setOpen(false); onStart(); return; }
     if (state === 'ready') {
       if (listening) onStop(); else onStart();
       return;
@@ -236,7 +239,7 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   const downloadFailed = !!error && state === 'needs-download';
 
   const label = downloadFailed ? 'Voice download failed — see why'
-    : error ? 'Voice stopped — see why'
+    : error ? (state === 'ready' && !listening ? 'Voice stopped — tap to try again' : 'Voice stopped — see why')
     : notice && !listening ? 'Nothing was heard — tap to try again'
     : listening ? 'Stop listening'
     : phase === 'finishing' ? 'Finishing…'
@@ -290,14 +293,16 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
       </>
     );
   } else if (error) {
+    const own = OWN_REASON.exec(error)?.[0];
     card = (
       <>
         <p className="text-xs font-semibold text-fg mb-1.5">Voice stopped</p>
         {/* The message can carry exit codes and engine output, so it goes under Details. */}
-        <p className="text-2xs text-fg-2 leading-snug">Voice input stopped before it finished.</p>
-        <ErrorDetails text={error} className="mt-2" />
+        <p className="text-2xs text-fg-2 leading-snug">{own ?? 'Voice input stopped before it finished.'}</p>
+        {own !== error && <ErrorDetails text={error} className="mt-2" />}
         <div className="flex justify-end gap-2 mt-3">
           <Button variant="secondary" size="sm" onClick={() => { onClearError(); setOpen(false); }}>Dismiss</Button>
+          <Button variant="primary" size="sm" onClick={() => { onClearError(); setOpen(false); onStart(); }}>Try again</Button>
         </div>
       </>
     );

@@ -16,7 +16,7 @@ const DIR = 'assistants';
 const MAX_FILE_BYTES = 200_000;
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Listed in every saved file and never switchable: they read nothing and change nothing on their own. */
-const ALWAYS_ON = ['TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink'];
+const ALWAYS_ON = ['TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink', 'ProposeAutomation'];
 /** File names Windows keeps for itself: writing `con.json` there fails. */
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|com\d|lpt\d)$/;
 

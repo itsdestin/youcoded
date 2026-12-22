@@ -119,6 +119,15 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'pages-programs', name: 'Pages that run programs or connect a bank', group: 'Chat, files and projects',
     channels: ['pages:plaid', 'pages:run-program', 'pages:stop-programs'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell is a guess: nobody has tried a program-running page on a phone.' },
+  { id: 'automations', name: 'Automations (the assistant doing a job on a schedule or from a page button)', group: 'Chat, files and projects',
+    channels: ['automations:'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: false,
+    note: 'Open to a browser and a paired phone (Destin, step 4 after-build deck, Q-phones, 2026-12-02: full parity); the run itself happens on the computer. Not tried in the phone app or on a phone-sized screen.' },
+  { id: 'pages-delete', name: 'Delete a page', group: 'Chat, files and projects',
+    channels: ['pages:delete'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: false,
+    note: 'Open to a browser and a paired phone (same decision). Not tried in the phone app.' },
+  { id: 'pages-folder', name: 'Choose the folder a page may use', group: 'Chat, files and projects',
+    channels: ['pages:choose-folder', 'pages:set-folder'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
+    note: 'Uses the computer\'s own folder chooser, and the folder is on the computer. The phone-app cell is a guess: not tried on a phone.' },
 
   // ── Your own assistants ────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'own-assistants', name: 'Make, change and delete your own assistants', group: 'Setup and settings',
@@ -127,6 +136,10 @@ export const DEVICE_TABLE: DeviceRow[] = [
     note: 'The files live on the computer or phone that made them; a paired phone or browser lists and picks them only. Not tried on a phone.' },
 
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'edit-specialists', name: 'Create, change or delete your own specialists (helpers)', group: 'Setup and settings',
+    channels: ['specialists:read', 'specialists:save', 'specialists:delete'], apis: [], capability: 'openInOs',
+    doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'These files decide what a helper may do, so only the computer’s own window writes them.' },
   { id: 'voice-typing', name: 'Speak your message (voice typing)', group: 'Voice',
     channels: ['voice:status', 'voice:download', 'voice:start', 'voice:stop', 'voice:cancel', 'voice:mic-access', 'voice:audio'], apis: ['voice'],
     doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,

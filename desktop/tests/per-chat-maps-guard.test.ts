@@ -23,7 +23,7 @@ const LISTS: Record<string, Record<string, string>> = {
     live: F, modelRefs: 'exempt: keyed by model, released per chat', specialistMetaByChildId: F,
     modeFor: 'exempt: one short word per chat, kept on purpose so the chosen mode survives close and resume',
     rememberedFor: F, childrenOf: F, takenNamesOf: F, specialistSlots: F, activeWriterChild: F, specialistSpawnCounts: F,
-    presetFor: F, lastQueueAnnounced: F, destroying: 'exempt: holds a teardown only while it runs',
+    presetFor: F, pageNotes: F, lastQueueAnnounced: F, destroying: 'exempt: holds a teardown only while it runs',
   },
 };
 
