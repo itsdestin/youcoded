@@ -12,13 +12,15 @@ vi.mock('../src/main/mcp-reconciler', () => ({ reconcileMcp: vi.fn(async () => {
 vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 vi.mock('electron', () => ({ app: { getVersion: () => '1.0.0', getPath: () => '/tmp' }, ipcMain: {}, BrowserWindow: { getAllWindows: () => [] } }));
 
-const wizard = vi.hoisted(() => ({ usable: true, marked: vi.fn(async () => {}), built: 0 }));
+const wizard = vi.hoisted(() => ({ usable: true, marked: vi.fn(async () => {}), built: 0, checks: 0, detectAuth: null as null | (() => Promise<{ installed: boolean }>) }));
 vi.mock('../src/main/first-run', () => ({
-  setupIsUsable: vi.fn(async () => wizard.usable),
+  setupIsUsable: vi.fn(async (io: { detectAuth: () => Promise<{ installed: boolean }> }) => { wizard.checks++; wizard.detectAuth = io.detectAuth; return wizard.usable; }),
+  setupDownloadPending: () => false,
   markSetupCompleted: wizard.marked,
   FirstRunManager: class { step = ''; constructor() { wizard.built++; } forceStep(s: string) { this.step = s; } getState() { return { currentStep: this.step }; } },
 }));
-vi.mock('../src/main/prerequisite-installer', () => ({ detectAuth: vi.fn() }));
+const cliAuth = vi.hoisted(() => vi.fn(async () => ({ installed: false })));
+vi.mock('../src/main/prerequisite-installer', () => ({ detectAuth: cliAuth }));
 
 const { runLaunchChores, createLateFirstRun } = await import('../src/main/launch-chores');
 
@@ -58,8 +60,27 @@ describe('runLaunchChores', () => {
 });
 
 describe('createLateFirstRun', () => {
-  const make = (onReopened = vi.fn()) => createLateFirstRun({
+  const make = (onReopened = vi.fn(), over: Partial<Parameters<typeof createLateFirstRun>[0]> = {}) => createLateFirstRun({
     side: 'Main', chatgptAuth: {} as never, hasUsableProvider: async () => true, antigravitySignedInLastTime: async () => false, onReopened,
+    claudeAccount: { status: async () => ({ state: 'signed-out' as const }) }, ...over,
+  });
+
+  it('askNow starts the check at launch, and the window\'s question shares it', async () => {
+    wizard.usable = true; wizard.checks = 0;
+    const late = make(vi.fn(), { askNow: true });
+    await late.getState();
+    await late.getState();
+    expect(wizard.checks).toBe(1);
+  });
+
+  it('runs `claude auth status` a second time only when the shared reader does not say signed in', async () => {
+    wizard.usable = true;
+    await make(vi.fn(), { claudeAccount: { status: async () => ({ state: 'signed-in' as const, apiKey: false }) } }).getState();
+    await expect(wizard.detectAuth!()).resolves.toEqual({ installed: true });
+    expect(cliAuth).not.toHaveBeenCalled();
+    await make(vi.fn(), { claudeAccount: { status: async () => ({ state: 'unknown' as const }) } }).getState();
+    await wizard.detectAuth!();
+    expect(cliAuth).toHaveBeenCalledTimes(1);
   });
 
   it('answers COMPLETE and opens no wizard when a session can start', async () => {

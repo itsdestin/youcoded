@@ -6,10 +6,15 @@ import { useEscClose } from '../../hooks/use-esc-close';
 import { Button, CloseButton, LoadingState, ScreenError, SectionLabel, Tooltip } from '../ui';
 import type { PageSummary } from '../../../shared/pages-types';
 import { MAX_PINNED_PAGES } from '../../../shared/pages-types';
-import { EditGlyph, PageGlyph, PagesIcon, PinGlyph } from './page-icons';
+import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
 import { usePages, setPagePinned, refreshPages } from './use-pages';
-import { PageConnectionsDialog } from './page-connections';
+import { PageSettingsDialog } from './PageSettings';
+import { CogIcon } from '../project-view/icons';
+import { isWorkbenchMode } from '../../workbench-mode';
+// WHY: sharing designs (workbench-only switch; each renders null otherwise).
+import { AddPageButton } from './sharing/PageAdd';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { useDrawnSlot } from './sharing/share-drawing-tray';
 // Retry reloads the window, so open Office documents save first.
 import { reloadAfterOfficeSave } from '../office/office-store';
 
@@ -27,9 +32,12 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
   useEscClose(open, () => dispatch({ type: 'PAGES_VIEW_CLOSED' }));
   const { pages, loaded, failed, pinnedTotal } = usePages();
   useEffect(() => { if (open) void refreshPages(); }, [open]);
-  const [connectionsFor, setConnectionsFor] = useState<string | null>(null);
-  useScreenOpen('pages/library/connections', () => setConnectionsFor('page-headlines'));
-  useScreenOpen('pages/library/edit', () => { const p = pages.find((x) => x.id === 'page-paint') ?? pages[0]; if (p) onEditPage(p); });
+  const [settingsFor, setSettingsFor] = useState<string | null>(null);
+  // WHY (pages sharing, round 4 drawings): the photo-only build can draw a notice above the list. Always null in the real app.
+  const drawnTop = useDrawnSlot('pages-top');
+  // Photo-only build: `shoot` opens a page's settings (`?pagesSettings=<id>` picks
+  // which fixture page).
+  useScreenOpen('pages/library/settings', () => setSettingsFor((isWorkbenchMode() && new URLSearchParams(location.search).get('pagesSettings')) || 'page-headlines'));
   if (!open) return null;
 
   const close = () => dispatch({ type: 'PAGES_VIEW_CLOSED' });
@@ -45,7 +53,7 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
   }
   const pinnedCount = pinnedTotal ?? pages.filter((p) => p.pinned).length; // hidden Office pins count too
   // By id, so the dialog follows the live list.
-  const connectionsPage = pages.find((p) => p.id === connectionsFor) ?? null;
+  const settingsPage = pages.find((p) => p.id === settingsFor) ?? null;
 
   return (
     // z-50: above the page view (z-40).
@@ -57,9 +65,10 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
           Manage pages
         </h2>
         <div className="flex-1" />
-        <Button variant="primary" size="sm" onClick={onMakePage} className="shrink-0">
-          Make a page
-        </Button>
+        {/* WHY (pages sharing, approved Add a page popup): one "Add a page" button with three choices replaces "Make a page"; the first
+            choice is the old Make a page. The side list's button opens the same popup. */}
+        <AddPageButton registerScreen onCreate={onMakePage}
+          render={(open) => <Button variant="primary" size="sm" onClick={open} className="shrink-0">Add a page</Button>} />
         <Button
           variant="ghost"
           onClick={close}
@@ -78,6 +87,7 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
 
       <main className="scroll-mask flex-1 overflow-y-auto min-h-0">
         <div className="w-full max-w-6xl mx-auto px-2 sm:px-4 py-4 flex flex-col gap-6">
+          {drawnTop}
           {!loaded && <LoadingState what="pages" />}
           {loaded && failed && (
             <ScreenError
@@ -89,27 +99,28 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
           {loaded && !failed && builtin.length > 0 && (
             <Section label="Built in">
               {builtin.map((p) => (
-                <PageCard key={p.id} page={p} onOpen={() => openPage(p.id)} onEdit={() => onEditPage(p)} onConnections={() => setConnectionsFor(p.id)} pinFull={pinnedCount >= MAX_PINNED_PAGES} />
+                <PageCard key={p.id} page={p} onOpen={() => openPage(p.id)} onSettings={() => setSettingsFor(p.id)} pinFull={pinnedCount >= MAX_PINNED_PAGES} />
               ))}
             </Section>
           )}
           {loaded && !failed && personal.length > 0 && (
             <Section label="Personal">
               {personal.map((p) => (
-                <PageCard key={p.id} page={p} onOpen={() => openPage(p.id)} onEdit={() => onEditPage(p)} onConnections={() => setConnectionsFor(p.id)} pinFull={pinnedCount >= MAX_PINNED_PAGES} />
+                <PageCard key={p.id} page={p} onOpen={() => openPage(p.id)} onSettings={() => setSettingsFor(p.id)} pinFull={pinnedCount >= MAX_PINNED_PAGES} />
               ))}
             </Section>
           )}
           {loaded && !failed && [...byProject.entries()].map(([name, list]) => (
             <Section key={name} label={name}>
               {list.map((p) => (
-                <PageCard key={p.id} page={p} onOpen={() => openPage(p.id)} onEdit={() => onEditPage(p)} onConnections={() => setConnectionsFor(p.id)} pinFull={pinnedCount >= MAX_PINNED_PAGES} />
+                <PageCard key={p.id} page={p} onOpen={() => openPage(p.id)} onSettings={() => setSettingsFor(p.id)} pinFull={pinnedCount >= MAX_PINNED_PAGES} />
               ))}
             </Section>
           ))}
         </div>
       </main>
-      <PageConnectionsDialog page={connectionsPage} onClose={() => setConnectionsFor(null)} onConnect={(id) => { setConnectionsFor(null); openPage(id); }} />
+      <PageSettingsDialog page={settingsPage} onClose={() => setSettingsFor(null)} onConnect={(id) => { setSettingsFor(null); openPage(id); }}
+        onEdit={(p) => { setSettingsFor(null); onEditPage(p); }} />
     </div>
   );
 }
@@ -123,7 +134,7 @@ function Section({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-function PageCard({ page, onOpen, onEdit, onConnections, pinFull }: { page: PageSummary; onOpen: () => void; onEdit: () => void; onConnections: () => void; pinFull: boolean }) {
+function PageCard({ page, onOpen, onSettings, pinFull }: { page: PageSummary; onOpen: () => void; onSettings: () => void; pinFull: boolean }) {
   // The pin sits inside the card button, so it stops propagation; always visible.
   const cannotPin = !page.pinned && pinFull;
   const connectionCount = page.connections?.length ?? 0;
@@ -145,16 +156,17 @@ function PageCard({ page, onOpen, onEdit, onConnections, pinFull }: { page: Page
           </Tooltip>
           <div className="text-xs text-fg-muted line-clamp-2">{page.description}</div>
         </div>
-        {/* Built-in pages are part of the app. */}
-        {page.home.kind !== 'builtin' && <Tooltip text="Edit in chat" placement="bottom">
+        {/* One Page settings window per page (Edit in chat lives in it). Built-in pages are part of the app. */}
+        {page.home.kind !== 'builtin' && <Tooltip text="Page settings" placement="bottom">
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label={`Edit ${page.name} in chat`}
-            onClick={(e) => { e.stopPropagation(); onEdit(); }}
+            aria-label={`Settings for ${page.name}`}
+            data-page-settings-button
+            onClick={(e) => { e.stopPropagation(); onSettings(); }}
           >
             {/* The Button owns its own text colour. */}
-            <span className="text-fg-muted"><EditGlyph /></span>
+            <span className="text-fg-muted"><CogIcon size={16} /></span>
           </Button>
         </Tooltip>}
         <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">
@@ -184,7 +196,7 @@ function PageCard({ page, onOpen, onEdit, onConnections, pinFull }: { page: Page
               variant="ghost"
               size="sm"
               data-page-connections-link
-              onClick={(e) => { e.stopPropagation(); onConnections(); }}
+              onClick={(e) => { e.stopPropagation(); onSettings(); }}
             >
               {connectionCount === 1 ? '1 connection' : `${connectionCount} connections`}
             </Button>

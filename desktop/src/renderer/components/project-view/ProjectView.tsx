@@ -600,7 +600,9 @@ export function ProjectView(props: ProjectViewProps) {
   // "+ Add file" brings the file INTO the folder being browsed.
   const importFiles = async () => {
     if (!activeProject) return;
-    const paths: string[] = await window.claude.dialog.openFile();
+    let paths: string[];
+    try { paths = await window.claude.dialog.openFile(); }
+    catch (err) { announceFailed('open the file picker', err); return; }
     if (!paths || paths.length === 0) return;
     const collisions = await computeImportCollisions(paths);
     setPendingImport({ sources: paths, collisions });

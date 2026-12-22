@@ -291,6 +291,12 @@ export function bridgeMethods(wire: BridgeWire) {
       open: (req: Req<'browser:open'>) => call('browser:open', req),
       selection: (sessionId: string) => call('browser:selection', { sessionId }),
     },
+    // Computer alerts (Settings → Notifications). Screens offer them only when capabilities.systemAlerts.
+    alerts: {
+      get: () => call('alerts:get'),
+      set: (patch: Req<'alerts:set'>) => call('alerts:set', patch),
+      test: () => call('alerts:test'),
+    },
     performance: {
       get: (): Promise<PerformanceConfigSnapshot> => call('performance:get-config'),
       set: (preferPowerSaving: boolean): Promise<{ ok: true }> => call('performance:set-config', { preferPowerSaving }),
@@ -321,6 +327,8 @@ export function bridgeMethods(wire: BridgeWire) {
       setContextPreferences: (patch: Req<'native:set-context-preferences'>['patch']) => call('native:set-context-preferences', { patch }),
       getStepGuard: () => call('native:get-step-guard'),
       setStepGuard: (value: number | null) => call('native:set-step-guard', { value }),
+      getSpendPause: () => call('native:get-spend-pause'),
+      setSpendPause: (value: number | null) => call('native:set-spend-pause', { value }),
       sessionsList: () => call('native:sessions-list'),
       // The card's Stop button; {ok, reason} ends "Stopping…". Not gated on `supported`: a phone stops a command
       // running on the computer.
@@ -367,6 +375,8 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      findFiles: (folder: string, query: string) => call('fs:find-files', { folder, query }),
+      savePastedText: (text: string) => call('fs:save-pasted-text', { text }),
     },
     arcade: {
       status: () => call('arcade:status'),
@@ -387,6 +397,9 @@ export function bridgeMethods(wire: BridgeWire) {
       setDelegatedModel: (tier: 'budget' | 'frontier', binding: { providerId: string; modelId: string } | null) => call('specialists:delegated-set', { tier, binding }),
       steer: (sessionId: string, childId: string, text: string) => call('specialists:steer', { sessionId, childId, text }),
       interrupt: (sessionId: string, childId: string) => call('specialists:interrupt', { sessionId, childId }),
+      read: (id: string, cwd?: string) => call('specialists:read', { id, cwd }),
+      save: (request: Req<'specialists:save'>) => call('specialists:save', request),
+      delete: (id: string, cwd?: string) => call('specialists:delete', { id, cwd }),
     },
     engine: {
       status: (): Promise<unknown> => call('engine:status'),
