@@ -326,7 +326,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures
   const sendRef = useRef<(force?: boolean) => void>(() => {});
-  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean) | null>(null);
+  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean | 'keep-files') | null>(null);
 
   /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
   const draftOf = (id: string): { text: string; attachments: string[] } => {
@@ -340,6 +340,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     draftsRef.current.set(id, { text: draft.text, attachments: chipsFor(draft.attachments) });
     writeComposerDraft(`composer:${id}`, draft);
   };
+  // Through a ref: a send that fails later must write by where the person is NOW, not where they were at Send.
+  const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
+  returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id)));
   useImperativeHandle(ref, () => ({
     queueDraftSnapshot: () => draftAuthority.current.snapshot(),
     fillQueuedDraftIfCurrent: (before,draftText,paths) => {
@@ -389,7 +392,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (fromId === sessionId) movedDraftFromRef.current = fromId;
       draftsRef.current.delete(fromId);
     },
-    returnToDraft: (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id))),
+    returnToDraft: (id, words, files) => returnToDraftRef.current(id, words, files),
     // Same placement as the initialInput prefill above, so an edited queued message is ready to review/send.
     fillDraft: (sentText: string, paths?: string[]) => {
       // A native queued message with files comes back as words (sent form) + chips, so reference markers become
@@ -675,9 +678,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
 
   // Returns true when the message was consumed (input can clear), false when
-  // the send was refused and the draft should stay in the input bar.
+  // the send was refused and the draft should stay in the input bar, 'keep-files' when only the words went.
   const sendMessage = useCallback(
-    (message: string, files: Attachment[] = [], force = false): boolean => {
+    (message: string, files: Attachment[] = [], force = false): boolean | 'keep-files' => {
       // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
       // now, with a send id the restarted chat's real send reuses (submit-outgoing `sendId`); App starts the chat.
       if (onSendInstead) {
@@ -765,8 +768,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const route = routeSlashResult(provider, dispatchResult);
       if (route.via === 'native') {
         const compactionOperationId = getSessionState?.(sessionId)?.compactionPending?.id; // WHY: capture before awaiting IPC.
-        void runNativeSlashAction(route.action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId });
-        return true;
+        const run = runNativeSlashAction(route.action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId });
+        if (route.action.kind !== 'invoke-skill') return true;
+        // A skill that did not start (mistyped name, a reply still running) has explained itself; give the words back.
+        void run.then((started) => { if (!started) returnToDraftRef.current(sessionId, message, files.map((f) => f.path)); });
+        return 'keep-files'; // a skill cannot take attachments, so they stay in the box
       }
       if (route.via === 'pty') {
         // Selected commands change Claude's own state through the mod; all other commands keep the existing PTY path.
@@ -856,6 +862,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     heldSendIdRef.current = undefined;
     // WHY: Compact, Clear and the usage card are carried out, not sent, and draw no message in an open Antigravity chat; the past chat had drawn one.
     if (ok && noSend && provider === 'antigravity') dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
+    if (ok === 'keep-files') returnToDraftRef.current(sessionId, '', held.paths);
     if (!ok) {
       dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
       // Ahead of what was typed since, files included. WHY the refs: this can run in the same commit that switched chats, when the textarea
@@ -910,14 +917,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // anyway" override, which re-enters here past the gate (see sendMessage).
     // WHY guard here, not only on the button: Enter, form submit, global keys,
     // and the pending-prompt retry all reach this path. No override grants freshness.
-    if (sendBlocked || !sendMessage(withWrittenCopies(currentText, attachments), attachments, force)) return;
+    const sent = !sendBlocked && sendMessage(withWrittenCopies(currentText, attachments), attachments, force);
+    if (!sent) return;
     // The message has gone, so the dictation behind it goes too, or the unsettled grey words are sent AND left
     // in the box to be re-typed. `cancel` emits nothing (voice-types.ts), so no late words arrive.
     setVoiceTail('');
     voiceBaseRef.current = '';
     if (voicePhaseRef.current !== 'idle') void voiceCancelRef.current();
     setText('');
-    setAttachments([]);
+    if (sent !== 'keep-files') setAttachments([]);
     draftsRef.current.delete(sessionId); // Clear stored draft after sending
     clearRecoveryDraft(`composer:${sessionId}`);
     onCloseDrawer?.();
