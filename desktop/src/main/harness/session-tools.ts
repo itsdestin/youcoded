@@ -7,6 +7,7 @@ import type { NativeTool } from './tools/types';
 import { syncBrowserTools } from './tools/browser';
 import { syncMediaTools } from './tools/media';
 import { syncPlanTool } from './tools/exit-plan';
+import { syncDocumentTool } from './tools/make-document';
 import { syncNotifyTool } from './tools/notify-user';
 import { createSkillTool } from './tools/skill';
 import { createTaskTool } from './tools/task';
@@ -110,6 +111,8 @@ export class SessionTools {
     syncBrowserTools(this.byName, !!this.opts.toolServices?.browser && fullSession);
     syncNotifyTool(this.byName, !this.opts.isSpecialistChild && this.profile().runsHere === false);
     syncMediaTools(this.byName, !!this.opts.toolServices?.media && fullSession);
+    // An assistant that may not write files may not make documents either.
+    syncDocumentTool(this.byName, !!this.opts.toolServices?.documents && fullSession && this.byName.has('Write'));
     this.syncMcpTools();
     syncPlanTool(this.byName, !this.opts.isSpecialistChild && !!this.opts.plan?.active());
     // Small models get shorter wording.

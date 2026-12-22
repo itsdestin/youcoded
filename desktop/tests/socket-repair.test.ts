@@ -9,7 +9,8 @@ import { relistenIfDeleted } from '../src/main/socket-repair';
 
 const servers: net.Server[] = [];
 const dirs: string[] = [];
-const tempDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-sr-')); dirs.push(d); return d; };
+// macOS cuts a socket path off past 103 bytes, and the run's own temp folder there is already that long.
+const tempDir = () => { const d = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'yc-sr-')); dirs.push(d); return d; };
 const listen = (p: string) => new Promise<net.Server>((resolve) => { const s = net.createServer(); servers.push(s); s.listen(p, () => resolve(s)); });
 const connects = (p: string) => new Promise<boolean>((resolve) => {
   const c = net.createConnection(p, () => { c.end(); resolve(true); });
