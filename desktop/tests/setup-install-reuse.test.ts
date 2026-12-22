@@ -23,5 +23,4 @@ describe('setup', () => {
     await installClaude(); // a finished install is not remembered
     expect(h.ensure).toHaveBeenCalledTimes(2);
   });
-
 });
