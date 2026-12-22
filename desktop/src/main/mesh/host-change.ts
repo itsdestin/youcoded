@@ -18,7 +18,7 @@ import type { ControlLog, ParsedEntry, Decision, DecisionTools } from './control
 import type { ClaimBody, DeletedBody, ReleasedBody, RelationBody, RestoredBody, TakeoverBody } from './control/entries';
 import type { DecideRoster } from './control/decide';
 import { planRelation } from './control/combine';
-import { pointToKeep } from './real-prompt';
+import { carriedOn, pointToKeep } from './real-prompt';
 import { combineHeadFor, scanCombine, type LineSource } from './control/combine-chain';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -77,6 +77,10 @@ export class HostChange {
   }
 
   // ---------------------------------------------------------------- actions
+  async #heldPast(chat: string, hostHex: string | null, lines: number): Promise<boolean> {
+    for (const c of (await this.copies(chat)).filter((x) => x.writer === hostHex)) if (await carriedOn(this.#d.store, c.local, lines, chat.startsWith('native:') ? 'native' : 'claude-code')) return true;
+    return false;
+  }
   /** "Continue here" / the chip: make THIS device the host. The point is this device's last finished reply of the host's copy. Throws by name when it must not. */
   async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: FinalCopy; finalWaitMs?: number } = {}): Promise<string> {
     const d = await this.decision(chat);
@@ -112,6 +116,9 @@ export class HostChange {
       const f = o.final ?? { v: '', ...sealed! };
       const until = now() + (o.finalWaitMs ?? FINAL_WAIT_MS);
       for (;;) {
+        // WHY a seal is dropped once the holder's copy has gone past it (a move that failed after sealing, then more turns): the newer turns come too, by the ordinary rule. Only for a seal found in the log: a head the
+        // holder names in this move is current by definition. If the newer lines never reached this device, nothing here can know of them: the copy it holds is all any rule could take, and the rest stays with the holder.
+        if (!o.final && sealed && await this.#heldPast(chat, hostHex, sealed.lines)) { sealed = null; break; }
         // a named copy is looked for by its version; a seal names no version, so any copy the host wrote that holds the sealed lines will do
         const c = (await this.copies(chat)).find((x) => (f.v ? toHex(x.wire) === f.v : x.writer === hostHex));
         if (c) { const h = await this.#d.store.head(c.local); if (h.lines >= f.lines && (await this.#d.store.hashAt(c.local, 0, f.lines)) === f.hash) { copy = c; break; } }

@@ -11,14 +11,14 @@ import type { ReplyState } from '../../src/main/mesh/store/classify';
 const u1 = L.user('plan the trip'); const a1 = L.assistantText('here is a plan', 'msg_1'); const u2 = L.user('and the hotel'); const a2 = L.assistantText('book the central one', 'msg_2');
 
 describe('the takeover point', () => {
-  it('keeps every line through the last finished reply (the reply itself included)', async () => {
+  it('keeps the last finished reply and the person\'s message after it', async () => {
     const n = new SimNet(2); const [A, B] = n.devs;
     A.setOwn([u1, a1, u2, a2, L.user('and the car')]); // the third question has no answer yet: unfinished
     B.setOwn([u1, a1, u2, a2, L.user('and the car')]);
     A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
     await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true });
     const take = [...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number };
-    expect(take.atLines).toBe(4); // user, answer, user, answer: the finished reply is kept, the unanswered question is not
+    expect(take.atLines).toBe(5); // user, answer, user, answer, and the question not yet answered (it may have been stopped before anything came back)
   });
   it('a chat with no finished reply is taken over at the end of its last whole line (the person\'s own messages), never at line 0', async () => {
     const n = new SimNet(2); const [A, B] = n.devs;
@@ -74,12 +74,12 @@ describe('the takeover point', () => {
     expect([...A.entries.values()].filter((e) => e.body?.kind === 'takeover').map((e) => (e.body as { atLines: number }).atLines)).toEqual([3, 3]);
   });
   it('a device that drops off with no seal keeps the old rule: a reply still being written does not cross', async () => {
-    const half = Buffer.from(JSON.stringify({ type: 'assistant', uuid: 'h-1', message: { id: 'msg_h', role: 'assistant', stop_reason: null, content: [{ type: 'text', text: 'half' }] } }) + '\n');
+    const half = Buffer.from(JSON.stringify({ type: 'assistant', uuid: 'h-1', message: { id: 'msg_h', role: 'assistant', model: 'synthetic-model-1', stop_reason: null, content: [{ type: 'text', text: 'half' }] } }) + '\n');
     const n = new SimNet(2); const [A, B] = n.devs;
     A.setOwn([u1, a1, u2, half]); B.setOwn([u1, a1, u2, half]);
     A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
     await B.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
-    expect(([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines).toBe(2);
+    expect(([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines).toBe(2); // as before: neither the half reply nor its question
   });
   // With no confirmed finished reply the cut is right after the LAST REAL PROMPT: nothing the old device may still be writing crosses.
   const cutFor = async (own: Buffer[]): Promise<number> => {

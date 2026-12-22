@@ -229,6 +229,12 @@ export class ChatMover {
       taken = await this.askRole(target, chat, 'take', check, { ...o, id: takeId, abort, from: p.from ?? NONE, lease: p.lease ?? NONE, prov: p.prov ?? NONE, ...(p.fin ? { fin: p.fin } : {}) });
       // WHY taken back, under the hold this device still has: its session is intact and it holds every line; the other device runs nothing
       if (ran && !taken.ok && taken.reason === 'cannot-start') await this.takeBack(chat, taken.lease);
+      // WHY the same from a third device: the device that had the chat is asked to take it back, naming the entry the other one wrote; otherwise the chat ends up on a device that cannot run it. `ref` names the hold, so that device
+      // knows whether the chat was open there (and so whether to open it again).
+      else if (!check && !taken.ok && taken.reason === 'cannot-start' && p.held && p.held.device !== 'here') {
+        const back = await this.askRole(p.held.device, chat, 'take', false, { from: target, lease: taken.lease ?? NONE, prov: p.prov ?? NONE, ref: p.held.owner, tries: 1 });
+        if (!back.ok) this.#o.log?.('move-take-back-failed', { reason: back.reason });
+      }
     } finally { stopKeeping(); this.#asking.delete(chat); }
     // WHY the session ends BEFORE the hold is let go, and not only when the control log arrives: the old session must be gone the moment the target says yes, whatever the window does next (a closed popup, a failed open).
     if (taken.ok && !check) { try { await this.#o.onMoved?.(chat, target); } catch { this.#o.log?.('move-end-failed'); /* benign: the control-log path ends the session too, and its note survives a kill */ } }
@@ -238,6 +244,8 @@ export class ChatMover {
   }
 
   readonly #asking = new Set<string>();
+  /** Holds granted here for a chat that was not open here: taking it back must not open it. */
+  readonly #heldClosed = new Set<string>();
   /** Is this device in the middle of moving a chat it runs to another one? The hand-over then waits to hear how it ended. */
   moving(chat: string): boolean { return this.#asking.has(chat); }
   private async takeBack(chat: string, lease: string | undefined): Promise<void> {
@@ -390,13 +398,16 @@ export class ChatMover {
   private async serveHold(ask: AskBody, finish: (a: AnswerBody, keep?: boolean) => void): Promise<void> {
     const port = this.#o.port;
       try {
-        if (!port.runsHere(ask.chat)) {
+        // WHY a chat that is closed here but still this device's goes on below like an open one: it names (and seals) its own newest head, so the taker waits for every line and never goes by an older seal
+        const away = !port.runsHere(ask.chat) && !!(await port.handedAway?.(ask.chat));
+        if (!port.runsHere(ask.chat) && (away || (await port.hostNow(ask.chat)) !== this.#o.self)) {
           // WHY the entry is named here too: without it the asker goes by its own, older one, and takes a chat this device already passed on to a third: two devices on one chat
-          if (await port.handedAway?.(ask.chat)) { finish({ id: ask.id, ok: false, reason: 'chat-checking' }, false); return; }
+          if (away) { finish({ id: ask.id, ok: false, reason: 'chat-checking' }, false); return; }
           const passed = await this.leaseOf(ask.chat);
           finish({ id: ask.id, ok: true, ...(passed !== NONE ? { lease: passed } : {}) }, false); return;
         }
         // WHY busy: the running device grants ONE move hold at a time (a renewal by the same asker has the same id and is let through)
+        if (!port.runsHere(ask.chat)) { this.#heldClosed.add(ask.id); if (this.#heldClosed.size > REMEMBER) this.#heldClosed.delete(this.#heldClosed.values().next().value as string); }
         if (this.otherHolds(ask.chat, ask.id)) { finish({ id: ask.id, ok: false, reason: 'busy' }, false); return; }
         // hold FIRST, then look (a reply that starts after the look must find the hold already there)
         this.holdSends(ask.chat, HOLD_MS, undefined, ask.id);
@@ -472,7 +483,7 @@ export class ChatMover {
       if (r.ok && (await port.hostNow(ask.chat)) !== this.#o.self) r = { ok: false, reason: 'stale' };
       // WHY the chat is started AFTER the answer is decided but before it is sent: the person's next message from the asking device must find a chat that runs.
       // WHY a failed start is not "yes" (and is not remembered, so asking again tries again): the chat is this device's by the control log but runs nowhere. The entry is named so the asker can take it back.
-      if (r.ok && !(await this.started(ask.chat, prov, picked))) {
+      if (r.ok && !this.#heldClosed.has(ask.ref) && !(await this.started(ask.chat, prov, picked))) {
         const lease = await this.leaseOf(ask.chat);
         finish({ id: ask.id, ok: false, reason: 'cannot-start', ...(lease !== NONE ? { lease } : {}) }, false); return;
       }

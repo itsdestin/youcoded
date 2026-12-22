@@ -1357,6 +1357,16 @@ export class MeshService {
     this.#hostChain = p.catch(() => undefined); /* benign: p itself is returned to the caller; this copy only keeps one failure from blocking the next */
     return p;
   }
+  /**
+   * Is this device's "I handed this chat away" still to be believed, ahead of its own log? Only while the other device is paired and ON (its "I run it now" entry is on its way).
+   * WHY: a device lost or removed before that entry reached anyone otherwise blocked the chat for ever ("still checking"). While it is off, the log decides, as for any chat whose host is off.
+   */
+  async #newsPending(chat: string): Promise<boolean> {
+    const to = this.#handOver?.handedTo(chat);
+    if (!to) return false;
+    if (!this.roster.activeDevices().some((d) => toHex(d.deviceId) === to)) { await this.#handOver?.forgetHanded(chat); return false; }
+    return (await this.devicesOnline()).includes(to);
+  }
   /** A tab of `chat` came up by another route: a pending open of it stops, and the ended tab it left gives way (open-watch.ts). */
   shownHere(chat: string, sessionId: string): void { this.#watchOpens?.shownHere(chat, sessionId); }
   /** The person closed a tab (open-watch.ts). */
@@ -1491,6 +1501,8 @@ export class MeshService {
       sealRef = lease && lines !== null ? { lease, lines } : null;
     } catch { sealRef = null; /* benign: no readable log: the chat then starts the way this device starts any chat */ }
     const entry = await this.takeOverEntry(chat, o);
+    // WHY checked on what was written: a seal the chat had gone past is not used for the point, so its permission mode (maybe looser than the holder's now) is not used either
+    if (sealRef) { const e = (await this.#ctl?.entries(chat))?.find((x) => x.idHex === entry); if (e?.body?.kind !== 'takeover' || e.body.atLines !== sealRef.lines) sealRef = null; }
     this.#carry.set(chat, sealRef);
     this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
     // WHY: this device took the chat BACK on purpose, so "I handed it away" no longer holds
@@ -1640,7 +1652,7 @@ export class MeshService {
         leaseOf: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.hostEntry ?? null; },
         hasEntry: async (chat, entry) => (await this.hostChange.decision(chat)).isReady(entry),
         builtAfter: async (chat, entry, than) => (await this.hostChange.decision(chat)).isAfter(entry, than),
-        handedAway: async (chat) => { if (!this.#handOver?.handedTo(chat)) return false; const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === selfHex; },
+        handedAway: async (chat) => { if (!(await this.#newsPending(chat))) return false; const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === selfHex; },
         hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
         // WHY the feed is poked first: whatever the running session wrote to the chat's file must be in the store before the final transcript is named (see FinalCopy)
         finalOf: async (chat) => this.finalTranscriptOf(chat),
@@ -1746,7 +1758,7 @@ export class MeshService {
       app: () => moveHost(),
       factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
-      stillMine: async (c) => { if (this.#handOver?.handedTo(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
+      stillMine: async (c) => { if (await this.#newsPending(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
       //  - project here, log says talk-only: the chat is back where its files are: tell the assistant, then `talk-only off`;
       //  - project missing and asked (or the log already says talk-only, e.g. after a restart): talk-only, note naming the device;

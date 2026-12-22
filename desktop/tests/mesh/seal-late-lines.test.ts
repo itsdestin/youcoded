@@ -36,6 +36,14 @@ async function movedTwo(history: Buffer[], afterSeal: Buffer[], when: 'before-ta
   if (when === 'after-takeover') await late();
   return { A, B };
 }
+/** The main chat as `d` shows it is exactly what was sealed: every line written before the seal, byte for byte, and nothing written after it.
+ *  WHY the turn-time line of the last reply is part of it (5 lines was expected here until the sealed head began to be taken whole): it was written before the seal, it says that reply is finished and how long it took,
+ *  and cutting it off made a chat moved on again look one turn short (two-computer run 19c). */
+const mainIsTheSealedHead = async (d: Dev, sealed: Buffer[]): Promise<void> => {
+  const r = (await rowOf(d))!; const main = r.versions.find((v) => v.version === r.mainVersion)!;
+  expect(main.lines, `${d.name}: the main head is the sealed head, not longer and not shorter`).toBe(sealed.length);
+  expect(Buffer.concat(await d.svc.chatLines(main.version, 0, main.lines)).toString('utf8').split('\n').filter(Boolean), `${d.name}: line for line`).toEqual(Buffer.concat(sealed).toString('utf8').split('\n').filter(Boolean));
+};
 const settle = async (A: Dev, B: Dev): Promise<void> => {
   await W.elapse(20_000, 1_000);
   await W.until(async () => { const [a, b] = [await rowOf(A), await rowOf(B)]; return !!a && !!b && a.hostDevice === b.hostDevice && a.hostDeviceName === 'B'; }, 'both show B as host', 60_000, 250);
@@ -57,14 +65,14 @@ describe('lines the old holder writes after its seal', () => {
 
   for (const when of ['before-takeover', 'after-takeover'] as const) {
     it(`a real message after the seal (${when}) becomes ONE labelled side version; the main head is the sealed head on every device; nothing is a new root, lane or chat`, async () => {
-      const { A, B } = await movedTwo([...done(1), ...done(2)], done(3), when);
+      const sealed = [...done(1), ...done(2)];
+      const { A, B } = await movedTwo(sealed, done(3), when);
       await settle(A, B);
       await W.until(async () => (await rowOf(A))?.logicalVersions.length === 2 && (await rowOf(B))?.logicalVersions.length === 2, 'both list the old holder\'s late reply as a second version', 90_000, 250);
       for (const d of [A, B]) {
         const r = (await rowOf(d))!;
         expect(r.logicalVersions, `${d.name}: the main chat and the old holder's late reply`).toHaveLength(2);
-        const main = r.versions.find((v) => v.version === r.mainVersion)!;
-        expect(main.lines, `${d.name}: the main head is the sealed head (the point the taker chose), not longer`).toBe(5);
+        await mainIsTheSealedHead(d, sealed);
         expect((await d.svc.chats()).filter((x) => x.chatId !== CHAT && x.chatId.includes(SESSION.slice(0, 8))), `${d.name}: no other chat appeared`).toEqual([]);
       }
     }, 300_000);
@@ -93,10 +101,11 @@ describe('lines the old holder writes after its seal', () => {
   for (const when of ['before-takeover', 'after-takeover'] as const) {
     it(`a late STOPPED prompt (${when}) is kept on every device (the labelled side version), never lost, and never moves the main head`, async () => {
       const stopped = [cc.user('late stopped question', { sessionId: SESSION }), cc.block('hLS', null, 'text', { sessionId: SESSION }), cc.interrupt()];
-      const { A, B } = await movedTwo([...done(1), ...done(2)], stopped, when);
+      const sealed = [...done(1), ...done(2)];
+      const { A, B } = await movedTwo(sealed, stopped, when);
       await settle(A, B);
       await W.until(async () => (await rowOf(A))?.logicalVersions.length === 2 && (await rowOf(B))?.logicalVersions.length === 2, 'both list the late stopped prompt as a second version', 90_000, 250);
-      for (const d of [A, B]) { const r = (await rowOf(d))!; expect(r.versions.find((v) => v.version === r.mainVersion)!.lines, `${d.name}: the main head is still the sealed head`).toBe(5); }
+      for (const d of [A, B]) await mainIsTheSealedHead(d, sealed);
     }, 300_000);
   }
 

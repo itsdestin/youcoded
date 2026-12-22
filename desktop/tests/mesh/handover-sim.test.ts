@@ -65,6 +65,8 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
   fs.writeFileSync(holderFile(A), Buffer.concat(hist)); await A.svc.chatFeedPoke();
   await W.until(async () => { for (const d of [B, C]) if ((await rowOf(d))?.lines !== hist.length) return false; return true; }, 'B and C hold the chat', 30_000);
   let fin: { v: string; lines: number; hash: string } | null = null; let sealedFile: string[] = [];
+  // a move that names no head goes by the seal in the log, and a seal the holder has written past (and the taker has received that) is not used: the holder's later turn then comes too
+  let carried = false;
   const run: Record<Ev, () => Promise<void>> = {
     holderAppends: async () => { fs.appendFileSync(holderFile(A), Buffer.concat([...done(3), ...(cfg.head === 'unanswered' ? [cc.user('question U', { sessionId: SESSION })] : cfg.head === 'stopped' ? [cc.user('question S', { sessionId: SESSION }), cc.block('hS', null, 'text', { sessionId: SESSION }), cc.interrupt()] : [])])); },
     holderLooks: async () => { await A.svc.chatFeedPoke(); },
@@ -73,6 +75,7 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
     takeover: async () => {
       // the move: the taker asks with the sealed head named (as the move's answer does); the clock runs while it waits
       let err = ''; let settled = false;
+      carried = !cfg.named && cfg.late === 'real' && Math.max(0, ...((await rowOf(B))?.versions.map((v) => v.lines) ?? [])) > fin!.lines;
       void B.svc.takeOver(CHAT, { reason: 'chip', knowing: true, ...(cfg.named ? { final: fin! } : {}) }).catch((e: Error) => { err = e.message; }).finally(() => { settled = true; });
       await W.until(() => settled, 'the takeover finishes', 120_000, 100); if (err) throw new Error(`takeover refused: ${err}`);
     },
@@ -87,14 +90,14 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
   // ---- settle: every device shows B as host, and nothing more is on its way
   await W.elapse(20_000, 1_000);
   const devs = [A, B, C];
-  await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r || r.hostDeviceName !== 'B' || r.logicalVersions.length !== (cfg.late === 'real' ? 2 : 1)) return false; } return true; }, 'every device shows B as host (and the holder\'s late reply as a second version, when there is one)', 120_000, 250);
+  await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r || r.hostDeviceName !== 'B' || r.logicalVersions.length !== (cfg.late === 'real' && !carried ? 2 : 1)) return false; } return true; }, 'every device shows B as host (and the holder\'s late reply as a second version, when there is one)', 120_000, 250);
   await W.inSync(120_000);
   const mainLines = async (d: Dev): Promise<number> => { const r = (await rowOf(d))!; return r.versions.find((v) => v.version === r.mainVersion)!.lines; };
   await W.until(async () => new Set(await Promise.all(devs.map(mainLines))).size === 1, 'the main head is the same everywhere', 60_000, 250);
 
   const text = async (d: Dev, version: string, lines: number): Promise<string> => (await d.svc.chatLines(version, 0, lines)).map((b) => b.toString('utf8')).join('\n');
   const mark = (n: number): string => `"id":"h${n}"`;
-  const lateReal = cfg.late === 'real';
+  const lateReal = cfg.late === 'real' && !carried;
   for (const d of devs) {
     const where = `${d.name} (${tag})`;
     const r = (await rowOf(d))!;
@@ -109,12 +112,13 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
     const mainText = copies.find((c) => c.main)!.text; const otherText = copies.find((c) => !c.main)!.text;
     // I1 and I5 the main lineage holds the whole sealed head and the taker's own turn; whatever the holder wrote after its seal is in the holder's copy only, exactly once
     for (const n of [1, 2, 3, 4]) expect(mainText, `${where}: main has reply ${n}`).toContain(mark(n));
-    expect(mainText, `${where}: the holder's late reply never enters the main lineage (I5)`).not.toContain(mark(5));
+    if (carried) expect(mainText, `${where}: the turn written after the seal came too`).toContain(mark(5));
+    else expect(mainText, `${where}: the holder's late reply never enters the main lineage (I5)`).not.toContain(mark(5));
     // Destin: a STOPPED message stays in the chat after a move, shown once. Stopped before anything came back, Claude Code writes no interrupt line and no reply, so the file holds just the question ("unanswered"):
     // that is in the sealed head too, and the sealed head is taken whole.
     const asked = cfg.head === 'stopped' ? 'question S' : cfg.head === 'unanswered' ? 'question U' : null;
     for (const q of ['question S', 'question U']) expect(mainText.split(q).length - 1, `${where}: ${q} in the main lineage exactly as often as it was asked`).toBe(q === asked ? 1 : 0);
-    expect(copies.filter((c) => c.text.includes(mark(5))), `${where}: the late reply is kept in exactly ${lateReal ? 'one' : 'no'} copy`).toHaveLength(lateReal ? 1 : 0);
+    expect(copies.filter((c) => c.text.includes(mark(5))), `${where}: the late reply is kept in exactly ${lateReal ? 'one' : 'no'} copy`).toHaveLength(carried ? 2 : lateReal ? 1 : 0);
     // nothing the person typed is dropped from the store either
     if (cfg.head === 'unanswered' || cfg.head === 'stopped') expect(otherText, `${where}: the unanswered prompt is still held, in the holder's copy`).toContain(cfg.head === 'stopped' ? 'question S' : 'question U');
     expect(otherText, `${where}: the taker's turn is not in the holder's copy`).not.toContain(mark(4));
@@ -127,7 +131,7 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
   // I4 EXACT: the taker's resumed file is the whole sealed head, then the taker's own lines, and nothing else
   // (the fixture numbers every line's id from a counter, so ids are blanked: what is compared is every line's content and its place)
   const blank = (l: string): string => l.replace(/"uuid":"[^"]*"/g, '"uuid":"_"');
-  const expected = [...sealedFile.slice(0, fin!.lines), ...done(4).map((b) => b.toString('utf8').trim())].map(blank);
+  const expected = [...sealedFile.slice(0, fin!.lines), ...(carried ? done(5).slice(0, 2).map((b) => b.toString('utf8').trim()) : []), ...done(4).map((b) => b.toString('utf8').trim())].map(blank);
   const resumed = fs.readFileSync(resumedFile(B)!, 'utf8').split('\n').filter(Boolean).map(blank);
   expect(resumed, `${tag}: B's file = the sealed head + B's own lines, exactly`).toEqual(expected);
 }
