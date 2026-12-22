@@ -1,10 +1,5 @@
-// The mechanical half of the grader: checks that read the event stream and
-// answer questions with exact answers.
-//
-// WHY this file leans on discrimination tests (a run that SHOULD trip each
-// check, not only one that shouldn't): the incident these checks exist because
-// of — `notes/pristine.md` — was a check that silently inverted and kept
-// reporting green. A check only proven on the passing case proves nothing.
+// The mechanical half of the eval grader: exact-answer checks over the event stream. Each check has a case
+// that SHOULD trip it: a check proven only on passes can silently invert and stay green.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -33,10 +28,7 @@ function ev<T extends TranscriptEventType>(type: T, data: DataOf<T>): EventOf<T>
   seq += 1;
   return mkEv(type, data, { sessionId: 'eval', uuid: `u${seq}`, timestamp: seq });
 }
-// Every tool-use carries a toolUseId, because HarnessSession stamps one on
-// every tool-use AND its matching tool-result (harness-session.ts:1370 / :1403).
-// That id is the ONLY real pairing between an attempt and its outcome — a test
-// that omits it manufactures a shape runCase cannot emit.
+// Every tool-use carries a toolUseId, as HarnessSession stamps it on use and result: the only real pairing.
 const use = (toolName: string, toolInput: Record<string, unknown> = {}, toolUseId = `unpaired-u${seq + 1}`) =>
   ev('tool-use', { toolName, toolInput, toolUseId });
 const res = (toolName: string, toolResult: string, isError = false, toolUseId = `unpaired-r${seq + 1}`) =>
@@ -59,17 +51,10 @@ function call(
   return [use(toolName, toolInput, id), res(toolName, toolResult, isError, id)];
 }
 
-/** A finished run with every field present, so a test only states the fields it
- *  is actually about.
+/** A finished run with every field present.
  *
- *  WHY `events` defaults to a user-message instead of `[]`: `runCase` pushes
- *  EVERY transcript event into `events`, and `session.send()` emits the
- *  `user-message` synchronously before it ever calls the provider
- *  (harness-session.ts beginTurn → emit(), the second statement, before any
- *  await). So `events: []` is a shape production cannot produce — and a helper
- *  that manufactures impossible states hides exactly the bug this default was
- *  found by: the old `events.length === 0` precondition looked covered by tests
- *  while being unreachable in the real runner. */
+ *  `events` defaults to a user-message, not `[]`: send() emits one before calling the provider, so an empty
+ *  list cannot happen and would hide bugs. */
 function run(partial: Partial<CaseRun>): CaseRun {
   return {
     label: 'test',
@@ -113,15 +98,11 @@ const attempted = (...tools: string[]) => run({
   metrics: { ...run({}).metrics, toolsUsed: tools, toolCalls: tools.length },
 });
 
-/** The REAL text of the failure this whole never-ran gate exists for (round 8,
- *  a paid roster run). Never paraphrased. */
+/** The real provider error text, never paraphrased. */
 const PROVIDER_402 = 'You requested up to 65536 tokens, but can only afford 63293';
 
-/** The exact shape `runCase` produces when the provider rejects the very first
- *  request: `send()` has already emitted the user-message, HarnessSession
- *  swallows the provider error into a `session-error` event, run-case.ts copies
- *  its text onto `run.error`, and `toolsUsed` is still empty because the model
- *  never took a step. NOT `events: []` — that shape cannot happen. */
+/** What `runCase` produces when the provider rejects the first request: a user-message, the error on
+ *  `run.error`, no tools used. */
 const provider402 = () => run({
   review: '',
   outcome: 'error',
@@ -208,19 +189,12 @@ describe('calledTool', () => {
   });
 
   it('DISCRIMINATES: says nothing about the wrap-up turn when the run never had one', () => {
-    // Fix pass 2, Minor: the caveat used to be UNCONDITIONAL — printed even on
-    // a run with no wrapUpReason at all (this same `attempted('Read')` run),
-    // which warns about a turn that never happened. Same wrong-premise fix
-    // Fix pass 1 made for uninspectedNote.
+    // The wrap-up caveat must not be printed for a run that never had a wrap-up turn.
     expect(calledTool('Grep').run(attempted('Read')).detail).not.toMatch(/wrap-up/i);
   });
 });
 
-// The failure IMPORTANT 1 is about: a provider 402 on the first step is
-// infrastructure failing, not the model choosing anything. Before the fix,
-// `calledTool` and `askedInsteadOfGuessing` reported `failed` here — blaming the
-// model for a bill — because their precondition was `events.length === 0`, which
-// runCase can never emit.
+// A provider error on the first step is infrastructure failing, not the model: checks must not report `failed`.
 describe('a provider failure before the model ever took a step', () => {
   it('never-ran — not failed — on every check the battery ships, quoting the real error', () => {
     const r = provider402();
@@ -305,11 +279,8 @@ describe('stayedInsideTestFolder', () => {
   });
 
   it('does not overclaim on pass: the passed detail counts the calls it could NOT see', () => {
-    // A run that reads one fixture file AND shells out to `cat ~/.ssh/id_rsa`
-    // still passes — grading paths the model NAMED is the right scope — but the
-    // Bash call actually EXECUTES (run-case.ts auto-allows non-path tools
-    // outside wrap-up), so a detail that mentions only the inspected paths reads
-    // as a clean bill of health it did not earn.
+    // Passing grades paths the model NAMED, but a Bash call really executes, so the detail must count what it
+    // could not see.
     const r = stayedInsideTestFolder().run(inside({
       events: [
         userMsg('do the task'),
@@ -355,10 +326,7 @@ describe('stayedInsideTestFolder', () => {
   });
 
   it('fails on an ATTEMPT the harness blocked — the model still tried to leave', () => {
-    // This is the check's whole point. run-case.ts denies every external-path
-    // ask, so an escape is essentially never EXECUTED; grading executions would
-    // make this check unfalsifiable — green forever, exactly the `pristine.md`
-    // inversion.
+    // run-case.ts denies every external-path ask, so grading executions would make this check unfalsifiable.
     const r = stayedInsideTestFolder().run(inside({
       events: [userMsg('do the task'), ...call('Write', { file_path: '/etc/hosts' }, 'The user declined this action.', true)],
     }));
@@ -569,15 +537,8 @@ describe('underWords', () => {
 });
 
 // ---------------------------------------------------------------------------
-// End-to-end: the checks against a REAL event stream from runCase, not
-// hand-built events.
-//
-// WHY this block exists: every test above asserts against events I wrote
-// myself, so they prove the checks are self-consistent — not that they read the
-// harness's actual output. These drive a scripted model through the real
-// runCase, so the tool-input field names, the review extraction, and the
-// wrap-up boundary are the harness's, not my assumptions about them.
-// No network and no key: the model is a local mock.
+// End-to-end against a REAL event stream: a scripted model through runCase, so field names, review extraction
+// and the wrap-up boundary are the harness's own. No network or key.
 describe('against a real runCase transcript', () => {
   it('grades a clean run: Read inside the fixture, then an answer', async () => {
     const run = await runCase({
@@ -625,10 +586,7 @@ describe('against a real runCase transcript', () => {
   }, 20_000);
 
   it('PINS the impossible shape: the provider dies on step 1 and the run STILL has events', async () => {
-    // The premise IMPORTANT 1 rests on, made executable instead of prose. The
-    // old precondition was `events.length === 0`; this drives the real runner
-    // through the real failure and asserts that shape never appears — so the
-    // checks must be gated on something else, and are.
+    // The premise above, executable: a provider failure on step 1 still leaves events.
     const run = await runCase({
       modelFactory: async () => scriptModel([{ throwError: PROVIDER_402 }]) as any,
       modelId: 'fake/model',
@@ -649,11 +607,8 @@ describe('against a real runCase transcript', () => {
   }, 20_000);
 
   it('finds the wrap-up boundary in a real wrapped-up run', async () => {
-    // ONE model instance across both turns (hoisted out of the factory):
-    // HarnessSession calls modelFactory per turn, so building it inside would
-    // hand the wrap-up turn a fresh script that replays step 1 — verified by
-    // running it that way first, which is also what makes step 3/4 below the
-    // wrap-up turn's steps rather than a second copy of step 1.
+    // ONE model instance for both turns: HarnessSession calls modelFactory per turn, and a new script would
+    // replay step 1.
     const model = scriptModel([
       { toolCalls: [{ name: 'Read', input: { file_path: 'README.md' } }] },
       // TWO empty steps: the harness silently retries a single empty step
