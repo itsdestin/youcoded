@@ -771,7 +771,12 @@ export class GitTransport implements SyncTransport {
         await fs.promises.copyFile(full, path.join(dir, rel));
         saved = true;
       } catch (e: any) {
-        if (e?.code === 'ENOTDIR' && await this.syncedFileAbove(space, rel, tracked)) continue; // git merges that file
+        // Windows says ENOENT, not ENOTDIR, for a path below a file.
+        const above = e?.code === 'ENOTDIR' || e?.code === 'ENOENT' ? await this.fileAbove(space, rel) : null;
+        if (above !== null) {
+          if (this.isSynced(space, above, tracked)) continue; // git merges that file
+          throw Object.assign(new Error(`ENOTDIR: a file that does not sync is where a folder is coming: ${above}`), { code: 'ENOTDIR' });
+        }
         if (e?.code !== 'ENOENT') throw e; // could not save it: do not let the remote land
         if (!heldBack) continue; // absent — nothing to keep
         // A held-back local DELETION: remember it so the file stays deleted.
@@ -781,16 +786,22 @@ export class GitTransport implements SyncTransport {
     return { dir, files };
   }
 
-  /** True when the file sitting where a folder of `rel` is coming is one git syncs. Any other
-   *  file git could replace with nothing holding its bytes. */
-  private async syncedFileAbove(space: SyncSpace, rel: string, tracked: Set<string>): Promise<boolean> {
+  /** The file sitting where a folder of `rel` is coming, or null when nothing is in the way. */
+  private async fileAbove(space: SyncSpace, rel: string): Promise<string | null> {
     const parts = rel.split('/');
     for (let i = 1; i < parts.length; i++) {
       const above = parts.slice(0, i).join('/');
-      if ((await fs.promises.lstat(path.join(space.root, above))).isDirectory()) continue;
-      return tracked.has(above) && !isNeverSyncPath(above) && !(space.kind === 'personal' && isPersonalKeptHere(above));
+      let st: fs.Stats;
+      try { st = await fs.promises.stat(path.join(space.root, above)); }
+      catch (e: any) { if (e?.code === 'ENOENT') return null; throw e; } // nothing there, so nothing below it either
+      if (!st.isDirectory()) return above;
     }
-    return false;
+    return null;
+  }
+
+  /** A file git does not sync could be replaced with nothing holding its bytes. */
+  private isSynced(space: SyncSpace, rel: string, tracked: Set<string>): boolean {
+    return tracked.has(rel) && !isNeverSyncPath(rel) && !(space.kind === 'personal' && isPersonalKeptHere(rel));
   }
 
   /** Put held files back after the remote landed. A secret keeps this device's bytes at its
