@@ -5,10 +5,11 @@ import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { useChunkedReveal } from "../../hooks/use-chunked-reveal";
 import { useMarketplace } from "../../state/marketplace-context";
 import MarketplaceHero from "./MarketplaceHero";
+import { automaticRows, compareBy, isShowcased, topicsOf, type Rankable, type Topics } from "../../../shared/marketplace-finding";
 import MarketplaceFilterBar, {
   type FilterState, type TypeChip, emptyFilter, isActive,
 } from "./MarketplaceFilterBar";
-import { catalogType } from "../../../shared/catalog-types";
+import { catalogType, isInstallableSource } from "../../../shared/catalog-types";
 import MarketplaceRail from "./MarketplaceRail";
 import MarketplaceCard from "./MarketplaceCard";
 import MarketplaceGrid from "./MarketplaceGrid";
@@ -50,6 +51,10 @@ const SHOOT_DETAIL_IDS: Record<string, string> = {
   // An installed plugin YouCoded turned off.
   'turned-off': 'tab-tidy',
 };
+
+type Listed =
+  | { kind: "skill"; entry: SkillEntry; pluginBadge?: { name: string; onClick: () => void } }
+  | { kind: "theme"; entry: ThemeRegistryEntryWithStatus };
 
 interface Props {
   onExit(): void;
@@ -255,10 +260,33 @@ export default function MarketplaceScreen({
     return new Set(source.flatMap((r) => r.slugs));
   }, [mp.featured.rails]);
 
+  // Below the quality bar stays findable: searching and "Show everything" reach the whole store.
+  const [everything, setEverything] = useState(false);
+  const facts = useCallback((item: Listed): Rankable & Topics => {
+    if (item.kind === "theme") {
+      const t = item.entry;
+      const likes = stats.themes[t.slug];
+      return { name: t.name, picked: pickSlugs.has(t.slug), checked: true, installs: likes?.installs, added: t.updated, jobs: [], areas: [], coding: false };
+    }
+    const e = item.entry;
+    const st = stats.plugins[e.id];
+    const votes = (st?.thumbs_up ?? 0) + (st?.thumbs_down ?? 0);
+    return {
+      name: e.displayName, picked: pickSlugs.has(e.id), builtByUs: e.catalog?.origin.tier === "youcoded",
+      checked: e.catalog?.scan.status === "checked", installs: st?.installs ?? e.installs,
+      rating: votes ? (st!.thumbs_up ?? 0) / votes : undefined, ratings: votes, added: e.publishedAt ?? e.updatedAt,
+      ...topicsOf(e),
+    };
+  }, [stats.plugins, stats.themes, pickSlugs]);
+  const showcased = useCallback((s: SkillEntry) => isInstalled(s) || isShowcased(s, isInstallableSource(s), pickSlugs.has(s.id)), [installedIds, pickSlugs]);
+
   const filtered = useMemo(() => {
-    if (mode !== "search") return [];
+    if (mode !== "search") return { list: [] as Listed[], hidden: 0 };
     const q = filter.query.trim().toLowerCase();
     const picksOnly = filter.view === "picks";
+    // Typed words search the whole store; only the dropdowns narrow it.
+    const narrowed = !q && !picksOnly;
+    let hidden = 0;
 
     const skillPass = (s: SkillEntry): boolean => {
       // A type tab or typed search shows bundle members too; chips alone keep the grouped view.
@@ -269,32 +297,29 @@ export default function MarketplaceScreen({
         return false;
       }
       if (picksOnly && !pickSlugs.has(s.id)) return false;
-      if (filter.vibe && !(s.lifeArea || []).includes(filter.vibe)) return false;
+      const topics = topicsOf(s);
+      if (filter.job && !topics.jobs.includes(filter.job)) return false;
+      if (filter.area && !topics.areas.includes(filter.area)) return false;
       if (q) {
         const hay = `${s.displayName} ${s.description} ${s.tagline || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
-      }
+      } else if (filter.audience !== "all" && topics.coding !== (filter.audience === "coding")) return false;
+      if (narrowed && !showcased(s)) { hidden += 1; if (!everything) return false; }
       return true;
     };
     const themePass = (t: ThemeRegistryEntryWithStatus): boolean => {
       if (filter.type !== null && filter.type !== "theme") return false;
       if (picksOnly && !pickSlugs.has(t.slug)) return false;
-      if (filter.vibe) return false; // themes have no lifeArea
+      if (filter.job || filter.area) return false; // themes have no topics
       if (q) {
         const hay = `${t.name} ${t.description || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
-      }
+      } else if (filter.audience === "coding") return false;
       return true;
     };
 
-    const skills = mp.skillEntries.filter(skillPass);
-    const themes = mp.themeEntries.filter(themePass);
-
-    const combined: Array<
-      | { kind: "skill"; entry: SkillEntry; pluginBadge?: { name: string; onClick: () => void } }
-      | { kind: "theme"; entry: ThemeRegistryEntryWithStatus }
-    > = [
-      ...skills.map((entry) => ({
+    const combined: Listed[] = [
+      ...mp.skillEntries.filter(skillPass).map((entry) => ({
         kind: "skill" as const,
         entry,
         // WHY built here: a fresh `pluginBadge` object per render would defeat the card's memo.
@@ -303,23 +328,12 @@ export default function MarketplaceScreen({
           onClick: () => setDetail({ kind: "skill", id: entry.catalog!.partOf!.id }),
         } : undefined,
       })),
-      ...themes.map((entry) => ({ kind: "theme" as const, entry })),
+      ...mp.themeEntries.filter(themePass).map((entry) => ({ kind: "theme" as const, entry })),
     ];
-
-    // Skills use `updatedAt`, themes `updated`.
-    const recency = (item: typeof combined[number]): string =>
-      item.kind === "skill" ? (item.entry.updatedAt || "") : (item.entry.updated || "");
-
-    if (filter.view === "popular") {
-      combined.sort((a, b) => (
-        (b.kind === "skill" ? (b.entry.installs || 0) : 0) -
-        (a.kind === "skill" ? (a.entry.installs || 0) : 0)
-      ));
-    } else if (filter.view === "new") {
-      combined.sort((a, b) => recency(b).localeCompare(recency(a)));
-    }
-    return combined;
-  }, [mode, filter, mp.skillEntries, mp.themeEntries, pickSlugs]);
+    const compare = compareBy(filter.sort);
+    combined.sort((a, b) => compare(facts(a), facts(b)));
+    return { list: combined, hidden };
+  }, [mode, filter, mp.skillEntries, mp.themeEntries, pickSlugs, facts, showcased, everything]);
 
   const open = (t: DetailTarget) => setDetail(t);
 
@@ -338,21 +352,23 @@ export default function MarketplaceScreen({
   // Both chunked grids scroll this one container.
   const scrollRef = useRef<HTMLDivElement>(null);
   // WHY memoized: a fresh `item` object per render would redraw every card on each install click.
-  const exploreItems = useMemo(
-    () => mp.skillEntries
-      .filter((s) => !s.catalog?.partOf)
-      .map((entry) => ({ kind: "skill" as const, entry })),
-    [mp.skillEntries],
-  );
+  const browse = useMemo(() => {
+    const top = mp.skillEntries.filter((s) => !s.catalog?.partOf);
+    const bar = top.filter((s) => showcased(s) && !topicsOf(s).coding).map((entry) => ({ kind: "skill" as const, entry }));
+    const compare = compareBy("recommended");
+    bar.sort((a, b) => compare(facts(a), facts(b)));
+    const items = everything ? [...bar, ...top.filter((s) => !(showcased(s) && !topicsOf(s).coding)).map((entry) => ({ kind: "skill" as const, entry }))] : bar;
+    return { items, hidden: top.length - bar.length, rows: automaticRows(bar, facts, Date.now()) };
+  }, [mp.skillEntries, facts, showcased, everything]);
   // Reset on the filter's values only, never install state, so installing mid-scroll does not
   // collapse the list.
   const filterKey = JSON.stringify(filter);
-  const explore = useChunkedReveal(exploreItems, {
+  const explore = useChunkedReveal(browse.items, {
     resetKey: filterKey,
     rootRef: scrollRef,
     active: mode === "discovery",
   });
-  const searchReveal = useChunkedReveal(filtered, {
+  const searchReveal = useChunkedReveal(filtered.list, {
     resetKey: filterKey,
     rootRef: scrollRef,
     active: mode === "search",
@@ -517,10 +533,25 @@ export default function MarketplaceScreen({
               );
             })}
 
+            {/* Rows that fill themselves. Hand-picked rows stay above them. */}
+            {browse.rows.map((row) => (
+              <MarketplaceRail key={row.title} title={row.title}>
+                {row.items.map((item) => (
+                  <MarketplaceCard
+                    key={item.entry.id}
+                    item={item}
+                    installed={isInstalled(item.entry)}
+                    updateAvailable={!!mp.updateAvailable[item.entry.id]}
+                    onOpen={openEntry}
+                  />
+                ))}
+              </MarketplaceRail>
+            ))}
+
             {/* Every skill, chunked: a fixed cap would hide part of the catalog. No content-visibility:auto,
                 its paint containment clips card glows. */}
             <section className="flex flex-col gap-2">
-              <h3 className="text-base font-medium text-fg px-1">Explore everything</h3>
+              <h3 className="text-base font-medium text-fg px-1">Explore</h3>
               {registryState ?? (
                 <MarketplaceGrid
                   sentinel={explore.hasMore && (
@@ -539,21 +570,25 @@ export default function MarketplaceScreen({
                   ))}
                 </MarketplaceGrid>
               )}
+              {!explore.hasMore && <ShowEverything hidden={browse.hidden} everything={everything} onChange={setEverything} />}
             </section>
           </>
         ) : (
           <section>
             {/* While nothing has loaded, show the registry state, not "no match". */}
-            {registryState ?? (filtered.length === 0 ? (
-              <EmptyState
-                message="Nothing matches those filters."
-                action={{ label: "Clear filters", onClick: () => setFilter(emptyFilter()) }}
-              />
+            {registryState ?? (filtered.list.length === 0 ? (
+              <>
+                <EmptyState
+                  message="Nothing matches those filters."
+                  action={{ label: "Clear filters", onClick: () => setFilter(emptyFilter()) }}
+                />
+                <ShowEverything hidden={filtered.hidden} everything={everything} onChange={setEverything} />
+              </>
             ) : (
               <>
                 {/* The whole match count, not just what is drawn. */}
                 <h3 className="text-sm text-fg-dim px-1 mb-2">
-                  {filtered.length} result{filtered.length === 1 ? "" : "s"}
+                  {filtered.list.length} result{filtered.list.length === 1 ? "" : "s"}
                 </h3>
                 <MarketplaceGrid
                   sentinel={searchReveal.hasMore && (
@@ -571,6 +606,7 @@ export default function MarketplaceScreen({
                     />
                   ))}
                 </MarketplaceGrid>
+                {!searchReveal.hasMore && <ShowEverything hidden={filtered.hidden} everything={everything} onChange={setEverything} />}
               </>
             ))}
           </section>
@@ -630,6 +666,18 @@ export default function MarketplaceScreen({
   );
 }
 
+
+/** The way below the quality bar: unchecked, barely described and not-installable listings. */
+function ShowEverything({ hidden, everything, onChange }: { hidden: number; everything: boolean; onChange(next: boolean): void }) {
+  if (hidden === 0) return null;
+  return (
+    <div className="flex justify-center pt-4">
+      <Button variant="secondary" size="sm" onClick={() => onChange(!everything)}>
+        {everything ? "Show the best only" : `Show everything (${hidden} more)`}
+      </Button>
+    </div>
+  );
+}
 
 /**
  * The undo for "Hide everything from <maker>" (ReportItemButton.tsx). Draws nothing until

@@ -707,6 +707,8 @@ export interface SkillEntry {
   longDescription?: string;
   lifeArea?: string[];
   audience?: 'general' | 'developer';
+  // When the listing first appeared in the store.
+  publishedAt?: string;
 
   // Component inventory. `null` = extraction failed (hide "What's inside"); {} = no components.
   components?: SkillComponents | null;
@@ -807,6 +809,8 @@ export interface PackageInfo {
 export interface UserSkillConfig {
   version: 1 | 2;
   favorites: string[];
+  /** The person's own named lists of listing ids (a part has its own id; themes are "theme:<slug>"). */
+  lists?: Record<string, string[]>;
   /** Starred theme slugs: the Appearance panel (favorites-only) and the Library's favorites. */
   themeFavorites?: string[];
   /** Built-ins already starred once (offerNewBuiltinThemes, skill-config-store.ts). */

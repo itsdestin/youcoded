@@ -40,7 +40,7 @@ export function remoteFeatureIsPlural(name: string): boolean { return PLURAL_NAM
 
 // Features whose own screen already says the refusal: no toast.
 // skills:updates is a background count: an older computer simply shows none.
-const SAID_IN_PLACE = ['office:', 'skills:updates'];
+const SAID_IN_PLACE = ['office:', 'skills:updates', 'skills:get-lists'];
 
 export function saidInPlace(channel: string): boolean {
   return SAID_IN_PLACE.some((prefix) => channel.startsWith(prefix));

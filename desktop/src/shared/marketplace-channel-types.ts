@@ -30,6 +30,8 @@ export interface MarketplaceChannelTypes {
   'skills:get-curated-defaults': { request: void; response: string[] };
   'skills:get-featured': { request: void; response: SkillFeatured };
   'skills:updates': { request: void; response: { updates: ItemUpdate[] } };
+  'skills:get-lists': { request: void; response: Record<string, string[]> };
+  'skills:set-list': { request: { name: string; ids: string[] | null }; response: Record<string, string[]> };
   'skills:update': { request: { id: string; confirmed?: boolean }; response: SkillUpdateResult };
   // marketplace:* — packages, the file viewer and the signed-in writes.
   'marketplace:get-packages': { request: void; response: MarketplacePackages };
@@ -81,6 +83,8 @@ export interface SkillsBridge {
   getCuratedDefaults: () => Promise<string[]>;
   getFeatured: () => Promise<C['skills:get-featured']['response']>;
   updates: () => Promise<C['skills:updates']['response']>;
+  getLists: () => Promise<C['skills:get-lists']['response']>;
+  setList: (name: string, ids: string[] | null) => Promise<C['skills:set-list']['response']>;
   update: (id: string, confirmed?: boolean) => Promise<C['skills:update']['response']>;
 }
 

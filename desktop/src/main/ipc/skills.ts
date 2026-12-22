@@ -57,6 +57,8 @@ export const skillsChannels: MainChannelDef[] = [
       return result;
     },
   }),
+  defineChannel({ name: IPC.SKILLS_GET_LISTS, kind: 'handle', handler: () => skillsDeps().skillProvider.getLists() }),
+  defineChannel({ name: IPC.SKILLS_SET_LIST, kind: 'handle', handler: ({ name, ids }) => skillsDeps().skillProvider.setList(name, ids) }),
   defineChannel({ name: IPC.SKILLS_GET_FAVORITES, kind: 'handle', handler: () => skillsDeps().skillProvider.getFavorites() }),
   defineChannel({ name: IPC.SKILLS_SET_FAVORITE, kind: 'handle', handler: ({ id, favorited }) => skillsDeps().skillProvider.setFavorite(id, favorited) }),
   defineChannel({ name: IPC.SKILLS_GET_CHIPS, kind: 'handle', handler: () => skillsDeps().skillProvider.getChips() }),

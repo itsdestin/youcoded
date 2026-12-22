@@ -17,6 +17,7 @@ import MarketplaceDetailOverlay, {
 import type { SkillEntry } from "../../../shared/types";
 import { plainMessage } from "../../utils/ipc-error";
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { setList, useLists } from '../../state/lists-store';
 import UpdateAll from '../marketplace/UpdateAll';
 
 interface Props {
@@ -73,6 +74,8 @@ export default function LibraryScreen({
 
   const favSet = useMemo(() => new Set(mp.favorites), [mp.favorites]);
   const themeFavSet = useMemo(() => new Set(mp.themeFavorites), [mp.themeFavorites]);
+
+  const lists = useLists();
 
   // Count items that have updates available (skills + themes combined).
   const updateCount = useMemo(
@@ -156,6 +159,19 @@ export default function LibraryScreen({
         }
         installed
         updateAvailable
+        onOpen={openLibraryEntry}
+      />
+    );
+  }
+
+  // A list holds anything, installed or not.
+  function renderListCard(item: SkillEntry | (typeof mp.themeEntries)[number]) {
+    const isTheme = "slug" in item && !("id" in item);
+    return (
+      <MarketplaceCard
+        key={isTheme ? `theme:${(item as any).slug}` : (item as SkillEntry).id}
+        item={isTheme ? { kind: "theme", entry: item as any } : { kind: "skill", entry: item as SkillEntry }}
+        installed={isTheme ? !!(item as any).installed : mp.installedSkills.some((s) => s.id === (item as SkillEntry).id || s.pluginName === (item as SkillEntry).id)}
         onOpen={openLibraryEntry}
       />
     );
@@ -279,6 +295,19 @@ export default function LibraryScreen({
             </Section>
           </>
         ))}
+
+        {/* The person's own lists, on every tab but Updates. */}
+        {tab !== 'updates' && Object.entries(lists ?? {}).map(([name, ids]) => {
+          const items = ids.flatMap<SkillEntry | (typeof mp.themeEntries)[number]>((key) => (key.startsWith('theme:')
+            ? mp.themeEntries.filter((t) => `theme:${t.slug}` === key)
+            : mp.skillEntries.filter((s) => s.id === key)));
+          return (
+            <Section key={name} title={name} empty="Nothing in this list yet."
+              header={<Button variant="secondary" size="sm" onClick={() => { void setList(name, null); }}>Remove list</Button>}>
+              {items.length > 0 && <MarketplaceGrid>{items.map(renderListCard)}</MarketplaceGrid>}
+            </Section>
+          );
+        })}
 
         {/* Updates tab — all update-available items (skills + themes) in one list. */}
         {tab === 'updates' && (

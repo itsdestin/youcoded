@@ -245,6 +245,14 @@ export class LocalSkillProvider {
     });
   }
 
+  async getLists(): Promise<Record<string, string[]>> {
+    return this.configStore.getLists();
+  }
+
+  async setList(name: string, ids: string[] | null): Promise<Record<string, string[]>> {
+    return this.configStore.setList(name, ids);
+  }
+
   async getFavorites(): Promise<string[]> {
     return this.configStore.getFavorites();
   }

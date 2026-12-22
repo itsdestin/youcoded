@@ -11,6 +11,7 @@ import type { SkillEntry, SkillComponents } from "../../../shared/types";
 import { isBundledPlugin, BUNDLED_REASON } from "../../../shared/bundled-plugins";
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import LikeButton from "./LikeButton";
+import ListButton from './ListButton';
 import { SourceBadge, ScanBadge, AuthorBadge } from "./TrustBadges";
 import { CapabilityList } from "./CapabilityList";
 import FeedbackSection from "./FeedbackSection";
@@ -144,7 +145,8 @@ export function ShareIcon() {
   );
 }
 
-function QuickActions({ installed, favorited, onToggleFavorite, onShare, shareNeedsInstall, noShare }: {
+function QuickActions({ listKey, installed, favorited, onToggleFavorite, onShare, shareNeedsInstall, noShare }: {
+  listKey: string;
   installed: boolean; favorited: boolean; onToggleFavorite(): void; onShare?(): void; shareNeedsInstall: boolean;
   /** A built-in theme has no link to share. */
   noShare?: boolean;
@@ -165,6 +167,7 @@ function QuickActions({ installed, favorited, onToggleFavorite, onShare, shareNe
       >
         <StarIcon filled={favorited} />
       </Button>
+      <ListButton itemKey={listKey} />
       {!noShare && (
         <Button
           variant="ghost"
@@ -266,7 +269,7 @@ function SkillDetail({
       quickActions={
         // Favourite drives the drawer's starred list and sharing needs local files: installed only.
         <>
-          <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
+          <QuickActions listKey={entry.id} installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
           {/* Only for what the marketplace lists. */}
           {catalog && <ReportItemButton kind="plugin" itemId={entry.id} name={entry.displayName} author={entry.author} onHidden={onClose} />}
         </>
@@ -524,7 +527,7 @@ function ThemeDetail({
         <>
           {!builtin && <LikeButton themeId={entry.slug} initialCount={likes} initialLiked={workbenchThemeLiked()} onCountChange={setLikeCount} />}
           {/* Local favourite (Appearance panel), distinct from the public like. */}
-          <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
+          <QuickActions listKey={`theme:${entry.slug}`} installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
           {!builtin && <ReportItemButton kind="theme" itemId={entry.slug} name={entry.name} author={entry.author} onHidden={onClose} />}
         </>
       }
