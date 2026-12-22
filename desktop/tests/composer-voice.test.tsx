@@ -40,8 +40,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const wrap = (id: string) => (
-  <EscCloseProvider><ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider></EscCloseProvider>
+const wrap = (id: string, view: 'chat' | 'terminal' = 'chat') => (
+  <EscCloseProvider><ChatProvider><SkillProvider><InputBar sessionId={id} view={view} provider="native" /></SkillProvider></ChatProvider></EscCloseProvider>
 );
 const box = () => screen.getByRole('textbox') as HTMLTextAreaElement;
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
@@ -93,3 +93,17 @@ describe('dictation that stops with an error', () => {
     expect(box().value).toBe('there friend!!');
   });
 });
+
+describe('switching to the terminal', () => {
+  it('stops listening when the message box goes off screen, keeping the words', async () => {
+    const h = render(wrap('voice-term'));
+    await talk();
+    emit({ type: 'partial', committed: 'keep this', tail: '' });
+    h.rerender(wrap('voice-term', 'terminal'));
+    expect(voice.stop).toHaveBeenCalledOnce();
+    emit({ type: 'final', text: 'keep this' });
+    h.rerender(wrap('voice-term'));
+    expect(box().value).toBe('keep this ');
+  });
+});
+

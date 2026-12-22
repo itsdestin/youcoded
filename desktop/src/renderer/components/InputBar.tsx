@@ -204,6 +204,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Recordings: the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
   const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
   const recording = rec.phase !== 'idle';
+  // In terminal view on a computer this whole box is off screen (App.tsx), its Stop buttons with it: close the
+  // microphone, keeping what was said. A phone's terminal layout (`minimal`) still shows them.
+  const offScreen = view === 'terminal' && !minimal;
+  useEffect(() => {
+    if (offScreen) { void voice.stop(); void rec.stop(); }
+  }, [offScreen]); // eslint-disable-line react-hooks/exhaustive-deps -- once, as the box leaves the screen
   const formRef = useRef<HTMLFormElement>(null);
   // The scroll fade (grows to three lines, then scrolls under a fade) is CSS on the text's wrapper, not the
   // textarea: the visible text is the mirror layer behind a see-through textarea, so the fade must cover both
