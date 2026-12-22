@@ -116,6 +116,7 @@ describe('AskAgent', () => {
     }
     await working;
     await host.destroyAll();
+    // A settle before a negative: nothing more may be asked of the model.
     await new Promise((r) => setTimeout(r, 200));
     expect(requests).toEqual({ one: 1, two: 1 });
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
