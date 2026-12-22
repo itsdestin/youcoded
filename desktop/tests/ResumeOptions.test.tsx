@@ -38,3 +38,24 @@ it('resuming a native conversation from a phone still offers the native models: 
   expect(await screen.findByText('Nimbus Native One')).toBeTruthy();
   delete (window as any).claude;
 });
+
+// WHY (Destin, 2026-12-21, "always reopen with same permissions settings"): only a switch the person set may beat the chat's own mode, so the screen has to say which it was.
+it('says when the person set Skip permissions for this resume, and nothing when the switch is only the default', async () => {
+  const row = { sessionId: 'saved-id', name: 'N', projectSlug: 'p', projectPath: '/p', provider: 'claude', lastModified: 1 } as PastSession;
+  const onResume = vi.fn().mockResolvedValue(true);
+  function Choice() {
+    const options = useResumeOptions('sonnet', true);
+    return (<>
+      <button onClick={() => options.setDangerous(false)}>switch off</button>
+      <button onClick={() => { void options.resume(row, onResume); }}>go</button>
+      <button onClick={() => options.resetFor(row)}>another row</button>
+    </>);
+  }
+  render(<Choice />);
+  const go = async () => { onResume.mockClear(); fireEvent.click(screen.getByRole('button', { name: 'go' })); await waitFor(() => expect(onResume).toHaveBeenCalled()); return onResume.mock.calls[0]; };
+  expect((await go())[9]).toBeUndefined();
+  fireEvent.click(screen.getByRole('button', { name: 'switch off' }));
+  expect([(await go())[4], onResume.mock.calls[0][9]]).toEqual([false, true]);
+  fireEvent.click(screen.getByRole('button', { name: 'another row' }));
+  expect((await go())[9]).toBeUndefined();
+});

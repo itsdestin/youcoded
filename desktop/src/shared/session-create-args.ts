@@ -44,6 +44,8 @@ export interface SessionCreateRequest {
   model?: string;
   /** Claude Code only. Forced false for a native session. */
   skipPermissions?: boolean;
+  /** Resume only: the person set the Skip permissions switch for this resume (main/carried-start.ts). */
+  skipPermissionsChosen?: boolean;
   /** Native only. The provider/model pair the harness launches on. */
   binding?: SessionBinding | null;
   /** Native only. Harness preset id ('assistant' | 'coder'). */
@@ -62,6 +64,7 @@ export interface SessionCreateArgs {
   name: string;
   cwd: string;
   skipPermissions: boolean;
+  skipPermissionsChosen?: boolean;
   provider: SessionRuntime;
   model?: string;
   binding?: SessionBinding;
@@ -84,6 +87,8 @@ export function buildSessionCreateArgs(req: SessionCreateRequest): SessionCreate
     binding: native ? (req.binding ?? undefined) : undefined,
     preset: native ? req.preset : undefined,
     resumeSessionId: req.resumeSessionId,
+    // WHY omitted unless true: a default must reach main as "not chosen", so a reopened chat keeps its own mode.
+    ...(req.skipPermissionsChosen && !native ? { skipPermissionsChosen: true } : {}),
     ...(req.initialInput !== undefined ? { initialInput: req.initialInput } : {}),
   };
 }

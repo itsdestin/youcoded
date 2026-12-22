@@ -1137,7 +1137,7 @@ interface SessionBridge {
     cancel(id: string): Promise<HandoffAttemptResult>;
     setCreateParams(id: string, create: HandoffCreateParams): Promise<HandoffAttemptResult>;
   };
-  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string; binding?: { providerId: string; modelId: string } }): Promise<any>;
+  create(opts: { name: string; cwd: string; skipPermissions: boolean; skipPermissionsChosen?: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string; binding?: { providerId: string; modelId: string } }): Promise<any>;
   /** The ONE way a conversation is filled (one-core R5-2; main/session-open.ts has the ask and the answer). Resolves to the answer, or to
    *  undefined when this bridge has no host record to fill from (the Android app on its own runtime). */
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;

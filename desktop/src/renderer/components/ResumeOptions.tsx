@@ -24,6 +24,8 @@ import { getCapabilities } from '../platform';
 export type ResumeHandler = (
   sessionId: string, projectSlug: string, projectPath: string, model: string, dangerous: boolean,
   launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string,
+  /** Present and true only when the person set the Skip permissions switch for this resume. */
+  skipChosen?: boolean,
 ) => void | boolean | Promise<void | boolean>;
 
 /** The launch choices, held for as long as the host is open — moving between
@@ -32,6 +34,8 @@ export type ResumeHandler = (
 export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?: boolean) {
   const [model, setModel] = useState<string>(defaultModel || 'sonnet');
   const [dangerous, setDangerousRaw] = useState(defaultSkipPermissions || false);
+  // WHY remembered apart from the value: an untouched switch is only the device default and must not override the chat's own permission mode (main/carried-start.ts).
+  const [skipChosen, setSkipChosen] = useState(false);
   // First-time Skip permissions warning (spec §5).
   const { gate, dialog } = useFirstTimeGate('skip-permissions');
   // A native resume ALWAYS goes through the model picker (Destin's ruling:
@@ -61,6 +65,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
   const resetFor = (s: PastSession | null) => {
     setModel(s ? modelForRow(s) : (defaultModel || 'sonnet'));
     setDangerousRaw(defaultSkipPermissions || false);
+    setSkipChosen(false);
     setNewWindow(false);
     setBinding(null);
   };
@@ -83,7 +88,8 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
 
   // Turning Skip permissions ON goes through the first-time warning; Cancel
   // there leaves it off. Turning it off never asks.
-  const setDangerous = (next: boolean) => (next ? gate(() => setDangerousRaw(true)) : setDangerousRaw(false));
+  const choose = (next: boolean) => { setDangerousRaw(next); setSkipChosen(true); };
+  const setDangerous = (next: boolean) => (next ? gate(() => choose(true)) : choose(false));
 
   /** Resume `s` through `onResume`; resolves to whether it launched. Native
    *  sessions ignore the Claude model and Skip permissions (no PTY), but the
@@ -93,7 +99,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
     try {
       // WHY: show the selected saved title while backend creation keeps its
       // recognizable placeholder for auto-naming on resume.
-      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, model, dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name);
+      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, model, dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name, ...(skipChosen ? [true] as const : []));
       return result !== false; // undefined (non-awaiting wiring) or true → launched
     } finally {
       setResumingId(null);

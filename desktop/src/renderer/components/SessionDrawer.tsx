@@ -1212,8 +1212,8 @@ const LocalSessionDrawer = React.memo(function LocalSessionDrawer({ sessionId, p
                       onResume={() => {
                         // App resumes through the same event chat search's own
                         // Resume sends, with the choices made here.
-                        void previewResume.resume(previewCard, (_id, _slug, _path, model, dangerous, _nw, _provider, binding) => {
-                          requestResume(previewOk!, { model, dangerous, binding });
+                        void previewResume.resume(previewCard, (_id, _slug, _path, model, dangerous, _nw, _provider, binding, _name, skipChosen) => {
+                          requestResume(previewOk!, { model, dangerous, binding, skipChosen });
                         });
                       }}
                     />

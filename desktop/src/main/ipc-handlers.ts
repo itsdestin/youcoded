@@ -52,7 +52,8 @@ import { reportFailure } from './report-failure';
 import { makeMoveHost, signInForTakeover } from './mesh-move-host';
 import { adoptChatModes, launchModesOf } from './chat-modes';
 import { prepareFastSettings } from './launch-fast-settings';
-import { applyCarriedMode } from './carried-start';
+import { resolveResumeMode } from './carried-start';
+import { lastTranscriptMode } from './transcript-permission-mode';
 import { isClaudeMode, isNativeMode } from './mesh/carried-mode';
 import { claudeModels, nativeModels } from './host-models';
 import { bindMoveHost } from './mesh/move-bridge';
@@ -671,18 +672,6 @@ export function registerIpcHandlers(
       if (t && t.talkOnly) opts = { ...opts, cwd: await talkOnlyScratchDir(t.chatId), meshStart: true, talkOnly: { transcriptCwd: opts.cwd }, contextNote: t.note };
       else if (t) { opts = { ...opts, contextNote: t.note }; afterStart = t.after; }
     }
-    // WHY (Destin, 2026-12-18: "keep its permission settings"): a chat that was just taken over from another device starts in the mode it had, in the very way a new chat started in that mode would (no caps, Destin 2026-12-19; mesh/carried-mode.ts) (that may be Skip permissions).
-    if (opts.resumeSessionId && opts.provider !== 'shell') {
-      try {
-        // WHY through the alias (2026-12-19, review): a chat placed beside an older file resumes under a fresh id, so the plain id is not the chat's
-        const ui = activeMeshUi(); const carried = ui ? await ui.carriedMode(ui.chatKeyFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId)) : null;
-        if (carried) opts = await applyCarriedMode(opts, carried, {
-          setNativeMode: (id, mode) => nativeHost.setStartMode(id, mode as NativePermissionMode | null),
-          log: (what, f) => log('INFO', 'IPC', what, f),
-        });
-      } catch (cause) { log('ERROR', 'IPC', 'could not apply the permission mode the chat came with; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
-      checkWindow();
-    }
     // WHY (2026-10-02): setup no longer installs Node for everyone, and Claude
     // Code and Terminal sessions run through it (the PTY worker). Usually the
     // Claude sign-in already installed it; this is the safety net for anyone
@@ -707,6 +696,24 @@ export function registerIpcHandlers(
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       // WHY findResumeBoundary for a normal resume (U1): a chat whose project was copied here is started in THIS device's folder but its file is under the other device's slug (transcript-page-source.ts findResumeBoundary)
       ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? await findResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : await findResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
+    // WHY here (Destin, 2026-12-21, "always reopen with same permissions settings"): every resume door comes through this function, so the chat's own permission mode is decided once, before anything is launched (carried-start.ts).
+    if (opts.resumeSessionId && opts.provider !== 'shell') {
+      try {
+        const id = opts.resumeSessionId; const native = opts.provider === 'native'; const ui = activeMeshUi();
+        // WHY through the alias (2026-12-19, review): a chat placed beside an older file resumes under a fresh id, so the plain id is not the chat's
+        const chat = ui?.chatKeyFor(native ? 'native' : 'claude-code', id);
+        const folder = opts.talkOnly ? opts.talkOnly.transcriptCwd : opts.cwd;
+        opts = await resolveResumeMode(opts, {
+          takeover: async () => (ui && chat ? ui.carriedMode(chat) : null),
+          recorded: async () => { const v = ui && chat ? (await ui.settingsOf(chat)).permissionMode : undefined; return typeof v === 'string' ? v : null; },
+          transcript: async () => { const file = resumeBoundary?.jsonlPath ?? (folder ? (await findResumeBoundary(folder, id))?.jsonlPath : undefined); return file ? lastTranscriptMode(file) : null; },
+        }, {
+          setNativeMode: (sid, mode) => nativeHost.setStartMode(sid, mode as NativePermissionMode | null),
+          log: (what, f) => log('INFO', 'IPC', what, f),
+        });
+      } catch (cause) { log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
+      checkWindow();
+    }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
     // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).

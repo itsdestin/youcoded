@@ -35,6 +35,8 @@ export interface CreateSessionOpts {
   model?: string;
   /** A permission mode the chat brought from another device, already capped (carried-start.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
   startMode?: string;
+  /** On a resume: the person set the Skip permissions switch for THIS resume, so it beats the chat's own last mode (carried-start.ts). Absent = `skipPermissions` is only a default. */
+  skipPermissionsChosen?: boolean;
   /** This chat's own effort level and the settings file that starts it with its own Fast mode (chat-modes.ts launchModesOf, launch-fast-settings.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
   launchEffort?: string;
   launchFastSettings?: string;

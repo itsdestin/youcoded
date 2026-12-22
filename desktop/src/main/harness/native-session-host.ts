@@ -2682,6 +2682,9 @@ export class NativeSessionHost extends EventEmitter {
    * WHY (carried-start.ts): the saved mode is per device, so one left over from when the chat last lived here could be looser than the mode the chat has now.
    */
   async setStartMode(sessionId: string, mode: NativePermissionMode | null): Promise<void> {
+    // WHY the in-memory copy too: it is kept after a chat closes and outranks the saved file at the next resume (seedMode), so a chat reopened in the same run would ignore the mode set here.
+    if (mode === null) this.modeFor.delete(sessionId);
+    else if ((['ask', 'auto-edit', 'full-auto'] as string[]).includes(mode)) this.modeFor.set(sessionId, mode);
     if (!this.modeStore) return;
     if (mode === null) { await this.modeStore.clear(sessionId); return; }
     if (!(['ask', 'auto-edit', 'full-auto'] as string[]).includes(mode)) return;

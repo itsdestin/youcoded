@@ -383,6 +383,19 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     assertAssignBeforeCreated(order, sends, 'native resume');
   });
 
+  // WHY (Destin, 2026-12-21, "always reopen with same permissions settings"): the decision is wired into the one start function, before the launch. Mesh off here.
+  it('a resumed Claude Code chat is launched in the mode its transcript last had; a new chat is left as asked', async () => {
+    expect(os.homedir().startsWith(os.tmpdir())).toBe(true);
+    const dir = path.join(os.homedir(), '.claude', 'projects', 'resume-mode-wiring'); const file = path.join(dir, 'mode-1.jsonl');
+    fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, '{"type":"permission-mode","permissionMode":"bypassPermissions","sessionId":"mode-1"}\n');
+    try {
+      const resumed = await runSessionCreate({ provider: 'claude', resumeSessionId: 'mode-1', cwd: '/tmp', name: 'x', skipPermissions: false });
+      expect(resumed.createSession.mock.calls.at(-1)![0]).toMatchObject({ skipPermissions: true });
+      const fresh = await runSessionCreate({ provider: 'claude', cwd: '/tmp', name: 'x', skipPermissions: false });
+      expect(fresh.createSession.mock.calls.at(-1)![0]).toMatchObject({ skipPermissions: false });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   // Talk-only engine: what the Mesh's own native start hands the host. The transcript is looked up under the chat's PROJECT path (not the scratch folder the session runs in), the host is told talk-only and the note,
   // and the window-facing session keeps the scratch folder. A start whose transcript is not there refuses and asks the host for nothing.
   describe('a native chat started by the Mesh', () => {

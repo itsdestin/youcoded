@@ -104,7 +104,7 @@ describe('the permission mode moves with the chat', () => {
     aMode = null;
     expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
     await W.until(async () => /:none$/.test(String((await B.svc.settingsOf(CHAT)).sealedMode)), 'B sees the `none` seal', 20_000);
-    expect(await B.svc.carriedModeFor(CHAT)).toBeNull();
+    expect(await B.svc.carriedModeFor(CHAT)).toEqual({ mode: 'none', sealed: true });   // not a mode: the start stays the device's own
   }, 180_000);
 
   it('a chat with nothing recorded starts the ordinary way', async () => {
