@@ -181,6 +181,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { nativeStoreSlug } from '../src/main/slug-encoding';
 import { setActiveMeshUi } from '../src/main/mesh/active';
+import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
+import { SessionRecords } from '../src/main/session-record';
+import { lastModeOf } from '../src/main/chat-modes';
 
 /**
  * Build the mock world and run one `session:create` call.
@@ -256,6 +259,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
   const windowRegistry: any = {
     assignSession,
     releaseSession: vi.fn(),
+    endSession: vi.fn(),
     getOwner: vi.fn((sessionId: string) => owners.get(sessionId)),
     getSubscribers: vi.fn(() => [] as number[]),
     // The real registry's answer for this fake: the owner, else the primary-window fallback (one-core R5-1).
@@ -282,7 +286,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     mainWindow as any,
     mockSkillProvider as any,
     undefined as any, // commandProvider (required by the signature; this test passes none)
-    undefined, // hookRelay
+    managerExtras.hookRelay, // hookRelay
     undefined, // remoteConfig
     undefined, // remoteServer
     windowRegistry as any,
@@ -322,7 +326,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
   if (opts?.provider === 'claude' && mockSessionManager.createSession.mock.calls.length) {
     await vi.waitFor(() => expect(rec.sends.some((s) => s.channel === IPC.NATIVE_SESSION_CONTEXT)).toBe(true));
   }
-  return { order: [...rec.order], sends: [...rec.sends], assignSession, result, createSession: mockSessionManager.createSession };
+  return { order: [...rec.order], sends: [...rec.sends], assignSession, result, createSession: mockSessionManager.createSession, manager: mockSessionManager, create: (o: any) => handler({ sender: { id: senderWindowId } }, o) };
 }
 
 function assertAssignBeforeCreated(order: string[], sends: Array<{ window: string; channel: string }>, label: string) {
@@ -383,6 +387,19 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     assertAssignBeforeCreated(order, sends, 'native resume');
   });
 
+  // WHY (Destin, 2026-12-21, "always reopen with same permissions settings"): the decision is wired into the one start function, before the launch. Mesh off here.
+  it('a resumed Claude Code chat is launched in the mode its transcript last had; a new chat is left as asked', async () => {
+    expect(os.homedir().startsWith(os.tmpdir())).toBe(true);
+    const dir = path.join(os.homedir(), '.claude', 'projects', 'resume-mode-wiring'); const file = path.join(dir, 'mode-1.jsonl');
+    fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, '{"type":"permission-mode","permissionMode":"bypassPermissions","sessionId":"mode-1"}\n');
+    try {
+      const resumed = await runSessionCreate({ provider: 'claude', resumeSessionId: 'mode-1', cwd: '/tmp', name: 'x', skipPermissions: false });
+      expect(resumed.createSession.mock.calls.at(-1)![0]).toMatchObject({ skipPermissions: true });
+      const fresh = await runSessionCreate({ provider: 'claude', cwd: '/tmp', name: 'x', skipPermissions: false });
+      expect(fresh.createSession.mock.calls.at(-1)![0]).toMatchObject({ skipPermissions: false });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   // Talk-only engine: what the Mesh's own native start hands the host. The transcript is looked up under the chat's PROJECT path (not the scratch folder the session runs in), the host is told talk-only and the note,
   // and the window-facing session keeps the scratch folder. A start whose transcript is not there refuses and asks the host for nothing.
   describe('a native chat started by the Mesh', () => {
@@ -392,6 +409,68 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '{"v":1}\n');
       return file;
     };
+    // WHY (review F1): an assistant chat keeps its id across reopens, so "this session is chat-only" must be forgotten when it ends or starts again in full, or its later mode changes are never recorded.
+    it('a chat reopened in full, or ended, has its mode changes recorded again after a chat-only run', async () => {
+      const id = 'native-session-under-test';
+      const file = place(GONE, id); const back = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-mode-')); const second = place(back, id);
+      const setSetting = vi.fn(async () => true);
+      setActiveMeshUi({ startPlanFor: async () => null, localFolder: async (d: string) => d, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting } as never);
+      const listening = vi.spyOn(SessionRecords.prototype, 'onModeChange');
+      try {
+        const talk = { provider: 'native', resumeSessionId: id, cwd: '/tmp', name: 'x', skipPermissions: false, meshStart: true, talkOnly: { transcriptCwd: GONE }, contextNote: 'N' };
+        const world = await runSessionCreate(talk);
+        const changed = listening.mock.calls.at(-1)![0] as (s: string, m: string) => void;
+        bindMeshHost({ chatIdForSession: (s: string) => `native:${s}` } as never);
+        changed(id, 'ask');
+        expect(setSetting).not.toHaveBeenCalled();
+        world.manager.emit('session-exit', id, 0);
+        changed(id, 'ask');
+        expect(setSetting).toHaveBeenCalledTimes(1);
+        await world.create(talk);
+        world.manager.emit('session-exit', id, 0);
+        await world.create({ provider: 'native', resumeSessionId: id, cwd: back, name: 'x', skipPermissions: false });
+        changed(id, 'ask');
+        expect(setSetting).toHaveBeenCalledTimes(2);
+      } finally { listening.mockRestore(); bindMeshHost(null); setActiveMeshUi(null); fs.rmSync(file, { force: true }); fs.rmSync(second, { force: true }); fs.rmSync(back, { recursive: true, force: true }); }
+    });
+    // WHY (review F3): a mode footer on screen can be a file that merely quotes one.
+    it('does not keep a screen reading of Skip permissions for a session started without it', async () => {
+      const setSetting = vi.fn(async () => true);
+      setActiveMeshUi({ startPlanFor: async () => null, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting } as never);
+      const listening = vi.spyOn(SessionRecords.prototype, 'onModeChange');
+      try {
+        await runSessionCreate({ provider: 'claude', name: 'x', cwd: '/tmp', skipPermissions: false });
+        bindMeshHost({ chatIdForSession: () => 'claude-code:footer' } as never);
+        const changed = listening.mock.calls.at(-1)![0] as (s: string, m: string) => void;
+        changed('desktop-1', 'bypass');
+        expect(setSetting).not.toHaveBeenCalled();
+        changed('desktop-1', 'plan');
+        expect(setSetting).toHaveBeenCalledWith('claude-code:footer', 'permissionMode', 'plan');
+      } finally { listening.mockRestore(); bindMeshHost(null); setActiveMeshUi(null); }
+    });
+    // WHY (re-review N3): three places write this device's record of a chat's mode; each is checked, so none can be dropped unnoticed.
+    it('records the mode at the start, on a mode change and from a Claude Code hook', async () => {
+      const hookRelay = new EventEmitter();
+      const listening = vi.spyOn(SessionRecords.prototype, 'onModeChange');
+      const seen = (chat: string, mode: string) => vi.waitFor(async () => expect((await lastModeOf(chat))?.mode).toBe(mode));
+      try {
+        await runSessionCreate({ provider: 'claude', resumeSessionId: 'wire-start', name: 'x', cwd: '/tmp', skipPermissions: false }, 2, [], { hookRelay, markStarted: vi.fn() });
+        await seen('wire-start', 'normal');
+        (listening.mock.calls.at(-1)![0] as (s: string, m: string) => void)('native-session-under-test', 'plan');
+        await seen('wire-start', 'plan');   // the resumed chat's id, not the tab's
+        hookRelay.emit('hook-event', { sessionId: 'native-session-under-test', payload: { permission_mode: 'acceptEdits' } });
+        await seen('wire-start', 'auto-accept');
+      } finally { listening.mockRestore(); }
+    });
+    // WHY (re-review N2): the device's default must not be saved as the chat's own mode when the chat's could not be read.
+    it('saves no mode at a start that could not read the control log', async () => {
+      setActiveMeshUi({ startPlanFor: async () => null, localFolder: async (d: string) => d, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => { throw new Error('unreadable'); }, settingTimesOf: async () => ({}), setSetting: async () => true } as never);
+      try {
+        await runSessionCreate({ provider: 'claude', resumeSessionId: 'wire-unread', name: 'x', cwd: '/tmp', skipPermissions: false });
+        await new Promise((done) => setTimeout(done, 100));
+        expect(await lastModeOf('wire-unread')).toBeNull();
+      } finally { setActiveMeshUi(null); }
+    });
     it('talk-only: the host resumes under the project path with talkOnly + the note; the session keeps the scratch folder', async () => {
       rec.resumes.length = 0;
       const file = place(GONE, 'mesh-talk-1');
@@ -427,6 +506,24 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       const o = createSession.mock.calls.at(-1)![0] as Record<string, unknown>;
       expect(o).toMatchObject({ meshStart: true, talkOnly: { transcriptCwd: GONE }, resumeSessionId: 'ord-1', contextNote: 'TALK' });
       expect(String(o.cwd)).toContain(path.join('talk-only', 'shared')); expect(o.cwd).not.toBe(os.homedir());
+    });
+    // WHY (2026-12-21): chat-only never skips, and the chat still gets its mode back once the project is here: it is noted in the control log, not launched.
+    it('chat-only: the chat\'s mode is kept in the control log and the start is not given it; the first full start reads the log, not the transcript', async () => {
+      stageRelay();
+      const setSetting = vi.fn(async () => true);
+      const ui = (p: unknown, mode?: string) => setActiveMeshUi({ startPlanFor: async () => p, localFolder: async (d: string) => d, chatKeyFor: (k: string, id: string) => `${k}:${id}`, carriedMode: async () => null, settingsOf: async () => (mode ? { permissionMode: mode } : {}), settingTimesOf: async () => ({ permissionMode: 1 }), setSetting } as never);
+      const dir = path.join(os.homedir(), '.claude', 'projects', 'resume-mode-chat-only'); const file = path.join(dir, 'ord-11.jsonl');
+      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, '{"type":"permission-mode","permissionMode":"bypassPermissions"}\n');
+      try {
+        ui({ chatId: 'claude-code:ord-11', talkOnly: true, note: 'TALK' }, 'bypass');
+        const only = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-11', cwd: GONE, name: 'x', skipPermissions: false });
+        expect(only.createSession.mock.calls.at(-1)![0]).toMatchObject({ skipPermissions: false });
+        expect(setSetting).toHaveBeenCalledWith('claude-code:ord-11', 'permissionMode', 'bypass');
+        fs.writeFileSync(file, '{"type":"user","timestamp":"2030-01-01T00:00:00Z","permissionMode":"default"}\n');   // what the chat-only stretch wrote
+        ui({ chatId: 'claude-code:ord-11', talkOnly: false, note: 'BACK' }, 'bypass');
+        const back = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-11', cwd: '/tmp', name: 'x', skipPermissions: false });
+        expect(back.createSession.mock.calls.at(-1)![0]).toMatchObject({ skipPermissions: true });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
     it('a project copied to a different place on this device: the start asks about THAT place (here), and the session opens there, not in the other device\'s path', async () => {
       stageRelay();

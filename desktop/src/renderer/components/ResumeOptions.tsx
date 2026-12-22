@@ -7,7 +7,7 @@
 // "allow the user to pick the model" like the Resume browser does. Copying the
 // block is how surfaces drift ("this should look like it does in our other
 // existing new/resume surfaces", 2026-09-11), so both now render this one.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type React from 'react';
 import { Button, Toggle } from './ui';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
@@ -18,6 +18,7 @@ import type { PastSession } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
 import { claudeAliasForModelId } from '../../shared/model-ids';
 import { getCapabilities } from '../platform';
+import { noteSkipChoice } from '../state/skip-choice';
 
 /** App's resume entry point (App.tsx handleResumeSession). `false` = it did not
  *  launch (App has already said why), so the caller stays open for a retry. */
@@ -32,6 +33,12 @@ export type ResumeHandler = (
 export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?: boolean) {
   const [model, setModel] = useState<string>(defaultModel || 'sonnet');
   const [dangerous, setDangerousRaw] = useState(defaultSkipPermissions || false);
+  // WHY remembered apart from the value: an untouched switch is only the device default and must not override the chat's own permission mode (state/skip-choice.ts).
+  const [skipChosen, setSkipChosen] = useState(false);
+  // What resuming the shown chat will really do with the switch left alone (null = the device default). Absent = still being read.
+  const [own, setOwn] = useState<{ id: string; skip: boolean | null } | null>(null);
+  // WHY one value for the switch, the button and the resume: the screen must show what will happen. undefined = not known yet, so nothing is shown.
+  const shown = (s: PastSession): boolean | undefined => (skipChosen ? dangerous : own?.id === s.sessionId ? own.skip ?? dangerous : undefined);
   // First-time Skip permissions warning (spec §5).
   const { gate, dialog } = useFirstTimeGate('skip-permissions');
   // A native resume ALWAYS goes through the model picker (Destin's ruling:
@@ -61,6 +68,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
   const resetFor = (s: PastSession | null) => {
     setModel(s ? modelForRow(s) : (defaultModel || 'sonnet'));
     setDangerousRaw(defaultSkipPermissions || false);
+    setSkipChosen(false);
     setNewWindow(false);
     setBinding(null);
   };
@@ -83,24 +91,26 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
 
   // Turning Skip permissions ON goes through the first-time warning; Cancel
   // there leaves it off. Turning it off never asks.
-  const setDangerous = (next: boolean) => (next ? gate(() => setDangerousRaw(true)) : setDangerousRaw(false));
+  const choose = (next: boolean) => { setDangerousRaw(next); setSkipChosen(true); };
+  const setDangerous = (next: boolean) => (next ? gate(() => choose(true)) : choose(false));
 
   /** Resume `s` through `onResume`; resolves to whether it launched. Native
    *  sessions ignore the Claude model and Skip permissions (no PTY), but the
    *  row's provider and its picked binding route App down the native path. */
   const resume = async (s: PastSession, onResume: ResumeHandler): Promise<boolean> => {
     setResumingId(s.sessionId);
+    noteSkipChoice(s.sessionId, skipChosen);
     try {
       // WHY: show the selected saved title while backend creation keeps its
       // recognizable placeholder for auto-naming on resume.
-      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, model, dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name);
+      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, model, shown(s) ?? dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name);
       return result !== false; // undefined (non-awaiting wiring) or true → launched
     } finally {
       setResumingId(null);
     }
   };
 
-  return { choiceFor, select, dangerous, setDangerous, newWindow, setNewWindow, bindingFor, resumingId, resume, resetFor, dialog };
+  return { choiceFor, select, shown, setOwn, setDangerous, newWindow, setNewWindow, bindingFor, resumingId, resume, resetFor, dialog };
 }
 
 export type ResumeOptionsApi = ReturnType<typeof useResumeOptions>;
@@ -120,7 +130,21 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
   // Launch in new window — hidden on remote/Android (single-window).
   // WHY nativeWindows too (2026-11-01 phone test): the remote shim defines openDetached as a no-op, so the phone showed the switch.
   const detachAvailable = allowNewWindow && getCapabilities().nativeWindows && typeof (window as any).claude?.detach?.openDetached === 'function';
-  const dangerous = s.provider !== 'native' && options.dangerous;
+  const skip = s.provider !== 'native' ? options.shown(s) : false;
+  const dangerous = skip === true;
+  const { setOwn } = options;
+  // WHY asked of the computer: it reads the same records the launch does (main/resume-mode-sources.ts).
+  useEffect(() => {
+    if (s.provider === 'native') return undefined;
+    let current = true;
+    setOwn(null);
+    const read = window.claude?.session?.resumeMode;
+    if (!read) { setOwn({ id: s.sessionId, skip: null }); return undefined; }
+    read({ sessionId: s.sessionId, projectPath: s.projectPath })
+      .then((r) => { if (current) setOwn({ id: s.sessionId, skip: r?.skipPermissions ?? null }); })
+      .catch(() => { if (current) setOwn({ id: s.sessionId, skip: null }); /* benign: an older computer or a failed read: the switch shows the default, and an untouched switch still resumes in the chat's own mode */ });
+    return () => { current = false; };
+  }, [s.sessionId, s.projectPath, s.provider, setOwn]);
   // A native row stays disabled until a model binding exists (manual pick or a
   // prefill auto-select) — never resume with no binding to launch.
   const nativeNeedsPick = s.provider === 'native' && !options.bindingFor(s);
@@ -153,16 +177,17 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
             permission flow. */}
         {s.provider !== 'native' && (
           <>
-            <div className="flex items-center justify-between">
+            {/* WHY invisible (not removed) while it is read: no wrong value is shown and nothing jumps; Resume still works. */}
+            <div className={`flex items-center justify-between ${skip === undefined ? 'invisible' : ''}`}>
               {/* WHY "Skip permissions": sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
               <label className="text-xs font-medium text-fg-muted inline-flex items-center">
                 Skip permissions
                 <SkipPermissionsInfoTooltip />
               </label>
               {/* "danger" tone, so themes can restyle the red. */}
-              <Toggle checked={options.dangerous} onChange={options.setDangerous} tone="danger" aria-label="Skip permissions" />
+              <Toggle checked={dangerous} onChange={options.setDangerous} tone="danger" aria-label="Skip permissions" />
             </div>
-            {options.dangerous && <SkipPermissionsCaption />}
+            {dangerous && <SkipPermissionsCaption />}
           </>
         )}
 

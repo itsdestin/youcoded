@@ -4,6 +4,7 @@
 import { MeshStaleGate } from './components/mesh/mesh-gate';
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
+import { noteSkipChoice, takeSkipChoice } from './state/skip-choice';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
@@ -3008,6 +3009,7 @@ function AppInner() {
       setPendingNativeResume({ claudeSessionId, projectSlug, projectPath, launchInNewWindow, savedName });
       return false; // no claim or handoff while the model picker is open
     }
+    const skipChosen = takeSkipChoice(claudeSessionId); // WHY: only a switch the person set beats the chat's own permission mode (state/skip-choice.ts)
     const epoch = sessionEpochRef.current;
     const resume = (args: ReturnType<typeof buildSessionCreateArgs>) => runLeaseTakeoverGate({
       claudeSessionId,
@@ -3076,7 +3078,7 @@ function AppInner() {
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
       raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true,
-        retry: () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } });
+        retry: () => { noteSkipChoice(claudeSessionId, skipChosen); void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } });
       return null;
     });
     if (provider === 'native') {
@@ -3118,6 +3120,7 @@ function AppInner() {
       cwd,
       runtime: 'claude',
       skipPermissions: resumeDangerous,
+      skipPermissionsChosen: skipChosen,
       resumeSessionId: claudeSessionId,
       model: m,
     }));

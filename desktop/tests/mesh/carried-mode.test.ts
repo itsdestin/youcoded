@@ -17,7 +17,7 @@ describe('picking the value to carry', () => {
   });
   it('a seal that says "none" carries no mode at all, so an older seal at the same head cannot be read (A to B to C)', () => {
     // A sealed N in bypass; B took the chat without knowing its mode and sealed the same head N with `none`
-    expect(pickCarried({ sealedMode: 'fedcba9876543210:50:none' }, { lease: LB, lines: 50 })).toBeNull();
+    expect(pickCarried({ sealedMode: 'fedcba9876543210:50:none' }, { lease: LB, lines: 50 })).toEqual({ mode: 'none', sealed: true });   // not a mode: the start stays the device's own
     // had B written nothing, A's value would be there, but its lease is not B's: it is refused too
     expect(pickCarried({ sealedMode: '0123456789abcdef:50:bypass' }, { lease: LB, lines: 50 })).toBeNull();
   });
@@ -58,8 +58,8 @@ describe('applying it to the start', () => {
     expect(out.skipPermissions).toBe(true); expect(out.startMode).toBeUndefined();
     expect(claudeStartMode(out.skipPermissions, undefined, out.startMode)).toEqual({ args: ['--dangerously-skip-permissions'], badge: 'bypass' });
   });
-  it('leaves a start alone when the person already asked for Skip permissions, or it is a terminal', async () => {
-    const same = { ...claude, skipPermissions: true };
+  it('leaves a start alone when the person set Skip permissions for this resume, or it is a terminal', async () => {
+    const same = { ...claude, skipPermissions: true, skipPermissionsChosen: true };
     expect(await applyCarriedMode(same, { mode: 'plan', sealed: true }, deps())).toBe(same);
     const shell = { provider: 'shell' };
     expect(await applyCarriedMode(shell, { mode: 'plan', sealed: true }, deps())).toBe(shell);

@@ -128,6 +128,7 @@ const IPC = {
   TRANSCRIPT_EVENT: 'transcript:event',
   TRANSCRIPT_SHRINK: 'transcript:shrink',
   SESSION_BROWSE: 'session:browse',
+  SESSION_RESUME_MODE: 'session:resume-mode',
   SESSION_HISTORY: 'session:history',
   SESSION_SET_FLAG: 'session:set-flag',
   SESSION_MENU_LOCK: 'session:menu-lock',
@@ -1209,6 +1210,7 @@ contextBridge.exposeInMainWorld('claude', {
     // includeOpen: also list the chats open right now, marked `open` (a page's chat list; the Resume list leaves them out).
     browse: (opts?: { includeOpen?: boolean }): Promise<any[]> =>
       ipcRenderer.invoke(IPC.SESSION_BROWSE, opts?.includeOpen ? { includeOpen: true } : undefined),
+    resumeMode: (req: { sessionId: string; projectPath: string }) => ipcRenderer.invoke(IPC.SESSION_RESUME_MODE, req),
     loadHistory: (sessionId: string, projectSlug: string, count?: number, all?: boolean): Promise<any[]> =>
       ipcRenderer.invoke(IPC.SESSION_HISTORY, { sessionId, projectSlug, count: count || 10, all: all || false }),
     switch: (sessionId: string) =>

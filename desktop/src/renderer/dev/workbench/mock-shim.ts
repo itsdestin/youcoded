@@ -1141,6 +1141,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     onWatchState: () => () => {},
     browse: async () => store.getState().past,
     // Welcome back — MOCK_ONLY until the per-install list lands in main.
+    // The practice app keeps no record of a past chat's mode: the Resume switch shows the default.
+    resumeMode: async () => ({ skipPermissions: null }),
     reopenList: async () => delay(store.getState().reopen.map((id) => ({ id, skipPermissions: false }))),
     forgetReopen: async (ids: string[]) => {
       store.setState((s) => ({ ...s, reopen: s.reopen.filter((id) => !ids.includes(id)) }));

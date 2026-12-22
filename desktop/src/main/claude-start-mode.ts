@@ -19,7 +19,7 @@ import { getField, readProjectDefaultMode } from './claude-settings';
 import type { PermissionMode } from '../shared/types';
 
 /** Claude Code's own names for its modes -> the badge's names. */
-const BADGE_FOR_CC_MODE: Record<string, PermissionMode> = {
+export const BADGE_FOR_CC_MODE: Record<string, PermissionMode> = {
   default: 'normal', manual: 'normal', dontAsk: 'normal',
   acceptEdits: 'auto-accept', plan: 'plan', auto: 'auto', bypassPermissions: 'bypass',
 };

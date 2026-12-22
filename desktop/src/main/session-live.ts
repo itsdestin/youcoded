@@ -96,6 +96,9 @@ export class SessionLiveFacts {
   private readonly firstOutputAt = new Map<string, number>();
   /** The wait after a watcher's mode step (see noteModeStepped), one per session. */
   private readonly modeSettle = new Map<string, unknown>();
+  /** When a mode step (Shift+Tab) was last typed into each session: a looser mode read off the screen is only kept right after one (persisted-mode.ts). */
+  private readonly modeStepAt = new Map<string, number>();
+  modeSteppedAt(sessionId: string): number | undefined { return this.modeStepAt.get(sessionId); }
   private readonly stopTargets = new Map<string, { sessionId: string; epoch: string; userUuid: string; accepted?: boolean }>();
 
   constructor(private readonly deps: SessionLiveDeps) {
@@ -151,6 +154,7 @@ export class SessionLiveFacts {
    */
   noteModeStepped(sessionId: string, observe: () => { covered: boolean; screen: string | null }): void {
     if (!this.deps.isClaude(sessionId)) return;
+    this.modeStepAt.set(sessionId, this.now());
     const set = this.deps.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return t; });
     const earlier = this.modeSettle.get(sessionId);
     if (earlier !== undefined) (this.deps.clearTimer ?? ((h: unknown) => clearTimeout(h as NodeJS.Timeout)))(earlier);

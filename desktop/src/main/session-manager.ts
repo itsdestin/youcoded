@@ -35,6 +35,8 @@ export interface CreateSessionOpts {
   model?: string;
   /** A permission mode the chat brought from another device, already capped (carried-start.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
   startMode?: string;
+  /** On a resume: the person set the Skip permissions switch for THIS resume, so it beats the chat's own last mode (carried-start.ts). Absent = `skipPermissions` is only a default. */
+  skipPermissionsChosen?: boolean;
   /** This chat's own effort level and the settings file that starts it with its own Fast mode (chat-modes.ts launchModesOf, launch-fast-settings.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
   launchEffort?: string;
   launchFastSettings?: string;
@@ -391,6 +393,8 @@ export class SessionManager extends EventEmitter {
     // spawns bare.
     const args: string[] = [];
     // The mode Claude Code is told to start in, and so what the badge shows at once (claude-start-mode.ts).
+    // WHY (2026-12-21): a chat-only start (project not on this device) never skips permissions, whatever the chat, the caller or a settings file says; its mode is named so none of those decides it.
+    if (opts.talkOnly) opts = { ...opts, skipPermissions: false, startMode: 'normal' };
     const startMode = claudeStartMode(!!opts.skipPermissions, projectDefaultMode(resolvedCwd) ?? userDefaultMode(), opts.startMode);
     void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); // for the next session (claude-start-mode.ts)
     if (!isShell) {

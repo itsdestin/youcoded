@@ -614,7 +614,7 @@ export class MeshDevicesUi {
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
   chatKeyFor(kind: 'claude-code' | 'native', conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
   /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
-  carriedMode(chat: string): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat); }
+  carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }
   setSetting(key: string, field: string, value: string | boolean, at?: number, keepAt?: boolean): Promise<boolean> { return this.#svc.setSetting(key, field, value, at, keepAt); }
   settingTimesOf(key: string): ReturnType<MeshService['settingTimesOf']> { return this.#svc.settingTimesOf(key); }

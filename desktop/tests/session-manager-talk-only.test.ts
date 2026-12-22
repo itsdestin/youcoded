@@ -34,6 +34,15 @@ describe('a talk-only start of a Claude Code chat', () => {
     expect(Object.keys(config.mcpServers)).toEqual(['youcoded']);
     expect(a.slice(a.indexOf('--allowedTools') + 1).filter((x) => !x.startsWith('--'))).toEqual(['mcp__youcoded__SendUserLink']);
   });
+  it('never skips permissions, whatever the caller or a carried mode asked (2026-12-21)', () => {
+    for (const asked of [{ skipPermissions: true }, { skipPermissions: false, startMode: 'auto' }]) {
+      const info = manager.createSession({ name: 'p', cwd: tmpDir, provider: 'claude', resumeSessionId: ID, meshStart: true, talkOnly: { transcriptCwd: '/gone/project' }, ...asked });
+      const a = argsOfLast();
+      expect(a).not.toContain('--dangerously-skip-permissions');
+      expect(a[a.indexOf('--permission-mode') + 1]).toBe('default');
+      expect([info.skipPermissions, info.permissionMode]).toEqual([false, 'normal']);
+    }
+  });
   it('an ordinary start has none of those flags, and a note alone (files are back) adds only the instructions', () => {
     manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID });
     const plain = argsOfLast();

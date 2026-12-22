@@ -47,6 +47,8 @@ export interface SessionChannelTypes {
   // Browsing and history.
   // includeOpen: also list the chats open right now, marked `open` (a page's chat list; spec 2026-10-16).
   'session:browse': { request: { includeOpen?: boolean } | void; response: PastSession[] };
+  // The Resume screen's Skip permissions switch starts on what will really happen (main/resume-mode-sources.ts).
+  'session:resume-mode': { request: { sessionId: string; projectPath: string }; response: { skipPermissions: boolean | null } };
   'session:history': { request: { sessionId: string; projectSlug: string; count?: number; all?: boolean }; response: HistoryMessage[] };
   'transcript:read-meta': { request: { path: string } | string; response: { model: string; contextPercent: number | null } | null };
   'transcript:page': { request: TranscriptPageRequest; response: TranscriptPageResult };

@@ -21,6 +21,8 @@ function acksSeenBy(w: FilesWorld, name: string): boolean[] {
   (p as { onHave: typeof p.onHave }).onHave = (sender, h) => { if (h.done) seen.push(true); return orig(sender, h); };
   return seen;
 }
+// WHY 900 s on every test: a hang guard, not a speed limit. They take seconds alone (real file and git work under a virtual clock), and crossed 120-400 s on a machine loaded to four times its cores.
+
 describe('project content as live pieces', () => {
   it('a big file that changes in steps ends on the other device with the final bytes, and nothing of it was ever sent as a stored frame', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -35,7 +37,7 @@ describe('project content as live pieces', () => {
     expect(w.durableSent).toBe(0);
     expect(outFiles(w, 'A')).toEqual([]);                                      // no bundle is left behind once it was taken in
     expect((await w.heads())[0]).toBe((await w.heads())[1]);
-  }, 120_000);
+  }, 900_000);
 
   it('a newer snapshot replaces a bundle that is still on its way: only one is ever kept, and the other device ends on the newest', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -50,7 +52,7 @@ describe('project content as live pieces', () => {
     await settle(w);
     expect(bytesOf(w, 'B', 'big.bin').equals(v2)).toBe(true);                   // never the half-arrived older version
     expect(w.durableSent).toBe(0);
-  }, 120_000);
+  }, 900_000);
 
   it('a device that is not connected gets nothing queued anywhere; when it returns and says hello it is sent the update', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -66,7 +68,7 @@ describe('project content as live pieces', () => {
     w.offline.delete('B'); await w.devs.get('B')!.project.hello();
     await settle(w);
     expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
-  }, 120_000);
+  }, 900_000);
 
   it('a device that goes away in the middle gets the rest from where it stopped when it returns', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -81,7 +83,7 @@ describe('project content as live pieces', () => {
     await settle(w);
     expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
     expect(w.durableSent).toBe(0);
-  }, 120_000);
+  }, 900_000);
 
   it('lost live frames only slow it down: the same bytes arrive', async () => {
     const w = new FilesWorld(['A', 'B'], { seed: 7 }); await w.all();
@@ -90,7 +92,7 @@ describe('project content as live pieces', () => {
     fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), data);
     await settle(w, { net: { pDropLive: 0.25 } });
     expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
-  }, 120_000);
+  }, 900_000);
 });
 
 /** Flip one byte inside every piece waiting in the world's network (a damaged transfer). Returns how many pieces went by. */
@@ -117,7 +119,7 @@ describe('a receiver that keeps refusing a transfer', () => {
     await w.devs.get('B')!.project.hello();                                   // the receiver speaks (as it does when it comes back): a fresh cut, undamaged this time
     await settle(w);
     expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
-  }, 120_000);
+  }, 900_000);
 
   it('a receiver with no room is refused the same way: bounded, reported once, and it takes the update when room exists', async () => {
     const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { maxBundleBytes: 1_000_000 });   // B keeps room for 2 MB of unfinished transfers
@@ -130,7 +132,7 @@ describe('a receiver that keeps refusing a transfer', () => {
     await w.device('B');                                                      // B restarts with its normal room and says hello
     await settle(w);
     expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
-  }, 120_000);
+  }, 900_000);
 
   it('a receiver that restarts in the middle of a transfer is sent only what it lacks', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -143,7 +145,7 @@ describe('a receiver that keeps refusing a transfer', () => {
     await w.device('B');                                                      // the receiver's process restarts: memory gone, the pieces on disk stay
     await settle(w);
     expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
-  }, 120_000);
+  }, 900_000);
 });
 
 describe('files that never stop changing do not stop what the other device sends', () => {
@@ -162,7 +164,7 @@ describe('files that never stop changing do not stop what the other device sends
     expect(landedAt).toBeGreaterThanOrEqual(0); expect(landedAt).toBeLessThanOrEqual(36);
     const tracked = w.git('B', ['ls-tree', '-r', '--name-only', 'refs/heads/main']).split('\n');
     expect(tracked).not.toContain('dev.log'); expect(tracked).not.toContain('out.bin');
-  }, 120_000);
+  }, 900_000);
 });
 
 describe('both devices edit while they cannot reach each other', () => {
@@ -182,7 +184,7 @@ describe('both devices edit while they cannot reach each other', () => {
     const texts = w.files('A').filter((f) => f.startsWith('shared')).map((f) => w.read('A', f)).sort();
     expect(texts).toEqual(['one\nFROM-A\nthree\n', 'one\nFROM-B\nthree\n']);   // both versions kept
     expect(w.files('B').filter((f) => f.startsWith('shared')).map((f) => w.read('B', f)).sort()).toEqual(texts);
-  }, 120_000);
+  }, 900_000);
 });
 
 describe('a large deletion held back while the folder keeps changing', () => {
@@ -201,7 +203,7 @@ describe('a large deletion held back while the folder keeps changing', () => {
     expect(w.files('B').filter((f) => /^f\d/.test(f))).toHaveLength(0);          // the deletion went after the ceiling
     expect(reported.filter((x) => x.includes('large-deletion-sent-after-wait'))).toHaveLength(1);
     expect(w.read('A', 'b-news.txt')).toBe('from B');                           // and the inbound change landed afterwards
-  }, 180_000);
+  }, 900_000);
 });
 
 describe('the other device edits a file that is still being rewritten here', () => {
@@ -227,27 +229,27 @@ describe('the other device edits a file that is still being rewritten here', () 
     const w = await scene({ ticks: 23 }); await settle(w);
     expect(both(w, 'A')).toEqual(['A FINAL\n', 'EDIT-FROM-B\n']);
     expect(w.files('A')).toEqual(w.files('B')); expect(both(w, 'B')).toEqual(both(w, 'A'));
-  }, 180_000);
+  }, 900_000);
 
   it('the same, with the local device restarting in the middle', async () => {
     const w = await scene({ ticks: 14, restartAt: 8 });
     await settle(w);
     expect(both(w, 'A')).toEqual(['A rewrite 8\n', 'EDIT-FROM-B\n']);
     expect(w.files('A')).toEqual(w.files('B')); expect(both(w, 'B')).toEqual(both(w, 'A'));
-  }, 180_000);
+  }, 900_000);
 
   it('the other device DELETES it while it is rewritten here: the edit wins and the file is back on the other device', async () => {
     const w = await scene({ ticks: 23, bDeletes: true }); await settle(w);
     expect(w.read('A', 'x.txt')).toBe('A FINAL\n'); expect(w.read('B', 'x.txt')).toBe('A FINAL\n');
     expect(w.files('A')).toEqual(['keep.txt', 'x.txt']); expect(w.files('B')).toEqual(['keep.txt', 'x.txt']);
-  }, 180_000);
+  }, 900_000);
 
   it('it never settles for the ten-minute cap and is then committed as it is: both versions are kept just the same', async () => {
     const w = await scene({ ticks: 305, onlyA: true });
     await settle(w);
     expect(both(w, 'A')).toEqual(['A FINAL\n', 'EDIT-FROM-B\n']);
     expect(w.files('A')).toEqual(w.files('B')); expect(both(w, 'B')).toEqual(both(w, 'A'));
-  }, 400_000);
+  }, 900_000);
 });
 
 describe('an announced update that never arrives', () => {
@@ -264,7 +266,7 @@ describe('an announced update that never arrives', () => {
     }
     expect(wants).toBeGreaterThan(0); expect(wants).toBeLessThanOrEqual(5);
     expect(reported.filter((x) => x.includes('update-never-arrived'))).toHaveLength(1);
-  }, 120_000);
+  }, 900_000);
 
   it('an update the receiver could not take in is never answered "done": a refusal leads to a new try that arrives (never acked and lost)', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -279,7 +281,7 @@ describe('an announced update that never arrives', () => {
        // "done" only for what was really taken in
     expect(w.read('B', 'x.txt')).toBe('new file');
     expect((await w.heads())[0]).toBe((await w.heads())[1]);
-  }, 120_000);
+  }, 900_000);
 
   it('a thin update whose base the receiver lacks (parked) is followed by a FULL one, and the files arrive', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -298,7 +300,7 @@ describe('an announced update that never arrives', () => {
     
     expect(w.read('B', 'x1.txt')).toBe('one'); expect(w.read('B', 'x2.txt')).toBe('two');
     expect((await w.heads())[0]).toBe((await w.heads())[1]);
-  }, 120_000);
+  }, 900_000);
 
   it('progress answers go back for at most one per interval, not one per piece (each answer is one more relay message), and the file still arrives whole', async () => {
     const w = new FilesWorld(['A', 'B'], { extra: { ackMinMs: 10 ** 9, ackLateMs: 20 } } as never); await w.all();
@@ -317,5 +319,5 @@ describe('an announced update that never arrives', () => {
     expect(sentAt.length).toBeGreaterThan(0);
     expect(sentAt.length).toBeLessThanOrEqual(Math.ceil(elapsed / ACK_LATE) + 1);       // never more than one per interval
     for (let i = 1; i < sentAt.length; i++) expect(sentAt[i] - sentAt[i - 1], `answers ${i - 1} and ${i} (of ${pieces} pieces)`).toBeGreaterThanOrEqual(ACK_LATE * 0.75);   // (a per-piece answer follows its piece at once)
-  }, 120_000);
+  }, 900_000);
 });

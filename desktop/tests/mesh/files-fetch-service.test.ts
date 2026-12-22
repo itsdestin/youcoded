@@ -102,7 +102,7 @@ describe('copy a chat\'s project through two real services', () => {
   });
 
   it('the other device turns sync on and the holder shares it THEN (nothing shared beforehand); looking changes nothing there; edits go both ways', async () => {
-    folderA = path.join(path.dirname(folderA), 'unshared-proj');                   // its own name: the earlier test's copy already took proj in this test run's home folder
+    folderA = path.join(path.dirname(folderA), `unshared-proj-${crypto.randomBytes(4).toString('hex')}`);   // WHY unique too: this file also runs inside project-copy-through-helper, at the same time, copying into the same test home
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n'); fs.writeFileSync(path.join(folderA, '.env'), 'SECRET=1');
     const { A, B } = await setup();
     expect(A.svc.projectShared(folderA)).toBe(false);

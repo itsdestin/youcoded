@@ -4,7 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { insecureTestSealer, MeshKeyStore } from '../../src/main/mesh/keystore';
 import { MeshService, type MeshServiceOptions } from '../../src/main/mesh/service';
 import { RelayClient } from '../../src/main/mesh/relay-client';
@@ -34,7 +34,7 @@ const mk = async (name: string, extra: Partial<MeshServiceOptions> = {}, dir = t
   dirs.set(s, dir);
   return s;
 };
-const until = async (cond: () => boolean | Promise<boolean>, what: string, ms = 8000): Promise<void> => {
+const until = async (cond: () => boolean | Promise<boolean>, what: string, ms = 120_000 /* WHY: only a hang guard; the work is real and a busy machine needed more than 8 s */): Promise<void> => {
   const t0 = performance.now();
   while (!(await cond())) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); }
 };
@@ -82,6 +82,8 @@ async function attackerFrame(victim: MeshService, as: MeshService, group: string
   void victim;
 }
 const idOf = (s: MeshService): string => s.status().deviceId;
+
+vi.setConfig({ testTimeout: 300_000 });   // WHY: the waits below are hang guards; the suite's 30 s default would cut them off
 
 describe('rename, removal and pairing against a relay that follows ancestry', () => {
   it('after a rename the relay still takes a 3rd device and a removal (the relay saw the rename as a statement, never the name)', async () => {

@@ -1495,9 +1495,10 @@ export class MeshService {
    * The permission mode the chat had when it came here, ONCE (the first start after the takeover consumes it, so a later restart never re-applies an old, looser mode over the person's own change since). The app caps it
    * (mesh/carried-mode.ts chooseStartMode) before using it. Null: nothing was taken over here, or nothing was recorded.
    */
-  async carriedModeFor(chat: string): Promise<import('./carried-mode').Carried | null> {
+  // WHY `peek` (2026-12-21): the Resume screen shows what the next start will do, so it looks without using the value up.
+  async carriedModeFor(chat: string, peek = false): Promise<import('./carried-mode').Carried | null> {
     if (!this.#carry.has(chat)) return null;
-    const seal = this.#carry.get(chat) ?? null; this.#carry.delete(chat);
+    const seal = this.#carry.get(chat) ?? null; if (!peek) this.#carry.delete(chat);
     return pickCarried(await this.settingsOf(chat), seal);
   }
   private async takeOverEntry(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string } }): Promise<string> {
