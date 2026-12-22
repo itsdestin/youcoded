@@ -8,6 +8,9 @@ import mammoth from 'mammoth';
 import JSZip from 'jszip';
 import { syncDocumentTool } from '../src/main/harness/tools/make-document';
 import { buildPrintHtml } from '../src/main/harness/tools/document-builders';
+import { fingerprintOf } from '../src/main/harness/tools/file-fingerprint';
+import { canonicalize } from '../src/main/harness/tools/guards';
+import { formatCellNumber } from '../src/renderer/components/artifact-views/exceljs-cell';
 import { deviceTools } from '../src/main/harness/tools';
 import { HarnessSession, rememberedRulesFor } from '../src/main/harness/harness-session';
 import { decidePermission } from '../src/main/harness/permission-engine';
@@ -69,6 +72,21 @@ describe('spreadsheets', () => {
     expect(s.getCell('B4').formula).toBe('SUM(B2:B3)');
     expect(s.getCell('A5').value).toBe('=not a formula');
     expect(book.getWorksheet('Notes')!.getCell('A1').formula).toBe('Spend!B4');
+  });
+
+  // A spreadsheet date is a calendar day, not a moment: the app's viewer must not shift it by time zone.
+  it('a date shows as the day that was asked for, west of Greenwich too', async () => {
+    const before = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles';
+    try {
+      await call({ file_path: 'd.xlsx', sheets: [{ name: 'S', columns: [{ header: 'When', format: 'date' }], rows: [['2026-03-01']] }] });
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.readFile(path.join(dir, 'd.xlsx'));
+      const cell = book.getWorksheet('S')!.getCell('A2');
+      expect(formatCellNumber(cell.value, cell.numFmt)).toBe(new Date(2026, 2, 1).toLocaleDateString());
+    } finally {
+      if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+    }
   });
 
   it.each([
@@ -151,6 +169,32 @@ describe('never a silent overwrite', () => {
     const edited = read();
     expect((await call(doc('three'), c)).isError).toBe(true);
     expect(read().equals(edited)).toBe(true);
+  });
+
+  // Read records a PDF's fingerprint for Write's gate; that must not count as "this chat made it".
+  it('leaves a PDF the chat only read exactly as it was', async () => {
+    fs.writeFileSync(path.join(dir, 'lease.pdf'), 'the signed lease');
+    const c = ctx(new Map([[canonicalize('lease.pdf', dir), fingerprintOf('the signed lease')]]));
+    const r = await call({ file_path: 'lease.pdf', blocks: BLOCKS }, c);
+    expect(r).toMatchObject({ isError: true });
+    expect(fs.readFileSync(path.join(dir, 'lease.pdf'), 'utf8')).toBe('the signed lease');
+  });
+
+  it('keeps a hand edit saved while the new version was still being printed', async () => {
+    const c = ctx();
+    await call({ file_path: 'p.pdf', blocks: BLOCKS }, c);
+    c.services = { documents: { htmlToPdf: async () => { fs.writeFileSync(path.join(dir, 'p.pdf'), 'by hand'); return new TextEncoder().encode('%PDF-two'); } } };
+    expect((await call({ file_path: 'p.pdf', blocks: BLOCKS }, c)).isError).toBe(true);
+    expect(fs.readFileSync(path.join(dir, 'p.pdf'), 'utf8')).toBe('by hand');
+    expect(fs.readdirSync(dir)).toEqual(['p.pdf']);
+  });
+
+  // On Windows ":" writes into a hidden stream of another file and reports success.
+  it.each(['Report: March.pdf', 'why?.docx', 'a|b.pdf'])('refuses the name %s, which Windows cannot hold', async (file_path) => {
+    const r = await call({ file_path, blocks: BLOCKS });
+    expect(r).toMatchObject({ isError: true });
+    expect(r.text).toMatch(/file name/);
+    expect(fs.readdirSync(dir)).toEqual([]);
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a folder that cannot be written gives a plain reason', async () => {
