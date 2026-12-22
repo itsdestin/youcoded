@@ -138,6 +138,20 @@ describe('Browser panel', () => {
       expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', address: 'library.example.org' }]]);
     });
 
+    it('reopens the pages that were open when the browser died', async () => {
+      const b = installBrowserBridge();
+      const tab = (index: number, url: string, active = false) => ({ index, title: 'T', url, active, loading: false, canGoBack: false, canGoForward: false });
+      setBrowserState(browserState({ run: 'error', error: 'The browser stopped unexpectedly.', tabs: [tab(0, 'https://a.example/', true), tab(1, 'about:blank'), tab(2, 'https://b.example/')] }));
+      render(<BrowserPanel sessionId="s1" />);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+      expect(b.bridge.open.mock.calls.map(([r]) => r)).toEqual([
+        { sessionId: 's1', address: 'https://a.example/' },
+        { sessionId: 's1', tab: 'new' },
+        { sessionId: 's1', address: 'https://b.example/' },
+        { sessionId: 's1', tab: 'select', index: 0 },
+      ]);
+    });
+
     it('opens a new tab when the person had asked for nothing here', async () => {
       const b = installBrowserBridge();
       setBrowserState(failed);

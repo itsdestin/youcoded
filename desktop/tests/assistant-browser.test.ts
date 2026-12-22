@@ -651,6 +651,22 @@ describe('the main process\'s handle on the Browser worker', () => {
     expect(fork).toHaveBeenCalledTimes(2);
   });
 
+  it('a worker that dies with pages open says so, and keeps their addresses for Try again', async () => {
+    const tab = { index: 0, title: 'Catalog', url: 'https://library.example.org/', active: true, loading: false, canGoBack: false, canGoForward: false };
+    const base = { run: 'running' as const, windowShown: false, myChrome: false, browserLabel: 'Chrome', prompt: null, error: null, used: true, busy: false, downloadPercent: null, zoom: null };
+    let w!: ReturnType<typeof fakeWorker>;
+    const c = new BrowserClient({ fork: () => (w = fakeWorker((m, reply) => {
+      if (m.t !== 'call') return;
+      reply({ t: 'state', state: { ...base, sessionId: 'open', tabs: [tab] } });
+      reply({ t: 'state', state: { ...base, sessionId: 'none', tabs: [] } });
+      reply({ t: 'reply', id: m.id, ok: true, value: { text: 'ok' } });
+    })) });
+    await c.callTool('open', 'BrowserSnapshot', {}, { vision: true });
+    w.die();
+    expect(c.cachedState('open')).toMatchObject({ run: 'error', error: 'The browser stopped unexpectedly.', tabs: [tab] });
+    expect(c.cachedState('none')).toMatchObject({ run: 'stopped', error: null });
+  });
+
   it('stops forking after three crashes in five minutes', async () => {
     let w!: ReturnType<typeof fakeWorker>;
     const c = new BrowserClient({ fork: () => (w = fakeWorker(() => {})) });

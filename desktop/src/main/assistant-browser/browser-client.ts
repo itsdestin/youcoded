@@ -62,9 +62,11 @@ export class BrowserClient extends EventEmitter {
       const err = new Error('The browser stopped unexpectedly during this step. Try again.');
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
-      // Every conversation's panel learns the browser is gone.
+      // Every conversation's panel learns the browser is gone. One with pages open says so and keeps their
+      // addresses, so its Try again can reopen them (no restart on our own).
       for (const [sid, st] of this.lastState) {
-        const next: BrowserSessionState = { ...st, run: 'stopped', tabs: [], prompt: null, busy: false };
+        const lost = !this.disposed && st.tabs.length > 0;
+        const next: BrowserSessionState = { ...st, run: lost ? 'error' : 'stopped', error: lost ? 'The browser stopped unexpectedly.' : null, tabs: lost ? st.tabs : [], prompt: null, busy: false, downloadPercent: null };
         this.lastState.set(sid, next);
         this.emit('state', next);
       }

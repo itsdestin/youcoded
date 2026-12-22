@@ -579,12 +579,23 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
       setOpenError(plainMessage(err, "That page couldn't be opened."));
     }
   }, [sessionId]);
-  // Clearing the error alone would leave an empty panel: start over and ask again.
+  // Clearing the error alone would leave an empty panel: start over and ask again. A browser that died with
+  // pages open keeps their addresses in its state: those come back.
   const retry = useCallback(async () => {
+    const lost = (state?.tabs ?? []).filter((t) => /^https?:/i.test(t.url));
     try { await bridge().stop(); } catch (err) { setOpenError(plainMessage(err, "The browser couldn't be restarted.")); return; }
-    const last = lastAsked.current;
-    await go(last?.sessionId === sessionId ? last.req : { tab: 'new' });
-  }, [go, sessionId]);
+    if (!lost.length) {
+      const last = lastAsked.current;
+      await go(last?.sessionId === sessionId ? last.req : { tab: 'new' });
+      return;
+    }
+    for (const [i, t] of lost.entries()) {
+      if (i) await go({ tab: 'new' });
+      await go({ address: t.url });
+    }
+    const was = lost.findIndex((t) => t.active);
+    if (lost.length > 1 && was >= 0) await go({ tab: 'select', index: was });
+  }, [go, sessionId, state?.tabs]);
   const onZoom = useCallback((z: number | 'auto') => { void go({ zoom: z }); }, [go]);
   // Primitive parts, so the memo'd picture redraws only when the zoom changes.
   const zoomPercent = state?.zoom?.percent;
