@@ -34,7 +34,7 @@ export default function ConnectToDesktopButton() {
   const [tailscaleOverride, setTailscaleOverride] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   const claude = (window as any).claude;
-  // photo-only build: only mounted inside AndroidSettings (`?platform=android`);
+  // photo-only build: drawn only in the phone app (`?platform=android`);
   // its default (not-connected, no form) view — a static Scan QR / Enter
   // Manually choice, no live pairing handshake needed to show it correctly.
   useScreenOpen('settings/android/connect-desktop', () => { setOpen(true); setShowConnectForm(false); });

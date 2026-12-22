@@ -263,7 +263,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // The Antigravity notice, to read again (shown where Antigravity is set up; the workbench's is signed in).
   { ...settings('settings/about#antigravity-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }, 'Antigravity chats'], newIn: 'after' as const },
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
-  // Android-only rows (isAndroid() gates AndroidSettings vs. DesktopSettings).
+  // Phone-app-only rows (SettingsBody draws Connect to Desktop where isAndroid()).
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
   // WHY page-level marks: remote clients used to have no ChatGPT card at all,
   // so before/after captures must prove the whole Cloud providers page is open.
