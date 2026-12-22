@@ -42,7 +42,8 @@ describe('sign-in loopback listener', () => {
     });
     try {
       open = await startSigninListener();
-      expect(spy).toHaveBeenCalledTimes(2);
+      // WHY not exactly 2 (2026-12-21, Windows): the next random port can really be taken as well, and then it rightly tries a third.
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
       expect((await get(open.port, '/')).status).toBe(404); // really listening
     } finally { spy.mockRestore(); expect(http.Server.prototype.listen).toBe(real); }
   });
