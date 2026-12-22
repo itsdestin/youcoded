@@ -855,9 +855,10 @@ export class HarnessSession extends EventEmitter {
 
   /** What the context panel shows. buildAiTools() is called for its sync, or a fresh session reports stale tools. No
    *  skill bodies. */
-  contextInventory(): { toolNames: string[]; droppedMcpServers: string[]; skills: Array<{ id: string; description: string; scope?: 'global' | 'project' }>; skillsOffered: boolean; promptParts: Array<{ id: string; label: string; text: string }>; systemPrompt: string; presetName: string; injectionBudgetTokens: number } {
+  contextInventory(): { ruleFiles: ReadonlyArray<{ path: string; globs: string[] }>; toolNames: string[]; droppedMcpServers: string[]; skills: Array<{ id: string; description: string; scope?: 'global' | 'project' }>; skillsOffered: boolean; promptParts: Array<{ id: string; label: string; text: string }>; systemPrompt: string; presetName: string; injectionBudgetTokens: number } {
     this.buildAiTools();
     return {
+      ruleFiles: this.opts.triggers?.rules ?? [],
       promptParts: this.opts.promptParts ?? [],
       systemPrompt: this.systemText,
       presetName: this.opts.harness.name,

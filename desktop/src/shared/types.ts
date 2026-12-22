@@ -510,6 +510,16 @@ export interface SessionContextSkill {
   scope?: 'global' | 'project';
 }
 
+/** One command, rules-folder file or helper this chat can use (card #255). */
+export interface SessionContextFile {
+  name: string;
+  path: string;
+  scope: 'global' | 'project';
+  description?: string;
+  /** A rules file that applies only to matching files: the patterns, in one line. */
+  when?: string;
+}
+
 export interface SessionContext {
   /** Who assembled the instructions; never present one engine's as another's.
    *  'youcoded': the native harness built it, so every field records what it did.
@@ -541,12 +551,20 @@ export interface SessionContext {
     note?: string | null;
   } | null;
   projectInstructionFiles?: ProjectInstructionSummary[]; // Captured chain; bodies on demand.
-  /** `~/.claude/CLAUDE.md`. Claude Code reads it; the native harness does NOT (it walks up from the folder). */
+  /** `~/.claude/CLAUDE.md`, the every-project file, as it was when the chat started. */
   userInstructions?: {
     path: string;
     truncated: boolean;
     note?: string | null;
+    /** There, but it could not be read, so the assistant did not get it. */
+    unreadable?: boolean;
   } | null;
+  /** Where the every-project file lives, set by engines that read it: the pop-up offers to create it there. */
+  userInstructionsPath?: string;
+  /** Commands, rules-folder files and helpers read from `.claude` folders (never an engine's built-ins). */
+  commandFiles?: SessionContextFile[];
+  ruleFiles?: SessionContextFile[];
+  helperFiles?: SessionContextFile[];
   skills?: SessionContextSkill[] | null;
   /** Whether the model was told its skills exist (false below the catalog threshold; /name still works). */
   skillsOffered?: boolean;
