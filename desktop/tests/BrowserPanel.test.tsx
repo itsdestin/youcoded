@@ -134,7 +134,8 @@ describe('Browser panel', () => {
       expect(screen.getAllByText('The browser could not start.')).toHaveLength(1);
       b.bridge.open.mockClear();
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
-      expect(b.bridge.stop).toHaveBeenCalled();
+      // Never stop(): that closes the browser for every chat, and another may have started it since.
+      expect(b.bridge.stop).not.toHaveBeenCalled();
       expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', address: 'library.example.org' }]]);
     });
 

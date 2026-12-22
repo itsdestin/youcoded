@@ -579,11 +579,10 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
       setOpenError(plainMessage(err, "That page couldn't be opened."));
     }
   }, [sessionId]);
-  // Clearing the error alone would leave an empty panel: start over and ask again. A browser that died with
-  // pages open keeps their addresses in its state: those come back.
+  // Asking again is what starts the browser (no stop(): it would close other chats' pages if one has started it
+  // since). A browser that died with pages open keeps their addresses in its state: those come back.
   const retry = useCallback(async () => {
     const lost = (state?.tabs ?? []).filter((t) => /^https?:/i.test(t.url));
-    try { await bridge().stop(); } catch (err) { setOpenError(plainMessage(err, "The browser couldn't be restarted.")); return; }
     if (!lost.length) {
       const last = lastAsked.current;
       await go(last?.sessionId === sessionId ? last.req : { tab: 'new' });
