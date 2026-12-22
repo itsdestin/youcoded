@@ -9,10 +9,8 @@ const THEME_COLORS = [
   ['--accent', '#85C1E9'], ['--fg-muted', '#A8D8A8'],
 ] as const;
 
-function getThemeColors(): string[] {
-  const style = getComputedStyle(document.documentElement);
-  return THEME_COLORS.map(([name, fallback]) => style.getPropertyValue(name).trim() || fallback);
-}
+// The browser resolves the variable: reading it back here (getComputedStyle) forced a style pass on every draw.
+const themeColor = (i: number): string => `var(${THEME_COLORS[i][0]}, ${THEME_COLORS[i][1]})`;
 
 // ONE timer for all on-screen spinners: a 40ms interval, not rAF, which wakes at the display's refresh rate.
 let frameIndex = 0;
@@ -88,7 +86,7 @@ export default function BrailleSpinner({ size = 'sm', colorCycle = true, classNa
       className={`${sizeClass[size]} leading-none shrink-0 inline-block text-center${className ? ` ${className}` : ''}`}
       // Fixed 1em width: braille glyphs vary and would reflow.
       style={className ? undefined : {
-        color: colorCycle ? getThemeColors()[colorIndex] : getThemeColors()[0],
+        color: themeColor(colorCycle ? colorIndex : 0),
         width: '1em',
       }}
     >

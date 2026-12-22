@@ -15,6 +15,11 @@ account.updateProfile#0 | invoke account:update-profile {"displayName":"<undefin
 account.updateProfile#1 | invoke account:update-profile {"displayName":"s0"} | = | = | =
 account.updateProfile#2 | invoke account:update-profile {"displayName":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 account.user | invoke account:user  | = | = | =
+alerts.get | invoke alerts:get  | = | = | =
+alerts.set#0 | invoke alerts:set  | = | = | =
+alerts.set#1 | invoke alerts:set "s0" | = | = | =
+alerts.set#2 | invoke alerts:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+alerts.test | invoke alerts:test  | = | = | =
 analytics.getOptIn | invoke analytics:get-opt-in  | = | = | =
 analytics.setOptIn#0 | invoke analytics:set-opt-in {"enabled":"<undefined>"} | = | = | =
 analytics.setOptIn#1 | invoke analytics:set-opt-in {"enabled":"s0"} | = | = | =
@@ -575,6 +580,7 @@ native.getContextPreferences | invoke native:get-context-preferences  | = | = | 
 native.getPermissionMode#0 | invoke native:get-permission-mode {"sessionId":"<undefined>"} | = | = | =
 native.getPermissionMode#1 | invoke native:get-permission-mode {"sessionId":"s0"} | = | = | =
 native.getPermissionMode#2 | invoke native:get-permission-mode {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+native.getSpendPause | invoke native:get-spend-pause  | = | = | =
 native.getStepGuard | invoke native:get-step-guard  | = | = | =
 native.interrupt#0 | send native:interrupt {"sessionId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 native.interrupt#1 | send native:interrupt {"sessionId":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
@@ -619,6 +625,9 @@ native.setEffort#2 | invoke native:set-effort {"sessionId":{"sessionId":"s","id"
 native.setPermissionMode#0 | invoke native:set-permission-mode {"sessionId":"<undefined>","mode":"<undefined>"} | = | = | =
 native.setPermissionMode#1 | invoke native:set-permission-mode {"sessionId":"s0","mode":"s1"} | = | = | =
 native.setPermissionMode#2 | invoke native:set-permission-mode {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} | = | = | =
+native.setSpendPause#0 | invoke native:set-spend-pause {"value":"<undefined>"} | = | = | =
+native.setSpendPause#1 | invoke native:set-spend-pause {"value":"s0"} | = | = | =
+native.setSpendPause#2 | invoke native:set-spend-pause {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 native.setStepGuard#0 | invoke native:set-step-guard {"value":"<undefined>"} | = | = | =
 native.setStepGuard#1 | invoke native:set-step-guard {"value":"s0"} | = | = | =
 native.setStepGuard#2 | invoke native:set-step-guard {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
