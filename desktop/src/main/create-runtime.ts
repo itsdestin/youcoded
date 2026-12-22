@@ -127,6 +127,9 @@ interface ReplyScreens {
   showing(door: ScreenDoor, id: number): boolean;
   buddySession(): string | null;
   chime(): void;
+  /** Computer alerts (system-notifications-desktop.ts). */
+  ended(sessionId: string, kind: 'reply' | 'note' | 'question'): void;
+  moved(): void;
 }
 
 export interface NativeRuntime {
@@ -511,7 +514,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // In this app's data folder, not ~/.claude: a dev copy and the installed app would erase each other's marks.
   const unseenFile = path.join(userDataDir, 'unseen-replies.json');
   const unseenWriter = createDebouncedJsonWriter({ file: unseenFile, getValue: () => replyAttention.snapshot(), delayMs: 250 });
-  const replyScreens: ReplyScreens = { showing: () => false, buddySession: () => null, chime: () => {} };
+  const replyScreens: ReplyScreens = { showing: () => false, buddySession: () => null, chime: () => {}, ended: () => {}, moved: () => {} };
   const replyAttention: ReplyAttention = new ReplyAttention({
     conversationOf: (sessionId) => sessionState.sessionIdMap.get(sessionId) ?? sessionId,
     reevaluate: (sessionId) => records.reevaluate(sessionId),
@@ -519,6 +522,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     screenShowing: (door, id) => replyScreens.showing(door, id),
     buddySession: () => replyScreens.buddySession(),
     chime: () => replyScreens.chime(),
+    ended: (sessionId, kind) => replyScreens.ended(sessionId, kind),
+    moved: () => replyScreens.moved(),
     load: async () => {
       const saved = JSON.parse(await fs.promises.readFile(unseenFile, 'utf8')) as { unseen?: Record<string, number> } | null;
       return saved?.unseen && typeof saved.unseen === 'object' ? saved.unseen : {};

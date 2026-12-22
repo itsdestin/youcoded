@@ -12,6 +12,7 @@ import {
 import { createNamingPreview } from './naming-preview';
 import { createBrowserMock } from './browser-mock';
 import { mockMediaInfo, mockMediaRead } from './fixtures/media/media-mock';
+import { createAlertsMock } from './mock/alerts';
 import { createContext } from './mock/context';
 import { createVoiceNamespaces } from './mock/voice';
 import { createSocialMocks } from './mock/social';
@@ -85,7 +86,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       openFolder: async () => null, openSound: async () => null,
       saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
     } } : {}),
-    session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun,
+    session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun, alerts: createAlertsMock(),
     artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
     // Only the buddy chat view: it draws every dot from main's merged summary; the main window computes its
     // own.
