@@ -30,9 +30,7 @@ import { RemoteConfig } from './remote-config';
 import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { readTranscriptPage } from './transcript-page';
-import { mergeWithLastKnown } from './last-known';
-import { readSettings } from './claude-settings';
-import { autoCompactSizes, withAutoCompact } from './claude-auto-compact';
+import { createStatusFeed } from './status-feed';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // Native runtime (platform roadmap Phase 1 Plan A) — the first-party harness
 // stack: provider CRUD + key management, model catalog, and the live-session
@@ -104,16 +102,10 @@ import { ThemeMarketplaceProvider } from './theme-marketplace-provider';
 import { generateThemePreview } from './theme-preview-generator';
 import { installHelper, removeHelper } from './kwin-helper';
 import { refreshBuddyHelperStatus, buddyShowRefusal } from './buddy-helper-status';
-import { setSyncHealthGate, getCopyingBackendIds, type SyncWarning } from './sync-state';
-import { startStatusPushGate } from './status-push-gate';
 // Cross-device sync spaces (spec 2026-07-03) — the folder-based sync engine.
 import {
-  getManagedRoots, isSyncSpacesEnabled, getLastSyncByDevice,
-  getSelfLastSyncEpochMs, isSyncSpacesSyncing,
+  getManagedRoots, isSyncSpacesEnabled,
 } from './sync-spaces/service';
-// Self-row recency derivation — pure fn so the ms→wire-seconds
-// conversion and the sync-spaces-vs-legacy-marker precedence are unit tested.
-import { deriveSelfLastSyncEpochSec } from './sync-spaces/self-sync-status';
 // Connect-GitHub modal (device-flow auth) — detectGh/installGh are step fns;
 // createGithubConnect is the stateful orchestrator that owns the in-flight flow.
 import { createGithubConnect, setGithubConnect } from './github-connect';
@@ -121,7 +113,6 @@ import { getGithubClient } from './github-client';
 import { readComponent, type ComponentKind } from './marketplace-file-reader';
 import { log } from './logger';
 import { attachStartupDialogLog } from './startup-dialog-log';
-import { getUpdateService } from './update-service';
 // Analytics opt-out — Phase 6. The two exported functions read/write
 // ~/.claude/youcoded-analytics.json; runAnalyticsOnLaunch (wired in main.ts)
 // short-circuits when optIn is false.
@@ -140,7 +131,6 @@ import { RunningWorkTracker } from './running-work-tracker';
 import { SessionScreens } from './session-screens';
 import { setAppInputListener } from './social-handlers';
 import { readLastMessageAt } from './last-message-time';
-import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summary-push';
 import { listProjects } from './artifacts/central-index';
 import { initPagesService, getPagesService } from './pages/pages-service';
 import { PageConnectionsStore } from './pages/connections-store';
@@ -153,7 +143,6 @@ import { invalidateDiscoveryCache } from './artifacts/project-file-discovery';
 import { initProjectWatchers, noteOwnWrite } from './artifacts/project-watcher';
 import { initGitWatchers } from './git/git-watcher';
 import { broadcastGitChanged } from './ipc/git';
-import { gitBranchLabel } from './git/git-branch-label';
 // The artifact and Project View READ bodies, shared with remote-server.ts
 // (remote access batch 3) so a phone gets the desktop's own answers.
 // Conversation Store (Phase 2a): live intake of transcript activity, session
@@ -555,7 +544,7 @@ export function registerIpcHandlers(
     if (opts.provider === 'antigravity') {
       await runtime.agy.requireNotice(opts.agyNoticeAccepted === true).catch((e) => { throw codedAgyError(e); });
       // WHY at once: a window that opens or reloads is handed the last status (session:list); one built before this answer would ask the person again.
-      if (opts.agyNoticeAccepted === true) statusPush.push();
+      if (opts.agyNoticeAccepted === true) statusFeed.push();
       checkWindow();
     }
     // AGY-SILENT-DEFAULT: non-native => Node/Claude prerequisites; the `launchable` refusal just above stops every provider that is not claude/native/shell.
@@ -1067,204 +1056,8 @@ export function registerIpcHandlers(
     }
   } catch { /* directory doesn't exist or unreadable — fine */ }
 
-  // --- Status data poller ---
-  // Reads YouCoded cache files and pushes status updates to the renderer
-  const usageCachePath = path.join(os.homedir(), '.claude', '.usage-cache.json');
-  const announcementCachePath = path.join(os.homedir(), '.claude', '.announcement-cache.json');
-
-  // WHY (2026-09-30 one-core R3-2): the update checker, installer and update:* handlers moved to
-  // update-service.ts and main/ipc/update.ts. Initial fetch on startup:
-  const updateService = getUpdateService();
-  const getUpdateStatus = () => updateService.getUpdateStatus();
-  updateService.fetchLatestRelease().catch(() => {});
-
-  // WHY async (2026-09-16 smoothness sweep, C5): these three readers feed the
-  // 10 s status push, which read 6 files plus 3 per open session synchronously
-  // on the main thread every tick (and again on every attention change) — a
-  // rhythmic micro-stutter that grew with the number of sessions opened.
-  async function readJsonFile(filePath: string): Promise<any> {
-    try {
-      return JSON.parse(await fs.promises.readFile(filePath, 'utf8'));
-    } catch {
-      return null;
-    }
-  }
-
-  // .sync-status is no longer read here: the value was threaded all the way to
-  // StatusBar and then dropped, so this was a disk read every 10s feeding nothing.
-  // Nothing reads or writes ~/.claude/.sync-status or the legacy .sync-warnings text file any
-  // more (statusline.sh's sync line was removed 2026-12); typed warnings come from .sync-warnings.json.
-  const syncWarningsJsonPath = path.join(os.homedir(), '.claude', '.sync-warnings.json');
-
-  async function readTextFile(filePath: string): Promise<string | null> {
-    try {
-      return (await fs.promises.readFile(filePath, 'utf8')).trim() || null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** Read typed sync warnings — returns [] if missing or unparseable. */
-  async function readSyncWarnings(): Promise<SyncWarning[]> {
-    try {
-      const text = await fs.promises.readFile(syncWarningsJsonPath, 'utf8');
-      const parsed = JSON.parse(text);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }
-
-  // Fix: per-session status bar chips were disappearing for a few seconds after
-  // switching back to an idle session. Root cause: statusline.sh writes the
-  // three session files (.context-, .session-stats-, .gitbranch-) with
-  // truncate-then-write (fs.writeFileSync / shell `>`). If a 10s status poll
-  // lands inside that truncate window, readTextFile returns null and the entry
-  // is omitted from the rebuilt map, which the renderer then replaces wholesale
-  // — wiping the chips until the next successful poll. These caches preserve
-  // the last-known good value so a transient read miss doesn't blank the UI.
-  // Entries are purged on session-exit below.
-  const lastContextByDesktopId: Record<string, number> = {};
-  const lastGitBranchByDesktopId: Record<string, string> = {};
-  const lastSessionStatsByDesktopId: Record<string, any> = {};
-
-  // Per-session attention state, updated by the renderer via
-  // `remote:attention-changed` and read by buildStatusData() so remote
-  // browsers see matching StatusDot colors. Declared alongside the other
-  // last-known caches (above) so buildStatusData's lexical scope has all
-  // four in the TDZ-safe range. The listener that writes into this Map
-  // is registered further down where the handler block begins.
-  const lastAttentionBySession = new Map<string, string>();
-
-  // (Native StatusBar chips are sourced from the reducer's turn-complete usage
-  // via the renderer's `nativeStatusUsage` memo → selectNativeStatusChips, which
-  // serves desktop AND remote. The old native:usage-report → status:data cache
-  // was dead — nothing read it — and was removed in the whole-branch review.)
-
-  async function buildStatusData() {
-    const home = os.homedir();
-    // Every file read for one push is issued at once and awaited together;
-    // the per-session trio below likewise. Nothing here blocks the loop.
-    const [claudeSettings, usage, announcement, syncWarnings, syncMarkerRaw, backupMeta, syncLockIsDir, perSession] = await Promise.all([
-      readSettings(),
-      readJsonFile(usageCachePath),
-      readJsonFile(announcementCachePath),
-      readSyncWarnings(),
-      readTextFile(path.join(home, '.claude', 'toolkit-state', '.sync-marker')),
-      readJsonFile(path.join(home, '.claude', 'backup-meta.json')),
-      fs.promises.stat(path.join(home, '.claude', 'toolkit-state', '.sync-lock')).then((s) => s.isDirectory(), () => false),
-      Promise.all([...sessionIdMap].map(async ([desktopId, claudeId]) => {
-        // WHY: .gitbranch comes from Claude Code's status line, which native sessions lack.
-        const live = sessionManager.getSession(desktopId);
-        const nativeCwd = live?.provider === 'native' ? live.cwd : null;
-        const [context, branch, stats] = await Promise.all([
-          readTextFile(path.join(home, '.claude', `.context-${claudeId}`)),
-          nativeCwd ? gitBranchLabel(nativeCwd) : readTextFile(path.join(home, '.claude', `.gitbranch-${claudeId}`)),
-          readJsonFile(path.join(home, '.claude', `.session-stats-${claudeId}.json`)),
-        ]);
-        return { desktopId, context, branch, stats };
-      })),
-    ]);
-    const updateStatus = getUpdateStatus();
-
-    // Sync state for live updates — SyncPanel also fetches via IPC,
-    // but these fields let the compact section row update in real-time.
-    // Self recency comes from sync-spaces evidence FIRST (the persisted
-    // lastSync map); the legacy .sync-marker survives as a fallback/max for
-    // Drive/iCloud-only installs. WHY: the marker is absent on GitHub-era
-    // installs, so reading only it showed "last seen 22 hours ago" on a
-    // machine that was (supposedly) syncing every 90 seconds (2026-07-30 spec §4).
-    const lastSyncEpoch = deriveSelfLastSyncEpochSec(getSelfLastSyncEpochMs(), syncMarkerRaw);
-    // Live spaces syncing OR the legacy lock dir (extra-backups pushes).
-    // A conversations/project-files copy runs outside the lock, so it is asked of the jobs themselves (B-1).
-    const copyingBackendIds = await getCopyingBackendIds();
-    const syncInProgress = isSyncSpacesSyncing() || syncLockIsDir || copyingBackendIds.length > 0;
-    // Per-device sync recency (machineId → epoch-ms), carried over the SyncHub.
-    // Rides the live push so the "Your devices" rows update in real-time without
-    // waiting for a full getSyncStatus() refetch. Forwarded verbatim to remote
-    // browsers via broadcastStatusData (no reshape). Empty when the hub is down.
-    const lastSyncByDevice = getLastSyncByDevice();
-
-    // Read per-session context remaining % (written by statusline.sh), git branch and stats
-    // (same writer). WHY one helper: the three loops were identical apart from parsing; see
-    // last-known.ts. Context % uses `!= null` (an empty read still counts) and drops
-    // non-numeric text without falling back, exactly as the inline loop did.
-    const contextMap: Record<string, number> = mergeWithLastKnown(
-      perSession.map((p) => ({ desktopId: p.desktopId, raw: p.context })),
-      lastContextByDesktopId,
-      {
-        present: (raw) => raw != null,
-        parse: (raw) => { const n = parseInt(raw as string, 10); return isNaN(n) ? undefined : n; },
-      },
-    );
-    const gitBranchMap: Record<string, string> = mergeWithLastKnown(
-      perSession.map((p) => ({ desktopId: p.desktopId, raw: p.branch })),
-      lastGitBranchByDesktopId,
-    );
-    const sessionStatsMap: Record<string, any> = mergeWithLastKnown(
-      perSession.map((p) => ({ desktopId: p.desktopId, raw: p.stats })),
-      lastSessionStatsByDesktopId,
-    );
-    autoCompactSizes.keepOnly(sessionIdMap);
-    for (const [desktopId, stats] of Object.entries(sessionStatsMap)) {
-      const fixed = withAutoCompact(desktopId, stats, contextMap[desktopId], claudeSettings, process.env);
-      sessionStatsMap[desktopId] = fixed.stats;
-      if (fixed.percentLeft !== undefined) contextMap[desktopId] = fixed.percentLeft;
-    }
-
-    // Per-session attention state populated by the `remote:attention-changed`
-    // IPC listener. Remote browsers diff this on receipt to update StatusDot
-    // colors for sessions that have diffed since the last broadcast.
-    const attentionMap: Record<string, string> = {};
-    for (const [desktopId] of sessionIdMap) {
-      const state = lastAttentionBySession.get(desktopId);
-      if (state) attentionMap[desktopId] = state;
-    }
-
-    // (The background bulk-conversations pull + its restore-progress chip were
-    // removed in sync-legacy-demolition — the pull path no longer exists.)
-
-    // Sign in with ChatGPT (§4.4): the plan's usage windows ride the same 10 s
-    // push the Claude usage does, so the status-bar chips and /usage draw either
-    // plan with one recipe — on desktop AND on remote browsers (this payload is
-    // forwarded verbatim by broadcastStatusData). Pruned by usageForStatus();
-    // null when signed out, never polled, or under the kill switch.
-    const chatgptUsage = chatgptForUi?.usageForStatus() ?? null;
-
-    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, copyingBackendIds, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, agyUsage: runtime?.agy.usageForStatus() ?? null, agyNotice: await runtime?.agy.notice() ?? null }; // agyUsage: every model group's limits; each chat's screen picks its own. agyNotice: must the first-use notice be accepted
-  }
-
-  // Single-flight: an attention change that lands while the 10 s build is in
-  // progress joins it instead of racing a second build that could send an
-  // older payload after a newer one.
-  let statusBuildInFlight: ReturnType<typeof buildStatusData> | null = null;
-  function buildStatusDataShared(): ReturnType<typeof buildStatusData> {
-    if (!statusBuildInFlight) {
-      statusBuildInFlight = buildStatusData().finally(() => { statusBuildInFlight = null; });
-    }
-    return statusBuildInFlight;
-  }
-  // Push status data every 10 s while anyone can see it, deduplicated, pushed at
-  // once on the first look back — WHY and rules: status-push-gate.ts (audit W2).
-  const statusPush = startStatusPushGate({
-    build: buildStatusDataShared,
-    // Feed full status data to remote server for browser clients (single polling source)
-    deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); },
-    deliverTo: (windowId, data) => { const wc = webContents.fromId(windowId); if (wc && !wc.isDestroyed()) wc.send(IPC.STATUS_DATA, data); },
-    mainWindow, windowRegistry, remoteServer,
-  });
-  const offAutoCompact = autoCompactSizes.onChange(() => statusPush.push()); // a new size shows at once, not on the next 10 s tick
-  setSyncHealthGate(statusPush.hasAudience); const offUpdateStatus = updateService.onStatusChange(() => statusPush.push()); /* WHY kept (review F8): the update service is one shared object, so a listener never removed kept pushing for a registration that was over */ // 2nd: WHY (#183 T2, E13) "ready to restart" shows the moment a background download lands, not up to 10 s later // the sync health check asks the same question (audit W12)
-  // WHY (one-core R5-1): the per-session summary rides its own push beside attentionMap; a phone's dots and attention sound read it (R5-3).
-  const summaryPush = startSessionSummaryPush({
-    records: runtime.records,
-    deliver: (payload) => { send(SESSION_SUMMARY_CHANNEL, payload); remoteServer?.broadcast({ type: SESSION_SUMMARY_CHANNEL, payload }); },
-    hasAudience: statusPush.hasAudience,
-    onPhoneConnected: remoteServer ? (listener) => remoteServer.onStatusChange((status) => { if (status.clientCount > 0) listener(); }) : undefined,
-    hasPhone: () => (remoteServer?.getClientCount() ?? 0) > 0,
-  });
-  // WHY (one-core R5-3): a dot a phone draws from the summary must change when the session does, not on the next 10 s tick.
-  runtime.records.onSummaryChange(() => summaryPush.notify());
+  // The 10 s status push and the session summaries, with what they remember (status-feed.ts).
+  const statusFeed = createStatusFeed({ sessionIdMap, sessionManager, runtime, mainWindow, windowRegistry, remoteServer, send });
   // Card #232: what "is anybody looking at this reply?" and the "response ready" chime need from the windows and phones.
   Object.assign(runtime.replyScreens, {
     showing: (door: 'desktop' | 'remote', id: number) => {
@@ -1285,22 +1078,13 @@ export function registerIpcHandlers(
   // WHY only our own windows: the assistant drives its Browser with the same kind of events, and that is nobody at the computer.
   setAppInputListener((id) => { if (windowRegistry?.getWindowIds().includes(id)) runtime.replyAttention.noteComputerInput(); });
 
-  // Also push immediately on first hook event (session is active)
+  // The first hook event means a session is live: push at once.
   let sentInitialStatus = false;
-  if (hookRelay) {
-    hookRelay.on('hook-event', () => {
-      if (!sentInitialStatus) {
-        sentInitialStatus = true;
-        statusPush.push();
-      }
-    });
-  }
-
-  // (There is deliberately no usage-cache refresher here any more; the legal
-  // reason is in tests/statusline-rate-limits.test.ts. ~/.claude/.usage-cache.json is now written by
-  // hook-scripts/statusline.sh from the rate_limits object Claude Code itself
-  // passes to the status line, so buildStatusData() above keeps reading the
-  // same file and the chips only update while a Claude Code session is live.)
+  hookRelay?.on('hook-event', () => {
+    if (sentInitialStatus) return;
+    sentInitialStatus = true;
+    statusFeed.push();
+  });
 
   // --- Topic file watcher (auto-title) ---
   // The auto-title hook writes topics to ~/.claude/topics/topic-{CLAUDE_CODE_SESSION_ID}.
@@ -1504,27 +1288,19 @@ export function registerIpcHandlers(
   bindApp({
     presence: (door, id, said) => {
       runtime.replyAttention.report(door, id, said);
-      if (said.hello) summaryPush.resend();
+      if (said.hello) statusFeed.resendSummaries();
     },
     attentionChanged: (payload) => {
       if (!payload?.sessionId) return;
-      lastAttentionBySession.set(payload.sessionId, payload.state);
       // The record holds the same relayed value (one-core R5-1); R5-4 retires the second cache.
       runtime.records.noteReportedAttention(payload.sessionId, payload.state);
-      // Broadcast immediately so remote clients see the change without waiting for the 10s status:data timer. The rebuild is
-      // async and shared (C5).
-      if (remoteServer) {
-        void buildStatusDataShared().then((data) => remoteServer?.broadcastStatusData(data));
-      }
-      summaryPush.push(); // the summary carries the same attention value, so it follows at once too
+      statusFeed.noteAttention(payload.sessionId, payload.state);
+      statusFeed.pushSummaries(); // the summary carries the same attention value
     },
   });
   // The computer's own "may be stuck" reading (one-core R5-4b) joins the same cache and relay a window's report fills, so the status bar and the
   // tray are right with no window open. The record already holds it (it is the event), and its summary change pushes the dot.
-  onMainAttention = (sessionId, state) => {
-    lastAttentionBySession.set(sessionId, state);
-    if (remoteServer) void buildStatusDataShared().then((data) => remoteServer?.broadcastStatusData(data));
-  };
+  onMainAttention = statusFeed.noteAttention;
 
   // (lastModelSeen — last model id written per CLAUDE session id — lives in session-state.ts.)
 
@@ -1688,7 +1464,7 @@ export function registerIpcHandlers(
       const pushed: AgySideUpdateEvent = { sessionId, update };
       publish(sessionId, IPC.AGY_SIDE_UPDATE, pushed);
     },
-    usage: () => statusPush.push(), // newer limits show at once, not on the next 10 s tick
+    usage: () => statusFeed.push(), // newer limits show at once, not on the next 10 s tick
     // "What the assistant was given": the same push the other engines use, so the session record keeps it for phones and windows opened later.
     context: (sessionId, context) => publish(sessionId, IPC.NATIVE_SESSION_CONTEXT, { sessionId, context }),
   });
@@ -2256,7 +2032,6 @@ export function registerIpcHandlers(
     sessionIdMap.delete(sessionId);
     admittedResumes.delete(sessionId);
     awaitingFirstResumeHook.delete(sessionId);
-    lastAttentionBySession.delete(sessionId);
     // Same investigation: the per-session model-state signature (native
     // sessions) had no removal path either.
     lastSessionModelState.delete(sessionId);
@@ -2264,11 +2039,7 @@ export function registerIpcHandlers(
     // its renderer volunteered `{ clear: true }` — a session that died
     // without one kept reporting its last state in every window's summary.
     forgetSessionAttention(sessionId);
-    // Drop the last-known status values so buildStatusData doesn't keep
-    // broadcasting chips for a session that's gone.
-    delete lastContextByDesktopId[sessionId];
-    delete lastGitBranchByDesktopId[sessionId];
-    delete lastSessionStatsByDesktopId[sessionId];
+    statusFeed.forget(sessionId);
   });
 
   // Set a named flag on a session (complete, priority, helpful). Persists in
@@ -2531,10 +2302,7 @@ export function registerIpcHandlers(
   const cleanup = function cleanup(): Promise<void> {
     stopClaudeControlReceipts();
     stopThemeWatcher();
-    statusPush.stop();
-    offUpdateStatus();
-    offAutoCompact();
-    summaryPush.stop();
+    statusFeed.stop();
     transcriptWatcher.stopAll();
     // The runtime's half of quit (sign-in listener, native sessions, admin-password asks,
     // the llama-server, and session-state's topic watchers + maps) lives with the runtime
@@ -2562,7 +2330,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusPush.handTo,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
     naming: { get: namingGet, set: namingSet, title: namingTitle, rename: namingRename },
   });
   // WHY (2026-09-29 one-core R2, filled by R3): the channel table's desktop half. Every family moved
