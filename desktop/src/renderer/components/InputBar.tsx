@@ -198,15 +198,17 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   const textRef = useRef('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const recordingRef = useRef(false);
   const {
     voice, voiceTail, setVoiceTail, voiceBaseRef, startVoice, voiceListening, voiceListeningRef, voiceStopRef, voicePhaseRef, voiceCancelRef,
     releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp,
-  } = useComposerVoice({ setText, textRef, inputRef });
+  } = useComposerVoice({ setText, textRef, inputRef, recordingRef });
   // Where the listening feedback lives (see VoiceStyle).
   const voiceStyle = useContext(VoiceStyleContext);
   // Recordings: the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
   const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
   const recording = rec.phase !== 'idle';
+  recordingRef.current = recording;
   const formRef = useRef<HTMLFormElement>(null);
   // The scroll fade (grows to three lines, then scrolls under a fade) is CSS on the text's wrapper, not the
   // textarea: the visible text is the mirror layer behind a see-through textarea, so the fade must cover both
