@@ -82,6 +82,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         matchesStarted: 0,
         record: null,
         screen: 'waiting',
+        lobbyNotice: null,
       };
 
     case 'JOINING_GAME':
@@ -94,6 +95,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         matchesStarted: 0,
         record: null,
         screen: 'joining',
+        lobbyNotice: null,
       };
 
     case 'GAME_START':
@@ -149,7 +151,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         screen: 'lobby',
         roomCode: null,
         seat: null,
-        partyError: 'That room is full. Try a different code.',
+        // Not partyError: that means the game server failed, and there are no codes to try.
+        lobbyNotice: 'That game is already full.',
       };
 
     case 'ROOM_ENDED': {
@@ -216,21 +219,22 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
     case 'CHALLENGE_FAILED': {
       // action.target is an account id; show the visible name.
-      const targetName = state.onlineUsers.find(u => u.id === action.target)?.name ?? 'That player';
+      const targetName = state.onlineUsers.find(u => u.id === action.target)?.name ?? 'that player';
       if (state.screen === 'waiting') {
         return {
           ...state,
           screen: 'lobby',
           roomCode: null,
           seat: null,
-          partyError: `${targetName} is no longer online.`,
+          // The cause is not known (they left, or this side's send failed), so none is named.
+          lobbyNotice: `Your challenge to ${targetName} didn't go through.`,
         };
       }
       return state;
     }
 
     case 'CLEAR_CHALLENGE':
-      return { ...state, challengeFrom: null, challengeCode: null, challengeGame: null, challengeDeclinedBy: null, partyError: null };
+      return { ...state, challengeFrom: null, challengeCode: null, challengeGame: null, challengeDeclinedBy: null, partyError: null, lobbyNotice: null };
 
     case 'MATCH_RECORDED': {
       // Records arrive on every window and up to two minutes late, so one for another

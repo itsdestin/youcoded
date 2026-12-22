@@ -179,6 +179,12 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
         </Callout>
       )}
 
+      {state.lobbyNotice && (
+        <Callout actions={<Button variant="secondary" size="sm" onClick={() => dispatch({ type: 'CLEAR_CHALLENGE' })}>Dismiss</Button>}>
+          <p className="text-xs text-fg-dim">{state.lobbyNotice}</p>
+        </Callout>
+      )}
+
       {/* Incognito: nobody can see or challenge you. The way back is a notice with
           its button inside (guide "Status and notices") — the incognito switch
           itself lives in the friends panel now. */}
