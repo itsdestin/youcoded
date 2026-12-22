@@ -211,7 +211,7 @@ export function createMarketMocks(ctx: MockContext) {
     },
     // Same rule as the app, over the fixture records. The first one with an ability also asks.
     updates: async () => ({
-      updates: MARKETPLACE_PLUGINS
+      updates: buildCatalog(MARKETPLACE_PLUGINS)
         .filter((p) => installedPackages[p.id] && hasUpdate(p as any, installedPackages[p.id]))
         .map((p, i) => ({ id: p.id, name: p.displayName, kind: 'skill' as const, ...(i === 0 ? { changed: true, abilities: ['Connects to the internet'] } : {}) })),
     }),
