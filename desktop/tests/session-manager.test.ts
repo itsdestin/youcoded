@@ -585,6 +585,18 @@ describe('SessionManager', () => {
     expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--allowedTools') + 1 + tools.allowedToolNames.length)).toEqual(tools.allowedToolNames);
   });
 
+  // Pages are not offered on an iPhone (App Store rule), so a Claude Code chat there gets no page tools either.
+  it('gives an iPhone chat no Pages tools, and every other device the Pages tools', () => {
+    const tools = () => JSON.stringify(manager.attachAppTools('agy-1', tmpDir, 'node'));
+    expect(tools()).toContain('youcoded-pages');
+    process.env.YOUCODED_HOST_OS = 'ios';
+    try {
+      expect(tools()).not.toContain('youcoded-pages');
+      manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false });
+      expect(JSON.stringify(mockWorker.send.mock.calls[0][0].args)).not.toContain('youcoded-pages');
+    } finally { delete process.env.YOUCODED_HOST_OS; }
+  });
+
   // Card 267: media making is offered to Claude Code chats only. The shared set-up must not carry it, or Antigravity would be handed
   // a tool whose every call is refused.
   it('media making goes to a Claude Code chat and is not in the set-up Antigravity chats share', () => {
