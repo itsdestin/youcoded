@@ -81,8 +81,7 @@ function RowControl({ kind, label, percent, onPress, onAccent }: { kind: Control
   );
 }
 
-// WHY memoised rows on primitive props: a device can list 100+ voices and a hover changes only two rows' look. The parent hands over fresh objects every render, so a row takes
-// only strings/numbers/booleans and stable callbacks (renderer-lists.md).
+// Memoised on primitive props: 100+ voices, and a hover changes only two rows.
 const VoiceRow = React.memo(function VoiceRow(p: {
   id: string; rowKey: string; name: string; selected: boolean; active: boolean; disabled: boolean; controlKind: ControlKind; controlLabel: string; percent: number;
   onHover: (key: string) => void; onPick: (key: string) => void; onPress: (key: string) => void;
@@ -90,7 +89,7 @@ const VoiceRow = React.memo(function VoiceRow(p: {
   return (
     <div id={p.id} role="option" aria-selected={p.selected} aria-disabled={p.disabled || undefined} aria-description={p.controlKind === 'none' || p.controlKind === 'progress' ? undefined : `${p.controlLabel}. Press Right Arrow.`} data-active={p.active} data-key={p.rowKey}
       onMouseEnter={() => p.onHover(p.rowKey)} onClick={() => p.onPick(p.rowKey)}
-      // The model picker's row: text-xs, py-2, rounded, selected = accent fill with on-accent text, hover = inset. Padding sits on an outer px-1.5 wrapper below so the fill stops short of the panel edge.
+      // Padding is on the outer wrapper so the fill stops short of the panel edge.
       className={`flex items-center gap-2 text-xs rounded-md px-2 py-2 pointer-coarse:min-h-11 cursor-pointer ${p.disabled ? 'text-fg-faint cursor-default' : p.selected ? 'bg-accent text-on-accent font-medium' : `text-fg-2 ${p.active ? 'bg-inset' : ''}`}`}>
       <span className="flex-1 min-w-0 truncate">{p.name}</span>
       <RowControl kind={p.controlKind} label={p.controlLabel} percent={p.percent} onAccent={p.selected} onPress={() => p.onPress(p.rowKey)} />
@@ -99,7 +98,6 @@ const VoiceRow = React.memo(function VoiceRow(p: {
 });
 
 const Heading = React.memo(function Heading(p: { id: string; title: string; note: string | null }) {
-  // WHY the small-label look the app already uses (SectionLabel: text-xs medium muted); the note shows only while the family is not on the computer.
   return <div id={p.id} className="px-3.5 pt-2 pb-0.5 flex items-baseline justify-between gap-2 text-xs font-medium text-fg-muted"><span>{p.title}</span>{p.note && <span className="font-normal text-2xs">{p.note}</span>}</div>;
 });
 
@@ -120,16 +118,15 @@ export function ReadAloudVoiceList(p: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const typeahead = useRef({ buffer: '', at: 0 });
-  // WHY a flag: only the keyboard (and opening) scrolls the highlighted row into view. Doing it for every highlight change made hovering near an edge scroll the list under the mouse.
+  // Only keys and opening scroll to the highlight; hover doing it scrolled under the mouse.
   const scrollToActive = useRef(false);
-  // WHY: scrolling the list under a resting mouse fires mouseenter on whatever slides beneath it, which stole the highlight from the keyboard.
+  // A key scroll fires mouseenter on rows sliding under a resting mouse; ignore those.
   const keyScrolledAt = useRef(0);
-  // WHY latest-props ref: the row handlers below are stable (memoised rows) and read the newest props through it, so a skipped row never calls a stale handler.
+  // Stable row handlers read the newest props through this.
   const latest = useRef(p); latest.current = p;
 
   const setOpenTold = (o: boolean) => { setOpen(o); latest.current.onOpenChange(o); };
 
-  // The rows: a heading per family, then its voices. Memoised on the inputs so a hover does not rebuild them.
   const rows: Row[] = useMemo(() => {
     const out: Row[] = [];
     for (const e of engines) {
@@ -143,34 +140,33 @@ export function ReadAloudVoiceList(p: Props) {
   const engineOf = (e: EngineId) => engines.find((x) => x.engine === e);
   const selectable = useMemo(() => rows.flatMap((r) => (r.kind === 'voice' && !r.item.disabled ? [r.key] : [])), [rows]);
 
-  // WHY the first chunk reaches the chosen voice: a device can list 100+ voices and the list draws 50 at a time, but it must open on the chosen row, so that row is always inside what is drawn.
+  // The first chunk always reaches the chosen voice, so the list can open on it.
   const chosenAt = rows.findIndex((r) => r.kind === 'voice' && r.key === value);
   const { visible, hasMore, sentinelRef } = useChunkedReveal(rows, { resetKey: `${open}`, rootRef: listRef, active: open, chunk: Math.max(REVEAL_CHUNK, chosenAt + 8) });
 
   const measure = () => { const el = triggerRef.current; if (!el) return; const r = el.getBoundingClientRect(); const left = Math.max(8, r.left), top = r.bottom + 4; setRect((cur) => (cur && cur.left === left && cur.top === top && cur.width === r.width ? cur : { left, top, width: r.width })); };
   useLayoutEffect(() => {
     if (open) { measure(); scrollToActive.current = true; setActive(value); }
-    // WHY the rect is dropped on close: a stale one made the list mount in the same pass as the highlight reset, so it scrolled to the OLD row on a second open.
+    // A stale rect made a second open scroll to the old row.
     else setRect(null);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Nothing runs while closed (hidden means idle): these listeners exist only while the list is open.
+  // Listeners only while open.
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (triggerRef.current?.contains(t) || panelRef.current?.contains(t)) return;
-      // Another Select's portaled menu is not "outside" for this one (same marker Select uses).
       if (t instanceof Element && t.closest('[data-select-portal]')) return;
       setOpenTold(false);
     };
-    // WHY the list's own scrolling is ignored: it fired this capture listener every frame (a layout read plus a redraw); only the Settings panel behind it can move the trigger.
+    // The list's own scrolling cannot move the trigger.
     const reposition = (e: Event) => { if (e.target instanceof Node && panelRef.current?.contains(e.target)) return; measure(); };
     window.addEventListener('mousedown', onDown, true); window.addEventListener('scroll', reposition, true); window.addEventListener('resize', measure);
     return () => { window.removeEventListener('mousedown', onDown, true); window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', measure); };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEscClose(open, () => setOpenTold(false));
 
-  // Opening, and the keyboard, bring the highlighted row into view; hovering never does. `rect` in the deps because the list is drawn one pass after `open` (it waits for the measurement).
+  // `rect` in deps: the list is drawn one pass after `open`.
   const menuMounted = open && rect !== null;
   useLayoutEffect(() => {
     if (menuMounted && scrollToActive.current && active) {
@@ -182,7 +178,6 @@ export function ReadAloudVoiceList(p: Props) {
   const rowById = useMemo(() => { const m = new Map<string, Row>(); for (const r of rows) m.set(r.key, r); return m; }, [rows]);
   const controlOf = (key: string, playing: string | null) => { const r = rowById.get(key); if (!r || r.kind !== 'voice') return null; return controlFor(r.item, engines.find((x) => x.engine === r.item.engine), playing === key); };
 
-  // Stable row handlers (see `latest`).
   const hoverRow = useCallback((key: string) => { if (Date.now() - keyScrolledAt.current < 100) return; setActive(key); }, []);
   const pickRow = useCallback((key: string) => {
     const r = rowById.get(key);
@@ -200,16 +195,15 @@ export function ReadAloudVoiceList(p: Props) {
     if (e.key !== 'ArrowRight') keyScrolledAt.current = Date.now();
     const i = active ? selectable.indexOf(active) : -1;
     const go = (n: number) => { if (!selectable.length) return; scrollToActive.current = true; setActive(selectable[(n + selectable.length) % selectable.length]); };
-    if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); } // headings are not in `selectable`, so the arrows step over them
+    if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); } // headings are not selectable, so arrows skip them
     else if (e.key === 'ArrowUp') { e.preventDefault(); go(i < 0 ? 0 : i - 1); }
     else if (e.key === 'Home') { e.preventDefault(); go(0); }
     else if (e.key === 'End') { e.preventDefault(); go(selectable.length - 1); }
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (active) pickRow(active); }
-    // WHY only when the highlighted row has a button: otherwise Right Arrow keeps doing nothing here.
     else if (e.key === 'ArrowRight') { if (active) { e.preventDefault(); pressRow(active); } }
     else if (e.key === 'Tab') setOpenTold(false);
     else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      // First-letters typeahead on the voice's name; keystrokes within 500ms accumulate.
+      // Typeahead; keys within 500ms accumulate.
       const now = Date.now(), ta = typeahead.current;
       ta.buffer = now - ta.at < 500 ? ta.buffer + e.key.toLowerCase() : e.key.toLowerCase(); ta.at = now;
       const hit = selectable.find((k) => { const r = rowById.get(k); return r?.kind === 'voice' && r.item.name.toLowerCase().startsWith(ta.buffer); });
@@ -219,7 +213,6 @@ export function ReadAloudVoiceList(p: Props) {
 
   const playing = p.playingValue;
   const optionId = (key: string) => `${uid}-opt-${key}`;
-  // Group the drawn rows: a heading and the voices after it share one role="group" labelled by that heading.
   const groups: Array<{ head: Extract<Row, { kind: 'heading' }>; voices: Array<Extract<Row, { kind: 'voice' }>> }> = [];
   for (const r of visible) { if (r.kind === 'heading') groups.push({ head: r, voices: [] }); else groups[groups.length - 1]?.voices.push(r); }
 
@@ -232,11 +225,11 @@ export function ReadAloudVoiceList(p: Props) {
         <ChevronDown className="w-3 h-3 shrink-0" />
       </button>
       {open && rect && createPortal(
-        // WHY layer-surface + rounded-md and POPOVER_Z: the model picker's panel, so this list is made of the same stuff as the list it should match. The panel is ONE element, not one per row.
+        // One element, the model picker's panel.
         <div ref={panelRef} data-select-portal="" className="layer-surface fixed flex flex-col overflow-hidden rounded-md" onKeyDown={onKeyDown}
           style={{ left: rect.left, top: rect.top, width: rect.width, zIndex: POPOVER_Z, animation: 'dropdown-in 120ms cubic-bezier(0.16, 1, 0.3, 1) both' }}>
           <div ref={listRef} id={`${uid}-listbox`} role="listbox" aria-label={p['aria-label']} aria-description="Press Right Arrow on a voice to hear a sample or download its voices."
-            // overscroll-contain: wheeling past the end must not scroll the Settings panel behind it.
+            // overscroll-contain: never scroll the panel behind.
             className="scroll-mask py-1.5 overflow-y-auto overscroll-contain" style={{ maxHeight: 238 }}>
             {groups.map(({ head, voices }) => (
               <div key={head.key} role="group" aria-labelledby={`${uid}-${head.key}`}>
