@@ -350,6 +350,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Through a ref: a send that fails later must write by where the person is NOW, not where they were at Send.
   const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
   returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id)));
+  // Words that were given back and have since gone after all (a skill started by "Try again") leave the box, or Enter
+  // would run them twice. Only while they are still exactly what is there; files stay.
+  const takeBackRef = useRef<(id: string, words: string) => void>(() => {});
+  takeBackRef.current = (id, words) => {
+    const draft = draftOf(id);
+    if (draft.text === tokenizeComposeRefs(words)) putDraft(id, { text: '', attachments: draft.attachments });
+  };
   useImperativeHandle(ref, () => ({
     queueDraftSnapshot: () => draftAuthority.current.snapshot(),
     fillQueuedDraftIfCurrent: (before,draftText,paths) => {
@@ -775,7 +782,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const route = routeSlashResult(provider, dispatchResult);
       if (route.via === 'native') {
         const compactionOperationId = getSessionState?.(sessionId)?.compactionPending?.id; // WHY: capture before awaiting IPC.
-        const run = runNativeSlashAction(route.action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId });
+        const run = runNativeSlashAction(route.action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId,
+          onRetried: () => takeBackRef.current(sessionId, message) });
         if (route.action.kind !== 'invoke-skill') return true;
         // A skill that did not start (mistyped name, a reply still running) has explained itself; give the words back.
         void run.then((started) => { if (!started) returnToDraftRef.current(sessionId, message, files.map((f) => f.path)); });
@@ -1065,14 +1073,25 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     if (!bar) return;
     const area = bar.closest<HTMLElement>('[data-chat-drop]') ?? bar;
     // The desktop terminal view hides the box, so a file taken there would attach out of sight.
-    const run = (name: 'handleDrop' | 'handleDragOver' | 'handleDragEnter' | 'handleDragLeave') => (e: DragEvent) => { if (!dragRef.current.off) dragRef.current[name](e); };
+    const run = (name: 'handleDrop' | 'handleDragOver' | 'handleDragEnter' | 'handleDragLeave') => (e: DragEvent) => { if (!dragRef.current.off && !ownDrag) dragRef.current[name](e); };
     const drop = run('handleDrop'), over = run('handleDragOver'), enter = run('handleDragEnter'), leave = run('handleDragLeave');
+    // A picture already on screen says it carries "Files" too when a browser drags it. Something dragged from inside
+    // the app is not being attached; a drag from outside the window fires no dragstart here.
+    let ownDrag = false;
+    const began = () => { ownDrag = true; };
+    const ended = () => { ownDrag = false; };
+    document.addEventListener('dragstart', began);
+    document.addEventListener('dragend', ended);
+    document.addEventListener('pointerdown', ended, true); // the dragged element can vanish before its dragend
     // Each event named in full: the wheel/touch listener guard reads these calls.
     area.addEventListener('drop', drop);
     area.addEventListener('dragover', over);
     area.addEventListener('dragenter', enter);
     area.addEventListener('dragleave', leave);
     return () => {
+      document.removeEventListener('dragstart', began);
+      document.removeEventListener('dragend', ended);
+      document.removeEventListener('pointerdown', ended, true);
       area.removeEventListener('drop', drop);
       area.removeEventListener('dragover', over);
       area.removeEventListener('dragenter', enter);
@@ -1269,7 +1288,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   }
                 }
               }
-              // While the "/" list has something to pick, arrows move through it and Enter or Tab take it. Not in the
+              // While the "/" list has something to pick, arrows move through it, Tab takes the outlined one, and so does Enter
+              // once the arrows have been used (CommandDrawer decides). Not in the
               // terminal view, where "/…" is being typed at Claude Code itself.
               if (!minimal && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === 'Tab') && text.startsWith('/')
                 && !e.shiftKey && !e.nativeEvent.isComposing && onDrawerKey?.(e.key)) { e.preventDefault(); return; }

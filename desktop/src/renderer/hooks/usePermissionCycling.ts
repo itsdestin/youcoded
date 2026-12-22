@@ -97,7 +97,8 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Shift+Tab in a text editor is outdent; in a popup it moves back a control, and must not change the mode behind it.
-      if (isTypingTarget(e.target as Element) || popupOpen()) return;
+      // The read-aloud card floats beside the chat for as long as its download runs, so only focus inside it counts.
+      if (isTypingTarget(e.target as Element) || popupOpen({ coveringOnly: true }) || (e.target as Element).closest?.('[role="dialog"]')) return;
       if (e.shiftKey && e.key === 'Tab') {
         e.preventDefault();
         cyclePermissionRef.current?.();

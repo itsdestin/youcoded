@@ -99,6 +99,21 @@ describe('InputBar — context-menu image paste', () => {
     expect(await screen.findByRole('button', { name: 'Remove report.pdf' })).toBeInTheDocument();
   });
 
+  // WHY: in a browser a picture dragged from the conversation also reports "Files"; letting it go must not attach it again.
+  it('ignores something dragged from within the app itself, and takes outside files again afterwards', () => {
+    const box = renderComposer();
+    const container = box.closest('.input-bar-container') as HTMLElement;
+    const picture = document.body.appendChild(document.createElement('img'));
+    const file = Object.assign(new File(['x'], 'shown.png'), { path: '/tmp/shown.png' });
+    fireEvent.dragStart(picture);
+    fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(screen.queryByRole('button', { name: 'Remove shown.png' })).toBeNull();
+    fireEvent.dragEnd(picture);
+    fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(screen.getByRole('button', { name: 'Remove shown.png' })).toBeInTheDocument();
+    picture.remove();
+  });
+
   it('still reads File.path when there is no preload bridge (remote/Android)', async () => {
     const box = renderComposer();
     const container = box.closest('.input-bar-container') as HTMLElement;

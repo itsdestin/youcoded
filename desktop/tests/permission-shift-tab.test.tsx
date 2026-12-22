@@ -24,3 +24,22 @@ it('does nothing while a popup is open, and works again once it closes', () => {
   press();
   expect(cycleClaudeNow).toHaveBeenCalledTimes(1);
 });
+
+it('still works under a small floating card that covers nothing, but not from inside it', () => {
+  (window as any).claude = { session: { sendInput: vi.fn() } };
+  const cycleClaudeNow = vi.fn(() => true);
+  const registry = { find: () => ({ provider: 'claude' }), dispatch: vi.fn() } as any;
+  renderHook(() => {
+    useEscClose(true, () => {}, { floating: true });
+    usePermissionCycling({ sessionId: 's', registry, currentModel: 'sonnet', canBypass: false, currentPermissionMode: 'normal', currentNativeMode: 'unknown', showBlockedSend: vi.fn(), cycleNativeNow: vi.fn(), cycleClaudeNow });
+  }, { wrapper: ({ children }) => <EscCloseProvider><ChatProvider>{children}</ChatProvider></EscCloseProvider> });
+  const press = (on: EventTarget) => act(() => { on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })); });
+
+  const card = document.body.appendChild(document.createElement('div'));
+  card.setAttribute('role', 'dialog');
+  press(card.appendChild(document.createElement('button')));
+  expect(cycleClaudeNow).not.toHaveBeenCalled();
+  press(window);
+  expect(cycleClaudeNow).toHaveBeenCalledTimes(1);
+  card.remove();
+});
