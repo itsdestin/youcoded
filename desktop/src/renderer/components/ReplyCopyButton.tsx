@@ -4,7 +4,7 @@ import type { AssistantTurnSegment } from '../state/chat-types';
 import { copyText } from './context-menu/clipboard';
 import { MenuIcon } from './context-menu/menu-icons';
 import { CheckIcon } from './Icons';
-import { Button } from './ui';
+import { buttonClasses } from './ui/Button';
 import { announceFailed } from '../utils/announce';
 
 /** The reply as Markdown, the way the model wrote it. '' = nothing to copy (a reply of tool work only). */
@@ -40,9 +40,10 @@ export function ReplyCopyButton({ segments }: { segments: readonly AssistantTurn
       // The tick is never faint or hidden: it is the answer to the tap.
       className={`absolute bottom-1 right-1 ${copied ? '' : 'opacity-0 group-hover/reply:opacity-100 focus-within:opacity-100 touch-faint'}`}
     >
-      <Button variant="ghost" size="icon-sm" aria-label={label} title={label} onClick={() => void copy()}>
+      {/* Not <Button>: it builds a hover hint even with none to show, and this sits on every reply in the chat. */}
+      <button type="button" className={buttonClasses('ghost', 'icon-sm')} aria-label={label} onClick={() => void copy()}>
         {copied ? <CheckIcon className="w-3 h-3" /> : <MenuIcon name="copy" className="w-3 h-3" />}
-      </Button>
+      </button>
     </span>
   );
 }
