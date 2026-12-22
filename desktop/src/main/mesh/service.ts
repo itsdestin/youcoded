@@ -1509,11 +1509,8 @@ export class MeshService {
     try { await this.#endStaleSession(chat); return await this.#takeOverInner(chat, o); } finally { this.#takeOvers--; }
   }
   #takeOvers = 0;
-  /** WHY before anything is taken: a session still open here for a chat another device has is an old one. It must be gone first; if it will not end, NOTHING is taken (it used to answer "still arriving" having already taken the chat). */
-  async #endStaleSession(chat: string): Promise<void> {
-    const app = moveHost();
-    if (app?.hasSession(chat) && (await this.runsElsewhere(chat))) await app.endSession(chat);
-  }
+  /** WHY before anything is taken: an old session here that would not end must be gone first; if it still will not, NOTHING is taken (it used to answer "still arriving" having already taken the chat). */
+  async #endStaleSession(chat: string): Promise<void> { if (this.#handOver?.stuck(chat)) await moveHost()!.endSession(chat); }
   /** Is a chat being moved, taken over or started here right now? The quiet update waits for this to be false. */
   moveInProgress(): boolean { return this.#takeOvers > 0 || this.#starting.size > 0 || this.#initiated.size > 0; }
   async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
