@@ -793,8 +793,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       }}
     >
       {/* framed-shell: the chat pane + optional Session Drawer in a row. The --panel frame-edge strips make the chat
-          read as inset inside the chrome; floating themes suppress the fill via [data-theme-layout] on <html>.
-          projectRoot/projectId/projectName are stubbed empty: only the drawer's artifacts.save needs them. */}
+          read as inset inside the chrome; floating themes suppress the fill via [data-theme-layout] on <html>. */}
       {/* The drawer-open modifier collapses the chat pane on narrow screens. */}
       <div className={`framed-shell${rightPaneOpen ? ' drawer-open' : ''}${(drawerExpanded && !gameOpen) || (gameOpen && sidePaneExpanded) ? ' drawer-expanded' : ''}`}>
         <div className="frame-edge" />
