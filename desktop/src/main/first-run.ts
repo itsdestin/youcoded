@@ -415,6 +415,8 @@ export class FirstRunManager extends EventEmitter {
     const round = ++this.authRound;
     this.noteSetupChoice('claude');
     this.updateState({ authMode: 'oauth', statusMessage: 'Waiting for you to log in...', lastError: undefined });
+    // A failed row left over from the last press would keep "Setup stopped" up over this one.
+    for (const p of this.state.prerequisites) if (p.status === 'failed') this.updatePrereq(p.name, { status: 'waiting', error: undefined });
     this.updatePrereq('auth', { status: 'installing' });
     if (await this.stoppedForNoInternet(round)) return { url: null };
 

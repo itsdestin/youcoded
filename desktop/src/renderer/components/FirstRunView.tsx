@@ -88,10 +88,15 @@ function AuthScreen({
   onApiKey,
   onCancel,
   offline,
+  lastWay,
+  onPicked,
 }: {
   authMode: FirstRunState['authMode'];
   /** The last sign-in found no internet: the login buttons give way to the notice. */
   offline?: boolean;
+  /** The way last pressed (held by the view, so "Setup stopped" can repeat it too). */
+  lastWay: WayIn | null;
+  onPicked: (w: WayIn) => void;
   onOAuth: () => void;
   onChatGpt: () => void;
   onOpenRouter: () => void;
@@ -109,8 +114,6 @@ function AuthScreen({
   const agyInstall = useAgyInstall();
   const [localOpen, setLocalOpen] = useState(authMode === 'local');
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
-  // The way last pressed, so the offline notice's Try again repeats that sign-in.
-  const [lastWay, setLastWay] = useState<WayIn | null>(null);
   // The tool install fills the first 30% of the bar, the download the rest; nothing ticks on a
   // timer, so a frozen install looks frozen. The waiting line keeps the card around it.
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
@@ -168,7 +171,7 @@ function AuthScreen({
   }
 
   const pick = (w: WayIn) => {
-    setLastWay(w);
+    onPicked(w);
     if (w === 'claude') onOAuth();
     else if (w === 'chatgpt') onChatGpt();
     else if (w === 'openrouter') onOpenRouter();
@@ -290,10 +293,19 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     (p) => p.status === 'installing' || p.status === 'checking',
   );
 
+  // The way last pressed, so a "Try again" repeats that sign-in.
+  const [lastWay, setLastWay] = useState<WayIn | null>(null);
+
   const handleRetry = useCallback(() => {
-    if (busy) return;
-    window.claude.firstRun.retry();
-  }, [busy]);
+    if (busy || !state) return;
+    // Claude Code and (before sign-in) Node are installed by the Claude sign-in itself, so re-running setup would
+    // skip them and only flash back to the choices.
+    const failed = state.prerequisites.find((p) => p.status === 'failed')?.name;
+    if (failed === 'claude' || (failed === 'node' && !state.authComplete) || (failed === 'auth' && lastWay === 'claude')) {
+      window.claude.firstRun.startAuth('oauth');
+    } else if (failed === 'auth' && lastWay === 'chatgpt') window.claude.firstRun.startAuth('chatgpt');
+    else window.claude.firstRun.retry();
+  }, [busy, state, lastWay]);
 
   const handleOAuth = useCallback(() => {
     window.claude.firstRun.startAuth('oauth');
@@ -367,6 +379,8 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 onApiKey={handleApiKey}
                 onCancel={handleCancelAuth}
                 offline={!!state.lastErrorOffline}
+                lastWay={lastWay}
+                onPicked={setLastWay}
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
                 claudeInstall={state.claudeInstall}
               />

@@ -143,3 +143,19 @@ describe('"Log in with Claude" Cancel during the link wait', () => {
     expect(fr.getState().lastError).toBeUndefined(); // a cancel is not an error
   });
 });
+
+describe('pressing the sign-in again after a failed install', () => {
+  it('clears the failed rows, so an offline press shows the offline notice instead of "Setup stopped"', async () => {
+    m.detectNode.mockResolvedValue({ installed: true });
+    m.installClaude.mockResolvedValue({ success: false, error: 'download broke' });
+    const fr = new FirstRunManager();
+    await fr.run();
+    await fr.handleOAuthLogin();
+    expect(row(fr, 'claude').status).toBe('failed');
+
+    fr.checkInternet = async () => false;
+    await fr.handleOAuthLogin();
+    expect(fr.getState().prerequisites.filter((p) => p.status === 'failed')).toEqual([]);
+    expect(fr.getState().lastErrorOffline).toBe(true);
+  });
+});
