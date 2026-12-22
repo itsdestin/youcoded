@@ -8,7 +8,8 @@ import type { RecordingSaveResult } from '../../shared/media-types';
 export const MAX_RECORDING_BYTES = 20 * 1024 * 1024;
 const RATE = 16000;
 
-// In <home>/.youcoded/recordings/<chat key>/ (not the project), deleted with the chat. The key is the media ledger's.
+// In <home>/.youcoded/recordings/<chat key>/ (not the project); the key is the media ledger's. Nothing calls
+// deleteChatRecordings yet: the app has no way to delete a chat.
 export interface SaveRecordingArgs { chatKey: string | undefined; homeDir: string; wav: unknown; now?: () => Date }
 
 export const recordingsRoot = (homeDir: string): string => path.join(path.resolve(homeDir), '.youcoded', 'recordings');
