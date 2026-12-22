@@ -37,8 +37,7 @@ export function createDrawerFilterStore(): DrawerFilterStore {
 
 const noStore = { subscribe: () => () => {}, get: () => undefined };
 
-/** Read the filter. With no store (older callers/tests passing `externalFilter`
- *  directly), returns undefined and subscribes to nothing. */
+/** Read the filter. With no store, returns undefined and subscribes to nothing. */
 export function useDrawerFilter(store: DrawerFilterStore | undefined): string | undefined {
   const s = store ?? noStore;
   return useSyncExternalStore(s.subscribe, s.get, s.get);

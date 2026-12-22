@@ -32,10 +32,6 @@ interface Props {
    *  navigation, which can refuse (the menu changed) — the card then says so
    *  instead of pretending it was answered. */
   onSelect: (button: PromptCardButton, label: string) => void | Promise<PromptAnswerResult>;
-  /** Window-level Arrow/Enter/1–9 handling. Off for feeds that mount several
-   *  cards at once (the buddy overlay), where a global listener per card would
-   *  race. */
-  keyboardShortcuts?: boolean;
 }
 
 /** A sticky choice: it writes a preference into Claude Code's global config
@@ -118,7 +114,7 @@ function shortcutOf(button: PromptCardButton): string | null {
  * real DOM focus, Enter to activate, and a consequence-confirm on the one choice
  * that can't be taken back. Plus the CLI's own 1–9 number keys.
  */
-export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortcuts = true }: Props) {
+export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
   // WHY (Destin, 2026-11-01 phone retest: "make this copy a bit prettier while making it take up less space … does this
   // styling match existing permission cards?"): the folder-trust card is a permission ask, so it is drawn like one —
   // a short summary of Claude Code's paragraph, the folder named, and green Yes first / red No like the permission row.
@@ -198,10 +194,9 @@ export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortc
   // A card in a hidden chat (every session's ChatView stays mounted) must not
   // answer keys meant for the chat on screen — see state/card-keys-context.ts.
   const keysLive = useCardKeysLive();
-  const shortcutsOn = keyboardShortcuts && keysLive;
   const popupOpen = usePopupOpen();
   useEffect(() => {
-    if (completed || !shortcutsOn) return;
+    if (completed || !keysLive) return;
     const handler = (e: KeyboardEvent) => {
       // A key InputBar already acted on (it sends on a body-level Enter) is not
       // an answer to this card.
@@ -236,7 +231,7 @@ export default React.memo(function PromptCard({ prompt, onSelect, keyboardShortc
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [completed, shortcutsOn, buttons, focusIdx, activate, popupOpen]);
+  }, [completed, keysLive, buttons, focusIdx, activate, popupOpen]);
 
   if (completed) {
     return (
