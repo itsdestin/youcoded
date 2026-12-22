@@ -6,7 +6,7 @@ import { noteSwitchIntent, type SwitchCause } from '../state/switch-marks';
 import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
 import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
 import { CARD_LEVEL_1 } from './ui/cardLevels';
-import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener } from './header/phone-screen-menu';
+import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener, setPhoneMenuOpen } from './header/phone-screen-menu';
 import { phoneMenuStyle, usePhoneMenuLeaving, usePhoneMenuEntry, usePhoneMenuOpenSwipe, usePhoneMenuSwipe } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-chat-reader';
@@ -27,6 +27,7 @@ import { nextSlotId, clampFloatLeft, layoutRects, reorderIndices, neighbourOffse
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
 import { useScrollFade } from '../hooks/useScrollFade';
+import { useClockText } from '../hooks/useSecondsTick';
 import { useArtifactDispatch } from '../state/ArtifactContext';
 import { useTheme } from '../state/theme-context';
 import { isTypingTarget } from '../utils/is-typing-target';
@@ -151,6 +152,8 @@ interface SessionEntry {
   // provider='shell' only — the shell that was spawned ('fish'), which the
   // All Sessions menu shows where a model would otherwise go.
   shellName?: string;
+  // Last message from either side (SessionInfo.lastMessageAt): the idle pill's "Idle · 10m".
+  lastMessageAt?: number;
 }
 
 interface Props {
@@ -257,13 +260,30 @@ const STATUS_PILL: Record<SessionStatusColor, string> = {
 // `label` exists for ONE caller: the mock-up page that shows two candidate
 // wordings side by side. Everywhere in the app it is omitted, so STATUS_LABEL
 // stays the single source of the words.
-export function StatusPill({ color, isActive, label }: { color: SessionStatusColor; isActive: boolean; label?: string }) {
+export function StatusPill({ color, isActive, label, lastMessageAt }: { color: SessionStatusColor; isActive: boolean; label?: string; lastMessageAt?: number }) {
+  // WHY the clock only while grey (card #232, Destin 2026-12-13: "Idle (10 minutes/hours/days)"): only the
+  // idle pill shows a time. The shared clock pauses with the window and in a hidden chat.
+  const showAge = color === 'gray' && lastMessageAt != null && label == null;
+  const age = useClockText(showAge, (now) => (showAge ? formatIdleAge(now - lastMessageAt!) : ''));
+  // WHY "10m idle", time first in the pill's own text style (Destin, 2026-12-21: "put the m/d in the same style
+  // as the idle text but right before. so it reads like 10m idle, 2d idle"), keeping the capital I ("keep capital I in Idle"). Replaces the dot-and-dimmer look.
+  const text = label ?? (showAge ? `${age} ${STATUS_LABEL[color]}` : STATUS_LABEL[color]);
   return (
     <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
       <SessionDot color={color} isActive={isActive} />
-      {label ?? STATUS_LABEL[color]}
+      {text}
     </span>
   );
+}
+
+/** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Days all the way past a week.
+ *  WHY at least 1m (Destin, 2026-12-21: "just show 1m immediately? no bare idle or 0m"). */
+function formatIdleAge(ms: number): string {
+  const mins = Math.max(1, Math.floor(ms / 60000));
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
 }
 
 /* ── Project folder mark ─────────────────────────────────── */
@@ -356,7 +376,7 @@ const ActivePhoneCard = React.memo(function ActivePhoneCard({ s, color, current,
     model: rt.text.split(' · ').pop(),
     modelIcon: rt.icon,
     modelColor: rt.color,
-    status: { color, isActive: current, pill: <StatusPill color={color} isActive={current} /> },
+    status: { color, isActive: current, pill: <StatusPill color={color} isActive={current} lastMessageAt={s.lastMessageAt} /> },
     pinned: !!meta.flags.priority,
     tags: [...meta.tags].map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t),
     note: !!meta.note,
@@ -538,6 +558,7 @@ export default function SessionStrip({
     setShowNewForm(true);
   }, [defaultProjectFolder, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice]);
   useEffect(() => registerPhoneMenuOpener(() => setMenuOpen(true)), []);
+  useEffect(() => { setPhoneMenuOpen(phone && menuOpen); return () => setPhoneMenuOpen(false); }, [phone, menuOpen]);
   if (menuApiRef) menuApiRef.current = { openList: () => setMenuOpen(true), toggleList: () => handleMenuToggle(), openNewSession: () => { openNewForm(); setMenuOpen(true); } };
   // Launch the new session in its own peer window instead of this one.
   // Hidden on platforms without multi-window support (Android / remote-shim).
@@ -2712,7 +2733,7 @@ export default function SessionStrip({
                           <PinMark sessionId={s.id} />
                           {/* WHY the worded status stays on phones too (record deck R-2, 2026-11-14): Destin
                               rejected the dot ("dont like the status light changes"). */}
-                          <StatusPill color={color} isActive={s.id === activeSessionId} />
+                          <StatusPill color={color} isActive={s.id === activeSessionId} lastMessageAt={s.lastMessageAt} />
                         </span>
                         <span className="flex items-center gap-2 min-w-0">
                           <span className={`flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted ${phone ? 'min-w-[4.5rem]' : ''}`}>
@@ -2855,7 +2876,7 @@ export default function SessionStrip({
                                   </span>
                                 )}
                                 <PinMark sessionId={s.id} />
-                                <StatusPill color={color} isActive={false} />
+                                <StatusPill color={color} isActive={false} lastMessageAt={s.lastMessageAt} />
                               </span>
                               <span className="flex items-center gap-2 min-w-0">
                                 <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">

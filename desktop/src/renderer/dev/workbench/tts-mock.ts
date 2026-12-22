@@ -10,6 +10,8 @@ const story = () => (typeof location === 'undefined' ? '1' : new URLSearchParams
 const os = () => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('readAloudOs'));
 /** `?readAloudVoices=none|downloading` (design photos only): none = the basic voice is not on the computer; downloading = the basic voice is part-way (42 percent). Absent = ready. */
 const voicesDemo = () => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('readAloudVoices'));
+/** `?readAloudVoice=es/mateo` (workbench only): the basic voice already chosen. */
+const voiceDemo = () => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('readAloudVoice'));
 const FAKE_UA: Record<string, string> = {
   windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36',
   mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36',
@@ -36,7 +38,7 @@ function installFakeSpeechEngine(): void {
 
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
   // WHY `openrouter`: draws the Cloud card with OpenRouter already picked as the service.
-  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'basic-offer' ? 'basic' : null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: SPEED_DEFAULT, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
+  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'basic-offer' ? 'basic' : null, deviceVoice: null, basicVoice: voiceDemo(), basicByLang: {}, speed: SPEED_DEFAULT, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
     installFakeSpeechEngine();
   let handler: (e: TtsEvent | DeviceTtsEvent) => void = () => {};
   const status = async (): Promise<TtsStatus> => {

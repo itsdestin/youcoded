@@ -81,6 +81,9 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/general#read-aloud-voice', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   // 2026-12-20 two-tab card: one dropdown, a play button on every row. Linux default (basic voice), Windows default (device voices), the basic voice not downloaded, each with the list open; then phone width.
   { ...settings('settings/assistant/general#read-aloud-voice-open', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  // 2026-12-22 voices in other languages: a Spanish one chosen, the list open on it (Spanish downloaded, French and the rest still to download).
+  { ...settings('settings/assistant/general#read-aloud-voice-languages', 'dialog'), params: { readAloudVoice: 'es/mateo' }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-languages-phone', 'dialog'), params: { readAloudVoice: 'es/mateo' }, viewport: { width: 390, height: 844 }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-windows', 'dialog'), params: { readAloudOs: 'windows' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-windows-open', 'dialog'), params: { readAloudOs: 'windows' }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-basic-offer', 'dialog'), params: { readAloudDemo: 'basic-offer' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
@@ -188,11 +191,22 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/sync#oversize', 'dialog', 'error-state'), params: { sync: 'oversize' } },
   // A GitHub backup set up before computers stopped supporting it: shown honestly (small-fixes-2).
   { ...settings('settings/sync#github-unsupported', 'dialog'), params: { syncWarn: 'github' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
+  // Backup fixes 2026-11-18: on a phone running its own backend, a Google Drive or GitHub backup cannot copy anything, so
+  // each is shown honestly with Remove. (Before: the Drive row said "Backed up" and offered Upload now.)
+  { ...settings('settings/sync#phone-drive-unsupported', 'dialog'), params: { platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 8 }], newIn: 'after' as const },
+  { ...settings('settings/sync#phone-github-unsupported', 'dialog'), params: { platform: 'android', syncWarn: 'github' }, open: [{ do: 'scroll', dir: 'down', times: 8 }], newIn: 'after' as const },
   // The wizard's sign-in step when the sign-in fails: its own reason and Try again (small-fixes-2).
   { ...settings('settings/sync#add-auth-failed', 'dialog', 'error-state'), params: { syncSetup: 'auth-failed' }, escapeStepsBack: WIZARD_ESCAPE,
     open: [{ do: 'scroll', dir: 'down', times: 8 }, '＋ Add a backup', 'Google Drive…', 'Connect to Google'] },
   // A Google Drive backup that timed out: the classifier's warning with its fix button (small-fixes-2).
   { ...settings('settings/sync#backup-timeout', 'dialog', 'error-state'), params: { syncWarn: 'timeout' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
+  // Backup fixes 2026-11-18: a backup's first upload running (the row says Uploading… from the backend's own state), and
+  // the three notices about the saved settings file (restored from the last saved copy / salvaged, please check / last resort).
+  { ...settings('settings/sync#uploading', 'dialog'), params: { syncWarn: 'uploading' } },
+  { ...settings('settings/sync#config-restored', 'dialog'), params: { syncWarn: 'restored' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
+  { ...settings('settings/sync#config-salvaged', 'dialog'), params: { syncWarn: 'salvaged' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
+  { ...settings('settings/sync#config-write-failed', 'dialog', 'error-state'), params: { syncWarn: 'write-failed' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
+  { ...settings('settings/sync#config-damaged', 'dialog', 'error-state'), params: { syncWarn: 'damaged' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   // Removed projects and their GitHub backups (project switcher round 2, backlog row 10).
   { ...settings('settings/sync#removed', 'dialog'), params: { sync: 'removed' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   // The same, folded open (Removed projects became a closed fold-out row, card #213).

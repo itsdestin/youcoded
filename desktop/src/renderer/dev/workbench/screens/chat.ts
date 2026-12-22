@@ -10,6 +10,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#read-aloud', 'view'), session: 'wb-1', params: { readAloudDemo: '1' }, newIn: 'after' as const },
   // The other Read aloud states, each against the workbench's fake voice (tts-mock.ts): the first-time card, its download, the phone's own voice, no voice.
   { ...chat('chat#read-aloud-first-time', 'view'), session: 'wb-1', params: { readAloudDemo: 'offer' }, newIn: 'after' as const },
+  // 2026-12-22: a message in a language whose voice is not on the computer yet.
+  { ...chat('chat#read-aloud-language', 'view'), session: 'wb-1', params: { readAloudDemo: 'language-offer' }, newIn: 'after' as const },
   { ...chat('chat#read-aloud-downloading', 'view'), session: 'wb-1', params: { readAloudDemo: 'downloading' }, newIn: 'after' as const },
   { ...chat('chat#read-aloud-no-voice', 'view'), session: 'wb-1', params: { readAloudDemo: 'none' }, sameAs: { name: 'dev/toast#none', why: 'with no voice anywhere the chip shows only the shared notice box, drawn off-screen at the corner' }, newIn: 'after' as const },
   { ...chat('chat#read-aloud-phone', 'view'), session: 'wb-1', params: { readAloudDemo: '1' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
@@ -388,6 +390,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/games#signed-in', 'pane', 'games'), params: { signedIn: '1' } },
   ...['degraded', 'empty'].map((a) => ({ ...chat(`chat/games#${a}`, 'pane', 'games'), params: { signedIn: '1', arcade: a } })),
   // The status bar per kind of session (scenarios built for it).
+  // Backup fixes 2026-11-18: the optional "Backing up…" chip, drawn while a backup copy runs (shipping switch is off).
+  { ...chat('chat#backup-chip', 'view', 'status-bar'), scenario: 'statusbar-cc', params: { backupChip: '1', backupCopy: '1' } },
   ...(['statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated'] as const).map((sc) => ({ ...chat(`chat#${sc}`, 'view', 'status-bar'), scenario: sc })),
   // The /usage card of a chat with one edit too large to count (the lines total says so).
   { ...chat('chat#usage-large-change', 'view'), scenario: 'usage-large-change' as const,

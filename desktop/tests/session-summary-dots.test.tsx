@@ -10,16 +10,29 @@
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
-import { useSessionAttention, statusFromSummary, mergeSummaryStatuses, viewedAfterSummaries, withFailureDots } from '../src/renderer/hooks/useSessionAttention';
+import { useSessionAttention, statusFromSummary, mergeSummaryStatuses, withFailureDots } from '../src/renderer/hooks/useSessionAttention';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import { SessionRecords } from '../src/main/session-record';
+import { ReplyAttention } from '../src/main/reply-attention';
 import { ev } from './helpers/transcript-events';
 import type { ChatAction } from '../src/renderer/state/chat-types';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import type { SessionStatusColor } from '../src/renderer/components/StatusDot';
 
 const S = 's1';
+/** The computer's record with its real judge of what is unseen; `watching` is the conversation somebody has in front. */
+async function recordsWatching(watching: string | null) {
+  const records = new SessionRecords({ now: () => 20 });
+  const replies = new ReplyAttention({
+    conversationOf: (id) => id, reevaluate: (id) => records.reevaluate(id), sessionIds: () => records.sessionIds(),
+    screenShowing: () => true, buddySession: () => null, chime: () => {}, load: async () => ({}), save: () => {}, now: () => 20,
+  });
+  records.setReplyJudge(replies);
+  await replies.start();
+  replies.report('desktop', 1, { sessionId: watching, front: true, input: true });
+  return records;
+}
 let n = 0;
 const at = (ts: number) => ({ timestamp: ts, uuid: `d${++n}`, sessionId: S });
 const hook = (type: string, id: string, extra: Record<string, unknown> = {}, over: Record<string, unknown> = {}): HookEvent =>
@@ -71,22 +84,22 @@ const script: Step[] = [
 ];
 
 describe('the dot a phone draws from the summary equals the dot the computer draws from the events', () => {
-  for (const mode of ['an unseen conversation (blue when it finishes)', 'a conversation already viewed (gray when it finishes)'] as const) {
-    it(`${mode}: after every step`, () => {
+  for (const mode of ['an unseen conversation (blue when it finishes)', 'a conversation being watched (gray when it finishes)'] as const) {
+    it(`${mode}: after every step`, async () => {
       const unseen = mode.startsWith('an unseen');
       const { wrapper, store } = makeStoreWrapper([S]);
-      const viewed = new Set<string>(unseen ? [] : [S]);
-      // The computer's own window, with the conversation owned by it but another one on screen.
-      const { result } = renderHook(() => useSessionAttention([{ id: S }, { id: 'other' }], viewed, 'other'), { wrapper });
-      const records = new SessionRecords();
+      const records = await recordsWatching(unseen ? 'other' : S);
       records.begin(S);
+      // The computer's own window, with the conversation owned by it but another one on screen.
+      const { result, rerender } = renderHook(() => useSessionAttention([{ id: S }, { id: 'other' }], records.summaries()), { wrapper });
       const rows: string[] = [];
       const colours = new Set<SessionStatusColor>();
 
       const check = (label: string) => {
+        rerender();
         const computer = result.current.get(S)!.status;
         const summary = records.summary(S)!;
-        const phone = statusFromSummary(summary, unseen);
+        const phone = statusFromSummary(summary);
         rows.push(`${label}: computer=${computer} phone=${phone}`);
         colours.add(computer);
         expect(phone, `after "${label}"`).toBe(computer);
@@ -121,51 +134,38 @@ describe('the dot a phone draws from the summary equals the dot the computer dra
     });
   }
 
-  it('a conversation the phone never received a single event for still gets its colour, and blue stays this screen\'s own', () => {
-    const records = new SessionRecords();
+  it('a conversation the phone never received a single event for still gets its colour, blue included', async () => {
+    const records = await recordsWatching('near');
     records.begin('far');
     records.note('far', 'transcript:event', ev('user-message', { text: 'go' }, { sessionId: 'far', timestamp: 1, uuid: 'f1' }));
     const summaries = records.summaries();
     const sessionIds = ['near', 'far'];
     const base = new Map<string, SessionStatusColor>([['near', 'gray'], ['far', 'gray']]);
-    // working: green whatever this screen has looked at
-    expect(mergeSummaryStatuses({ base, sessionIds, summaries, viewedSessions: new Set(), activeSessionId: 'near' }).get('far')).toBe('green');
+    expect(mergeSummaryStatuses({ base, sessionIds, summaries }).get('far')).toBe('green');
     records.note('far', 'transcript:event', ev('turn-complete', { stopReason: 'end_turn' }, { sessionId: 'far', timestamp: 2, uuid: 'f2' }));
     const done = records.summaries();
-    expect(mergeSummaryStatuses({ base, sessionIds, summaries: done, viewedSessions: new Set(), activeSessionId: 'near' }).get('far')).toBe('blue');
-    expect(mergeSummaryStatuses({ base, sessionIds, summaries: done, viewedSessions: new Set(['far']), activeSessionId: 'near' }).get('far')).toBe('gray');
+    expect(mergeSummaryStatuses({ base, sessionIds, summaries: done }).get('far')).toBe('blue');
     // a conversation the summary does not mention keeps what this screen derived for it; and with no summaries at all nothing changes
-    expect(mergeSummaryStatuses({ base: new Map([['near', 'amber']]), sessionIds, summaries: done, viewedSessions: new Set(), activeSessionId: 'x' }).get('near')).toBe('amber');
-    expect(mergeSummaryStatuses({ base, sessionIds, summaries: null, viewedSessions: new Set(), activeSessionId: null })).toBe(base);
-  });
-});
-
-describe('a conversation that starts working is no longer viewed (so it turns blue when it finishes elsewhere)', () => {
-  const base = { awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true };
-  it('drops only the working ones from the viewed set', () => {
-    const viewed = new Set(['a', 'b']);
-    expect([...viewedAfterSummaries(viewed, { a: { ...base, working: true }, b: { ...base, working: false } })]).toEqual(['b']);
-  });
-  it('hands back the same set when nothing changed, so React does not re-render', () => {
-    const viewed = new Set(['a']);
-    expect(viewedAfterSummaries(viewed, { a: { ...base, working: false }, z: { ...base, working: true } })).toBe(viewed);
+    expect(mergeSummaryStatuses({ base: new Map([['near', 'amber']]), sessionIds, summaries: done }).get('near')).toBe('amber');
+    expect(mergeSummaryStatuses({ base, sessionIds, summaries: null })).toBe(base);
   });
 });
 
 describe('a conversation resumed from disk (history loaded as a page, no live event yet)', () => {
-  it('is blue on the phone exactly when it is blue on the computer, and gray once viewed', () => {
+  // WHY gray: opening an old conversation is not a reply arriving. It used to turn blue the moment you looked away from it.
+  it('is gray on both until a new reply lands', async () => {
     const { wrapper, store } = makeStoreWrapper(['old']);
-    const { result } = renderHook(() => useSessionAttention([{ id: 'old' }, { id: 'other' }], new Set(), 'other'), { wrapper });
-    const records = new SessionRecords();
+    const records = await recordsWatching('other');
     records.begin('old');
+    const { result, rerender } = renderHook(() => useSessionAttention([{ id: 'old' }, { id: 'other' }], records.summaries()), { wrapper });
     // the computer's chat: a page of history lands
     const page = [ev('user-message', { text: 'earlier' }, { sessionId: 'old', timestamp: 1, uuid: 'p1' })];
     act(() => { store.dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: 'old', events: page, cursor: null, hasMore: false } as ChatAction); });
     // the computer's record learns it the way session:open tells it
     records.noteHistory('old');
-    expect(result.current.get('old')!.status).toBe('blue');
-    expect(statusFromSummary(records.summary('old')!, true)).toBe('blue');
-    expect(statusFromSummary(records.summary('old')!, false)).toBe('gray');
+    rerender();
+    expect(result.current.get('old')!.status).toBe('gray');
+    expect(statusFromSummary(records.summary('old')!)).toBe('gray');
   });
 });
 
@@ -185,7 +185,7 @@ describe('a failure you have not seen is a red dot on that chat', () => {
   });
   it('works after the phone merge AND on the computer\'s own window, where there are no summaries to merge', () => {
     const b = new Map<string, SessionStatusColor>([['a', 'gray']]);
-    const noSummaries = mergeSummaryStatuses({ base: b, sessionIds: ['a'], summaries: null, viewedSessions: new Set(), activeSessionId: null });
+    const noSummaries = mergeSummaryStatuses({ base: b, sessionIds: ['a'], summaries: null });
     expect(withFailureDots(noSummaries, new Set(['a'])).get('a')).toBe('red');
   });
 });
