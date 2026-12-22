@@ -396,7 +396,11 @@ describe('SessionManager', () => {
         expect(await stop).toEqual({ status: 'unknown' });
         if (failure === 'timeout' || failure === 'send-error' || failure === 'kill-error') {
           expect(manager.sendInput(info.id, 'late turn\r')).toBe(false);
-          expect(await manager.stopSessionForHandoff(info.id)).toEqual({ status: 'unknown' });
+          // asked again: the program is told to die outright, and there is still no proof until it says so
+          const again = manager.stopSessionForHandoff(info.id);
+          expect(mockWorker.send).toHaveBeenLastCalledWith({ type: 'stop-for-handoff', force: true }, expect.any(Function));
+          await vi.runAllTimersAsync();
+          expect(await again).toEqual({ status: 'unknown' });
         }
         handlers.message({ type: 'exit', exitCode: 0 });
         // A queued exit frame delivered after worker death cannot resurrect proof.

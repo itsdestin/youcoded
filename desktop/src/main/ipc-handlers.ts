@@ -45,7 +45,7 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
-import { activeMeshUi } from './mesh/active';
+import { activeMeshUi, meshSettled } from './mesh/active';
 import { talkOnlyNote } from './mesh/talk-only-words';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { reportFailure } from './report-failure';
@@ -676,6 +676,7 @@ export function registerIpcHandlers(
     // The window answers this refusal by opening the chat where it runs (components/mesh/resume-elsewhere.ts). The Mesh's own starts are gated in move-follow.ts.
     const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && opts.provider !== 'shell' ? { kind: opts.provider === 'native' ? 'native' as const : 'claude-code' as const, id: opts.resumeSessionId } : null;
     if (resumed) {
+      await meshSettled(10_000);   // WHY: just after launch the log is not loaded yet (the window shows its ordinary "Resuming" meanwhile)
       const elsewhere = await activeMeshUi()?.chatElsewhere(resumed.kind, resumed.id);
       checkWindow();
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
@@ -996,7 +997,7 @@ export function registerIpcHandlers(
     }
     checkWindow();
     // WHY not awaited: a move that landed while this was starting ends the session; the caller's answer does not wait for it
-    if (resumed) void activeMeshUi()?.sessionAppeared(resumed.kind, resumed.id).catch((cause) => log('WARN', 'IPC', 'could not check where a resumed chat runs', { error: String(cause) }));
+    if (resumed) void meshSettled().then(() => activeMeshUi()?.sessionAppeared(resumed.kind, resumed.id)).catch((cause) => log('WARN', 'IPC', 'could not check where a resumed chat runs', { error: String(cause) }));
     return info;
   };
   // Which OPEN of a session this is: a token minted the first time it is asked for and kept until the session ends. A restart, a resume or a move makes a NEW session, so a new token. Destin: closing a chat on one
@@ -2729,7 +2730,15 @@ export function registerIpcHandlers(
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
     liveSessionIds: () => sessionManager.listSessions().filter((i) => i.status !== 'destroyed').map((i) => i.id),
     // the one place a session ends BECAUSE the chat moved away: mark it so the end-of-tab event says so (see endedArgs)
-    destroySession: async (sid, chat) => { handingOver.set(sid, chat ?? ''); try { return await destroySession(sid); } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); } },
+    // WHY proof first (rebuild step 3): an ordinary close only ASKS the program to end. If it has not, this throws, the Mesh keeps refusing messages for the chat and tries again (forcing it).
+    destroySession: async (sid, chat) => {
+      handingOver.set(sid, chat ?? '');
+      try {
+        const info = sessionManager.getSession(sid);
+        if (info?.provider === 'claude' && info.status !== 'destroyed' && (await sessionManager.stopSessionForHandoff(sid)).status !== 'stopped') throw new Error('the session would not end');
+        return await destroySession(sid);
+      } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); }
+    },
     // WHY the fallbacks (rig L11: "handover-session-ended window -1"): a session with no owning window (and nothing watching it) sends its events to the leader window (sendForSession's own rule). The move must name the same window, or nobody tells it which tab replaced the ended one
     // and the old tab waits out its whole linger (2.7 s) before the words are carried.
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,

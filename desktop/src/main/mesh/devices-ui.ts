@@ -381,7 +381,7 @@ export class MeshDevicesUi {
     // WHY every refusal (not only the two reasons the screen knows): an unreadable control log answers `error`, and carrying on to take over the chat then would skip the check that the device it runs on is not mid-reply
     if (hold.refused && !hold.refused.ok) {
       const why = hold.refused.reason;
-      if (why === 'reply-running' || why === 'message-waiting' || why === 'chat-checking') return fail(why);
+      if (why === 'reply-running' || why === 'message-waiting' || why === 'chat-checking' || why === 'no-answer') return fail(why);
       // WHY `busy` is looked into and not guessed (two devices wanting one chat): another move holds the chat. The cause is told only when it is KNOWN: the chat now runs on another device than before. Otherwise the general notice, never an invented cause.
       if (why === 'busy') {
         for (let look = 0; look < 6; look++) {

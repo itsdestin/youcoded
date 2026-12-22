@@ -1682,6 +1682,7 @@ export class MeshService {
         hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
         // WHY the feed is poked first: whatever the running session wrote to the chat's file must be in the store before the final transcript is named (see FinalCopy)
         finalOf: async (chat) => this.finalTranscriptOf(chat),
+        online: async (d) => (await this.devicesOnline()).includes(d),
         sealHead: async (chat, fin) => this.sealHead(chat, fin),
         providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
         runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,

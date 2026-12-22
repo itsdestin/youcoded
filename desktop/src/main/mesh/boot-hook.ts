@@ -14,7 +14,7 @@ import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
 import { MESH_RELAY_URL } from '../../shared/mesh-protocol';
 import { NativeHome } from '../native-home';
-import { setMeshStartFailed, setMeshStartTrouble } from './active';
+import { noteMeshStarting, setMeshStartFailed, setMeshStartTrouble } from './active';
 import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
@@ -69,7 +69,10 @@ export const runningMeshForImport = async (): Promise<{ svc: import('./service')
 };
 
 /** WHY a wrapper: with the switch on, the SAVED PHASE decides whether and when the Mesh starts (old and new sync never run together); `runSwitchover` starts it through `startMeshNow` at the right step. */
-export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
+export function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
+  const run = startIfSwitchedOn(i); noteMeshStarting(run); return run;
+}
+async function startIfSwitchedOn(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
   // WHY first of all (before the key store, the switch-over phase file, any folder): a runtime whose Ed25519/X25519 do not work cannot pair or talk, so the Mesh does not half-start; the reason is named in mesh:state

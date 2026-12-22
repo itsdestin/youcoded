@@ -703,7 +703,8 @@ process.on('message', (msg) => {
     case 'stop-for-handoff': {
       // WHY: unlike ordinary kill, no immediate disconnect or synthetic exit;
       // only node-pty's onExit callback may acknowledge this shutdown.
-      if (handoffStopping) break;
+      // WHY force: the program ignored the first, polite kill. Windows' kill takes no signal and is already a hard one.
+      if (handoffStopping) { if (msg.force && ptyProcess) ptyProcess.kill(process.platform === 'win32' ? undefined : 'SIGKILL'); break; }
       handoffStopping = true;
       cancelBounce();
       disableFlow('handoff');
