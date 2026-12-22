@@ -238,6 +238,20 @@ describe('a chat with your own assistant', () => {
   });
 });
 
+describe('tools added while a chat runs', () => {
+  const inventory = (blockedTools?: ReadonlySet<string>) => new HarnessSession(
+    makeOpts({ tools: [], blockedTools, toolServices: { browser: {} as any, media: {} as any } }), (async () => { throw new Error('unused'); }) as any,
+  ).contextInventory().toolNames;
+
+  it('the browser and picture tools are left off when switched off', () => {
+    const read = readAssistantManifest('quiet', { name: 'Quiet', systemPrompt: 'x', tools: ['Read'] });
+    if (!('manifest' in read)) throw new Error(read.error);
+    expect(inventory()).toEqual(expect.arrayContaining(['BrowserNavigate', 'BrowserAct', 'make_picture']));
+    const offered = inventory(presetFromAssistant(read.manifest).blockedTools);
+    expect(offered.filter((n) => n.startsWith('Browser') || n.startsWith('make_'))).toEqual([]);
+  });
+});
+
 describe('connected services', () => {
   const server = { id: 'mail', label: 'Mail', tools: [{ name: 'send', inputSchema: { type: 'object', properties: {} } }], call: async () => ({ text: 'sent', isError: false }) };
   const offered = (noConnectedServices: boolean) => new HarnessSession(

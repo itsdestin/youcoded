@@ -56,7 +56,7 @@ export interface CreateSessionOpts {
   /** Native-runtime model binding (provider='native' only). Required for a
    *  fresh native session; on resume the binding comes from the stored header. */
   binding?: ModelBinding;
-  /** Native harness preset ('assistant' | 'coder'), fresh create only; on resume it comes from the header. */
+  /** Native harness preset ('assistant', 'coder' or the person's own), fresh create only; on resume it comes from the header. */
   preset?: string;
   /** Optional text to prefill into the input bar after the session is selected.
    *  Forwarded into SessionInfo so the renderer can pick it up on session-created. */

@@ -26,7 +26,7 @@ export interface SessionCreateRequest {
   skipPermissions?: boolean;
   /** Native only. The provider/model pair the harness launches on. */
   binding?: SessionBinding | null;
-  /** Native only. Harness preset id ('assistant' | 'coder'). */
+  /** Native only. Harness preset id ('assistant', 'coder' or one of the person's own). */
   preset?: string;
   /** Set to resume a past conversation instead of starting a fresh one. */
   resumeSessionId?: string;
