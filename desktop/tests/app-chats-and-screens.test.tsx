@@ -291,6 +291,29 @@ describe('App: each chat keeps its own values', () => {
   });
 });
 
+describe('App: a model switch', () => {
+  it('shows on the status bar and in the list alike, and both go back when Claude reports the old model', async () => {
+    await mount();
+    const [a] = app.sessionIds;
+    // What the row says after the folder: the engine and model, without the status dot's word.
+    const listed = async () => (await stripRows())[a].split('busy-app')[1];
+    const before = { chip: chip(), row: await listed() };
+    await key({ key: ' ', shiftKey: true });
+    const switched = { chip: chip(), row: await listed() };
+    expect(switched.chip).not.toBe(before.chip);
+    expect(switched.row).not.toBe(before.row);
+
+    // The next turn says Claude is still on Sonnet.
+    const event = (e: Record<string, unknown>) => app.emit('transcriptEvent', { sessionId: a, timestamp: Date.now(), ...e });
+    await event({ type: 'user-message', uuid: 'u-m', data: { text: 'hi' } });
+    await event({ type: 'assistant-text', uuid: 't-m', data: { text: 'yes', model: 'claude-sonnet-4-6' } });
+    await event({ type: 'turn-complete', uuid: 'tc-m', data: {} });
+    await app.wait(1000);
+    expect(chip()).toBe(before.chip);
+    expect(await listed()).toBe(before.row);
+  });
+});
+
 describe('App: what a chat you are not looking at is doing', () => {
   it('its row in the list alone says so, until you have looked, and every row keeps its own folder', async () => {
     await mount();

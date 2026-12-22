@@ -965,38 +965,11 @@ function AppInner() {
     }
   }, [guardedPtySend, dispatch, commandNotHere]);
 
-  // Task 11 (cancel/edit queued messages), rewired for Task 12's docked strip
-  // (was UserMessage's Cancel/Edit affordances — now QueuedMessagesStrip's):
-  // Cancel — invoke removeQueued, then dispatch the reducer's removal either
-  // way. true: the id was found and removed on the host — the row is
-  // genuinely gone. false: the drain already won the race (same outcome as
-  // an interrupt landing a tick too late elsewhere in this file) — toast the
-  // honest reason, but ALSO dispatch QUEUED_MESSAGE_REMOVED (Task 12 addition:
-  // the strip row must not linger beside its just-confirmed timeline entry;
-  // TRANSCRIPT_USER_MESSAGE's own drain-side removal would eventually clear
-  // it too, but that races the transcript watcher — dispatching here removes
-  // it immediately, and QUEUED_MESSAGE_REMOVED is a safe no-op if the
-  // transcript event's removal already won).
+  // Cancel / Edit / Send now on a queued message (state/conversation-queue-actions.ts).
   const [queueActions] = useState(() => createConversationQueueActions({
     provider: sid => sessionsRef.current.find(s=>s.id===sid)?.provider,
     composer: () => inputBarRef.current, session: sid => chatStateMapRef.current.get(sid), dispatch, toast: setToast,
   }));
-  const handleCancelQueued = queueActions.cancel;
-
-  // Edit = cancel + refill (design ruling — no in-place editing). The draft
-  // check MUST happen BEFORE removeQueued runs — brief invariant: never
-  // destroy the queued message if the refill can't land. inputBarRef is the
-  // single ChatInputBar instance (mounted once, bound to the active session);
-  // see InputBarHandle's hasDraft/fillDraft for why this ref was extended
-  // instead of introducing new App state. Same too-late handling as Cancel
-  // above (dispatch QUEUED_MESSAGE_REMOVED either way) — but the draft is
-  // NOT refilled on the too-late path, since the message already reached the
-  // host and refilling would duplicate it if the user re-sent.
-  const handleEditQueued = queueActions.edit;
-
-  // "Send now": the row stays until the drain sends it (TRANSCRIPT_USER_MESSAGE
-  // removes it); false = already on its way, handled like Cancel's too-late.
-  const handleSendQueuedNow = queueActions.sendNow;
 
   // Ends a compaction spinner this screen raised itself (hooks/useCompactionWatchdog.ts); the computer ends the ones it raised.
   useCompactionWatchdog(chatStore, dispatch);
@@ -2537,6 +2510,16 @@ function AppInner() {
     return refusedWhileDisconnected(!!draft && (draft.text.trim() !== '' || draft.attachments.length > 0));
   }, []);
 
+  const slashCallbacks = useMemo<DispatcherCallbacks>(() => ({
+    onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
+  }), [getUsageSnapshot, handleModelSwitchCommand]);
+  // One way to run a slash command from outside the message box (drawer, skill, Settings). True = consumed here.
+  const runSlash = (sid: string, raw: string): boolean => runSlashResult(sid, dispatchSlashCommand({
+    raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
+    // Native /clear is durable-first — see deferUiEffectsToRuntime.
+    deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sid)?.provider === 'native',
+  }));
+
   const handleSelectCommand = useCallback(
     (entry: CommandEntry) => {
       // Defensive: disabled cards should never fire onClick in the UI, but if
@@ -2561,28 +2544,9 @@ function AppInner() {
         window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId, text: hint ? `${entry.name} ` : entry.name, send: !hint } }));
         return;
       }
-      if (entry.source === 'youcoded') {
-        const currentView = viewModes.get(sessionId) || 'chat';
-        const result = dispatchSlashCommand({
-          raw: entry.name,
-          sessionId,
-          view: currentView,
-          files: [],
-          dispatch,
-          timeline: [],
-          // onToast: master's change 44 moved the dismiss timer INTO <Toast>, so
-          // the hand-rolled setTimeout this branch carried would now be a second,
-          // competing timer. Take master's plain form.
-          callbacks: { onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand },
-          // Native /clear is durable-first — see deferUiEffectsToRuntime.
-          deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'native',
-        });
-        // Not gated on `result.handled`: an unrecognized command is handled:false
-        // yet still carries an invoke-skill intent for native sessions (see
-        // routeSlashResult). Returning true means it was consumed here.
-        if (runSlashResult(sessionId, result)) return;
-        // Dispatcher declined (e.g. missing callback) — fall through to raw PTY send.
-      }
+      // Not gated on `handled`: an unrecognized command still carries an invoke-skill intent for native sessions
+      // (routeSlashResult). False = the dispatcher declined, so it falls through to the raw PTY send.
+      if (entry.source === 'youcoded' && runSlash(sessionId, entry.name)) return;
 
       // Filesystem commands (and any unhandled YouCoded command) — send the
       // slash command to the PTY so Claude Code executes it. Also record the
@@ -2603,7 +2567,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand, listPressRefused],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused],
   );
 
   const handleSelectSkill = useCallback(
@@ -2621,28 +2585,8 @@ function AppInner() {
       // If the skill's prompt is a slash command, route it through the dispatcher
       // so drawer-initiated /clear (etc.) behaves the same as typed /clear.
       // Non-slash prompts (natural language) fall through to the existing send path.
-      const trimmedPrompt = skill.prompt.trim();
-      if (trimmedPrompt.startsWith('/')) {
-        const currentView = viewModes.get(sessionId) || 'chat';
-        const result = dispatchSlashCommand({
-          raw: skill.prompt,
-          sessionId,
-          view: currentView,
-          files: [],
-          dispatch,
-          timeline: [],
-          // onToast: master's change 44 moved the dismiss timer INTO <Toast>, so
-          // the hand-rolled setTimeout this branch carried would now be a second,
-          // competing timer. Take master's plain form.
-          callbacks: { onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand },
-          // Native /clear is durable-first — see deferUiEffectsToRuntime.
-          deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'native',
-        });
-        // Same reasoning as the drawer path: not gated on `result.handled`,
-        // because a skill whose prompt is /<another-skill> lands on the
-        // unhandled branch carrying an invoke-skill intent.
-        if (runSlashResult(sessionId, result)) return;
-      }
+      // Not gated on `handled`: a skill whose prompt is /<another-skill> carries an invoke-skill intent on the unhandled branch.
+      if (skill.prompt.trim().startsWith('/') && runSlash(sessionId, skill.prompt)) return;
 
       // Sanitize through the same one-source helper InputBar uses: skill
       // prompts can be multiline, and (a) raw newlines written to the PTY act
@@ -2667,7 +2611,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand, listPressRefused],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused],
   );
 
   /** Adopt the create ANSWER ahead of queued announcements, respecting recovery/transfer selection. */
@@ -3940,9 +3884,6 @@ function AppInner() {
   // callbacks here and the bar's statusData is a memoised projection
   // (hooks/useStatusBarProps.ts). onDispatch reads chatStateMapRef at call
   // time; chat state is never one of its dependencies.
-  const slashCallbacks = useMemo<DispatcherCallbacks>(() => ({
-    onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
-  }), [getUsageSnapshot, handleModelSwitchCommand]);
   const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, currentSession?.provider === 'antigravity');
   const handleStatusDispatch = useStatusBarDispatch({ sessionId, view: currentViewMode, provider: currentSession?.provider, dispatch, chatStateMapRef, runSlashResult, callbacks: slashCallbacks });
   // Open settings panel with sync popup auto-opened
@@ -3957,7 +3898,7 @@ function AppInner() {
   const openOpenTasksPopup = useCallback(() => setOpenTasksPopupOpen(true), []);
   const openTasksCounts = useMemo(() => sessionId ? { running: openTasks.counts.running, pending: openTasks.counts.pending } : undefined, [sessionId, openTasks.counts.running, openTasks.counts.pending]);
   // Stable references on purpose — see the hook for what an inline arrow costs.
-  const chatViewHandlers = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen });
+  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions });
   // Chat view only: after the user's own switch the message box takes focus (hook explains).
   const noteUserSwitch = useFocusComposerAfterSwitch(sessionId, currentViewMode, () => inputBarRef.current?.focusAfterSwitch());
   const handleSelectSession = useCallback((id: string) => {
@@ -4004,6 +3945,20 @@ function AppInner() {
   // Photo-only build: `shoot` opens these screens by name (shoot-app-screens.ts).
   useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel: welcomeForm.gateSmallModel, gateFullAuto, gateAgyAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
   const openResumeBrowser = useCallback(() => setResumeRequested(true), []);
+
+  // "Try again" runs the start that failed once more.
+  const retryStart = () => {
+    const args = startArgsRef.current;
+    setStartFailed(null);
+    if (args) void (createSession as any)(...args);
+  };
+  const startFailedNotice = (
+    <ErrorState
+      variant="inline"
+      message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
+      onRetry={retryStart}
+    />
+  );
 
   // Still loading first-run check
   if (isFirstRun === null) {
@@ -4200,14 +4155,7 @@ function AppInner() {
                       // ChatView only actually mounts it in chat view; in
                       // terminal view TerminalRightSlot (below) places it.
                       gamePane={s.id === sessionId ? activeSidePane : null}
-                      onOpenProviderSettings={chatViewHandlers.openProviderSettings}
-                      onSwitchProviders={chatViewHandlers.switchProviders}
-                      onUpgradePlan={chatViewHandlers.upgradePlan}
-                      onManageUsage={chatViewHandlers.manageUsage}
-                      onAddCredit={chatViewHandlers.addCredit}
-                      onCancelQueued={handleCancelQueued}
-                      onEditQueued={handleEditQueued}
-                      onSendQueuedNow={handleSendQueuedNow}
+                      {...chatViewProps}
                       filling={remoteWatch.isFilling(s.id)}
                       modelLoadingDemo={s.id === sessionId /* the workbench's ?modelLoading= demo applies to the visible chat only */}
                     />
@@ -4231,14 +4179,7 @@ function AppInner() {
                   sessionActive={pastTab.tabId === sessionId}
                   provider={pastTab.chat.provider as SessionProvider | undefined} cwd={pastTab.chat.projectPath}
                   gamePane={pastTab.tabId === sessionId ? activeSidePane : null}
-                  onOpenProviderSettings={chatViewHandlers.openProviderSettings}
-                  onSwitchProviders={chatViewHandlers.switchProviders}
-                  onUpgradePlan={chatViewHandlers.upgradePlan}
-                  onManageUsage={chatViewHandlers.manageUsage}
-                  onAddCredit={chatViewHandlers.addCredit}
-                  onCancelQueued={handleCancelQueued}
-                  onEditQueued={handleEditQueued}
-                  onSendQueuedNow={handleSendQueuedNow}
+                  {...chatViewProps}
                   filling={pastTab.filling}
                 />
               </ErrorBoundary>}
@@ -4330,15 +4271,15 @@ function AppInner() {
                     three live inside these two children. The wrapper itself stays
                     mounted because useChromeMeasurements measures it.
                     TerminalToolbar (Esc/Tab/Ctrl/arrows) now renders inside
-                    ChatInputBar when minimal={isTerminalTouch}, slotted in
+                    InputBar when minimal={isTerminalTouch}, slotted in
                     the QuickChips position so both modes share one container. */}
                 {!isShellSession && (<>
-                <ChatInputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} onResumeCommand={() => setResumeRequested(true)} getUsageSnapshot={getUsageSnapshot} onOpenPreferences={() => setPreferencesOpen(true)} onToast={(msg) => setToast(msg)} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so reaching for "Send anyway" is an informed
                   // choice (it presses Esc into Claude Code first — which on a
                   // live permission or plan menu DECLINES it).
                   if (sessionId) showBlockedSend(sessionId, block, retry);
-                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={openModelPicker} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                }} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
@@ -4436,22 +4377,10 @@ function AppInner() {
               // WHY a branch of its own: an Antigravity start failure carries a stable code (shared/agy-errors.ts); its copy says only what the code proves.
               <AgyStartError
                 copy={agyErrorCopy(startFailed)!}
-                onRetry={() => {
-                  const args = startArgsRef.current;
-                  setStartFailed(null);
-                  if (args) void (createSession as any)(...args);
-                }}
+                onRetry={retryStart}
               />
             ) : startFailed !== null ? (
-              <ErrorState
-                variant="inline"
-                message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
-                onRetry={() => {
-                  const args = startArgsRef.current;
-                  setStartFailed(null);
-                  if (args) void (createSession as any)(...args);
-                }}
-              />
+              startFailedNotice
             ) : firstTimeWelcome ? (
               // Welcome deck WL-1 (Destin picked D1, the roomy form, with "the mascot to the
               // left of the start your first session text"). The tour's first stop still rings
@@ -4494,17 +4423,7 @@ function AppInner() {
                 {phoneFirstSession && startingSession && (
                   <StatusStrip tone="busy" detail="Opening the folder and starting the assistant.">Starting your session…</StatusStrip>
                 )}
-                {phoneFirstSession && !startingSession && startFailed !== null && (
-                  <ErrorState
-                    variant="inline"
-                    message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
-                    onRetry={() => {
-                      const args = startArgsRef.current;
-                      setStartFailed(null);
-                      if (args) void (createSession as any)(...args);
-                    }}
-                  />
-                )}
+                {phoneFirstSession && !startingSession && startFailed !== null && startFailedNotice}
                 <div className={phoneFirstSession ? (startingSession ? 'hidden' : 'contents') : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
                   <ScreenMark name="welcome/new-session" />
                   <NewSessionFields
@@ -4710,16 +4629,7 @@ function AppInner() {
           runSettingsCommand(command, {
             sessionId,
             provider: sessionsRef.current.find((x) => x.id === sessionId)?.provider,
-            runThroughDispatcher: (raw) => runSlashResult(sessionId, dispatchSlashCommand({
-              raw,
-              sessionId,
-              view: viewModes.get(sessionId) || 'chat',
-              files: [],
-              dispatch,
-              timeline: [],
-              callbacks: { onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand },
-              deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'native',
-            })),
+            runThroughDispatcher: (raw) => runSlash(sessionId, raw),
             sendToTerminal: (text) => guardedPtySend(sessionId, text),
             notHere: (cmd) => commandNotHere(sessionId, cmd),
             // WHY: in an Antigravity chat the command goes through its message box; when that is not on screen nothing was sent, so say so.
@@ -4866,17 +4776,7 @@ function AppInner() {
         // row) — 'unknown' has no row to highlight, so pass null, same as
         // "no session yet".
         currentModel={currentModel === 'unknown' ? null : currentModel}
-        onSelectModel={(m) => {
-          if (!sessionId) return;
-          // Send first, guarded (pending-prompt gate) — refusing before the
-          // optimistic state writes keeps the model pill truthful when the
-          // command never reached CC. Mirrors cycleModel.
-          if (!guardedPtySend(sessionId, `/model ${m}\r`)) return;
-          rememberSessionModel(sessionId, m);
-          setPendingModel(m);
-          postSwitchTurnReady.current = false;
-          window.claude.model?.setPreference(m);
-        }}
+        onSelectModel={(m) => { if (sessionId) switchSessionModel(sessionId, m); }}
         // /fast and /effort are PTY writes just like /model — route them
         // through the same pending-prompt gate so they can't answer a live Ink
         // menu (stray-Enter fix, youcoded#110). Returns false when refused so
@@ -5101,18 +5001,6 @@ function AppInner() {
     </ArtifactProvider>
   );
 }
-
-// view is forwarded so InputBar's slash-command dispatcher can behave
-// differently in chat vs terminal view (e.g. /config opens Preferences in
-// chat view but passes through to Claude Code's TUI in terminal view).
-// getUsageSnapshot lets /cost and /usage snapshot live stats from App state.
-import type { UsageSnapshot } from './state/chat-types';
-import type { SessionChatState } from './state/chat-types';
-const ChatInputBar = React.forwardRef<InputBarHandle, { sessionId: string; view?: ViewMode; onOpenDrawer: (searchMode: boolean) => void; onCloseDrawer?: () => void; onDrawerSearch?: (query: string) => void; disabled?: boolean; sendBlocked?: boolean; minimal?: boolean; onResumeCommand?: () => void; getUsageSnapshot?: (sessionId: string) => UsageSnapshot | null; onOpenPreferences?: () => void; onToast?: (msg: string) => void; onSendBlocked?: React.ComponentProps<typeof InputBar>['onSendBlocked']; getSessionState?: (sessionId: string) => SessionChatState | undefined; onOpenModelPicker?: () => void; onModelSwitchCommand?: (alias: ModelAlias) => 'sent' | 'blocked' | 'ineligible'; initialInput?: string; initialAttachments?: string[]; provider?: 'claude' | 'native'; connection?: React.ComponentProps<typeof InputBar>['connection']; onSendInstead?: React.ComponentProps<typeof InputBar>['onSendInstead'] }>(
-  function ChatInputBar({ sessionId, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, disabled, sendBlocked, minimal, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection, onSendInstead }, ref) {
-    return <InputBar ref={ref} sessionId={sessionId} view={view} onOpenDrawer={onOpenDrawer} onCloseDrawer={onCloseDrawer} onDrawerSearch={onDrawerSearch} disabled={disabled} sendBlocked={sendBlocked} minimal={minimal} onResumeCommand={onResumeCommand} getUsageSnapshot={getUsageSnapshot} onOpenPreferences={onOpenPreferences} onToast={onToast} onSendBlocked={onSendBlocked} getSessionState={getSessionState} onOpenModelPicker={onOpenModelPicker} onModelSwitchCommand={onModelSwitchCommand} initialInput={initialInput} initialAttachments={initialAttachments} provider={provider} connection={connection} onSendInstead={onSendInstead} />;
-  },
-);
 
 // Dev-only profiler for the AppInner perf work, read via the dev window's
 // console or scripts/cdp-eval.mjs against the DEV instance. Statically dead
