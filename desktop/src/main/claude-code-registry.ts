@@ -20,7 +20,7 @@ import { anyLeftAtOldAddress, hasMoved, legacyMarketplaceRoot, linkOldAddress, m
  *
  * If any is missing, /reload-plugins silently reports "0 new plugins". It also requires the
  * plugin to live at `<marketplaceInstallLocation>/<source>` (no fallback to `installPath`),
- * so installs go under the marketplace's own plugins/ subtree.
+ * so installs go under the marketplace's own plugins/ subtree (plugin-home.ts says which folder that is).
  */
 
 // --- Paths ---
@@ -43,7 +43,7 @@ function hasPluginManifest(dir: string): boolean {
 
 /**
  * Every installed plugin directory, from two roots: top-level children of PLUGIN_CACHE_DIR
- * (legacy and other tools' installs) and YOUCODED_PLUGINS_DIR. Dot directories are skipped:
+ * (legacy and other tools' installs) and the app's plugins folder. Dot directories are skipped:
  * upgrades leave `.upgrade-*`/`.old-*` copies there, which would register duplicate hooks.
  */
 export function listInstalledPluginDirs(): string[] {

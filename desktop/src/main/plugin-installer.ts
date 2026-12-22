@@ -16,7 +16,7 @@ import { folderHash, keepCopy } from './plugin-files';
 import { legacyMarketplaceRoot, pluginsRoot, unlinkOldAddress } from './plugin-home';
 
 /**
- * Installs Claude Code plugins under our own marketplace root (YOUCODED_PLUGINS_DIR). Claude Code v2.1+ does
+ * Installs Claude Code plugins under the app's marketplace folder (plugin-home.ts). Claude Code v2.1+ does
  * not scan the filesystem: a plugin must also be in all four registries (claude-code-registry.ts).
  */
 
