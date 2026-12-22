@@ -14,7 +14,8 @@ function harness(durable = new Map<string, any>()) {
   let box = ''; let value: any; let version = 0; let command: any = { kind: 'idle' }; let finishFence!: () => void;
   const $: any = {
     env: { get: async (key: string) => key.endsWith('URL') ? 'http://127.0.0.1:1234' : 'token' },
-    clock: { now: async () => 1000, after: (_: number, fn: () => unknown) => scheduled.push(fn) },
+    // WHY 50 runs itself: it is the plugin's own short wait for the box to settle after a stop; the other delays are driven by hand.
+    clock: { now: async () => 1000, after: (ms: number, fn: () => unknown) => ms === 50 ? setTimeout(fn, 0) : scheduled.push(fn) },
     session: { id: async () => 'conversation', model: async () => 'haiku' },
     store: { get: async (key: string) => durable.get(key), set: vi.fn(async (key: string, data: any) => { durable.set(key, structuredClone(data)); }), delete: vi.fn(async (key: string) => { durable.delete(key); }) },
     state: { get: async () => ({ value, version }), set: vi.fn(async (_: any, v: any, options?: any) => { if (options && options.ifVersion !== version) return { isSet: false, version }; value = v; return { isSet: true, version: ++version }; }) },
@@ -279,4 +280,30 @@ describe('single-module native queue admission', () => {
     const h = harness(); const next = vi.fn(async () => ({})); await h.emit('classic.PostToolBatch', { agent_id: 'worker' }, next);
     expect(next).toHaveBeenCalledTimes(1); expect(h.events).toEqual([]);
   });
+  // WHY (two-computer run, 2026-12-21: Stop 0.3 s after Send): Enter empties Claude Code's box while its submit hooks run, and
+  // a dropped prompt is put BACK afterwards (measured 2.1.354, test-conpty/probe-composer-drop.mjs). Reading that empty box as
+  // "clean" left the words in the terminal and the queue waiting for an empty box for ever.
+  it('takes the words back out after Claude Code restores a prompt that Stop caught mid-submit', async () => {
+    const h = harness(); const { pending, lease } = await h.arm('stop me');
+    h.setBox(''); // Enter went in: the submit hooks are running
+    const revoking = h.pollCommand({ kind: 'revoke', lease });
+    await new Promise(r => setTimeout(r, 10));
+    expect(h.events.some(e => e.kind === 'revoked')).toBe(false); // nothing is claimed while the words are in flight
+    const next = vi.fn(async (e: any) => e);
+    expect(await h.emit('prompt.submit', { text: 'stop me', turnId: 'turn' }, next)).toHaveProperty('drop');
+    h.setBox('stop me'); // Claude Code restores it
+    await revoking;
+    expect(next).not.toHaveBeenCalled();
+    expect(h.box()).toBe('');
+    expect(h.events.at(-1)).toMatchObject({ kind: 'revoked', beforeAdmission: true, composerSafe: true });
+    h.release(); await pending;
+  });
+  it('does not call the box clean when Enter went in and the submit never reaches the hook', async () => {
+    const h = harness(); const { pending, lease } = await h.arm('gone');
+    h.setBox('');
+    await h.pollCommand({ kind: 'revoke', lease });
+    expect(h.events.at(-1)).toMatchObject({ kind: 'revoked', composerSafe: false });
+    h.release(); await pending;
+  });
+
 });

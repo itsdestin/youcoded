@@ -10,14 +10,14 @@ const out=path.resolve(option('--out')); const cli=(()=>{ // WHY: the pinned 2.1
 if(!args.includes('--no-auth'))throw Error('Explicit --no-auth required');
 if(!args.includes('--inside')){
  fs.mkdirSync(out,{recursive:false});fs.mkdirSync(out+'/tmp');
- const cmd=['--die-with-parent','--new-session','--unshare-net','--unshare-pid','--clearenv','--ro-bind','/','/','--proc','/proc','--dev','/dev','--bind',out,out,'--bind',out+'/tmp','/tmp','--setenv','HOME','/tmp','--setenv','PATH','/usr/bin:/bin','--setenv','CLAUDE_CLI',cli, /* WHY: inside the sandbox HOME is /tmp, so the newest-version lookup cannot see the real install */'--chdir',desktop,process.execPath,self,'--inside','--no-auth','--out',out,...(args.includes('--review-regressions')?['--review-regressions']:[])];
+ const cmd=['--die-with-parent','--new-session','--unshare-net','--unshare-pid','--clearenv','--ro-bind','/','/','--proc','/proc','--dev','/dev','--bind',out,out,'--bind',out+'/tmp','/tmp','--setenv','HOME','/tmp','--setenv','PATH','/usr/bin:/bin','--setenv','CLAUDE_CLI',cli, /* WHY: inside the sandbox HOME is /tmp, so the newest-version lookup cannot see the real install */'--chdir',desktop,process.execPath,self,'--inside','--no-auth','--out',out,...(args.includes('--review-regressions')?['--review-regressions']:[]),...(args.includes('--stop')?['--stop','--stop-after',args.includes('--stop-after')?option('--stop-after'):'60']:[])];
  const r=spawnSync('/usr/bin/bwrap',cmd,{env:{PATH:'/usr/bin:/bin'},encoding:'utf8',timeout:120000,maxBuffer:200000});fs.writeFileSync(out+'/launch.json',JSON.stringify({cmd,exit:r.status,signal:r.signal,stdout:r.stdout,stderr:r.stderr},null,2));console.log(r.stdout);console.error(r.stderr);console.log('sandbox exit='+r.status);process.exitCode=r.status??1;
 }else{
  const require=createRequire(import.meta.url),{ClaudeControlBridge}=require(desktop+'/dist/main/claude-control-bridge.js'),{ClaudeQueue}=require(desktop+'/dist/main/claude-queue.js'),{ClaudeQueueStore}=require(desktop+'/dist/main/claude-queue-store.js'),{ClaudeQueueTransport}=require(desktop+'/dist/main/claude-queue-transport.js');
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));async function wait(label,p,ms=20000){const end=performance.now()+ms;while(performance.now()<end){if(p())return;await sleep(15);}throw Error('Timeout '+label);}
  const results=[];
- for(const mode of (args.includes('--review-regressions')?['delayed-admitted','failed-admitted']:['fifo','cancel','expired','lost','idle','joiner','nested'])){
-  const idleMode=mode==='idle'||mode==='joiner'; /* joiner: idle delivery of text whose zero-width non-joiner Claude Code's box drops (2026-10-22) */ const dir=out+'/'+mode,home='/tmp/'+mode+'/home',config=home+'/.claude',project='/tmp/'+mode+'/project';for(const p of[dir,config,project])fs.mkdirSync(p,{recursive:true});
+ for(const mode of (args.includes('--stop')?['stopped']:args.includes('--review-regressions')?['delayed-admitted','failed-admitted']:['fifo','cancel','expired','lost','idle','joiner','nested'])){
+  const idleMode=mode==='idle'||mode==='joiner'||mode==='stopped'; /* stopped: Stop lands right after Enter (2026-12-21) */ /* joiner: idle delivery of text whose zero-width non-joiner Claude Code's box drops (2026-10-22) */ const dir=out+'/'+mode,home='/tmp/'+mode+'/home',config=home+'/.claude',project='/tmp/'+mode+'/project';for(const p of[dir,config,project])fs.mkdirSync(p,{recursive:true});
   fs.writeFileSync(config+'/.claude.json',JSON.stringify({hasCompletedOnboarding:true,numStartups:3,theme:'dark',projects:{[project]:{hasTrustDialogAccepted:true}}}));fs.writeFileSync(config+'/settings.json',JSON.stringify({promptSuggestionEnabled:false}));fs.writeFileSync(project+'/notes.txt','UNIQUE_ACTUAL_READ_é');
   const events=[],requests=[],pending=new Map();const record=(kind,data)=>{events.push({seq:events.length,at:Date.now(),kind,data});fs.appendFileSync(dir+'/events.jsonl',JSON.stringify(events.at(-1))+'\n');};
   function transcriptHeads(marker){const files=[];const walk=p=>{if(!fs.existsSync(p))return;for(const e of fs.readdirSync(p,{withFileTypes:true})){const f=path.join(p,e.name);if(e.isDirectory())walk(f);else if(f.endsWith('.jsonl'))files.push(f);}};walk(config+'/projects');return files.flatMap(f=>fs.readFileSync(f,'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l))).filter(r=>(r.type==='user'&&JSON.stringify(r.message?.content).includes(marker))||(r.type==='attachment'&&r.attachment?.type==='queued_command'&&JSON.stringify(r.attachment.prompt).includes(marker)));}
@@ -27,6 +27,8 @@ if(!args.includes('--inside')){
    if(mode==='cancel'&&command.type==='queue-enter'&&!revokeInjected){revokeInjected=true;void transport.revoke('app');return {status:'revoked'};}
    if(mode==='expired'&&command.type==='queue-enter') { await new Promise(r=>setTimeout(r,Math.max(0,command.expiresAt-Date.now()+10))); }
    const requestId='worker-'+events.length+'-'+Math.random();record('worker-send',{...command,requestId});
+   // WHY: a very quick Stop: revoke just after the worker is told to press Enter, while Claude Code runs its submit hooks.
+   if(mode==='stopped'&&command.type==='queue-enter'&&!revokeInjected){revokeInjected=true;setTimeout(()=>void transport.revoke('app'),Number(args.includes('--stop-after')?option('--stop-after'):60));}
    return new Promise(resolve=>{const timer=setTimeout(()=>{pending.delete(requestId);resolve({status:'unknown'});},12000);pending.set(requestId,{resolve,timer});worker.send({...command,requestId});});
   }});
   const event=transport.event.bind(transport);transport.event=async(id,inc,e)=>{if(mode==='lost'&&['accepted','transcript'].includes(e.kind)){record('dropped-evidence',e);throw Error('Scripted receipt loss');}if(e.kind==='admitted'&&mode.endsWith('-admitted')) { await event(id,inc,e); if(mode==='failed-admitted'){admittedAckDone=true;throw Error('Scripted admitted acknowledgement failure before next');} const acquisition=events.find(x=>x.kind==='worker-send'&&x.data.type==='queue-acquire');await new Promise(r=>setTimeout(r,Math.max(0,acquisition.data.expiresAt-Date.now()+30)));admittedAckDone=true;record('late-admitted-ack',{});return; }return event(id,inc,e);};
@@ -38,6 +40,9 @@ if(!args.includes('--inside')){
     if(idleMode)return {text:'SCRIPTED_DONE',wordMs:0};
     if(n===1)return {tools:[{name:'Bash',input:{command:command('a'),description:'Gate first batch'}}]};if(n===2&&mode==='fifo')return {tools:[{name:'Bash',input:{command:'echo SECOND_BATCH',description:'Second action batch'}}]};if(n===3&&mode==='fifo')return {tools:[{name:'Read',input:{file_path:project+'/notes.txt'}}]};return {text:'SCRIPTED_DONE',wordMs:0};}));
    const prepared=await bridge.prepare('app');assert.ok(prepared);
+   // WHY: the fault needs Stop to land while our submit hook is still deciding (a busy computer did; an idle one takes ~5 ms),
+   // so this mode slows the deployed copy of the hook just before it decides.
+   if(mode==='stopped'){let hit=0;const walk=p=>{for(const e of fs.readdirSync(p,{withFileTypes:true})){const f=path.join(p,e.name);if(e.isDirectory())walk(f);else if(f.endsWith('.js')){const src=fs.readFileSync(f,'utf8'),at=src.indexOf('// Actual 2.1.303 trims');if(at<0)continue;fs.writeFileSync(f,src.slice(0,at)+'await new Promise(r => $.clock.after(400, r));\n    '+src.slice(at));hit++;}}};walk(dir+'/deployment');assert.equal(hit,1,'deployed hook module to slow down');}
    const env={PATH:'/usr/bin:/bin',HOME:home,CLAUDE_CONFIG_DIR:config,TMPDIR:'/tmp',LANG:'C.UTF-8',TERM:'xterm-256color',ANTHROPIC_BASE_URL:api.url,ANTHROPIC_AUTH_TOKEN:'dummy-local-token',DISABLE_AUTOUPDATER:'1',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1'};
    worker=fork(desktop+'/src/main/pty-worker.js',[],{cwd:project,env,stdio:['ignore','pipe','pipe','ipc']});worker.on('message',m=>{if(m.type==='data'){fs.appendFileSync(dir+'/terminal.raw',m.data);worker.send({type:'ack',n:m.data.length});}else{record('worker',m);if(m.type==='queue-worker-result'){const p=pending.get(m.requestId);if(p){clearTimeout(p.timer);pending.delete(m.requestId);p.resolve(m);}}}});worker.on('exit',(code,signal)=>{exit={code,signal};});worker.stderr.on('data',b=>fs.appendFileSync(dir+'/worker.stderr',b));
    worker.send({type:'spawn',sessionId:'queue-smoke',command:cli,args:['--model','haiku','--permission-mode','default','--setting-sources','user',...prepared.args,'--allowedTools','Bash','Read','Agent','--debug-file',dir+'/debug.log'],controlEnv:prepared.env,cwd:project,cols:120,rows:40});
@@ -60,6 +65,12 @@ if(!args.includes('--inside')){
    }
    else if(['fifo','idle','joiner','nested'].includes(mode))await wait('native accepts',()=>events.filter(e=>e.kind==='native-evidence'&&e.data.kind==='accepted').length===(mode==='fifo'?2:1));
    else if(mode==='lost')await wait('lost receipt quarantined',()=>queue.snapshot(queueId).paused&&queue.snapshot(queueId).items[0]?.status==='uncertain');
+   else if(mode==='stopped') {
+    await wait('native revoke settled',()=>events.some(e=>e.kind==='worker'&&e.data.status==='released'));
+    // The box must be clean: the retained message can then be delivered, exactly once. A box left holding it never is.
+    await sleep(1500); // Claude Code restores a dropped prompt only after its hooks finish
+    if(queue.snapshot(queueId).items.length){transport.requestIdle('app');await wait('box clean: retained message delivered',()=>events.filter(e=>e.kind==='native-evidence'&&e.data.kind==='accepted').length===1);}
+   }
    else await wait('native revoke settled',()=>events.some(e=>e.kind==='worker'&&e.data.status==='released'));
    await wait('original task completed',()=>requests.some(b=>b.messages?.some(m=>m.role==='assistant'&&JSON.stringify(m.content).includes('SCRIPTED_DONE')))||requests.length>=(mode==='fifo'?4:2));
    if(mode==='fifo'){
