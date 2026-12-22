@@ -23,10 +23,6 @@ final class BoxRelay {
     private var pairs: [Int: Pair] = [:]
     private var nextId = 1
     let token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
-    /// What the run reports at its end. Read on the relay's own queue through `stats`.
-    private var opened = 0
-    private var bytesIn = 0
-    private var bytesOut = 0
 
     private static let window = 16
     private static let piece = 65536
@@ -95,10 +91,6 @@ final class BoxRelay {
         }
     }
 
-    func stats(_ answer: @escaping ([String: Any]) -> Void) {
-        queue.async { answer(["relayConnections": self.opened, "relayMBIn": self.bytesIn / 1_048_576, "relayMBOut": self.bytesOut / 1_048_576]) }
-    }
-
     // MARK: The page's side
 
     private func accept(_ web: NWConnection) {
@@ -128,7 +120,6 @@ final class BoxRelay {
                 self.listen(id)
             case .binary:
                 guard let net = pair.net, let data, !data.isEmpty else { self.listen(id); return }
-                self.bytesOut += data.count
                 // The next piece from the page is read only once this one is on its way: the page cannot outrun the far end.
                 net.send(content: data, completion: .contentProcessed { [weak self] failure in
                     if failure != nil { self?.fail(id, "send failed") } else { self?.listen(id) }
@@ -158,7 +149,6 @@ final class BoxRelay {
               let number = UInt16(parts[3]), let port = NWEndpoint.Port(rawValue: number) else {
             close(id); return
         }
-        opened += 1
         let net = NWConnection(host: NWEndpoint.Host(parts[2]), port: port, using: .tcp)
         pair.net = net
         net.stateUpdateHandler = { [weak self] state in
@@ -186,7 +176,6 @@ final class BoxRelay {
         net.receive(minimumIncompleteLength: 1, maximumLength: Self.piece) { [weak self] data, _, complete, error in
             guard let self, let pair = self.pairs[id], !pair.closed else { return }
             if let data, !data.isEmpty {
-                self.bytesIn += data.count
                 pair.waiting += 1
                 self.send(id, data, opcode: .binary) { [weak self] in
                     guard let self else { return }

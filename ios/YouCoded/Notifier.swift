@@ -18,7 +18,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     private let center = UNUserNotificationCenter.current()
     private var posted = Set<String>() // session ids with a visible "needs you"
-    private var askedPermission = false
 
     func install() {
         center.delegate = self
