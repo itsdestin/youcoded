@@ -418,6 +418,22 @@ describe('Backup & sync — a partial status must not crash the app', () => {
 
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
+  it('says it is checking, not off, until the answer arrives; a failed read offers Try again', async () => {
+    installClaudeMock([]);
+    const status = (window as any).claude.syncSpaces.status;
+    let fail!: (e: Error) => void;
+    status.mockReturnValueOnce(new Promise((_r, reject) => { fail = reject; }));
+    await renderOpen();
+    expect(screen.getByText('Checking…')).toBeInTheDocument();
+    expect(screen.queryByText('Backup & sync is off')).toBeNull();
+    expect(screen.getAllByRole('switch')[0]).toBeDisabled(); // the main backup card is first
+    await act(async () => { fail(new Error('the other computer did not answer')); });
+    expect(screen.getByText("Couldn't check whether sync is on.")).toBeInTheDocument();
+    expect(screen.queryByText('Backup & sync is off')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('All synced')).toBeInTheDocument();
+  });
+
   it('explains conflict copies and where to find them without sync jargon', async () => {
     installClaudeMock([]);
     (window as any).claude.syncSpaces.status.mockResolvedValue({
