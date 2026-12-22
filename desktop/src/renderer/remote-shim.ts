@@ -36,6 +36,8 @@ import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventS
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
+import { createRemoteTtsBridge } from './remote-tts-bridge';
+import { wavToText } from './recording/wav-text';
 import { withStartSize } from './components/terminal-hidden-size';
 import { computerAnswers, PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from './computer-answers';
 // boundary). These interfaces mirror marketplace-auth-store.ts and
@@ -2913,6 +2915,15 @@ export function installShim(): void {
       onFrame: (_cb: (frame: any) => void) => () => {},
       onInfoChanged: (_cb: () => void) => () => {},
     },
+    // The host refuses these from a visiting phone; the Android app and the computer's own window get real answers.
+    media: {
+      ...shared.media,
+      // Only the Android app's own backend takes recordings; elsewhere the menu item never shows.
+      saveRecording: (sessionId: string, bytes: Uint8Array) => wavToText(bytes).then((wav) => invoke('recording:save', { sessionId, wav })),
+      get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
+    },
+    // remote-tts-bridge.ts — the phone's own voice in the Android app, a cloud voice everywhere else.
+    tts: createRemoteTtsBridge({ invoke, addListener, removeListener }),
     // GPU / performance preference — mirrors preload.ts performance namespace.
     // multiGpuDetected: false in the response means the UI section stays hidden.
     performance: {

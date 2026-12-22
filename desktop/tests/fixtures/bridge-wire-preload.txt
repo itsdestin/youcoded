@@ -458,6 +458,40 @@ marketplaceApi.reportItem#2 | invoke marketplace:report-item {"sessionId":"s","i
 marketplaceApi.thumb#0 | invoke marketplace:thumb  | = | = | =
 marketplaceApi.thumb#1 | invoke marketplace:thumb "s0" | = | = | =
 marketplaceApi.thumb#2 | invoke marketplace:thumb {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+media.answer#0 | invoke media:answer  | = | = | =
+media.answer#1 | invoke media:answer "s0" | = | = | =
+media.answer#2 | invoke media:answer {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+media.clearUnconfirmed#0 | invoke media:clear-unconfirmed {"sessionId":"<undefined>","chargeId":"<undefined>"} | = | = | =
+media.clearUnconfirmed#1 | invoke media:clear-unconfirmed {"sessionId":"s0","chargeId":"s1"} | = | = | =
+media.clearUnconfirmed#2 | invoke media:clear-unconfirmed {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"chargeId":{"raw":true}} | = | = | =
+media.deleteRecording#0 | invoke recording:delete {"sessionId":"<undefined>","path":"<undefined>"} | = | = | =
+media.deleteRecording#1 | invoke recording:delete {"sessionId":"s0","path":"s1"} | = | = | =
+media.deleteRecording#2 | invoke recording:delete {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true}} | = | = | =
+media.info#0 | invoke media:info {"sessionId":"<undefined>","mediaId":"<undefined>"} | = | = | =
+media.info#1 | invoke media:info {"sessionId":"s0","mediaId":"s1"} | = | = | =
+media.info#2 | invoke media:info {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} | = | = | =
+media.openFile#0 | invoke media:open-file {"sessionId":"<undefined>","mediaId":"<undefined>"} | = | = | =
+media.openFile#1 | invoke media:open-file {"sessionId":"s0","mediaId":"s1"} | = | = | =
+media.openFile#2 | invoke media:open-file {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} | = | = | =
+media.prefsGet | invoke media:prefs-get  | = | = | =
+media.prefsSet#0 | invoke media:prefs-set {"readAloud":"<undefined>"} | = | = | =
+media.prefsSet#1 | invoke media:prefs-set {"readAloud":"s0"} | = | = | =
+media.prefsSet#2 | invoke media:prefs-set {"readAloud":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+media.read#0 | invoke media:read {"sessionId":"<undefined>","mediaId":"<undefined>"} | = | = | =
+media.read#1 | invoke media:read {"sessionId":"s0","mediaId":"s1"} | = | = | =
+media.read#2 | invoke media:read {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} | = | = | =
+media.revealFile#0 | invoke media:reveal-file {"sessionId":"<undefined>","mediaId":"<undefined>"} | = | = | =
+media.revealFile#1 | invoke media:reveal-file {"sessionId":"s0","mediaId":"s1"} | = | = | =
+media.revealFile#2 | invoke media:reveal-file {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} | = | = | =
+media.saveAs#0 | invoke media:save-as {"sessionId":"<undefined>","mediaId":"<undefined>"} | = | = | =
+media.saveAs#1 | invoke media:save-as {"sessionId":"s0","mediaId":"s1"} | = | = | =
+media.saveAs#2 | invoke media:save-as {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} | = | = | =
+media.saveRecording#0 | invoke recording:save {"sessionId":"<undefined>","wav":"<undefined>"} | = | = | =
+media.saveRecording#1 | invoke recording:save {"sessionId":"s0","wav":"s1"} | = | = | =
+media.saveRecording#2 | invoke recording:save {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"wav":{"raw":true}} | = | = | =
+media.stopVideo#0 | invoke media:stop-video {"sessionId":"<undefined>","mediaId":"<undefined>"} | = | = | =
+media.stopVideo#1 | invoke media:stop-video {"sessionId":"s0","mediaId":"s1"} | = | = | =
+media.stopVideo#2 | invoke media:stop-video {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} | = | = | =
 model.getPreference | invoke model:get-preference  | = | = | =
 model.readLastModel#0 | invoke model:read-last {"transcriptPath":"<undefined>"} | = | = | =
 model.readLastModel#1 | invoke model:read-last {"transcriptPath":"s0"} | = | = | =
@@ -1148,6 +1182,20 @@ theme.readFile#2 | invoke theme:read-file {"slug":{"sessionId":"s","id":"i","toE
 theme.writeFile#0 | invoke theme:write-file {"slug":"<undefined>","content":"<undefined>"} | = | = | =
 theme.writeFile#1 | invoke theme:write-file {"slug":"s0","content":"s1"} | = | = | =
 theme.writeFile#2 | invoke theme:write-file {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"content":{"raw":true}} | = | = | =
+tts.ack#0 | send tts:ack {"readId":"<undefined>","seq":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
+tts.ack#1 | send tts:ack {"readId":"s0","seq":"s1"} | "<undefined>" | "<undefined>" | "<undefined>"
+tts.ack#2 | send tts:ack {"readId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"seq":{"raw":true}} | "<undefined>" | "<undefined>" | "<undefined>"
+tts.download#0 | invoke tts:download {"lang":"<undefined>"} | = | = | =
+tts.download#1 | invoke tts:download {"lang":"s0"} | = | = | =
+tts.download#2 | invoke tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+tts.onEvent |  | fn | fn | fn
+tts.speak#0 | invoke tts:speak  | = | = | =
+tts.speak#1 | invoke tts:speak "s0" | = | = | =
+tts.speak#2 | invoke tts:speak {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+tts.status | invoke tts:status  | = | = | =
+tts.stop#0 | invoke tts:stop {"readId":"<undefined>"} | = | = | =
+tts.stop#1 | invoke tts:stop {"readId":"s0"} | = | = | =
+tts.stop#2 | invoke tts:stop {"readId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 update.cancel#0 | invoke update:cancel {"jobId":"<undefined>"} | = | = | =
 update.cancel#1 | invoke update:cancel {"jobId":"s0"} | = | = | =
 update.cancel#2 | invoke update:cancel {"jobId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

@@ -24,6 +24,7 @@ import { describe, it, expect } from 'vitest';
  */
 
 const MAIN = 'src/main/main.ts';
+const WINDOW = 'src/main/app-window.ts'; // where every window is built
 const RENDERER = 'src/renderer';
 
 function src(rel: string): string {
@@ -65,7 +66,7 @@ describe('the buddy window’s name', () => {
   });
 
   describe('every buddy window blocks the page from renaming it', () => {
-    const text = src(MAIN);
+    const text = src(WINDOW);
     const lines = text.split('\n');
 
     it('the guard covers buddy windows, and no longer excludes them', () => {
@@ -99,7 +100,7 @@ describe('the buddy window’s name', () => {
     });
 
     it('the caption reaches the constructor from the window manager', () => {
-      expect(text).toContain(
+      expect(src(MAIN)).toContain(
         'createBuddyWindow: (variant, { x, y, title }) => createAppWindow({ x, y, buddy: variant, buddyTitle: title }),',
       );
     });

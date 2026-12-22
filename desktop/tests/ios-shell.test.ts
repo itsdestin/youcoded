@@ -312,7 +312,9 @@ describe('the backend bundle the app carries', () => {
     walk(srcMain);
     // Desktop-only workers the headless backend never starts (no PTY, no voice engine, no browser on a phone; no desktop
     // clipboard or screen capture either, and its stand-in nativeImage is always empty, so nothing asks for a PNG).
-    const notOnPhones = new Set(['main/pty-worker.ts', 'main/voice/voice-worker.ts', 'main/png-encode-worker.ts']);
+    // WHY tts-worker and unpack-worker too (card 267 merge, 2026-12-21): the YouCoded basic voice (KittenTTS) and its download unpacking run only in the
+    // computer's own app (main.ts wires them; the headless backend never does). Phones read aloud with the phone's own voice or a cloud voice.
+    const notOnPhones = new Set(['main/pty-worker.ts', 'main/voice/voice-worker.ts', 'main/png-encode-worker.ts', 'main/voice/tts-worker.ts', 'main/voice/unpack-worker.ts']);
     const wanted = [...new Set(starters)].filter((s) => !notOnPhones.has(s)).sort();
     expect(wanted.length).toBeGreaterThan(1);
     expect([...WORKER_ENTRIES].sort()).toEqual(wanted);

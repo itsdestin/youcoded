@@ -143,7 +143,9 @@ export const VOICE_WRAPPERS: VoiceArchive & { npmPackage: string } = {
   url: npmTarballUrl('sherpa-onnx-node', SHERPA_VERSION),
   digest: { algo: 'sha512', encoding: 'base64', digest: '0XGV7arGngBCnol0m8OLyqlnaUm19Q1KmetVj1DDBdymXa1upmAHZDwNdN47gjsEhqE5hXUEyc1vRQoXrNhNVg==' },
   bytes: 11954,
-  requiredRelPaths: ['package/sherpa-onnx.js', 'package/non-streaming-asr.js', 'package/addon.js'],
+  // WHY non-streaming-tts.js too (card 267 task 9): read aloud's OfflineTts lives in the same wrapper package; a layout change that
+  // drops it must fail at unpack, not when someone first chooses Read aloud.
+  requiredRelPaths: ['package/sherpa-onnx.js', 'package/non-streaming-asr.js', 'package/non-streaming-tts.js', 'package/addon.js'],
 };
 
 /** The directory the model's files live in on disk. */

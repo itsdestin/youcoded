@@ -731,8 +731,8 @@ describe('EngineSupervisor', () => {
     const dir = await fsp.mkdtemp(`${os.tmpdir()}/yc-reaper-`);
     const standIn = () => real.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
     const [other, ours] = [standIn(), standIn()];
-    const alive = (p: ChildProcess) => p.exitCode === null && p.signalCode === null;
-    const gone = (p: ChildProcess) => new Promise<void>((done) => { if (!alive(p)) done(); else p.once('exit', () => done()); });
+    const stopped = (p: ChildProcess) => p.exitCode !== null || p.signalCode !== null;
+    const gone = (p: ChildProcess) => new Promise<void>((done) => { if (stopped(p)) done(); else p.once('exit', () => done()); });
     const attempt = async (holder: number) => {
       const child = makeFakeChild();
       mockSpawn.mockReturnValue(child);
@@ -751,8 +751,8 @@ describe('EngineSupervisor', () => {
       await sup.ensureRunning();
 
       await attempt(other.pid!);
-      await new Promise((r) => setTimeout(r, 200)); // a signal would have landed by now
-      expect(alive(other)).toBe(true);
+      await new Promise((r) => setTimeout(r, 200)); // settle: a signal would have landed by now
+      expect(stopped(other)).toBe(false);
 
       expect(await fsp.readFile(`${dir}/server.pid`, 'utf8')).toBe(String(ours.pid)); // a failed start keeps it
       await attempt(ours.pid!);
@@ -771,8 +771,8 @@ describe('EngineSupervisor', () => {
     const fsp = await import('fs/promises');
     const pidFilePath = path.join((await import('os')).tmpdir(), `yc-reap-recorded-${process.pid}.pid`);
     const started: ChildProcess[] = [];
-    const alive = (p: ChildProcess) => p.exitCode === null && p.signalCode === null;
-    const gone = (p: ChildProcess) => new Promise<void>((done) => { if (!alive(p)) done(); else p.once('exit', () => done()); });
+    const stopped = (p: ChildProcess) => p.exitCode !== null || p.signalCode !== null;
+    const gone = (p: ChildProcess) => new Promise<void>((done) => { if (stopped(p)) done(); else p.once('exit', () => done()); });
     const attempt = async (over: { exe?: string; port?: string; ppid?: number; parent?: string | null; platform?: string; unreadable?: boolean; recorded?: boolean }) => {
       const standIn = real.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
       started.push(standIn);
@@ -802,15 +802,15 @@ describe('EngineSupervisor', () => {
         await attempt({ platform: 'darwin' }),
         await attempt({ platform: 'win32' }),
       ];
-      await new Promise((r) => setTimeout(r, 200)); // a signal would have landed by now
-      expect(spared.map(alive)).toEqual(spared.map(() => true));
+      await new Promise((r) => setTimeout(r, 200)); // settle: a signal would have landed by now
+      expect(spared.filter(stopped)).toEqual([]);
       await gone(await attempt({}));                 // handed to the user session manager
       await gone(await attempt({ ppid: 1 }));        // handed to the first process
       await gone(await attempt({ parent: null }));   // parent no longer exists
       // Recorded: a second launch of this profile must not kill the running first copy's engine.
       const first = await attempt({ recorded: true, parent: '/opt/YouCoded/youcoded\0' });
-      await new Promise((r) => setTimeout(r, 200));
-      expect(alive(first)).toBe(true);
+      await new Promise((r) => setTimeout(r, 200)); // settle
+      expect(stopped(first)).toBe(false);
       await gone(await attempt({ recorded: true, parent: null }));                      // the app crashed
       await gone(await attempt({ recorded: true, unreadable: true, parent: '/opt/YouCoded/youcoded\0', ppid: 0 }));
       await gone(await attempt({ recorded: true, platform: 'darwin', parent: '/opt/YouCoded/youcoded\0' }));

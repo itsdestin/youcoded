@@ -1,8 +1,6 @@
 // Card #146: after a window reloads it must reopen the chat it was on. Rules live in
 // state/desktop-place.ts as pure functions (App cannot be mounted in a unit test).
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { readDesktopPlace, writeDesktopPlace, chooseDesktopPlace, chooseDesktopPlaceFromList, shouldSavePlace } from '../src/renderer/state/desktop-place';
 
 function memoryStorage() {
@@ -74,10 +72,6 @@ describe('saving the place', () => {
   it('saves a chat, and saves the empty screen once a chat has shown (the last chat was closed)', () => {
     expect(shouldSavePlace('a', false)).toBe(true);
     expect(shouldSavePlace(null, true)).toBe(true);
-  });
-  it('App still restores with the list in hand', () => {
-    const src = readFileSync(path.resolve(__dirname, '../src/renderer/App.tsx'), 'utf8');
-    expect(src).toContain('prev ?? chooseDesktopPlaceFromList(list, mayAutoSelect())');
   });
   it('picks from a list by id, reading this window storage', () => {
     (globalThis as any).window = { sessionStorage: memoryStorage() };

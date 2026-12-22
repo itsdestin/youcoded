@@ -294,7 +294,7 @@ function judgeProtectedConfig(command: string, ctx: Ctx): BashProtectedVerdict |
     ...ctx, homes, places, reading: 'plain', dotglob: /dotglob|GLOBIGNORE/.test(command), seen: new Map(), folders: new Map(),
     onTheWay: { anywhere: onTheWayTo(PROTECTED_PLACES).map((place) => ({ place })), fixed: onTheWayTo(places.fixed ?? []) },
   };
-  for (const reading of readingsOf(command)) {
+  for (const reading of readingsOf(command, process.platform !== 'win32')) {
     run.reading = reading;
     analyse(command, [ctx.shellCwd ?? ctx.cwd], run, found);
     if (found.write) break;

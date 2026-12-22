@@ -36,6 +36,8 @@ import { StatusStrip } from './ui/StatusStrip';
 import { OverlayPanel } from './overlays/Overlay';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MicIcon } from './Icons';
+import { PanelIcon } from './panel-icon-button';
+import { SpeakerGlyph } from './media/MediaFileBox';
 import type { VoiceReadiness } from '../../shared/voice-types';
 import type { VoiceNotice, VoicePhase } from '../hooks/useVoiceInput';
 
@@ -60,7 +62,7 @@ const noticeCopy = (): Record<VoiceNotice, { title: string; body: string }> => (
 import { ErrorState, FoldRow, Tooltip } from './ui';
 import { getCapabilities, deviceNoun } from '../platform';
 import { featureWorks } from '../feature-gate';
-import { useScreenOpen } from '../shoot-mode';
+import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import VocabularyPanel from './voice/VoiceVocabulary';
 
 /** Round-2 alternatives (review deck 2026-09-05, V-1: "alternatives for the
@@ -94,9 +96,21 @@ interface Props {
   onClearError: () => void;
   /** Fired once when a download completes — the input bar toasts "Voice is ready". */
   onReady?: () => void;
+  /** Recordings (card 267 task 10). Given only where this device can record (a computer, the Android app; never a paired phone or a remote browser):
+   *  right-click, long-press or the menu key then open the approved two-item menu, Speech to text / Attach a recording. */
+  onAttachRecording?: () => void;
 }
 
 /** Four bars whose height follows the microphone level, plus m:ss elapsed. */
+function MenuItem({ icon, label, onPick, disabled = false }: { icon: React.ReactNode; label: string; onPick: () => void; disabled?: boolean }) {
+  return (
+    <button type="button" role="menuitem" onClick={onPick} disabled={disabled} aria-disabled={disabled || undefined}
+      className="w-full flex items-center gap-2.5 px-3 py-1.5 text-xs text-fg-2 hover:text-fg hover:bg-well text-left whitespace-nowrap disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-fg-2 disabled:cursor-default">
+      <span className="shrink-0 text-fg-dim">{icon}</span>{label}
+    </button>
+  );
+}
+
 export function VoiceMeter({ level, seconds }: { level: number; seconds: number }) {
   // Each bar wakes up at a higher level so quiet speech still moves the first
   // one and only a loud moment lights all four.
@@ -127,14 +141,14 @@ export function VoiceMeter({ level, seconds }: { level: number; seconds: number 
  *  One line, no second line of advice (review N-1: "just a single line with 'No
  *  sound detected - device may be muted' is fine") — the card after Stop carries
  *  the fuller advice. */
-export function VoiceListeningStrip({ level, seconds, micSilent, onStop }: { level: number; seconds: number; micSilent: boolean; onStop: () => void }) {
+export function VoiceListeningStrip({ level, seconds, micSilent, onStop, label = 'Listening', extraAction }: { level: number; seconds: number; micSilent: boolean; onStop: () => void; label?: string; extraAction?: React.ReactNode }) {
   return (
     <StatusStrip
       tone={micSilent ? 'warn' : 'ok'}
-      action={<Button variant="secondary" size="sm" onClick={onStop}>Stop</Button>}
+      action={extraAction ? <span className="inline-flex items-center gap-1">{extraAction}<Button variant="secondary" size="sm" onClick={onStop}>Stop</Button></span> : <Button variant="secondary" size="sm" onClick={onStop}>Stop</Button>}
     >
       <span className="inline-flex items-center gap-3">
-        {micSilent ? 'No sound detected — device may be muted' : 'Listening'} <VoiceMeter level={level} seconds={seconds} />
+        {micSilent ? 'No sound detected — device may be muted' : label} <VoiceMeter level={level} seconds={seconds} />
       </span>
     </StatusStrip>
   );
@@ -162,8 +176,12 @@ function ErrorDetails({ text, className = '' }: { text: string; className?: stri
   );
 }
 
-export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, disabled, onStart, onStop, onDownload, onRecheck, onClearError, onReady }: Props) {
+export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, disabled, onStart, onStop, onDownload, onRecheck, onClearError, onReady, onAttachRecording }: Props) {
   const [open, setOpen] = useState(false);
+  // The mic's menu (task 10). It hangs from the mic like the cards do, so it shares their position, click-away and Escape handling.
+  const [menu, setMenu] = useState(false);
+  const pressTimer = useRef<number | null>(null);
+  const longPressed = useRef(false);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -181,9 +199,14 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
     && typeof window.claude?.voiceVocabulary?.get === 'function'
     && typeof window.claude?.voiceVocabulary?.save === 'function'
     ? window.claude.voiceVocabulary : null;
+  const openMenu = () => { setOpen(false); setMenu(true); };
+  useScreenOpen('chat/voice/menu', openMenu, undefined, !!onAttachRecording && !disabled);
+  // The photo: a recording in progress (the fake microphone of the workbench), reached the way a person reaches it.
+  useScreenOpen('chat/voice/recording', () => onAttachRecording?.(), undefined, !!onAttachRecording && !disabled);
   const openVocabulary = () => {
     if (!preview) return;
     setOpen(false);
+    setMenu(false);
     setVocabularyOpen(true);
   };
   useScreenOpen('chat/voice/vocabulary', openVocabulary, undefined, !!preview && !disabled);
@@ -220,7 +243,7 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !menu) return;
     measure();
     window.addEventListener('scroll', measure, true);
     window.addEventListener('resize', measure);
@@ -228,19 +251,19 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
       window.removeEventListener('scroll', measure, true);
       window.removeEventListener('resize', measure);
     };
-  }, [open, measure]);
+  }, [open, menu, measure]);
 
-  useEscClose(open, () => setOpen(false));
+  useEscClose(open || menu, () => { setOpen(false); setMenu(false); });
   useEffect(() => {
-    if (!open) return;
+    if (!open && !menu) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (triggerRef.current?.contains(t) || panelRef.current?.contains(t)) return;
-      setOpen(false);
+      setOpen(false); setMenu(false);
     };
     window.addEventListener('mousedown', onDown, true);
     return () => window.removeEventListener('mousedown', onDown, true);
-  }, [open]);
+  }, [open, menu]);
 
   // The download finished: close the card and let the input bar say so.
   useEffect(() => {
@@ -257,7 +280,9 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   // Same for an empty result: the card opening IS the answer to "where did my words go".
   useEffect(() => { if (notice) setOpen(true); }, [notice]);
 
-  const handleClick = () => {
+  const handleClick = (fromMenu = false) => {
+    if (longPressed.current) { longPressed.current = false; return; }   // the press that opened the menu must not also start listening
+    if (menu && !fromMenu) { setMenu(false); return; }
     if (error) { setOpen((v) => !v); return; }
     // With a "nothing was heard" card up, the mic means "try again" — the notice
     // goes and listening starts, rather than making him dismiss it first.
@@ -430,20 +455,30 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
         aria-pressed={listening}
         aria-expanded={open || undefined}
         disabled={disabled || phase === 'finishing'}
-        onClick={handleClick}
+        onClick={() => handleClick()}
         onContextMenu={(event) => {
-          if (!preview) return;
+          // With recording available the menu opens instead (it carries the voice hints editor as its last item); otherwise right-click is unchanged.
+          if (!preview && !onAttachRecording) return;
           event.preventDefault();
           event.stopPropagation();
-          openVocabulary();
+          if (onAttachRecording) openMenu(); else openVocabulary();
         }}
         onKeyDown={(event) => {
-          if (preview && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
+          if ((preview || onAttachRecording) && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
             event.preventDefault();
             event.stopPropagation();
-            openVocabulary();
+            if (onAttachRecording) openMenu(); else openVocabulary();
           }
         }}
+        // Long-press (a finger on a phone): half a second opens the menu; a shorter press is the ordinary tap.
+        onPointerDown={onAttachRecording ? (e) => {
+          // WHY reset first, for every kind of press (review 2026-12-13): a long-press whose click never came (menu closed another way) must not swallow the next tap.
+          longPressed.current = false;
+          if (e.pointerType === 'mouse') return;
+          pressTimer.current = window.setTimeout(() => { pressTimer.current = null; longPressed.current = true; openMenu(); }, 500);
+        } : undefined}
+        onPointerUp={onAttachRecording ? () => { if (pressTimer.current !== null) { window.clearTimeout(pressTimer.current); pressTimer.current = null; } } : undefined}
+        onPointerLeave={onAttachRecording ? () => { if (pressTimer.current !== null) { window.clearTimeout(pressTimer.current); pressTimer.current = null; } } : undefined}
         className={`relative rounded-full ${listening && style.motion === 'breathe' ? 'voice-mic-on' : ''}`}
         style={levelRing}
       >
@@ -456,6 +491,26 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
         )}
       </Button>
       </Tooltip>
+      {menu && onAttachRecording && createPortal(
+        <OverlayPanel
+          ref={panelRef}
+          layer={4}
+          role="menu"
+          aria-label="Microphone"
+          className="fixed py-1 text-left w-max min-w-44"
+          // WHY maxWidth in style, not a max-w-[..] class: the design lint counts arbitrary class values (ratchet) and this is the same width.
+          style={{ left: pos.x, top: pos.y, maxWidth: 'calc(100vw - 1.5rem)', transform: 'translate(-100%, -100%)' }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <ScreenMark name="chat/voice/menu" />
+          {/* MOCKUP wording, set by Destin on the deck: "Speech to text" and "Attach a recording" (the picture said "Type what I say" / "Send my recording"). */}
+          <MenuItem icon={<PanelIcon name="pencil" size={14} />} label="Speech to text" onPick={() => { setMenu(false); handleClick(true); }} />
+          <MenuItem icon={<span className="w-3.5 h-3.5 inline-flex"><SpeakerGlyph /></span>} label="Attach a recording" disabled={phase !== 'idle'} onPick={() => { setMenu(false); onAttachRecording(); }} />
+          {/* MOCKUP wording: "Voice hints". Right-click used to open this editor directly; it is kept as the menu's last item. */}
+          {preview && <MenuItem icon={<PanelIcon name="editdoc" size={14} />} label="Voice hints" onPick={openVocabulary} />}
+        </OverlayPanel>,
+        document.body,
+      )}
       {preview && vocabularyOpen && <VocabularyPanel bridge={preview} onClose={() => setVocabularyOpen(false)} />}
       {open && card &&
         createPortal(

@@ -54,6 +54,6 @@ describe('transcript:page channel parity (desktop + remote; Android is a later c
   // channel without the distinction reintroduces the bug on that surface only.
   it('both answering surfaces distinguish "unresolved" from "no more history"', () => {
     expect(read('src/shared/types.ts')).toMatch(/unresolved\?: true/);
-    expect(read('src/main/ipc-handlers.ts')).toMatch(/unresolved: true/);
+    expect(read('src/main/transcript-pager.ts')).toMatch(/unresolved: true/);
   });
 });

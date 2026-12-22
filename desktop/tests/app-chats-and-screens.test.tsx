@@ -22,6 +22,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
+import { ReplyAttention } from '../src/main/reply-attention';
 
 // The screens App loads on demand are warmed too: a first open would otherwise wait on real file reads the fake clock cannot advance.
 beforeAll(async () => {
@@ -51,6 +52,7 @@ async function mount(sessions = 3, before?: (claude: any) => void): Promise<Busy
       const spy = (ns: any, name: string, keys: string[]) => new Proxy({}, {
         get: (_t, k: string) => (keys.includes(k) ? note(`${name}.${k}`, (...a: any[]) => ns[k](...a)) : ns[k]),
       });
+      claude.attention = spy(claude.attention, 'attention', ['presence']);
       claude.session = spy(session, 'session', ['sendInput', 'noteSelected']);
       claude.native = spy(native, 'native', ['setPermissionMode', 'interrupt', 'send']);
       claude.detach = new Proxy({}, {
@@ -97,7 +99,7 @@ const dialogs = () => $$('[role="dialog"]');
 
 async function click(el: Element | null | undefined, what = 'element'): Promise<void> {
   if (!el) throw new Error(`nothing to click: ${what}`);
-  await act(async () => { fireEvent.click(el, { detail: 1 }); });
+  await act(async () => { fireEvent.pointerDown(el); fireEvent.pointerUp(el); fireEvent.click(el, { detail: 1 }); });
   await app.wait(400);
 }
 async function key(init: KeyboardEventInit, target: Element | Window = window): Promise<void> {
@@ -346,13 +348,44 @@ describe('App: a model switch', () => {
     expect(preference.mock.calls).toEqual([]);
   });
 });
+/** The computer's side of "has this reply been seen": the real rules (main/reply-attention.ts), fed with what the app reports.
+ *  `tell` pushes its answer to the app, as the computer's per-session summary does. */
+async function unreadKeeper(ids: string[]) {
+  const computer = new ReplyAttention({
+    conversationOf: (id) => id, sessionIds: () => ids, screenShowing: () => true, buddySession: () => null,
+    reevaluate: () => {}, chime: () => {}, load: async () => ({}), save: () => {},
+  });
+  await computer.start();
+  let heard = 0;
+  const hear = () => {
+    const reports = asked.filter((c) => c[0] === 'attention.presence');
+    for (const r of reports.slice(heard)) computer.report('desktop', 1, r[1] as Parameters<ReplyAttention['report']>[2]);
+    heard = reports.length;
+  };
+  const tell = async () => {
+    hear();
+    await app.emit('sessionSummary', { summaries: Object.fromEntries(ids.map((id) => [id, {
+      working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: computer.isReady(id),
+    }])) });
+  };
+  const finishes = async (id: string) => {
+    hear();
+    const done = { working: false, held: false, settling: false, readable: true };
+    computer.settle(id, { ...done, working: true, readable: false });
+    computer.settle(id, done);
+    await tell();
+  };
+  return { tell, finishes };
+}
 
 describe('App: what a chat you are not looking at is doing', () => {
   it('its row in the list alone says so, until you have looked, and every row keeps its own folder', async () => {
     await mount();
     const [a, b, c] = app.sessionIds;
     await announce('elsewhere-1');
+    const computer = await unreadKeeper([a, b, c, 'elsewhere-1']);
     await go(a);
+    await computer.tell();
     const quiet = await stripRows();
     expect(quiet['elsewhere-1']).toContain('elsewhere');
     expect(quiet[a]).toContain('busy-app');
@@ -361,6 +394,7 @@ describe('App: what a chat you are not looking at is doing', () => {
     const reply = await app.beginReply(b);
     await reply.words(2);
     await reply.end();
+    await computer.finishes(b);
     app.permissionRequest(c, 'ask-1', 'Bash', { command: 'ls' });
     await app.wait(1000);
     const busy = await stripRows();
@@ -372,7 +406,9 @@ describe('App: what a chat you are not looking at is doing', () => {
 
     // Looking at B reads it; C still waits for an answer.
     await go(b);
+    await computer.tell();
     await go(a);
+    await computer.tell();
     const after = await stripRows();
     expect(after[b]).toBe(quiet[b]);
     expect(after[c]).toBe(busy[c]);
@@ -663,6 +699,22 @@ describe('App: what the computer reported after the window opened', () => {
     await act(async () => { late!([]); });
     await app.wait(1500);
     expect(composer().value).toContain('typed before the reload');
+  });
+
+  it('after switching to a computer with no chats, the next chat made there takes the screen', async () => {
+    let empty = false;
+    await mount(1, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'list' ? () => (empty ? Promise.resolve([]) : session.list()) : session[k]),
+      });
+    });
+    empty = true;
+    await act(async () => { setConnectionMode('remote'); });
+    await app.wait(1000);
+    await announce('new-there');
+    await app.wait(500);
+    expect(active()).toBe('new-there');
   });
 
   it('tells other devices once that a chat has started, even when React renders twice', async () => {

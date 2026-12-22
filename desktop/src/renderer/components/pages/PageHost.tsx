@@ -173,8 +173,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const dismissTop = useDismissTop();
   const { pages, loaded, failed, pinnedTotal } = usePages();
   // Practice app only (workbench / landing demo, never the real app): `?openPage=<id>` opens that
-  // page at start. WHY: a review deck's live pane must land straight on a page's design option
-  // (`pagesHome=v-…`) for Destin to operate, not on the chat two clicks away.
+  // page at start. WHY: a review deck's live pane must land straight on a page.
   useEffect(() => {
     if (!isWorkbenchDocument()) return;
     const id = new URLSearchParams(location.search).get('openPage');

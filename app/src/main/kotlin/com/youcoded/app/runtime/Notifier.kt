@@ -36,4 +36,17 @@ object Notifier {
             .setContentTitle(title).setContentText(url).setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentIntent(open).setAutoCancel(true).build())
     }
+
+    /** A made file the app could not open while it was off screen. WHY private (review 2026-12-13): the file's name is hidden on the lock screen; only "A file is ready" shows there. */
+    fun showFile(context: Context, view: Intent) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Assistant updates", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(context, nextId, view, PendingIntent.FLAG_IMMUTABLE)
+        val publicVersion = Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle("A file is ready").setSmallIcon(android.R.drawable.stat_notify_chat).build()
+        nm.notify(nextId++, Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle("Open file").setContentText("Tap to open what YouCoded made.").setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion)
+            .setContentIntent(open).setAutoCancel(true).build())
+    }
 }

@@ -481,7 +481,7 @@ describe('VoiceAssets when the disk fills up', () => {
   // verbatim next to Retry), never crash the app, and never report ready.
   it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the install with the system message and is not ready', async (mode) => {
     const rig = diskFullRig(mode);
-    const assets = new VoiceAssets(userData, async () => rig.response(), rig.openWrite);
+    const assets = new VoiceAssets(userData, async () => rig.response(), undefined, rig.openWrite);
     const events: VoiceAssetProgress[] = [];
     await expect(assets.install((p) => events.push(p))).rejects.toThrow(ENOSPC_TEXT);
     expect(events[events.length - 1]).toEqual({ phase: 'error', message: ENOSPC_TEXT });

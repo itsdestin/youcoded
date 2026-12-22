@@ -184,17 +184,19 @@ const KIT_PIECES_HTML = `<!doctype html>
         // WHY stop once it holds: from here the list is a person's — an Escape that closes it must not see it reopened.
         if (!has && ++tries < 300) setTimeout(toMenu, 100);
       })();
-      // WHY say it out loud (2026-12-19): the app cannot see inside this frame, and the screenshot tool focuses the frame itself,
-      // so "the frame has focus" did not prove the list was open: under load Escape came first and closed the page.
-      // Repeated while the list is open, because the tool starts listening at a moment of its own.
-      var told = false;
+      // WHY answer a key (2026-12-21): the screenshot tool cannot see inside this frame, and this page can believe it holds the keyboard when it
+      // does not. So the tool presses F13 until this answers, which proves that its Escape will arrive here and find the list open.
+      // The list opens again if a focus handed over closed it; from the first Escape on it stays as that Escape leaves it.
       var said = setInterval(function () {
-        if (demoSel.getAttribute('aria-expanded') !== 'true') {
-          if (told) { clearInterval(said); return; }
-          // Closed before anyone heard: the tool handing focus over again blurs the list. Open it as before.
-          demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-        } else if (document.hasFocus()) { told = true; parent.postMessage({ demoMenuOpen: true }, '*'); }
+        if (demoSel.getAttribute('aria-expanded') !== 'true') demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        // For a copy of the tool from before this: it waits for this word instead.
+        else if (document.hasFocus()) parent.postMessage({ demoMenuOpen: true, answersKeys: true }, '*');
       }, 100);
+      // WHY the key's release: an open kit list keeps every key PRESS to itself.
+      window.addEventListener('keyup', function (e) {
+        if (e.key === 'Escape') clearInterval(said);
+        if (e.key === 'F13' && demoSel.getAttribute('aria-expanded') === 'true' && document.activeElement === demoSel) parent.postMessage({ demoMenuHeard: true }, '*');
+      }, true);
     }, { once: true });
   }
   // The filter chips are the page's own: one meal at a time, as an author would write them.

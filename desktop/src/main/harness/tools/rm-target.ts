@@ -293,7 +293,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
     return null;
   };
 
-  for (const reading of readingsOf(command)) {
+  for (const reading of readingsOf(command, !win)) {
     const why = analyse(command, [ctx.shellCwd ?? ctx.cwd], reading);
     // `rm -rf !(dist)` leaves one folder, so it is never said for certain that everything goes.
     if (why && reading === 'bash-extglob') return { reason: why.reason.replace(/^removes/, 'could remove'), kind: why.kind === 'removal' ? 'removal-unknown' : why.kind };

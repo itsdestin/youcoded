@@ -26,8 +26,7 @@ export function usePageSockets(
     // the hub, so a frame going away stops its videos exactly as it closes its sockets.
     const video = createPageVideoHub({
       pageId, frame: hub.frame, bridge,
-      // The workbench's fake backend may bring a pretend peer and frame source (no real camera there);
-      // the real bridges never set this.
+      // A test's stand-in bridge may bring a pretend peer and frame source; the real bridges never set this.
       deps: bridge()?.videoPlayback as Partial<VideoHostDeps> | undefined,
       // WHY a boolean: postMessage to a frame that is gone does nothing and does not throw; the video
       // hub needs to know, to close the picture it was about to hand over.
