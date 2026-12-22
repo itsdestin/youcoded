@@ -607,6 +607,7 @@ export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'tra
   'handoff:retry': 'user-action', 'handoff:saved-copy': 'user-action', 'handoff:force': 'user-action',
   'handoff:cancel': 'user-action',
   'session:input': 'user-action',
+  'attention:presence': 'user-action', // WHY never replayed: "somebody is reading this" is only true now; the reconnect says it afresh
   'session:queue-action': 'user-action', // identity/edit/send tokens never replay after reconnect
   'session:input-blocked': 'transport', // Android's own runtime only; true only while connected, never replayed
   'session:resize': 'read',
@@ -1273,6 +1274,12 @@ function routePush(type: string, payload: any): void {
       // The shared lines and live facts the host's record publishes (one-core R5-4a): queue, model label, dividers, the compaction
       // spinner and prompt cards. An older computer never sends it.
       if (payload && typeof payload === 'object') dispatchEvent('session:live', payload);
+      break;
+    case 'status:data':
+      dispatchEvent('status:data', payload);
+      break;
+    case 'attention:chime':
+      dispatchEvent('attention:chime');
       break;
     case 'session:summary':
       // The small per-session facts every session's dot is drawn from (one-core R5-3). Kept so a screen that subscribes AFTER the
@@ -2344,6 +2351,10 @@ export function installShim(): void {
       statusData: (cb: Callback) => addListener('status:data', cb),
       // Per-session summaries (one-core R5-3): a phone draws its dots and attention sound from these, because it no longer receives the
       // events of conversations it is not watching. A late subscriber is told the latest at once (it missed the push).
+      attentionChime: (cb: Callback) => {
+        const handler = addListener('attention:chime', cb);
+        return () => removeListener('attention:chime', handler);
+      },
       sessionSummary: (cb: Callback) => {
         const handler = addListener('session:summary', cb);
         if (lastSessionSummaries) cb(lastSessionSummaries);
@@ -2705,11 +2716,12 @@ export function installShim(): void {
       force: () => invoke('sync:force', undefined, { timeoutMs: 10 * 60_000 }),
       getLog: (lines?: number) => invoke('sync:get-log', { lines }),
       dismissWarning: (warning: string) => invoke('sync:dismiss-warning', { warning }),
+      startFresh: () => invoke('sync:start-fresh'),
       // V2: Per-instance backend management
       addBackend: (instance: any) => invoke('sync:add-backend', instance),
       removeBackend: (id: string) => invoke('sync:remove-backend', { id }),
       updateBackend: (id: string, updates: any) => invoke('sync:update-backend', { id, updates }),
-      pushBackend: (id: string) => invoke('sync:push-backend', { id }),
+      pushBackend: (id: string) => invoke('sync:push-backend', { id }, { timeoutMs: 10 * 60_000 }), // WHY 10 min like force (backup fixes 2026-11-18): "Upload now" now copies conversations and project files too; the 30 s default reported a false failure mid-copy
       openFolder: (id: string) => invoke('sync:open-folder', { id }),
       // Guided setup wizard
       setup: {
@@ -2719,7 +2731,7 @@ export function installShim(): void {
         // OAuth waits on the user completing sign-in in a browser tab; Android
         // side has a 180s rclone wait, gh device flow can poll longer — give a
         // 4 min ceiling so the shim doesn't cut the kotlin timeout short.
-        authGdrive: () => invoke('sync:setup:auth-gdrive', undefined, { timeoutMs: 4 * 60_000 }),
+        authGdrive: (existingRemote?: string) => invoke('sync:setup:auth-gdrive', existingRemote ? { existingRemote } : undefined, { timeoutMs: 4 * 60_000 }),
         authGithub: () => invoke('sync:setup:auth-github', undefined, { timeoutMs: 4 * 60_000 }),
         createRepo: (repoName: string) => invoke('sync:setup:create-repo', { repoName }),
       },
@@ -3285,6 +3297,7 @@ export function installShim(): void {
       // Resolves empty rather than throwing: App's mount effect calls this
       // unconditionally, and remote clients get their dot colours from
       // status:data's attentionMap instead (see useAttentionSummary).
+      presence: (payload: unknown) => { fire('attention:presence', payload); },
       getSummary: () => Promise.resolve({ anyNeedsAttention: false, perSession: {} }),
     },
     // The Browser — mirrors preload.ts. Every channel but `answer` is desktopOnly on the host, which answers { unsupported:true },

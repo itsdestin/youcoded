@@ -50,6 +50,9 @@ interface SessionWork {
 export interface RunningWorkDeps {
   publish(sessionId: string, work: RunningWork): void;
   isClaude(sessionId: string): boolean;
+  /** The conversation's own stop hook was read (`hasList` false: this Claude Code sends no list). WHY its own signal (card #232): an
+   *  unchanged list publishes nothing, and "is the reply really finished?" must not wait for a message that will never come. */
+  onStopRead?(sessionId: string, hasList: boolean): void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -87,6 +90,7 @@ export class RunningWorkTracker {
         return;
       case 'Stop':
         this.readList(sessionId, payload.background_tasks, undefined);
+        this.deps.onStopRead?.(sessionId, Array.isArray(payload.background_tasks)); // after the list, so what still runs is already known
         return;
       case 'SubagentStop':
         this.readList(sessionId, payload.background_tasks, agentId);

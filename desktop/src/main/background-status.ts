@@ -44,40 +44,24 @@ export function statusText(working: number, waiting: number, done: number): stri
 }
 
 /**
- * Turns summaries into the status. Keeps one memory: which sessions finished a turn since the person last looked at them ("done").
- * A session is "looked at" when the app is on screen AND the page is watching that session; looking clears its done mark.
+ * Turns summaries into the status. "Done" is the same answer as the app's blue light (`ready`, reply-attention.ts), so the notification
+ * and the list never disagree (card #232); a reply still running something in the background counts as working, as its green light says.
  */
-export class BackgroundStatusTracker {
-  private wasWorking = new Map<string, boolean>();
-  private done = new Set<string>();
-
-  update(input: {
-    summaries: Record<string, SessionSummary>;
-    foreground: boolean;
-    watched(sessionId: string): boolean;
-    nameOf(sessionId: string): string;
-    askTextOf(sessionId: string): string;
-  }): BackgroundStatus {
-    const { summaries, foreground, watched } = input;
-    let working = 0, waiting = 0;
-    const needs: NeedsYou[] = [];
-    for (const id of [...this.wasWorking.keys()]) if (!summaries[id]) { this.wasWorking.delete(id); this.done.delete(id); }
-    for (const [id, s] of Object.entries(summaries)) {
-      const viewed = foreground && watched(id);
-      const isWaiting = s.awaitingCount > 0;
-      const isWorking = s.working && !isWaiting;
-      // A turn that just ended while nobody was looking is "done"; a new turn or a look clears it.
-      if (this.wasWorking.get(id) && !s.working && s.hasHistory && !viewed) this.done.add(id);
-      if (viewed || s.working || isWaiting) this.done.delete(id);
-      this.wasWorking.set(id, s.working);
-      if (isWaiting) {
-        waiting++;
-        needs.push({ sessionId: id, name: input.nameOf(id), text: input.askTextOf(id) });
-      } else if (isWorking) working++;
-    }
-    const done = this.done.size;
-    return { text: statusText(working, waiting, done), working, waiting, done, needs };
+export function backgroundStatus(input: {
+  summaries: Record<string, SessionSummary>;
+  nameOf(sessionId: string): string;
+  askTextOf(sessionId: string): string;
+}): BackgroundStatus {
+  let working = 0, waiting = 0, done = 0;
+  const needs: NeedsYou[] = [];
+  for (const [id, s] of Object.entries(input.summaries)) {
+    if (s.awaitingCount > 0) {
+      waiting++;
+      needs.push({ sessionId: id, name: input.nameOf(id), text: input.askTextOf(id) });
+    } else if (s.working || s.holding) working++;
+    else if (s.ready) done++;
   }
+  return { text: statusText(working, waiting, done), working, waiting, done, needs };
 }
 
 export interface BackgroundStatusOptions {
@@ -87,26 +71,22 @@ export interface BackgroundStatusOptions {
     addSummaryListener(l: (id: string) => void): () => void;
   };
   nameOf(sessionId: string): string;
-  /** Is a page (the phone's) watching this session right now? */
-  watched(sessionId: string): boolean;
   /** Sends the status to the phone (host call 'status'). */
   send(status: BackgroundStatus): void;
   debounceMs?: number;
 }
 
-export interface BackgroundStatusHandle { setForeground(on: boolean): void; refresh(): void; stop(): void }
+export interface BackgroundStatusHandle { refresh(): void; stop(): void }
 
 export function startBackgroundStatus(opts: BackgroundStatusOptions): BackgroundStatusHandle {
-  const tracker = new BackgroundStatusTracker();
-  let foreground = false;
   let last = '';
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
   const run = (): void => {
     timer = null;
     if (stopped) return;
-    const status = tracker.update({
-      summaries: opts.records.summaries(), foreground, watched: opts.watched, nameOf: opts.nameOf,
+    const status = backgroundStatus({
+      summaries: opts.records.summaries(), nameOf: opts.nameOf,
       askTextOf: (id) => describeAsk(opts.records.openAsks(id)[0]),
     });
     const key = JSON.stringify(status);
@@ -119,7 +99,6 @@ export function startBackgroundStatus(opts: BackgroundStatusOptions): Background
   const off = opts.records.addSummaryListener(schedule);
   schedule();
   return {
-    setForeground(on) { foreground = on; schedule(); },
     refresh: schedule,
     stop() { stopped = true; if (timer) clearTimeout(timer); off(); },
   };

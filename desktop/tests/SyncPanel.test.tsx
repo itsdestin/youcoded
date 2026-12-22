@@ -241,6 +241,144 @@ describe('Backup & sync reports only what the backend confirmed', () => {
   });
 });
 
+// B-1 (backup fixes 2026-11-18): the wizard closes at once; the first upload runs in the background and the ROW says so.
+describe('the first upload after adding a backup runs in the background', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('closes the wizard as soon as the backup is saved, while the upload is still running, and the row says "Uploading..."', async () => {
+    let finish!: (v: { success: boolean; error: string }) => void;
+    const upload = new Promise<{ success: boolean; error: string }>((r) => { finish = r; });
+    const api = stub({ pushBackend: vi.fn(() => upload) }, [SETUP_WARNING]);
+    fireEvent.click(await openSetup());
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Start backup' })).toBeNull()); // closed, not waiting
+    expect(api.pushBackend).toHaveBeenCalledWith('icloud-new');
+    const pill = await screen.findByText('Uploading...');
+    expect(pill).toBeInTheDocument();
+    // A standard status pill (the shared Pill: rounded, tinted, with a dot), a direct child of the row's top line
+    // beside the Manage cog, not bare text under the name.
+    expect(pill.className).toContain('rounded-full');
+    expect(pill.querySelector('span[aria-hidden="true"]')).not.toBeNull();
+    expect(pill.parentElement!.className).toContain('items-center');
+    expect(pill.parentElement!.querySelector('button')).not.toBeNull();
+    finish({ success: true, error: '' });
+    expect(await screen.findByText('Uploaded!')).toBeInTheDocument();
+  });
+
+  it('a failure after the wizard closed lands in the red box under the row, with Try again', async () => {
+    stub({ pushBackend: vi.fn(async () => ({ success: false, error: "Some files didn't upload." })) }, [SETUP_WARNING]);
+    fireEvent.click(await openSetup());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Upload failed: Some files didn.t upload/);
+    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('a row whose backup the backend says is copying shows "Uploading..." even in a freshly opened panel, and stops when it ends', async () => {
+    const api = stub({}, []);
+    const drive = (await api.getStatus()).backends[0];
+    drive.syncing = true; // the backend's own state, as after closing and reopening the panel
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      render(<SyncSection autoOpen />);
+      expect(await screen.findByText('Uploading...')).toBeInTheDocument();
+      drive.syncing = false; drive.lastPushEpoch = Math.floor(Date.now() / 1000);
+      await vi.advanceTimersByTimeAsync(3100);
+      await waitFor(() => expect(screen.queryByText('Uploading...')).toBeNull());
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('shows nothing about uploading when no backup is copying', async () => {
+    stub({}, []);
+    render(<SyncSection autoOpen />);
+    await screen.findByText('My Drive');
+    expect(screen.queryByText('Uploading...')).toBeNull();
+  });
+});
+
+// B-2: the notices about the saved backup settings.
+describe('the saved-settings notices', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+  const DAMAGED = {
+    code: 'CONFIG_DAMAGED', level: 'danger', title: "Backup settings couldn't be read", body: 'Nothing was changed.',
+    fixAction: { label: 'Start fresh', kind: 'start-fresh' }, dismissible: false, createdEpoch: 0,
+  };
+  it('"Start fresh" asks the backend to set the damaged file aside and then refreshes', async () => {
+    const startFresh = vi.fn(async () => true);
+    const api = stub({ startFresh }, [DAMAGED]);
+    render(<SyncSection autoOpen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
+    await waitFor(() => expect(startFresh).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.getStatus.mock.calls.length).toBeGreaterThan(1));
+  });
+  // Destin (backup-fixes deck U-3..U-6): the words run full width and the notice's button sits on its own line at the
+  // bottom right. In the shared Callout that is the 'below' layout, where the button row is a direct child of the box
+  // (the default layout nests it beside the words, inside a flex-wrap row).
+  const buttonsAtBottomRight = (name: string) => {
+    const row = screen.getByRole('button', { name }).closest('[data-parts-agree]') as HTMLElement;
+    expect(row.className).toContain('justify-end');
+    expect(row.parentElement!.className).toContain('rounded-lg'); // the notice box itself, not a side-by-side row
+    expect(row.previousElementSibling).not.toBeNull(); // after the words
+  };
+  it('the four settings notices put their button at the bottom right', async () => {
+    const mk = (code: string, title: string, extra: object) => ({ code, level: 'warn', title, body: 'b', dismissible: false, createdEpoch: 0, ...extra });
+    stub({}, [
+      mk('CONFIG_RESTORED', 'Backup settings restored', { dismissible: true }),
+      mk('CONFIG_SALVAGED', 'Please check your backups', { dismissible: true, level: 'warn' }),
+      DAMAGED,
+      mk('CONFIG_WRITE_FAILED', "Backup settings couldn't be saved", { level: 'danger', fixAction: { label: 'Try again', kind: 'recheck-settings' } }),
+    ]);
+    render(<SyncSection autoOpen />);
+    await screen.findByRole('button', { name: 'Start fresh' });
+    buttonsAtBottomRight('Start fresh');
+    buttonsAtBottomRight('Try again');
+    for (const d of screen.getAllByRole('button', { name: 'Dismiss' })) {
+      expect(d.closest('[data-parts-agree]')!.parentElement!.className).toContain('rounded-lg');
+    }
+    expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(2);
+  });
+  it('another warning keeps its button beside the words', async () => {
+    stub({}, [{ code: 'SOMETHING_ELSE', level: 'warn', title: 'Other', body: 'b', dismissible: true, createdEpoch: 0 }]);
+    render(<SyncSection autoOpen />);
+    const row = (await screen.findByRole('button', { name: 'Dismiss' })).closest('[data-parts-agree]') as HTMLElement;
+    expect(row.parentElement!.className).toContain('flex-wrap'); // inside the side-by-side row
+  });
+  it('the backup tool config warning (CONFIG_MISSING) keeps its button beside the words', async () => {
+    // Shares the CONFIG_ prefix with the four settings notices but was never asked to change.
+    stub({}, [{ code: 'CONFIG_MISSING', level: 'warn', title: 'Other', body: 'b', dismissible: true, createdEpoch: 0 }]);
+    render(<SyncSection autoOpen />);
+    const row = (await screen.findByRole('button', { name: 'Dismiss' })).closest('[data-parts-agree]') as HTMLElement;
+    expect(row.parentElement!.className).toContain('flex-wrap');
+  });
+  it('a failed "Start fresh" says so and offers Try again', async () => {
+    stub({ startFresh: vi.fn(async () => { throw new Error('EACCES: permission denied'); }) }, [DAMAGED]);
+    render(<SyncSection autoOpen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
+    expect(await screen.findByText(/Couldn.t set the damaged file aside/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});
+
+// F-I / F-C: what is there when the panel is opened later, and the write-failure notice's Try again.
+describe('opening the panel after a background upload failed, and the write-failure notice', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+  it('a failure that happened while the panel was closed shows on the backup\'s row and in its red box with Try again', async () => {
+    const api = stub({}, [RETRY_WARNING]);
+    (await api.getStatus()).backends[0].lastError = 'Backup failed'; // what the backend derives from the recorded warning
+    render(<SyncSection autoOpen />);
+    expect(await screen.findByText('Backup failed', { selector: 'div.text-3xs' })).toBeInTheDocument();
+    const retry = screen.getAllByRole('button', { name: 'Try again' })[0];
+    fireEvent.click(retry);
+    await waitFor(() => expect(api.pushBackend).toHaveBeenCalledWith('drive-1'));
+  });
+  it('"Try again" on the settings-write notice reads the status again (which retries the repair)', async () => {
+    const api = stub({}, [{ code: 'CONFIG_WRITE_FAILED', level: 'danger', title: "Backup settings couldn't be saved", body: 'x', fixAction: { label: 'Try again', kind: 'recheck-settings' }, dismissible: false, createdEpoch: 0 }]);
+    render(<SyncSection autoOpen />);
+    const before = api.getStatus.mock.calls.length;
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(api.getStatus.mock.calls.length).toBeGreaterThan(before));
+  });
+});
+
 // Regression test for "YouCoded failed to start" when opening Backup & sync
 // (reported by Destin 2026-09-04, seen on the PUBLIC landing page's live demo).
 //

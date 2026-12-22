@@ -34,6 +34,7 @@ import { bindWindow } from '../src/main/ipc/window';
 import { bindUi } from '../src/main/ipc/ui';
 import { bindAppearance } from '../src/main/ipc/appearance';
 import { bindBuddy } from '../src/main/ipc/buddy';
+import { bindApp } from '../src/main/ipc/app';
 
 const NEW_FAMILY = /^(docComments|theme|appearance|favorites|game|arcade|zoom|platform|commands|ui|system|terminal|app|performance|attention|shell|dialog|clipboard|window|detach|buddy|integrations|remote|voice|social):|^(session:(detach|drag|drop|replay)|transcript:replay)/;
 const NEW_NAMES = ['ui:action', 'remote:attention-changed'];
@@ -49,6 +50,19 @@ const phone = (name: string, payload: unknown, ctx: any = phoneCtx()) => serveRe
 
 beforeEach(() => { windows.length = 0; });
 
+describe('attention:presence', () => {
+  it('names the screen itself, never what the message claims, and drops anything malformed', async () => {
+    const presence = vi.fn();
+    bindApp({ presence });
+    await phone('attention:presence', { sessionId: 's', front: true, input: true, id: 99 }, phoneCtx({ audienceId: -4 }));
+    expect(presence).toHaveBeenLastCalledWith('remote', -4, { sessionId: 's', front: true, input: true, hello: false });
+    await phone('attention:presence', { sessionId: 'x'.repeat(300), front: 'yes' }, phoneCtx({ audienceId: -4 }));
+    expect(presence).toHaveBeenLastCalledWith('remote', -4, { sessionId: null, front: false, input: false, hello: false });
+    await phone('attention:presence', { sessionId: 's', front: true }); // no screen behind it
+    expect(presence).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('which of the last channels a phone may call: exactly what it could before', () => {
   it('the table holds every channel of the group', () => {
     // 12 docComments + 3 theme + 5 appearance + 2 favorites + 2 game + 4 arcade + 4 zoom + platform + commands + 2 ui action + system +
@@ -56,13 +70,15 @@ describe('which of the last channels a phone may call: exactly what it could bef
     // traffic-light icon get-id get-directory answer-close open-detached focus-and-switch) + detach:claim-pending + 8 detach/drag
     // + 16 buddy (buddy:mascot-hit joined with the taskbar-icon buddy, 2026-10-02; the buddy rebuild 2026-10-26 removed
     // subscribe/unsubscribe and added toggle-chat-size) + 6 integrations + 12 remote admin + 9 voice (two desktop-only vocabulary channels) + 14 social
-    expect(entries.length).toBe(129);
+    expect(entries.length).toBe(130);
   });
 
   it('exactly these are open to a phone; everything else is refused from the table', () => {
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
       'appearance:broadcast', 'appearance:get', 'appearance:get-favorite-themes', 'appearance:set',
       'arcade:leaderboard', 'arcade:records', 'arcade:room-ticket', 'arcade:status', 'arcade:submit-score',
+      // A phone says what it shows, so a reply read there is read everywhere (card #232).
+      'attention:presence',
       'commands:list',
       'docComments:add', 'docComments:delete', 'docComments:delete-reply', 'docComments:edit', 'docComments:edit-reply', 'docComments:list',
       'docComments:move', 'docComments:reopen', 'docComments:reply', 'docComments:resolve', 'docComments:unwatch', 'docComments:watch',

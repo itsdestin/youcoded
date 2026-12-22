@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { ChatProvider, useChatDispatch, useChatStore } from '../state/chat-context';
 import { useSessionAttention } from './useSessionAttention';
+import type { SessionSummary } from '../../shared/session-summary-types';
 
 const SESSIONS = [{ id: 's1' }, { id: 's2' }];
 
@@ -11,11 +12,9 @@ function Providers({ children }: { children: React.ReactNode }) {
   return <ChatProvider>{children}</ChatProvider>;
 }
 
-// viewedSessions/activeSessionId are fixed for these cases; the hook mirrors
-// them into a ref, so passing new identities per render is not under test here.
 function useHarness() {
   const dispatch = useChatDispatch();
-  const attention = useSessionAttention(SESSIONS, new Set<string>(['s1']), 's1');
+  const attention = useSessionAttention(SESSIONS, null);
   return { dispatch, attention };
 }
 
@@ -147,17 +146,32 @@ describe('useSessionAttention', () => {
     expect(result.current.attention.get('s1')?.status).toBe('red');
   });
 
-  it('turns a session blue when it stops being the viewed/active one, with no store change', () => {
-    const ids = [{ id: 's1' }];
-    const { result, rerender } = renderHook(
-      ({ active }: { active: string }) => ({ dispatch: useChatDispatch(), attention: useSessionAttention(ids, new Set<string>(), active) }),
-      { wrapper: Providers, initialProps: { active: 's1' } },
-    );
+  const summary = (over: Partial<SessionSummary>) => ({ s1: { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ...over } });
+  const withSummaries = () => renderHook(
+    ({ summaries }: { summaries: Record<string, SessionSummary> | null }) => ({ dispatch: useChatDispatch(), attention: useSessionAttention([{ id: 's1' }], summaries) }),
+    { wrapper: Providers, initialProps: { summaries: null as Record<string, SessionSummary> | null } },
+  );
+
+  it('goes from green to blue with no grey between, though this window hears the turn end before the computer says "ready"', () => {
+    const { result, rerender } = withSummaries();
+    const status = () => result.current.attention.get('s1')?.status;
     act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
     act(() => { result.current.dispatch({ type: 'USER_PROMPT', sessionId: 's1', content: 'go', timestamp: 1 }); });
+    rerender({ summaries: summary({ working: true }) });
     act(() => { result.current.dispatch({ type: 'TRANSCRIPT_TURN_COMPLETE', sessionId: 's1', uuid: 'u', timestamp: 2 } as any); });
-    expect(result.current.attention.get('s1')?.status).toBe('gray');
-    rerender({ active: 'other' });
-    expect(result.current.attention.get('s1')?.status).toBe('blue');
+    expect(status()).toBe('green');
+    rerender({ summaries: summary({ ready: true }) });
+    expect(status()).toBe('blue');
+    rerender({ summaries: summary({}) });
+    expect(status()).toBe('gray');
+  });
+
+  it('stays green while something from the reply still runs, and red wins over both', () => {
+    const { result, rerender } = withSummaries();
+    act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
+    rerender({ summaries: summary({ holding: true }) });
+    expect(result.current.attention.get('s1')?.status).toBe('green');
+    act(() => { result.current.dispatch({ type: 'PERMISSION_REQUEST', sessionId: 's1', toolName: 'Bash', input: { command: 'ls' }, requestId: 'r' }); });
+    expect(result.current.attention.get('s1')?.status).toBe('red');
   });
 });
