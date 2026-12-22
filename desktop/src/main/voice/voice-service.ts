@@ -116,6 +116,8 @@ export class VoiceService {
   private downloading: Promise<void> | null = null;
   /** So a window opening mid-download sees the bar. */
   private downloadState: VoiceReadiness | null = null;
+  /** Every window that pressed Download or asked while it ran: each gets the progress. */
+  private watching = new Set<number>();
 
   constructor(private deps: VoiceServiceDeps) {}
 
@@ -123,7 +125,8 @@ export class VoiceService {
   private get arch(): string { return this.deps.arch ?? process.arch; }
 
   /** Whether the mic can listen, and if not why. */
-  status(): VoiceReadiness {
+  status(webContentsId?: number): VoiceReadiness {
+    if (this.downloading && webContentsId !== undefined) this.watching.add(webContentsId);
     const unsupported = unsupportedReason(this.platform, this.arch);
     // No runtime published for Windows-on-ARM; don't offer a download.
     if (unsupported) return { state: 'unavailable', reason: unsupported };
@@ -134,26 +137,32 @@ export class VoiceService {
 
   /** Progress arrives as `readiness` events; failure rejects with the real reason. */
   download(webContentsId: number): Promise<void> {
-    if (this.downloading) return this.downloading;
+    this.watching.add(webContentsId);
+    if (this.downloading) {
+      if (this.downloadState) this.push(webContentsId, { type: 'readiness', readiness: this.downloadState });
+      return this.downloading;
+    }
+    const tell = (readiness: VoiceReadiness) => { for (const id of this.watching) this.push(id, { type: 'readiness', readiness }); };
     const run = (async () => {
       try {
         // Shown at once: the install may first wait for a Read aloud voice to finish downloading.
         this.downloadState = { state: 'downloading', engine: VOICE_ENGINE_LABEL, sizeMb: this.downloadSizeMb(), percent: 0 };
-        this.push(webContentsId, { type: 'readiness', readiness: this.downloadState });
+        tell(this.downloadState);
         await this.deps.assets.install((p) => {
           const readiness = this.readinessForProgress(p);
           if (!readiness) return;
           // Held for status() mid-download.
           this.downloadState = readiness.state === 'ready' ? null : readiness;
-          this.push(webContentsId, { type: 'readiness', readiness });
+          tell(readiness);
         });
       } catch (e) {
         // The reason travels on the rejection, verbatim.
         this.downloadState = null;
-        this.push(webContentsId, { type: 'readiness', readiness: this.status() });
+        tell(this.status());
         throw e;
       } finally {
         this.downloading = null;
+        this.watching.clear();
       }
     })();
     this.downloading = run;
