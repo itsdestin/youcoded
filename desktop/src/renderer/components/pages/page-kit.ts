@@ -489,14 +489,12 @@ table.yc-table td { padding: 8px; border-bottom: 1px solid var(--edge-dim); }
 }
 `;
 
-/** Page → host: `{ top, bottom }` booleans for which edges hide more; the host fades its frame. */
 export const PAGE_EDGES_MESSAGE = 'youcoded:edges';
 
 /**
- * The kit's script, run after the bootstrap: the select menu, `.yc-switch`, and the scroll fade.
- * The <select> stays on the page (page code reads it, and redraw morphs would strip an added
- * button); only the open list is replaced. Three window listeners; scroll/resize only while open.
- * Dependency-free ES5 in a template literal: no backticks, no other dollar-brace.
+ * The kit's script: select menu, `.yc-switch`, scroll fade. The <select> stays (page code
+ * reads it, redraw morphs would strip an added button). ES5 in a template literal: no
+ * backticks, no other dollar-brace.
  */
 export const PAGE_KIT_JS = `(function(){
   var open = null; // { sel, menu, list, items, active, ta, taAt, raf }

@@ -9,7 +9,6 @@ import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { isClaudeCode } from '../../../shared/session-capabilities';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
 
-/** Only the fields of session.browse()'s row this list reads. */
 interface PastSession {
   sessionId: string;
   name: string;
@@ -18,11 +17,9 @@ interface PastSession {
   lastModified: number;
   flags?: Partial<Record<string, boolean>>;
   provider?: string;
-  /** The project folder is not on this device. */
   missingProject?: boolean;
-  /** The transcript has not synced here yet. */
   notSyncedYet?: boolean;
-  /** Pre-fills the picker if that model exists on THIS device. */
+  /** Pre-fills the picker if this device has that model. */
   lastUsedModel?: import('../../../shared/types').PortableModelRef;
 }
 
@@ -31,14 +28,12 @@ interface Props {
   onCancel: () => void;
 }
 
-/** The floater's recent shelf; search and filters stay in the main window. */
 const MAX_ROWS = 20;
 
 /**
- * Resume from inside the buddy window: the last MAX_ROWS, not the Resume Browser. Shared rules:
- * a native resume always offers the model picker and never auto-launches a stored binding; the
- * lease takeover gate never hard-blocks (resume-lease-gate.ts). Pinned by
- * tests/BuddyResumeList.test.tsx.
+ * Resume in the buddy window: the recent few only. A native resume always offers the model
+ * picker, never auto-launches a stored binding; the takeover gate never hard-blocks
+ * (resume-lease-gate.ts). Pinned by tests/BuddyResumeList.test.tsx.
  */
 export function BuddyResumeList({ onResumed, onCancel }: Props) {
   const [rows, setRows] = useState<PastSession[] | null>(null);
@@ -48,13 +43,11 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
   const [resuming, setResuming] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** Inline: the buddy has no modal layer. */
+  /** No modal layer here. */
   const [takeover, setTakeover] = useState<{ device: string; phase: TakeoverDialogPhase } | null>(null);
   const takeoverResolveRef = useRef<((choice: boolean) => void) | null>(null);
-  // Closing the list declines the takeover.
   useEffect(() => () => { takeoverResolveRef.current?.(false); }, []);
 
-  // Bumping this is the whole retry.
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   const [defaultAlias, setDefaultAlias] = useState('sonnet');
@@ -77,12 +70,11 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         if (cancelled || !d) return;
         setDefaultAlias(d.model ?? 'sonnet');
         setDefaultDangerous(d.skipPermissions ?? false);
-      } catch { /* best-effort: the alias falls back to sonnet */ }
+      } catch { /* the alias falls back to sonnet */ }
     })();
     return () => { cancelled = true; };
   }, [loadAttempt]);
 
-  // Newest first; completed ones are hidden (no "Show complete" switch here).
   const visible = useMemo(() => (rows ?? [])
     .filter((s) => !s.flags?.complete)
     .sort((a, b) => b.lastModified - a.lastModified)
@@ -90,7 +82,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
 
   const askTakeover = useCallback((device: string, phase: TakeoverDialogPhase) =>
     new Promise<boolean>((resolve) => {
-      // A second ask resolves the first as declined, so nothing awaits forever.
+      // So nothing awaits forever.
       takeoverResolveRef.current?.(false);
       takeoverResolveRef.current = resolve;
       setTakeover({ device, phase });
@@ -103,10 +95,8 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
     r?.(answer);
   }, []);
 
-  /** Native rows start with nothing chosen on purpose. */
   const rowChoice = useCallback((s: PastSession): ModelChoice | null => {
     if (s.provider === 'native') return choice?.runtime === 'native' ? choice : null;
-    // Antigravity rows offer no model pick.
     if (s.provider === 'antigravity') return { runtime: 'antigravity' };
     return choice?.runtime === 'claude' ? choice : { runtime: 'claude', alias: defaultAlias };
   }, [choice, defaultAlias]);
@@ -124,14 +114,12 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         claudeSessionId: s.sessionId,
         askTakeover,
         onHandoff: async () => {
-          // No read/draft tab here: hand the conversation to the main window.
           await window.claude.buddy.openMain({ resume: s.sessionId });
           onCancel();
         },
         onWarn: setWarning,
         open: () => createWithAgyNotice(buildSessionCreateArgs({
-        // Use the RESUMING_* constants: main's title feeder must recognise them as placeholders
-        // (shared/session-title.ts).
+        // RESUMING_*: main's title feeder must see placeholders (shared/session-title.ts).
         name: picked.runtime === 'claude' ? RESUMING_CLAUDE : RESUMING_NATIVE,
         cwd: s.projectPath,
         runtime: picked.runtime,
@@ -144,7 +132,6 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       if (!info) { setResuming(null); return; }
       onResumed(info.id);
     } catch (e) {
-      // Cancel on the Antigravity notice is not a failure.
       if (!(e instanceof AgyNoticeDeclined)) setError("Couldn't resume this conversation.");
       setResuming(null);
     }
@@ -196,7 +183,6 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                 <button
                   disabled={!!blocked}
                   onClick={() => {
-                    // A model picked for one conversation must never carry to another.
                     setChoice(null);
                     setExpandedId(expanded ? null : s.sessionId);
                   }}
@@ -227,7 +213,6 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                       value={picked}
                       onSelect={setChoice}
                       prefill={s.lastUsedModel}
-                      // A resume cannot cross runtimes.
                       includeClaude={isClaudeCode(s.provider)}
                       includeNative={s.provider === 'native'}
                       emptyLabel="Choose a model…"
@@ -259,7 +244,6 @@ function basename(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-/** A short date past 7 days: "60w" is unreadable. */
 function relativeTime(ts: number): string {
   const mins = Math.floor((Date.now() - ts) / 60000);
   if (mins < 1) return 'now';
