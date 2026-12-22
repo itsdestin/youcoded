@@ -12,24 +12,11 @@ import { useExpandAllToggle, getInitialExpanded } from '../../hooks/useExpandAll
 import { segmentToToolState, needsUserAnswer } from '../../utils/specialist-cards';
 
 /**
- * Renders a subagent's inline timeline inside the parent AgentView card.
- *
- * Mirrors the main chat view's structure: consecutive tool calls bundle
- * into a tool group rendered as compact rows with the same natural-language
- * titles the main ChatView uses (via `friendlyToolDisplay`) and mini
- * versions of the same status / chevron icons (CheckIcon, FailIcon,
- * BrailleSpinner, ChevronIcon at xs size). Text segments between groups
- * render as prose. Each tool row click-expands to reveal its full
- * ToolBody output on demand.
- *
- * Specialists 1c: a NATIVE specialist's routed permission ask renders HERE —
- * the row flips to the question glyph and grows the same Yes / No / Always
- * buttons a top-level card has — so everything about one helper lives in its
- * Task card (Destin's 1b directive). Steers show as 'note' rows and the
- * child's own reasoning as a collapsed 'thinking' row.
- *
- * The left vertical border frames the nested work visually so a dense
- * subagent (20+ tool calls) doesn't dominate the parent AgentView card.
+ * A subagent's inline timeline inside the parent AgentView card, mirroring the chat: consecutive tool calls form a
+ * group of compact rows with the chat's natural-language titles, text between groups renders as prose, and each
+ * row expands to its ToolBody. A NATIVE specialist's permission ask renders here (the row grows the same buttons);
+ * steers show as 'note' rows and the child's reasoning as a collapsed 'thinking' row. The left border frames the
+ * nested work.
  */
 export function SubagentTimeline({ segments, sessionId, specialistName, suppressAsk = false }: {
   segments: SubagentSegment[];
@@ -222,9 +209,8 @@ const SubagentToolRow = memo(function SubagentToolRow({
   // ToolCards, so subagent rows read like "Reading <file name>" rather than
   // "READ /path/to/config.ts".
   const { label, detail } = friendlyToolDisplay(tool);
-  // needsUserAnswer, not a bare requestId check — a nested password ask
-  // (segment.passwordAsk) is 'awaiting-approval' too but carries no
-  // requestId of its own on this row (coordinator, 2026-09-26).
+  // needsUserAnswer, not a bare requestId check: a nested password ask is 'awaiting-approval' too, with no
+  // requestId of its own on this row.
   const awaiting = needsUserAnswer(segment);
 
   return (
