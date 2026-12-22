@@ -194,6 +194,7 @@
   "pages:video-ping",
   "pages:video-start",
   "pages:video-stop",
+  "pageshare:browse",
   "pageshare:add",
   "pageshare:choose-file",
   "pageshare:discard",

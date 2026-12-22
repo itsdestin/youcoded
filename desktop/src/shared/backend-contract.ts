@@ -571,6 +571,7 @@ export const IPC = {
   PAGESHARE_ADD: 'pageshare:add',
   PAGESHARE_UPDATES: 'pageshare:updates',
   PAGESHARE_LISTING: 'pageshare:listing', // read: the marketplace's own description of the page this one was published as (null when it does not know)
+  PAGESHARE_BROWSE: 'pageshare:browse', // read: every page published in the marketplace, for its Pages tab
   PAGESHARE_STATE: 'pageshare:state', // read: is this page shared, with a link or in the marketplace, and has it changed since
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',

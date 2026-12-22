@@ -13,6 +13,7 @@ import type { InspectAnswer, InspectRequestSource } from '../../../../shared/pag
 import { AddConfirm, AddPaste, AddPopupD1 } from './ShareDesignsR2';
 import { pageShareBridge } from './use-page-share';
 import { refreshPages } from '../use-pages';
+import { askForPagesTab } from '../../marketplace/MarketplacePages';
 
 type Inspected = Extract<InspectAnswer, { ok: true }>;
 type Step = 'menu' | 'paste' | 'confirm' | 'listing';
@@ -133,6 +134,7 @@ export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose:
     onClose();
     dispatch({ type: 'PAGE_CLOSED' });
     dispatch({ type: 'PAGES_VIEW_CLOSED' });
+    askForPagesTab();
     window.dispatchEvent(new Event(OPEN_MARKETPLACE_EVENT));
   };
 
