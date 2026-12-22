@@ -736,6 +736,48 @@ function removeCommentRangeAndReference(doc: Document, id: string, tolerateMissi
 
 // ---- Edit and delete ----
 
+/** Every part that can carry comment marks: the body, notes, headers and footers. */
+function markPartNames(zip: JSZip, relsXml: string | null): string[] {
+  const names = new Set(['word/document.xml']);
+  for (const name of Object.keys(zip.files)) {
+    if (/^word\/(footnotes|endnotes|header[^/]*|footer[^/]*)\.xml$/.test(name)) names.add(name);
+  }
+  // A part under another name is found through its relationship.
+  for (const rel of relsXml === null ? [] : elementsByTag(parseXml(relsXml), 'Relationship')) {
+    const target = rel.getAttribute('Target');
+    if (!target || !/\/(footnotes|endnotes|header|footer)$/.test(rel.getAttribute('Type') ?? '')) continue;
+    const name = target.startsWith('/') ? target.slice(1) : `word/${target}`;
+    if (zip.file(name)) names.add(name);
+  }
+  return [...names];
+}
+
+const MARK_TAGS = ['w:commentRangeStart', 'w:commentRangeEnd', 'w:commentReference'];
+const holdsMark = (xml: string, ids: string[]): boolean =>
+  ids.some((id) => MARK_TAGS.some((tag) => countAttrOccurrences(xml, tag, 'w:id', id) !== 0));
+
+/** Removes every mark of `ids` from every part. A part holding none keeps its original bytes. */
+async function removeMarksEverywhere(archive: LoadedArchive, ids: string[]): Promise<DocxWriteError | null> {
+  const strip = (doc: Document): boolean => {
+    let removed = false;
+    for (const id of ids) while (removeCommentRangeAndReference(doc, id, true)) removed = true;
+    return removed;
+  };
+  if (strip(archive.documentDoc)) archive.documentChanged = true;
+  try {
+    for (const name of markPartNames(archive.zip, archive.relsXmlOriginal)) {
+      if (name === 'word/document.xml') continue;
+      const xml = await readPartBounded(archive.zip, name);
+      if (xml === null || !holdsMark(xml, ids)) continue;
+      const doc = parseXml(xml);
+      if (strip(doc)) writePart(archive.zip, name, true, doc, xml);
+    }
+  } catch (e) {
+    return e instanceof BoundedReadError ? e.error : 'invalid-docx';
+  }
+  return null;
+}
+
 /** Only the paragraphs are replaced: id, author and date stay. The `w14:paraId` is kept because the
  *  other comment parts are keyed on it. */
 function replaceCommentParagraphText(commentsDoc: Document, commentEl: Element, text: string): void {
@@ -1143,15 +1185,15 @@ async function mutateDeleteThread(
   const rootParaId = commentParaIdOf(rootEl);
   if (!rootParaId) return { ok: false, error: 'comment-not-found' };
 
-  // A comment whose range an edit already removed is still deletable: take whichever marks are left.
-  removeCommentRangeAndReference(archive.documentDoc, rawId, true);
-  archive.documentChanged = true;
+  const replies = collectReplyEntries(archive, rootParaId);
+  // Replies written by Word have marks of their own. A mark left behind, in any part, makes Word call the
+  // file damaged. A comment whose range an edit already removed is still deletable.
+  const replyIds = replies.map((el) => el.getAttribute('w:id')).filter((v): v is string => v !== null);
+  const failed = await removeMarksEverywhere(archive, [rawId, ...replyIds]);
+  if (failed) return { ok: false, error: failed };
 
-  for (const replyEl of collectReplyEntries(archive, rootParaId)) {
+  for (const replyEl of replies) {
     const paraId = commentParaIdOf(replyEl);
-    // A reply written by Word has its own range; left behind it triggers Word's "unreadable content".
-    const replyRawId = replyEl.getAttribute('w:id');
-    if (replyRawId !== null) removeCommentRangeAndReference(archive.documentDoc, replyRawId, true);
     removeElement(replyEl);
     if (paraId) {
       removeExtendedEntry(archive.extendedDoc, paraId);
@@ -1169,7 +1211,7 @@ async function mutateDeleteThread(
 }
 
 /** Removes one reply: its `<w:comment>`, its extension entries and, for a reply Word wrote, its own
- *  marks in document.xml. A reply made here has none. The root and other replies are untouched. */
+ *  marks. A reply made here has none. The root and other replies are untouched. */
 async function mutateDeleteReply(
   currentBytes: Buffer,
   args: { id: string; replyId: string }
@@ -1185,11 +1227,10 @@ async function mutateDeleteReply(
   const target = collectReplyEntries(archive, rootParaId)[ordinal - 1];
   if (!target) return { ok: false, error: 'comment-not-found' };
   const paraId = commentParaIdOf(target);
-  // A reply written by Word has its own range; left behind it triggers Word's "unreadable content".
+  // A reply written by Word has marks of its own; left behind they make Word call the file damaged.
   const replyRawId = target.getAttribute('w:id');
-  if (replyRawId !== null && removeCommentRangeAndReference(archive.documentDoc, replyRawId, true)) {
-    archive.documentChanged = true;
-  }
+  const failed = replyRawId === null ? null : await removeMarksEverywhere(archive, [replyRawId]);
+  if (failed) return { ok: false, error: failed };
   removeElement(target);
   archive.commentsChanged = true;
   if (paraId) {
@@ -1409,36 +1450,28 @@ export async function editDocxReply(args: {
     !!comments.find((c) => c.id === args.id)?.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text));
 }
 
-/** No range or reference mark is left for the deleted comment or any reply removed with it. */
-async function noMarksLeft(newBytes: Buffer, originalBytes: Buffer, id: string): Promise<boolean> {
-  const rawId = stripWPrefix(id);
-  if (rawId === null) return false;
-  let documentXml: string | null;
-  let originalCommentsXml: string | null;
-  let newCommentsXml: string | null;
+/** No part holds a mark for any comment that this write removed, or for `alsoId`. */
+async function noMarksLeft(newBytes: Buffer, originalBytes: Buffer, alsoId: string | null): Promise<boolean> {
   try {
     const zip = await JSZip.loadAsync(newBytes);
-    documentXml = await readPartBounded(zip, 'word/document.xml');
-    newCommentsXml = await readPartBounded(zip, 'word/comments.xml');
-    originalCommentsXml = await readPartBounded(await JSZip.loadAsync(originalBytes), 'word/comments.xml');
+    const idsOf = async (archive: JSZip): Promise<string[]> => {
+      const xml = await readPartBounded(archive, 'word/comments.xml');
+      if (xml === null) return [];
+      return elementsByTag(parseXml(xml), 'w:comment')
+        .map((el) => el.getAttribute('w:id'))
+        .filter((v): v is string => v !== null);
+    };
+    const stillThere = new Set(await idsOf(zip));
+    const removed = (await idsOf(await JSZip.loadAsync(originalBytes))).filter((v) => !stillThere.has(v));
+    if (alsoId !== null) removed.push(alsoId);
+    for (const name of markPartNames(zip, await readPartBounded(zip, 'word/_rels/document.xml.rels'))) {
+      const xml = await readPartBounded(zip, name);
+      if (xml !== null && holdsMark(xml, removed)) return false;
+    }
+    return true;
   } catch {
-    return false;
+    return false; // unreadable: fail the check, which rolls back
   }
-  const idsOf = (xml: string | null): Set<string> =>
-    new Set(
-      xml === null
-        ? []
-        : elementsByTag(parseXml(xml), 'w:comment')
-            .map((el) => el.getAttribute('w:id'))
-            .filter((v): v is string => v !== null)
-    );
-  const stillThere = idsOf(newCommentsXml);
-  const removed = [...idsOf(originalCommentsXml)].filter((v) => !stillThere.has(v));
-  if (!removed.includes(rawId)) removed.push(rawId);
-  if (documentXml === null) return true;
-  const xml = documentXml;
-  return removed.every((v) =>
-    ['w:commentRangeStart', 'w:commentRangeEnd', 'w:commentReference'].every((tag) => countAttrOccurrences(xml, tag, 'w:id', v) === 0));
 }
 
 export async function deleteDocxComment(args: {
@@ -1446,8 +1479,11 @@ export async function deleteDocxComment(args: {
   path: string;
   id: string;
 }): Promise<{ ok: true } | { ok: false; error: DocxWriteError }> {
-  return docxWrite<{}>(args, (bytes) => mutateDeleteThread(bytes, args), async (comments, _extra, newBytes, originalBytes) =>
-    (await noMarksLeft(newBytes, originalBytes, args.id)) && !comments.some((c) => c.id === args.id));
+  return docxWrite<{}>(args, (bytes) => mutateDeleteThread(bytes, args), async (comments, _extra, newBytes, originalBytes) => {
+    const rawId = stripWPrefix(args.id);
+    if (rawId === null || comments.some((c) => c.id === args.id)) return false;
+    return noMarksLeft(newBytes, originalBytes, rawId);
+  });
 }
 
 export async function deleteDocxReply(args: {
@@ -1456,8 +1492,9 @@ export async function deleteDocxReply(args: {
   id: string;
   replyId: string;
 }): Promise<{ ok: true } | { ok: false; error: DocxWriteError }> {
-  return docxWrite<{}>(args, (bytes) => mutateDeleteReply(bytes, args), (comments) => {
+  return docxWrite<{}>(args, (bytes) => mutateDeleteReply(bytes, args), async (comments, _extra, newBytes, originalBytes) => {
     const target = comments.find((c) => c.id === args.id);
-    return !!target && !target.replies.some((r) => r.id === args.replyId);
+    if (!target || target.replies.some((r) => r.id === args.replyId)) return false;
+    return noMarksLeft(newBytes, originalBytes, null);
   });
 }
