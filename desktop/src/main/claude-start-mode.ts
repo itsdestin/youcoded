@@ -47,12 +47,13 @@ let rememberedSystemPrompt = '';
 /** The box's own limit. Windows refuses a command line much past this. */
 const SYSTEM_PROMPT_MAX = 20_000;
 
-export function userSystemPrompt(): string {
+/** The one --append-system-prompt value: the app's own note, then the person's box. Empty when there is neither. */
+export function appendedSystemPrompt(appNote: string | undefined): string {
   // Windows re-joins arguments into one command line, and an npm-installed claude.cmd cuts it at a line
-  // break or mangles a double quote.
-  return process.platform === 'win32'
-    ? rememberedSystemPrompt.replace(/\r?\n/g, ' ').replace(/"/g, "'")
-    : rememberedSystemPrompt;
+  // break or mangles a double quote: no break anywhere, the one between the two parts included.
+  const win = process.platform === 'win32';
+  const mine = win ? rememberedSystemPrompt.replace(/\r?\n/g, ' ').replace(/"/g, "'") : rememberedSystemPrompt;
+  return [appNote, mine].filter(Boolean).join(win ? ' ' : '\n\n');
 }
 
 export async function refreshUserSystemPrompt(): Promise<void> {

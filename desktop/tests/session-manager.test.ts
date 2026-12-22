@@ -548,6 +548,28 @@ describe('SessionManager', () => {
     }
   });
 
+  // Windows re-joins the arguments, and an npm-installed claude.cmd cuts the line at a break.
+  it('keeps the appended prompt on one line on Windows', async () => {
+    const settings = path.join(os.homedir(), '.claude', 'settings.json');
+    const before = fs.existsSync(settings) ? fs.readFileSync(settings, 'utf8') : null;
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, JSON.stringify({ systemPrompt: 'Be "brief".\nAnswer in French.' }));
+    const platform = process.platform;
+    try {
+      await manager.primeStartMode(tmpDir);
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      manager.createSession({ name: 'mine', cwd: tmpDir, skipPermissions: false });
+      const args: string[] = mockWorker.send.mock.calls[0][0].args;
+      const told = args[args.indexOf('--append-system-prompt') + 1];
+      expect(told).not.toMatch(/[\r\n"]/);
+      expect(told).toContain("Be 'brief'. Answer in French.");
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      if (before === null) fs.rmSync(settings, { force: true }); else fs.writeFileSync(settings, before);
+      await manager.primeStartMode(tmpDir);
+    }
+  });
+
   // The doc-comments MCP server rides the SAME two flags, one occurrence each (both are variadic;
   // youcoded/docs/cc-dependencies.md). The `mcpServers` key is a fresh random id per deployment, so it is
   // read back from the config file.

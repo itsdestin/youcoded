@@ -17,7 +17,7 @@ import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
-import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode, userSystemPrompt, refreshUserSystemPrompt } from './claude-start-mode';
+import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode, appendedSystemPrompt, refreshUserSystemPrompt } from './claude-start-mode';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
 import { browserRelayAttachment } from './assistant-browser/claude-code-browser-mcp';
@@ -349,7 +349,7 @@ export class SessionManager extends EventEmitter {
       // Not in the box: these helpers need this backend's Node and a local socket. The prompt goes only
       // with the tool it names.
       // One flag for both: a repeated one replaces the earlier.
-      const appended = [box ? undefined : appendPrompt, userSystemPrompt()].filter(Boolean).join('\n\n');
+      const appended = appendedSystemPrompt(box ? undefined : appendPrompt);
       if (appended) args.push('--append-system-prompt', appended);
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);

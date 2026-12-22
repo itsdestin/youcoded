@@ -65,7 +65,7 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
   }
   const sources: Array<{ path: string; name: string; full: string; notUsed?: string; scope?: 'user' }> = [];
   const seen = new Set<string>();
-  // Shown in the pop-up but sending nothing: an empty or unreadable every-project file.
+  // Shown in the pop-up but sending nothing: an unreadable every-project file. An empty one counts as none.
   const silent: ProjectInstructionFile[] = [];
   // First, so it reads as the broadest and yields room to every project file. Not for evaluator fixtures.
   if (!fixtureBoundary) {
@@ -76,7 +76,6 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
       // A home-folder CLAUDE.md that links here must not load a second time.
       seen.add(await fs.realpath(file).catch(() => file));
       if (full.trim()) sources.push({ ...own, full });
-      else silent.push({ ...own, full, text: '', truncated: false });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? 'unknown';
       if (code !== 'ENOENT') silent.push({ ...own, full: '', text: '', truncated: false, unreadable: code });

@@ -55,6 +55,11 @@ describe('the every-project file reaches YouCoded chats', () => {
     expect(mine(await prepareProjectInstructions(work, 20_000, work))).toEqual([]);
   });
 
+  it('an empty file counts as none, so the pop-up still offers to add instructions', async () => {
+    fs.writeFileSync(own, ' \n');
+    expect(mine(await prepareProjectInstructions(work, 20_000))).toEqual([]);
+  });
+
   it('an unreadable file is reported and sends nothing', async () => {
     fs.mkdirSync(own); // a folder where the file should be: reading it fails on every platform
     const files = await prepareProjectInstructions(work, 20_000);
