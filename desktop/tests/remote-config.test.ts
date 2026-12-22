@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { EventEmitter } from 'events';
-import { access } from 'fs/promises';
+import { access, realpath, stat } from 'fs/promises';
 
 // Must mock before importing the module
 vi.mock('fs');
@@ -177,7 +177,21 @@ describe('RemoteConfig', () => {
       vi.mocked(fs.accessSync).mockImplementation(() => { throw new Error('ENOENT'); });
       execFileMock.mockImplementation(() => { throw new Error('spawn brew ENOENT'); });
       vi.mocked(access).mockRejectedValue(new Error('ENOENT'));
+      systemCopy('/usr/bin/tailscale');
     });
+
+    /** What the administrator-owned part of the disk looks like: one tailscale at `at`, leading to `target`. */
+    const systemCopy = (at: string | null, target = at, writable: string[] = []) => {
+      vi.mocked(realpath).mockImplementation((async (p: string) => {
+        if (p !== at) throw new Error('ENOENT');
+        return target;
+      }) as never);
+      vi.mocked(stat).mockImplementation((async (p: string) => (
+        p.startsWith('/mock/home') || writable.includes(p) ? { uid: 1000, mode: 0o775 } : { uid: 0, mode: 0o755 }
+      )) as never);
+    };
+    const DENIED = 'Access denied: checkprefs access denied\n';
+    const NEEDS_PASSWORD = 'Tailscale needs an administrator password to sign in on this computer.';
     afterEach(() => platform(realPlatform));
 
     /** A stand-in `tailscale up`: says `output`, then exits with `code`. */
@@ -203,7 +217,39 @@ describe('RemoteConfig', () => {
         .mockImplementationOnce(() => run(0));
       const { RemoteConfig } = await import('../src/main/remote-config');
       expect(await RemoteConfig.startTailscaleAuth()).toEqual({ url: null });
-      expect(spawnMock.mock.calls[1]).toEqual(['pkexec', [expect.stringContaining('tailscale'), 'up']]);
+      expect(spawnMock.mock.calls[1]).toEqual(['/usr/bin/pkexec', ['/usr/bin/tailscale', 'up']]);
+    });
+
+    // The app's PATH starts with folders the person (and anything running as them) can write to.
+    it('never runs a tailscale from the person\'s own folders as administrator', async () => {
+      platform('linux');
+      spawnMock.mockImplementationOnce(() => run(1, DENIED)).mockImplementationOnce(() => run(0));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      vi.spyOn(RemoteConfig, 'resolveTailscalePath').mockReturnValue('/mock/home/.local/bin/tailscale');
+      await RemoteConfig.startTailscaleAuth();
+      expect(spawnMock.mock.calls[1]).toEqual(['/usr/bin/pkexec', ['/usr/bin/tailscale', 'up']]);
+    });
+
+    it.each([
+      ['there is no system copy', () => systemCopy(null)],
+      ['the folder it sits in can be written by others', () => systemCopy('/usr/local/bin/tailscale', '/usr/local/bin/tailscale', ['/usr/local/bin'])],
+      ['it leads to a file in the person\'s own folders', () => systemCopy('/usr/local/bin/tailscale', '/mock/home/.local/bin/tailscale')],
+    ])('asks for no password at all when %s', async (_why, disk) => {
+      platform('linux');
+      disk();
+      spawnMock.mockImplementationOnce(() => run(1, DENIED));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      expect(await RemoteConfig.startTailscaleAuth()).toEqual({ url: null, error: NEEDS_PASSWORD, details: DENIED });
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs a snap install through snap itself', async () => {
+      platform('linux');
+      systemCopy('/snap/bin/tailscale', '/usr/bin/snap');
+      spawnMock.mockImplementationOnce(() => run(1, DENIED)).mockImplementationOnce(() => run(0));
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      await RemoteConfig.startTailscaleAuth();
+      expect(spawnMock.mock.calls[1]).toEqual(['/usr/bin/pkexec', ['/usr/bin/snap', 'run', 'tailscale', 'up']]);
     });
 
     it('a refused password reads as one sentence, never an exit code', async () => {

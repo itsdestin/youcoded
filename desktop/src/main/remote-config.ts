@@ -1,5 +1,6 @@
 import fs from 'fs';
-import { access } from 'fs/promises';
+import { access, realpath, stat } from 'fs/promises';
+import path from 'path';
 import bcrypt from 'bcryptjs';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
@@ -55,6 +56,34 @@ function runSignIn(cmd: string, args: string[], waitMs: number): Promise<{ url: 
     // No link and still running: it may already be signed in.
     const timer = setTimeout(() => done(null, 0), waitMs);
   });
+}
+
+// What may be run as administrator is looked for only here, never on PATH: the app puts the person's own writable
+// folders (~/.local/bin and others) ahead of /usr/bin, and anything there could pose as Tailscale.
+const ADMIN_TAILSCALE_PATHS = ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale', '/snap/bin/tailscale'];
+const PKEXEC = '/usr/bin/pkexec';
+
+/** True when only the administrator can change `file`: it and every folder above it. */
+async function onlyAdminCanChange(file: string): Promise<boolean> {
+  for (let p = file; ; p = path.posix.dirname(p)) {
+    const st = await stat(p);
+    if (st.uid !== 0 || (st.mode & 0o022) !== 0) return false;
+    if (path.posix.dirname(p) === p) return true;
+  }
+}
+
+/** pkexec's arguments for `tailscale up`, or null when no installed copy is safe to run that way. */
+async function adminTailscaleUp(): Promise<string[] | null> {
+  for (const found of ADMIN_TAILSCALE_PATHS) {
+    try {
+      const target = await realpath(found);
+      // The folder it was found in (who can repoint it) and the file it leads to, which is what runs.
+      if (!(await onlyAdminCanChange(path.posix.dirname(found))) || !(await onlyAdminCanChange(target))) continue;
+      // A snap's command is a link to snap itself, which has to be told which program.
+      return path.posix.basename(target) === 'snap' ? [target, 'run', 'tailscale', 'up'] : [target, 'up'];
+    } catch { /* benign: not installed there */ }
+  }
+  return null;
 }
 
 /** Tailscale's own BackendState values, mapped to the three states a user can act on. */
@@ -306,12 +335,14 @@ export class RemoteConfig {
     // one run; nothing about the computer's permissions is changed.
     const refused = process.platform === 'linux' && result.code !== 0 && !result.url
       && /access denied|use 'sudo|must be (run as )?root/i.test(result.output);
+    // Not tsPath: see ADMIN_TAILSCALE_PATHS.
+    const admin = refused ? await adminTailscaleUp() : null;
     // Long enough to type a password.
-    if (refused) result = await runSignIn('pkexec', [tsPath, 'up'], 120_000);
+    if (admin) result = await runSignIn(PKEXEC, admin, 120_000);
 
     if (result.url || result.code === 0) return { url: result.url };
     // 126 and 127 are pkexec's "dismissed" and "not authorised"; -1 is pkexec missing.
-    const noPermission = refused && (result.code === 126 || result.code === 127 || result.code === -1);
+    const noPermission = refused && (!admin || result.code === 126 || result.code === 127 || result.code === -1);
     return {
       url: null,
       error: noPermission ? 'Tailscale needs an administrator password to sign in on this computer.' : "Tailscale couldn't sign in.",
