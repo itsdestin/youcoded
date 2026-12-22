@@ -358,7 +358,7 @@ describe('UpdatePanel — the update button after a failure', () => {
     });
 
     it('a launch that failed is still called a launch failure', async () => {
-      (window as any).claude.update.launch = vi.fn().mockResolvedValue({ success: false, error: 'dmg-corrupt' });
+      (window as any).claude.update.launch = vi.fn().mockResolvedValue({ success: false, error: 'spawn-failed' });
       await clickUpdate({ cached: true });
       fireEvent.click(await screen.findByRole('button', { name: /launch installer/i }));
 
@@ -541,7 +541,7 @@ describe('UpdatePanel — the update button after a failure', () => {
     });
 
     it('shows no command block on platforms that never send one', async () => {
-      await launchWith({ success: false, error: 'dmg-corrupt' });
+      await launchWith({ success: false, error: 'spawn-failed' });
 
       expect(await screen.findByText("The installer didn't start.")).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /run in terminal/i })).toBeNull();
@@ -585,7 +585,7 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
   });
 
   it('a Restart that fails for no installer reason is not called an installer failure; it shows the general error with the real text', async () => {
-    mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockRejectedValue(new Error("Error invoking remote method 'update:restart-to-update': Error: network-failed: could not confirm this release is still current")) });
+    mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockRejectedValue(new Error("Error invoking remote method 'update:restart-to-update': Error: spawn-failed: the update could not be prepared for installing")) });
     render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
     fireEvent.click(await screen.findByRole('button', { name: /restart to update/i }));
     expect(await screen.findByText("Couldn't restart to update.")).toBeInTheDocument();
@@ -595,7 +595,28 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
     expect(screen.getByRole('button', { name: /diagnose/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
     fireEvent.click(screen.getByText('Details'));
-    expect(screen.getByText(/could not confirm this release is still current/)).toBeInTheDocument();
+    expect(screen.getByText(/could not be prepared for installing/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['check-unreachable', "Couldn't reach GitHub to check this update. The download is saved."],
+    ['appimage-not-writable', "YouCoded is in a folder it can't change, so the update couldn't be installed."],
+    ['dmg-corrupt', "macOS couldn't open the installer."],
+    ['file-missing', 'The downloaded update is no longer on this computer.'],
+    ['unsupported-platform', "This copy of YouCoded can't install updates itself."],
+  ])('a Restart that fails with %s says so, never "Couldn\'t restart to update"', async (code, sentence) => {
+    mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockRejectedValue(new Error(`${code}: detail`)) });
+    render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
+    fireEvent.click(await screen.findByRole('button', { name: /restart to update/i }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+  });
+
+  it('a check GitHub never answered can be tried again', async () => {
+    mountApi({ supported: true, enabled: true }, { download: vi.fn().mockRejectedValue(new Error('check-unreachable: could not fetch the signed release file')) });
+    render(<UpdatePanel open onClose={() => {}} updateStatus={{ current: '1.1.1', latest: '1.1.2', update_available: true, download_url: 'http://x' } as never} />);
+    fireEvent.click(await screen.findByRole('button', { name: /update now/i }));
+    expect(await screen.findByText("Couldn't reach GitHub to check this update. The download is saved.")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
   });
 
   it('a Restart that fails with a code that has its own sentence keeps that sentence', async () => {
