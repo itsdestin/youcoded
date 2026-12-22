@@ -234,7 +234,8 @@ export class ChatMover {
       // WHY the same from a third device: the device that had the chat is asked to take it back, naming the entry the other one wrote; otherwise the chat ends up on a device that cannot run it. `ref` names the hold, so that device
       // knows whether the chat was open there (and so whether to open it again).
       else if (!check && !taken.ok && taken.reason === 'cannot-start' && p.held && p.held.device !== 'here') {
-        const back = await this.askRole(p.held.device, chat, 'take', false, { from: target, lease: taken.lease ?? NONE, prov: p.prov ?? NONE, ref: p.held.owner, tries: 1 });
+        // WHY the ordinary number of tries: the device may first wait up to NEWS_WAIT_MS to hear of the other's entry, and one short try gave up before that and then told it not to commit
+        const back = await this.askRole(p.held.device, chat, 'take', false, { from: target, lease: taken.lease ?? NONE, prov: p.prov ?? NONE, ref: p.held.owner });
         if (!back.ok) this.#o.log?.('move-take-back-failed', { reason: back.reason });
       }
     } finally { stopKeeping(); this.#asking.delete(chat); }

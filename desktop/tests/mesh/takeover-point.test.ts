@@ -79,7 +79,50 @@ describe('the takeover point', () => {
     A.setOwn([u1, a1, u2, half]); B.setOwn([u1, a1, u2, half]);
     A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
     await B.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
-    expect(([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines).toBe(2); // as before: neither the half reply nor its question
+    expect(([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines).toBe(3); // the question, never the half reply
+  });
+  // ---- an old seal the holder has written past (a move that failed after sealing)
+  /** A holds `copies` (by generation), B holds the same, and A's seal names the first `lines` lines of `sealedOf`. B then moves with no copy named. */
+  const afterSeal = async (copies: Buffer[][], sealedOf: Buffer[], lines: number, onB: Buffer[][] = copies) => {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    copies.forEach((c, gen) => A.setOwn(c, gen));
+    const claim = A.write(CHAT, await claimBody(A.id, CHAT, sealedOf, true), []);
+    A.write(CHAT, { kind: 'seal', lease: claim.entry.id, lines, hash: rawHashAt(sealedOf, lines) as string, replyEndLines: lines } as never);
+    n.syncAll();
+    for (const [gen, c] of onB.entries()) B.held.set(`0:${gen}`, { writer: 0, gen, lines: [...c] });
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true, finalWaitMs: 600 });
+    return [...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number; atHash: string };
+  };
+  const older = [u1, a1, L.user('an older branch'), L.assistantText('long ago', 'msg_o'), L.user('older still'), L.assistantText('more', 'msg_p'), L.user('and more')];
+  const sealedCopy = [u1, a1, u2, a2];
+  it('a longer copy that does not hold the sealed lines never sets the seal aside: the move waits for the sealed copy', async () => {
+    await expect(afterSeal([older, sealedCopy], sealedCopy, 4, [older, sealedCopy.slice(0, 2)])).rejects.toThrow('checking');
+  });
+  it('the sealed copy is found behind an unrelated copy', async () => {
+    const take = await afterSeal([older.slice(0, 2), sealedCopy], sealedCopy, 4);
+    expect([take.atLines, take.atHash]).toEqual([4, rawHashAt(sealedCopy, 4)]);
+  });
+  it('a seal that is set aside stays the least that is kept', async () => {
+    // the reply the seal named went on with another block: by the ordinary rule alone it is unfinished, and the cut would fall inside what was sealed
+    const wentOn = [...sealedCopy, L.assistantText('and a taxi', 'msg_2')];
+    const take = await afterSeal([wentOn], sealedCopy, 4);
+    expect(take.atLines).toBe(4);
+  });
+  it('after the seal is set aside the point is taken from the copy that holds the sealed lines, not from a longer unrelated one', async () => {
+    const wentOn = [...sealedCopy, L.user('and the car'), L.assistantText('the small one', 'msg_3')];
+    const take = await afterSeal([older.concat(L.assistantText('x', 'msg_q'), L.user('y')), wentOn], sealedCopy, 4);
+    expect([take.atLines, take.atHash]).toEqual([5, rawHashAt(wentOn, 5)]);
+  });
+  it('when the holder never wrote a copy of its own, the copy holding what it was handed is used, not whichever is listed first', async () => {
+    const full = [u1, a1, u2, a2];
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, L.assistantText('another try', 'msg_z')], 0); A.setOwn(full, 1);
+    A.write(CHAT, await claimBody(A.id, CHAT, full, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true, final: { v: '', lines: 4, hash: rawHashAt(full, 4) as string } });
+    n.syncAll();
+    await A.hc.takeOver(CHAT, { reason: 'chip', knowing: true });   // B's program would not start: A takes the chat back
+    const points = [...A.entries.values()].filter((e) => e.body?.kind === 'takeover').map((e) => e.body as { atLines: number; atHash: string });
+    expect(points.map((p) => [p.atLines, p.atHash])).toEqual([[4, rawHashAt(full, 4)], [4, rawHashAt(full, 4)]]);
   });
   // With no confirmed finished reply the cut is right after the LAST REAL PROMPT: nothing the old device may still be writing crosses.
   const cutFor = async (own: Buffer[]): Promise<number> => {

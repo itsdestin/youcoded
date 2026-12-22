@@ -24,6 +24,8 @@ export interface ReplicatorCrypto {
   /** Is this device on the roster (and not removed)? Distinguishes "cannot judge yet" from "wrong signature". */
   knows(device: Buffer): boolean;
   verify(device: Buffer, msg: Buffer, sig: Buffer): boolean;
+  /** Was this message signed by a device that is or EVER was on the roster? For records this device saved earlier; absent = only the two above. */
+  verifyFormer?(device: Buffer, msg: Buffer, sig: Buffer): boolean;
 }
 
 export type VersionDescriptor = Omit<IntroBody, 'sig'>;
@@ -96,7 +98,7 @@ export class InterimDirectory implements VersionDirectory {
           if (!raw) { bad++; continue; }
           const body = parseIntroBody(decode(raw));
           if (body.version.toString('hex') !== name) throw new Error('intro filed under another name');
-          if (this.check(body) === 'ok') { if (!kept) kept = body; } else { bad++; reportFailure({ what: 'trust a saved version announcement (it fails its checks and is ignored)', where: 'mesh.replicator.directory' }); }
+          if (this.check(body, true) === 'ok') { if (!kept) kept = body; } else { bad++; reportFailure({ what: 'trust a saved version announcement (it fails its checks and is ignored)', where: 'mesh.replicator.directory' }); }
         } catch (cause) { bad++; reportFailure({ what: 'read a saved version announcement (it is ignored)', cause, where: 'mesh.replicator.directory' }); }
       }
       if (kept) { this.#byWire.set(name, kept); this.#claimed.set(name, { b: kept, saved: Promise.resolve() }); this.count(kept); if (bad > 0) await this.saveIntro(kept).catch((cause: unknown) => reportFailure({ what: 'rewrite a damaged copy of a version announcement', cause, where: 'mesh.replicator.directory' })); }
@@ -115,11 +117,14 @@ export class InterimDirectory implements VersionDirectory {
     if (b.parent !== null && !(b.token as string).startsWith(`${b.writer.toString('hex')}:`)) return 'bad-token';
     return 'ok';
   }
-  private check(b: IntroBody): 'ok' | AcceptResult {
+  /** `saved`: read back from this device's own disk. WHY a device removed SINCE still counts then (found by the random-moves simulator): the announcement was accepted while it was a member, and refusing it at the next
+   *  start hid every copy that device had written, so its chats were listed with nothing in them. What arrives now from a removed device is still refused. */
+  private check(b: IntroBody, saved = false): 'ok' | AcceptResult {
     if (b.parent !== null && !b.version.equals(deriveForkId(b.parent, b.forkLine as number, (b.forkHash as Buffer).toString('hex'), b.token as string))) return 'bad-fork-id';
     const bound = this.bindingOk(b); if (bound !== 'ok') return bound;
-    if (!this.crypto.knows(b.writer)) return 'unknown-writer';
     const { sig, ...d } = b;
+    if (saved && this.crypto.verifyFormer?.(b.writer, introMessage(d), sig)) return 'ok';
+    if (!this.crypto.knows(b.writer)) return 'unknown-writer';
     return this.crypto.verify(b.writer, introMessage(d), sig) ? 'ok' : 'bad-signature';
   }
 

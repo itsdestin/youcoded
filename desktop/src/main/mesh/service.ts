@@ -458,9 +458,12 @@ export class MeshService {
   #recovery: Promise<void> = Promise.resolve();
   /** Chats whose file on this device has a fresh session id (placed BESIDE an older file): chat -> file, and file -> chat. Loaded from `<mesh>/placed` before the feed starts. */
   readonly #boundFile = new Map<string, string>();
+  /** The takeover each followed file was adopted under (mirrors the adoption notes, so it survives a restart). */
+  readonly #boundUnder = new Map<string, string>();
   readonly #boundChat = new Map<string, string>();
   #unregAliases: (() => void) | null = null;
   /** Chats this device has just stopped hosting whose own session has not been ended yet: their placed file still stands for the chat until the hand-over has ended it. */
+  readonly #endOwed = new Set<string>();   // chats this device stopped hosting whose session it has not yet been told to end (noteHostRow)
   readonly #leaving = new Set<string>();
   /** Does the control log say the chat runs on THIS device (or is it being handed away right now)? */
   private runsHere(chat: string): boolean { return !!this.#hostEntries.get(chat) || this.#leaving.has(chat); }
@@ -657,7 +660,7 @@ export class MeshService {
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
     this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
-    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
+    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
     this.roster.flagged.clear();
     this.keys.forget();
@@ -1117,7 +1120,7 @@ export class MeshService {
       store, link, dir: path.join(this.dir, 'replicator'), setId,
       // WHY (joining two sets): a chat version's id is derived from the set id it was first copied under, so this set must also accept ids derived from every set it has absorbed
       legacySetIds: () => legacySetIds(this.roster.entries, this.roster.verified as import('./crypto/roster').RosterVerifier | null),
-      crypto: { self: id.deviceId, sign: (m) => signWith(id, m), knows: (d) => this.roster.signKeyFor(d) !== undefined, verify: (d, m, sig) => { const k = this.roster.signKeyFor(d); return !!k && verifySig(k, m, sig); } },
+      crypto: { self: id.deviceId, sign: (m) => signWith(id, m), knows: (d) => this.roster.signKeyFor(d) !== undefined, verify: (d, m, sig) => { const k = this.roster.signKeyFor(d); return !!k && verifySig(k, m, sig); }, verifyFormer: (d, m, sig) => { const k = this.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); } },
       devices: () => this.roster.activeDevices().map((d) => d.deviceId).filter((d) => !d.equals(id.deviceId)), 
       discoveryMs: this.o.headsEveryMs,
       clock: this.#clock,
@@ -1151,7 +1154,7 @@ export class MeshService {
       for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); this.#aliasOf.set(`claude-code:${path.basename(a.dest, '.jsonl')}`, a.chat); this.#aliasFile.set(path.basename(a.dest, '.jsonl'), a.dest); this.#placedAt.set(path.basename(a.dest, '.jsonl'), a.at); }   // (the newest takeover's file wins)
       // WHY the newest of the two: a file adopted after the last placement is the chat's file; a placement made after the adoption wins again (its journal is newer)
       const placedAt = new Map<string, number>(); for (const a of await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) placedAt.set(a.chat, Math.max(placedAt.get(a.chat) ?? 0, a.at));
-      for (const a of await loadAdoptions(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) { if (a.at > (placedAt.get(a.chat) ?? 0)) this.#boundFile.set(a.chat, a.file); this.#foldedStrays.add(`claude-code:${path.basename(a.file, '.jsonl')}`); }
+      for (const a of await loadAdoptions(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) { if (a.at > (placedAt.get(a.chat) ?? 0)) { this.#boundFile.set(a.chat, a.file); if (a.under) this.#boundUnder.set(a.chat, a.under); } this.#foldedStrays.add(`claude-code:${path.basename(a.file, '.jsonl')}`); }
       for (const [chat, file] of this.#boundFile) this.#boundChat.set(file, chat);
       this.#unregAliases?.(); this.#unregAliases = registerChatAliases({
         // WHY only while the control log says the chat runs HERE (review): a placed-beside file of a chat that now runs on another device must not pass for that chat on this one, or its rows, pins and renames would be
@@ -1349,7 +1352,8 @@ export class MeshService {
       }
       // WHY (run 12): a transcript placed over the chat's own file (or an own file kept as it is) makes THAT file the one the app resumes; an older binding (to a placed-beside or adopted file of an earlier stay) would make the feed
       // follow the wrong file and write its stale lines into the new version.
-      if ((r.outcome === 'placed' || r.outcome === 'kept-own-file' || r.outcome === 'already-placed') && !('beside' in r && r.beside) && this.#boundFile.has(chat) && this.#boundFile.get(chat) !== r.file) await this.bindChatFile(chat, r.file);
+      // EXCEPT a file adopted under THIS takeover (found by the random-moves simulator): it is the session's own newer file, and every app restart runs this again. Going back dropped each turn since the move at the next move.
+      if ((r.outcome === 'placed' || r.outcome === 'kept-own-file' || r.outcome === 'already-placed') && !('beside' in r && r.beside) && this.#boundFile.has(chat) && this.#boundFile.get(chat) !== r.file && this.#boundUnder.get(chat) !== key) await this.bindChatFile(chat, r.file);
       if (r.outcome === 'placed') {
         // the feed now writes this device's lines of the chat into the child version (and ingests the placed file, which the child already holds)
         await this.#feed?.rebind(chat);
@@ -1386,7 +1390,11 @@ export class MeshService {
     // WHY forgotten when the chat leaves (review): a native chat keeps its session id across moves, so the NEXT time it comes back the one-tab check must run again
     if (mine) this.#leaving.delete(chat); else if (before) this.#leaving.add(chat);
     if (before && !mine) for (const k of [...this.#adopted]) if (k.endsWith(`|${chat}`)) this.#adopted.delete(k);
-    if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) { this.#watching?.router.chatMoved(v); this.#metaRev.delete(v); /* WHY: the counter only means something while this device runs the chat; a moved chat's would stay for ever */ } if (host) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve()); }
+    if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) { this.#watching?.router.chatMoved(v); this.#metaRev.delete(v); /* WHY: the counter only means something while this device runs the chat; a moved chat's would stay for ever */ } }
+    // WHY remembered until ANOTHER device is named (found by the random moves test): while two takeovers are being settled the log can name no host for a moment. Ending the session only on a direct
+    // "me" to "someone else" step left this device running a chat that had moved away (a "Continue here" made while offline, after the chat had moved elsewhere).
+    if (mine) this.#endOwed.delete(chat); else if (before) this.#endOwed.add(chat);
+    if (!mine && host && this.#endOwed.delete(chat)) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve());
   }
   private async loadSettings(): Promise<void> {
     const raw = await readFileIfExists(path.join(this.dir, 'mesh-settings.json'));
@@ -1779,10 +1787,11 @@ export class MeshService {
         if (!asked && !on) return { refuse: true };
         return { talkOnly: true, note: talkOnlyNote(this.#talkAsked.get(c) ?? null), ...(on ? {} : { after: () => this.writeTalkOnly(c, true) }) };
       },
-      // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
+      // WHY the followed file first (found by the random-moves simulator): it is where the last session wrote. Then the fresh id a transcript was placed under BESIDE an older file (become-host.ts `beside`), then the chat's own.
+      // The other two are what the chat was FIRST resumed from here: starting on one of those forgot every turn since.
       log: (e, f) => this.o.log(e, f ?? {}),
       afterStart: (c) => { const s = meshHost()?.sessionIdForChat(c) ?? undefined; meshWatcher()?.closeWatchesOf?.(c, s); if (s) this.shownHere(c, s); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
-      sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
+      sessionIdOf: (c) => { const st = this.hostStatus(c); return this.placedSessionOf(c) ?? (st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1)); },
     }, chat);
   }
   /** This device's final transcript of a chat it runs: the version the chat feed writes into, its lines and the chain value at that count. Null when this device holds none. */
@@ -2416,8 +2425,12 @@ export class MeshService {
     // WHY exact matches only: the chat whose bound file, followed file, or own id-named file IS the started-on file (no prefix-stripped ids, so two kinds of chat can never collide)
     const hits = new Set<string>();
     for (const [c, f] of this.#boundFile) if (f === startedOn) hits.add(c);
-    for (const c of this.#hostEntries.keys()) if (this.#feed?.pathOf(c) === startedOn) hits.add(c);
-    for (const c of this.#hostEntries.keys()) if (c === `claude-code:${path.basename(startedOn, '.jsonl')}`) hits.add(c);
+    // WHY the binding answers alone when there is one (found by the random-moves simulator): after a restart an earlier session file can have been claimed as a hidden chat of its own (#foldedStrays). Counting it made two
+    // owners, the new file was followed by neither, and everything typed from then on was on no screen.
+    if (hits.size === 0) {
+      for (const c of this.#hostEntries.keys()) if (this.#feed?.pathOf(c) === startedOn && !this.#foldedStrays.has(c)) hits.add(c);
+      for (const c of this.#hostEntries.keys()) if (c === `claude-code:${path.basename(startedOn, '.jsonl')}` && !this.#foldedStrays.has(c)) hits.add(c);
+    }
     if (hits.size !== 1) return;
     const chat = [...hits][0];
     if (!this.runsHere(chat) || this.#boundFile.get(chat) === file) return;
@@ -2440,7 +2453,9 @@ export class MeshService {
   }
   private async bindChatFileNow(chat: string, file: string): Promise<void> {
     // WHY saved BEFORE the maps change: a restart must find the same file bound (the placement journals only know the placed file) ...
-    await saveAdoption(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'), { v: 1, chat, file, at: this.now() });
+    const under = this.#hostEntries.get(chat);
+    await saveAdoption(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'), { v: 1, chat, file, at: this.now(), ...(under ? { under } : {}) });
+    if (under) this.#boundUnder.set(chat, under); else this.#boundUnder.delete(chat);
     // ... and the maps change and the feed forgets the chat's old file in one step with no wait between: a look at the new file in between would find the chat still followed at its old file and read the new one as a second copy of it
     const old = this.#boundFile.get(chat); if (old) this.#boundChat.delete(old);
     this.#boundFile.set(chat, file); this.#boundChat.set(file, chat);

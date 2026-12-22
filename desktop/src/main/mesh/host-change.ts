@@ -77,10 +77,69 @@ export class HostChange {
   }
 
   // ---------------------------------------------------------------- actions
-  async #heldPast(chat: string, hostHex: string | null, lines: number): Promise<boolean> {
-    for (const c of (await this.copies(chat)).filter((x) => x.writer === hostHex)) if (await carriedOn(this.#d.store, c.local, lines, chat.startsWith('native:') ? 'native' : 'claude-code')) return true;
-    return false;
+  /** The longest copy of the holder's (null: of anyone's) that holds the first `lines` lines with this hash, or undefined. WHY the hash: an unrelated copy (an older branch of the same chat) may be longer, and says nothing about a seal. */
+  async #holding(chat: string, hostHex: string | null, seal: { lines: number; hash: string }): Promise<{ copy: Copy; lines: number } | undefined> {
+    let best: { copy: Copy; lines: number } | undefined;
+    for (const c of (await this.copies(chat)).filter((x) => hostHex === null || x.writer === hostHex)) {
+      const n = (await this.#d.store.head(c.local)).lines;
+      if (n >= seal.lines && (!best || n > best.lines) && (await this.#d.store.hashAt(c.local, 0, seal.lines)) === seal.hash) best = { copy: c, lines: n };
+    }
+    return best;
   }
+  /** Which of the holder's copies a takeover takes its point from, with what bounds that point. Waits for a named or sealed head; throws by name when there is nothing to take. */
+  async #copyToTakeFrom(chat: string, mv: { host?: unknown; hostEntry?: string | null }, entries: ParsedEntry[], o: { reason?: string; final?: FinalCopy; finalWaitMs?: number }): Promise<{ copy: Copy; sealed: number | null; handed: number | null }> {
+    // the takeover point: the last finished reply of the host's copy in THIS device's store
+    const hostHex = typeof mv.host === 'string' ? mv.host : null;
+    const hostBody = mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null;
+    // WHY the host's NEWEST (longest) copy, not "the first copy by that device" (run 10) and not "the copy its takeover made" (run 11: a host whose runtime file stopped being a pure extension holds a second, longer version; the
+    // takeover's own copy is the shorter, older one, so a point taken from it resumed the chat without the newest turns). A tie goes to the copy the control log's host entry made.
+    const all = await this.copies(chat);
+    let copy: Copy | undefined; let best = -1;
+    // WHY exact when the old host named its final transcript (run 11: "the longest copy" is a guess, and a copy still arriving looks shorter): the takeover waits for THAT version, with at least that many lines and the same
+    // chain value at that count, and takes its point from it. Never from anything shorter. It never arriving is the move's normal failure ("still checking"), with nothing written.
+    // WHY the seal when no copy is named (one writer per chat): a MOVE (reason 'chip') whose answer carried no final copy still has the holder's durable seal in the log; the takeover waits for exactly that head, the same
+    // way. A Continue-here (any other reason) never waits for a seal: its holder may be gone, and it must never be a hard block (it proceeds from the best head it holds, below).
+    let sealed: { lines: number; hash: string } | null = null;
+    let atLeast = 0;   // the lines of a seal that was set aside: still the least that is kept
+    const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    // WHY no wait for a seal that has not shown up (found by the full suite; this replaces a 3 s wait added in the review round): the holder writes a seal ONLY when it also names its final copy in the answer (the same code in
+    // move-chat.ts), so a move that carries no named copy has no seal coming, either from an older build or from a holder with no file. Waiting could only add delay and still end in the older rule below. The seal
+    // lookup stays for a move whose answer was lost or whose caller names no copy: if the seal is already here, its point is used.
+    if (!o.final && o.reason === 'chip') { const s = await this.#d.ctl.currentSeal(chat, this.#d.roster.decideView()); if (s) sealed = { lines: s.lines, hash: s.hash }; }
+    if (o.final || sealed) {
+      const f = o.final ?? { v: '', ...sealed! };
+      const until = now() + (o.finalWaitMs ?? FINAL_WAIT_MS);
+      for (;;) {
+        // a named copy is looked for by its version; a seal names no version, so any copy the host wrote that holds the sealed lines will do
+        let c: Copy | undefined;
+        if (f.v) {
+          c = (await this.copies(chat)).find((x) => toHex(x.wire) === f.v);
+          if (c && !((await this.#d.store.head(c.local)).lines >= f.lines && (await this.#d.store.hashAt(c.local, 0, f.lines)) === f.hash)) c = undefined;
+        } else c = hostHex ? (await this.#holding(chat, hostHex, f))?.copy : undefined;
+        if (c) {
+          copy = c;
+          // WHY a seal is dropped once the holder's copy has gone past it (a move that failed after sealing, then more turns): the newer turns come too, by the ordinary rule. Only for a seal found in the log: a head the
+          // holder names in this move is current by definition. If the newer lines never reached this device, nothing here can know of them: the copy it holds is all any rule could take, and the rest stays with the holder.
+          if (!o.final && sealed && await carriedOn(this.#d.store, c.local, sealed.lines, chat.startsWith('native:') ? 'native' : 'claude-code')) { atLeast = sealed.lines; sealed = null; }
+          break;
+        }
+        if (now() >= until) { this.#d.log?.('takeover-final-missing', { lines: f.lines, sealed: !o.final }); throw new Error('checking: the old host\'s final copy of the chat has not arrived yet'); }
+        await sleep(250);
+      }
+    }
+    if (!copy) for (const c of all.filter((x) => x.writer === hostHex)) {
+      const n = (await this.#d.store.head(c.local)).lines;
+      const named = !!mv.hostEntry && this.#d.rep.describe(c.wire)?.token === `${hostHex}:${mv.hostEntry}`;
+      if (n > best || (n === best && named)) { best = n; copy = c; }
+    }
+    // WHY not just any copy when the holder wrote none (it took the chat and never ran it): the one that holds what it was handed, so a take-back never goes by an unrelated branch
+    if (!copy && hostBody?.kind === 'takeover') { const t = hostBody as TakeoverBody; copy = (await this.#holding(chat, null, { lines: t.atLines, hash: t.atHash }))?.copy; }
+    copy ??= all[0];
+    // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
+    if (!copy) throw new Error('checking');
+    return { copy, sealed: sealed?.lines ?? null, handed: Math.max(atLeast, hostBody?.kind === 'takeover' ? (hostBody as TakeoverBody).atLines : 0) || null };
+  }
+
   /** "Continue here" / the chip: make THIS device the host. The point is this device's last finished reply of the host's copy. Throws by name when it must not. */
   async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: FinalCopy; finalWaitMs?: number } = {}): Promise<string> {
     const d = await this.decision(chat);
@@ -95,49 +154,12 @@ export class HostChange {
     const ownHost = (e: ParsedEntry): boolean => (e.body?.kind === 'claim' ? e.body.host : e.body?.kind === 'takeover' ? e.body.to : '') === this.#self;
     // rule 4: the host entry taken over, and every host entry of this device that is still a tip
     const parent = [...new Set([...(mv.hostEntry ? [mv.hostEntry] : []), ...hostEntries.filter((e) => ownHost(e) && !named.has(e.idHex)).map((e) => e.idHex)])].sort();
-    // the takeover point: the last finished reply of the host's copy in THIS device's store
+    const { copy, sealed, handed } = await this.#copyToTakeFrom(chat, mv, entries, o);
+    // the takeover point, a count of lines
     let atLines = 0; let atHash = ZERO;
-    const hostHex = typeof mv.host === 'string' ? mv.host : null;
-    // WHY the host's NEWEST (longest) copy, not "the first copy by that device" (run 10) and not "the copy its takeover made" (run 11: a host whose runtime file stopped being a pure extension holds a second, longer version; the
-    // takeover's own copy is the shorter, older one, so a point taken from it resumed the chat without the newest turns). A tie goes to the copy the control log's host entry made.
-    const all = await this.copies(chat);
-    let copy: Copy | undefined; let best = -1;
-    // WHY exact when the old host named its final transcript (run 11: "the longest copy" is a guess, and a copy still arriving looks shorter): the takeover waits for THAT version, with at least that many lines and the same
-    // chain value at that count, and takes its point from it. Never from anything shorter. It never arriving is the move's normal failure ("still checking"), with nothing written.
-    // WHY the seal when no copy is named (one writer per chat): a MOVE (reason 'chip') whose answer carried no final copy still has the holder's durable seal in the log; the takeover waits for exactly that head, the same
-    // way. A Continue-here (any other reason) never waits for a seal: its holder may be gone, and it must never be a hard block (it proceeds from the best head it holds, below).
-    let sealed: { lines: number; hash: string } | null = null;
-    const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    // WHY no wait for a seal that has not shown up (found by the full suite; this replaces a 3 s wait added in the review round): the holder writes a seal ONLY when it also names its final copy in the answer (the same code in
-    // move-chat.ts), so a move that carries no named copy has no seal coming, either from an older build or from a holder with no file. Waiting could only add delay and still end in the older rule below. The seal
-    // lookup stays for a move whose answer was lost or whose caller names no copy: if the seal is already here, its point is used.
-    if (!o.final && o.reason === 'chip') { const s = await this.#d.ctl.currentSeal(chat, this.#d.roster.decideView()); if (s) sealed = { lines: s.lines, hash: s.hash }; }
-    if (o.final || sealed) {
-      const f = o.final ?? { v: '', ...sealed! };
-      const until = now() + (o.finalWaitMs ?? FINAL_WAIT_MS);
-      for (;;) {
-        // WHY a seal is dropped once the holder's copy has gone past it (a move that failed after sealing, then more turns): the newer turns come too, by the ordinary rule. Only for a seal found in the log: a head the
-        // holder names in this move is current by definition. If the newer lines never reached this device, nothing here can know of them: the copy it holds is all any rule could take, and the rest stays with the holder.
-        if (!o.final && sealed && await this.#heldPast(chat, hostHex, sealed.lines)) { sealed = null; break; }
-        // a named copy is looked for by its version; a seal names no version, so any copy the host wrote that holds the sealed lines will do
-        const c = (await this.copies(chat)).find((x) => (f.v ? toHex(x.wire) === f.v : x.writer === hostHex));
-        if (c) { const h = await this.#d.store.head(c.local); if (h.lines >= f.lines && (await this.#d.store.hashAt(c.local, 0, f.lines)) === f.hash) { copy = c; break; } }
-        if (now() >= until) { this.#d.log?.('takeover-final-missing', { lines: f.lines, sealed: !o.final }); throw new Error('checking: the old host\'s final copy of the chat has not arrived yet'); }
-        await sleep(250);
-      }
-    }
-    if (!copy) for (const c of all.filter((x) => x.writer === hostHex)) {
-      const n = (await this.#d.store.head(c.local)).lines;
-      const named = !!mv.hostEntry && this.#d.rep.describe(c.wire)?.token === `${hostHex}:${mv.hostEntry}`;
-      if (n > best || (n === best && named)) { best = n; copy = c; }
-    }
-    copy ??= all[0];
-    // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
-    if (!copy) throw new Error('checking');
     {
       // How much is kept: real-prompt.ts pointToKeep. WHY only the sealed head counts when the old host named one (one writer per chat): lines the old holder wrote after its seal are ITS tail, a labelled side version.
-      const held = mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null;
-      atLines = await pointToKeep(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code', { sealed: o.final?.lines ?? sealed?.lines ?? null, handed: held?.kind === 'takeover' ? (held as TakeoverBody).atLines : null });
+      atLines = await pointToKeep(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code', { sealed: o.final?.lines ?? sealed, handed });
       // WHY refused (live run 12): a point of 0 gives the new host nothing and the chat could be opened nowhere
       if (atLines === 0) throw new Error('nothing-to-continue');
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;

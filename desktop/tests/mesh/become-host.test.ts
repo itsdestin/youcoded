@@ -52,12 +52,12 @@ describe('Continue here: the new host can carry the chat on', () => {
     expect(fs.existsSync(fileOf(B)), 'before taking over, B has no file of this chat').toBe(false);
     A.carrier.setOnline(false);
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
-    // the file the app's own runtime would resume: the two finished exchanges, not the unfinished reply
+    // the file the app's own runtime would resume: the two finished exchanges and the question asked since, not the unfinished reply
     const st = B.svc.hostStatus(CHAT) as { outcome: string; lines: number };
     const N = st.lines;
     expect(st.outcome).toBe('placed');
-    // the takeover point is a finished reply: after the first exchange's end and before the unfinished reply's lines (which are the last two lines of the history)
-    expect(N).toBeGreaterThan(2); expect(N).toBeLessThanOrEqual(hist.length - unfinished(3).length);
+    // the point is right after the person's last message: only the unfinished reply's line (the last of the history) is left behind
+    expect(N).toBe(hist.length - 1);
     expect(fs.readFileSync(fileOf(B)).equals(cat(hist.slice(0, N)))).toBe(true);
     expect(ready).toEqual([`${CHAT} placed ${N}`]);
     expect(B.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'placed', lines: N, child: true });
@@ -581,13 +581,13 @@ describe('a chat with no finished reply', () => {
   };
   it('a restart with an older shorter file in place and the saved point still there: the file is extended, one version of B', async () => { await shortFileCase(false); }, 240_000);
   it('the same with the saved point lost after the version exists: the version\'s own signed point is used', async () => { await shortFileCase(true); }, 240_000);
-  it('with finished replies and a partial reply is cut at the last finished reply as before', async () => {
+  it('with finished replies and a partial reply is cut right after the question the partial reply answers', async () => {
     const hist = [...done(1), ...unfinished(2)];
     const { A, B } = await three(hist);
     A.carrier.setOnline(false);
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
     const st = B.svc.hostStatus(CHAT) as { outcome: string; lines: number };
-    expect(st.outcome).toBe('placed'); expect(st.lines).toBe(2);   // exactly the finished exchange (question + answer; the trailing duration line is not part of it), nothing of the partial reply
+    expect(st.outcome).toBe('placed'); expect(st.lines).toBe(4);   // the finished exchange (question, answer, its duration line) and the next question, nothing of the partial reply
   }, 120_000);
 });
 });

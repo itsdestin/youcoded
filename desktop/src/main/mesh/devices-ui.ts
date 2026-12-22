@@ -405,7 +405,8 @@ export class MeshDevicesUi {
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
-    const sessionId = st && 'beside' in st && st.beside ? st.beside.sessionId : idPart;
+    // WHY the followed file first: a chat already this device's may have been written into a newer file since it was placed (service.ts sessionIdOf)
+    const sessionId = svc.placedSessionOf(chatId) ?? (st && 'beside' in st && st.beside ? st.beside.sessionId : idPart);
     // WHY the engine starts a talk-only chat itself and answers `started`: the window's own resume would look for the missing folder. The start refuses (false) for anything the device cannot run (model, sign-in).
     if (projectMissing) {
       if (!(await svc.startChatHere(chatId, { talkOnly: true, filesOn, ...(req.restricted === true ? { restricted: true } : {}) }))) {
