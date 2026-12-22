@@ -1037,6 +1037,7 @@ export function registerIpcHandlers(
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
   // phone run this one body, so a phone's close also releases the hold and forgets it for Welcome back.
   const destroySession = async (sessionId: string): Promise<boolean> => {
+    firstStarts.closing(sessionId); // WHY first: a chat closed while still starting is not a failed start (first-start.ts)
     // WHY: admission is keyed by CONVERSATION id; a Claude session's desktop id
     // differs. Capture it before teardown can drop the mapping.
     const conversationId = sessionIdMap.get(sessionId) ?? sessionId;

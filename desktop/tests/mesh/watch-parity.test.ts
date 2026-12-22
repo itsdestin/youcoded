@@ -170,7 +170,7 @@ describe('sending from a watching device', () => {
     let hold: (() => void) | null = null;
     const x = await world({ reply: async (_c, p) => { if (p.action.kind === 'enqueue') await new Promise<void>((r) => { hold = r; }); return { status: 'queued', itemId: 'i', sendId: 's-slow', identity: { queueId: UUID_A, sendEpoch: UUID_B } }; } });
     const first = x.rc.queueAction(HOST_SESSION, enqueue('s-slow') as any);
-    await advance(x, 8100);
+    await advance(x, 14_100);   // a send also waits for the chat to be started (proxy.ts)
     const r1 = await first;
     expect(r1).toMatchObject({ status: 'unknown', notSent: { reason: 'no-answer', keepText: true } });
     // the host did take it in the end: the watcher is told, so the text put back in the box is known to be delivered
@@ -209,7 +209,7 @@ describe('sending from a watching device', () => {
     let hold: (() => void) | null = null;
     x.host.chat.call = async () => { await new Promise<void>((r) => { hold = r; }); return { status: 'sent' }; };
     const slow = x.rc.nativeSend(HOST_SESSION, 'hi', [], 'n-3').catch((e: Error) => e);
-    await advance(x, 8100);
+    await advance(x, 14_100);   // a send also waits for the chat to be started (proxy.ts)
     expect(await slow).toBeInstanceOf(Error);
     (hold as unknown as () => void)(); await settle();
     expect(x.states().some((s) => s.lateDelivered?.[0] === 'n-3')).toBe(true);
@@ -473,12 +473,12 @@ describe('late answers, repeats and over-long text', () => {
     let hold: (() => void) | null = null;
     const x = await world({ reply: async (_c, p) => { if (p.action.kind !== 'enqueue') return { status: 'done' }; await new Promise<void>((r) => { hold = r; }); return answer; } });
     const a = x.rc.queueAction(HOST_SESSION, enqueue('s-late-no') as any);
-    await advance(x, 8100); await a;
+    await advance(x, 14_100);   // a send also waits for the chat to be started (proxy.ts) await a;
     (hold as unknown as () => void)(); await settle();
     expect(x.states().some((s) => s.lateDelivered)).toBe(false);
     answer = { status: 'queued', itemId: 'i', sendId: 's-late-yes', identity: {} };
     const b = x.rc.queueAction(HOST_SESSION, enqueue('s-late-yes') as any);
-    await advance(x, 8100); await b;
+    await advance(x, 14_100);   // a send also waits for the chat to be started (proxy.ts) await b;
     (hold as unknown as () => void)(); await settle();
     expect(x.states().some((s) => s.lateDelivered?.[0] === 's-late-yes')).toBe(true);
   });

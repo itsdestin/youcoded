@@ -7,6 +7,7 @@
 //     passes; while the other device is mid-reply the strip says the switch waits, and it moves by itself when the reply ends (project-copy-takeover.ts). Only the Resume list (no tab) still takes the chat over first.
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
+import { showWhereItRuns } from './start-failed';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, CARD_LEVEL_2, Dialog, ErrorState, OneJobCard, OneJobText, ProgressBar, Tooltip } from '../ui';
 import { memoWhileClosed } from '../memo-while-closed';
@@ -179,13 +180,13 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
           stillWanted: async () => getCopy(chat)?.switching === 'waiting-move' && (await listTabs()).some((s) => s.id === sessionId),
           sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
         },
-      }).then((o) => { if (o.kind === 'refused') { if (needsClaude(o.failure.reason)) window.dispatchEvent(new CustomEvent(SIGN_IN_STOP_EVENT, { detail: { sessionId, why: o.failure.reason } })); else onFailed(o.failure); } });
+      }).then((o) => { if (o.kind === 'refused') { if (needsClaude(o.failure.reason) && o.failure.back) void showWhereItRuns(o.failure.back); if (needsClaude(o.failure.reason)) window.dispatchEvent(new CustomEvent(SIGN_IN_STOP_EVENT, { detail: { sessionId, why: o.failure.reason } })); else onFailed(o.failure); } });
       return;
     }
     // no tab to show the copy in (the Resume list): the chat is taken over now, as before, but a refusal no longer touches the copy
     const r = await continueChat();
     if (alive.current) setBusy(false);
-    if (!r.ok) { if (needsClaude(r.failure.reason)) setSignInStop(r.failure.reason); else { onClose(); onFailed(r.failure); } return; }
+    if (!r.ok) { if (needsClaude(r.failure.reason) && r.failure.back) void showWhereItRuns(r.failure.back); if (needsClaude(r.failure.reason)) setSignInStop(r.failure.reason); else { onClose(); onFailed(r.failure); } return; }
     onClose(); onStarted(r);
     // D1: the chat must be a tab on screen even when the window had no tab to hang it on; said loudly when it is not
     void showChatHere(chat).then((shown) => { if (!shown) onFailed({ reason: 'error' }); });

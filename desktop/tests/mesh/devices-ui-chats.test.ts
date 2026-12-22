@@ -161,7 +161,7 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     const t = fake({ chats: [row({ project: GONE })] });
     t.startChatHere.mockResolvedValueOnce(false);
     t.preflight.mockResolvedValueOnce(null).mockResolvedValueOnce('signed-out');
-    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out' } });
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out', here: true, back: 'claude-code:c1' } });
     expect(t.moveChatTo).toHaveBeenCalledWith(PHONE, 'claude-code:c1');
   });
   it('startPlanFor passes the engine\'s plan on with the chat id, and says nothing for a chat the engine has no plan for', async () => {
@@ -174,17 +174,17 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     expect(svc.windowStartPlan).toHaveBeenCalledWith('claude-code:c1', false);
     expect(await new MeshDevicesUi({ inSet: () => false } as never).startPlanFor('claude-code', 'c1', false)).toBeNull();
   });
-  it('a hand-back that does not happen is not hidden: the answer claims no place for the chat (the general reason), never "that device"', async () => {
+  it('a hand-back that does not happen is not hidden: the answer says it stayed here, never "that device"', async () => {
     const t = fake({ chats: [row({ project: GONE })] });
     t.startChatHere.mockResolvedValueOnce(false);
     t.preflight.mockResolvedValueOnce(null).mockResolvedValueOnce('signed-out');
     t.moveChatTo.mockResolvedValueOnce({ ok: false, reason: 'no-answer' } as never);
-    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'error' } });
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out', here: true, stayed: 'claude-code:c1' } });
   });
   it('with the other device off the chat is not handed back (it stays here, startable again)', async () => {
     const t = fake({ chats: [row({ project: GONE })], online: [] });
     t.startChatHere.mockResolvedValueOnce(false);
-    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'cannot-start' } });
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'cannot-start', here: true, stayed: 'claude-code:c1' } });
     expect(t.moveChatTo).not.toHaveBeenCalled();
   });
   it('a chat with no project at all is not a missing project', async () => {

@@ -324,10 +324,14 @@ export class MeshDevicesUi {
   private async confirmStart(chatId: string, sessionId: string): Promise<MeshContinueResult> {
     const up = (await moveHost()?.cameUp?.(sessionId)) ?? true;
     const from = this.#cameFrom.get(chatId); this.#cameFrom.delete(chatId);
-    if (up) return { ok: true, sessionId };
-    // WHY `error` when it could not be given back: the chat stays on this device, so no sentence about "that device" would be true
-    if (from && !(await this.#svc.moveChatTo(from, chatId)).ok) return fail('error');
-    return fail('cannot-start');
+    if (up !== false) return { ok: true, sessionId };
+    return this.startFailedHere(chatId, from, 'cannot-start');
+  }
+  /** This device could not start a chat it had just taken: give it back to `from` (when that device is on) and say which of the two really happened. */
+  private async startFailedHere(chatId: string, from: string | undefined, reason: MeshFailure['reason']): Promise<MeshContinueResult> {
+    // WHY the answer is read: only a hand-back that worked may be called "it stays where it was" (review)
+    const back = from !== undefined && (await this.#svc.moveChatTo(from, chatId)).ok;
+    return { ok: false, failure: { reason, here: true, ...(back ? { back: chatId } : { stayed: chatId }) } };
   }
 
   async continueHere(req: MeshContinueRequest): Promise<MeshContinueResult> {
@@ -408,13 +412,7 @@ export class MeshDevicesUi {
         // WHY the chat goes BACK (design: nothing lost, never a chat that runs nowhere): the checks above passed, so this is rare (the program would not start). The device it came from is asked to take it again,
         // the same "run it there" move; that device still holds every line. If it is off, the chat stays here and can be started again.
         const why = (await svc.talkOnlyPreflight(chatId)) ?? 'cannot-start';
-        if (before && !before.isThisDevice && before.deviceOnline) {
-          // WHY the answer is read (reviewer item 4): if the hand-back did not happen the chat now stays on this device with nothing running, so naming "that device" (as the start's own reason does) would be untrue. `error` is the one existing
-          // reason that claims no place: the screen then shows its general, non-committal notice. The chat is still listed here, so it can be started again.
-          const back = await svc.moveChatTo(before.device, chatId);
-          if (!back.ok) return fail('error');
-        }
-        return fail(why);
+        return this.startFailedHere(chatId, before && !before.isThisDevice && before.deviceOnline ? before.device : undefined, why);
       }
       return { ok: true, sessionId, started: true };
     }

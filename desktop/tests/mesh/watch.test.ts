@@ -318,7 +318,7 @@ describe('the host drops mid-message', () => {
     p.subscribe({ onLateConfirm: (id) => late.push(id) });
     const pending = p.sendText('x', 's1');
     await settle();
-    await w.clock.advance(9_000);
+    await w.clock.advance(15_000);
     const r = await pending;
     expect(r).toMatchObject({ state: 'not-sent', reason: 'no-answer', keepText: true });
     release();

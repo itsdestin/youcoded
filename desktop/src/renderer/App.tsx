@@ -66,6 +66,7 @@ import { chooseAfterDestroyedHere } from './state/swap-tab';
 import { noteStarted, noteEnded, syncTabs, shareDraft, claimDraftForChat } from './state/chat-draft';
 import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from './state/hand-over-follow';
 import { setOwnedTabs } from './state/owned-tabs';
+import { noteCarried } from './components/mesh/start-failed';
 import { keepDraftForReplace, planStashDelivery } from './components/mesh/project-copy-switch';
 import { writeComposerDraft } from './components/composer-draft-recovery';
 import { clearRecoveryDraft } from './state/draft-recovery';
@@ -3223,15 +3224,18 @@ function AppInner() {
       // WHY the typed-but-unsent text is kept BEFORE the watched tab closes (two-computer run 5): the new tab is a different tab, so the text used to be lost. It rides the same stash as the no-files switch and reaches the new tab's own box.
       const chat = `${d.provider === 'native' ? 'native' : 'claude-code'}:${d.claudeSessionId}`;
       let kept = false;
+      let carriedWords: { text: string; paths: string[] } | null = null;
       if (d.replaceSessionId) {
         const draft = inputBarRef.current?.readDraftPayload(d.replaceSessionId) ?? { text: '', attachments: [] };
         kept = keepDraftForReplace(switchStashRef.current, chat, draft, d.replaceSessionId, sessionIdRef.current);
-        if (kept) writeComposerDraft(`composer:switch:${chat}`, draft);
+        if (kept) { writeComposerDraft(`composer:switch:${chat}`, draft); carriedWords = { text: draft.text, paths: draft.attachments }; }
       }
       // a resume that did not start leaves the watched tab (and its box) as it was: nothing stays kept
       const unkeep = () => { if (kept) { switchStashRef.current.delete(chat); clearRecoveryDraft(`composer:switch:${chat}`); } };
       void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider).then((started) => {
         if (started && d.replaceSessionId) void window.claude.session.destroy(d.replaceSessionId); else unkeep();
+        // WHY noted: if the program exits at once, the new tab goes and the carried words would go with it (mesh/confirm-started.ts puts them back)
+        if (started && carriedWords) noteCarried(d.claudeSessionId!, carriedWords);
         d.onResult?.(started);
       }, () => { unkeep(); d.onResult?.(false); });
     };

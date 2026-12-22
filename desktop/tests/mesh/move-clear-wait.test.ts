@@ -23,3 +23,21 @@ describe('/clear from a watching device', () => {
     expect(await clear).toMatchObject({ state: 'sent' });
   });
 });
+
+describe('a send from a watching device', () => {
+  // WHY: the running device may have to start the chat first and waits up to 5 s for it (main/first-start.ts); the plain 8 s limit then showed "unsure" for a message that arrived
+  it('is waited for while the running device starts the chat', async () => {
+    const w = await watchWorld(['host', 'watcher']);
+    w.devs.host.chat.hosted.set(V, 'claim-1');
+    const p = w.devs.watcher.watching.client.watch(w.devs.host.hex, V);
+    await vi.waitFor(() => expect(p.state).toBe('live'), { timeout: 60_000, interval: 10 });
+    let release = (): void => undefined;
+    w.devs.host.chat.onCall = () => new Promise((r) => { release = () => r({ status: 'accepted' }); });
+    const send = p.call('session:claude-control', { kind: 'send-text', text: 'hi', sendId: 's1' });
+    let done: string | null = null; void send.then((r) => { done = r.state; });
+    await settle(); await w.clock.advance(12_000);
+    expect(done).toBeNull();
+    release(); await settle();
+    expect(await send).toMatchObject({ state: 'sent' });
+  });
+});

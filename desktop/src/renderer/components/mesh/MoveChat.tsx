@@ -28,6 +28,7 @@ import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSitu
 import { cancelPending, startPending, usePending, type PendingAttempt } from './pending-move';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
+import { openAfterMove } from './open-after-move';
 import { confirmStarted } from './confirm-started';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
@@ -36,7 +37,7 @@ const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?
  * Resume a chat that is this device's now, through the app's own resume (App.tsx handleResumeSession, the call the Resume list makes), under the id the engine gave,
  * with the chat's own last model. `replace` is the watched copy; App closes it once the local chat is up. Resolves to whether the local chat started.
  */
-function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace: string): Promise<boolean> {
+function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace?: string): Promise<boolean> {
   return new Promise((resolve) => {
     window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
       claudeSessionId, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider,
@@ -81,21 +82,6 @@ export interface FollowMoveDeps {
 const followTokens = new Map<string, number>();
 function cancelFollow(key: string): void { followTokens.set(key, (followTokens.get(key) ?? 0) + 1); }
 function newFollow(key: string): () => boolean { cancelFollow(key); const mine = followTokens.get(key); return () => followTokens.get(key) !== mine; }
-// WHY copy-not-here-yet too (Y3): the other device's copy can be announced a moment after the move; giving up on that first answer lost the person's only view of the chat
-const NOT_YET = new Set(['runs-here', 'no-such-chat', 'host-offline', 'not-hosted', 'gone', 'closed', 'copy-not-here-yet']);
-async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs' | 'cancelled'>, chatId: string): Promise<{ sessionId?: string } | false | 'cancelled'> {
-  for (let i = 0; i < (d.tries ?? OPEN_TRIES); i++) {
-    if (d.cancelled?.()) return 'cancelled';   // WHY checked before every try (review): up to 18 s of retries must not open a tab the person no longer wants
-    let r: { ok: true; sessionId?: string } | { ok: false; reason: string };
-    try { r = await d.openChat(chatId); } catch { return false; }
-    if (r.ok) return { sessionId: r.sessionId };
-    // the engine's list still names the old device for a moment: ask again (these words mean "not there yet").
-    // WHY the other three (live bug: after Move to another device this window was left EMPTY, because the old chat was already ended): the new device may still be starting the chat, so it answers 'host-offline' / 'not-hosted' / 'gone' for a few seconds; giving up on the first of those lost the person's only view.
-    if (!NOT_YET.has(r.reason)) return false;
-    await new Promise((res) => setTimeout(res, d.gapMs ?? OPEN_GAP_MS));
-  }
-  return d.cancelled?.() ? 'cancelled' : false;
-}
 export async function followMove(d: FollowMoveDeps, moved?: { chatId: string }): Promise<void> {
   let chatId = moved?.chatId;
   if (!chatId) {
@@ -120,10 +106,6 @@ type Step =
   | { kind: 'ask'; facts: MeshMoveFacts | null }
   | { kind: 'busy' }
   | { kind: 'failed'; failure: MeshFailure; again: 'move' | 'open'; chatId?: string };
-
-/** How many times the window asks "is the chat on the other device yet?" before it says so: the other device's claim reaches this one a moment after its answer. */
-const OPEN_TRIES = 12;
-const OPEN_GAP_MS = 1500;
 
 export interface MoveDialogProps {
   sessionId: string;
@@ -204,14 +186,16 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       // WHY the offer instead of the dead end (owner deck mesh-sync-talk-only-offer): a chat whose project is not on this device can still continue here; the popup is replaced by the offer, and Cancel leaves everything as it was
       if (ack.failure.reason === 'project-missing' && alive.current) { setStep(lastAsk.current); setOffer({ version: watch.version }); return 'finished'; }
       if (alive.current) setStep({ kind: 'failed', failure: ack.failure, again: 'move' });
-      else { const w = failureWords(ack.failure); reportFailure({ what: 'bring the chat here (it stays where it was)', cause: 'message' in w ? w.message : undefined, where: 'MoveChat.continueHere', show: 'toast' }); }
+      // WHY `chat-arriving` apart: the chat is already this device's by then, so "it stays where it was" would be false
+      else { const w = failureWords(ack.failure); reportFailure({ what: ack.failure.reason === 'chat-arriving' ? 'bring the chat here' : 'bring the chat here (it stays where it was)', cause: 'message' in w ? w.message : undefined, where: 'MoveChat.continueHere', show: 'toast' }); }
       return 'finished';
     }
     clearNotSent(sessionId);
     if (!ack.resume) { if (alive.current) setStep({ kind: 'failed', failure: { reason: 'error' }, again: 'move' }); return 'finished'; }
     const switched = await resumeHere(ack.sessionId, ack.resume, sessionId);
     // A resume that did not start has already raised the app's own "Couldn't resume" notice with Try again; the popup closes and the chat stays as the person's only view.
-    if (switched) confirmStarted({ version: watch.version }, ack.sessionId);
+    const { sessionId: chatSession, resume } = ack;
+    if (switched) confirmStarted({ version: watch.version }, chatSession, () => resumeHere(chatSession, resume));
     if (alive.current) onClose();
     return 'finished';
   }, [watch, sessionId, onClose]);

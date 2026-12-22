@@ -480,6 +480,8 @@ const MAX_QUEUE = 256;
 /** How long a request waits for an answer, and therefore how long a queued message can
  *  still have somebody waiting on it. The two must be the same number. */
 const REQUEST_TIMEOUT_MS = 30_000;
+// WHY longer for a chat move: the computer waits for the other device to say the chat really started there, up to 75 s past its usual tries (main/mesh/move-chat.ts)
+const MOVE_TIMEOUT_MS = 120_000;
 /**
  * Queued while the socket is down, with the time each was queued.
  *
@@ -3611,9 +3613,9 @@ export function installShim(): void {
       ackNotices: (keys: string[]) => invoke('mesh:notices-ack', { keys }),
       chats: () => invoke('mesh:chats').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no chats from other devices
       openChat: (chatId: string) => invoke('mesh:open-chat', { chatId }),
-      continueHere: (req: { chatId?: string; version?: string; talkOnly?: boolean; restricted?: boolean; startedSession?: string }) => invoke('mesh:continue-here', req),
+      continueHere: (req: { chatId?: string; version?: string; talkOnly?: boolean; restricted?: boolean; startedSession?: string }) => invoke('mesh:continue-here', req, { timeoutMs: MOVE_TIMEOUT_MS }),
       moveFacts: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => invoke('mesh:move-facts', req),
-      moveChat: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => invoke('mesh:move-chat', req),
+      moveChat: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => invoke('mesh:move-chat', req, { timeoutMs: MOVE_TIMEOUT_MS }),
       uploadAttachment: (request: unknown) => invoke('mesh:upload-attachment', request),
       watchCall: (sessionId: string, name: string, payload?: unknown) => invoke('mesh:watch-call', { sessionId, name, payload }),
       fetchProjectFacts: (req: { chatId?: string; version?: string }) => invoke('mesh:fetch-project-facts', req),

@@ -52,6 +52,8 @@ const LIMBO_MS = 60_000;
 /** ...and when the target is silent altogether (off, or gone): only a short while, then "no answer". The hand-over in move-follow.ts ends this device's session whenever the log later names the target, so a late commit is still safe. */
 const LIMBO_SILENT_MS = 12_000;
 const LIMBO_STEP_MS = 3_000;
+/** Longer than the longest a start on the target may take (move-follow.ts START_LIMIT_MS, 60 s). */
+const START_ANSWER_MS = 75_000;
 /** How long a device waits for the news that the chat left it (see `heard`). Shorter than an asker's three tries, so the answer still finds it listening. */
 const NEWS_WAIT_MS = 10_000;
 const NEWS_STEP_MS = 250;
@@ -337,10 +339,11 @@ export class ChatMover {
     const at = this.now();
     let sentOnce = false;
     const body = { id: reqId, chat, check, role, from: o.from ?? NONE, at, prov: o.prov ?? NONE, ref: o.ref ?? NONE, mdl: o.model ?? NONE, ...(o.fin ? { fin: finText(o.fin) } : {}), ...(o.lease && o.lease !== NONE ? { lease: o.lease } : {}) };
+    const send = (): boolean => this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ASK, body, to: Buffer.from(target, 'hex') });
     for (let i = 0; i < tries; i++) {
       if (o.abort?.reason) return { ok: false, reason: o.abort.reason, notes: [] };
       const answer = this.listen(reqId, waitMs);
-      const sent = this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ASK, body, to: Buffer.from(target, 'hex') });
+      const sent = send();
       if (!sent) { this.#waiting.delete(reqId); if (!sentOnce) return { ok: false, reason: 'offline', notes: [] }; continue; }
       sentOnce = true;
       const a = await answer;
@@ -348,7 +351,7 @@ export class ChatMover {
     }
     if (check || role !== 'take') return { ok: false, reason: 'no-answer', notes: [] };
     // WHY the control log is read before saying "no answer": the target may have finished the take-over and been killed (or lost its answer) before telling us. When the log says it hosts the chat, the move DID happen.
-    if (await this.logNames(chat, target, o.lease)) return { ok: true, notes: [] };
+    if (await this.logNames(chat, target, o.lease)) return this.startWord(reqId, send);
     // WHY the target is told to NOT commit before the asker gives up (and holds on until it says so): a slow target may still commit a minute later, and the person would then have a chat that moved after "it did not".
     const c = await this.askRole(target, chat, 'cancel', false, { tries: 2, waitMs: 3000, ref: reqId });
     if (c.ok) return { ok: false, reason: 'no-answer', notes: [] };   // acknowledged: it will never commit this request
@@ -357,9 +360,22 @@ export class ChatMover {
     while (this.now() < until) {
       const late = await this.listen(reqId, LIMBO_STEP_MS);
       if (late) return this.outcome(late);
-      if (await this.logNames(chat, target, o.lease)) return { ok: true, notes: [] };
+      if (await this.logNames(chat, target, o.lease)) return this.startWord(reqId, send);
     }
     return { ok: false, reason: 'no-answer', notes: [] };
+  }
+  /** The log names the target, so it took the chat over; whether it could START it is only in its answer. WHY waited for (review): a slow take-over plus the wait for the program to come up outlasts the tries above, and "moved"
+   *  said here ends this device's session before "cannot start" arrives. A good move is not slowed: the answer ends the wait. The same request is asked again each step (ignored while it works, answered from memory
+   *  after). Silence past the longest a start may take means the target died after committing: the log is then the truth. */
+  private async startWord(reqId: string, send: () => boolean): Promise<MoveOutcome> {
+    const until = this.now() + START_ANSWER_MS;
+    while (this.now() < until) {
+      const answer = this.listen(reqId, LIMBO_STEP_MS);
+      send();
+      const a = await answer;
+      if (a) return this.outcome(a);
+    }
+    return { ok: true, notes: [] };
   }
   private listen(reqId: string, ms: number): Promise<AnswerBody | null> {
     return new Promise<AnswerBody | null>((resolve) => {

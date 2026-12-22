@@ -231,7 +231,7 @@ describe('a window watching a chat that moves to another device', () => {
     holder.x = x;
     x.host.chat.onCall = () => new Promise(() => undefined);   // the old device never answers the typed line
     const typed = x.rc.control('host-session-1', { kind: 'send-text', text: 'hello', sendId: 's-doubt' } as never);
-    await x.clock.advance(8100);
+    await x.clock.advance(14_100);   // a send also waits for the chat to be started (proxy.ts)
     expect(await typed).toMatchObject({ status: 'unknown' });
     const callsBefore = x.host.chat.calls.length;
     x.host.watching.router.chatMoved('chat-1'); for (let i = 0; i < 6; i++) await settle();

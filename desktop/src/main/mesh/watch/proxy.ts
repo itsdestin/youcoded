@@ -63,6 +63,9 @@ export interface ProxyListener {
 let callSeq = 0;
 /** Added to a /clear call's wait: longer than the host's own 20 s wait for the new conversation. */
 const CLEAR_EXTRA_WAIT_MS = 20_000;
+/** Added to a send: the host may first have to start the chat, and waits up to 5 s for the program to come up (main/first-start.ts). */
+const START_EXTRA_WAIT_MS = 6_000;
+const SENDS: readonly string[] = ['native:send', 'session:claude-control', 'session:queue-action'];
 const newCallId = (): string => `c${Date.now().toString(36)}-${(++callSeq).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /** One per device. Owns every proxy and receives the watching frames. */
@@ -302,7 +305,7 @@ export class SessionProxy {
   #waitFor(channel: string, payload: unknown): number {
     const p = payload as { kind?: string; command?: string; action?: { kind?: string } } | null;
     const clear = channel === 'native:clear' || (channel === 'session:claude-control' && p?.kind === 'command' && p.command === 'clear') || (channel === 'session:queue-action' && p?.action?.kind === 'clear');
-    return (this.#o.callTimeoutMs ?? 8000) + (clear ? CLEAR_EXTRA_WAIT_MS : 0);
+    return (this.#o.callTimeoutMs ?? 8000) + (clear ? CLEAR_EXTRA_WAIT_MS : 0) + (SENDS.includes(channel) ? START_EXTRA_WAIT_MS : 0);
   }
   #call(channel: string, payload: unknown): Promise<SendResult> {
     if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) {

@@ -1341,8 +1341,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
     // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
     setMeshPrompt(null);
-    if (await resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume)) {
-      confirmStarted({ chatId: p.fact.chatId }, r.sessionId);
+    const here = () => resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume);
+    if (await here()) {
+      confirmStarted({ chatId: p.fact.chatId }, r.sessionId, here);
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId)); else onClose();
     }
   };

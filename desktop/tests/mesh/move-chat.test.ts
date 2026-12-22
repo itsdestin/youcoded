@@ -106,8 +106,26 @@ describe('moving a chat to another device', () => {
     const w = new World(); const a = w.add(A);
     w.add(B, { takeOver: async () => { w.host = B; return { ok: true }; } });
     w.drop.push((kind) => kind === 'move.answer');
-    expect(await settle(a.ask(B, CHAT))).toEqual({ ok: true, notes: [] });
+    const moved = a.ask(B, CHAT); await vi.advanceTimersByTimeAsync(150_000);
+    expect(await moved).toEqual({ ok: true, notes: [] });
     expect(w.host).toBe(B);
+  });
+  // WHY (review): a slow take-over plus the wait for the program to come up outlasted the three tries; the log already named the target, so the asker ended its own session and then never heard "cannot start"
+  it('keeps listening while the target is still starting the chat, and hears that it could not', async () => {
+    const w = new World(); const a = w.add(A);
+    w.add(B, { startHere: async () => { await new Promise((r) => setTimeout(r, 30_000)); return false; } });
+    let answer: unknown; void a.ask(B, CHAT).then((r) => { answer = r; });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(answer).toBeUndefined();   // not "moved" on the log's word alone
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(answer).toMatchObject({ ok: false, reason: 'cannot-start' });
+  });
+  it('a start that is slow and works is reported the moment the target says so', async () => {
+    const w = new World(); const a = w.add(A);
+    w.add(B, { startHere: async () => { await new Promise((r) => setTimeout(r, 30_000)); return true; } });
+    let answer: unknown; void a.ask(B, CHAT).then((r) => { answer = r; });
+    await vi.advanceTimersByTimeAsync(30_100);
+    expect(answer).toEqual({ ok: true, notes: [] });
   });
   it('the target killed BEFORE committing: no answer, the control log still names the asker, so it says "no answer" and keeps the chat', async () => {
     const w = new World(); const a = w.add(A); w.add(B);

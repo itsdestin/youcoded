@@ -7,6 +7,8 @@
 //   2. ask the engine where the project now is; if the tab got busy meanwhile, go back to 1 (review M3);
 //   3. `swapTab`: one final check in the same breath as the close, then keep the unsent text, close, resume; on any failure reopen the restricted chat; the text always comes back (it is saved before the close).
 // A native chat is not switched here: its model has to be picked again on resume and the tab would close before that picker could fail safely, so it keeps working as before and the strip says how to reopen it.
+import type { MeshFailure } from '../../../shared/mesh-devices-types';
+import { reportContinueFailure } from './continue-failure';
 import type { MeshContinueResult, MeshResumeTarget } from '../../../shared/mesh-devices-types';
 import { getCopy, setSwitching } from '../../state/project-copy';
 import { chatIdOf, type SessionChatInfo } from './session-chat';
@@ -82,8 +84,10 @@ export async function swapTab(d: SwapDeps): Promise<SwapOutcome> {
  * Put a chat back as it was (restricted, this device, same history) after the real chat could not start or its folder question was declined (R5). Only a REAL start counts: with the project here, a plain `continueHere` just says where to resume and
  * starts nothing, which is how a declined question used to leave no chat at all while claiming it was restored.
  */
-export async function reopenRestrictedChat(chat: string, mesh: { continueHere(r: { chatId: string; talkOnly: true; restricted: true }): Promise<{ ok: boolean; started?: boolean }> } | undefined, show: (chat: string) => unknown): Promise<boolean> {
+export async function reopenRestrictedChat(chat: string, mesh: { continueHere(r: { chatId: string; talkOnly: true; restricted: true }): Promise<{ ok: boolean; started?: boolean; failure?: MeshFailure }> } | undefined, show: (chat: string) => unknown): Promise<boolean> {
   const r = await mesh?.continueHere({ chatId: chat, talkOnly: true, restricted: true });
+  // WHY told: this device could not start it; the chat either went back (and is watched again) or stayed here with a Try again (continue-failure.ts)
+  if (r?.failure?.here) reportContinueFailure(r.failure, 'project-copy.reopen');
   if (!(r?.ok === true && r.started === true)) return false;
   void show(chat);
   return true;

@@ -93,6 +93,12 @@ export interface MeshFailure {
     | 'name-empty' | 'name-too-long' // a rename that is blank or over 120 characters
     | 'error';            // anything else: the engine reported it (never a guessed cause)
   detail?: string | number;
+  /** THIS device could not start the chat (every "that device" sentence would be false). */
+  here?: boolean;
+  /** With `here`: the chat whose give-back worked, so it runs where it did before and the window opens it there. */
+  back?: string;
+  /** With `here`: the chat that stayed on this device with nothing running; the screen offers to try again. */
+  stayed?: string;
 }
 
 export interface MeshHoldings { chats: number; projects: number | null }
