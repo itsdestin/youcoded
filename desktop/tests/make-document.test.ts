@@ -83,7 +83,11 @@ describe('spreadsheets', () => {
       const book = new ExcelJS.Workbook();
       await book.xlsx.readFile(path.join(dir, 'd.xlsx'));
       const cell = book.getWorksheet('S')!.getCell('A2');
-      expect(formatCellNumber(cell.value, cell.numFmt)).toBe(new Date(2026, 2, 1).toLocaleDateString());
+      const day = new Date(2026, 2, 1).toLocaleDateString();
+      expect(formatCellNumber(cell.value, cell.numFmt)).toBe(day);
+      expect(formatCellNumber(cell.value, '[$-en-US]mmmm d, yyyy')).toBe(day);
+      // A time of day keeps the stored clock and grows no date.
+      expect(formatCellNumber(new Date(Date.UTC(1899, 11, 30, 14, 5)), 'h:mm')).toBe(new Date(2026, 0, 1, 14, 5).toLocaleTimeString());
     } finally {
       if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
     }

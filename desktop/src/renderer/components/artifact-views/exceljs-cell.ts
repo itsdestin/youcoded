@@ -57,8 +57,10 @@ function generalNumber(n: number): string {
 
 function formatDate(d: Date, numFmt?: string): string {
   const fmt = (numFmt ?? '').toLowerCase();
-  const hasTime = /[hms]/.test(fmt);
-  const hasDate = /[ymd]/.test(fmt);
+  // "m" is a month unless hours or seconds are there too; quoted words and [colour] tags are not part of the pattern.
+  const code = fmt.replace(/"[^"]*"|\[(?![hms]+\])[^\]]*\]|\\./g, '');
+  const hasTime = /[hs]/.test(code);
+  const hasDate = /[yd]/.test(code) || (!hasTime && code.includes('m'));
   // A spreadsheet's date has no time zone; ExcelJS holds it as UTC, so showing local time moves it a day.
   const utc: Intl.DateTimeFormatOptions = { timeZone: 'UTC' };
   if (hasTime && !hasDate) return d.toLocaleTimeString(undefined, utc);
