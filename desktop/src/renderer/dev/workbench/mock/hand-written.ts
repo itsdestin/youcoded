@@ -37,6 +37,8 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'search.list', 'search.test', 'search.setKey', 'search.removeKey',
   // Settings → Performance (`?gpus=2` shows it) — real channels, a fixture machine here.
   'performance.get', 'performance.set',
+  // Settings → Notifications (`?alerts=unsupported|failed`).
+  'alerts.get', 'alerts.set', 'alerts.test',
   'native.killShell', 'on.shellEvent', 'on.agySideUpdate',
   // The password card, reviewable with no sudo or socket.
   'native.submitAdminPassword',
@@ -94,6 +96,12 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'pages.list', 'pages.get', 'pages.setPinned', 'pages.setData', 'pages.onChanged',
   // Pages connections.
   'pages.approve', 'pages.removeConnection', 'pages.refresh', 'pages.savedKeys', 'pages.deleteSavedKey',
+  // "Open this website?" and Page settings' site list.
+  'pages.openWebsite', 'pages.forgetOpenSite',
+  // Delete page, and the page's assistant (practice versions).
+  'pages.deletePage', 'pages.assistantChats', 'pages.versions', 'pages.restoreVersion',
+  // A page's files, over a practice home.
+  'pages.files', 'pages.chooseFolder', 'pages.setFolder', 'pages.forgetFile', 'pages.listFolder',
   // Office: files and versions without the add-on or a disk.
   'office.status', 'office.create', 'office.pick', 'office.open', 'office.invoke', 'office.close',
   'office.versions', 'office.restore', 'office.saveCopy',

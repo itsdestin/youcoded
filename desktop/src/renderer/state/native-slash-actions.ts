@@ -11,8 +11,9 @@ import type { NativeSlashAction, DispatcherResult } from './slash-command-dispat
 import { clearMarkerIds, type SessionChatState } from './chat-types';
 import { clearChatNotice } from './chat-notice-store';
 import { refusedWhileDisconnected } from './not-connected';
+import { announceFailed } from '../utils/announce';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, browseSkillsAction } from './raise-notice';
-import { busyWith, notRunning, NOTHING_TO_COMPACT, MESSAGE_UNSURE, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
+import { busyWith, notRunning, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, MESSAGE_UNSURE, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
 
 // Only these two failure reasons have their own sentence. Can't-do-now refusals are strip
 // notices; a failed compact or clear is a card in the chat. Never guess a cause
@@ -31,12 +32,14 @@ export interface NativeActionDeps {
   compactionOperationId?: string;
   /** A skill that failed to start has since started from its notice's own button. */
   onRetried?: () => void;
+  /** What to say when there is nothing to summarise, where the /compact wording would not fit. */
+  nothingToCompact?: string;
 }
 
 /** Runs a native slash action; never throws. True when it did something. */
 export async function runNativeSlashAction(
   action: NativeSlashAction,
-  { sessionId, dispatch, getSession, compactionOperationId, onRetried }: NativeActionDeps,
+  { sessionId, dispatch, getSession, compactionOperationId, onRetried, nothingToCompact }: NativeActionDeps,
 ): Promise<boolean> {
   if (action.kind === 'clear') return runNativeClear({ sessionId, dispatch, getSession });
   if (action.kind === 'invoke-skill') return runNativeSkill(action.skill, action.args, { sessionId, getSession, onRetried });
@@ -76,7 +79,7 @@ export async function runNativeSlashAction(
 
   // Can't-do-now refusals go to the chat's strip.
   if (result.reason === 'turn-in-flight') { raiseBusy(sessionId, 'compact-busy', busyWith('compact'), { getSession, stop: () => stopTurn(sessionId) }); return false; }
-  if (result.reason === 'nothing-to-compact') { raiseNotice(sessionId, 'warn', 'compact-nothing', NOTHING_TO_COMPACT); return false; }
+  if (result.reason === 'nothing-to-compact') { raiseNotice(sessionId, 'warn', 'compact-nothing', nothingToCompact ?? NOTHING_TO_COMPACT); return false; }
   if (result.reason === 'not-live') { raiseNotRunning(sessionId, 'compact-not-live', notRunning('compact'), getSession); return false; }
   // The command is already in the chat, so its failure shows there as a card.
   const why = (COMPACT_KNOWN_WHY as Record<string, true>)[result.reason] ? (result.reason as 'summary-failed' | 'interrupted') : undefined;
@@ -115,11 +118,30 @@ async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeAc
   return false;
 }
 
-/** "Summarise and continue" on the too-long card: compact, then run the model again on what is left. */
-export async function summariseAndContinue(sessionId: string): Promise<void> {
+/** "Summarise and continue" on the too-long card: compact as /compact does (every refusal is said), then run
+ *  the model again on what is left. */
+export async function summariseAndContinue(deps: NativeActionDeps): Promise<void> {
   if (refusedWhileDisconnected()) return;
-  const result = await window.claude.native.compact(sessionId) as { ok?: boolean } | undefined;
-  if (result?.ok) window.claude.native.continueTurn(sessionId);
+  const ok = await runNativeSlashAction({ kind: 'compact' }, { ...deps, nothingToCompact: NOTHING_OLDER_TO_SUMMARISE });
+  if (ok) window.claude.native.continueTurn(deps.sessionId);
+}
+
+const restartingFor = new Set<string>();
+
+/** "Restart engine" on the local-engine card: restart it, then run the model again. */
+export async function restartEngineAndContinue(sessionId: string): Promise<void> {
+  // The card stays up while the engine boots: a second press must not run the model twice.
+  if (restartingFor.has(sessionId) || refusedWhileDisconnected()) return;
+  restartingFor.add(sessionId);
+  try {
+    await window.claude.engine.restart();
+  } catch (err) {
+    announceFailed('restart the local engine', err);
+    return;
+  } finally {
+    restartingFor.delete(sessionId);
+  }
+  window.claude.native.continueTurn(sessionId);
 }
 
 /** More buttons than this would not fit the strip; past it the sentence naming the choices is shown instead. */

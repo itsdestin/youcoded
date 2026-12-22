@@ -53,6 +53,9 @@ export const busyWith = (doing: string): string => `Can't ${doing} while your as
 /** "This session isn't running, so there's nothing to compact." */
 export const notRunning = (nothingTo: string): string => `This session isn't running, so there's nothing to ${nothingTo}.`;
 export const NOTHING_TO_COMPACT = 'Nothing to compact yet — there needs to be at least a couple of exchanges before there’s anything to summarize.';
+/** The too-long card's Summarise, with everything already kept. Claims no cause: the message or the model's own
+ *  instructions can each be what does not fit. */
+export const NOTHING_OLDER_TO_SUMMARISE = 'There’s nothing older left to summarise. Send a shorter message, or pick a model with more room.';
 export const NOT_AN_INSTALLED_SKILL = "That isn't an installed skill, and it isn't a command YouCoded-runtime sessions support yet. Browse the marketplace to install skills.";
 
 // ---- /compact or /clear failed after it ran (the in-chat card) ----

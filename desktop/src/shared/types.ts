@@ -123,6 +123,9 @@ export interface SessionInfo {
    *  API key and the ChatGPT plan), which would show plan usage for API spend. Absent: the renderer reports nothing
    *  when the id is ambiguous. */
   providerType?: string;
+  /** The page this chat is the assistant for. A window adds such a chat to its list but
+   *  never switches to it: it opened in the page's own chat. */
+  pageId?: string;
   /** Text to prefill into the input bar, consumed once by InputBar. */
   initialInput?: string;
   /** Claude Code session still on its startup dialogs (no hook yet): a window connecting mid-startup must not open
@@ -259,7 +262,7 @@ export interface StructuredPatchHunk {
   newLines: number;
   /** Each string begins with ' ' (context), '-' (deletion), or '+' (addition). */
   lines: string[];
-  /** Antigravity only: the change was too large to compare (agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
+  /** The change was too large to compare (harness/tools/edit.ts, agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
   tooLarge?: true;
 }
 
@@ -790,6 +793,12 @@ export interface PackageInfo {
   commit?: string;
   // Themes: stamp of the store's file list at install, so an edit without a version bump shows Update. Absent = quiet.
   themeFingerprint?: string;
+  // The plugin folder's git tree hash as listed when installed: moves exactly when its files do.
+  tree?: string;
+  // Fingerprint of the files as installed, so an update can tell the person's own changes and keep them.
+  filesHash?: string;
+  // Themes: the files the install wrote, so an update can remove the ones the new version dropped.
+  themeFiles?: string[];
   // Plugin off-switch: turned off as unsafe; folder held aside and settings kept (plugin-blocklist.ts).
   turnedOff?: boolean;
   // 'pending': synced in config but not installed on this device.

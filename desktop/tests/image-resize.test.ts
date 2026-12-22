@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PNG } from 'pngjs';
-import { runResizeJob, boxDownscale, decodeImage } from '../src/main/image-resize-worker';
+import { runResizeJob, boxDownscale, decodeImage, jpegMemoryCapMB } from '../src/main/image-resize-worker';
 import { createResizeService, type WorkerLike } from '../src/main/image-resize-service';
 import { ImagePreparer } from '../src/main/harness/image-prepare';
 import { imageDimensions } from '../src/main/harness/image-support';
@@ -142,5 +142,14 @@ describe('createResizeService runs one worker per job, terminates it after, and 
     expect(await p).toEqual({ ok: false, reason: 'timeout', afterMs: 500 });
     expect(w.terminated).toBe(1);
     vi.useRealTimers();
+  });
+});
+
+describe('memory allowed for opening a JPEG', () => {
+  const GB = 1024 ** 3;
+  it('is raised for large phone photos only on a computer with memory to spare', () => {
+    expect(jpegMemoryCapMB(true, 7.7 * GB)).toBe(1024);
+    expect(jpegMemoryCapMB(true, 4 * GB)).toBe(512);
+    expect(jpegMemoryCapMB(false, 12 * GB)).toBe(512); // the phone app
   });
 });
