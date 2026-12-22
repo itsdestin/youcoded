@@ -818,8 +818,7 @@
     "setCacheTimestamp": 1,
     "readPluginVersion": 1,
     "writePinMarker": 1,
-    "upgradePluginFromGit": 1,
-    "upgradePluginFromLocal": 2,
+    "swapIn": 1,
     "installFromGitSubdir": 1,
     "discardFailedInstall": 1,
     "uninstallPlugin": 1
