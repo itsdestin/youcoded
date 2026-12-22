@@ -76,7 +76,7 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
       <div className="px-2 sm:px-3 pb-1.5">
         <StatusStrip
           tone="warn"
-          detail="Setup closed before the download finished, so this chat can’t answer yet."
+          detail={`Setup closed before the download finished, so ${sessionId ? 'this chat' : 'your assistant'} can’t answer yet.`}
           action={<Button variant="secondary" size="sm" onClick={resume}>Resume download</Button>}
         >
           {status.modelLabel} isn’t downloaded yet
