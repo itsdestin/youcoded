@@ -228,11 +228,7 @@ export async function startConversationStore(opts?: {
   // startup applies any already-synced peer version on launch. Detached +
   // never-throws, exactly like runReconcile above.
   //
-  // Scope: this is the INBOUND-on-startup catch-up ONLY. Releasing the live guard
-  // and re-sweeping the moment a session CLOSES (so a peer version applies without
-  // needing a restart) is deferred to Plan 2b — it needs leases to be safe (see
-  // the guard comment inside materializeSweep for why materializing over a live
-  // transcript is dangerous without single-writer guarantees).
+  // Inbound catch-up only; a session that ends is materialized by noteSessionEnded.
   void materializeSweep();
 
   reconcileTimer = setInterval(() => { runReconcile(); }, RECONCILE_INTERVAL_MS);
@@ -598,7 +594,7 @@ export function buildLocalProjectResolver(): (rec: { projectName: string; origin
   return (rec) => resolveLocalProject(rec, managed, saved, existsCache);
 }
 
-// Task 8: list BOTH provider buckets so the sweep covers native/ records too.
+// Both provider buckets, so the sweep covers native/ records too.
 // WHY not 'antigravity': its conversations are not copied between computers (PROVIDER_CAPS.syncsTranscript), so there is nothing to bring here.
 // Per-provider try/catch (not one try around both calls) so a hiccup listing
 // one bucket (e.g. a corrupt file in claude/) can't starve the other — same
@@ -610,6 +606,22 @@ async function listAllProviders(s: ConversationStore): Promise<ConversationRecor
     try { out.push(...(await s.list(p))); } catch { /* isolated per bucket */ }
   }
   return out;
+}
+
+/** The checks a synced record passes before its transcript may be copied over a local one; null refuses it.
+ *  An unknown provider or a ref outside that provider's own lane is refused (never cross-materialize), and so is a
+ *  ref that leaves the space folder. */
+function materializeSource(s: ConversationStore, rec: ConversationRecord): { sessionProvider: SessionProvider; src: string } | null {
+  let sessionProvider: SessionProvider;
+  try { sessionProvider = asSessionProvider(rec.provider); }
+  catch { console.warn('[conversations] refused record with unsupported provider', rec.id); return null; }
+  if (!laneMatches(sessionProvider, rec.transcriptRef)) {
+    console.warn('[conversations] refused transcriptRef lane mismatch', rec.id);
+    return null;
+  }
+  const src = containedTranscriptPath(s.root(), rec.transcriptRef);
+  if (!src) { console.warn('[conversations] refused transcriptRef escaping space root', rec.id); return null; }
+  return { sessionProvider, src };
 }
 
 async function materializeSweep(): Promise<void> {
@@ -648,26 +660,9 @@ async function materializeSweepBody(): Promise<void> {
   for (const [recIndex, rec] of records.entries()) {
     if (!rec.transcriptRef) continue; // no durable copy to materialize from
     if (heldForks.has(rec.id)) continue; // fork hold — frozen until resolved
-    // The record IS the truth for provider (not a param) — see
-    // asSessionProvider's comment.
-    // WHY try/catch: asSessionProvider now REFUSES an unknown provider; one odd record must skip, not abort the sweep.
-    let sessionProvider: SessionProvider;
-    try { sessionProvider = asSessionProvider(rec.provider); }
-    catch { console.warn('[conversations] refused record with unsupported provider', rec.id); continue; }
-    // Lane assertion (D5, never cross-materialize): a record's transcriptRef
-    // must live under ITS OWN provider's lane. Checked before the containment
-    // guard below — it's a pure string check on the record's own fields (no
-    // IO either way), so a mislabeled-but-otherwise-well-formed ref is caught
-    // here first; containment still runs unconditionally after for whatever
-    // survives, since matching the lane prefix alone doesn't rule out
-    // traversal inside it.
-    if (!laneMatches(sessionProvider, rec.transcriptRef)) {
-      console.warn('[conversations] refused transcriptRef lane mismatch', rec.id);
-      continue;
-    }
-    // SECURITY: refuse before any other work — see containedTranscriptPath.
-    const src = containedTranscriptPath(s.root(), rec.transcriptRef);
-    if (!src) { console.warn('[conversations] refused transcriptRef escaping space root', rec.id); continue; }
+    const source = materializeSource(s, rec);
+    if (!source) continue; // one odd record is skipped, never aborts the sweep
+    const { sessionProvider, src } = source;
     // Review fix 1: NEVER materialize over a LIVE session's transcript.
     // For CLAUDE, without leases a same-conversation-on-two-devices
     // pull would replace the JSONL Claude Code is actively appending to —
@@ -683,10 +678,7 @@ async function materializeSweepBody(): Promise<void> {
     // silently REDIRECT the native session's subsequent appends onto the
     // freshly-materialized (space) file, interleaving space content with live
     // local appends. Same guard, different failure mode.
-    // Accepted caveat: nothing removes entries from `sessions` on session
-    // exit, so an ended session stays guarded until restart — fine for 2a
-    // because mirrorIn keeps the space current from the fresher local side; a
-    // noteSessionEnded refinement lands with leases in 2b.
+    // noteSessionEnded lifts the guard and materializes the ended session.
     if (sessions.has(rec.id) || handoffPins.has(rec.id)) continue;
     const local = resolvedLocals[recIndex];
     if (!local) continue;
@@ -706,11 +698,8 @@ async function materializeSweepBody(): Promise<void> {
   }
 }
 
-// Bug 2 Part 2: called from the session-exit IPC handler when a
-// CLAUDE session ends. Releases the per-session materialize guard `sessions` sets
-// (so the record stops being skipped by materializeSweep) AND applies any peer
-// version immediately — no app restart needed, which was the Bug-2 symptom. The
-// companion lease release lands in Task 8.
+// Session exit: releases the materialize guard (`sessions`) and applies any peer version at once,
+// without waiting for a restart.
 export function noteSessionEnded(claudeSessionId: string): void {
   const ctx = sessions.get(claudeSessionId);
   sessions.delete(claudeSessionId); // release the materialize guard FIRST — even if the rest bails
@@ -726,12 +715,8 @@ export function noteSessionEnded(claudeSessionId: string): void {
 // version over it (grow-only, same as the sweep). Isolated so an ended session
 // applies a peer edit without waiting for the 30-min reconcile tick.
 //
-// Plan 2b Task 9: EXPORTED and renamed from materializeEndedSession because the
-// REQUESTER-side takeover flow reuses it — after a holder releases a lease, the
-// requester pulls the peer's final turn into the local CC transcript with this.
-// For the requester there's no live local session (sessions.has(id) is false and
-// the local file is stale/absent), so it quiesces immediately; cwd is undefined
-// so it resolves the project via resolveLocalProject.
+// The takeover requester also calls this to pull the holder's final turn: it has no live session,
+// so cwd is absent and the project comes from resolveLocalProject.
 export async function materializeOne(id: string, cwd?: string): Promise<void> {
   const s = store; if (!s) return;
   // Fix (fork hold): a surfaced fork must be frozen out of this direction
@@ -744,10 +729,7 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
     log('INFO', 'ConversationStore', 'materialize skipped: fork held', { id });
     return;
   }
-  // Task 8: try 'claude' first, then 'native' — a UUID can't legitimately
-  // exist in both buckets, so the first hit IS the record (no need to read
-  // both on the common path). Each lookup is isolated: a rejecting get() on
-  // one bucket doesn't stop us from trying the other.
+  // A UUID is in one bucket only, so the first hit is the record; each lookup is isolated.
   let rec: ConversationRecord | null = null;
   try { rec = await s.get('claude', id); } catch { rec = null; }
   if (!rec) {
@@ -768,22 +750,9 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
     }
   }
   if (!rec?.transcriptRef) return;
-  // The record IS the truth for provider (not a param) — see
-  // asSessionProvider's comment.
-  let sessionProvider: SessionProvider;
-  try { sessionProvider = asSessionProvider(rec.provider); }
-  catch { console.warn('[conversations] refused record with unsupported provider', rec.id); return; }
-  // Lane assertion (D5, never cross-materialize) — see the identical check +
-  // WHY in materializeSweep. Runs before the containment guard for the same
-  // reason: pure field check, no IO, catches a mislabeled ref first.
-  if (!laneMatches(sessionProvider, rec.transcriptRef)) {
-    console.warn('[conversations] refused transcriptRef lane mismatch', rec.id);
-    return;
-  }
-  // SECURITY: refuse before any other work (quiescence wait, local resolution)
-  // — see containedTranscriptPath.
-  const src = containedTranscriptPath(s.root(), rec.transcriptRef);
-  if (!src) { console.warn('[conversations] refused transcriptRef escaping space root', rec.id); return; }
+  const source = materializeSource(s, rec);
+  if (!source) return;
+  const { sessionProvider, src } = source;
   // Resolve the local project. On the common path cwd is known (learned via
   // noteSessionStarted), so only pay for the managed/saved-folder reads on the
   // cwd miss (a session that ended without ever being announced here).

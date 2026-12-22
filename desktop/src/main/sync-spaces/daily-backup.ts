@@ -1,6 +1,6 @@
 // Spec §11: once per day, copy ALL synced spaces to each configured Drive /
-// iCloud backend into a dated folder, then prune by age. Runs ALONGSIDE the
-// legacy backup in 1a (legacy is untouched until conversations move in Phase 2).
+// iCloud backend into a dated folder, then prune by age. SyncService backs up
+// memory, settings and skills separately, into Backup/<date>/.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

@@ -1329,8 +1329,7 @@ export class GitTransport implements SyncTransport {
     // truth; the hidden repo is just transport machinery. After the re-init,
     // the engine's normal cycle re-provisions the remote (ensureProvisioned →
     // setRemote: provisionGithubRemote treats an existing repo as SUCCESS) and
-    // pull() adopts origin/main via its unborn-branch checkout — real ancestry,
-    // so NO conflict-copy explosion.
+    // pull() adopts origin/main via its unborn-branch checkout, with real ancestry.
     let backupPath: string | undefined;
     if (fs.existsSync(gd)) {
       backupPath = brokenBackupName(gd, new Date());

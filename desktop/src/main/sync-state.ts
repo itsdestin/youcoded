@@ -1,14 +1,14 @@
 /**
  * sync-state.ts — Shared sync state reader for the Sync Management UI.
  *
- * Reads state files written by the native SyncService and toolkit hooks,
+ * Reads the state files the native SyncService writes,
  * and exposes them as typed objects. Also provides config writes and
  * force-sync triggering (delegates to SyncService).
  *
  * V2 (2026-04): Supports multiple named backend instances with per-instance
  * sync/storage mode. The old flat-key config (PERSONAL_SYNC_BACKEND, etc.)
- * is auto-migrated to a storage_backends array on first read, and legacy
- * keys are kept in sync on every write so bash hooks still work.
+ * is auto-migrated to a storage_backends array on first read, and the flat keys
+ * are still written on every change: SyncService reads some as a fallback.
  *
  * Used by: ipc-handlers.ts, remote-server.ts
  */
@@ -99,7 +99,7 @@ export type SyncFixAction =
  * A single connected cloud backend instance.
  * Users can have multiple instances of the same type (e.g., two Drive accounts).
  * "syncEnabled" controls whether this instance participates in the automatic
- * 15-minute backup loop. When false, the backend is "storage only" —
+ * automatic backup (the hourly poll). When false, the backend is "storage only" —
  * files can be manually uploaded/downloaded but no auto-sync runs.
  */
 export interface BackendInstance {
@@ -145,7 +145,7 @@ export interface SyncStatus {
 /** Config shape for the multi-instance model. */
 export interface SyncConfig {
   backends: BackendInstance[];
-  // Legacy fields kept for backward compat with bash hooks and old UI
+  // The older flat keys, still returned to callers of sync:get-config
   PERSONAL_SYNC_BACKEND: string;
   DRIVE_ROOT: string;
   PERSONAL_SYNC_REPO: string;
@@ -322,9 +322,7 @@ function migrateConfigToV2(config: any): BackendInstance[] {
 /**
  * Regenerate legacy flat keys from the storage_backends array.
  * Called on every config write. The bash hooks that once read these keys
- * (sync.sh, session-start.sh) no longer exist — sync-service.ts ported them to
- * Node. Android no longer has its own sync code (it runs this same backend),
- * so no Kotlin reads these keys. What still reads them: getSyncConfig() hands
+ * (sync.sh, session-start.sh) no longer exist. What still reads them: getSyncConfig() hands
  * them to the renderer over sync:get-config, sync-service.ts reads
  * DRIVE_ROOT / ICLOUD_PATH through configGet() as a fallback, and
  * migrateConfigToV2 upgrades old config files from them. Retire the keys only

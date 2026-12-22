@@ -1035,14 +1035,11 @@
     "onMessage": 1
   },
   "main/sync-service.ts": {
-    "start": 2,
-    "stop": 1,
     "configGet": 1,
     "noteBackupSkipped": 2,
     "noteBackupRan": 1,
     "rsyncOrCp": 1,
     "logBackup": 2,
-    "atomicWrite": 2,
     "pushDrive": 1,
     "pushiCloud": 2,
     "push": 1,
@@ -1090,9 +1087,7 @@
     "broadcast": 6,
     "onEvent": 1,
     "stopSyncSpaces": 1,
-    "syncSpacesEnable": 1,
-    "syncSpacesCreateProject": 1,
-    "syncSpacesImportProject": 1
+    "syncSpacesEnable": 1
   },
   "main/sync-state.ts": {
     "writeWarnings": 1,
