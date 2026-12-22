@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { UnifiedDiff } from '../diff/UnifiedDiff';
 import { formatRelativeTime } from '../../utils/format-time';
-import { Button, CheckboxMark, Chip, ErrorState, Pill, Textarea, Tooltip } from '../ui';
+import { Button, CheckboxMark, Chip, EmptyState, ErrorState, LoadingState, Pill, Textarea, Tooltip } from '../ui';
 import { GitReviewCard } from './GitReviewCard';
 import { changeTouchesFile } from '../../hooks/useGitFileStatus';
 import type { GitFileReviewResult, GitLogEntry } from '../../../shared/git-types';
@@ -247,6 +247,8 @@ export function GitReviewView({
         {loadFailed && !!review && (
           <ErrorState variant="inline" message="Couldn't refresh this file's changes, so what's shown may be out of date." onRetry={refresh} />
         )}
+        {!review && !loadFailed && <LoadingState what="changes" />}
+        {review && !uncommitted && log.length === 0 && <EmptyState message="No changes to review" />}
         {uncommitted && (
           <GitReviewCard
             accent

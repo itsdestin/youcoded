@@ -507,3 +507,33 @@ describe('GitReviewView commit on a computer where git has no name and email', (
     expect(screen.getByText(/Please tell me who you are/)).toBeInTheDocument();
   });
 });
+
+// Escape or Back unmounts the view; a message typed there must not go with it.
+describe('GitReviewView typed commit message', () => {
+  const box = () => screen.getByPlaceholderText('Commit message') as HTMLTextAreaElement;
+
+  it('is still there when the review is opened again, and gone once committed', async () => {
+    mountWith({ stagedCount: 1 }, { projectRoot: '/draft' });
+    await waitFor(() => screen.getByText('Uncommitted changes'));
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+    cleanup();
+    mountWith({ stagedCount: 1 }, { projectRoot: '/draft' });
+    await waitFor(() => screen.getByText('Uncommitted changes'));
+    expect(box().value).toBe('half a thought');
+    fireEvent.click(screen.getByRole('button', { name: 'Commit 1 staged file' }));
+    await waitFor(() => expect(box().value).toBe(''));
+    cleanup();
+    mountWith({ stagedCount: 1 }, { projectRoot: '/draft' });
+    await waitFor(() => screen.getByText('Uncommitted changes'));
+    expect(box().value).toBe('');
+  });
+});
+
+describe('GitReviewView with nothing to show', () => {
+  it('says it is loading, then that there is nothing, never a blank panel', async () => {
+    mountWith({ uncommitted: null, log: [] });
+    expect(screen.getByText('Loading changes…')).toBeInTheDocument();
+    expect(await screen.findByText('No changes to review')).toBeInTheDocument();
+    expect(screen.queryByText('Loading changes…')).toBeNull();
+  });
+});
