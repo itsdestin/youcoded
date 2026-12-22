@@ -1,5 +1,4 @@
-// Whose API key was pasted, read from its prefix. Longer prefixes come first:
-// `sk-ant-` and `sk-or-` also start with OpenAI's bare `sk-`.
+// Whose API key, by prefix. Longer prefixes first: `sk-ant-` and `sk-or-` also start `sk-`.
 import { DIRECT_PROVIDERS, PROVIDERS, type DirectProviderType } from '../../../shared/provider-types';
 
 export type KeyService = DirectProviderType | 'openrouter';
