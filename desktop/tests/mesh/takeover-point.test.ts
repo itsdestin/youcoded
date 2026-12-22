@@ -79,7 +79,7 @@ describe('the takeover point', () => {
     A.setOwn([u1, a1, u2, half]); B.setOwn([u1, a1, u2, half]);
     A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
     await B.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
-    expect(([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines).toBe(2); // as before: neither the half reply nor its question
+    expect(([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines).toBe(3); // the question, never the half reply
   });
   // With no confirmed finished reply the cut is right after the LAST REAL PROMPT: nothing the old device may still be writing crosses.
   const cutFor = async (own: Buffer[]): Promise<number> => {

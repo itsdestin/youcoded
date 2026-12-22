@@ -80,11 +80,11 @@ export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'hea
 /**
  * HOW MUCH of a copy a new host starts with, as a count of lines: the one rule, for taking a chat over and for placing an entry an older build signed with no point.
  *  1. A SEALED head (the holder named its complete chat: no reply was running) is taken whole. Nothing is judged from the lines.
- *  2. Else it is kept through the LATEST of: what the current holder was HANDED when it took the chat (`handed`), the last confirmed reply, a stopped turn that ends the copy, and a last message NOTHING came back for.
- *     With no finished reply and nothing handed, through the person's last real message.
- *     A reply still being written when a device dropped off is past all of these and stays out, with its question (it is the old holder's own copy).
- * WHY whole ranges and no looking for a turn's end inside them (two-computer runs, two losses): each guess at where a finished turn ends cut off something the person had seen. A message stopped before anything came back leaves
- * NO mark at all (no interrupt line, no reply line), and a finished reply carries no confirmation on the device that received it. 0 = nothing to continue.
+ *  2. Else it is kept through the LATEST of: what the current holder was HANDED when it took the chat (`handed`), the last confirmed reply, a stopped turn that ends the copy, and the person's LAST REAL MESSAGE.
+ *     So a question always comes along and an unfinished reply never does. If the old holder finishes that reply later, it comes back as the labelled second version, like any late lines.
+ * WHY the message even while a reply was being written: in the file it looks like a message stopped before anything came back, and leaving it behind put the person's own words on no screen (the old device then shows
+ * the new one's chat). Claude Code sends nothing by itself on resume (test-conpty/probe-resume-endings.mjs). A message after a tool call that never got its result stays behind (keepThroughLastPrompt).
+ * WHY whole ranges and no looking for a turn's end inside them (two-computer runs, two losses): each guess at where a finished turn ends cut off something the person had seen. 0 = nothing to continue.
  */
 export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'replyEnds'>, local: Buffer, runtime: RuntimeKind, o: { sealed: number | null; handed: number | null }): Promise<number> {
   if (o.sealed !== null) return o.sealed;
@@ -94,9 +94,7 @@ export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'repl
   const finished = Math.max(ends.length ? Math.max(...ends) + 1 : 0, o.handed === null ? 0 : Math.min(o.handed, head));
   // (looked for from the FINISHED part, not from the last message: the stopped turn's own prompt is what tells it from a marker left over from before)
   const stopped = await stoppedTurnEnd(store as ChatStore, local, finished, head, runtime);
-  const asked = await keepThroughLastPrompt(store, local, runtime);
-  const keepAsked = finished === 0 || (asked > finished && !(await carriedOn(store, local, asked, runtime)));
-  return Math.max(finished, keepAsked ? asked : 0, stopped === null ? 0 : stopped + 1);
+  return Math.max(finished, await keepThroughLastPrompt(store, local, runtime), stopped === null ? 0 : stopped + 1);
 }
 
 /**
