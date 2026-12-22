@@ -49,6 +49,21 @@ function ownVersion(): string {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- one startup read of a JSON file, as electron-headless.ts does
   try { return (require(path.resolve(__dirname, '..', '..', '..', 'package.json')) as { version: string }).version; } catch { return '0.0.0'; } // benign: an unreadable version means no floor, never a refused setup
 }
+/** Is there a terminal this process belongs to? */
+const hasTerminal = (): Promise<boolean> => fs.promises.open('/dev/tty', 'r').then((f) => f.close().then(() => true), () => false /* benign: none, or it was hung up, which is the answer */);
+
+/** WHY a look and not a signal (VM test): a dropped connection signals only the terminal's first process, which for `ssh -t box '... setup'` is the waiting parent
+ *  (superhost-entry.ts) that stays alive on purpose. Nothing tells us, so we look. Returns the way to stop looking. */
+export function onTerminalGone(fn: () => void, there: () => Promise<boolean> = hasTerminal, everyMs = 500): () => void {
+  let t: ReturnType<typeof setInterval> | null = null; let stopped = false;
+  void there().then((had) => {
+    if (!had || stopped) return;
+    t = setInterval(() => { void there().then((still) => { if (still || stopped) return; stopped = true; clearInterval(t!); fn(); }); }, everyMs);
+    t.unref?.();
+  });
+  return () => { stopped = true; if (t) clearInterval(t); };
+}
+
 export const realCliEnv = (launcherPath: string): CliEnv => ({
   env: process.env, home: os.homedir(), nodePath: process.execPath, launcherPath, platform: process.platform, appVersion: ownVersion(),
   uid: process.getuid?.(),
@@ -70,7 +85,8 @@ export const realCliEnv = (launcherPath: string): CliEnv => ({
     // WHY waited for (review F4): tidying up runs commands (switching it back off), which must finish before this process goes
     const on = (): void => { void Promise.resolve(fn()).finally(() => process.exit(130)); };
     for (const s of signals) process.on(s, on);
-    return () => { for (const s of signals) process.off(s, on); };
+    const stopLooking = onTerminalGone(on);
+    return () => { stopLooking(); for (const s of signals) process.off(s, on); };
   },
 });
 
@@ -368,6 +384,9 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
     else { io.print('It could not be set to start at login, so the super-host is off.'); io.print(`To try again, run: ${await commandName(c)} setup`); }
     return 1;
   }
+  // WHY a moment first: a Ctrl+C or a lost terminal that arrived during the last step must still count, and it is only heard on a later turn
+  await new Promise((r) => setTimeout(r, 700));
+  tx.check();
   tx.keep();
   await fs.promises.rm(before, { force: true });
   // WHY a tip here: the box can run commands for Claude, so what it holds matters (wording to be edited by the owner)

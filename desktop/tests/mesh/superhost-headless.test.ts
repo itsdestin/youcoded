@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hostOs } from '../../src/main/headless/host-os';
 import { installUnit, uninstallUnit, unitText, UNIT_NAME } from '../../src/main/headless/superhost-unit';
-import { runCli, superHostPaths, type CliEnv } from '../../src/main/headless/superhost-cli';
+import { onTerminalGone, runCli, superHostPaths, type CliEnv } from '../../src/main/headless/superhost-cli';
 import { pairWithoutScreen, type PairIo } from '../../src/main/headless/superhost-pair';
 import { serviceTarget, socketTarget, startControlSocket } from '../../src/main/headless/superhost-control';
 import { insecureTestSealer } from '../../src/main/mesh/keystore';
@@ -659,5 +659,20 @@ describe('pairing a box with no screen', () => {
       expect(await runCli(['status'], { ...f.cli, run }, io([], out))).toBe(1);
       expect(out).toEqual(['The super-host is starting. Try again in a minute.']);
     });
+  });
+});
+
+// VM test: a dropped connection tells only the terminal's first process, and that one now stays alive on purpose, so setup has to notice for itself.
+describe('noticing that the terminal is gone', () => {
+  it('calls once when a terminal that was there disappears, and never when there was none', async () => {
+    vi.useFakeTimers();
+    try {
+      let there = true; let calls = 0;
+      onTerminalGone(() => { calls++; }, async () => there, 100);
+      await vi.advanceTimersByTimeAsync(500); expect(calls).toBe(0);
+      there = false; await vi.advanceTimersByTimeAsync(500); expect(calls).toBe(1);
+      let none = 0; onTerminalGone(() => { none++; }, async () => false, 100);
+      await vi.advanceTimersByTimeAsync(500); expect(none).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 });
