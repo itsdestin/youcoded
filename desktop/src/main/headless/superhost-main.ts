@@ -9,7 +9,7 @@
 import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import net from 'net';
-import { appImageLayout, HEALTHY_AFTER_MS, reportUp, type AppImageLayout } from './superhost-appimage';
+import { appImageLayout, HEALTHY_AFTER_MS, noteWhenAskedToStop, reportUp, type AppImageLayout } from './superhost-appimage';
 import { realCliEnv, runCli, superHostPaths } from './superhost-cli';
 import { socketTarget } from './superhost-control';
 
@@ -57,8 +57,10 @@ async function start(): Promise<void> {
   // the local door the backend needs (loopback only, a random owner token nobody is given: a super-host has no phone app to hand it to)
   process.env.YOUCODED_HEADLESS_PORT = String(await freePort());
   process.env.YOUCODED_HEADLESS_TOKEN = randomBytes(32).toString('hex');
+  const health = process.env.YOUCODED_SUPERHOST_UPDATES === '1' ? appImageLayout(cli.home, p.userData) : null; // only under the unit or setup
+  if (health) noteWhenAskedToStop(health.appDir);
   await import('./headless-main');
-  if (process.env.YOUCODED_SUPERHOST_UPDATES === '1') void watchHealth(p.socket, appImageLayout(cli.home, p.userData));
+  if (health) void watchHealth(p.socket, health);
 }
 
 /** Tells the start script how this run is going: up (the control socket answers), and good once it has stayed up two minutes. Only this is what lets a later crash roll back. */

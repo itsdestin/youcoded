@@ -109,6 +109,20 @@ export async function reportUp(appDir: string): Promise<void> {
 }
 export const HEALTHY_AFTER_MS = 120_000;
 
+/** The little of `process` this needs (a test gives its own). */
+export interface StopSource { pid: number; once(sig: NodeJS.Signals, fn: () => void): unknown; listenerCount(sig: NodeJS.Signals): number; kill(pid: number, sig: NodeJS.Signals): unknown }
+
+/** WHY: asked to stop while still starting, the super-host exits cleanly with 0, which to systemd looks like a broken build quitting by itself. The same note as
+ *  "up" is left, so the start script does not count it. Written at once because the process is on its way out. */
+export function noteWhenAskedToStop(appDir: string, proc: StopSource = process): void {
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+    proc.once(sig, () => {
+      try { fs.writeFileSync(`${appDir}.ready`, 'asked to stop\n', { mode: 0o600 }); } catch { /* benign: the worst case is one stop counted as a failed start */ }
+      if (proc.listenerCount(sig) === 0) proc.kill(proc.pid, sig); // nothing else is listening yet: end as we would have
+    });
+  }
+}
+
 /** The version the start script gave up on (written next to the extracted copy); the night update skips it and anything older. */
 const skippedVersionFile = (userData: string): string => path.join(userData, 'app.skip');
 export async function readSkippedVersion(userData: string): Promise<string | null> {
