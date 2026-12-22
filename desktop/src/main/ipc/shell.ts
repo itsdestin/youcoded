@@ -16,7 +16,8 @@ export function bindShell(deps: { getMainWindow: () => BrowserWindow | null }): 
 // The asking window, not getMainWindow(): window 1 may be closed, which makes the dialog throw.
 const parent = (ctx?: MainChannelCtx) => pickLiveWindow(ctx?.sender, getMainWindow()) as BrowserWindow;
 
-const CLIPBOARD_MAX_AGE_MS = 60 * 60 * 1000;
+// Long enough for a message left half-written: an hour deleted pictures that had not been sent yet.
+const CLIPBOARD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const clipboardTmpDir = path.join(os.tmpdir(), 'claude-desktop-attachments');
 let clipboardCleanupScheduled = false;
 // The folder actually in use, so the hourly sweep cleans it and later pastes reuse it.

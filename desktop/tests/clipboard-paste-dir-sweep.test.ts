@@ -33,8 +33,12 @@ describe('clipboard:save-image fallback folder', () => {
       expect(fs.readFileSync(a).equals(redrawn)).toBe(true);
       expect(path.dirname(a)).toBe(path.dirname(b));
       expect(path.dirname(a)).not.toBe(usual);
-      const old = new Date(Date.now() - 2 * 3600_000);
-      fs.utimesSync(a, old, old);
+      const age = (file: string, ms: number) => fs.utimesSync(file, new Date(Date.now() - ms), new Date(Date.now() - ms));
+      // A picture pasted into a message that is still being written must not disappear under it.
+      age(a, 2 * 3600_000);
+      await cleanupClipboardTemp();
+      expect(fs.existsSync(a)).toBe(true);
+      age(a, 8 * 24 * 3600_000);
       await cleanupClipboardTemp();
       expect(fs.existsSync(a)).toBe(false);
       fs.rmSync(path.dirname(a), { recursive: true, force: true });
