@@ -972,6 +972,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         return false;
       }
 
+      // A send that goes ahead puts this chat's strip notice away. WHY here, past every refusal: a refused Enter cleared
+      // "Your message wasn't sent. It's back in the box." and left nothing in its place.
+      if (sessionId && (message.trim() || files.length)) clearChatNotice(sessionId);
+
       // Route slash commands through the central dispatcher BEFORE attachment
       // merging so the intercept sees the pristine command text (not "file.txt /clear").
       // The dispatcher decides: fully intercept, forward-and-intercept, or let through.
@@ -1143,8 +1147,6 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const currentText = inputRef.current?.value ?? text;
     // WHY here and not in handleSubmit: Enter, global keys, the comments path and "Send anyway"
     // all call send() directly, so only this spot sees every send (independent review A1).
-    // A send puts this chat's strip notice away; a refused send raises a fresh one.
-    if (sessionId) clearChatNotice(sessionId);
     // A refused send (pending prompt gate, disabled session) keeps the draft
     // in the input bar so the user's text isn't lost. `force` is the "Send
     // anyway" override, which re-enters here past the gate (see sendMessage).
@@ -1192,8 +1194,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     // A send puts this chat's strip notice away (Destin, K-1: "leaves once the question is answered or you send").
-    // The terminal-touch branch below never reaches send(), so it clears here too.
-    if (sessionId) clearChatNotice(sessionId);
+    // The terminal-touch branch below never reaches send(), so it clears there, once the send goes ahead.
     if (minimal && sessionId && !sendBlocked) {
       const val = inputRef.current?.value ?? text;
       // pty-worker auto-splits text+\r with a 600ms gap so Enter isn't
@@ -1206,6 +1207,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       }
       // A chat another device runs has no terminal here: the words stay in the box with a plain sentence instead of going to nothing.
       if (isWatchedChat(sessionId)) { noteSendRefused('other-device', sessionId); onToast?.(watchedNoticeText()); return; }
+      clearChatNotice(sessionId);
       window.claude.session.sendInput(sessionId, val + '\r');
       clearRecoveryDraft(`composer:${draftKey}`);
       setText('');

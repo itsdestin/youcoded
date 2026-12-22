@@ -1,26 +1,53 @@
 import type { QueuedItem } from '../../shared/session-live-types';
 import { putWordsBack } from './submit-outgoing';
 
-// The words a Stop hands back. The computer keeps a stopped message in its queue (row `takenBack`), and the ONE screen that
-// sent it puts the words in its message box, then removes the row. WHY a saved record (review F1): which screen sent it must
-// survive a reload and a dropped connection, and every other screen must leave the row alone. A sender that never returns
-// leaves the row in the strip, where anyone can edit or remove it.
+// The words a Stop hands back. The computer keeps a stopped message in its queue (row `takenBack`), and the ONE window that
+// sent it puts the words in its message box, then removes the row.
+// WHY one named window: a shared record that two windows read and then write could put the words back twice (a browser
+// gives no lock that works everywhere, including a phone on plain http). The window's own name lives in sessionStorage
+// (one per window, kept across its reload); what was returned lives in localStorage, so a restart does not forget it.
+// A sender that never returns, or cannot record what it did, leaves the row in the strip, where anyone can edit or remove it.
 const KEY = 'youcoded:my-queue-sends';
+const WINDOW_KEY = 'youcoded:window';
 const KEEP = 50;
-type Mine = { id: string; text: string; paths: string[]; returned?: true };
+/** A removal refused while a move is being decided is asked again this often, this many times (two minutes). */
+const RETRY_MS = 2000;
+const RETRIES = 60;
+type Mine = { id: string; owner: string; text: string; paths: string[]; returned?: true };
 
 function read(): Mine[] {
   try { const v = JSON.parse(localStorage.getItem(KEY) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
 }
-function write(list: Mine[]): void {
-  try { localStorage.setItem(KEY, JSON.stringify(list.slice(-KEEP))); } catch { /* storage full: the row simply stays in the strip */ }
+function write(list: Mine[]): boolean {
+  try { localStorage.setItem(KEY, JSON.stringify(list.slice(-KEEP))); return true; } catch { return false; }
+}
+
+function windowName(): string {
+  let name = sessionStorage.getItem(WINDOW_KEY);
+  if (!name) sessionStorage.setItem(WINDOW_KEY, (name = Math.random().toString(36).slice(2)));
+  return name;
 }
 
 export function rememberMySend(id: string, text: string, paths: readonly string[]): void {
-  write([...read().filter((m) => m.id !== id), { id, text, paths: [...paths] }]);
+  try { write([...read().filter((m) => m.id !== id), { id, owner: windowName(), text, paths: [...paths] }]); }
+  catch { /* storage refused: the row will simply stay in the strip */ }
 }
 
 const removing = new Set<string>();
+
+function removeRow(sessionId: string, itemId: string, left = RETRIES): void {
+  const action = window.claude.session.queue?.action;
+  if (!action) return;
+  removing.add(itemId);
+  const again = () => {
+    if (left > 0) setTimeout(() => removeRow(sessionId, itemId, left - 1), RETRY_MS);
+    else removing.delete(itemId); // the next announcement of the row starts over
+  };
+  void action(sessionId, { kind: 'remove', itemId }).then((r) => {
+    // only a refusal that says "not now" (a move is being decided) is worth asking again; "gone already" is not
+    if (r?.status !== 'done' && (r as { retryable?: boolean } | undefined)?.retryable) again(); else removing.delete(itemId);
+  }, again);
+}
 
 export function takeBackStopped(sessionId: string, queue: readonly QueuedItem[]): void {
   for (const row of queue) {
@@ -29,14 +56,12 @@ export function takeBackStopped(sessionId: string, queue: readonly QueuedItem[])
     const mine = list.find((m) => m.id === row.sendId);
     if (!mine) continue;
     if (!mine.returned) {
-      // WHY marked before the remove: the words go back once, however many times the row is announced (several windows share this record).
-      mine.returned = true; write(list);
+      if (mine.owner !== sessionStorage.getItem(WINDOW_KEY)) continue;
+      // WHY recorded BEFORE the words go back, and nothing happens if it cannot be: they go back once or not at all.
+      mine.returned = true;
+      if (!write(list)) continue;
       putWordsBack({ sessionId, text: mine.text, paths: mine.paths });
     }
-    const action = window.claude.session.queue?.action;
-    if (!action || removing.has(row.queueId)) continue;
-    removing.add(row.queueId);
-    // A lost answer is harmless: a row still listed is removed again the next time it is announced.
-    void action(sessionId, { kind: 'remove', itemId: row.queueId }).catch(() => {}).finally(() => removing.delete(row.queueId));
+    if (!removing.has(row.queueId)) removeRow(sessionId, row.queueId);
   }
 }

@@ -388,6 +388,19 @@ describe('instance-owned Claude queue runtime', () => {
   expect(last()).toMatchObject({ queue: [], pending: { waiting: 0, delivered: 0 } });
   await f.runtime.close();
  });
+ it.each(['this device', 'another device'])('a held message never blocks the ones sent after it (from %s)', async (from) => {
+  const who = from.split(' ')[0]; // a send id has no spaces
+  const { f, transport, last } = await sendThenStop('proven-unsent');
+  await vi.waitFor(() => expect(last().queue[0]).toMatchObject({ takenBack: true }));
+  const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
+  for (const sendId of ['next', 'third']) await f.runtime.action('s', { kind: 'enqueue', queueId: identity.identity.queueId, payload: { sendEpoch: identity.identity.sendEpoch, sendId: who + sendId, originalText: sendId, attachments: [], displayContent: sendId } });
+  // nothing is really ahead of it, so it is drawn as a sent bubble, not as a waiting row
+  expect(last().queue.map(r => r.sendId)).toEqual(['quick', who + 'third']);
+  void transport.offer('s', 'inc', { boundaryId: 'after', boundarySeq: 2, conversationId: 'conversation', turnId: null, kind: 'idle', expiresAt: Date.now() + 10000 });
+  let command = await transport.poll('s', 'inc'); while (command.kind !== 'stage') command = await transport.poll('s', 'inc');
+  expect(command.lease!.wireText).toBe('next');
+  await f.runtime.close();
+ });
  it('two Stops close together hold one message and leave no unconfirmed row', async () => {
   const { f, last } = await sendThenStop('proven-unsent', 2);
   await vi.waitFor(() => expect(last().queue).toEqual([expect.objectContaining({ status: 'waiting', takenBack: true })]));

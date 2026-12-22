@@ -13,7 +13,7 @@ import { buildContextMenu } from './context-menu/build-menu';
 import type { VoiceEvent, VoiceReadiness } from '../../shared/voice-types';
 import { queueBrowserStorage } from '../../../tests/helpers/queue-browser-storage';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../state/draft-recovery';
-import { getChatNotice, clearChatNotice } from '../state/chat-notice-store';
+import { getChatNotice, clearChatNotice, showChatNotice } from '../state/chat-notice-store';
 import { MESSAGE_UNSURE } from '../utils/notice-words';
 import { holdFirstMessage, claimFirstMessage } from '../state/past-chat-reader';
 
@@ -1634,6 +1634,19 @@ describe('InputBar — a refused Enter keeps the words and says why in the log',
     fireEvent.keyDown(document.body, { key: 'Enter' });
     expect(box.value).toBe('');
     expect(noteSendRefused).not.toHaveBeenCalled();
+  });
+  it.each([['still moving here', { sendBlocked: true }, true], ['offline', {}, false]])('a refused Enter (%s) keeps the "back in the box" notice', (_why, props, online) => {
+    (window as any).claude.session.canSend = () => online;
+    const box = mount(props as { sendBlocked?: boolean });
+    act(() => { showChatNotice('sess-r', { key: 'send-restored', text: "Your message wasn't sent. It's back in the box.", tone: 'warn', leave: 'resolved' }); });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(getChatNotice('sess-r')?.key).toBe('send-restored');
+  });
+  it('a send that goes ahead still clears the notice', () => {
+    const box = mount({});
+    act(() => { showChatNotice('sess-r', { key: 'send-restored', text: 'x', tone: 'warn', leave: 'resolved' }); });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(getChatNotice('sess-r')).toBeFalsy();
   });
   it('a chat still moving here says so instead of ignoring Enter', () => {
     const onToast = vi.fn();

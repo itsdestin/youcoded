@@ -68,8 +68,6 @@ interface Binding { incarnation: string; conversationId?: string; seenConversati
 /** One lazy instance per runtime. No userData read/staging before final dev profile selection. */
 export class ClaudeQueueRuntime {
  private service?: Promise<{ queue: ClaudeQueue; transport: ClaudeQueueTransport }>;
- /** The same queue once built, for publish() (which cannot await). */
- private built?: ClaudeQueue;
  private readonly bindings = new Map<string, Binding>();
  private closed = false;
  /** `sendNow`: the note says why Send now could not send yet; it is re-read on every publish (see publish). */
@@ -142,7 +140,6 @@ export class ClaudeQueueRuntime {
     prepare: (p,cwd) => prepareClaudeQueueInput({text:p.originalText,attachments:p.preparedAttachments ?? p.attachments,cwd}),
     onIssue: (id,issue) => { this.issues.set(id,{ message: issue.message, ...(issue.queueItemId ? { queueItemId: issue.queueItemId } : {}) }); const root=this.bindings.get(id)?.queueId;if(root)this.publish(id,queue.snapshot(root)); },
     onComposerBusy: (id,busy) => { if (busy) this.composerBusy.add(id); else this.composerBusy.delete(id); const root=this.bindings.get(id)?.queueId;if(root)this.publish(id,queue.snapshot(root)); } });
-   this.built = queue;
    await queue.restore(); this.options.bridge.attachQueueTransport(transport); return { queue, transport };
   })();
   // WHY: a failed start-up (e.g. a briefly locked journal file) must not be remembered forever. Forget it so the next
@@ -209,7 +206,7 @@ export class ClaudeQueueRuntime {
   // waiting work remains visible; an accepted receipt is tracked internally until its UUID arrives.
   // WHY the IMMEDIATE_HIDE_MS cap (2026-10-22): the chat now draws an idle send's bubble at once, so a hidden item that
   // stalls would look sent while nothing happens. After the cap it shows in the strip, which takes its bubble's place.
-  const held = (i: QueueJournal['items'][number]) => !!this.built?.isHeld(i.queueItemId);
+  const held = (i: QueueJournal['items'][number]) => !!i.held;
   const hidden = (i: QueueJournal['items'][number]) => {
    if (held(i) || !this.asBubble(id, i)) return false;
    const left = i.timestamp + IMMEDIATE_HIDE_MS - now;
@@ -226,7 +223,7 @@ export class ClaudeQueueRuntime {
    return undefined;
   };
   this.options.publish(id, { kind: 'queue', queueIdentity: { queueId: r.queueId, sendEpoch: r.sendEpoch }, paused: r.paused,
-   queue: visible.map(i => { const notice = noticeOf(i); return { queueId: i.queueItemId, content: i.displayContent, timestamp: i.timestamp, sendId: i.sendId, sendEpoch: i.sendEpoch, attachments: [...i.attachments], status: i.status, editing: !!i.checkout, paused: held(i) || (r.paused && !i.pauseBypass), ...(held(i) ? { takenBack: true as const } : {}), ...(notice ? { notice } : {}) }; }),
+   queue: visible.map(i => { const notice = noticeOf(i); return { queueId: i.queueItemId, content: i.displayContent, timestamp: i.timestamp, sendId: i.sendId, sendEpoch: i.sendEpoch, attachments: [...i.attachments], status: i.status, editing: !!i.checkout, paused: held(i) || (r.paused && !i.pauseBypass), ...(held(i) && i.status === 'waiting' ? { takenBack: true as const } : {}), ...(notice ? { notice } : {}) }; }),
    // Which transcript line each recent send became, so every screen can show what the person typed instead of the
    // text the queue gave Claude Code, and confirm the sender's instant bubble by identity rather than by wording.
    // WHY (run 19: the last gap of the lost late message): an item handed to Claude is hidden from `queue` above until its transcript line arrives, so the move could see an empty queue in that gap; these two numbers count every item still unconfirmed.

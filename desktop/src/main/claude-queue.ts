@@ -29,6 +29,9 @@ function attemptMatches(a: QueueAttempt, b: QueueAttempt): boolean {
 }
 
 /** Pure host journal state machine. It grants durable tokens, never calls a model, worker or UI. */
+/** May this item be sent next? A held one (a Stop caught it) never is, until Send now is pressed on it. */
+export const dispatchable = (r: QueueJournal, i: QueueItem): boolean => i.status === 'waiting' && !i.held && (!r.paused || !!i.pauseBypass);
+
 export class ClaudeQueue {
   private records = new Map<string, QueueJournal>();
   private restored = false;
@@ -147,8 +150,8 @@ export class ClaudeQueue {
       if (!r.quarantines.length && !r.items.some(i => i.status === 'uncertain' && !i.attempt?.receipt) && !this.hasPendingClear(r)) {
         // WHY holdPaused: typed after a /clear that could not be confirmed, so it waits (Paused) for the person to decide.
         if (r.paused && !holdPaused) item.pauseBypass = true;
-        if (immediate && !r.items.some(i => !r.paused || i.pauseBypass)) item.immediate = true;
-        if (!r.items.length && immediate) { r.paused = false; delete r.pauseCause; }
+        if (immediate && !r.items.some(i => !i.held && (!r.paused || i.pauseBypass))) item.immediate = true;
+        if (r.items.every(i => i.held) && immediate) { r.paused = false; delete r.pauseCause; }
       }
       r.items.push(item);
       return { duplicate: false, item };
@@ -196,7 +199,7 @@ export class ClaudeQueue {
       this.retire(r, i, 'dismissed');
       for (const waiting of r.items) { delete waiting.pauseBypass; delete waiting.immediate; }
       // WHY: keep pre-existing waiting intent paused, but do not poison future queue cycles.
-      if (!r.items.length && !this.hasPendingClear(r)) { r.paused = false; delete r.pauseCause; }
+      if (r.items.every(i => i.held) && !this.hasPendingClear(r)) { r.paused = false; delete r.pauseCause; }
       // WHY (2026-10-22, "it just kinda broke"): when THIS unconfirmed message is what paused a running queue, the person
       // dismissing it has resolved the only unknown, so the messages behind it continue by themselves. A queue paused for
       // any other reason (restart, Clear, an earlier pause) has no matching cause and stays paused exactly as before.
@@ -262,7 +265,7 @@ export class ClaudeQueue {
       this.live(r, incarnation); if (r.clear && r.clear.phase !== 'rebound') throw Error('Clear is still frozen');
       if (r.quarantines.length) throw Error('Composer quarantine remains unresolved');
       const i = this.waiting(r, itemId); if (i.checkout) throw Error('Item reserved for checkout');
-      this.held.delete(itemId); // Send now is the person asking for it after all
+      delete i.held; // Send now on this very message is the person asking for it after all
       r.items.splice(r.items.indexOf(i), 1); r.items.unshift(i); r.paused = false; delete r.pauseCause;
       return { interrupt: active }; // intent for a future adapter, not an Escape side effect
     });
@@ -272,7 +275,7 @@ export class ClaudeQueue {
     return this.transition(id, r => {
       validAlias(token.alias);
       if (!identity(token.boundaryId) || !Number.isSafeInteger(token.boundarySeq) || token.boundarySeq < 1 || !/^[a-f0-9]{64}$/.test(token.wireHash)) throw Error('Invalid claim token');
-      const head = r.items.find(i => i.status === 'waiting' && !this.held.has(i.queueItemId) && (!r.paused || i.pauseBypass));
+      const head = r.items.find(i => dispatchable(r, i));
       if ((r.paused && !head?.pauseBypass) || r.quarantines.length > 0 || !r.live || r.live.incarnation !== token.incarnation || !sameAlias(r.alias, token.alias)
         || token.boundarySeq <= r.boundaryHighWater
         || r.items.some(i => i.status === 'delivering') || this.options.ready?.(id, structuredClone(token)) !== true) return null;
@@ -334,17 +337,12 @@ export class ClaudeQueue {
       const i = this.attempted(r, a); this.retire(r, i, 'confirmed', transcriptUuid);
     });
   }
-  /** Attempts a Stop quarantined; messages it caught in flight; and caught ones proven unsent, which are HELD: still in the
-   *  queue (so the words cannot be lost) but never dispatched. In memory only: a restart pauses the whole queue anyway. */
+  /** Attempts a Stop quarantined, so the later proof that nothing was written is still accepted. */
   private readonly stoppedClaims = new Set<string>();
-  private readonly takenBack = new Set<string>();
-  private readonly held = new Set<string>();
-  isHeld(itemId: string): boolean { return this.held.has(itemId); }
-  /** A claimed message proven never sent goes back in line; true unless a Stop caught it (then it is held). */
+  /** A claimed message proven never sent goes back in line; a held one stays held (see QueueItem.held). */
   private unsent(i: QueueItem): boolean {
     i.status = 'waiting'; delete i.immediate; delete i.attempt;
-    if (!this.takenBack.delete(i.queueItemId)) return true;
-    this.held.add(i.queueItemId); return false;
+    return !i.held;
   }
   notSent(id: string, attempt: QueueAttempt): Promise<void> {
     const a = structuredClone(attempt);
@@ -418,10 +416,8 @@ export class ClaudeQueue {
       const revoked = r.items.flatMap(i => i.status === 'delivering' && i.attempt ? [this.attemptIdentity(i.attempt)] : []);
       for (const a of revoked) this.stoppedClaims.add(a.attemptId);
       for (const i of [...r.items]) {
-        if (takeBack.includes(i.queueItemId)) {
-          if (i.status === 'waiting') { this.held.add(i.queueItemId); continue; }
-          if (i.status === 'delivering') this.takenBack.add(i.queueItemId);
-        }
+        // WHY marked on the item and saved, whatever its state: a restart must not forget that the person stopped it.
+        if (takeBack.includes(i.queueItemId)) { i.held = true; delete i.immediate; delete i.pauseBypass; }
         if (i.status === 'delivering' || i.status === 'uncertain') this.quarantine(r, i);
       }
       return revoked;

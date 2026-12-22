@@ -32,6 +32,39 @@ const claim = (q: ClaudeQueue, id: string, boundaryId = 'batch-one', incarnation
   return q.claim(id, { boundaryId, boundarySeq: map.get(key)!, incarnation, alias, wireHash: 'a'.repeat(64) });
 };
 
+describe('a message a Stop caught stays held until the person sends that very one', () => {
+  const stopped = async () => {
+    const f = await fixture(); const first = await enqueue(f.q, f.id, payload('stopped'));
+    const a = (await claim(f.q, f.id))!.attempt;
+    await f.q.stop(f.id, 'live-one', [first.item.queueItemId]); await f.q.notSent(f.id, a);
+    const later = await enqueue(f.q, f.id, payload('later'));
+    return { ...f, held: first.item.queueItemId, later: later.item.queueItemId };
+  };
+  it('is remembered after a restart, even when Send now is pressed on another message', async () => {
+    const { store, id, held, later } = await stopped();
+    const fresh = new ClaudeQueue({ storage: store, ready: () => true }); await fresh.restore(); await fresh.bind(alias, 'live-two');
+    expect(fresh.snapshot(id).items.find((i) => i.queueItemId === held)).toMatchObject({ held: true });
+    await fresh.prioritize(id, later, 'live-two');
+    expect((await claim(fresh, id, 'one', 'live-two'))!.item.sendId).toBe('later');
+    expect(fresh.snapshot(id).items.map((i) => [i.sendId, i.status])).toContainEqual(['stopped', 'waiting']);
+  });
+  it('goes out when the person presses Send now on it', async () => {
+    const { q, id, held } = await stopped();
+    await q.prioritize(id, held, 'live-one');
+    expect((await claim(q, id, 'two'))!.item.sendId).toBe('stopped');
+  });
+  it('is still held when the app restarted before the outcome was known', async () => {
+    const f = await fixture(); const first = await enqueue(f.q, f.id, payload('stopped')); await claim(f.q, f.id);
+    await f.q.stop(f.id, 'live-one', [first.item.queueItemId]);
+    const fresh = new ClaudeQueue({ storage: f.store }); await fresh.restore();
+    expect(fresh.snapshot(f.id).items[0]).toMatchObject({ status: 'uncertain', held: true });
+  });
+  it('reads a queue saved before the flag existed', async () => {
+    const f = await fixture(); await enqueue(f.q, f.id, payload('old'));
+    const fresh = new ClaudeQueue({ storage: f.store }); await fresh.restore();
+    expect(fresh.snapshot(f.id).items[0].held).toBeUndefined();
+  });
+});
 describe('host-owned Claude queue', () => {
   it('reserves enqueue validation and capacity before attachment capture and never copies duplicate requests',async()=>{
     const {q,id}=await fixture({maxItems:1});const prepare=vi.fn(async()=>['/private/retained.png']);const p={...payload(),sendEpoch:q.snapshot(id).sendEpoch};

@@ -6,6 +6,7 @@ import { prepareClaudeQueueInput } from './claude-queue-input';
 import { verifyClaudeQueueEvidence } from './claude-queue-evidence';
 import { log } from './logger';
 import type { ClaudeQueue } from './claude-queue';
+import { dispatchable } from './claude-queue';
 
 const id = z.string().min(1).max(256).regex(/^[^\x00-\x1f]+$/);
 const offerSchema = z.object({ boundaryId: id, boundarySeq: z.number().int().positive().safe(), conversationId: id, turnId: id.nullable(), kind: z.enum(['batch', 'idle']), expiresAt: z.number().finite(), agentId: id.optional(), composerBusy: z.literal(true).optional() }).strict();
@@ -113,7 +114,7 @@ export class ClaudeQueueTransport {
     // WHY shorter with work waiting (2026-10-22): the idle answer is the backstop for any missed wake; 20 s per message
     // read as "the queue stopped". A queue with nothing runnable keeps the long, quiet poll.
     let runnable = false;
-    try { const r = this.options.queue.snapshot(s.binding.queueId); runnable = r.items.some(i => i.status === 'waiting' && (!r.paused || i.pauseBypass)); } catch { /* unknown queue: long poll */ }
+    try { const r = this.options.queue.snapshot(s.binding.queueId); runnable = r.items.some(i => dispatchable(r, i)); } catch { /* unknown queue: long poll */ }
     return new Promise(resolve => { const timer = setTimeout(() => { if (s.poll?.resolve === resolve) delete s.poll; resolve({ kind: 'idle' }); }, runnable ? 3000 : 20000); s.poll = { resolve, timer }; });
   }
   /** Deliberate recovery queries/revokes the SAME native attempt; never resends body or Enter. */
@@ -194,7 +195,7 @@ export class ClaudeQueueTransport {
   canControl(sessionId: string): boolean {
     const s = this.bindings.get(sessionId); const r = s ? this.options.queue.snapshot(s.binding.queueId) : undefined;
     return !s || (!s.flow && s.workerBlocked.size === 0 && ![...s.attempts.keys()].some(id => !s.accepted.has(id)) && !this.options.queue.hasWriteBarrier(s.binding.queueId)
-      && !r!.items.some(i => i.status === 'waiting' && (!r!.paused || i.pauseBypass)));
+      && !r!.items.some(i => dispatchable(r!, i)));
   }
   canExecuteClear(sessionId: string, clearId: string): boolean {
     const s = this.bindings.get(sessionId); if (!s || s.flow || s.workerBlocked.size > 0) return false;
@@ -222,8 +223,8 @@ export class ClaudeQueueTransport {
     if (s.workerBlocked.size > 0) { this.declined(sessionId, s, 'worker-blocked'); return released; }
     if ([...s.attempts.keys()].some(id => !s.accepted.has(id))) { this.declined(sessionId, s, 'unaccepted-attempt'); return released; }
     const snapshot = this.options.queue.snapshot(s.binding.queueId);
-    const head = snapshot.items.find(i => i.status === 'waiting' && (!snapshot.paused || i.pauseBypass));
-    if (!snapshot.items.some(i => i.status === 'waiting')) return released; // nothing to send: not a refusal worth logging
+    const head = snapshot.items.find(i => dispatchable(snapshot, i));
+    if (!snapshot.items.some(i => i.status === 'waiting' && !i.held)) return released; // nothing to send: not a refusal worth logging
     if (snapshot.paused && !head?.pauseBypass) { this.declined(sessionId, s, 'paused'); return released; }
     if (this.options.queue.hasWriteBarrier(s.binding.queueId)) { this.declined(sessionId, s, 'write-barrier'); return released; }
     if (!this.options.inputSafe(sessionId)) { this.declined(sessionId, s, 'input-not-safe'); return released; }
