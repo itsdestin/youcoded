@@ -172,6 +172,11 @@ function encodeRefMarker(ref: ComposeRef): string {
 
 const MARKER_RE = /⦃([^⦃⦄]*)⦄/g;
 
+/** A message as plain words for a one-line preview: each reference reads as its chip's label. */
+export function refsAsLabels(text: string): string {
+  return splitComposeRefs(text).map((s) => (s.type === 'ref' ? s.ref.label : s.value)).join('');
+}
+
 /** The closing quote: the FIRST unescaped `"` followed by `_` or the end. -1 if malformed. */
 function findClosingQuote(payload: string): number {
   for (let i = 1; i < payload.length; i++) {

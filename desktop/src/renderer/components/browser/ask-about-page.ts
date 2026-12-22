@@ -4,12 +4,13 @@ import { announce, announceFailed } from '../../utils/announce';
 import { makeWebRef, WEB_QUOTE_MAX } from '../context-menu/compose-ref';
 import { composeInsert, type ComposeInsert } from '../context-menu/compose-insert';
 
-// One at a time per chat: a double press must not add the same thing twice.
+// One at a time per chat and kind: a double press must not add the same thing twice.
 const busy = new Set<string>();
 
 async function add(sessionId: string, picture: boolean): Promise<void> {
-  if (busy.has(sessionId)) return;
-  busy.add(sessionId);
+  const key = `${picture}:${sessionId}`;
+  if (busy.has(key)) return;
+  busy.add(key);
   try {
     const got = await window.claude.browser.capture(sessionId, picture);
     let insert: ComposeInsert;
@@ -28,7 +29,7 @@ async function add(sessionId: string, picture: boolean): Promise<void> {
   } catch (err) {
     announceFailed(picture ? 'take a picture of this page' : 'read this page', err);
   } finally {
-    busy.delete(sessionId);
+    busy.delete(key);
   }
 }
 

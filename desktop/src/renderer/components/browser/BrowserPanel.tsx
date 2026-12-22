@@ -445,7 +445,11 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   );
 });
 
-export default function BrowserPanel({ sessionId }: { sessionId: string }) {
+export default function BrowserPanel({ sessionId, canAsk = true }: {
+  sessionId: string;
+  /** False in a plain terminal chat: it has no message box for anything to go into. */
+  canAsk?: boolean;
+}) {
   const state = useBrowserState(sessionId);
   const expanded = useBrowserExpanded(sessionId);
   const [info, setInfo] = useState<BrowserInfo | null>(null);
@@ -594,7 +598,7 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
         {/* A new tab is a white page: say what to do instead (the picture is
             still drawn underneath it, so the stream stays warm). */}
         <div className="relative flex-1 min-h-0 flex flex-col rounded-lg border border-edge bg-panel overflow-hidden shadow-sm">
-          <LivePicture sessionId={sessionId} title={active?.title ?? ''} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank ? undefined : ask} />
+          <LivePicture sessionId={sessionId} title={active?.title ?? ''} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank || !canAsk ? undefined : ask} />
           {blank && !active?.loading && (
             <div className="absolute inset-0 flex items-center justify-center bg-panel pointer-events-none">
               <EmptyState message="Type an address or a search above." />
@@ -667,7 +671,7 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
           onBlur={() => setDraft(null)}
           onKeyDown={onAddressKey}
         />
-        {hasTabs && !blank && (
+        {hasTabs && !blank && canAsk && (
           <>
             <PanelIconButton title="Ask about this" glyph={<MenuIcon name="ask" />} onClick={ask} />
             <PanelIconButton name="camera" title="Add a picture of this page" onClick={() => void addPagePicture(sessionId)} />

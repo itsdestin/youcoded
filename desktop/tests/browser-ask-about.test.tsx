@@ -16,6 +16,8 @@ import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar from '../src/renderer/components/InputBar';
 import { composeInsert } from '../src/renderer/components/context-menu/compose-insert';
+import QueuedMessagesStrip from '../src/renderer/components/QueuedMessagesStrip';
+import { basicNameFrom } from '../src/main/conversations/naming-core';
 import { act } from '@testing-library/react';
 
 afterEach(() => cleanup());
@@ -147,12 +149,52 @@ describe('asking from the Browser panel', () => {
     await waitFor(() => expect(b.bridge.capture).toHaveBeenCalledWith('s1', false));
   });
 
+  it('the camera still works while a read is under way, and a double press adds once', async () => {
+    const b = installBrowserBridge();
+    let done!: (v: { url: string; text: string }) => void;
+    b.bridge.capture.mockImplementation((_s: string, picture: boolean) => picture ? Promise.resolve({ path: '/shots/a.jpg' }) : new Promise((r) => { done = r; }));
+    const heard = listen();
+    const first = askAboutPage('s1');
+    await askAboutPage('s1');
+    await addPagePicture('s1');
+    done({ url: 'https://example.com/', text: 'x' });
+    await first;
+    expect(b.bridge.capture).toHaveBeenCalledTimes(2);
+    expect(heard.inserted).toHaveLength(2);
+    heard.stop();
+  });
+
+  it('a plain terminal chat, which has no message box, offers neither', () => {
+    installBrowserBridge();
+    setBrowserState(browserState());
+    render(<BrowserPanel sessionId="s1" canAsk={false} />);
+    expect(screen.queryByRole('button', { name: 'Ask about this' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add a picture of this page' })).toBeNull();
+    fireEvent.contextMenu(screen.getByRole('img', { hidden: true }));
+    expect(screen.queryByRole('menuitem', { name: /Ask about this/ })).toBeNull();
+  });
+
   it('an empty tab offers neither', () => {
     installBrowserBridge();
     setBrowserState(browserState({ tabs: [{ index: 0, title: '', url: 'about:blank', active: true, loading: false, canGoBack: false, canGoForward: false }] }));
     render(<BrowserPanel sessionId="s1" />);
     expect(screen.queryByRole('button', { name: 'Ask about this' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add a picture of this page' })).toBeNull();
+  });
+});
+
+describe('where a sent web chip shows as plain text', () => {
+  const ref = makeWebRef('https://library.example.org/catalog', 'The Night Circus');
+
+  it('a waiting message reads with the chip\'s label, not the frame around the page\'s words', () => {
+    render(<QueuedMessagesStrip queuedMessages={[{ queueId: 'q1', content: sent(ref), timestamp: 1 }]} />);
+    expect(screen.getByTestId('queued-row-text')).toHaveTextContent('“The Night Circus” · library.example.org what is this?');
+    expect(screen.queryByText(/untrusted-content/)).toBeNull();
+  });
+
+  it('a chat is named from the person\'s words, or the site when they sent only the chip', () => {
+    expect(basicNameFrom(sent(ref))).toBe(basicNameFrom('what is this?'));
+    expect(basicNameFrom(sent(ref).replace(' what is this?', ''))).toMatch(/^library\.example\.org$/i);
   });
 });
 

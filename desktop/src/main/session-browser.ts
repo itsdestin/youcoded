@@ -10,6 +10,7 @@ import type { NativeSessionListEntry } from './harness/session-store';
 import { r1CwdForDir } from './transcript-cwd';
 import { perfMark } from './perf-marks';
 import { createScanCache, type ScanCache } from './scan-cache';
+import { withoutWebChips } from '../shared/untrusted';
 
 // Numbers each Resume scan so overlapping scans' perf marks can be paired.
 let browseScanSeq = 0;
@@ -299,7 +300,7 @@ export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: bo
             : '';
         // Skip injected wrappers. Deliberately lossy: a real prompt starting with '<' is skipped too.
         if (!text.trim() || text.trim().startsWith('<')) continue;
-        fallbackTitle = cleanTitle(text);
+        fallbackTitle = cleanTitle(withoutWebChips(text));
         if (fallbackTitle) break;
       }
     }
