@@ -93,6 +93,23 @@ describe('createTerminalKeyHandler', () => {
     expect(term.hasSelection()).toBe(true);
   });
 
+  it('Ctrl+V with only a picture on the clipboard passes the key on to the program', async () => {
+    clipboard.readText.mockResolvedValue('');
+    clipboard.read.mockResolvedValue([{ types: ['image/png'] }]);
+    const term = fakeTerminal();
+    createTerminalKeyHandler(term)(keyEvent('v'));
+    await vi.waitFor(() => expect(term.input).toHaveBeenCalledWith('\x16'));
+    expect(term.paste).not.toHaveBeenCalled();
+  });
+
+  it('Ctrl+V sends nothing when there is neither text nor a picture', async () => {
+    clipboard.readText.mockResolvedValue('');
+    const term = fakeTerminal();
+    createTerminalKeyHandler(term)(keyEvent('v'));
+    await vi.waitFor(() => expect(clipboard.read).toHaveBeenCalled());
+    expect(term.input).not.toHaveBeenCalled();
+  });
+
   it('Ctrl+C without a selection falls through (SIGINT still works)', () => {
     const term = fakeTerminal('');
     const handler = createTerminalKeyHandler(term);

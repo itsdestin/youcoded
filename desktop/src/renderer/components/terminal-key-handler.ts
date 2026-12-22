@@ -6,6 +6,7 @@ export interface ClipboardTerminal {
   getSelection(): string;
   clearSelection(): void;
   paste(text: string): void;
+  input(data: string): void;
 }
 
 /**
@@ -28,8 +29,11 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
       // paste, so every Ctrl+V would paste twice. This path must stay (macOS has
       // no paste shortcut without an Edit menu).
       e.preventDefault();
-      navigator.clipboard.readText().then((text) => {
-        if (text) terminal.paste(text);
+      navigator.clipboard.readText().then(async (text) => {
+        if (text) { terminal.paste(text); return; }
+        // Only a picture: pass the real Ctrl+V on, so Claude Code reads the clipboard itself.
+        const items = await navigator.clipboard.read();
+        if (items.some((i) => i.types.some((t) => t.startsWith('image/')))) terminal.input('\x16');
       }).catch(() => {});
       return false;
     }
