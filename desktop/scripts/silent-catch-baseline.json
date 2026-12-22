@@ -984,7 +984,7 @@
   "main/skill-provider.ts": {
     "uninstall": 1,
     "invalidateIndexCache": 1,
-    "fetchIndex": 2,
+    "fetchIndex": 1,
     "writeCache": 1,
     "touchCache": 1
   },
