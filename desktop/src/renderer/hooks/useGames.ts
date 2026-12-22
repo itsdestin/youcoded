@@ -17,14 +17,8 @@ export function useGames({ sessionId, isLeader, artifactState, dispatchArtifact 
 }) {
   const gameState = useGameState();
   const gameDispatch = useGameDispatch();
-  // The game pane and the artifact drawer share the framed-shell's single right
-  // slot, so they're mutually exclusive: opening one closes the other. Two
-  // transition-gated effects (each keyed on only the OTHER pane's open flag)
-  // enforce this without ping-ponging — closing one pane never re-opens the
-  // other. Covers every open path, including the game panel auto-opening on an
-  // incoming challenge (CHALLENGE_RECEIVED sets panelOpen) and the artifact
-  // drawer opening from a file-pill / tool-card click.
-  // Drawer open/closed is per-session; exclusivity acts on the ACTIVE session.
+  // Games and the file panel share one right slot: opening one closes the other. Each effect keys only on the OTHER pane's flag,
+  // so closing never reopens anything. Covers a game opened by an incoming challenge too.
   const activeDrawerOpen = sessionId ? (artifactState.drawerOpenBySession[sessionId] ?? false) : false;
   useEffect(() => {
     if (gameState.panelOpen && activeDrawerOpen && sessionId) {
@@ -38,37 +32,24 @@ export function useGames({ sessionId, isLeader, artifactState, dispatchArtifact 
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDrawerOpen]);
-  // The Browser panel (2026-10-13): the right slot's third occupant, same exclusivity.
+  // The Browser panel shares the slot the same way.
   const browserPaneOpen = useBrowserRightPane(sessionId, activeDrawerOpen, gameState.panelOpen,
     () => sessionId && dispatchArtifact({ type: 'DRAWER_CLOSED', sessionId }), () => gameDispatch({ type: 'TOGGLE_PANEL' }));
-  // WHY (2026-12-21): the hitch recorder filed every freeze under "chat" because it only knew the view mode, so a freeze
-  // from the Files pane (pictures) was invisible in the owner's log. Which right-side pane is open is mirrored onto
-  // <html data-pane> (a fixed word, never a name or path) for the recorder's hitch-time context; it reads it only on a hitch.
+  // Mirrored onto <html data-pane> (a fixed word, never a name) so the freeze recorder can say which pane was open.
   const openPane = activeDrawerOpen ? 'files' : browserPaneOpen ? 'browser' : gameState.panelOpen ? 'game' : '';
   useEffect(() => {
     if (openPane) document.documentElement.dataset.pane = openPane;
     else delete document.documentElement.dataset.pane;
   }, [openPane]);
-  // Gate on isLeader so only the first-launched window opens the lobby
-  // socket — avoids duplicate presence for the same GitHub identity when
-  // multiple peer windows are open. When detach isn't available (remote
-  // shim / Android), myWindowId stays null so isLeader is false — fall
-  // back to true-by-default so the lobby still connects.
-  const lobbyLeader = getCapabilities().nativeWindows ? isLeader : true; // WHY nativeWindows (2026-11-01 phone: Games stuck "Connecting…"): the shim's no-op openDetached made the phone a non-leader that disconnected
-  // Presence socket lives in the platform layer now (spec §3); usePresence
-  // expresses desired state and maps relayed events onto the same reducer
-  // actions the retired PartyKit lobby hook used. Same public API shape.
+  // Only the leader window opens the lobby, or one person appears several times. Where there is only one window, it connects.
+  const lobbyLeader = getCapabilities().nativeWindows ? isLeader : true; // WHY nativeWindows: a screen with one window has no leader and must still connect
+  // usePresence says what this screen wants; the platform layer holds the socket.
   const lobby = usePresence(lobbyLeader);
   const game = usePartyGame(lobby.updateStatus, lobby.challengePlayer);
-  // Chess brings its own PartyKit client and its own room (spec §3.1) — a chess
-  // move is not a column number, so it cannot ride Connect 4's hook. Both hooks
-  // stay mounted for the life of the app; only the one whose game is actually
-  // open ever opens a socket, so this costs nothing when you are not playing.
+  // Chess has its own room and hook. Both stay mounted; only the open game's opens a socket.
   const chess = useChessGame(lobby.updateStatus, lobby.challengePlayer);
 
-  // createGame is gone from GameConnection (2026-07-09): the manual room-code
-  // UI was removed — challenges are the only game entry. joinGame stays (an
-  // accepted challenge joins by the received code).
+  // No createGame: a challenge is the only way into a game.
   const gameConnection = useMemo(() => ({
     joinGame: game.joinGame,
     makeMove: game.makeMove,

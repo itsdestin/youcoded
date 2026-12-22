@@ -9,10 +9,7 @@ import { useExpiredSignIns } from './useExpiredSignIns';
 export function useSettingsBadges(syncWarnings: SyncWarning[] | null) {
   const [settingsBadge, setSettingsBadge] = useState(false);
 
-  // Check if remote setup banner is active (show badge on gear icon)
-  // Badge shows whenever the blue "Set up remote access" banner would be visible
-  // in the settings panel — i.e., no remote clients are connected
-  // WHY no poll (audit W18): the count rides the remote status push now — one read seeds the badge, onStatus keeps it current; a remote browser or phone gets a no-op onStatus and keeps the seed, being a client itself.
+  // The gear's "Set up remote access" badge: shown while no remote client is connected. One read, then status pushes.
   useEffect(() => {
     const claude = window.claude;
     if (!claude?.remote) return;
@@ -25,10 +22,7 @@ export function useSettingsBadges(syncWarnings: SyncWarning[] | null) {
     return () => { off?.(); };
   }, []);
 
-  // Is GitHub sync (sync-spaces) failing right now? The gear used to read only
-  // the legacy backup warnings, so a sync-spaces failure showed red inside the
-  // Sync panel while the gear stayed calm (2026-09-16). Same derivation the
-  // panel uses; refreshed by the engine's own event push, no poll.
+  // The gear also reads sync-spaces failures, the same way the Sync panel does.
   const [spacesFailing, setSpacesFailing] = useState(false);
   useEffect(() => {
     const api = window.claude?.syncSpaces;

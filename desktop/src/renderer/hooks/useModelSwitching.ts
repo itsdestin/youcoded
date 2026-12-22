@@ -35,20 +35,14 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     registry.dispatch({ type: 'switchedModel', id: sid, model: m });
   }, [registry]);
 
-  // Shared core for any "switch THIS session to model X" flow — Shift+Space
-  // cycling and the typed `/model <alias>` chat command both route through
-  // this so the guarded PTY send, the optimistic pill update, and the
-  // drift-verification handshake below stay in exactly ONE place.
+  // The one way to switch a chat's model (picker, Shift+Space, typed /model): guarded write, shown at once, then checked.
   const switchSessionModel = useCallback((sid: string, target: ModelAlias, typed = false): 'sent' | 'blocked' | 'ineligible' => {
     // Native/shell sessions can't cycle CC aliases — see supportsAliasCycling
     // for the failure this prevents (a chip relabeled to a model the session
     // isn't running, plus a stray write to the global model preference).
     if (!supportsAliasCycling(sessions.find((s) => s.id === sid))) return 'ineligible';
-    // Send first, guarded: while a prompt is pending, "/model …\r" would land
-    // on CC's live Ink menu and answer it. Refusing BEFORE the optimistic
-    // state writes also keeps the model pill truthful when nothing was sent.
-    // `typed`: a /model command typed in the chat (not the picker or Shift+Space, which write the same bytes) tells the computer so, and the
-    // computer draws its "Model switched to ..." divider on every screen (one-core R5-4a).
+    // Guarded send first, so the chip stays truthful when nothing was sent. `typed` makes the computer draw its "Model switched"
+    // line on every screen.
     if (!guardedPtySend(sid, `/model ${target}\r`, typed ? 'model-switch' : undefined)) return 'blocked';
     rememberSessionModel(sid, target);
     setPendingModel(target);
@@ -89,9 +83,7 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Skip when a text input (or the CodeMirror editor) is focused —
-      // Shift+Space is a normal typing combo and would fire accidentally
-      // (spec §12.6).
+      // Shift+Space is ordinary typing in a text box.
       if (isTypingTarget(e.target as Element)) return;
       if (e.shiftKey && e.key === ' ') {
         e.preventDefault();
@@ -102,11 +94,7 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     return () => window.removeEventListener('keydown', handler, true);
   }, []);
 
-  // Verify model switch via transcript events.
-  // Fix: (1) properly remove the listener on cleanup to prevent leaked handlers
-  // that fire stale closures and cause repeated false "failed to switch" errors.
-  // (2) Wait for a new user turn after the switch before verifying — events
-  // from the in-flight turn still carry the old model and would false-alarm.
+  // Checks the switch against the transcript, only from a turn started after it: one already running still names the old model.
   useEffect(() => {
     if (!pendingModel) return;
 
@@ -125,14 +113,7 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
       if (!postSwitchTurnReady.current) return;
 
       const actualModel = event.data.model;
-      // Fix: a `<synthetic>` turn is CC talking, not a model — "You've hit your
-      // session limit", "You're out of usage credits", "Please run /login". It
-      // carries no evidence about which model the switch landed on, so
-      // verifying against it produced "Couldn't switch to Sonnet" (and on a
-      // second one, "Model switch failed again… report a bug") when the switch
-      // had not failed at all. That is a guessed cause in a user-facing string
-      // — see docs/error-message-standards.md. Stay pending and verify against
-      // the next REAL turn instead.
+      // A `<synthetic>` turn is Claude Code talking (usage limit, "run /login"), not a model: keep waiting for a real one.
       if (isPlaceholderModelId(actualModel)) return;
       // Shared helper (lowercases the id); same family match the status bar uses.
       const matches = claudeAliasForModelId(actualModel) === pendingModel;
@@ -172,58 +153,19 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     };
   }, [pendingModel, sessionId]);
 
-  // Passive drift reconciliation: silently align the session pill with what
-  // Claude actually used, whenever the transcript reveals they disagree.
-  //
-  // The verify-model-switch effect above only runs during a user-initiated
-  // Shift+Space / picker flip (pendingModel !== null). This effect catches the
-  // cases that flow doesn't see:
-  //   - user typed `/model sonnet` directly into the terminal view
-  //   - Claude Code auto-downshifted on rate-limit
-  //   - session resume picked up a different model than was selected
-  //
-  // Walks the timeline back to the most recent assistant turn with a known
-  // model (set by TRANSCRIPT_ASSISTANT_TEXT in Task 2.4 and reconfirmed by
-  // TRANSCRIPT_TURN_COMPLETE in Task 2.3), maps it to a ModelAlias, and if it
-  // disagrees with sessionModels[sessionId], silently updates both the pill
-  // state AND the persisted preference. No PTY writes — we're reflecting
-  // reality, not trying to change the backend model.
-  //
-  // Gated on !pendingModel so this doesn't race with the verify effect during
-  // a user-initiated switch (the in-flight turn still carries the old model
-  // and would cause this effect to undo the user's intent prematurely).
-  //
-  // Tranche 1: the timeline walk moved into useActiveSessionModel (a cached
-  // store selector). That preserves BOTH of this effect's original triggers —
-  // a transcript event that reveals a new model for the active session
-  // (activeSessionModel dep), AND a session switch (sessionId dep, so switching
-  // INTO a session that drifted while backgrounded still reconciles its pill) —
-  // without AppInner re-rendering on every dispatch the way the old
-  // [chatStateMap] dep forced. See the plan's Task 9 option (c).
+  // Silently matches the chip to what Claude actually used (/model typed in the terminal, a rate-limit downshift, a resume).
+  // Writes nothing to the terminal. Off while a switch is being checked, or it would undo it.
   const activeSessionModel = useActiveSessionModel(sessionId);
   useEffect(() => {
     if (!sessionId || pendingModel) return;
-    // Moved-session guard (merged from master's self-heal fix): a moved session
-    // (Plan 2b Moved Gate) deliberately deletes its sessionModels entry while
-    // KEEPING its timeline (destroyedHandler). Without this guard the loosened
-    // check below would read that undefined entry as drift, fire a spurious
-    // GLOBAL setPreference() for a session the user didn't pick and this window
-    // no longer owns, and resurrect the map entry the gate just cleaned up.
+    // A taken-over chat has no model entry but keeps its messages: repairing it would save a preference nobody chose.
     if (registry.get().moved.has(sessionId)) return;
     if (!activeSessionModel) return;
 
     const currentAlias = sessionModels.get(sessionId);
-    // Compare directly, NOT `currentAlias && currentAlias !== …` (master's fix):
-    // a session with NO map entry renders 'unknown' on the pill, but currentAlias
-    // is `undefined` here — falsy — so the old truthiness gate skipped the repair
-    // and the pill stayed stuck (red/unknown) forever. Direct comparison heals
-    // both the explicit 'unknown' sentinel and the missing-entry case.
+    // Compared directly, so a chat with no entry ("unknown" on the chip) is repaired too.
     if (currentAlias !== activeSessionModel) {
-      // Drift detected — reconcile silently. Also the self-heal path for a pill
-      // stuck on the 'unknown' sentinel: the moment a real model shows up in
-      // the transcript, this overwrites it. setPreference persists to disk
-      // (so next session boots with the correct default); the registry
-      // updates the status-bar pill + Shift+Space cycle start point.
+      // Saved as the preference for new chats, and shown on the chip.
       (window.claude as any).model?.setPreference(activeSessionModel);
       registry.dispatch({ type: 'model', id: sessionId, model: activeSessionModel });
     }

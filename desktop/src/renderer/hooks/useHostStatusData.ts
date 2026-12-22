@@ -25,9 +25,7 @@ interface SessionStats {
 
 interface StatusDataState {
   usage: any;
-  /** The ChatGPT plan's rolling windows (Sign in with ChatGPT, 2026-09-04),
-   *  pushed beside Claude's on status:data. Shown only for a session bound to
-   *  a 'chatgpt' provider — see the StatusBar props below. */
+  /** The ChatGPT plan's usage windows, shown only for a chat billed to that plan. */
   chatgptUsage: any;
   /** The Antigravity plan's limits, one entry per model group (shared/agy-usage.ts). */
   agyUsage: AgyUsage | null;
@@ -37,10 +35,7 @@ interface StatusDataState {
   contextMap: Record<string, number>;
   gitBranchMap: Record<string, string>;
   sessionStatsMap: Record<string, SessionStats>;
-  // Cross-window/cross-platform attention feed (main's `lastAttentionBySession`,
-  // pushed every ~10s) — remote browsers have always used this for their dots;
-  // desktop now also reads it for a peer window's sessions in the switcher,
-  // since a peer session has no local chat-store entry to derive a color from.
+  // The computer's word on which chats need attention, used for chats this screen holds no messages of.
   attentionMap: Record<string, string>;
   syncWarnings: SyncWarning[] | null;
   lastSyncEpoch: number | null;
@@ -78,16 +73,8 @@ export function useHostStatusData() {
   // when nothing changed; without this guard the unconditional setStatusData
   // re-rendered the whole app tree at idle, forever.
   const lastStatusJsonRef = useRef<string | null>(null);
-  // Did the last status push carry ChatGPT plan usage? Main starts (and stops)
-  // that usage poll the moment the browser sign-in completes or the user signs
-  // out, so this yes/no answer flipping is a reliable, app-wide "the ChatGPT
-  // account just changed" signal. WHY we need one at all: the only other place
-  // that notices a sign-in is the card inside the Settings popup, and the
-  // sign-in happens in a BROWSER TAB — close Settings on the way back from the
-  // browser and the card is gone before the sign-in lands, so a conversation on
-  // a plan model would show no usage chips and no plan on /usage until the app
-  // was restarted. For anyone who never signs in with ChatGPT this value is
-  // `false` on every push forever and nothing below ever runs.
+  // Whether the last push carried ChatGPT usage. A flip is the one app-wide sign of signing in or out: the sign-in finishes in a
+  // browser tab, often after the Settings card that would notice has closed.
   const hadChatGptUsageRef = useRef(false);
 
   useEffect(() => {
@@ -101,10 +88,7 @@ export function useHostStatusData() {
       noteAgyNotice(data.agyNotice);
       noteAgyUsage(data.agyUsage); // WHY here: main sends status only when it changes, so a Settings card opened later reads the held copy
       const chatgptUsage = pruneExpiredUsage(data.chatgptUsage);
-      // Signed in or signed out since the last push → the list of providers and
-      // models has changed, so anything showing "which plan is this session on"
-      // has to look again. See hadChatGptUsageRef above for why the Settings
-      // card cannot be relied on to notice this itself.
+      // The account changed, so anything naming a chat's plan must look again.
       const hasChatGptUsage = chatgptUsage != null;
       if (hasChatGptUsage !== hadChatGptUsageRef.current) {
         hadChatGptUsageRef.current = hasChatGptUsage;
@@ -147,10 +131,7 @@ export function useHostStatusData() {
     return () => { window.claude.off('status:data', statusHandler); };
   }, [dispatch]);
 
-  // Seed syncWarnings once at mount so a danger badge shows instantly at
-  // launch. Ongoing updates ride the status:data push (same authoritative
-  // .sync-warnings.json source) — the old 15s getStatus poll duplicated data
-  // the push already carried and woke the main process for nothing.
+  // Sync warnings are read once at launch for the danger badge; status pushes carry them after that.
   useEffect(() => {
     const claude = window.claude;
     if (!claude?.sync?.getStatus) return;

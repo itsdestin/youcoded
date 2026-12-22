@@ -10,10 +10,7 @@ export function TakeoverDialog({ prompt, onAnswer }: {
   onAnswer: (takeOver: boolean) => void;
 }) {
     const copy = takeoverDialogCopy(prompt.phase, prompt.device);
-    // Bold just the device name within `lead` for the two richer phases —
-    // the copy module returns plain interpolated strings (no JSX
-    // dependency, so its output stays pinnable); splitting here is the only
-    // place that needs to know about the `font-medium` span.
+    // Bolds the device name here, so the copy module stays plain strings.
     const boldDevice = (text: string) => {
       const idx = text.indexOf(prompt.device);
       if (idx === -1) return text;
@@ -32,10 +29,7 @@ export function TakeoverDialog({ prompt, onAnswer }: {
     );
     return (
       <>
-        {/* WHY titled, with the ✕ (final-fixes#Q-TO, Destin approved "Take over this conversation?"
-            / "That device can't be reached": it was the one popup with no title and no ✕) and the
-            shared one-job layout (popup-cards-2/-3): one card holding the words and the stacked
-            buttons, main on top, in every phase. Wording unchanged. */}
+        {/* Titled, with the ✕, like the other one-job popups. */}
         <Dialog
           screen={`chat/takeover/${prompt.phase}`}
           open
@@ -48,8 +42,7 @@ export function TakeoverDialog({ prompt, onAnswer }: {
               <Button onClick={() => onAnswer(true)}>{prompt.phase === 'claim-denied' ? 'Try again' : 'Take over'}</Button>
               <Button variant="secondary" onClick={() => onAnswer(false)}>{prompt.phase === 'claim-denied' ? 'Leave it' : 'Never mind'}</Button>
             </>;
-            // Every phase boxed alike (popup-cards-6#T-1, Destin: ask/taken back "should have the
-            // box/card styling of no answer/cant reach") — no short-question exception here.
+            // Every phase is boxed alike.
             return <OneJobCard actions={actions}>
               <OneJobText><p>{boldDevice(copy.lead)}{infoTip}</p>{copy.consequence && <p>{copy.consequence}</p>}</OneJobText>
             </OneJobCard>;

@@ -43,27 +43,22 @@ export function usePhoneFirstScreen({ isFirstRun, phoneLayout, sessions, pastTab
           const rows = (list as (PastChat & { lastModified?: number })[])
             .filter((r) => !pastSkipRef.current.has(r.sessionId) && (!closed || (r.sessionId !== closed.id && (!closed.name || r.name !== closed.name))))
             .sort((x, y) => (y.lastModified ?? 0) - (x.lastModified ?? 0));
-          // Quietly: the menu stays as it is (open after a close from it, deck Q-6; closed at launch).
+          // Quietly: the menu stays as it is.
           if (rows[0]) openPastChat(rows[0], { keepMenu: true });
           setPhoneLastChat(rows[0] ? 'opened' : 'none');
           // After a close (always from the menu on a phone) the menu comes back over the chat that took its place.
           if (rows[0] && closed) { lastClosedRef.current = null; openPhoneMenuSoon(); }
         }
       })
-      // A failed question is unknown, never "none" (Destin, 2026-09-11: the phone sometimes
-      // opened on "Start your first session"). Unknown keeps the everyday screen AND keeps
-      // Resume offered; the reconnect above asks again.
+      // A failed question is unknown, never "none": keep the everyday screen and Resume; a reconnect asks again.
       .catch(() => { if (alive) { setHasResumable(null); if (opensLast) setPhoneLastChat('none'); } });
     return () => { alive = false; };
   }, [isFirstRun, sessions.length, resumeRequested, resumeProbe, phoneLayout, !!pastTab, sessionListLoaded, remoteCatchingUp]); // eslint-disable-line react-hooks/exhaustive-deps
   // While the phone is about to open the last chat, the start page stays blank rather than flashing No active session.
   const phoneOpeningLastChat = phoneLayout && sessions.length === 0 && !pastTab && phoneLastChat !== 'none';
   const firstTimeWelcome = showFirstRunWelcome({ sessionCount: sessions.length, hasResumable, sessionListLoaded });
-  // The phone apps' first session opens in the Sessions tab's look (components/header/phone-first-session.tsx).
-  // WHY also when past chats exist or the question failed (phone sweep 2026-12-17, sessions fixer): the desktop's "No active
-  // session" screen and its Starting / Couldn't-start strips must never show on a phone. Whenever a phone has no chat and
-  // is not about to open one, this screen is the page — after Create, after a failed start, after closing the last chat,
-  // and when the past-chats lookup failed — instead of only when the lookup said "none".
+  // Whenever a phone has no chat and is not about to open one, this is the page: the desktop's "No active session" screen and
+  // its start strips never show on a phone.
   const phoneNoChat = phoneShowsNewChatScreen({ inPhoneApp: inPhoneApp(), sessionCount: sessions.length, sessionListLoaded, pastChatOpen: !!pastTab, catchingUp: remoteCatchingUp, openingLastChat: phoneOpeningLastChat });
   const phoneFirstSession = inPhoneApp() && (firstTimeWelcome || phoneNoChat);
   // A phone waiting on the past-chats lookup shows blank; past 1.5 s that reads as frozen (the lookup can take 30 s), so say what it is doing.

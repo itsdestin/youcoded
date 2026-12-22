@@ -19,7 +19,7 @@ export function ResumeModelDialog({ binding, onBinding, onCancel, onResume, onMa
       screen="chat/resume/pick-model" open
       // Dismissal stays suppressed while the resume is in flight.
       onClose={() => { if (!resuming) onCancel(); }}
-      // WHY no card: the dropdown and buttons sit bare (popup-cards-2#A-4, Destin: "fine as bare dropdown w buttons").
+      // No card: the dropdown and buttons sit bare.
       size="panel" title="Choose a model to resume with" busy={resuming}
     >
       <div className="flex flex-col gap-3"><ModelPicker

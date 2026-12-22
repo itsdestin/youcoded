@@ -28,16 +28,8 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
   cycleClaudeNow: ReturnType<typeof usePhoneSessionActions>['cycleClaudeNow'];
 }) {
   const chatStore = useChatStore();
-  // Native permission chip: cycle ask → auto-edit → full-auto → ask via the
-  // Task 12 IPC (NOT a PTY Shift+Tab — native sessions have no PTY). The IPC
-  // returns the APPLIED mode, which is authoritative — state updates from the
-  // return value, not the optimistic `next` (no screen-scrape correction path).
-  // First-time warnings (Destin, 2026-09-10): the first time Skip permissions
-  // or Full auto is switched on, and the first session on a small model, a
-  // plain explainer with an "I understand" checkbox for the two dangerous
-  // ones. `gate(proceed)` runs proceed at once when already acknowledged.
-  // The session strip and the Resume browser carry their own gates; these
-  // three cover the welcome form and the status-bar chip.
+  // The native chip cycles through its own call (no terminal), and shows the mode the call returns. The first Skip permissions
+  // or Full auto asks "I understand"; `gate(proceed)` runs at once after that.
   const { gate: gateSkip, dialog: skipWarning } = useFirstTimeGate('skip-permissions');
   const { gate: gateFullAuto, dialog: fullAutoWarning } = useFirstTimeGate('full-auto');
   const { cycle: cycleAgyMode, gate: gateAgyAuto, dialog: agyAutoWarning } = useAgyModeCycle(sessionId);
@@ -53,10 +45,7 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
     if (cycleNativeNow(sessionId, currentNativeMode, next)) return;   // R6-2: a phone draws the new mode at once (hooks/usePhoneSessionActions.ts)
     try {
       const applied = await window.claude.native.setPermissionMode(sessionId, next);
-      // Validate before storing: the normal path returns a bare mode string, but
-      // the remote path converts a host throw into a resolved {ok:false,...}
-      // object (remote-shim). Storing that would corrupt the chip's
-      // PERMISSION_DISPLAY lookup — leave state unchanged on anything unexpected.
+      // A remote host's refusal arrives as an object, not a mode: keep the old one.
       if (NATIVE_MODES.includes(applied as NativePermissionMode)) {
         registry.dispatch({ type: 'nativeMode', id: sessionId, mode: applied as NativePermissionMode });
       } else {
@@ -78,29 +67,15 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
   const cyclePermissionRef = useRef<(() => void) | null>(null);
   const cyclePermission = useCallback(() => {
     if (!sessionId) return;
-    // 'auto' is plan-gated by Anthropic — only included in the optimistic cycle
-    // when the active session is on Opus 4.7 1M (the only model in our
-    // ModelAlias union that has access). On other models, CC's Shift+Tab won't
-    // surface auto, so showing it would create a click-but-nothing-happens
-    // state. The PTY watcher above corrects mismatches within ~1 tick anyway.
-    // A shell session has no permission modes to cycle, and the write below is a
-    // RAW sendInput that bypasses guardedPtySend/canPtySend entirely — its only
-    // other shield is isTypingTarget, which is false whenever xterm does not
-    // hold focus. Open Run in terminal, click the header pill, press Shift+Tab,
-    // and the app types \x1b[Z at the user's own prompt. Inert on a default
-    // bash/zsh/fish, but a bound shift-tab (oh-my-zsh reverse-menu-complete,
-    // fish complete-and-search) edits the line they are about to run. This is
-    // the guard that makes pty-input-gate's "exactly once, at creation, and
-    // never again" true.
+    // "auto" is offered only where Claude Code has it. WHY shell is refused: this is a raw write that skips the send guard, and it
+    // would type Shift+Tab into the person's own shell prompt.
     if (registry.find(sessionId)?.provider === 'shell') return;
     // Antigravity's modes are its own and are set through its process, not a terminal key (state/agy-mode.ts).
     if (registry.find(sessionId)?.provider === 'antigravity') { cycleAgyMode(sessionId); return; }
     // WHY isClaudeCode: only Claude Code cycles modes by Shift+Tab into a PTY. A native chat has no PTY; without
     // this the optimistic mode state is written and \x1b[Z is sent to a session with nothing to read it.
     if (!isClaudeCode(registry.find(sessionId)?.provider)) return;
-    // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
-    // would go to it, and the optimistic chip would show a mode never applied.
-    // Hook-reported cards keep today's behaviour, so only the screen verdict.
+    // An unreported Claude Code pop-up has the keyboard: the key would go to it and the chip would show a mode never applied.
     const block = sendBlock(chatStore.getState().get(sessionId), sessionId);
     if (block?.kind === 'screen') { showBlockedSend(sessionId, block); return; }
     const canAuto = currentModel === 'opus[1m]';
@@ -130,9 +105,7 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Shift+Tab inside a text editor means OUTDENT — this capture-phase
-      // handler would otherwise steal it and cycle the session's permission
-      // mode from inside the CodeMirror editor (spec §12.6).
+      // Shift+Tab in a text editor means outdent.
       if (isTypingTarget(e.target as Element)) return;
       if (e.shiftKey && e.key === 'Tab') {
         e.preventDefault();

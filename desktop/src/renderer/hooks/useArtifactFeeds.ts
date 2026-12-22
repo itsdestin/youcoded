@@ -26,22 +26,8 @@ export function useArtifactFeeds({ registry, artifactState, dispatchArtifact, fo
   useEffect(() => { artifactStateRef.current = artifactState; }, [artifactState]);
 
   useEffect(() => {
-    // Artifact tracker: when Claude writes/edits a file inside the active project
-    // root, call appendVersion so the central index is populated, then refresh the
-    // session drawer from disk. We piggyback on the existing transcriptEvent
-    // subscription — filtering to Write/Edit/MultiEdit tool-use events and only
-    // paths inside the session's working directory (external files are never
-    // auto-tracked). appendVersion + ensureProject (called inside the IPC handler)
-    // are both idempotent, so duplicate events are safe.
-    //
-    // Note: the transcript event payload does NOT include cwd — only sessionId.
-    // We resolve cwd by looking up the session in the sessions state. Because
-    // the handler is registered in a useEffect that doesn't re-subscribe on
-    // sessions changes, we read the registry to always see fresh data.
-    // The handler itself lives in state/artifact-tool-use-tracker.ts (pinned by
-    // tests/artifacts/artifact-tool-use-tracker.test.ts). It appends one version
-    // per tracked tool call and refreshes the session's drawer list ONCE per
-    // burst — see the WHY there for the 2026-08-15 out-of-memory incident.
+    // Records the files Claude writes inside a chat's folder (never outside it) and refreshes that chat's file list once per
+    // burst (state/artifact-tool-use-tracker.ts). The event carries no folder, so it is read from the registry.
     const artifactTracker = createArtifactToolUseTracker({
       getSessions: () => registry.get().sessions,
       getSessionArtifacts: (sessionId) => artifactStateRef.current.sessionArtifacts[sessionId] ?? [],
@@ -56,20 +42,14 @@ export function useArtifactFeeds({ registry, artifactState, dispatchArtifact, fo
       artifactTracker.handle(event);
     });
 
-    // Deliverables auto-open (spec 2026-08-25 §3): a SendUserFile result whose
-    // call asked for display:"render" opens the panel to its first file — once
-    // per reply, focused conversation only, desktop only, never for replayed
-    // history, and never over unsaved edits. Same raw event feed as the tracker.
+    // A SendUserFile result asking to be shown opens the panel once per reply: the focused chat on desktop only, never for
+    // replayed history, never over unsaved edits.
     const deliverableAutoOpen = createDeliverableAutoOpen({
       getFocusedSessionId: () => focusedSessionIdRef.current,
       canAutoOpen: () => getPlatform() === 'electron' && !window.matchMedia?.(NARROW_VIEWPORT_QUERY).matches,
       guard: guardDirtyEditor,
       open: (sid, path) => {
-        // drawerOpensImmediately: false — nobody clicked this. Opening the
-        // panel before the lookup resolves just shows an empty/list-only
-        // viewer for however long resolution takes (measured ~4s on a large
-        // workspace); deferred mode reveals the panel already showing the
-        // file, or stays silent entirely on a miss.
+        // Nobody clicked, so the panel waits for the lookup and stays closed on a miss rather than opening empty.
         void openFilepath(
           { state: artifactStateRef.current, dispatch: dispatchArtifact },
           sid,
@@ -82,10 +62,6 @@ export function useArtifactFeeds({ registry, artifactState, dispatchArtifact, fo
       deliverableAutoOpen.handle(event);
     });
 
-    // NOTE: the artifacts:changed push event is consumed directly by
-    // ActiveArtifactView (edit-conflict banner). An earlier App-level
-    // subscription here only set a pendingRefresh flag that nothing read —
-    // removed as dead state.
 
     return () => {
       if (artifactToolUseHandler) window.claude.off('transcript:event', artifactToolUseHandler);

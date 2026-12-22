@@ -21,14 +21,8 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
   useEffect(() => {
-    // Specialists 1c: the host's delegation feed — a hire's ledger record
-    // changed (status/steps/stale/model/notes). Lands on the launching Task
-    // card. MUST mirror useBuddyFeed.ts. Task 10: typed bridge — `on.specialistEvent`
-    // RETURNS the unsubscribe function directly (it does not hand back a raw
-    // listener for `.off()`, unlike most of this file's other `on.X` calls);
-    // there is also no separate 'note' event kind any more — a note is a
-    // field on the run record, so the SAME 'run' event carries it and
-    // SPECIALIST_RUN_CHANGED's reducer case derives the Activity-trail row.
+    // A helper's record changed (status, steps, notes), shown on the card that launched it. MUST mirror useBuddyFeed.ts. Unlike
+    // most `on.X` calls here, this one returns its own unsubscribe.
     const specialistHandler = window.claude.on.specialistEvent((event) => {
       if (event.kind === 'run') {
         dispatch({ type: 'SPECIALIST_RUN_CHANGED', sessionId: event.sessionId, run: event.run });
@@ -51,9 +45,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
 
     const hookHandler = window.claude.on.hookEvent((event) => {
       applyHookEvent(event, dispatch, (a) => {
-        // T2 re-review (4): a desktop window must not say "Answered on the computer" — the
-        // note would name the wrong device — but ignoring the resolution left live buttons
-        // whenever a phone's answer broadcast was lost. Clear the card quietly instead.
+        // A desktop window must not say "Answered on the computer", but must still clear the card: a phone's answer can get lost.
         if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && !isRemoteMode()) a.silent = true;
       });
       // First hook event for a session = Claude is initialized
@@ -64,21 +56,11 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
       }
     });
 
-    // Batch transcript dispatches into animation frames — multiple fs.watch events
-    // within a single frame become one React render instead of N separate renders.
-    // The batcher lives in state/transcript-batch.ts (with its hidden-window
-    // timer fallback) so the remote snapshot exporter and the chat:hydrate
-    // handler can flush it on demand — see that module's WHY.
-    // dispatchMany, not dispatch: the frame's actions notify subscribers once (A4).
+    // Transcript events arriving within one frame become one render (state/transcript-batch.ts). dispatchMany notifies once.
     const transcriptBatcher = installTranscriptBatcher(chatStore.dispatchMany);
 
-    // WHY one translator + one route: this window, the buddy feed and the history pages
-    // all turn a transcript event into reducer actions through `eventToAction`, and this
-    // window sends every resulting action through the frame batcher, in arrival order
-    // (`routeTranscriptEvent`, state/transcript-batch.ts). Four types used to skip the
-    // batcher and could land AHEAD of earlier same-frame actions (a /clear drawn above
-    // the message sent just before it); R4-3 removed that. Only what is genuinely this
-    // window's stays here: the first-page nudge and the two facts only it can read.
+    // WHY one translator and one route: every transcript action goes through the frame batcher in arrival order, or a later one
+    // (a /clear) could draw above an earlier one. Only what is this window's own stays here.
     const transcriptRouteDeps = {
       batcher: transcriptBatcher,
       // Did THIS window just run /compact? (A native automatic compaction needs no flag.)
@@ -92,9 +74,8 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
       onLiveActivity: (sid) => firstPages.noteLiveActivity(sid),
     });
 
-    // One-core R5-4a: the shared lines and live facts from the computer's record: the queue of waiting messages, the model label, the
-    // model-switch and "Conversation cleared" dividers, the compaction spinner and prompt cards. Every screen draws them from here and none
-    // infers them (a host with no record, such as an older computer, keeps inferring: capabilities.sessionRecord; the Android app runs the shared backend and has one).
+    // The computer's shared lines (waiting messages, model label, dividers, compacting, prompt cards). Screens draw them and
+    // infer none; only an older computer with no record still infers (capabilities.sessionRecord).
     const liveOff = attachSessionLiveFeed({
       batcher: transcriptBatcher,
       contextTokens: (sid) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
@@ -103,9 +84,8 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
       setSessionModel: (sid, model) => registry.dispatch({ type: 'patch', id: sid, patch: { model } }),
     });
 
-    // The list of permission asks still open in a session, sent at the end of every fill (`session.open`, one-core R5-2): every awaiting
-    // card not named was answered while this screen could not see it, and goes back to "answered elsewhere" with a neutral note, never
-    // a failure. (A Claude Code session's asks come from the computer's record, so this now also covers a torn-off window.)
+    // Sent after each fill: any card still waiting but not named was answered while this screen could not see it, and is marked
+    // "answered elsewhere", never failed.
     const hookReplayCompleteOff = (window.claude.on as any).hookReplayComplete?.((p: { sessionId: string; pendingRequestIds: string[] }) => {
       if (!p?.sessionId) return;
       dispatch({ type: 'PERMISSION_REPLAY_COMPLETE', sessionId: p.sessionId, pendingRequestIds: Array.isArray(p.pendingRequestIds) ? p.pendingRequestIds : [] });
@@ -128,10 +108,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
     };
   }, [dispatch]);
 
-  // The host pushes a native session's permission mode whenever it is seeded
-  // or changed — from this window, another window or a phone. ALWAYS applied
-  // (no has() guard): it is the authoritative value, and it is what corrects a
-  // chip that read the 'ask' fallback before the session had its real mode.
+  // A native chat's permission mode, from any screen. Always applied: it corrects the "ask" fallback.
   useEffect(() => {
     const off = window.claude.native?.onPermissionMode?.((e) => {
       if (!e?.sessionId || !NATIVE_MODES.includes(e.mode as NativePermissionMode)) return;
@@ -140,9 +117,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
     return off;
   }, []);
 
-  // Native local-model residency → per-session ModelLoadingBar (2026-07-14).
-  // Main joins per-model engine state with session→model and pushes each native
-  // session its bound model's state (loaded/loading/sleeping/unloaded).
+  // Whether a native chat's local model is loading, loaded, asleep or unloaded, for its loading bar.
   useEffect(() => {
     const off = window.claude.native?.onModelState?.((s: any) => {
       if (!s?.sessionId || !s?.modelId || !s?.state) return;
@@ -159,11 +134,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
     return () => { off?.(); };
   }, []);
 
-  // What this session was given — pushed once as the session opens, and again on
-  // resume. Drives the line above the conversation and the panel behind it
-  // (contract R23: EVERY chat carries the line, including one where everything
-  // fit). A remote client that connects later gets the same record inside
-  // chat:hydrate, so there is no replay buffer to keep in step.
+  // What the chat was given, pushed as it opens or resumes: every chat shows the line, even when everything fit.
   useEffect(() => {
     const off = window.claude.native?.onSessionContext?.((e: any) => {
       if (!e?.sessionId) return;
