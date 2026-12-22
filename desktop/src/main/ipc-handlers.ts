@@ -711,6 +711,8 @@ export function registerIpcHandlers(
       // WHY findResumeBoundary for a normal resume (U1): a chat whose project was copied here is started in THIS device's folder but its file is under the other device's slug (transcript-page-source.ts findResumeBoundary)
       ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? await findResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : await findResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
     let keptMode: string | null = null;
+    // WHY (re-review N2): when the chat's mode could not be read, what this start uses is only the device's default and is never saved as the chat's
+    let modeUnread = false;
     // WHY here (Destin, 2026-12-21, "always reopen with same permissions settings"): every resume door comes through this function, so the chat's own permission mode is decided once, before anything is launched (carried-start.ts).
     if (opts.resumeSessionId && opts.provider !== 'shell') {
       try {
@@ -718,6 +720,7 @@ export function registerIpcHandlers(
         const from = resumeModeSources({
           ui, native, id: opts.resumeSessionId, folder: opts.talkOnly ? opts.talkOnly.transcriptCwd ?? undefined : opts.cwd,
           transcriptPath: resumeBoundary?.jsonlPath, logOnly: !!(opts.talkOnly || opts.contextNote),
+          failed: (cause) => { modeUnread = true; log('ERROR', 'IPC', 'could not read the permission mode the chat had from the control log', { error: String(cause) }); },
         });
         const deps = {
           setNativeMode: (sid: string, mode: string | null) => nativeHost.setStartMode(sid, mode as NativePermissionMode | null),
@@ -728,19 +731,19 @@ export function registerIpcHandlers(
           const own = await lastChatMode(native, from);
           keptMode = own && (native ? isNativeMode(own.mode) : isClaudeMode(own.mode)) ? own.mode : null;
           const chat = ui?.chatKeyFor(native ? 'native' : 'claude-code', opts.resumeSessionId);
-          if (ui && chat && keptMode) await ui.setSetting(chat, 'permissionMode', keptMode);
+          if (ui && chat && keptMode && !modeUnread) await ui.setSetting(chat, 'permissionMode', keptMode);
         } else opts = await resolveResumeMode(opts, from, deps);
-      } catch (cause) { log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
+      } catch (cause) { modeUnread = true; log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
       checkWindow();
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
     if (info.provider !== 'native' && info.provider !== 'shell') {
-      modeTrust.start(info.id, info.permissionMode ?? null, !!info.skipPermissions || info.permissionMode === 'bypass');
+      modeTrust.start(info.id, info.permissionMode ?? null, !!info.skipPermissions || info.permissionMode === 'bypass', modeUnread);
       // WHY at the start (review F4): a session killed before Claude Code writes anything must still reopen as it was launched, e.g. with Skip permissions just turned off
       const launched = opts.talkOnly ? keptMode : modeTrust.current(info.id);
-      if (launched) keepModeHere(opts.resumeSessionId ?? info.id, launched);
+      if (launched && !modeUnread) keepModeHere(opts.resumeSessionId ?? info.id, launched);
     }
     // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).
     // WHY the entry waits for the session to have really started (reviewer round 5): a Claude Code chat's first SessionStart report (a native chat: its resume succeeding) is the proof; a start that dies first leaves the log unchanged, so the next start sends the note again.

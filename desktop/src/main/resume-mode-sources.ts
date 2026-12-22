@@ -1,7 +1,7 @@
 // resume-mode-sources.ts — where a reopened chat's last mode is read from, for the launch AND for the Resume screen's switch.
 // WHY one file for both (2026-12-21): the switch must show what will happen, so it asks the very records the launch reads, by the same rules (carried-start.ts).
 import * as fs from 'fs';
-import { applyCarriedMode, lastChatMode, newerRecord, type ResumeModeSources } from './carried-start';
+import { applyCarriedMode, lastChatMode, newerRecord, type RecordedMode, type ResumeModeSources } from './carried-start';
 import { lastModeOf } from './chat-modes';
 import { lastTranscriptMode } from './transcript-permission-mode';
 import { findResumeBoundary } from './transcript-page-source';
@@ -17,6 +17,8 @@ export interface ResumeSourceQuery {
   transcriptPath?: string;
   /** This start is chat-only, or the first one after it: what a chat-only stretch wrote into the transcript is not the chat's mode, so only the control log is read. */
   logOnly: boolean;
+  /** The control log could not be read: the caller must not save what this start ends up with as the chat's mode. */
+  failed?(cause: unknown): void;
 }
 
 /** `peek`: only look at a take-over's value; the start the take-over makes is what uses it up. */
@@ -25,10 +27,14 @@ export function resumeModeSources(q: ResumeSourceQuery, peek = false): ResumeMod
   // WHY through the alias (2026-12-19, review): a chat placed beside an older file resumes under a fresh id, so the plain id is not the chat's
   const chat = ui?.chatKeyFor(q.native ? 'native' : 'claude-code', id);
   return {
-    takeover: async () => (ui && chat ? ui.carriedMode(chat, peek) : null),
+    takeover: async () => { try { return ui && chat ? await ui.carriedMode(chat, peek) : null; } catch (cause) { q.failed?.(cause); return null; } },
     recorded: async () => {
-      const mode = ui && chat ? (await ui.settingsOf(chat)).permissionMode : undefined;
-      const log = typeof mode === 'string' ? { mode, at: (await ui!.settingTimesOf(chat!)).permissionMode } : null;
+      let log: RecordedMode | null = null;
+      // WHY caught here (re-review N2): an unreadable control log must not stop the other records from deciding
+      try {
+        const mode = ui && chat ? (await ui.settingsOf(chat)).permissionMode : undefined;
+        if (typeof mode === 'string') log = { mode, at: (await ui!.settingTimesOf(chat!)).permissionMode };
+      } catch (cause) { q.failed?.(cause); }
       // WHY this device's own record too (review F4): it works with the Mesh off and survives a session that was killed. Assistant chats have their own store.
       const own = q.native ? null : await lastModeOf((chat ?? `claude-code:${id}`).slice('claude-code:'.length));
       return newerRecord(q.native, log, own);

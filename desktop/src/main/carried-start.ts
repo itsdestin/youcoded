@@ -34,6 +34,8 @@ const CLOCK_MARGIN_MS = 2 * 60_000;
 /** The control log's value and this device's own record of the chat's mode, as one: the later, or the stricter when the times are too close to order. */
 export function newerRecord(native: boolean, log: RecordedMode | null, own: RecordedMode | null): RecordedMode | null {
   if (!log || !own) return log ?? own;
+  // WHY the later time when they agree: that is when the chat was last known to be in this mode, and an older transcript must not outrank it
+  if (log.mode === own.mode) return { mode: log.mode, at: Math.max(log.at ?? 0, own.at ?? 0) };
   const mode = newerMode(native, log, { mode: own.mode, after: own.at, before: own.at });
   return { mode, at: mode === own.mode ? own.at : log.at };
 }

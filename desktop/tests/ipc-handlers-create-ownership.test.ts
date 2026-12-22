@@ -183,6 +183,7 @@ import { nativeStoreSlug } from '../src/main/slug-encoding';
 import { setActiveMeshUi } from '../src/main/mesh/active';
 import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
 import { SessionRecords } from '../src/main/session-record';
+import { lastModeOf } from '../src/main/chat-modes';
 
 /**
  * Build the mock world and run one `session:create` call.
@@ -285,7 +286,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     mainWindow as any,
     mockSkillProvider as any,
     undefined as any, // commandProvider (required by the signature; this test passes none)
-    undefined, // hookRelay
+    managerExtras.hookRelay, // hookRelay
     undefined, // remoteConfig
     undefined, // remoteServer
     windowRegistry as any,
@@ -446,6 +447,29 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
         changed('desktop-1', 'plan');
         expect(setSetting).toHaveBeenCalledWith('claude-code:footer', 'permissionMode', 'plan');
       } finally { listening.mockRestore(); bindMeshHost(null); setActiveMeshUi(null); }
+    });
+    // WHY (re-review N3): three places write this device's record of a chat's mode; each is checked, so none can be dropped unnoticed.
+    it('records the mode at the start, on a mode change and from a Claude Code hook', async () => {
+      const hookRelay = new EventEmitter();
+      const listening = vi.spyOn(SessionRecords.prototype, 'onModeChange');
+      const seen = (chat: string, mode: string) => vi.waitFor(async () => expect((await lastModeOf(chat))?.mode).toBe(mode));
+      try {
+        await runSessionCreate({ provider: 'claude', resumeSessionId: 'wire-start', name: 'x', cwd: '/tmp', skipPermissions: false }, 2, [], { hookRelay, markStarted: vi.fn() });
+        await seen('wire-start', 'normal');
+        (listening.mock.calls.at(-1)![0] as (s: string, m: string) => void)('native-session-under-test', 'plan');
+        await seen('wire-start', 'plan');   // the resumed chat's id, not the tab's
+        hookRelay.emit('hook-event', { sessionId: 'native-session-under-test', payload: { permission_mode: 'acceptEdits' } });
+        await seen('wire-start', 'auto-accept');
+      } finally { listening.mockRestore(); }
+    });
+    // WHY (re-review N2): the device's default must not be saved as the chat's own mode when the chat's could not be read.
+    it('saves no mode at a start that could not read the control log', async () => {
+      setActiveMeshUi({ startPlanFor: async () => null, localFolder: async (d: string) => d, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => { throw new Error('unreadable'); }, settingTimesOf: async () => ({}), setSetting: async () => true } as never);
+      try {
+        await runSessionCreate({ provider: 'claude', resumeSessionId: 'wire-unread', name: 'x', cwd: '/tmp', skipPermissions: false });
+        await new Promise((done) => setTimeout(done, 100));
+        expect(await lastModeOf('wire-unread')).toBeNull();
+      } finally { setActiveMeshUi(null); }
     });
     it('talk-only: the host resumes under the project path with talkOnly + the note; the session keeps the scratch folder', async () => {
       rec.resumes.length = 0;

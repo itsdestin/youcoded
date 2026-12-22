@@ -8,9 +8,10 @@ import { CLAUDE_ORDER, isClaudeMode } from './mesh/carried-mode';
 export const MODE_STEP_MS = 10_000;
 
 export class SessionModeTrust {
-  private readonly sessions = new Map<string, { mode: string | null; canBypass: boolean }>();
+  private readonly sessions = new Map<string, { mode: string | null; canBypass: boolean; unsure?: boolean }>();
   /** `mode`: the one the session was launched in. `canBypass`: launched with Skip permissions (or the person's own default), so Claude Code can be switched into it. */
-  start(sessionId: string, mode: string | null, canBypass: boolean): void { this.sessions.set(sessionId, { mode: mode && isClaudeMode(mode) ? mode : null, canBypass }); }
+  /** `unsure`: the chat's own mode could not be read, so the launch mode is only a default and is not kept until the session is seen in another. */
+  start(sessionId: string, mode: string | null, canBypass: boolean, unsure = false): void { this.sessions.set(sessionId, { mode: mode && isClaudeMode(mode) ? mode : null, canBypass, unsure }); }
   end(sessionId: string): void { this.sessions.delete(sessionId); }
   current(sessionId: string): string | null { return this.sessions.get(sessionId)?.mode ?? null; }
 
@@ -22,7 +23,8 @@ export class SessionModeTrust {
     // WHY an unknown starting mode counts as the strictest: nothing can then be shown to be no looser.
     const looser = CLAUDE_ORDER.indexOf(mode) > Math.max(0, s.mode === null ? 0 : CLAUDE_ORDER.indexOf(s.mode));
     if (looser && !(steppedAt !== undefined && now - steppedAt <= MODE_STEP_MS)) return null;
-    this.sessions.set(sessionId, { ...s, mode });
+    if (s.unsure && mode === s.mode) return null;
+    this.sessions.set(sessionId, { ...s, mode, unsure: false });
     return mode;
   }
 
@@ -30,8 +32,8 @@ export class SessionModeTrust {
   fromClaude(sessionId: string, ccMode: unknown): string | null {
     const mode = typeof ccMode === 'string' ? BADGE_FOR_CC_MODE[ccMode] : undefined;
     const s = this.sessions.get(sessionId) ?? { mode: null, canBypass: false };
-    if (!mode || mode === s.mode) return null;
-    this.sessions.set(sessionId, { ...s, mode });
+    if (!mode || mode === s.mode || (mode === 'bypass' && !s.canBypass)) return null;
+    this.sessions.set(sessionId, { ...s, mode, unsure: false });
     return mode;
   }
 }

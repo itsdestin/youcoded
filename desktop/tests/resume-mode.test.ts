@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, beforeAll, afterAll, vi } from 'vitest
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { resolveResumeMode, type ResumeModeSources, type ResumeStartOpts } from '../src/main/carried-start';
+import { resolveResumeMode, newerRecord, type ResumeModeSources, type ResumeStartOpts } from '../src/main/carried-start';
 import { lastTranscriptMode } from '../src/main/transcript-permission-mode';
 import { previewResumeSkip } from '../src/main/resume-mode-sources';
 import { rememberChatMode, chatModesOf, adoptChatModes, setChatModes, lastModeOf } from '../src/main/chat-modes';
@@ -211,5 +211,20 @@ describe('this device\'s own record of a chat\'s mode (review F4: Claude Code wr
     await adoptChatModes('tab-1', 'conv-1');
     expect((await lastModeOf('conv-1'))?.mode).toBe('bypass');
     expect(await chatModesOf('conv-1')).toEqual({ effort: 'high' });
+  });
+});
+
+describe('a re-review\'s small cases', () => {
+  it('N1: the log and this device\'s record agreeing count from the LATER time, so an older looser transcript cannot win', () => {
+    for (const [a, b] of [[10_000_000, 1000], [1000, 10_000_000]]) {
+      expect(newerRecord(false, { mode: 'plan', at: a }, { mode: 'plan', at: b })).toEqual({ mode: 'plan', at: 10_000_000 });
+    }
+  });
+  it('N2: a control log that cannot be read is reported, and the other sources still decide', async () => {
+    const t = file([rec('plan')]); const failed = vi.fn();
+    const ui = { chatKeyFor: (k: string, id: string) => `${k}:${id}`, carriedMode: async () => { throw new Error('unreadable'); }, settingsOf: async () => { throw new Error('unreadable'); } };
+    const from = resumeModeSources({ ui: ui as never, native: false, id: 'n2', folder: undefined, transcriptPath: t, logOnly: false, failed });
+    expect((await resolveResumeMode({ ...claude, resumeSessionId: 'n2' }, from, deps)).startMode).toBe('plan');
+    expect(failed).toHaveBeenCalled();
   });
 });

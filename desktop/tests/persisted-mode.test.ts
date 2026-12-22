@@ -22,6 +22,16 @@ describe('the mode kept for a later reopen', () => {
     expect(t.fromScreen('x', 'auto', undefined, 0)).toBeNull();
     expect(t.fromScreen('x', 'plan', undefined, 0)).toBe('plan');
   });
+  it('N4: a hook naming bypass is not kept either for a session that could not enter it', () => {
+    expect(started('normal').fromClaude('s', 'bypassPermissions')).toBeNull();
+    expect(started('normal', true).fromClaude('s', 'bypassPermissions')).toBe('bypass');
+  });
+  it('after a start that could not read the chat\'s mode, the launch mode itself is not kept', () => {
+    const t = new SessionModeTrust(); t.start('s', 'auto', false, true);
+    expect(t.fromScreen('s', 'auto', undefined, 0)).toBeNull();
+    expect(t.fromScreen('s', 'plan', undefined, 0)).toBe('plan');
+    expect(t.fromScreen('s', 'plan', undefined, 0)).toBe('plan');
+  });
   it('takes what Claude Code itself reports on a hook, in its own names, only when it differs', () => {
     const t = started('plan');
     expect(t.fromClaude('s', 'acceptEdits')).toBe('auto-accept');
