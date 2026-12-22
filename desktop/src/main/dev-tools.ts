@@ -555,9 +555,10 @@ export interface CreateSessionDeps {
   homedir: () => string;
 }
 
-const DEV_SESSION_DEFAULTS = { skipPermissions: false, model: 'sonnet' };
+const DEV_SESSION_DEFAULTS = { model: 'sonnet' };
 
-/** A Development session in `cwd`, with the user's saved skipPermissions and model. */
+/** A Development session in `cwd`, with the user's saved model. It asks for permissions as usual: the saved
+ *  skipPermissions only unlocks the per-chat switch, and there is none here. */
 export function openDevSessionIn(
   args: { cwd: string; initialInput?: string },
   deps: CreateSessionDeps,
@@ -569,12 +570,11 @@ export function openDevSessionIn(
     // File absent or unreadable — fall back to DEV_SESSION_DEFAULTS below.
   }
   const merged = { ...DEV_SESSION_DEFAULTS, ...saved };
-  const skipPermissions = merged.skipPermissions === true;
   const model = typeof merged.model === 'string' ? merged.model : undefined;
   return deps.sessionManager.createSession({
     name: 'Development',
     cwd: args.cwd ?? deps.homedir(),
-    skipPermissions,
+    skipPermissions: false,
     model,
     initialInput: args.initialInput,
   });

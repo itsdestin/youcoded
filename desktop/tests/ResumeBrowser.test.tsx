@@ -521,7 +521,7 @@ describe('native resume', () => {
 
     it('leaves a Claude Code row unaffected: still shows the CC model/skip-permissions row, no NativeModelSelect', async () => {
       mockWindowClaude([ccRow()]);
-      render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} />);
+      render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} defaultSkipPermissions />);
       await expandRow('CC Chat');
 
       expect(await screen.findByText('Skip permissions')).toBeInTheDocument();

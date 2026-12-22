@@ -41,6 +41,8 @@ describe('Escape in the buddy chat window', () => {
   it('closes the warning on top first, and hides the window only when nothing is open', async () => {
     const toggleChat = vi.fn();
     await mountAgyApp({ buddy: true, sessions: [], beforeRender: () => {
+      // The Skip permissions switch is offered only once Settings unlocks it.
+      (window as any).__workbenchStore.setState((s: any) => ({ ...s, defaults: { ...s.defaults, skipPermissions: true } }));
       const { buddy } = window.claude as any;
       (window.claude as any).buddy = new Proxy(buddy ?? {}, { get: (t, k) => (k === 'toggleChat' ? toggleChat : Reflect.get(t, k)) });
     } });

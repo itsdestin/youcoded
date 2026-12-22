@@ -56,6 +56,7 @@ export function bridgeMethods(wire: BridgeWire) {
       setNote: (sessionId: string, note: string) => call('session:set-note', { sessionId, note }),
       getMeta: (sessionId: string): Promise<SessionMetaResult> => call('session:get-meta', { sessionId }),
       // Welcome back: conversation ids open at the last shutdown. Only the computer's own window shows that screen.
+      terminalPrograms: (): Promise<Array<{ id: string; name: string }>> => call('session:terminal-programs'),
       reopenList: (): Promise<ReopenEntry[]> => call('session:reopen-list'),
       forgetReopen: (ids: string[]): Promise<{ ok: boolean }> => call('session:forget-reopen', { ids }),
     },
