@@ -888,8 +888,7 @@ export default function SessionStrip({
     const started = onCreateSession(
       form.cwd,
       pick.skipPermissions,
-      // '' = agy's own default model (the create drops an empty model)
-      form.runtime === 'antigravity' ? pick.model ?? '' : form.model,
+      pick.model ?? '', // '' = agy's own default model (the create drops an empty model)
       form.runtime,
       launchInNewWindow,
       pick.binding,
