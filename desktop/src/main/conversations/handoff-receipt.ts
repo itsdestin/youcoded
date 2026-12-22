@@ -14,21 +14,19 @@ export interface HandoffReceipt extends TransferContext {
   sha256: string;
 }
 
-// WHY: These fields eventually select a synced file. Reuse the cross-platform
-// path-segment validator, then narrow its permissive names to bounded IDs only.
+// WHY: these fields later select a synced file, so require bounded, portable path segments.
 const safeId = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 100 &&
   /^[A-Za-z0-9._-]+$/.test(value) && validateSyncName(value) === null;
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
-/** Unknown synced content cannot supply a path, unexpected authority or unbounded size. */
+/** Synced content is untrusted: no paths, extra keys or unbounded sizes. */
 export function parseHandoffReceipt(value: unknown): HandoffReceipt | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const r = value as Record<string, unknown>;
   const keys = ['v', 'transferNonce', 'sessionId', 'provider', 'requesterDeviceId', 'senderDeviceId', 'byteLength', 'sha256'];
-  // WHY: A whitelist projection would silently turn a conflict-copy or a
-  // receipt with an attacker-supplied location into apparently valid evidence.
+  // WHY: exact keys only; projecting a whitelist would accept a receipt with an injected location.
   if (Object.keys(r).length !== keys.length || Object.keys(r).some((key) => !keys.includes(key))) return null;
   if (r.v !== 1 || !uuid(r.transferNonce) || !safeId(r.sessionId) ||
       (r.provider !== 'claude' && r.provider !== 'native') ||
