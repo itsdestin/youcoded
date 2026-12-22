@@ -1,9 +1,7 @@
-// The computer's list of open chats, asked for until it answers.
-//
-// WHY it retries: the welcome screen, "Welcome back" and the words saved across a reload all wait for a first answer, so one
-// failed ask used to leave them waiting for the life of the window.
+// The computer's list of open chats, asked for until it answers: several screens wait on the
+// first answer.
 export function loadSessionList(
-  /** False once the answer no longer matters (another computer, window gone): nothing is delivered or asked again. */
+  /** False once the answer no longer matters: nothing more is delivered or asked. */
   isCurrent: () => boolean,
   onList: (list: any[]) => void,
 ): () => void {

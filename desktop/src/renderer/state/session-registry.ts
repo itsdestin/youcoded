@@ -1,9 +1,7 @@
 // Every per-chat value this screen holds, in one place: the open chats in tab order and what is remembered about each.
 //
-// WHY one reducer: each value used to be its own Map in App, filled and cleared by hand at every place a chat arrives or
-// leaves, and the copies drifted apart. A new per-chat value is one field here plus its line in `drop`.
-// WHY a map per field, not a record per chat: `sessions` and each map keep their identity until their own values change,
-// which is what keeps a permission or model change from redrawing the tab strip.
+// One reducer so per-chat values cannot drift: a new one is a field plus its line in `drop`.
+// A map per field keeps unchanged identities, so a permission change does not redraw the tab strip.
 import type { PermissionMode } from '../../shared/types';
 import { claudeAliasForModelId } from '../../shared/model-ids';
 import type { NativePermissionMode } from '../../shared/permission-types';
@@ -111,8 +109,8 @@ function changed(state: SessionRegistryState, next: Partial<SessionRegistryState
   return (Object.keys(next) as (keyof SessionRegistryState)[]).some((k) => next[k] !== state[k]) ? { ...state, ...next } : state;
 }
 
-/** Forget a chat's values. WHY `keepModel`: the computer's SessionInfo still says the model it STARTED on, so a chat
- *  that comes back from another window would show that instead of the one since switched to. */
+/** `keepModel`: SessionInfo still says the STARTING model, so a chat returning from another
+ *  window would show that. */
 function drop(state: SessionRegistryState, id: string, keepModel = false): Partial<SessionRegistryState> {
   return {
     views: without(state.views, id),
@@ -160,7 +158,7 @@ export function sessionRegistryReducer(state: SessionRegistryState, action: Sess
         ...freed,
         sessions,
         views: put(freed.views, info.id, 'chat'),
-        // WHY only fill: the chat's real mode, read off its terminal, can arrive before this reply does.
+        // Fill only: the mode read off the terminal can arrive before this reply.
         permissionModes: fill(freed.permissionModes, info.id, action.permissionMode),
         models: put(freed.models, info.id, action.model),
         started: action.started ? include(freed.started, [info.id]) : freed.started,

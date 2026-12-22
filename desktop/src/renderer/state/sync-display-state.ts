@@ -19,9 +19,7 @@ export interface DeriveSyncStateInput {
 
 const TWENTY_FOUR_HOURS_SECONDS = 86400;
 
-/** True when a sync warning should look like an alarm: red, and a red dot on Settings. WHY "never set up" is not one
- *  (Destin, 2026-11-07, picked "Grey, no dot"): someone who simply hasn't turned sync on is not broken, so a new user
- *  was greeted with red on day one. That warning stays (it explains how to set up sync) but is drawn calm and grey. */
+/** Red (and a red dot on Settings). "Never set up" is not an alarm: it stays grey. */
 export function isSyncAlarm(w: { level?: string; code?: string } | null | undefined): boolean {
   return w?.level === 'danger' && w.code !== 'PERSONAL_NOT_CONFIGURED';
 }
@@ -32,7 +30,6 @@ export function deriveSyncState(input: DeriveSyncStateInput): SyncDisplayState {
   if (!hasBackends) return { kind: 'unconfigured' };
   if (syncInProgress) return { kind: 'syncing' };
 
-  // Filter warnings to the requested scope (panel-wide vs per-backend).
   const relevantWarnings = scope
     ? warnings.filter(w => w.backendId === scope.backendId)
     : warnings;
@@ -56,12 +53,7 @@ export function deriveSyncState(input: DeriveSyncStateInput): SyncDisplayState {
   return { kind: 'stale', lastSyncEpoch };
 }
 
-/**
- * Sync-spaces input for the Settings row derivation below. `box` is the
- * pinned deriveSyncBoxState ladder output (sync-dot-state.ts) computed by the
- * caller; `lastSyncAt` is the most recent per-space persisted marker (MS
- * epoch — note the legacy fields are SECONDS).
- */
+/** `box` is deriveSyncBoxState's output; `lastSyncAt` is in MS (legacy fields are SECONDS). */
 export interface SpacesRowInput {
   enabled: boolean;
   box: 'setup' | 'off' | 'waiting-github' | 'error' | 'hydrating' | 'syncing' | 'synced';
@@ -69,22 +61,10 @@ export interface SpacesRowInput {
 }
 
 /**
- * Compact Settings-row state MERGING both sync systems (2026-07-22 fix).
- *
- * WHY: the row was keyed on the legacy rclone status alone — `hasBackends`
- * counts only Drive/iCloud backends — so a device running ONLY sync-spaces
- * (the primary GitHub sync, on and green in the popup) read "Not configured"
- * with a gray dot. Sync-spaces now leads when enabled; the legacy derivation
- * is the fallback for legacy-only setups.
- *
- * Precedence (the "row must never read Synced while warnings are active"
- * invariant extends across BOTH systems):
- *   1. legacy danger warnings        → failing
- *   2. sync-spaces error             → failing (the +1 in the badge count)
- *   3. legacy warn-level warnings    → attention
- *   4. sync-spaces setup/hydrating/syncing → syncing
- *   5. sync-spaces synced            → synced/stale from ITS recency marker
- *   6. sync-spaces disabled          → the unchanged legacy derivation
+ * Settings-row state merging both sync systems: sync-spaces leads when enabled, legacy rclone
+ * otherwise. The row never reads Synced while either has warnings:
+ *   legacy danger or sync-spaces error → failing; legacy warn → attention;
+ *   sync-spaces setup/hydrating/syncing → syncing; synced → synced/stale by ITS marker.
  */
 export function deriveSettingsRowState(
   legacy: DeriveSyncStateInput,
@@ -94,8 +74,7 @@ export function deriveSettingsRowState(
 
   const severity = deriveWarningSeverity(legacy.warnings);
   if (severity === 'failing') return { kind: 'failing', warningCount: legacy.warnings.length };
-  // waiting-github can only occur while DISABLED (ladder contract), but if it
-  // ever leaks through treat it like error — it is "sync cannot run".
+  // waiting-github only occurs while disabled; if it leaks through, sync cannot run.
   if (spaces.box === 'error' || spaces.box === 'waiting-github') {
     return { kind: 'failing', warningCount: legacy.warnings.length + 1 };
   }
@@ -109,9 +88,7 @@ export function deriveSettingsRowState(
   if (spaces.box === 'setup' || spaces.box === 'hydrating' || spaces.box === 'syncing') {
     return { kind: 'syncing' };
   }
-  // box === 'synced' (or 'off', unreachable while enabled): green is
-  // evidence-gated upstream, so a recency marker exists — reuse the legacy
-  // synced/stale staleness logic on sync-spaces' own marker.
+  // Green is evidence-gated upstream, so reuse the staleness logic on sync-spaces' marker.
   return deriveSyncState({
     hasBackends: true,
     syncInProgress: false,
@@ -120,17 +97,8 @@ export function deriveSettingsRowState(
   });
 }
 
-/**
- * Severity classification for surfaces that only see warnings (not full sync state).
- * Used by the StatusBar pill, where backend list and last-sync timestamp aren't available.
- *
- * Returns:
- *  - 'failing'   if any warning is danger-level
- *  - 'attention' if there are only warn-level warnings
- *  - null        if there are no warnings
- *
- * Optional `scope` filters by backendId, mirroring `deriveSyncState`.
- */
+/** For surfaces that only see warnings (StatusBar pill): 'failing' on any danger, else
+ *  'attention', else null. `scope` filters by backendId. */
 export function deriveWarningSeverity(
   warnings: SyncWarning[],
   scope?: { backendId: string },

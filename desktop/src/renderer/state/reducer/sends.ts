@@ -8,21 +8,8 @@ import { nextMessageId } from './shared';
 
 // Reducer cases for this screen's own messages: sent, queued, held, taken back.
 
-/** A stall WARNING belongs to the amber 'stuck' state and nothing else.
- *
- *  WHY (roadmap: the amber "Still waiting" card and the "Retrying in 15s…"
- *  countdown could flicker back and forth): only the heartbeat case writes
- *  `stallWarning`, but a dozen cases write `attentionState: 'ok'` and leave it
- *  set. ChatView shows ThinkingIndicator whenever the state is 'ok', and
- *  ThinkingIndicator turns a leftover warning into the countdown — so an
- *  unrelated update (a helper's permission card, a tool event) swapped the
- *  amber card for a countdown the host never announced, and the next warning
- *  swapped it back. Same shape as `stalledSince`: one rule at one place, not a
- *  `stallWarning: null` line in every 'ok' writer (and the next one forgotten). */
-/**
- * USER_PROMPT turns the working spinner on at send time. When the message turns out never to have reached the computer, that spinner is cleared, but ONLY
- * if nothing else is going on in the conversation (no turn in flight, no tool, no compaction): a message sent mid-turn must not stop the running turn's spinner.
- */
+/** Clears the spinner of a send that never reached the computer, only if nothing else is
+ *  going on: a mid-turn message must not stop the running turn's spinner. */
 function spinnerWithNoTurn(session: SessionChatState): Partial<SessionChatState> {
   const idle = !session.currentTurnId && session.activeTurnToolIds.size === 0 && !session.compactionPending;
   return idle && session.isThinking ? { isThinking: false } : {};
@@ -35,7 +22,7 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       const session = next.get(action.sessionId);
       if (!session) return state;
 
-      // WHY separate: admitted sends and retained refusals share a bubble, not turn-start side effects.
+      // Admitted sends and retained refusals share a bubble, not turn-start side effects.
       next.set(action.sessionId, localUserMessage(session, action, nextMessageId()));
       return next;
     }
@@ -46,12 +33,12 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       if (!session) return state;
       const timeline = updatePendingSendEntry(session.timeline, action);
       if (!timeline) return state;
-      // A definitely unreceived message starts no turn; unknown remains pending without PTY retries.
+      // A definitely unreceived message starts no turn.
       next.set(action.sessionId, { ...session, timeline, ...(action.type === 'SEND_NOTE' && action.note === 'not-sent' ? spinnerWithNoTurn(session) : {}) });
       return next;
     }
 
-    case 'SENDS_STALE': { // a sent bubble is never pinned at the bottom forever (stale-sends.ts, Destin 2026-11-18)
+    case 'SENDS_STALE': { // a sent bubble is never pinned at the bottom forever (stale-sends.ts)
       const session = next.get(action.sessionId), updated = session && reduceSendsStale(session, action.messageIds, action.now, spinnerWithNoTurn);
       return updated ? (next.set(action.sessionId, updated), next) : state;
     }
@@ -65,15 +52,15 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       return next;
     }
 
-    // One-core R5-4a: the host's queue as it is now. Same rows and order = the very same state back (no redraw).
+    // Same rows and order return the same state.
     case 'QUEUE_SYNCED': {
       const session = next.get(action.sessionId);
       if (!session) return state;
       const cur = session.queuedMessages;
       const reconciled = reconcileQueueBubbles(session.timeline, action.queue, action.bound), movedToStrip = reconciled.movedToStrip;
-      // A strip row Claude Code just took starts its turn now: the thinking spinner shows under its new bubble.
+      // A strip row Claude Code just took starts its turn now.
       const { timeline, added: startedTurn } = sendingBubblesFromStrip(reconciled.timeline, cur, action.queue, action.sending, action.bound, action.at, nextMessageId);
-      // Bounded host rows include epoch/pause/checkout/status; equal text is not equal ownership.
+      // Equal text is not equal ownership; rows also carry epoch/pause/status.
       if (timeline === session.timeline && JSON.stringify(cur) === JSON.stringify(action.queue)) return state;
       next.set(action.sessionId, { ...session, timeline, queuedMessages: JSON.stringify(cur) === JSON.stringify(action.queue) ? cur : structuredClone(action.queue), ...(movedToStrip ? spinnerWithNoTurn(session) : {}), ...(startedTurn ? { isThinking: true } : {}) }); // a bubble moved to the strip started no turn; one taken from it did
       return next;
@@ -95,7 +82,7 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       return next;
     }
 
-    // One-core R5-4a: the host announced the session's model (see SessionChatState.modelAnnounced for why it waits for a later turn).
+    // Why it waits for a later turn: see SessionChatState.modelAnnounced.
     case 'MODEL_ANNOUNCED': {
       const session = next.get(action.sessionId);
       if (!session) return state;
@@ -107,8 +94,8 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
     case 'AGY_NOTE': {
       const session = next.get(action.sessionId);
       if (!session) return state;
-      // WHY only below the last "Conversation cleared" line: a plan written after a Clear is a new one; editing the note above the line would
-      // change what was said before it and show nothing where the person is reading. Its id then carries the time, so the two stay apart.
+      // Only below the last "Conversation cleared" line: a plan written after a Clear is a new
+      // note, and its id carries the time to keep the two apart.
       const cleared = session.timeline.reduce((last, e, i) => (e.kind === 'system-marker' && e.marker.id.startsWith('clear-') ? i : last), -1);
       const isNote = (id: string) => id === action.markerId || id.startsWith(`${action.markerId}@`);
       const at = session.timeline.findIndex((e, i) => i > cleared && e.kind === 'system-marker' && isNote(e.marker.id));
@@ -139,7 +126,7 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       const session = next.get(action.sessionId);
       if (!session) return state;
       const idx = session.queuedMessages.findIndex((q) => q.queueId === action.queueId);
-      if (idx === -1) return state; // the recorded line already took the row and drew the bubble
+      if (idx === -1) return state; // the recorded line already took the row
       const without = { ...session, queuedMessages: [...session.queuedMessages.slice(0, idx), ...session.queuedMessages.slice(idx + 1)] };
       next.set(action.sessionId, localUserMessage(without, { type: 'USER_PROMPT', sessionId: action.sessionId, content: action.content, timestamp: action.timestamp, attachments: action.attachments, sendId: action.sendId }, nextMessageId()));
       return next;
@@ -154,14 +141,8 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       return next;
     }
 
-    // Task 12 (replaces QUEUED_PROMPT_CANCELED): removes a queuedMessages
-    // entry by queueId. Dispatched by the strip's Cancel/Edit handlers on
-    // BOTH native:queue-remove outcomes (see App.tsx) — success (the row is
-    // genuinely gone) and too-late (the row's counterpart is about to land,
-    // or already has landed, in the timeline via TRANSCRIPT_USER_MESSAGE's
-    // drain-side removal below, so removing it here too is a harmless
-    // possible-no-op that guarantees the strip row doesn't linger). No-op
-    // (not an error) when the id isn't found.
+    // Sent on both native:queue-remove outcomes (removed, or too late), so the strip row never
+    // lingers. No-op for an unknown id.
     case 'QUEUED_MESSAGE_REMOVED': {
       const session = next.get(action.sessionId);
       if (!session) return state;

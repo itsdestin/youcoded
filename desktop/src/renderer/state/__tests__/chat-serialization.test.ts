@@ -14,10 +14,7 @@ describe('chat state serialization', () => {
   });
 
   it('round-trips a turn carrying every segment kind, with the plan segment intact', () => {
-    // The earlier round-trip used `segments: []`, so nothing pinned that a
-    // POPULATED segment list survives the JSON hop — and `plan` is the one that
-    // carries fields beyond content/messageId, which is exactly what a lossy
-    // serializer would quietly drop.
+    // A lossy serializer would drop the fields `plan` segments carry beyond content/messageId.
     const session = createSessionChatState();
     session.assistantTurns.set('turn-1', {
       id: 'turn-1',
@@ -85,9 +82,8 @@ describe('chat state serialization', () => {
   });
 
   it('round-trips the transcript-dedup seenUuids set', () => {
-    // Remote clients hydrate from this snapshot, then keep receiving the live
-    // transcript:event broadcast — an event already baked into the snapshot
-    // could be re-delivered live, so the dedup set must cross the wire.
+    // Remote clients hydrate from this snapshot and then get the live broadcast, which can
+    // re-deliver an event already in the snapshot — so the dedup set must cross the wire.
     const session = createSessionChatState();
     session.seenUuids.add('uuid-a');
     session.seenUuids.add('uuid-b');
@@ -102,8 +98,7 @@ describe('chat state serialization', () => {
   });
 
   it('defaults seenUuids to an empty Set when hydrating a pre-field snapshot', () => {
-    // Older desktop hosts predate seenUuids — a snapshot without the field must
-    // deserialize to an empty Set, not undefined (which would crash .has()).
+    // A host that sends no seenUuids must deserialize to an empty Set, or .has() crashes.
     const legacy = { sessions: [['session-a', {
       timeline: [], toolCalls: [], toolGroups: [], assistantTurns: [],
       isThinking: false, streamingText: '', currentGroupId: null, currentTurnId: null,

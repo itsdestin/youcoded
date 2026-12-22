@@ -17,15 +17,15 @@ import { timelineCases } from './reducer/timeline';
 export { markOrphanedShellRuns } from './reducer/turns';
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
-  const browserAsk = applyBrowserAsk(state, action); // browser-ask-fact.ts (card #205)
+  const browserAsk = applyBrowserAsk(state, action);
   if (browserAsk) return browserAsk;
-  const mediaAsk = applyMediaAsk(state, action); // media-ask-fact.ts (card #267)
+  const mediaAsk = applyMediaAsk(state, action);
   if (mediaAsk) return mediaAsk;
-  const delivery = applyPeerDelivery(state, action); // peer-delivery-fact.ts (deck cc-workflows-messaging A-8)
+  const delivery = applyPeerDelivery(state, action);
   if (delivery) return delivery;
-  const workflow = applyWorkflowProgress(state, action); // workflow-progress-fact.ts (deck cc-workflows-messaging A-4)
+  const workflow = applyWorkflowProgress(state, action);
   if (workflow) return workflow;
-  const work = applyRunningWork(state, action); // running-work-fact.ts (2026-12-19)
+  const work = applyRunningWork(state, action);
   if (work) return work;
   let next = chatReducerCases(state, action);
   const id = (action as { sessionId?: string }).sessionId;
@@ -34,6 +34,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   next = applyParkedSpecialistRuns(state, next, id);
   next = applyParkedShellRuns(state, next, id);
   next = keepCardsWithRunningWork(next, id, action);
+  // A stall warning belongs to the 'stuck' state only. Cleared here rather than in every case
+  // that sets 'ok', or a leftover one shows as a retry countdown the host never announced.
   const s = next.get(id);
   if (!s || !s.stallWarning || s.attentionState === 'stuck') return next;
   const fixed = new Map(next);
@@ -41,18 +43,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   return fixed;
 }
 
-/** Hand every parked helper record whose card has now appeared to the normal
- *  SPECIALIST_RUN_CHANGED case.
- *
- *  WHY (roadmap: after a reload a helper's card could come back with no notes):
- *  a reload sends the history and the helper records separately, and the
- *  history's tool events reach the reducer through a frame batcher while the
- *  records are dispatched at once — so a record routinely arrived before the
- *  Task card existed and was dropped. A finished helper never sends another,
- *  so its notes and status never came back. The same happens when the card
- *  sits on an older history page that loads later. Parking the record and
- *  applying it when the card shows up closes both. Runs only when the
- *  session's tool cards actually changed. */
+/** Applies parked helper records whose card has now appeared. A record can arrive before its
+ *  card (history tool events are frame-batched, records are not; or the card is on an older
+ *  page), and a finished helper never sends another. */
 function applyParkedSpecialistRuns(prev: ChatState, next: ChatState, id: string): ChatState {
   const s = next.get(id);
   if (!s?.parkedSpecialistRuns?.size || prev.get(id)?.toolCalls === s.toolCalls) return next;
@@ -69,9 +62,7 @@ function applyParkedSpecialistRuns(prev: ChatState, next: ChatState, id: string)
   return out;
 }
 
-/** Hand every parked native-shell record whose Bash card has now appeared to the
- *  normal SHELL_RUN_CHANGED case (audit D1) — the shell twin of applyParkedSpecialistRuns.
- *  Runs only when the session's tool cards actually changed. */
+/** The shell-run twin of applyParkedSpecialistRuns. */
 function applyParkedShellRuns(prev: ChatState, next: ChatState, id: string): ChatState {
   const s = next.get(id);
   if (!s?.parkedShellRuns?.size || prev.get(id)?.toolCalls === s.toolCalls) return next;

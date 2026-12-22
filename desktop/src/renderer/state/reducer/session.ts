@@ -12,10 +12,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       return new Map();
     }
 
-    // WHY (one-core R5-2): a screen is filled by `session:open` (main/session-open.ts), not by a copy of another window's chat
-    // state, so the old HYDRATE_CHAT_STATE (the phone's snapshot apply, with its degraded/kept/carry-unsent rules) is gone. What is
-    // left is the dev workbench's seeding: it builds timelines by replaying fixtures through this reducer and hands the result in
-    // whole (workbench/seed-chat.ts). Nothing on a real screen dispatches it.
+    // Dev workbench seeding only (workbench/seed-chat.ts); real screens fill through `session:open`.
     case 'CHAT_STATE_SEEDED': {
       if (action.sessions.sessions.length === 0) return state;
       const copies = deserializeChatState(action.sessions);
@@ -23,23 +20,17 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       return next;
     }
 
-    // A fresh page is about to be applied to a session this screen already shows (a reconnect that found the record changed or
-    // the gap too old, a Refresh, or the first open): start the session over so the answer is the only source. What is
-    // renderer-local survives: rows this screen queued (a native queued send waits for the host to drain it).
+    // A fresh page is about to replace this session: start over. Rows this screen queued survive.
     case 'SESSION_FILL_RESET': {
       const prev = next.get(action.sessionId);
-      // Also kept: this screen's own sends the transcript has not echoed yet (pending bubbles). The echo, when the fill's recent past or a
-      // later live event carries it, confirms the oldest matching pending (TRANSCRIPT_USER_MESSAGE) instead of appending a second copy.
-      // WHY the failure card too (waiting-notice T4): it is not in the page the fill brings, so a refresh would silently remove a
-      // "Couldn't compact" the person has not acted on yet.
+      // Also kept: unechoed sends (the echo confirms them, not a second copy) and the failure card,
+      // which no page brings back.
       const pending = prev ? prev.timeline.filter((e) => (e.kind === 'user' && e.pending) || e.kind === 'control-failure') : [];
       next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending } : {}) });
       return next;
     }
 
-    // The record says a turn is in flight and this screen's copy, filled from a page, does not show it (a page read from disk cannot
-    // say; a Claude Code turn that was mid-answer when this screen opened). Only ever turns the thinking indicator ON: ending a
-    // turn is the transcript's job (turn-complete / the idle marker), never a fill's.
+    // Only ever turns thinking ON: ending a turn is the transcript's job.
     case 'SESSION_WORKING_SYNCED': {
       const session = next.get(action.sessionId);
       if (!session || !action.working || session.isThinking) return state;
@@ -67,10 +58,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       return next;
     }
 
-    // Process exited — if the session was still working (in-flight tools OR
-    // isThinking) OR exited nonzero, surface this as 'session-died'. Clean
-    // exits during idle are no-ops (we don't want a banner when the user
-    // intentionally closes a quiet session).
+    // Exit mid-work or nonzero shows 'session-died'; a clean idle exit shows nothing.
     case 'SESSION_PROCESS_EXITED': {
       const exited = next.get(action.sessionId);
       if (!exited) return state;
@@ -78,10 +66,8 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       const workflowRuns = endUnloadedWorkflows(exited);
       const session = exited.runningWork || workflowRuns !== exited.workflowRuns ? { ...exited, runningWork: undefined, workflowRuns } : exited;
       const hadInFlight = session.isThinking || session.activeTurnToolIds.size > 0;
-      // Claude Code's background helpers and commands die with its process,
-      // and no notice will ever say so — without this their cards spin forever.
+      // Background helpers and commands die with the process and no notice will say so.
       const toolCalls = stopRunningBackground(session.toolCalls, () => true);
-      // The background-command list ends with the process too (a persistent Monitor included).
       const backgroundCommands = stopRunningCommands(session.backgroundCommands, () => true);
       if (action.exitCode === 0 && !hadInFlight) {
         if (session === exited && toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands) return state;
@@ -93,23 +79,17 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
         toolCalls,
         backgroundCommands,
         ...endTurn({ ...session, toolCalls }),
-        // Override endTurn's 'ok' reset — this is the state we want to surface.
+        // Override endTurn's 'ok'.
         attentionState: 'session-died',
       });
       return next;
     }
 
-    // Native runtime: a provider/stream failure ended the turn. endTurn()
-    // resets attentionState to 'ok' and clears errorMessage; we override with
-    // 'error' + the message AFTER the spread — same spread-then-override
-    // pattern SESSION_PROCESS_EXITED uses for 'session-died'.
+    // Provider/stream failure: override endTurn()'s reset AFTER the spread.
     case 'NATIVE_SESSION_ERROR': {
       const session = next.get(action.sessionId);
       if (!session) return state;
-      // Same reasoning as TRANSCRIPT_INTERRUPT's: a turn that died on a provider
-      // error still spent whatever its completed steps spent, and turn-complete —
-      // the only event that used to carry usage — never fires for it. Totals
-      // only; never stamped on the turn (see that case for why).
+      // A failed turn still spent tokens and gets no turn-complete: totals only.
       const totals = action.usage && action.uuid && !session.seenUuids.has(action.uuid)
         ? addTurnUsage(session.totals, action.usage)
         : session.totals;
@@ -128,10 +108,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       return next;
     }
 
-    // Step 3 (2026-08-17, broadened): the session's STARTING context — the full
-    // accounting the session-start panel renders (system prompt, project
-    // instructions as-truncated, skills, tools, dropped MCP servers). Session
-    // level (not a timeline entry) so it survives resume. No-op when unchanged.
+    // Session-level, so it survives resume.
     case 'SESSION_CONTEXT': {
       const session = next.get(action.sessionId);
       if (!session) return state;
@@ -141,23 +118,16 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       return next;
     }
 
-    // Native model residency changed (loaded/loading/sleeping/unloaded). Purely
-    // informational — does NOT touch the turn/attention machinery. Drives the
-    // ModelLoadingBar (unloaded → reload; loading → loading indicator).
+    // Model residency only; turn and attention state are untouched.
     case 'NATIVE_MODEL_STATE_CHANGED': {
       const session = next.get(action.sessionId);
       if (!session) return state;
       const loadedBytes = action.loadedBytes ?? null;
       const loadExpectedMs = action.loadExpectedMs ?? null;
-      // Latches true the first time the model reaches 'loaded'. The Reload prompt
-      // keys on this so a fresh session's initial 'unloaded'/'loading' (before its
-      // eager load completes) shows the loading bar, not a spurious Reload button.
-      // Per MODEL: after a switch, the old model having loaded says nothing about
-      // the new one — carrying it over offered "Reload" for a model never loaded.
+      // Latches per model once 'loaded', so a fresh load shows the loading bar, not Reload.
       const sameModel = session.modelInfo?.modelId === action.modelId;
       const everResident = (sameModel && session.modelEverResident) || action.state === 'loaded';
-      // No-op unless state, model, load-progress bytes, OR the ever-resident latch
-      // changed (bytes climb while state stays 'loading', and must re-render).
+      // Load-progress bytes climb while state stays 'loading', so they count as a change.
       if (session.modelState === action.state
           && session.modelInfo?.modelId === action.modelId
           && session.modelLoadedBytes === loadedBytes
@@ -174,31 +144,22 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       return next;
     }
 
-    // Plan 2b: another device took over this session's lease. See the inline
-    // comment below — as of the "Moved Gate" follow-up this only ends the turn
-    // cleanly; the user-facing surface moved to App.tsx's MovedGate.
+    // Another device took over: see below.
     case 'SESSION_MOVED': {
       const session = next.get(action.sessionId);
       if (!session) return state;
-      // Plan 2b "Moved Gate" (2026-07-14): SESSION_MOVED now ONLY ends the
-      // in-flight turn cleanly (endTurn — attention resets to 'ok', NOT a
-      // terminal error). It NO LONGER appends a timeline marker: the holder side
-      // destroys the session immediately after (SESSION_REMOVE wipes the whole
-      // chat state, so any appended marker was deleted back-to-back and never
-      // rendered). The user-facing "this session was taken over on <device>"
-      // surface is now App.tsx's MovedGate (a full-page gate over the session),
-      // driven off the enriched session:moved push — not this reducer.
+      // Only ends the turn: the holder destroys the session right after, so a marker would be wiped.
+      // App's MovedGate is the visible surface.
       next.set(action.sessionId, { ...session, ...endTurn(session) });
       return next;
     }
 
-    // Pure state write from the classifier driver hook. Gated by the hook
-    // itself (only dispatches when mapped state differs), so no guard needed.
+    // Gated by the dispatcher (only when the state differs).
     case 'ATTENTION_STATE_CHANGED': {
       const session = next.get(action.sessionId);
       if (!session) return state;
       if (session.attentionState === action.state) return state;
-      // WHY onlyFrom (R5-4b): the computer says "no longer stuck" about ITS own reading; it must not wipe a state another writer set (died, error).
+      // onlyFrom: the computer clears only ITS "stuck", never died or error.
       if (action.onlyFrom !== undefined && session.attentionState !== action.onlyFrom) return state;
       next.set(action.sessionId, { ...session, attentionState: action.state });
       return next;

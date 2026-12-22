@@ -8,12 +8,8 @@ import { ccCommandFromLaunch, putCommand } from '../background-commands';
 
 // What more than one group of reducer cases uses.
 
-// Fix: message ids are used as React keys. A hydrated remote client restarts
-// this counter at 0 while its snapshot already holds msg-1..msg-N, so new live
-// messages reused existing keys and React mis-reconciled — messages rendering
-// in the wrong place, not updating, or the list jumping after connect. The
-// per-boot epoch makes ids unique across the hydrate boundary without pulling
-// in a uuid/nanoid dependency, and keeps them greppable/ordered in logs.
+// Message ids are React keys. A per-boot epoch keeps them unique against a hydrated snapshot
+// that already holds msg-1..N.
 const ID_EPOCH = Math.random().toString(36).slice(2, 8);
 
 let messageCounter = 0;
@@ -25,25 +21,13 @@ export function nextMessageId(): string {
 let groupCounter = 0;
 
 export function nextGroupId(): string {
-  // WHY: a fresh remote boot must not overwrite a hydrated host's tool group.
+  // Same for tool groups.
   return `group-${ID_EPOCH}-${++groupCounter}`;
 }
 
-// Fix (Destin, 2026-08-16): CC writes a bare `/compact` line as a real user
-// prompt in its JSONL — verified present, with a promptId and no isMeta, in 12
-// lines across live transcripts — both when the user types it AND when
-// resume-from-summary runs compaction internally. The app already shows a
-// CompactingCard for that event, so the bubble is pure duplication sitting
-// right next to a card saying the same thing.
-//
-// Used at BOTH places a bubble can be built from CC's record of the past:
-// the live transcript append and the HISTORY_LOADED replay. Miss the second
-// and the bubble reappears on reload — a "where did that come from?" change
-// with no visible cause, which is worse than never having fixed it.
-//
-// Deliberately NOT applied to the optimistic-bubble confirm arm: the escape
-// hatch (`\/compact`) is passthrough text that DOES get a bubble, and hiding
-// its confirmation would strand it as permanently `pending`.
+// Claude Code records a bare `/compact` as a user prompt (typed, or run by resume-from-summary)
+// and the app already shows a CompactingCard. Use at BOTH bubble builders (live append and
+// replay), not the optimistic confirm arm: the `\/compact` escape hatch has a bubble to confirm.
 export function isCompactCommandEcho(text: string): boolean {
   return /^\/compact(\s|$)/.test(text.trim());
 }
@@ -51,16 +35,11 @@ export function isCompactCommandEcho(text: string): boolean {
 let turnCounter = 0;
 
 function nextTurnId(): string {
-  // WHY: turns are Map keys too; counter-only ids replace hydrated history.
+  // Same for turns.
   return `turn-${ID_EPOCH}-${++turnCounter}`;
 }
 
-/**
- * Key-order-independent JSON serialization, used to compare a permission
- * hook's `tool_input` against a transcript tool's `input`. The two arrive
- * from different sources (named-pipe relay vs JSONL parse) and plain
- * JSON.stringify equality would fail whenever their key order differs.
- */
+/** Key-order-independent JSON, to compare a hook's `tool_input` with a transcript `input`. */
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value) ?? 'undefined';
@@ -79,27 +58,11 @@ export function isBlankDelta(text: string): boolean {
 }
 
 /**
- * Record a transcript uuid as applied, IN PLACE, and hand the same Set back.
- *
- * WHY in place — the reducer's ONE documented purity exception (2026-09-16
- * smoothness sweep, A3): every streamed word used to copy the set of every
- * uuid the session had ever seen (`new Set(session.seenUuids).add(uuid)`), so
- * a 4,000-word reply did ~8M copies and its last paragraph lurched, and an
- * old chat felt heavier than a fresh one for no other reason. Appending is
- * safe because the set is append-only, nothing renders it (no component or
- * selector reads it), the store only ever applies the reducer to its LATEST
- * state, the page-replay scratch (HISTORY_PAGE_PREPEND) copies it before
- * replaying so scratch appends cannot reach the live set, and serialisation
- * snapshots it with Array.from. Every caller sits on a path that commits the
- * new session object — a site that could still `return state` after calling
- * this would mark the uuid as applied without applying it, so keep it that way.
- *
- * One more consumer runs this reducer: SessionPreviewPane feeds it through
- * React's useReducer, which may invoke a reducer twice for one action (a
- * discarded render, StrictMode). That pane only dispatches SESSION_INIT and the
- * HISTORY_PAGE_* actions, whose replay copies the set first — never route a
- * live TRANSCRIPT_* action through a React reducer, or a double invocation
- * would find its uuid already seen and drop the entry.
+ * Records a uuid as applied, IN PLACE: the reducer's one purity exception (copying the set per
+ * streamed word was quadratic). Safe because it is append-only, nothing renders it, and the page
+ * replay copies it first. A caller must commit the new session, never `return state` after this.
+ * SessionPreviewPane runs this reducer through useReducer, which may call it twice: never route
+ * live TRANSCRIPT_* actions through a React reducer.
  */
 export function markSeen(session: SessionChatState, uuid: string): Set<string> {
   const set = session.seenUuids ?? new Set<string>();
@@ -107,10 +70,7 @@ export function markSeen(session: SessionChatState, uuid: string): Set<string> {
   return set;
 }
 
-/**
- * Returns the current assistant turn (or creates a new one).
- * All assistant text and tool groups within a single turn accumulate here.
- */
+/** The current assistant turn, or a new one. */
 export function getOrCreateTurn(session: SessionChatState, timestamp?: number): {
   assistantTurns: Map<string, AssistantTurn>;
   timeline: TimelineEntry[];
@@ -123,8 +83,7 @@ export function getOrCreateTurn(session: SessionChatState, timestamp?: number): 
   if (currentTurnId && assistantTurns.has(currentTurnId)) {
     const turn = assistantTurns.get(currentTurnId)!;
     const last = turn.segments.at(-1);
-    // WHY: create the continuation row only when content arrives, not at the
-    // boundary: inline cards arriving during the pause must stay ahead of it.
+    // Create the continuation row only when content arrives, so cards from the pause stay ahead.
     if (turn.presentationReferences && last?.type === 'system-marker'
       && !timeline.some(entry => entry.kind === 'assistant-turn' && entry.turnId === currentTurnId && entry.afterMarkerId === last.marker.id)) {
       timeline = appendAbovePending(timeline, { kind: 'assistant-turn', turnId: currentTurnId, afterMarkerId: last.marker.id });
@@ -133,7 +92,7 @@ export function getOrCreateTurn(session: SessionChatState, timestamp?: number): 
   }
 
   currentTurnId = nextTurnId();
-  // Metadata fields default to null here; turn-complete populates them later (see TRANSCRIPT_TURN_COMPLETE).
+  // Metadata is filled by turn-complete.
   assistantTurns.set(currentTurnId, {
     id: currentTurnId,
     segments: [],
@@ -148,16 +107,9 @@ export function getOrCreateTurn(session: SessionChatState, timestamp?: number): 
 }
 
 /**
- * Remove a PREPARING tool card: no tool was ever invoked, so it is deleted
- * rather than failed. Prunes an emptied group and that group's turn segment —
- * an empty group otherwise renders as a stray bar.
- *
- * Refuses to touch an entry that is not `preparing`, so a stall-retry clear can
- * never delete a real tool card whose result is still coming (that would be the
- * dangling tool_call the native runtime forbids).
- *
- * Shared by the `cleared` path and endTurn so the two removals cannot drift.
- * Mutates the Maps it is handed — callers pass their own fresh copies.
+ * Removes a PREPARING card (no tool ran, so delete, not fail), pruning an emptied group and its
+ * turn segment. Refuses any non-preparing entry, whose result is still coming. Mutates the Maps
+ * it is handed.
  */
 export function removePreparingTool(
   toolCalls: Map<string, ToolCallState>,
@@ -197,23 +149,14 @@ function launchesBackgroundWork(tool: ToolCallState): boolean {
 }
 
 /**
- * Shared cleanup for turn endings (both normal completion and timeout).
- * Marks orphaned running/awaiting tools as failed and clears turn tracking.
- *
- * `errorMessage` lets turn-ending paths attribute the failure accurately.
- * Interrupt path (TRANSCRIPT_INTERRUPT) passes 'Turn interrupted' so the
- * tool card distinguishes user-cancelled from normal turn completion; the
- * default 'Turn ended' preserves behavior for TRANSCRIPT_TURN_COMPLETE
- * and SESSION_PROCESS_EXITED.
+ * Shared cleanup when a turn ends: fails orphaned running tools with `errorMessage` and clears
+ * turn tracking.
  */
 export function endTurn(
   session: SessionChatState,
   errorMessage: string = 'Turn ended',
-  // Callers that edit assistantTurns themselves (TURN_COMPLETE stamps usage,
-  // INTERRUPT stamps stopReason) MUST pass their edited map in: endTurn now
-  // returns an assistantTurns of its own to prune emptied preparing groups, and
-  // spreading it over their `...session, assistantTurns` would silently discard
-  // their edit — which is exactly how the interrupt footer lost 'Interrupted'.
+  // Callers that edit assistantTurns MUST pass their map in: endTurn returns its own, which
+  // would overwrite their edit.
   baseAssistantTurns?: Map<string, AssistantTurn>,
   terminalTimestamp?: number,
 ): Partial<SessionChatState> {
@@ -223,27 +166,16 @@ export function endTurn(
   for (const id of session.activeTurnToolIds) {
     const tool = toolCalls.get(id);
     if (!tool) continue;
-    // A PREPARING card is deleted, not failed: the model was still composing
-    // the request, so no tool was ever invoked and "failed" would describe an
-    // event that did not happen (Destin, 2026-08-12).
+    // Never invoked, so delete rather than fail.
     if (tool.preparing) {
       removePreparingTool(toolCalls, toolGroups, assistantTurns, id);
       continue;
     }
-    // A8 (audit): a Claude Code call that LAUNCHES background work (every Agent, a Monitor,
-    // a Workflow, a Bash `run_in_background`) still gets a tool result after Esc — the
-    // launch receipt if it launched, an error if it did not — so failing it here only
-    // made the card flash "failed" until the receipt flipped it back. The result
-    // decides. (Other paths that end a turn — process exit, a closed session — still
-    // fail it: no result is coming there.) Every Agent, foreground included (review F6):
-    // 0 of the Agent calls in the 400 newest local transcripts lacked a result, Esc'd ones
-    // included (2026-10-22), and 1,139 of 1,139 measured were background launches anyway.
+    // A background launch still gets a result after Esc (receipt or error), so failing it here
+    // only flashes "failed". Includes every Agent call.
     if (errorMessage === 'Turn interrupted' && tool.status === 'running' && launchesBackgroundWork(tool)) continue;
     if (tool.status === 'running' || tool.status === 'awaiting-approval') {
-      // Also drop `expired`: a kept card (PERMISSION_EXPIRED 'hook-closed') is
-      // settled now, and a stale flag would let a later quiet
-      // PERMISSION_CARD_RESOLVED (Dismiss, the menu-gone rule) overwrite this
-      // real failure with 'complete'.
+      // Drop `expired` too, or a later Dismiss would overwrite this failure with 'complete'.
       const { expired: _expired, ...rest } = tool;
       toolCalls.set(id, { ...rest, status: 'failed', error: errorMessage });
     }
@@ -253,41 +185,31 @@ export function endTurn(
     toolGroups,
     assistantTurns,
     isThinking: false,
-    // Compare stamps from the SAME source (the host), never renderer wall time:
-    // remote clocks can differ. Unstamped local exits/idle replays close the
-    // progress lane until the next recorded user turn opens it again.
+    // Compare host stamps only (remote clocks differ). Unstamped exits close the progress lane
+    // until the next recorded user turn.
     inProgressUsage: null,
     usageProgressAt: terminalTimestamp === undefined
       ? Infinity : Math.max(session.usageProgressAt, terminalTimestamp),
     usageProgressUuid: null,
-    // Prefill is over the moment the turn is. Leaving it set meant the next
-    // generation pause longer than ThinkingIndicator's 2s streaming window
-    // re-rendered the PREVIOUS turn's "Reading your prompt — N%" line while the
-    // model was mid-generation (2026-07-28 audit).
+    // Prefill is over, or the next pause shows the previous turn's "Reading your prompt".
     promptProcessing: null,
     currentGroupId: null,
     currentTurnId: null,
     activeTurnToolIds: new Set(),
-    // Clean slate on turn end. SESSION_PROCESS_EXITED sets 'session-died'
-    // and NATIVE_SESSION_ERROR sets 'error' + errorMessage AFTER spreading
-    // endTurn() so they override these resets.
+    // SESSION_PROCESS_EXITED and NATIVE_SESSION_ERROR override these AFTER spreading endTurn().
     attentionState: 'ok' as const,
     errorMessage: null,
     errorCode: null,
     errorKind: null,
-    // Any turn end also dismisses a pending stall countdown (the give-up path
-    // ends the turn via NATIVE_SESSION_ERROR, which spreads endTurn()).
+    // Also ends a pending stall countdown.
     stallWarning: null,
-    // The turn cannot still be parked once it has ended.
     stalledSince: null,
   };
 }
 
 /**
- * Route a subagent-originated transcript event into the parent Agent
- * tool's `subagentSegments`. Returns the original state when the parent
- * tool is missing (the subagent event arrived before the parent tool_use
- * was dispatched — reducer bails; next event will succeed).
+ * Routes a subagent event into the parent Agent card's `subagentSegments`. No parent tool yet:
+ * returns the state unchanged.
  */
 export function applySubagentEvent(state: ChatState, action: ChatAction): ChatState {
   if (action.type !== 'TRANSCRIPT_TOOL_USE'
@@ -303,11 +225,8 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
   if (!session) return state;
   let parent = session.toolCalls.get(parentId);
   if (!parent) return state;
-  // B3 (audit): a RESUMED native child's events are stamped with the NEW resume-call
-  // Task card, which carries no run of its own, while the child's run (and its
-  // Activity trail) lives on the card that first hired it. Follow the child id to the
-  // card that carries its run. Scoped to a run-less native Task parent so the common
-  // path (and every Claude Code subagent event) pays no scan.
+  // A resumed child's events are stamped with the resume call's card, which has no run: follow
+  // the child id to the card that does.
   const stampedChild = (action as { agentId?: string }).agentId;
   if (stampedChild && parent.toolName === 'Task' && !parent.specialistRun) {
     for (const [id, tool] of session.toolCalls) {
@@ -315,58 +234,28 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
     }
   }
 
-  // Fix (external review, 2026-08-13): a subagent event used to skip the
-  // seenUuids dedup every other replay-fed entry point passes (see
-  // TRANSCRIPT_USER_MESSAGE and the main-timeline TRANSCRIPT_ASSISTANT_TEXT
-  // case, both above) — parentAgentToolUseId routed here BEFORE any uuid
-  // check ever ran. tool-use/tool-result are harmless regardless: they
-  // dedupe structurally by toolUseId below (Map/array overwrite), and CC's
-  // own subagent-JSONL replay (subagent-watcher.ts getHistory) can
-  // legitimately re-emit a repeat-uuid tool-use line to pick up a growing
-  // input as Claude Code rewrites the same line — gating those on uuid would
-  // freeze the segment at its first, possibly-partial input (mirrors
-  // TranscriptWatcher.getHistory's own assistant-text-only uuid skip, same
-  // reasoning). assistant-text has no such structural dedup — it merges by
-  // partId only — so a second delivery of the exact same delta (getHistory()
-  // card replay, Task 9, has no guard against being called twice against an
-  // already-populated reducer state: a live re-dock re-sends the same
-  // stamped events, not just a post-restart resume) appended the same
-  // specialist text again. Checked AFTER the parent-card-exists bail above,
-  // not before: a genuinely-missed live event (rare race — a child delta
-  // arriving before the parent's own Task tool-use is dispatched) must never
-  // be marked "seen" while it was in fact dropped, or a later delivery once
-  // the card exists could never apply it.
+  // Only assistant-text is uuid-deduped: it merges by partId, so a redelivery would append the
+  // text again. tool-use/result dedup by toolUseId, and a repeat-uuid tool-use carries a growing
+  // input. Checked AFTER the parent-card bail, or a dropped event would be marked seen.
   if (action.type === 'TRANSCRIPT_ASSISTANT_TEXT' && session.seenUuids.has(action.uuid)) {
     return state;
   }
 
   const segments: SubagentSegment[] = parent.subagentSegments ? [...parent.subagentSegments] : [];
-  // Captured only on the TOOL_RESULT branch below — the pre-update segment,
-  // read before it's overwritten, so the once-only patch guard after the
-  // if-chain can see whether THIS call already had a structuredPatch.
+  // The pre-update segment, so the patch below counts once.
   let existingToolSegment: Extract<SubagentSegment, { type: 'tool' }> | undefined;
 
   if (action.type === 'TRANSCRIPT_ASSISTANT_TEXT') {
-    // Fix: the native harness (harness-session.ts:1769) emits one
-    // assistant-text event per STREAM DELTA, not per whole message like CC's
-    // watcher — without coalescing, a specialist's report rendered as
-    // hundreds of separately-markdown-rendered blocks, breaking markdown
-    // that spans a chunk boundary. Mirror the main-timeline merge (below,
-    // TRANSCRIPT_ASSISTANT_TEXT case): same partId as the LAST segment →
-    // append into it; otherwise push a new segment. CC never sets partId,
-    // so its events keep today's one-segment-per-event behavior.
-    // Review fix (2026-09-04, F2): the merge target is the LAST text segment
-    // with this partId, not the last segment — a note stamped later than this
-    // text can sit behind it (insertByTime below), and "last segment" would
-    // then start a second bubble for the same stream.
+    // Native emits one event per stream delta: same partId appends to the segment, or markdown
+    // breaks across chunks. CC sets no partId.
+    // The merge target is the last text segment with this partId: a later-stamped note can sit
+    // after it.
     const lastIdx = lastIndexWhere(segments, s => s.type === 'text' && s.partId === action.partId);
     const last = action.partId && lastIdx >= 0 ? segments[lastIdx] : null;
     if (last && last.type === 'text') {
       segments[lastIdx] = { ...last, content: last.content + action.text };
     } else if (isBlankDelta(action.text)) {
-      // Whitespace-only chunk with no open paragraph to join — same rule as
-      // the main timeline (see TRANSCRIPT_ASSISTANT_TEXT): it would render as
-      // an empty block on the specialist's card.
+      // A whitespace-only chunk would render an empty block.
       return state;
     } else {
       insertByTime(segments, {
@@ -374,16 +263,12 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
         id: `sa-text-${action.uuid}`,
         content: action.text,
         partId: action.partId,
-        // Stamped with the FIRST delta's time (later deltas merge into this
-        // segment above without touching it) so a mid-run note can be placed
-        // relative to it — see reconcileNoteSegments.
+        // Stamped with the first delta's time, so a mid-run note can be placed around it.
         timestamp: action.timestamp,
       });
     }
   } else if (action.type === 'TRANSCRIPT_ASSISTANT_REASONING') {
-    // Specialists 1c: a child's reasoning lands in ITS card as a 'thinking'
-    // segment (coalesced by partId like text), never in the parent's own
-    // reasoning bubble — which is where an unstamped dispatch used to send it.
+    // A child's reasoning goes in ITS card as a 'thinking' segment.
     const lastIdx = lastIndexWhere(segments, s => s.type === 'thinking' && s.partId === action.partId); // as for text above
     const last = action.partId && lastIdx >= 0 ? segments[lastIdx] : null;
     if (last && last.type === 'thinking') {
@@ -410,27 +295,18 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
       toolName: action.toolName,
       input: action.toolInput,
       status: 'running',
-      // Fix (2026-09-01 investigation, notes not interleaved): the row's own
-      // time, so a note sent mid-run can be slotted before or after it by
-      // reconcileNoteSegments. Undefined for an event without a stamp, which
-      // simply means "cannot be ordered against" — never a wrong position.
+      // The row's time places mid-run notes; unstamped rows are not ordered against.
       timestamp: action.timestamp,
     };
     if (existingIdx >= 0) {
       const existing = segments[existingIdx] as Extract<SubagentSegment, { type: 'tool' }>;
-      // Specialists 1c: the ask can beat the (rAF-batched) tool-use event by
-      // ~50ms — the exact race that hung plan 1b's Test 1 at the top level
-      // (cd6fb766). A segment already flipped to 'awaiting-approval' keeps
-      // its ask state; only a plain duplicate tool_use overwrites to 'running'
-      // (JSONL FIFO order guarantees its result hasn't been emitted yet).
+      // The ask can beat the tool-use event: a segment awaiting approval keeps its ask state.
       segments[existingIdx] = existing.status === 'awaiting-approval'
         ? { ...existing, input: action.toolInput }
         : next;
     } else {
-      // Specialists 1c: reclaim a synthetic ask placeholder (`sa-perm-*`, minted
-      // by PERMISSION_REQUEST when the ask arrived before this event) that
-      // names the same tool — exact input first, else the first still-pending
-      // one. Mirrors the top-level `perm-` reclaim in TRANSCRIPT_TOOL_USE.
+      // Reclaim a synthetic `sa-perm-*` placeholder for the same tool: exact input, else the first
+      // pending one.
       const incoming = action.toolInput ? stableStringify(action.toolInput) : null;
       let reclaimIdx = -1;
       for (let i = 0; i < segments.length; i++) {
@@ -447,9 +323,7 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
           id: next.id,
           toolUseId: action.toolUseId,
           input: action.toolInput,
-          // The placeholder was minted by the ask, which has no transcript
-          // stamp — the real tool-use event is the first thing that knows
-          // when this row happened.
+          // The placeholder had no stamp; the real event knows when the row happened.
           timestamp: next.timestamp,
         };
       } else {
@@ -463,8 +337,7 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
     if (idx >= 0 && segments[idx].type === 'tool') {
       const existing = segments[idx] as Extract<SubagentSegment, { type: 'tool' }>;
       existingToolSegment = existing;
-      // passwordAsk dropped on settle, same reasoning as the top-level
-      // TRANSCRIPT_TOOL_RESULT branch (coordinator, 2026-09-26).
+      // passwordAsk is dropped on settle, as for top-level results.
       const { passwordAsk: _resolved, ...base } = existing;
       segments[idx] = action.isError
         ? { ...base, status: 'failed', error: action.result }
@@ -480,35 +353,20 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
   const toolCalls = new Map(session.toolCalls);
   const updated: ToolCallState = { ...parent, subagentSegments: segments };
   toolCalls.set(parentId, updated);
-  // Only assistant-text needs to grow seenUuids — see the dedup check above
-  // for why tool-use/tool-result deliberately don't participate.
+  // Only assistant-text grows seenUuids (see the dedup check above).
   const seenUuids = action.type === 'TRANSCRIPT_ASSISTANT_TEXT'
     ? markSeen(session, action.uuid)
     : session.seenUuids;
-  // A specialist's edits are the parent session's edits (spec §7). They live in
-  // subagentSegments, NOT session.toolCalls, so a count over toolCalls alone
-  // would miss every edit made by delegation — i.e. undercount hardest on the
-  // biggest sessions. Same once-only guard as the main path: existingToolSegment
-  // is the pre-update segment (only set inside the TOOL_RESULT branch above),
-  // so a duplicate delivery with a patch already recorded is a no-op.
-  //
-  // Fix (Finding 1, 2026-08-26): also require `existingToolSegment` itself, not
-  // just `!existingToolSegment?.structuredPatch`. If this toolUseId's tool-use
-  // was never observed under this parent (a dropped/malformed transcript line —
-  // treated as real elsewhere in this function's own comments), no segment
-  // exists to have been captured, so the old guard was vacuously true on EVERY
-  // delivery and a duplicate orphan result counted twice. A rare missed orphan
-  // now contributes an incomplete number; a duplicate would have invented one —
-  // and this whole feature exists to stop the status bar showing numbers that
-  // aren't true.
+  // A specialist's edits are the session's, and live in subagentSegments. Counted once: require
+  // the pre-update segment with no patch yet. An orphan result with no segment is not counted
+  // (a duplicate would invent a number).
   const totals = action.type === 'TRANSCRIPT_TOOL_RESULT'
       && existingToolSegment
       && action.structuredPatch
       && !existingToolSegment.structuredPatch
     ? addPatchLines(session.totals, action.structuredPatch)
     : session.totals;
-  // C4 (audit): a helper's OWN background command used to vanish (it has no top-level
-  // card). It is listed in the background-command list, marked as the helper's.
+  // A helper's own background command has no card: list it, marked as the helper's.
   let backgroundCommands = session.backgroundCommands;
   if (action.type === 'TRANSCRIPT_TOOL_RESULT' && !action.isError && action.backgroundTaskId && existingToolSegment
       && (existingToolSegment.toolName === 'Bash' || existingToolSegment.toolName === 'Monitor')) {
@@ -517,8 +375,8 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
       taskId: action.backgroundTaskId, persistent: action.backgroundPersistent, startedAt: action.timestamp,
       owner: { toolUseId: parentId, ...(parent.agentId ? { agentId: parent.agentId } : {}) },
     });
-    // WHY the known end: a page replays helpers' events after the main transcript's, so a kill noted
-    // only there is read BEFORE this launch — without it the command read "Running" forever.
+    // A page replays helpers' events after the main transcript's, so a kill can be read before
+    // the launch: use the known end.
     backgroundCommands = putCommand(backgroundCommands,
       commandWithKnownEnd(cmd, ccBackgroundOnLaunch(session, action.toolUseId, action.backgroundTaskId, undefined)));
   }
@@ -530,18 +388,14 @@ export function applySubagentEvent(state: ChatState, action: ChatAction): ChatSt
 export function findSpecialistCard(
   toolCalls: Map<string, ToolCallState>,
   ref: { parentToolCallId?: string; childId?: string },
-  // B3 (audit): for the child's OWN traffic (its asks, its delivered report) the card
-  // that carries the child's run record wins over the call the traffic was stamped
-  // with. A RESUMED child is stamped with the NEW resume-call card, which has no run
-  // of its own — so its asks nested there and the chip never turned amber for them.
+  // For the child's own traffic, prefer the card carrying its run over the stamped resume card.
   opts?: { carrierFirst?: boolean },
 ): string | null {
   if (opts?.carrierFirst && ref.childId) {
     let first: string | null = null;
     for (const [id, tool] of toolCalls) {
       if (tool.specialistRun?.childId !== ref.childId) continue;
-      // After a resume the run sits on BOTH the original card and the resume call's; the host
-      // names the live one (activeToolCallId) — that is where the child's traffic belongs.
+      // After a resume the run sits on two cards: the host names the live one.
       const active = specialistFacts(tool.specialistRun).activeToolCallId;
       if (!active || active === id) return id;
       first ??= id;
@@ -558,56 +412,10 @@ export function findSpecialistCard(
 }
 
 /**
- * Task 10/11: turns a run record's `notes` (the ledger's full, ordered steer
- * history) into Activity-trail 'note' segments, appending only the ones this
- * card has never seen. Idempotent by construction: every SPECIALIST_RUN_CHANGED
- * carries the WHOLE notes array, not just a delta, so re-processing the same
- * run twice (a replayed attach, an unrelated status-only push) must not
- * duplicate a row already there.
- *
- * Task 11 judgment call (kept over the plan's "drop every note segment and
- * rebuild wholesale from run.notes"): a rebuild has no way to tell a stale,
- * out-of-order run event from the latest one, so a stale resend landing after
- * a newer live update (a plausible replay-then-live race; see the reducer test
- * of the same name) would silently DELETE a note row already on screen.
- * Append-by-id can only ever grow the list, so a resend with fewer notes can't
- * regress one already shown.
- *
- * ROADMAP L259 has since given SpecialistRunView a monotonic `seq`, and the
- * reducer now drops a straggler before it reaches here — so the rebuild is no
- * longer structurally impossible. It stays append-by-id anyway: `seq` is
- * absent on a card replayed from an older build, and append-by-id is safe
- * with or without a stamp. Trade-off: a note removed or edited server-side would not be
- * reflected here — accepted, because SpecialistNote's own contract is an
- * append-only steer history (never mutated after being written).
- *
- * Fix (Task 11): the id used to be `sa-note-${childId}-${note.at}` — two
- * notes landed in the same millisecond collided on id and the second was
- * silently deduped away as "already known". Keyed on the note's INDEX in the
- * array instead, matching the spec's stated id scheme; safe because the
- * ledger always resends the full, append-only notes array, so index i keeps
- * naming the same note across calls.
- *
- * Fix (2026-09-01 investigation, notes not interleaved): an unseen note used
- * to be APPENDED to the tail. Live that is usually where it belongs — nothing
- * later has arrived yet — but on a replay (reattach, restart, a late run push)
- * every tool row is already on the card, so a note sent mid-run showed up
- * AFTER tool calls that happened after it, and the trail lied as an audit log.
- * Now the note is inserted before the first segment stamped LATER than it
- * (every child segment carries the transcript event's own time since this
- * fix; a note carries the ledger's). A note later than everything still
- * appends, so the live path is unchanged. A segment with no stamp (an older
- * event shape) is never ordered against — it just keeps its place. Ids stay
- * index-based, so the resend idempotence above is untouched: placement only
- * ever happens the FIRST time a note is seen.
- *
- * Review fix (2026-09-04, F2/F6): the invariant is now TWO-sided. Child rows
- * (tool/text/thinking) go through the same insertByTime as notes, so a row
- * that reaches the reducer AFTER a note stamped later than it (transcript
- * events are rAF-batched, the ledger push is synchronous — a one-frame
- * window) slots before that note instead of landing below it. With every
- * stamped segment inserted by time the list stays time-ordered, which is what
- * the "first later segment" lookup silently assumed.
+ * Turns a run record's `notes` into Activity-trail 'note' segments. Append-by-id (the note's
+ * index), never rebuild: a stale resend with fewer notes must not delete shown rows, and `seq`
+ * is absent from older builds. Notes and child rows both go in by time (insertByTime), since
+ * either can arrive after a later-stamped one.
  */
 
 /** Index of the LAST segment matching `pred`, or -1. */
@@ -617,11 +425,8 @@ function lastIndexWhere(segments: SubagentSegment[], pred: (s: SubagentSegment) 
 }
 
 /**
- * Insert a child segment at its time position, IN PLACE. The one ordering rule
- * for a specialist's Activity trail (see reconcileNoteSegments): a stamped
- * segment goes before the first segment stamped strictly LATER than it, else
- * at the tail — so equal stamps keep arrival order, and an unstamped segment
- * (an older event shape) is appended and never reordered, only skipped over.
+ * Inserts IN PLACE before the first segment stamped strictly later, else at the tail: equal
+ * stamps keep arrival order and unstamped segments are never reordered.
  */
 export function insertByTime(segments: SubagentSegment[], seg: SubagentSegment): void {
   const t = seg.timestamp;

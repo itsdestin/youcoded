@@ -1,6 +1,5 @@
-// The keyboard's announced-versus-real height, remembered (useVisualViewport.ts — why).
-// WHY its own module: the hook is driven by animation frames and the phone; this is the part that decides where the
-// message box aims, so it is tested on its own (tests/ime-rest-memory.test.ts).
+// The keyboard's announced-versus-real height, remembered (see useVisualViewport.ts). Its
+// own module so the aiming rule is testable alone.
 
 /** Where the box should aim when the phone announces a height, and what to learn when the keyboard comes to rest. */
 export interface ImeRestMemory {
@@ -15,7 +14,7 @@ type Store = Pick<Storage, 'getItem' | 'setItem'> | null;
 export function createImeRestMemory(store: Store, key = 'youcoded:ime-rest-heights'): ImeRestMemory {
   let learned: Record<string, number> = {};
   try { learned = JSON.parse(store?.getItem(key) || '{}') || {}; } catch { learned = {}; }
-  // Per-viewer convenience only: storage can be missing or refuse, and the box still lands right via rest().
+  // Convenience only: without storage the box still lands right via rest().
   const save = () => { try { store?.setItem(key, JSON.stringify(learned)); } catch { /* ignore */ } };
   let first = 0; // the first height announced since the keyboard was last closed
   return {

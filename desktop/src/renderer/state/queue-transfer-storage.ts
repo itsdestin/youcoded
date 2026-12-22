@@ -4,7 +4,7 @@ export function readQueueTransferDraft(id:string): {text:string;files:string[]} 
  const raw=window.localStorage?.getItem(draftKey(id));if(!raw)return;
  const draft=JSON.parse(raw);if(typeof draft.text!=='string'||!Array.isArray(draft.files)||!draft.files.every((p:unknown)=>typeof p==='string'))throw Error('Saved edit draft could not be read.');return draft;
 }
-/** Synchronous browser persistence is the transfer boundary; storage failure must prevent host acknowledgement. */
+/** Browser persistence is the transfer boundary: a storage failure must stop the host acknowledgement. */
 export function saveQueueTransferDraft(before:QueueDraftSnapshot,text:string,files:string[]):void {window.localStorage.setItem(draftKey(before.sessionId),JSON.stringify({text,files}));}
 export function updateQueueTransferDraft(id:string,text:string,files:string[]):void {
  if(window.localStorage?.getItem(draftKey(id)))window.localStorage.setItem(draftKey(id),JSON.stringify({text,files}));

@@ -1,10 +1,7 @@
 // The launch decision: does this device open on the setup screen or the app?
 //
-// WHY this exists (2026-11-25, Android setup review): App used to wait 3 s for the answer and then ASSUME setup was
-// finished. A phone whose backend was still starting (or a desktop whose sign-in check was slow) therefore skipped
-// setup entirely: the main screen opened with no account, the first message failed and nothing was reported. Now the
-// loading screen waits much longer, a failed ask is asked again, and an answer that arrives after the wait gave up
-// still sends the person to setup.
+// A slow backend must not be read as "setup finished": the screen waits long, asks again, and
+// a late "setup needed" still sends the person to setup.
 
 /** How long the loading screen waits for the setup answer before opening the app anyway. Never hang for good. */
 export const FIRST_RUN_ANSWER_WAIT_MS = 20_000;

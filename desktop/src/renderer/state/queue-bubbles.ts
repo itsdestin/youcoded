@@ -3,11 +3,9 @@ import type { QueuedItem } from '../../shared/session-live-types';
 import { lastTurnId } from './local-user-message';
 
 /**
- * Bring this screen's instant queue bubbles in line with the host's queue (WHY: 2026-10-22, the bubble is drawn at Send).
- * - The strip now lists the send (it waited, was paused, or is unconfirmed): the strip row takes the bubble's place.
- * - The host says which transcript line the send became: the bubble is confirmed by that identity, or, when that line
- *   already arrived as its own entry (the words differed), the now-duplicate bubble goes.
- * Returns the same array when nothing changes.
+ * Brings this screen's instant queue bubbles in line with the host's queue: a send the strip
+ * now lists loses its bubble; a bound send is confirmed by identity, or dropped as a duplicate
+ * if the line already arrived. Same array when nothing changes.
  */
 export function reconcileQueueBubbles(timeline: TimelineEntry[], queue: readonly { sendId?: string }[], bound: readonly { sendId: string; uuid: string }[] | undefined): { timeline: TimelineEntry[]; movedToStrip: boolean } {
   if (!timeline.some((e) => e.kind === 'user' && e.pending === true && e.sendTransport === 'queue')) return { timeline, movedToStrip: false };
@@ -28,11 +26,8 @@ export function reconcileQueueBubbles(timeline: TimelineEntry[], queue: readonly
 }
 
 /**
- * Strip rows that just left because Claude Code has the message (the host lists them in `sending`) become chat bubbles at
- * once, waiting for Claude Code's record like any instant bubble (WHY: card #354, Destin 2026-12-13: after sending, the
- * message "just disappears entirely for a few seconds" — the row left the strip, and the chat drew nothing until the record).
- * A row that left for any other reason (cancelled, edited, dismissed) is in no list and draws nothing. Returns the same array
- * when nothing is added.
+ * Strip rows that left because Claude Code has the message (`sending`) become bubbles at once,
+ * or the message vanishes until the record arrives. Cancelled or edited rows draw nothing.
  */
 export function sendingBubblesFromStrip(timeline: TimelineEntry[], before: readonly QueuedItem[], after: readonly QueuedItem[],
   sending: readonly string[] | undefined, bound: readonly { sendId: string; uuid: string }[] | undefined, at: number | undefined, newId: () => string): { timeline: TimelineEntry[]; added: boolean } {
@@ -42,16 +37,16 @@ export function sendingBubblesFromStrip(timeline: TimelineEntry[], before: reado
   let out: TimelineEntry[] | null = null;
   for (const row of before) {
     const sendId = row.sendId;
-    // A slash command gets no bubble, the same as at Send (submit-outgoing.ts): it may get no echo, and would sit pinned waiting.
+    // A slash command gets no bubble: it may get no echo and would sit pinned.
     if (!sendId || still.has(sendId) || !going.has(sendId) || row.content.trimStart().startsWith('/')) continue;
     const list: TimelineEntry[] = out ?? timeline;
-    // Never twice: a bubble with this send already drawn, or Claude Code's record of it already in the chat.
+    // Never twice.
     const uuid = uuidOf.get(sendId);
     if (list.some(e => e.kind === 'user' && (e.sendId === sendId || (!!uuid && e.uuid === uuid)))) continue;
     const files = row.attachments?.length ? row.attachments : undefined;
     out = [...list, { kind: 'user', message: { id: newId(), role: 'user', content: row.content, timestamp: at, ...(files ? { attachments: files } : {}) },
-      // sendAccepted: Claude Code has it, so a missing echo never turns into "Not sure this was sent" + Send again (a duplicate).
-      // If delivery fails instead, the host lists the row in the strip again and reconcileQueueBubbles takes this bubble back.
+      // sendAccepted: a missing echo never offers "Send again" (a duplicate). A failed delivery
+      // lists the row again and reconcileQueueBubbles takes the bubble back.
       pending: true, sendId, sendTransport: 'queue', sendAccepted: true, sentAfterTurn: lastTurnId(list), ...(uuid ? { boundUuid: uuid } : {}) }];
   }
   return { timeline: out ?? timeline, added: !!out };
@@ -62,8 +57,7 @@ export function boundPendingIndex(timeline: TimelineEntry[], uuid: string | unde
   return uuid ? timeline.findIndex((e) => e.kind === 'user' && e.pending === true && e.boundUuid === uuid) : -1;
 }
 
-/** A recorded user message as a timeline message. Files from a queue send's "Attached:" lines draw as chips, the same
- *  shape the sender's own bubble has (content = the paths space-joined, then the words; see UserMessage). */
+/** A recorded user message as a timeline message; a queue send's "Attached:" files draw as chips. */
 export function recordedUserMessage(id: string, action: { text: string; timestamp: number; attachedFiles?: string[] }) {
   const files = action.attachedFiles?.length ? action.attachedFiles : undefined;
   return { id, role: 'user' as const, content: files ? [...files, action.text].filter(Boolean).join(' ') : action.text, timestamp: action.timestamp, ...(files ? { attachments: files } : {}) };

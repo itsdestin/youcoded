@@ -1,17 +1,8 @@
 // Runs the slash commands that have a REAL native-runtime implementation.
 //
-// The dispatcher (slash-command-dispatcher.ts) stays provider-agnostic: it names
-// an intent (`nativeAction`) and hands back a PTY string for the Claude Code
-// path. This module is the other half — the harness transport — so the three
-// call sites that consume a dispatcher result (InputBar, the command drawer, and
-// the skill-prompt path in App) share ONE implementation instead of each growing
-// their own provider branch.
-//
-// Why every branch reports something: before M3, choosing /compact in a native
-// session went to `guardedPtySend`, which returns false and drops it on the
-// floor — no toast, no error, nothing. Replacing those silent dead ends is the
-// point of this milestone, so every outcome here either succeeds or explains
-// itself.
+// The slash-command dispatcher stays provider-agnostic: it names a `nativeAction`, and this is
+// the harness side, shared by InputBar, the command drawer and App's skill prompt. Every
+// outcome either succeeds or explains itself: nothing is dropped silently.
 import type React from 'react';
 import { getCapabilities } from '../platform';
 import { isClaudeCode } from '../../shared/session-capabilities';
@@ -23,12 +14,9 @@ import { refusedWhileDisconnected } from './not-connected';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, browseSkillsAction } from './raise-notice';
 import { busyWith, notRunning, NOTHING_TO_COMPACT, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
 
-/** User-facing copy per refusal reason. Specific and accurate — never a guessed
- *  cause (docs/error-message-standards.md). Keys mirror NativeSessionHost.compact
- *  and HarnessSession.compactNow. */
-// WHY the failures are not here any more (waiting-notice T2/T4): "busy", "nothing to compact" and "not running" are can't-do-now
-// notices on the chat's strip; compact / clear failing AFTER they ran is a red card in the chat itself (CONTROL_FAILURE_CARD),
-// worded by controlFailureWords. Only the two reasons with their own sentence are recognised.
+// Only these two failure reasons have their own sentence. Can't-do-now refusals are strip
+// notices; a failed compact or clear is a card in the chat. Never guess a cause
+// (docs/error-message-standards.md).
 const COMPACT_KNOWN_WHY = { 'summary-failed': true, 'interrupted': true } as const;
 
 /** Stop for a built-in assistant chat (the Stop button on a "still working" notice). */
@@ -39,17 +27,11 @@ export interface NativeActionDeps {
   dispatch: React.Dispatch<ChatAction>;
   /** Reads a chat's state, so a "still working" notice knows when the reply ends. */
   getSession?: (sessionId: string) => SessionChatState | undefined;
-  /** Legacy hosts only: capture the screen's pending card before awaiting IPC. */
+  /** Older hosts only: capture the screen's pending card before awaiting IPC. */
   compactionOperationId?: string;
 }
 
-/**
- * Execute a native-runtime slash action. Never throws — a rejected IPC call is
- * reported like any other refusal.
- *
- * Returns true when the action actually did something, so callers can decide
- * whether to treat it as handled.
- */
+/** Runs a native slash action; never throws. True when it did something. */
 export async function runNativeSlashAction(
   action: NativeSlashAction,
   { sessionId, dispatch, getSession, compactionOperationId }: NativeActionDeps,
@@ -65,22 +47,18 @@ export async function runNativeSlashAction(
     result = await window.claude.native.compact(sessionId, action.focus);
   } catch (err: any) {
     unknown = !!err?.outcomeUnknown;
-    // Surface the REAL error text rather than inventing a cause.
+    // Keep the real error text.
     result = { ok: false, reason: 'error', detail: err?.message ?? String(err) };
   }
 
   if (result.ok) {
-    // The harness emits `compact-summary` on success, and the transcript-event
-    // path turns that into COMPACTION_COMPLETE — which is what clears the
-    // spinner and writes the marker. Nothing to dispatch here; dispatching our
-    // own COMPACTION_COMPLETE would race that one and double-insert the marker.
+    // Nothing to dispatch: the `compact-summary` event becomes COMPACTION_COMPLETE; a second
+    // one would insert the marker twice.
     return true;
   }
 
-  // Clear the spinner the dispatcher optimistically raised (COMPACTION_PENDING),
-  // otherwise a refused compaction leaves a card spinning forever. A Stop drops
-  // it silently: "Compaction may have failed" would be false after a Stop.
-  // WHY: on record-capable hosts only the host lifecycle owns cleanup. A concurrent IPC refusal owns no spinner.
+  // Clear the optimistic spinner or a refused compaction spins forever; a Stop drops it
+  // silently. Record-capable hosts own this cleanup.
   if (!hostOwned) dispatch(result.reason === 'interrupted'
     ? { type: 'COMPACTION_CANCELLED', sessionId, operationId: compactionOperationId }
     : {
@@ -91,16 +69,14 @@ export async function runNativeSlashAction(
       afterContextTokens: null,
       aborted: true,
     });
-  // WHY no failure card: the connection dropped (a phone was locked) and the computer may well still be compacting. Its record ends the
-  // working card either way once the phone is back; on an older computer, without a record, the line above says it may have failed.
+  // Connection dropped: the computer may still be compacting, so no failure card.
   if (unknown) return false;
 
-  // Can't-do-now refusals: the chat's strip, with the words shared by every notice that means the same thing.
+  // Can't-do-now refusals go to the chat's strip.
   if (result.reason === 'turn-in-flight') { raiseBusy(sessionId, 'compact-busy', busyWith('compact'), { getSession, stop: () => stopTurn(sessionId) }); return false; }
   if (result.reason === 'nothing-to-compact') { raiseNotice(sessionId, 'warn', 'compact-nothing', NOTHING_TO_COMPACT); return false; }
   if (result.reason === 'not-live') { raiseNotRunning(sessionId, 'compact-not-live', notRunning('compact'), getSession); return false; }
-  // WHY a card in the chat (deck L-sort-failed): the command is already in the chat, so its failure belongs where the summary would
-  // have gone, and stays until Try again works or the next message is sent. The computer's own reason is kept for Details only.
+  // The command is already in the chat, so its failure shows there as a card.
   const why = (COMPACT_KNOWN_WHY as Record<string, true>)[result.reason] ? (result.reason as 'summary-failed' | 'interrupted') : undefined;
   dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'compact', ...(why ? { why } : {}), ...(!why && result.detail ? { detail: result.detail } : {}) });
   return false;
@@ -108,20 +84,9 @@ export async function runNativeSlashAction(
 
 
 /**
- * /clear for a native session — a context BARRIER, not a deletion.
- *
- * The dispatcher has ALREADY dispatched CLEAR_TIMELINE optimistically, which is
- * what the user sees. This drives the durable half: the harness drops the
- * model's in-memory history and appends a `context-clear` marker so a resume
- * rebuilds from the barrier forward. The append-only log keeps every line, so
- * the conversation stays fully readable — only the model's memory resets.
- *
- * Nothing to undo on refusal: for a native session the dispatcher SKIPS its
- * optimistic CLEAR_TIMELINE (see `deferUiEffectsToRuntime`), because the visible
- * timeline can't be restored once cleared — `seenUuids` survives the clear, so a
- * transcript replay would be deduped away to nothing. Instead the UI clears only
- * when the durable `context-clear` event comes back, which means a refused clear
- * leaves the conversation exactly as it was.
+ * /clear for a native session: a context barrier, not a deletion (the log keeps every line).
+ * The dispatcher raises no optimistic CLEAR_TIMELINE here: a cleared timeline cannot be
+ * restored (seenUuids dedups a replay), so the UI clears when `context-clear` comes back.
  */
 async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeActionDeps, 'compactionOperationId'>): Promise<boolean> {
   let result: { ok: true } | { ok: false; reason: string; detail?: string };
@@ -130,8 +95,8 @@ async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeAc
   try {
     result = await window.claude.native.clear(sessionId);
   } catch (err: any) {
-    // WHY not "Couldn't clear": the request went out and only its answer is missing. The "Conversation cleared" line tells; if it is
-    // not here yet, the card says nobody knows and goes when the line arrives (chat-reducer.ts CLEAR_TIMELINE).
+    // The request went out and only the answer is missing: the card says nobody knows, and goes
+    // if the "cleared" line arrives (CLEAR_TIMELINE).
     if (err?.outcomeUnknown) {
       if (clears().some((id) => !clearsBefore.includes(id))) return true;
       dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'clear', why: 'unanswered', clearsBefore });
@@ -165,11 +130,7 @@ async function sameNamedSkillIds(name: string): Promise<string[]> {
   } catch { return []; }
 }
 
-/** Load a skill's instructions into the conversation as one turn.
- *
- *  This is the path that works on EVERY model: the Skill TOOL is withheld from
- *  small windows (its catalog would ride every turn), but a single explicit
- *  invocation costs one injection and is affordable anywhere. */
+/** Loads a skill as one turn. Works on every model; the Skill tool is withheld from small windows. */
 async function runNativeSkill(
   skill: string,
   args: string | undefined,
@@ -179,27 +140,23 @@ async function runNativeSkill(
   try {
     result = await window.claude.native.invokeSkill(sessionId, skill, args);
   } catch (err: any) {
-    // Surface the REAL error text rather than inventing a cause.
+    // Keep the real error text.
     result = { ok: false, reason: 'error', detail: err?.message ?? String(err) };
   }
 
   if (result.ok) return true;
 
-  // WHY these are strip notices now (waiting-notice T2): each is about THIS chat. 'not-a-skill' covers two real cases with one honest
-  // sentence (a skill that isn't installed, OR a Claude Code command with no YouCoded-runtime equivalent), because the dispatcher
-  // cannot tell them apart; it now carries the button to go and install one.
+  // 'not-a-skill' covers an uninstalled skill and a Claude Code command with no equivalent here:
+  // one sentence, plus a button to go and install one.
   switch (result.reason) {
     case 'not-a-skill': raiseNotice(sessionId, 'warn', 'skill-not-a-skill', NOT_AN_INSTALLED_SKILL, { actions: [browseSkillsAction()] }); return false;
     case 'turn-in-flight': raiseBusy(sessionId, 'skill-busy', busyWith('start a skill'), { getSession, stop: () => stopTurn(sessionId) }); return false;
     case 'not-live': raiseNotRunning(sessionId, 'skill-not-live', notRunning('run the skill in'), getSession); return false;
   }
-  // WHY the clear on success (review F1): "Try again" re-runs the skill, and when that works the red "Couldn't run /x" must go at once;
-  // otherwise it sat there until you typed. The key makes sure only THIS notice is removed, never a newer one a failed retry just raised.
+  // Clear this failure notice when a retry succeeds; the key spares any newer one.
   const retryFor = (key: string) => ({ label: 'Try again', primary: true, onClick: () => { void runNativeSkill(skill, args, { sessionId, getSession }).then((ok) => { if (ok) clearChatNotice(sessionId, key); }); } });
   if (result.reason === 'unreadable') { raiseNotice(sessionId, 'error', 'skill-unreadable', SKILL_UNREADABLE, { actions: [retryFor('skill-unreadable')] }); return false; }
-  // Two skills with one name: ask which one (waiting-notice T5) when the installed list can name them; otherwise fall back to the
-  // sentence that names the choices. WHY the list is read here, not taken from the refusal: the refusal's own text is the computer's
-  // sentence, and this keeps the choices as real ids a button can run.
+  // Two skills with one name: offer them as buttons when the installed list can name them.
   if (result.reason === 'ambiguous') {
     const ids = await sameNamedSkillIds(skill);
     if (ids.length >= 2 && ids.length <= MAX_WHICH_CHOICES) {
@@ -207,54 +164,38 @@ async function runNativeSkill(
       return false;
     }
   }
-  // Two skills with one name is the only detail worth showing (it names the choices). Any other detail is the computer's own
-  // technical text: it goes to the console, never the screen (review A5).
+  // Only the ambiguity detail is shown; other detail is technical text for the console.
   if (result.reason === 'ambiguous' && result.detail) { raiseNotice(sessionId, 'error', 'skill-error-detail', skillAmbiguous(skill, result.detail)); return false; }
   if (result.detail) console.warn(`[skill] /${skill} failed:`, result.reason, result.detail);
   raiseNotice(sessionId, 'error', 'skill-failed', skillFailed(skill), { actions: [retryFor('skill-failed')] });
   return false;
 }
 
-/** Where a dispatcher result should go, given the session's provider.
- *
- *  WHY this is a function and not two inline branches: InputBar and
- *  App.runSlashResult each made this decision themselves, and both checked
- *  `handled` BEFORE `nativeAction`. That was correct while every native action
- *  was also a recognized command — and became a silent bug the moment
- *  /skill-name started riding the `handled: false` branch (so that Claude Code
- *  sessions keep forwarding unknown commands to the PTY untouched). One place
- *  owns the ordering now, and it is unit-tested.
- */
+/** Where a dispatcher result goes for this provider. `nativeAction` is checked before
+ *  `handled`: /skill-name rides the unhandled branch so Claude Code still gets it. */
 export type SlashRoute =
   | { via: 'native'; action: NativeSlashAction }
   | { via: 'pty'; text: string }
   /** Fully handled in the renderer; nothing further to do. */
   | { via: 'none' }
-  /** Handled, and it WOULD have forwarded to a PTY — but this session has none.
-   *  Carries the command so the caller can say so instead of dropping it. */
+  /** Would have gone to a PTY, but there is none: the caller says so. */
   | { via: 'none-native-no-pty'; command: string }
   /** Not a command we handle: the caller sends the text as a normal message. */
   | { via: 'passthrough' };
 
 export function routeSlashResult(provider: string | undefined, result: DispatcherResult): SlashRoute {
-  // Only native (and an absent provider = Claude Code) are routed by name. WHY: `anything not
-  // native is Claude Code` used to send every other provider's command text to a PTY it does not have.
+  // Only native and Claude Code (or no provider) are routed by name.
   const isNative = provider === 'native';
-  // A shell session is neither: it has a PTY, but the thing on the other end is
-  // the user's shell, not Claude Code. It is grouped with native here so a
-  // command's PTY text is REPORTED as unavailable rather than typed into it.
-  const noClaudeCode = isNative || !isClaudeCode(provider); // shell, antigravity and any future provider have no Claude Code PTY
+  // A shell's PTY is the user's shell: command text is reported unavailable, never typed in.
+  const noClaudeCode = isNative || !isClaudeCode(provider);
 
-  // BEFORE the `handled` check on purpose — see the WHY above.
+  // Before the `handled` check: see above.
   if (isNative && result.nativeAction) return { via: 'native', action: result.nativeAction };
-  // An Antigravity chat's Compact and Clear use the same two channels (main sends them to agy). WHY only these two: any other `/name` is
-  // agy's own command or skill and must reach it as typed, never YouCoded's skill runner.
+  // Antigravity: only Compact and Clear are ours; any other /name reaches agy as typed.
   if (provider === 'antigravity' && (result.nativeAction?.kind === 'compact' || result.nativeAction?.kind === 'clear')) return { via: 'native', action: result.nativeAction };
   if (!result.handled) return { via: 'passthrough' };
   if (result.alsoSendToPty) {
-    // A native session has no PTY, and this command has no harness equivalent
-    // yet. Return the command so the caller can TELL the user — the pre-M3
-    // behavior was `guardedPtySend` returning false into a discarded value.
+    // No PTY and no harness equivalent: tell the caller.
     if (noClaudeCode) return { via: 'none-native-no-pty', command: result.alsoSendToPty.trim() };
     return { via: 'pty', text: result.alsoSendToPty };
   }

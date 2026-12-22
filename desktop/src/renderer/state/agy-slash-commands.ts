@@ -1,9 +1,9 @@
-// Which typed commands YouCoded itself answers in an Antigravity chat. Everything else starting with "/" is agy's own command (or plain text)
-// and is sent to agy untouched. WHY a short explicit list: the shared dispatcher also knows commands that only make sense for Claude Code.
-// Compact is agy's own command, but YouCoded sends it itself so the chat can show the compacting card; Clear does not exist in agy at all.
+// The typed commands YouCoded answers itself in an Antigravity chat; any other "/" goes to agy
+// untouched. A short explicit list: the shared dispatcher knows Claude Code-only commands.
+// Compact is agy's, sent by YouCoded so the chat shows the card; agy has no Clear.
 const APP_COMMANDS: ReadonlySet<string> = new Set(['/usage', '/cost', '/compact', '/clear', '/reset', '/new']);
 
-/** /usage and /cost in an Antigravity chat: always a card, from figures the screen already has (usage-snapshot.ts), so they need no connection. */
+/** Always a card, from figures the screen already has, so no connection needed. */
 export function isAgyUsageCard(message: string): boolean {
   return ['/usage', '/cost'].includes(message.trim().toLowerCase());
 }
