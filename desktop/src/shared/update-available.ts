@@ -41,6 +41,8 @@ export interface ItemUpdate {
   changed?: boolean;
   // What the new version can do that the installed one was not recorded as doing.
   abilities?: string[];
+  // Not an update: an installed item now marked Caution. A warning only; nothing is switched off.
+  caution?: boolean;
 }
 
 /** What a listing can do, one line each. 'adds' is just a count of skills, not an ability. */

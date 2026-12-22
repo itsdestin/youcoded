@@ -181,7 +181,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return [...listed, ...builtins];
   }, [themeEntries, allThemes, hiddenMakers]);
   const visibleSkillEntries = useMemo(
-    () => (hiddenMakers.length === 0 ? skillEntries : skillEntries.filter(e => !!packages[e.id] || !isHiddenMaker(e.author, hiddenMakers))),
+    // Also left out: listings that can be neither installed nor looked at (no source named).
+    () => skillEntries.filter(e => !!packages[e.id] || (
+      !((e.sourceType as string) === 'mcp-registry' && !e.repoUrl) && !(hiddenMakers.length > 0 && isHiddenMaker(e.author, hiddenMakers)))),
     [skillEntries, packages, hiddenMakers],
   );
   // SkillContext owns the installed list and favourites. Each mutator awaits refreshInstalled()

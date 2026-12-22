@@ -218,7 +218,11 @@ export class LocalSkillProvider {
     const out: ItemUpdate[] = [];
     for (const [id, pkg] of installed) {
       const entry = index.get(id);
-      if (!entry || !hasUpdate(entry, pkg)) continue;
+      if (!entry) continue;
+      if (!hasUpdate(entry, pkg)) {
+        if (entry.catalog?.scan.status === 'caution' && !pkg.cautionAtInstall) out.push({ id, name: entry.displayName, kind: 'skill', caution: true });
+        continue;
+      }
       out.push(this.needsOk(id, entry) ?? { id, name: entry.displayName, kind: 'skill' });
     }
     return out;
@@ -377,6 +381,7 @@ export class LocalSkillProvider {
         ...(marketplaceEntry.catalog?.sourceTree ? { tree: marketplaceEntry.catalog.sourceTree } : {}),
         filesHash: folderHash(pluginInstallDir(id)) || undefined,
         abilities: abilityList(marketplaceEntry.catalog?.capabilities),
+        ...(marketplaceEntry.catalog?.scan?.status === 'caution' ? { cautionAtInstall: true } : {}),
         ...(parts ? { parts } : {}),
         components: [{
           type: 'plugin',

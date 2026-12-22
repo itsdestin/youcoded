@@ -19,6 +19,7 @@ import type { SkillEntry } from "../../../shared/types";
 import { plainMessage } from "../../utils/ipc-error";
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { setList, useLists } from '../../state/lists-store';
+import { useUpdates } from '../../state/updates-store';
 import UpdateAll from '../marketplace/UpdateAll';
 
 interface Props {
@@ -77,6 +78,7 @@ export default function LibraryScreen({
   const themeFavSet = useMemo(() => new Set(mp.themeFavorites), [mp.themeFavorites]);
 
   const lists = useLists();
+  const cautions = useUpdates().filter((u) => u.caution);
   const ownVersions = Object.entries(mp.packages ?? {}).filter(([, pkg]) => !!pkg.basedOn);
   const [removing, setRemoving] = useState<string | null>(null);
 
@@ -242,7 +244,7 @@ export default function LibraryScreen({
               label: <SegmentedTabLabel icon={<PaletteIcon />} text="Themes" count={installedThemeCount} active={tab === 'themes'} />,
             },
             // Always present, so "am I up to date?" has a place to look.
-            { id: 'updates', label: updateCount > 0 ? `Updates · ${updateCount}` : 'Updates' },
+            { id: 'updates', label: updateCount + cautions.length > 0 ? `Updates · ${updateCount + cautions.length}` : 'Updates' },
           ]}
         />
       </div>
@@ -341,6 +343,16 @@ export default function LibraryScreen({
         })}
 
         {/* Updates tab — all update-available items (skills + themes) in one list. */}
+        {tab === 'updates' && cautions.length > 0 && (
+          <Section title="Needs attention" empty="">
+            <div className="flex flex-col gap-2 px-1">
+              {cautions.map((c) => (
+                <SettingRow key={c.id} variant="item" title={c.name} description="Now marked Caution. Open it to read why."
+                  onClick={() => openLibraryEntry(c.id)} />
+              ))}
+            </div>
+          </Section>
+        )}
         {tab === 'updates' && (
           <Section title="Updates available" empty="Everything is up to date." header={updateCount > 1 ? <UpdateAll /> : undefined}>
             {updateCount > 0 && (

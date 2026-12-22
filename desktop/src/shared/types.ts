@@ -800,6 +800,8 @@ export interface PackageInfo {
   themeFiles?: string[];
   // What the listing said it could do at install (abilityList), so an update that adds one asks first.
   abilities?: string[];
+  // It was already marked Caution when installed, so the person saw that: no warning later.
+  cautionAtInstall?: boolean;
   // Only these parts were installed (plugin-parts.ts); absent = all of it. Kept through updates.
   parts?: string[];
   // "Create your own": what this copy was made from.

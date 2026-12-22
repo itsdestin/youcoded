@@ -8,7 +8,7 @@ import { announceKept } from './UpdateAskDialog';
 
 export default function UpdateAll() {
   const mp = useMarketplace();
-  const updates = useUpdates();
+  const updates = useUpdates().filter((u) => !u.caution);
   const [running, setRunning] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
   // Ones the computer turned back with a question during this run.
