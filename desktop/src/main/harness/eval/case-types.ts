@@ -1,11 +1,5 @@
-// The data type describing one evaluation task, plus the checks and rubric
-// items a case can carry. `HARNESS_BATTERY` (cases/harness-battery.ts) is the
-// first EvalCase; the registry (cases/index.ts) is how a runner looks one up
-// by id.
-// Imported AND re-exported: `Check.run` below needs CaseRun in local scope,
-// while report.ts, judge.ts, assertions.ts, and their tests all import
-// CaseRun from here rather than from run-case.ts directly — this file is the
-// case-layer's type surface.
+// One evaluation task with its checks and rubric items. CaseRun is re-exported:
+// import it from here.
 import type { CaseRun } from './run-case';
 export type { CaseRun };
 
@@ -31,7 +25,7 @@ export interface EvalCase {
   id: string;
   prompt: string;
   wrapUpPrompt: string;
-  /** Minimum tool calls for this task to have been attempted at all. */
+  /** Minimum tool calls for the task to count as attempted. */
   minToolCalls: number;
   expect: Check[];
   rubric: RubricItem[];

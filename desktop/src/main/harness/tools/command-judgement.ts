@@ -1,7 +1,6 @@
-// Everything the app checks in one Bash command before its rules are asked, within one shared limit on the work (shared/work-limit.ts).
-//
-// WHY in one place: four checks, the always-asks list and the "Always allow" choices each read the whole command. Each could be slow on a
-// command the others read at once, and together they could hold the app for seconds before a card was drawn.
+// Everything checked in one Bash command before its rules are asked, within one
+// shared work limit (shared/work-limit.ts): run separately, the checks together
+// could hold the app for seconds before a card was drawn.
 import type { FloorStop } from '../../../shared/types';
 import { bashGrantOptions } from '../../../shared/bash-grant-shapes';
 import { WORK_LIMIT, withinLimit, type Allowance } from '../../../shared/work-limit';
@@ -25,8 +24,7 @@ export function judgeCommand(command: string, ctx: { cwd: string; shellCwd?: str
   const stopped = withinLimit<FloorStop | undefined>(() => {
     admin = adminCommandVerdict(command);
     const stop = destructiveRmVerdict(command, ctx)?.kind ?? secretPathVerdict(command, ctx)?.kind ?? protectedConfigStop('Bash', command, ctx.cwd, true, ctx.shellCwd);
-    // WHY built here although only the card shows them: a command whose choices cannot be worked out must get the warning as well. The
-    // builder asks the always-asks list about it on the way.
+    // Built here so a command whose choices cannot be worked out also gets the warning.
     if (stop === undefined) bashGrantOptions(command);
     return stop;
   }, () => {

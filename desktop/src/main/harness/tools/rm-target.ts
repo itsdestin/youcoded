@@ -1,22 +1,13 @@
-// The removal-target floor: a check that sits BELOW every permission rule.
+// The removal-target floor: a check BELOW every permission rule. A saved "Always
+// allow" beats the destructive deny-list on purpose, but some removals (workspace,
+// home, disk root, system folders) no saved rule may wave through.
 //
-// WHY this exists (roadmap: "Once a wide enough Bash approval is saved, a
-// destructive `rm` on a workspace or system directory can run without asking").
-// The permission engine lets a remembered "Always allow" beat the destructive
-// deny-list — deliberately, so a user's own decision is the final word for
-// ordinary commands. But nothing sat underneath that for the handful of
-// removals no saved rule should ever wave through: the whole workspace, the
-// home folder, the disk root, a system folder. Claude Code keeps a target check
-// below its rules for exactly this; this is the native harness's equivalent.
+// Reads a Bash command statically, resolves each `rm`-family target, and reports
+// when one would remove a protected directory or everything inside one. The caller
+// FORCES an approval card: it only adds an ask, never denies or allows.
 //
-// What it does: read a Bash command statically, find every `rm`-family call,
-// resolve each target, and report when one would remove a protected directory
-// (or everything inside one). The caller turns a report into a FORCED approval
-// card — it only ever ADDS an ask, it never denies and never allows.
-//
-// What it is NOT: a sandbox. It reads the command text, so anything that hides
-// the target from a reader (a script file, `eval`, base64) passes it by
-// construction. Same posture as guards.ts — honest friction, not a boundary.
+// NOT a sandbox: a script file, `eval` or base64 passes by construction. Same
+// posture as guards.ts.
 import * as path from 'path';
 import {
   tokenize, expandHome, homeVariable, commandIndex, splitHeredocs, inlineShellScript, baseName, fromHere, knownFolder, readAs, readingsOf, tooHardToRead,
@@ -48,13 +39,10 @@ const WINDOWS_SYSTEM_DIRS = [
   'C:\\Windows', 'C:\\Program Files', 'C:\\Program Files (x86)', 'C:\\ProgramData', 'C:\\Users',
 ];
 
-/** Everything inside a folder: a final segment of only these globs. `*.log`
- *  is NOT here — removing the logs in a folder is not removing the folder. */
+/** A final segment meaning "everything inside". `*.log` is not one. */
 const WHOLE_CONTENTS = /^(\*+|\.\*|\*\.\*|\.\[!\.\]\*|\.\?\*)$/;
 
-/** POSIX rm's single-letter flags. A cluster made only of these (`-rf`,
- *  `-rfvI`, `-dfrv`, any length) is POSIX; anything else single-dash is a
- *  PowerShell word (`-Force`, `-Recurse`), where only -Recurse means it. */
+/** POSIX rm's short flags. Any other single-dash word is PowerShell (`-Force`). */
 const RM_SHORT_FLAGS = /^-[rRfviIdP]+$/;
 
 function isRecursiveFlag(flag: string): boolean {
@@ -65,18 +53,14 @@ function isRecursiveFlag(flag: string): boolean {
   return lower.startsWith('-rec');
 }
 
-/** How sure the floor is — the card's one line is chosen from this so it is
- *  always true (review N11): 'removal' = the text proves it; 'removal-if-empty'
- *  = only if a variable is empty; 'removal-unknown' = the folder is a command's
- *  output or reached by a cd the text cannot follow.
- *  WHY not exported: only RmVerdict below names it; the export tipped the
- *  combined branches over the knip ratchet (combined-branch fix). */
+/** How sure the floor is; the card's line follows it so it stays true: 'removal'
+ *  is proven by the text, 'removal-if-empty' only if a variable is empty,
+ *  'removal-unknown' the folder is command output or an unfollowable cd. */
 type RmFloorKind = 'removal' | 'removal-if-empty' | 'removal-unknown';
 export interface RmVerdict { reason: string; kind: RmFloorKind }
 
-/** Why `command` would remove a protected directory, or null when it would not.
- *  The text is shown as the reason for the card, so every branch states only
- *  what the command text proves (docs/error-message-standards.md). */
+/** Why `command` would remove a protected directory, or null. Shown on the card,
+ *  so state only what the text proves (docs/error-message-standards.md). */
 export function destructiveRmReason(command: string, ctx: RmTargetContext): string | null {
   return destructiveRmVerdict(command, ctx)?.reason ?? null;
 }
@@ -85,7 +69,7 @@ export const destructiveRmVerdict = (command: string, ctx: RmTargetContext): RmV
 
 function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null {
   const win = (ctx.platform ?? process.platform) === 'win32';
-  // WHY null: a command nobody can read is stopped by the saved-permissions floor instead (shell-words.ts tooHardToRead).
+  // null: a command nobody can read is stopped by the saved-permissions floor (shell-words.ts tooHardToRead).
   if (tooHardToRead(command, !win)) return null;
   const P = win ? path.win32 : path.posix;
   const norm = (p: string) => { const r = P.resolve(p); return win ? r.toLowerCase() : r; };
@@ -115,12 +99,11 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
   const wildcardFolder = (word: Word, base: string | null): string | null =>
     wildcardPaths(word, base, ctx.home, { fixed }, dotglob).find((p) => protectedReason(p) !== null) ?? null;
 
-  /** Judge one target as literally written (variables already resolved or
-   *  removed by the caller). `glob` marks unquoted glob characters. */
+  /** Judge one target as written. `glob` marks unquoted glob characters. */
   const judgeLiteral = (value: string, glob: boolean[], tilde: boolean, recursive: boolean, base: string | null): RmVerdict | null => {
     let raw = value;
     let contentsOnly = false;
-    // `~/*/` and `dir/` name the same thing without the trailing slash. Cut once: one slash at a time copied the rest for each of them.
+    // Cut all trailing slashes once: one at a time re-copies a long string.
     let length = value.length;
     while (length > 1 && (value[length - 1] === '/' || value[length - 1] === '\\')) length--;
     value = value.slice(0, length);
@@ -134,8 +117,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
       contentsOnly = true;
     }
     const target = expandHome(raw, tilde, ctx.home);
-    // A folder without a recursive flag cannot be removed (rm refuses), so
-    // only the glob-contents shape counts there.
+    // Without a recursive flag only the glob-contents shape removes a folder's contents.
     if (!recursive && !contentsOnly) return null;
     if (base === null && !P.isAbsolute(target)) {
       const onlyDots = target.split(/[\\/]/).every((s) => s === '.' || s === '..' || s === '');
@@ -159,9 +141,8 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
           vars: word.vars.filter((v) => v.start !== 0).map((v) => ({ ...v, start: v.start - pwd[0].length + 1, end: v.end - pwd[0].length + 1 })),
         }
       : word;
-    // A command's output (`rm -rf $(pwd)`) cannot be resolved by reading the
-    // text. Ask when it LEADS the path and the removal is recursive or wipes a
-    // folder's contents — `rm -f $(find …)` (plain files) stays quiet.
+    // Command output (`rm -rf $(pwd)`) cannot be resolved. Ask when it leads the
+    // path and the removal is recursive or wipes contents.
     if (t.subs.some((s) => s.start === 0)) {
       const last = t.value.split(/[\\/]/).pop() ?? '';
       const wipes = t.glob.includes(true) && WHOLE_CONTENTS.test(last);
@@ -177,10 +158,8 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
       const folder = why || !recursive ? null : wildcardFolder(t, base);
       return folder ? { reason: `could remove ${protectedReason(folder)}: ${t.value} can stand for it`, kind: 'removal-unknown' } : why;
     }
-    // A bare variable (`rm "$f"`, `rm -f -- "$@"`) removes NOTHING when empty,
-    // so it is never asked about. What is dangerous is text AFTER an empty
-    // variable: `"$DIR"/` becomes `/`, `$X*` becomes `*`. Judge that empty
-    // reading and, if it lands on a protected folder, say exactly that.
+    // A bare variable removes nothing when empty, so it never asks. Text AFTER an
+    // empty variable is the danger: `"$DIR"/` becomes `/`. Judge the empty reading.
     const only = unguarded.length === 1 && unguarded[0].start === 0 && unguarded[0].end === t.value.length;
     if (only) return null;
     let value = '';
@@ -200,19 +179,16 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
   };
 
   const analyse = (source: string, startBase: readonly string[], reading: Reading): RmVerdict | null => {
-    // Heredoc bodies are text unless a shell runs them (review N9).
+    // Heredoc bodies are text unless a shell runs them.
     const { text, bodies } = splitHeredocs(source);
     const { tokens, nested } = tokenize(text, !win, reading);
-    // Where relative targets resolve: the shell's folder, moved by any `cd`
-    // earlier in the line. Empty = moved somewhere a reader cannot know; several =
-    // a wildcard (`cd ~/proj*`) could stand for any of them, the first as typed.
-    // `( … )` is a subshell: a cd inside it does not outlive the `)`.
+    // Where relative targets resolve, moved by earlier `cd`s. Empty = unknown;
+    // several = a `cd` wildcard. A cd inside `( … )` does not outlive it.
     let bases = startBase;
     const stack: Array<readonly string[]> = [];
     let words: Word[] = [];
-    // Variables this line set to a fresh temp folder (`tmp=$(mktemp -d)`):
-    // `cd "$tmp" && rm -rf *` then clears that temp folder, a known place —
-    // the everyday idiom must not read as "a folder that can't be known".
+    // Variables set to a fresh temp folder: `tmp=$(mktemp -d); cd "$tmp" && rm -rf *`
+    // must not read as an unknown folder.
     const tempVars = new Set<string>();
     const runCommand = (): RmVerdict | null => {
       const typed = words;
@@ -230,8 +206,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
       if (w >= cmd.length) return null;
       const name = baseName(cmd[w].value);
       const args = cmd.slice(w + 1);
-      // `bash -c 'rm -rf ~'`, `sudo sh -c -- '…'`, `eval "…"`: the script is a
-      // command line of its own, run from this folder (review N1).
+      // An inline shell script is a command line of its own, run from this folder.
       const script = inlineShellScript(name, args);
       if (script !== null) return analyse(script, bases, reading);
       if (CHANGE_DIR.has(name)) {
@@ -246,7 +221,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
         } else bases = foldersAfter(dest, bases, ctx.home, onTheWay, dotglob, P);
         return null;
       }
-      // `find ~ -type f -delete` removes what it starts in. Once it names or picks what goes (`-name '*.log'`), that is what it removes.
+      // `find ~ -delete` removes what it starts in; with a filter, only what matches.
       const search = name === 'find' && args.some((a) => a.value === '-delete') && !args.some((a) => /^-(?!delete$|type$|maxdepth$|mindepth$|depth$|xdev$|mount$|print0?$|[HLPdf]$)[a-z]/i.test(a.value));
       if (!REMOVERS.has(name) && !search) return null;
       let recursive = search;
@@ -280,7 +255,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
     }
     const last = runCommand();
     if (last) return last;
-    // Substitutions run as commands of their own, from the same folder.
+    // Substitutions run as commands of their own.
     for (const inner of nested) {
       const why = analyse(inner, startBase, reading);
       if (why) return why;
@@ -295,7 +270,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
 
   for (const reading of readingsOf(command, !win)) {
     const why = analyse(command, [ctx.shellCwd ?? ctx.cwd], reading);
-    // `rm -rf !(dist)` leaves one folder, so it is never said for certain that everything goes.
+    // `rm -rf !(dist)` leaves one folder, so never claim everything goes.
     if (why && reading === 'bash-extglob') return { reason: why.reason.replace(/^removes/, 'could remove'), kind: why.kind === 'removal' ? 'removal-unknown' : why.kind };
     if (why) return why;
   }

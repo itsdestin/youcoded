@@ -1,24 +1,19 @@
-// A scripted stand-in for OpenRouter's /chat/completions, for `--dry-run` of the paid reasoning check.
-//
-// WHY it is a fetch and not a fake model: the point of the dry run is to prove the REAL wiring end to end, so the real
-// provider registry builds the real @openrouter/ai-sdk-provider model, which sends real request bodies; only the network
-// is replaced. Each scenario answers by READING the request body (is the earlier thinking carried? what effort was
-// sent? how many tool results are already in the history?), so a broken wire makes the dry run FAIL instead of passing
-// on a script that ignores its input.
-// Nothing here is evidence about OpenRouter's behaviour: the 402 wording below is a placeholder, labelled "(mock)".
+// Scripted OpenRouter /chat/completions for `--dry-run`. A fetch, not a fake model,
+// so the real registry and SDK send real bodies. Each scenario answers by READING
+// the body, so broken wiring fails. Nothing here is evidence about OpenRouter.
 
 export type MockScenario = 'southpark' | 'memory-ab' | 'effort-claude' | 'afford-402' | 'leak-probe';
 
 export interface MockConfig {
   scenario: MockScenario;
-  /** The fixture folder: file tools need absolute paths. */
+  /** File tools need absolute paths. */
   cwd: string;
-  /** USD per token, for a believable usage.cost. */
+  /** USD per token. */
   inPerToken: number;
   outPerToken: number;
-  /** afford-402: the largest max_tokens the pretend key can afford. */
+  /** afford-402: largest max_tokens the pretend key can afford. */
   affordableTokens?: number;
-  /** leak-probe: the Bash command the scripted model runs. */
+  /** leak-probe: the Bash command to run. */
   probeCommand?: string;
   realFetch?: typeof fetch;
 }
@@ -42,7 +37,7 @@ function stream(reply: Reply, bodyChars: number, cfg: MockConfig, model: string)
   const parts: string[] = [];
   parts.push(sse({ ...base, choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] }));
   if (reply.reasoning) {
-    // Many small deltas, like a real stream; DeepSeek-style plain text carried in both fields OpenRouter fills.
+    // Many small deltas, with plain text in both fields OpenRouter fills.
     for (let i = 0; i < reply.reasoning.length; i += 2_000) {
       const piece = reply.reasoning.slice(i, i + 2_000);
       parts.push(sse({ ...base, choices: [{ index: 0, delta: { reasoning: piece, reasoning_details: [{ type: 'reasoning.text', text: piece, format: 'unknown', index: 0 }] }, finish_reason: null }] }));
@@ -69,7 +64,7 @@ const refuse = (status: number, message: string) =>
 
 const toolResults = (body: any): number => (Array.isArray(body?.messages) ? body.messages.filter((m: any) => m?.role === 'tool').length : 0);
 
-// The files the scripted model writes are real JavaScript with template literals, held in ordinary strings on purpose.
+// Real JavaScript with template literals, held in ordinary strings on purpose.
 /* oxlint-disable no-template-curly-in-string */
 const UNITS = "export function toCelsius(f) { return (f - 32) * 5 / 9; }\n";
 const REPORT = "import { toCelsius } from './units.mjs';\nexport function formatReading(f) { return `${f}F = ${toCelsius(f).toFixed(1)}C`; }\n";
@@ -79,7 +74,7 @@ const MAIN = "import { readFileSync } from 'node:fs';\nimport { formatReading } 
 
 /* oxlint-enable no-template-curly-in-string */
 
-/** A fetch that answers chat requests per the scenario and passes everything else to the real fetch. */
+/** Answers chat requests per scenario; everything else goes to the real fetch. */
 export function makeMockFetch(cfg: MockConfig): typeof fetch {
   let n = 0;
   return (async (input: any, init?: any) => {
@@ -102,7 +97,7 @@ export function makeMockFetch(cfg: MockConfig): typeof fetch {
         const thinkingOff = body.reasoning?.effort === 'none';
         const boosted = maxTokens > 8_000;
         if (results > 0) return done({ content: 'The game is saved as game.html: open it in a browser.', finish: 'stop', completionTokens: 40, reasoningTokens: 0 });
-        // The cut-off: thinking fills the whole reply allowance, nothing else is written.
+        // Thinking fills the whole reply allowance.
         if (step === 0 || !(carried || (thinkingOff && boosted))) {
           return done({ reasoning: 'Planning the fighting game. '.repeat(Math.ceil(maxTokens * 4 / 28)).slice(0, maxTokens * 4), finish: 'length', completionTokens: maxTokens, reasoningTokens: maxTokens });
         }
@@ -122,9 +117,9 @@ export function makeMockFetch(cfg: MockConfig): typeof fetch {
         }
       }
       case 'effort-claude': {
-        // The wire contract, as measured on the real OpenRouter (2026-12-19): Claude takes its effort as top-level
-        // `verbosity` (`reasoning.effort` is ignored), and returns its thinking TEXT only when `reasoning.enabled` is true;
-        // without it the thinking happens and is billed but arrives empty.
+        // OpenRouter wire contract: Claude takes effort as top-level `verbosity`
+        // (`reasoning.effort` is ignored) and returns thinking TEXT only with
+        // `reasoning.enabled` true.
         const effort = body.verbosity;
         if (effort !== 'low' && effort !== 'high') return refuse(400, `mock: expected verbosity low or high, got ${JSON.stringify(effort)}`);
         if (body.reasoning !== undefined && body.reasoning?.enabled !== true) return refuse(400, `mock: unexpected reasoning field ${JSON.stringify(body.reasoning)}`);

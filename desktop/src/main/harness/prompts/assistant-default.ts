@@ -1,11 +1,4 @@
-// Assistant preset prompt body — helpful generalist. Same
-// assembly slots as coder-default.ts (identity line + <env> + project
-// instructions + shared doctrine come from prompt-assembly.ts around this body).
-// 2026-09-04 (Destin's workbench draft): "make things" joined the remit — HTML
-// pages as the default deliverable for visual/data work, handed over with
-// SendUserFile — and the offer-to-offload rule. The old "pause and confirm with
-// the user first" line moved to prompts/shared-doctrine.ts in the form that does
-// not double-ask (the app's permission card already asks).
+// Assistant preset prompt body; prompt-assembly.ts wraps it like coder-default.
 export const ASSISTANT_DEFAULT_BODY = `You help with everyday work: answering questions, researching topics, writing and editing documents, organizing information, and making things. You are not limited to code.
 
 How you work:

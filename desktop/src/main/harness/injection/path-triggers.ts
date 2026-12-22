@@ -1,22 +1,7 @@
-// Path-triggered content: text the model should see once work touches a matching
-// path. TWO sources feed one index —
-//   1. nested AGENTS.md / CLAUDE.md below the session cwd (M3 item 3a), and
-//   2. .claude/rules/*.md with `paths:` frontmatter (M3 item 3b).
-// They are the same mechanism; only discovery differs, which is why they share
-// a file rather than being two subsystems that happen to look alike.
-//
-// The ROOT instructions file is deliberately excluded: prompt-assembly.ts already
-// puts it in the byte-stable system prompt, and injecting it again would waste
-// window and repeat itself.
-//
-// Built ONCE per session — this is filesystem state, and re-statting the tree on
-// every tool call would be a real cost on a large repo.
-//
-// All disk reads are fs.promises (2026-09-24 blocking-calls B8): the index is
-// built on every session create/resume AND on every specialist spawn mid-turn,
-// and the sync depth-4 walk froze every window for its length on a big repo.
-// The walk is still sequential and depth-first, so hits come back in the same
-// order the sync walk produced.
+// Path-triggered content, shown once work touches a matching path: nested
+// AGENTS.md/CLAUDE.md below cwd, and .claude/rules/*.md with `paths:`. The ROOT
+// instruction file is excluded (already in the system prompt). Built once per
+// session, with async reads: a sync walk froze every window on a big repo.
 import * as fs from 'fs';
 import * as path from 'path';
 import { log } from '../../logger';
@@ -24,24 +9,20 @@ import { log } from '../../logger';
 export interface PathTrigger {
   /** Stable identity, so a trigger is injected at most once per session. */
   id: string;
-  /** Human-readable origin, shown to the model so it knows where the text is from. */
+  /** Human-readable origin, shown to the model. */
   source: string;
   body: string;
 }
 
 export interface TriggerIndex {
-  /** Every trigger the touched path activates, LEAST specific first — the model
-   *  should read the most specific instructions last, closest to the work. */
+  /** Triggers the path activates, LEAST specific first, so the most specific is read last. */
   match(touchedPath: string): PathTrigger[];
 }
 
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'];
-// Directories whose contents are not this project's instructions. node_modules is
-// the one that actually bites: a dependency shipping a CLAUDE.md would otherwise
-// inject its rules into your session.
+// Not this project's instructions (a dependency's CLAUDE.md must not be injected).
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', 'target', 'vendor', 'coverage']);
-// Deep enough for a monorepo package (packages/<name>/src/<area>), shallow enough
-// that the walk stays cheap on a large tree.
+// Reaches a monorepo's packages/<name>/src/<area> while staying cheap.
 const MAX_DEPTH = 4;
 
 interface NestedHit { dir: string; file: string }
@@ -62,15 +43,13 @@ async function findNestedInstructions(root: string): Promise<NestedHit[]> {
       const sub = path.join(dir, e.name);
       for (const name of INSTRUCTION_FILES) {
         const p = path.join(sub, name);
-        // AGENTS.md wins in a directory that has both — the same precedence
-        // prompt-assembly applies, since AGENTS.md is the cross-tool standard.
+        // AGENTS.md wins over CLAUDE.md, as in prompt-assembly.
         if (await exists(p)) { found.push({ dir: sub, file: p }); break; }
       }
       await walk(sub, depth + 1);
     }
   };
-  // Start at depth 1 = CHILDREN of root, so the root's own instructions file is
-  // never collected (it is already in the system prompt).
+  // Depth 1 = children of root, so the root's own file is never collected.
   await walk(root, 1);
   return found;
 }
@@ -78,16 +57,13 @@ async function findNestedInstructions(root: string): Promise<NestedHit[]> {
 async function readTrigger(cwd: string, dir: string, file: string, kind: string): Promise<{ dir: string; trigger: PathTrigger } | null> {
   let body: string;
   try { body = (await fs.promises.readFile(file, 'utf8')).trim(); } catch { return null; }
-  // An empty file is not a trigger: injecting a blank block wastes window and
-  // tells the model nothing.
+  // An empty file is not a trigger.
   if (!body) return null;
   return { dir, trigger: { id: `${kind}:${file}`, source: path.relative(cwd, file), body } };
 }
 
-/** Expand `{a,b}` alternatives (nested allowed) into plain globs. WHY: rule
- *  authors copy Claude Code/editor globs such as `src/**\/*.{ts,tsx}`; treating
- *  the braces as literal characters meant those rules silently never fired.
- *  Capped so a pathological pattern cannot explode into thousands of globs. */
+/** Expand `{a,b}` (nested allowed) into plain globs, as rule authors expect from
+*  Claude Code. Capped against pathological patterns. */
 const MAX_BRACE_EXPANSIONS = 64;
 function expandBraces(glob: string): string[] {
   let depth = 0, open = -1;
@@ -130,10 +106,9 @@ function setOf(body: string): ((c: string) => boolean) | null {
   return (c) => ranges.some(([low, high]) => c >= low && c <= high) !== not;
 }
 
-/** One path segment's glob as a test: `*` and `?` stay inside the segment,
- *  `[abc]`/`[a-z]`/`[!abc]` are character sets, everything else is literal.
- *  An unclosed `[` or a range that runs backwards is literal.
- *  WHY not a regular expression: a rule file with several `*` in one name (`*a*a*a*b`) could hold the app for minutes on a long file name. */
+/** One segment's glob as a test: `*`/`?` stay in the segment, `[..]` are sets, the
+*  rest (including unclosed or backwards sets) is literal. Not a RegExp: several
+*  `*` in one name could hang the app. */
 function segmentMatcher(seg: string): (name: string) => boolean {
   const pieces: Array<'*' | ((c: string) => boolean)> = [];
   for (let i = 0; i < seg.length; i++) {
@@ -160,18 +135,15 @@ function segmentMatcher(seg: string): (name: string) => boolean {
   };
 }
 
-/** WHY: match path SEGMENTS, not substrings: ** consumes zero or more
- * entire folders, while * and ? never cross a slash. Bash subject globs have
- * intentionally different separator semantics and cannot be reused here.
- * A leading `/` or `./` anchors at the rule's owning folder, which is where
- * every glob is already anchored, so it is dropped rather than rejected. */
+/** Matches path SEGMENTS: `**` spans folders, `*` and `?` never cross a slash
+* (unlike Bash subject globs). A leading `/` or `./` anchors at the owning folder,
+* which is already the case, so it is dropped. */
 function pathMatches(relPosix: string, glob: string): boolean {
   return expandBraces(glob).some(g => pathMatchesOne(relPosix, g.replace(/^\.?\//, '')));
 }
 
 function pathMatchesOne(relPosix: string, glob: string): boolean {
-  // Backslashes are Windows separators or escapes; neither has one safe
-  // reading, so such a glob is rejected (and reported once by readRule).
+  // Backslashes have no single safe reading; readRule reports such a glob.
   if (!glob || glob.includes('\\') || glob.includes('//')) return false;
   const pattern = glob.split('/');
   const parts = relPosix.split('/');
@@ -192,14 +164,7 @@ function pathMatchesOne(relPosix: string, glob: string): boolean {
   return visit(0, 0);
 }
 
-/** Read a rule's `paths:` list and body.
- *
- *  NO `paths:` means the rule is SKIPPED entirely rather than treated as global.
- *  An eager rule rides every turn — exactly the cost M3 item 5 exists to control
- *  — and this workspace's own .claude/rules/README.md already calls omitting
- *  `paths:` a mistake ("omitting it makes the rule EAGER"). Honoring that as
- *  "applies everywhere" would reward the error with the most expensive behavior.
- */
+/** A rule with no `paths:` is SKIPPED, not global: an eager rule rides every turn. */
 async function readRule(file: string): Promise<{ globs: string[]; body: string } | null> {
   let raw: string;
   try { raw = await fs.promises.readFile(file, 'utf8'); } catch { return null; }
@@ -211,10 +176,8 @@ async function readRule(file: string): Promise<{ globs: string[]; body: string }
   const body = (afterFence === -1 ? '' : raw.slice(afterFence + 1)).trim();
   if (!body) return null;
 
-  // WHY: parse the supported YAML paths list as scalars, not regex-captured
-  // lines: quoted entries followed by comments used to include the comment in
-  // the glob. No declared runtime YAML parser exists; malformed entries are
-  // ignored rather than throwing during discovery or every tool call.
+  // Parse the paths list as YAML scalars (a trailing comment is not part of the
+  // glob). Malformed entries are ignored, never thrown.
   const globs: string[] = [];
   const skipped: string[] = [];
   let inPaths = false;
@@ -225,9 +188,7 @@ async function readRule(file: string): Promise<{ globs: string[]; body: string }
     if (/^\S/.test(line)) { inPaths = false; continue; }
     if (!line.trim() || /^\s*#/.test(line)) continue;
     const item = line.match(/^( +)-\s+(.+?)\s*$/);
-    // WHY: paths is a FLAT list. Once a nested mapping, sequence or inconsistent
-    // indent appears, later list-looking lines cannot become top-level paths.
-    // Keeping already parsed flat entries is safe; unsupported children are not.
+    // `paths:` is a FLAT list: stop at any nested or misindented child.
     if (!item || (itemIndent !== undefined && item[1].length !== itemIndent)) {
       inPaths = false;
       continue;
@@ -245,16 +206,13 @@ async function readRule(file: string): Promise<{ globs: string[]; body: string }
       value = quoted[1].replace(/''/g, "'");
     } else {
       value = rawValue.replace(/\s+#.*$/, '').trim();
-      // WHY only a LEADING [ or { is refused: YAML reads those as a list or
-      // map, but inside a plain value (`src/**/*.{ts,tsx}`, `app/[id]/*.tsx`)
-      // they are ordinary characters the glob matcher understands.
+      // Only a LEADING [ or { is YAML flow syntax; inside a value they are glob characters.
       if (/^[\[{]/.test(value) || /["']/.test(value) || /:\s*$/.test(value)) { skipped.push(rawValue); continue; }
     }
     if (value.includes('\\')) { skipped.push(value); continue; }
     if (value) globs.push(value);
   }
-  // A rule whose pattern can't be read never fires; say so in the log rather
-  // than let the author wonder why their rule is ignored.
+  // Log unreadable patterns, or the author wonders why the rule is ignored.
   if (skipped.length) log('WARN', 'PathTriggers', 'rule path pattern not understood; it will not match', { file, patterns: skipped });
   return globs.length ? { globs, body } : null;
 }
@@ -262,9 +220,7 @@ async function readRule(file: string): Promise<{ globs: string[]; body: string }
 interface OwnedRule { owner: string; globs: string[]; trigger: PathTrigger }
 
 async function findRules(cwd: string): Promise<OwnedRule[]> {
-  // WHY: rules, unlike B1's instruction files, belong only to the nearest Git
-  // project. A narrowed child still inherits every owner up to that boundary;
-  // .git can be a file in a linked worktree, not just a directory.
+  // Rules belong only to the nearest Git project; .git can be a file (linked worktree).
   const owners: string[] = [];
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     owners.unshift(dir);
@@ -284,8 +240,7 @@ async function findRules(cwd: string): Promise<OwnedRule[]> {
       const file = path.join(dir, f);
       const parsed = await readRule(file);
       if (!parsed) continue;
-      // WHY: realpath catches symlinks; dev/inode also catches hardlinked
-      // names for the same physical rule without a second injected body.
+      // realpath catches symlinks, dev/inode hardlinks: one body per physical rule.
       let identity: string;
       try {
         const canonical = await fs.promises.realpath(file);
@@ -314,24 +269,20 @@ export async function buildTriggerIndex(cwd: string): Promise<TriggerIndex> {
     match(touchedPath: string): PathTrigger[] {
       const abs = path.resolve(cwd, touchedPath);
       const nested = scoped
-        // The separator matters: a bare startsWith would make packages/api match
-        // packages/api-client, injecting one package's rules into another's work.
+        // Separator matters: packages/api must not match packages/api-client.
         .filter((n) => abs === n.dir || abs.startsWith(n.dir + path.sep))
         // Shortest path first = least specific first (see TriggerIndex.match).
         .sort((a, b) => a.dir.length - b.dir.length)
         .map((n) => n.trigger);
 
-      // WHY: each rule's glob is relative to the folder that OWNS it, not to
-      // the child session cwd. Reject paths outside that owner before matching;
-      // a ../ prefix is never a legitimate way to trigger a project rule.
+      // Globs are relative to the folder that OWNS the rule; outside it never matches.
       const matchedRules = rules.filter(r => {
         const rel = path.relative(r.owner, abs).split(path.sep).join('/');
         return rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel)
           && r.globs.some(g => pathMatches(rel, g));
       }).map(r => r.trigger);
 
-      // Rules first, then nested instructions: the nested file is the more
-      // specific statement about this exact directory, so it reads last.
+      // Rules first: a nested instruction file is more specific, so it reads last.
       return [...matchedRules, ...nested];
     },
   };

@@ -1,21 +1,15 @@
-// The Bash half of the protected-config floor: does this command CHANGE one of the assistant's own
-// control files (protected-config.ts), or only look at one?
+// The Bash half of the protected-config floor: does this command CHANGE one of the
+// assistant's own control files (protected-config.ts), or only look at one?
+// Each simple command from the shared tokenizer is judged by what it does.
+// Order is the safety property: redirects and writers are judged BEFORE any
+// "this is a reader" shortcut, so a reader cannot switch off a write beside it.
 //
-// WHY (2026-12-13, Destin): the old check was one regex over the command text. Any `;`, `|` or
-// `2>/dev/null` made a plain `ls` of the assistant's own chat history ask in Full auto, under a card
-// that said "this changes a file…". This reads the command the way rm-target.ts and
-// bash-secret-paths.ts do — through the shared tokenizer — and judges each simple command by what it
-// does. Order matters and is the safety property: redirects and writers are judged BEFORE any
-// "this is a reader" shortcut, so a reader can never switch off a write that sits beside it.
+// 'write': a redirect or file-changing command is aimed at a control file.
+// 'check': one is named in a way not provably read-only (a script, unknown
+//          program, `find -exec`, piped `xargs`). Both ask, in every mode.
 //
-// 'write'  — a redirect, or a command that changes files, is aimed at a control file.
-// 'check'  — a control file is named in a way that cannot be shown to only read it (a script, a
-//            program we do not know, `find -exec`, input piped to `xargs`). Both ask, in every mode.
-//
-// NOT a sandbox (same posture as guards.ts): a path built at run time (variables, base64, a script
-// file) passes by construction, and so does a `cd` that depends on CDPATH. Reviewed by two
-// independent reviewers 2026-12-13 against the redirect spellings, wrappers, `cd` tracking, heredocs
-// and exempt-folder escapes listed in tests/protected-config-bash.test.ts.
+// NOT a sandbox: a path built at run time passes, as does a CDPATH-dependent `cd`.
+// Cases: tests/protected-config-bash.test.ts.
 import * as os from 'os';
 import * as path from 'path';
 import {
@@ -84,7 +78,7 @@ function readerWrites(name: string, args: Word[]): 'write' | 'run' | false {
     case 'find': return has(/^-(?:delete|fprint|fprint0|fprintf|fls)$/) ? 'write' : has(/^-(?:exec|execdir|ok|okdir)$/) ? 'run' : false;
     case 'tree': case 'base64': return has(/^-[A-Za-z]*o$/) || has(/^--output/) ? 'write' : false;
     case 'file': return has(/^-[A-Za-z]*C/) || has(/^--compile/) ? 'write' : false;
-    // `uniq INPUT OUTPUT` writes its second file; any two plain words could be that, so a protected one asks.
+    // `uniq INPUT OUTPUT` writes its second file.
     case 'uniq': return vals.filter((v) => !v.startsWith('-')).length >= 2 ? 'write' : false;
     case 'rg': return has(/^--pre(?:=|$)/) || has(/^--hostname-bin/) ? 'run' : false;
     case 'less': case 'more': return 'run'; // can run a viewer/edit through its own keys: not a plain look
@@ -92,9 +86,8 @@ function readerWrites(name: string, args: Word[]): 'write' | 'run' | false {
   }
 }
 
-/** `>|file` is a redirect (it overrides noclobber), but the tokenizer splits at `|`. Rewrite an UNQUOTED,
- *  UNESCAPED `>|` to `>` first, so it reads as the redirect it is and a real pipe is never mistaken for one
- *  (`echo a > '>' | tee f` keeps its pipe: that `>` is quoted). */
+/** The tokenizer splits `>|` at the pipe: rewrite an UNQUOTED, UNESCAPED `>|` to
+ *  `>` so it reads as a redirect and a real pipe is not mistaken for one. */
 function unwrapClobber(text: string): string {
   let out = '';
   let quote: '"' | "'" | null = null;
@@ -130,9 +123,9 @@ function analyse(source: string, startBase: Folders, ctx: Run, found: { write: b
     if (hit === undefined) { hit = judge(); ctx.seen.set(key, hit); }
     return hit;
   };
-  /** Does this word name a control file? As a path (relative to where the shell is, links followed for a write
-   *  target) AND as text — a word like `open('~/.youcoded/permissions.json')` is not a path but still names one.
-   *  'maybe': only if an earlier `cd` with a wildcard led to the folder it could have. */
+  /** Does this word name a control file, as a path (links followed for a write
+   *  target) or as text (`open('~/.youcoded/permissions.json')`)? 'maybe': only
+   *  through an earlier wildcard `cd`. */
   const hits = (w: { value: string; tilde: boolean }, follow: boolean): 'yes' | 'maybe' | null => {
     const named = (abs: string) => judged(`${follow} ${abs}`, () => isProtectedConfigPath(abs, ctx.cwd, follow, ctx.homes, ctx.folders));
     const [typed, ...others] = resolve(w);
@@ -152,21 +145,19 @@ function analyse(source: string, startBase: Folders, ctx: Run, found: { write: b
     for (const w of words) { const hit = hitsAny(w, follow); if (hit === 'yes') return hit; found ??= hit; }
     return found;
   };
-  /** Could a wildcard in this word stand for a control file or folder? WHY this only ever makes a 'check': the text does not prove which
-   *  file it is, and the card for 'write' says the command changes one. */
+  /** Only ever a 'check': the text does not prove which file a wildcard is. */
   const wildcardHit = (w: Word): boolean => w.glob.includes(true) && (bases.length > 0 ? bases : [null]).some((folder) =>
     wildcardPaths(w, folder, ctx.home, ctx.places, ctx.dotglob).some((p) => hits({ value: p, tilde: false }, false) !== null));
-  /** Does this command's own text name a control file anywhere? Read once: it is asked again for every word that cannot be resolved. */
+  /** Does this command's text name a control file anywhere? Computed once. */
   let named: boolean | undefined;
   const sourceNames = (): boolean => (named ??= mentionsProtectedConfig(source) || tokens.some((t) => {
     if (t.op !== undefined) return false;
     const eq = /^[A-Za-z_]\w*=/.exec(t.value)?.[0].length ?? 0;
-    // `D='~/.youcode?'; rm $D/x`: a wildcard kept in a variable works when the variable is used, quoted or not.
+    // A wildcard kept in a variable works when the variable is used.
     return wildcardHit(eq === 0 ? t : { ...wordTail(t, eq), glob: [...t.value.slice(eq)].map((c) => '*?['.includes(c)), bare: undefined });
   }));
-  /** A target we cannot resolve (`$D/permissions.json`, or a relative name after a `cd` we could not follow) is not
-   *  a path we can judge — but when the command's own text names a control folder anywhere (`D=~/.youcoded; rm "$D/x"`)
-   *  the old check asked, and so does this. Only a target that is really unresolvable counts. */
+  /** A target that cannot be resolved (`$D/x`, a relative name after an unfollowed
+   *  `cd`) still asks when the command's text names a control folder. */
   const unresolved = (w: { value: string; tilde: boolean }): boolean =>
     resolve(w).length === 0 || /[$`]/.test(expandHome(w.value, w.tilde, ctx.home)); // also `$PWD/x`: this only ever adds a question
   const isControlFolder = (folder: string) => judged(`folder ${folder}`, () => isProtectedConfigDir(folder, ctx.cwd, ctx.homes));
@@ -251,8 +242,8 @@ function analyse(source: string, startBase: Folders, ctx: Run, found: { write: b
       if (args.some((a) => hitsAny(a, true) !== null || wildcardHit(a))) found.check = true;
       return;
     }
-    // Everything else: interpreters, git, programs we do not know. It asks when it names a control
-    // file, or when it runs from inside a control folder (it could open a file there by its bare name).
+    // Anything else asks when it names a control file, or runs from inside a
+    // control folder (it could open one by bare name).
     if (args.some((a) => hitsAny(a, false) !== null || wildcardHit(a)) || bases.some(isControlFolder)) found.check = true;
   };
 
@@ -280,11 +271,11 @@ export const bashProtectedConfigVerdict = (command: string, ctx: Ctx): BashProte
   withinLimit(() => judgeProtectedConfig(command, ctx), () => 'check');
 
 function judgeProtectedConfig(command: string, ctx: Ctx): BashProtectedVerdict | null {
-  // WHY here: this floor is asked last, and its card ("can't be confirmed as read-only") is true of a command nobody can read.
+  // This floor is asked last, and its card is true of a command nobody can read.
   if (tooHardToRead(command, process.platform !== 'win32')) return 'check';
   const homeNames = ctx.home.split(/[\\/]/).filter((name) => name !== '');
   const places: WildcardPlaces = {
-    // WHY two typed letters when the folder is not known to be home's: `.*` would otherwise name a project's own `.youcoded` folder.
+    // Two typed letters when the folder is not known to be home's: `.*` would otherwise match a project's `.youcoded`.
     anywhere: PROTECTED_PLACES.map((place) => ({ place, letters: 2 })),
     fixed: PROTECTED_PLACES.map((place) => [...homeNames, ...place]),
   };
@@ -299,15 +290,13 @@ function judgeProtectedConfig(command: string, ctx: Ctx): BashProtectedVerdict |
     analyse(command, [ctx.shellCwd ?? ctx.cwd], run, found);
     if (found.write) break;
   }
-  // A download, a file or a variable handed to a shell could do anything. WHY a verdict of its own: the card then says that, not that a
-  // settings file might change.
+  // Downloads or variables handed to a shell get their own verdict so the card says that.
   return found.write ? 'write' : found.check ? 'check' : runsUnreadText(command, process.platform !== 'win32') ? 'unread' : null;
 }
 
-/** The floor stop for one tool call, or undefined. WHY here and not in harness-session.ts: that file is
- *  budgeted; the reasoning lives next to the paths it protects. Write/Edit are judged by their file path
- *  (links followed). Bash is judged by what each command in it does. `shellCwd` is where the next Bash
- *  call starts. */
+/** The floor stop for one tool call, or undefined. Write/Edit are judged by path
+ *  (links followed), Bash by what each command does. `shellCwd` is where the next
+ *  Bash call starts. */
 export function protectedConfigStop(
   toolName: string, subject: string | undefined, cwd: string, isBash: boolean, shellCwd?: string,
 ): 'protected-config' | 'protected-config-check' | 'runs-unread' | undefined {
