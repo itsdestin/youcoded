@@ -154,7 +154,11 @@ export class ReplyAttention {
       this.arm(sessionId, st, facts.working ? undefined : facts.recheckAt);
       return;
     }
-    if (!st?.busy) return; // it was not doing anything: a conversation merely appearing is not a reply
+    if (!st?.busy) {
+      // It was not doing anything: a conversation merely appearing is not a reply. One that broke while idle is news all the same.
+      if (facts.failed) this.mark(sessionId, { at: this.now(), kind: 'failure' });
+      return;
+    }
     if (st.held && facts.readable) {
       st.graceUntil ??= this.now() + READY_GRACE_MS;
       if (this.now() < st.graceUntil) { this.arm(sessionId, st, st.graceUntil); return; }

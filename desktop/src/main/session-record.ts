@@ -34,7 +34,7 @@ import { isNativeStartupState, type NativeStartupState } from '../shared/native-
 import { isSendId, type SendOutcome } from '../shared/send-outcome-types';
 import type { RunningWork } from '../shared/running-work';
 import type { ReplyFacts, Unseen } from './reply-attention';
-import { isNotifyUserToolName, notifyFieldsOf, shortNotifyLabel, NEEDS_ANSWER_LABEL } from '../shared/notify-user';
+import { hasNotifyLabel, isNotifyUserToolName, notifyFieldsOf, shortNotifyLabel, NEEDS_ANSWER_LABEL } from '../shared/notify-user';
 import { LONG_RUN_NOTICE_MS } from './harness/shell-registry';
 
 export const RING_MAX_EVENTS = 2000;
@@ -238,6 +238,8 @@ interface ReplyWork {
   announced: boolean;
   /** ...and its blue form was shown while background work still ran. */
   answerNoted?: boolean;
+  /** The last "Notify user" call taken in. */
+  notifiedBy?: string;
 }
 
 interface Rec {
@@ -424,10 +426,19 @@ export class SessionRecords {
     const reported = rec.facts.reportedAttention;
     return {
       working: false, held, settling: waiting || waking, recheckAt,
-      readable: rec.facts.hasHistory && w.fresh && rec.asks.size + rec.passwordAsks.size + this.cardCount(rec) === 0 && !w.answer
+      readable: rec.facts.hasHistory && w.fresh && this.askCount(rec) + this.cardCount(rec) === 0 && !w.answer
         && (!reported || reported === 'ok') && this.attentionOf(rec) === 'ok',
       failed: w.failed, announced: w.announced,
     };
+  }
+
+  /** Approvals and passwords that wait. WHY not a helper's whose hook closed after the turn: the chat shows that card as over, so red would have
+   *  nothing to answer. It stays in `asks` because its menu may still own the message box (holdsMessageBox); if one is drawn, it is read off
+   *  the screen like any other. */
+  private askCount(rec: Rec): number {
+    let n = rec.passwordAsks.size;
+    for (const a of rec.asks.values()) if (!(a.fromAgent && a.expired && !rec.facts.working)) n++;
+    return n;
   }
 
   /** Cards that halt the conversation besides approvals and passwords. */
@@ -439,7 +450,7 @@ export class SessionRecords {
   private haltedCount(rec: Rec): number { return this.cardCount(rec) + (rec.reply.answer === 'raised' && !rec.facts.working ? 1 : 0); }
 
   private mayNeedYou(rec: Rec): boolean {
-    return rec.unreadableSince !== null && this.now() - rec.unreadableSince >= UNREADABLE_AFTER_MS && rec.asks.size + rec.passwordAsks.size + rec.prompts.size === 0;
+    return rec.unreadableSince !== null && this.now() - rec.unreadableSince >= UNREADABLE_AFTER_MS && this.askCount(rec) + rec.prompts.size === 0;
   }
 
   /** The assistant asked for an answer and has now stopped: red if nothing of its own still runs, its blue words if something does. */
@@ -457,7 +468,7 @@ export class SessionRecords {
     // so that when a push IS built it counts. (The permission mode and model left the summary in sync-fix3: no screen read them.)
     const live = this.safeLive(sessionId);
     const unseen = this.judge?.unseenOf(sessionId);
-    return `${f.working ? 1 : 0}|${rec.asks.size + rec.passwordAsks.size}|${this.haltedCount(rec)}|${rec.alerts}|${this.mayNeedYou(rec) ? 1 : 0}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}|${this.judge?.isHolding(sessionId) && !f.working ? 1 : 0}|${unseen ? `${unseen.kind}:${unseen.label ?? ''}` : ''}`;
+    return `${f.working ? 1 : 0}|${this.askCount(rec)}|${this.haltedCount(rec)}|${rec.alerts}|${this.mayNeedYou(rec) ? 1 : 0}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}|${this.judge?.isHolding(sessionId) && !f.working ? 1 : 0}|${unseen ? `${unseen.kind}:${unseen.label ?? ''}` : ''}`;
   }
 
   /** What the summary shows for attention: another writer's state wins; the computer's "stuck" shows when nothing else is wrong. */
@@ -474,7 +485,7 @@ export class SessionRecords {
       const facts = this.replyFacts(rec);
       this.judge.settle(sessionId, facts);
       if (rec.reply.fresh && !facts.working && !this.judge.isHolding(sessionId)) rec.reply.fresh = false; // announced, or seen as it landed
-      if (rec.reply.failed && !facts.working) rec.reply.failed = false;
+      if (rec.reply.failed && !facts.working && !this.judge.isHolding(sessionId)) rec.reply.failed = false; // kept while a helper still runs: amber comes after
       this.settleAnswer(sessionId, rec);
     }
     // No event says "two seconds have passed": one look when they have.
@@ -946,7 +957,7 @@ export class SessionRecords {
     return {
       ...rec.facts,
       permissionMode: host?.permissionMode ?? rec.facts.permissionMode,
-      awaitingCount: rec.asks.size + rec.passwordAsks.size + this.haltedCount(rec),
+      awaitingCount: this.askCount(rec) + this.haltedCount(rec),
       queued: host?.queued ?? [],
     };
   }
@@ -1126,6 +1137,7 @@ export class SessionRecords {
           if (typeof ev.timestamp !== 'number' || ev.timestamp <= rec.progressAt) return;
         }
         if (typeof ev.timestamp === 'number' && ev.timestamp > rec.progressAt) rec.progressAt = ev.timestamp;
+        if (d.stalled && f.attention !== 'stalled') rec.alerts++; // parked on Retry or Stop: a card like any other
         f.attention = d.stalled ? 'stalled' : d.stallWarning ? 'stuck' : 'ok';
         return;
       }
@@ -1168,6 +1180,7 @@ export class SessionRecords {
         if (stamped || !this.firstTime(rec, ev.uuid)) return;
         // Stop ends Antigravity's helpers with the turn; a command it left running stays (and has its five minutes).
         for (const [id, t] of rec.reply.ownTasks ?? []) if (!t.command) rec.reply.ownTasks!.delete(id);
+        rec.reply.answer = undefined; // the person stopped it: they are here, and nothing waits for them
         this.endTurn(rec, ev.timestamp);
         return;
       case 'context-clear':
@@ -1179,6 +1192,7 @@ export class SessionRecords {
       case 'session-error':
         rec.reply.ownTasks?.clear(); // WHY: a process that failed sends no end notices, and a helper would hold the light green for ever
         rec.asks.clear();
+        rec.reply.answer = undefined; // it failed, which is what the light says now
         this.endTurn(rec, ev.timestamp);
         f.attention = 'error';
         rec.reply.failed = !(typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS);
@@ -1200,8 +1214,11 @@ export class SessionRecords {
   private noteNotify(rec: Rec, ev: Record<string, any>, d: Record<string, any>): void {
     if (!isNotifyUserToolName(String(d.toolName ?? ''))) { rec.reply.announced = false; return; }
     if (typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS) return; // read back from an old file
-    if (rec.runningTools.has(d.toolUseId)) return; // delivered twice
-    const { label, needsAnswer } = notifyFieldsOf(asObject(d.toolInput));
+    if (rec.reply.notifiedBy === d.toolUseId) return; // delivered twice: a seen one must not come back
+    const input = asObject(d.toolInput);
+    if (!hasNotifyLabel(input)) return; // the tool answers "nothing was shown"
+    rec.reply.notifiedBy = d.toolUseId;
+    const { label, needsAnswer } = notifyFieldsOf(input);
     rec.reply.announced = true;
     // A question waits for the turn to end: only then is it known whether everything stopped (settleAnswer).
     rec.reply.answer = needsAnswer ? 'asked' : undefined;
@@ -1235,7 +1252,7 @@ export class SessionRecords {
         if (Array.isArray(live.queue) && live.queue.length <= 64) rec.queueSnapshot = live as import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
         return;
       case 'stop-confirmed':
-        if (rec.facts.working && live.userUuid === rec.facts.turnUserUuid) this.endTurn(rec, live.at);
+        if (rec.facts.working && live.userUuid === rec.facts.turnUserUuid) { rec.reply.answer = undefined; this.endTurn(rec, live.at); }
         return;
       case 'native-startup':
         if (isNativeStartupState(live.state)) {

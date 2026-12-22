@@ -518,7 +518,7 @@ describe('the assistant notifies', () => {
 
   it('needs an answer: green until it stops, then red with one alert until the person speaks, looked at or not', async () => {
     const r = await ready();
-    r.start('a'); notify(r, 'a', { needs_answer: true, message: 'Which day?' });
+    r.start('a'); notify(r, 'a', { label: 'Pick a day', needs_answer: true, message: 'Which day?' });
     expect(color(r, 'a')).toBe('green');
     r.end('a');
     expect(color(r, 'a')).toBe('red');
@@ -534,7 +534,7 @@ describe('the assistant notifies', () => {
 
   it('needs an answer while a helper still runs: blue, and red when the helper is done', async () => {
     const r = await ready();
-    r.start('a'); r.helper('a', 'running'); notify(r, 'a', { needs_answer: true }); r.end('a');
+    r.start('a'); r.helper('a', 'running'); notify(r, 'a', { label: 'Pick a day', needs_answer: true }); r.end('a');
     expect(color(r, 'a')).toBe('blue');
     expect(r.records.summary('a')).toMatchObject({ note: 'Needs your answer', awaitingCount: 0 });
     r.helper('a', 'done');
@@ -549,9 +549,49 @@ describe('the assistant notifies', () => {
     second.records.begin('a');
     expect(second.records.summary('a')).toMatchObject({ ready: true, note: 'Draft ready' });
   });
+
+  it.each([['Stop', 'user-interrupt'], ['a failure', 'session-error']])('a question it never got to wait for (%s) is not red', async (_name, ending) => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { label: 'Pick a day', needs_answer: true }); r.say('a', ending, {});
+    expect(r.records.summary('a')).toMatchObject({ awaitingCount: 0, alerts: 0 });
+  });
+
+  it('a call with no label does nothing, and the same call told twice does not come back once seen', async () => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { message: 'x' });
+    expect(r.records.summary('a')!.note).toBeUndefined();
+    const once = { label: 'Draft ready' };
+    notify(r, 'a', once); r.say('a', 'tool-result', { toolUseId: `n${JSON.stringify(once)}`, toolName: 'NotifyUser' });
+    r.watch('a'); r.watch(null); notify(r, 'a', once);
+    expect(r.records.summary('a')!.note).toBeUndefined();
+    expect(r.world.chimes).toBe(1);
+  });
 });
 
 describe('red and amber', () => {
+  it('a reply parked on Retry or Stop is red with one alert', async () => {
+    const r = await ready();
+    r.start('a'); r.say('a', 'assistant-thinking', { stalled: true }); r.say('a', 'assistant-thinking', { stalled: true });
+    expect(r.records.summary('a')).toMatchObject({ attention: 'stalled', alerts: 1 });
+  });
+
+  it('a failure while a helper still runs is amber once the helper is done; one while nothing ran is amber at once', async () => {
+    const r = await ready();
+    r.start('a'); r.helper('a', 'running'); r.say('a', 'session-error', {}); r.helper('a', 'done'); r.advance(5_000);
+    expect(r.records.summary('a')!.failed).toBe(true);
+    r.records.begin('b'); r.say('b', 'session-error', {});
+    expect(r.records.summary('b')!.failed).toBe(true);
+    r.watch('b');
+    expect(r.records.summary('b')!.failed).toBeUndefined();
+  });
+
+  it("a helper's request whose hook closed after the turn is over, as its card says", async () => {
+    const r = await ready();
+    r.start('a'); hook(r, 'a', 'PermissionRequest', { _requestId: 'cc', agent_id: 'x' }); r.end('a');
+    hook(r, 'a', 'PermissionExpired', { _requestId: 'cc', _reason: 'hook-closed' });
+    expect(r.records.summary('a')!.awaitingCount).toBe(0);
+  });
+
   const color = (r: ReturnType<typeof rig>, id: string) => statusFromSummary(r.records.summary(id)!);
   const hook = (r: ReturnType<typeof rig>, id: string, type: string, payload: Record<string, unknown>) => r.records.note(id, 'hook:event', { type, sessionId: id, payload });
 

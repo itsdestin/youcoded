@@ -24,6 +24,7 @@ describe('who gets the tool', () => {
   const profile = (providerType: any, onThisComputer = false) => resolveProfile({ providerType, modelId: 'm', contextLength: 100_000, onThisComputer });
   it('a model on this computer does not, whatever its size; one over the internet does', () => {
     expect(profile('local-engine').runsHere).toBe(true);
+    expect(resolveProfile({ providerType: 'local-engine', modelId: 'qwen3.6-35b-a3b', contextLength: 100_000 } as any).runsHere).toBe(true); // one the app knows by name
     expect(profile('openai-compatible', true).runsHere).toBe(true);
     expect(profile('openai-compatible').runsHere).toBe(false);
     expect(profile('openrouter').runsHere).toBe(false);

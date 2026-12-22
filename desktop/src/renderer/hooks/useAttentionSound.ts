@@ -32,9 +32,10 @@ export function useAttentionSound(
       const alerts = summary?.alerts;
       const was = prev.get(s.id);
       next.set(s.id, { color, alerts: alerts ?? was?.alerts });
-      // Waiting NOW: a card that was answered before this screen heard of it is no news.
-      if (alerts !== undefined) raised ||= summary!.awaitingCount > 0 && alerts > (was?.alerts ?? 0);
-      else if (summaries) raised ||= color === 'red' && was?.color !== 'red';
+      // Waiting NOW: a card that was answered before this screen heard of it is no news. The first count after a red this screen worked out by
+      // itself is that same card, already heard.
+      if (alerts !== undefined) raised ||= (summary!.awaitingCount > 0 || summary!.attention === 'stalled') && alerts > (was?.alerts ?? (was?.color === 'red' ? alerts : 0));
+      else raised ||= color === 'red' && was?.color !== 'red';
     }
     prevRef.current = next;
     if (!raised) return;

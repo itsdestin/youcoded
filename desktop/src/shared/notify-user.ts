@@ -25,6 +25,11 @@ export const NEEDS_ANSWER_LABEL = 'Needs your answer';
 /** `needsAnswer` = the assistant said it cannot go on. Whether the light is really RED is the app's decision: only once everything stopped. */
 export interface NotifyFields { label: string; message: string; needsAnswer: boolean }
 
+/** A call without a label is refused by the tool, so it notifies nobody. */
+export function hasNotifyLabel(input: Record<string, unknown> | undefined): boolean {
+  return typeof input?.label === 'string' && input.label.trim() !== '';
+}
+
 /** The fields out of a tool call's input, tolerant of a malformed call (a model that omitted one still gets a readable card). */
 export function notifyFieldsOf(input: Record<string, unknown> | undefined): NotifyFields {
   const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');

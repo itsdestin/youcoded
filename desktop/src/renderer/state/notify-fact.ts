@@ -4,7 +4,7 @@
 // user turn — live events, a phone's fill, a reload's replay — keeps it right
 // without a case of its own in the big reducer.
 import type { ChatAction, ChatState } from './chat-types';
-import { isNotifyUserToolName, notifyFieldsOf } from '../../shared/notify-user';
+import { hasNotifyLabel, isNotifyUserToolName, notifyFieldsOf } from '../../shared/notify-user';
 
 /** Actions that start a new user turn: once the person has spoken, the earlier
  *  notification is answered and no longer labels the conversation. */
@@ -27,7 +27,7 @@ export function applyNotifyFact(prev: ChatState, next: ChatState, id: string, ac
   const s = next.get(id);
   if (!s) return next;
   if (action.type === 'TRANSCRIPT_TOOL_USE') {
-    if (action.parentAgentToolUseId || !isNotifyUserToolName(action.toolName)) return next;
+    if (action.parentAgentToolUseId || !isNotifyUserToolName(action.toolName) || !hasNotifyLabel(action.toolInput)) return next;
     // Only a call this action actually ADDED counts: the reducer dedups a
     // re-delivered tool use by id, and a re-delivery must not resurrect a
     // notification the person has since answered.

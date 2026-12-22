@@ -177,3 +177,12 @@ describe('a failure you have not seen is an amber dot on that chat', () => {
     expect(withFailureDots(noSummaries, new Set(['a'])).get('a')).toBe('amber');
   });
 });
+
+describe('a computer from before failures were tracked', () => {
+  const failed = { working: false, awaitingCount: 0, attention: 'error', hasHistory: true, queuedCount: 0, started: true };
+  it('a failed reply is amber there, and on a newer one only until it was seen', () => {
+    expect(statusFromSummary(failed)).toBe('amber');
+    expect(statusFromSummary({ ...failed, alerts: 0, failed: true })).toBe('amber');
+    expect(statusFromSummary({ ...failed, alerts: 0 })).toBe('gray');
+  });
+});

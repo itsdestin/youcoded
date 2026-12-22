@@ -29,6 +29,9 @@ function computerWord(summary: SessionSummary | undefined): ComputerWord {
   return summary.working || summary.holding ? 'green' : summary.ready ? 'blue' : null;
 }
 
+/** An older computer never says when a failure was seen, so there the failed state itself is amber, until the next message. */
+const oldFailure = (summary: SessionSummary | undefined, state: AttentionState) => (state === 'error' && summary?.alerts === undefined ? 'amber' : null);
+
 /** The one order of the lights: red, amber, the assistant's notification, green, blue, gray. */
 function lightOf(asking: boolean, attention: 'red' | 'amber' | null, busy: boolean, word: ComputerWord): SessionStatusColor {
   if (asking || attention === 'red' || word === 'red') return 'red';
@@ -48,7 +51,7 @@ function lightOf(asking: boolean, attention: 'red' | 'amber' | null, busy: boole
  * requires the same colour.
  */
 export function statusFromSummary(summary: SessionSummary): SessionStatusColor {
-  return lightOf(summary.awaitingCount > 0, attentionDotColor(summary.attention as AttentionState), false, computerWord(summary));
+  return lightOf(summary.awaitingCount > 0, attentionDotColor(summary.attention as AttentionState) ?? oldFailure(summary, summary.attention as AttentionState), false, computerWord(summary));
 }
 
 /**
@@ -142,6 +145,7 @@ interface SessionMemo {
   isThinking: boolean;
   /** The computer's word on it — the only way the arguments reach the colour. */
   quiet: ComputerWord;
+  older?: 'amber' | null;
   /** Derived by the peer-session branch, whose rules differ (no green/blue). */
   peer: boolean;
   info: SessionAttentionInfo;
@@ -211,12 +215,13 @@ export function useSessionAttention(
     for (const s of sessions) {
       const chatState = state.get(s.id);
       const quiet = computerWord(summaries?.[s.id]);
+      const older = oldFailure(summaries?.[s.id], chatState?.attentionState ?? 'ok');
       if (!chatState) {
         next.set(s.id, { status: lightOf(false, null, false, quiet), attentionState: 'ok', awaitingApproval: false });
         continue;
       }
       const memo = prevMemo.get(s.id);
-      if (memoHolds(memo, chatState, quiet, false)) {
+      if (memoHolds(memo, chatState, quiet, false) && memo!.older === older) {
         next.set(s.id, memo.info);
         nextMemo.set(s.id, memo);
         continue;
@@ -238,10 +243,10 @@ export function useSessionAttention(
       // WHY both (card #232): this window sees a turn start and end first; the computer alone knows that a helper still runs or
       // that nobody has read the answer. Its "working" also covers the moment between the two, so a finished reply goes from
       // green to blue with no grey in between.
-      const status = lightOf(hasAwaiting, attentionDotColor(chatState.attentionState), chatState.isThinking || hasRunning, quiet);
+      const status = lightOf(hasAwaiting, attentionDotColor(chatState.attentionState) ?? older, chatState.isThinking || hasRunning, quiet);
       const info = { status, attentionState: chatState.attentionState, awaitingApproval: hasAwaiting };
       next.set(s.id, info);
-      nextMemo.set(s.id, memoOf(chatState, quiet, false, info));
+      nextMemo.set(s.id, { ...memoOf(chatState, quiet, false, info), older });
     }
     // Sessions present in chat state but not in the sessions list — this is
     // now also how a PEER WINDOW's session gets a color: App's statusData

@@ -51,6 +51,7 @@ import { useFirstTimeGate } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
 import { gateAgyNotice, type StartAnswer } from '../state/agy-notice';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { NEEDS_ANSWER_LABEL } from '../../shared/notify-user';
 import { PhoneSessionCard, PhoneCardGroup, PhoneSessionDetails, type PhoneCardActions } from './header/phone-session-card';
 
 // Stable empty map for the non-dragging render, so a new Map is not allocated
@@ -279,7 +280,7 @@ export function StatusPill({ color, isActive, label, lastMessageAt }: { color: S
 }
 
 /** Words belong to the light they were written for: the computer sends them for blue, and for a red that only waits for an answer. */
-const noteFor = (color: SessionStatusColor, note: string | undefined) => (color === 'blue' || color === 'red' ? note : undefined);
+const noteFor = (color: SessionStatusColor, note: string | undefined) => (color === 'blue' || (color === 'red' && note === NEEDS_ANSWER_LABEL) ? note : undefined);
 
 /** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Days all the way past a week.
  *  WHY at least 1m (Destin, 2026-12-21: "just show 1m immediately? no bare idle or 0m"). */

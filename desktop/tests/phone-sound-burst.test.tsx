@@ -77,4 +77,22 @@ describe('the phone attention sound', () => {
     view.rerender({ statuses: colours({ s0: 'red' }) });
     expect(asks()).toBe(1);
   });
+
+  it('a computer that sends no summaries: the colour is all there is, and the first count for that same card is no second alert', () => {
+    const sessions = ids(1);
+    const card = { s0: { working: true, awaitingCount: 1, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, alerts: 1 } };
+    const view = renderHook(({ color, summaries }) => useAttentionSound(sessions, colours({ s0: color }), false, summaries), { initialProps: { color: 'green', summaries: null as typeof card | null } });
+    view.rerender({ color: 'red', summaries: null });
+    expect(asks()).toBe(1);
+    view.rerender({ color: 'red', summaries: card });
+    expect(asks()).toBe(1);
+  });
+
+  it('a reply parked on Retry or Stop sounds too', () => {
+    const parked = (attention: string, alerts: number) => ({ s0: { working: true, awaitingCount: 0, attention, hasHistory: true, queuedCount: 0, started: true, alerts } });
+    const sessions = ids(1); const statuses = colours({});
+    const view = renderHook(({ summaries }) => useAttentionSound(sessions, statuses, false, summaries), { initialProps: { summaries: parked('ok', 0) } });
+    view.rerender({ summaries: parked('stalled', 1) });
+    expect(asks()).toBe(1);
+  });
 });

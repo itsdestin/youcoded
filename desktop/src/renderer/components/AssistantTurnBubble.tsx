@@ -9,7 +9,7 @@ import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
 import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
-import { isNotifyUserToolName } from '../../shared/notify-user';
+import { hasNotifyLabel, isNotifyUserToolName } from '../../shared/notify-user';
 import { NotifyBubble, NotifyCard } from './NotifyCard';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
@@ -282,7 +282,7 @@ function collectBubbleNotifies(
     if (!group) continue;
     for (const id of group.toolIds) {
       const t = toolCalls.get(id);
-      if (t && isNotifyUserToolName(t.toolName)) out.push(t);
+      if (t && isNotifyUserToolName(t.toolName) && hasNotifyLabel(t.input)) out.push(t);
     }
   }
   return out;

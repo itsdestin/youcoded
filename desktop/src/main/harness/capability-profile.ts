@@ -585,6 +585,7 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
     imageLimits,
     announcePrefill,
     assumedContextWindow,
+    runsHere,
     providerType,
     ...outputCapPart,
   };
