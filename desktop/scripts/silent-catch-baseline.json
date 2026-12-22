@@ -486,9 +486,6 @@
     "finish": 2,
     "execute": 1
   },
-  "main/harness/tools/glob.ts": {
-    "walk": 1
-  },
   "main/harness/tools/grep.ts": {
     "execute": 1
   },

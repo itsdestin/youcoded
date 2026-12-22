@@ -52,6 +52,8 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'provider:agy-skills-status', why: 'The computer\'s own window reads which skills the last Antigravity import brought across; nothing draws it yet, and a phone is answered "nothing".' },
   { channel: 'provider:agy-refresh-usage', why: 'A window asks for newer Antigravity plan limits when the usage card opens. A phone is answered too: inside the minute with the last numbers at once, and the newer ones follow in the status push.' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
+  { channel: 'fs:find-files', why: 'The search behind "@" in the message box. A phone or browser builds the same list from the folder listing it already reads.' },
+  { channel: 'fs:save-pasted-text', why: 'Saves a very long paste as a file; a phone or browser uploads it instead. The card appears either way.' },
 ];
 
 export const DEVICE_TABLE: DeviceRow[] = [
@@ -130,6 +132,10 @@ export const DEVICE_TABLE: DeviceRow[] = [
     note: 'Uses the computer\'s own folder chooser, and the folder is on the computer. The phone-app cell is a guess: not tried on a phone.' },
 
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'edit-specialists', name: 'Create, change or delete your own specialists (helpers)', group: 'Setup and settings',
+    channels: ['specialists:read', 'specialists:save', 'specialists:delete'], apis: [], capability: 'openInOs',
+    doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'These files decide what a helper may do, so only the computer’s own window writes them.' },
   { id: 'voice-typing', name: 'Speak your message (voice typing)', group: 'Voice',
     channels: ['voice:status', 'voice:download', 'voice:start', 'voice:stop', 'voice:cancel', 'voice:mic-access', 'voice:audio'], apis: ['voice'],
     doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,

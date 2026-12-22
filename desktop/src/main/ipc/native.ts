@@ -307,8 +307,8 @@ export const nativeChannels: MainChannelDef[] = [
         };
         // Project files ask the host first; skills are judged first. The host's path is judged too.
         const askHost = async (): Promise<unknown | undefined> => {
-          if (kind === 'user' || !host) return undefined;
-          const fromHost = host.sessionContextText(sessionId, kind as 'project' | 'skill', id);
+          if (!host) return undefined;
+          const fromHost = host.sessionContextText(sessionId, kind, id);
           if ('error' in fromHost && fromHost.error === 'not-live') return undefined;
           if (!('error' in fromHost)) {
             // No path means nothing to judge, so it is not sent: fall through to our own lookup.
@@ -327,19 +327,19 @@ export const nativeChannels: MainChannelDef[] = [
         const located = typeof found === 'string' ? { path: found } : found ?? { error: 'not-found' };
         if ('error' in located) {
           // The host may have loaded a skill our scan cannot place.
-          if (kind === 'skill') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
+          if (kind !== 'project') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
           return located;
         }
         const judged = await judge(located.path);
         if ('error' in judged) return judged;
-        if (kind === 'skill') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
+        if (kind !== 'project') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
         // Read exactly the path that was judged (no second lookup).
         try {
           const text = await fs.promises.readFile(judged.real, 'utf8');
           return { path: located.path, text, full: text, truncated: false };
         } catch { return { error: 'unreadable' }; }
       }
-      if (kind !== 'user' && host) {
+      if (host) {
         const fromHost = host.sessionContextText(sessionId, kind, id);
         if (!('error' in fromHost) || fromHost.error !== 'not-live') return fromHost;
       }
