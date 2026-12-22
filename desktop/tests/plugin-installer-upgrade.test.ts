@@ -124,7 +124,7 @@ describe('plugin-installer upgrade primitives', () => {
     // dot, so name-PREFIX matching on ".old-" must not touch it.
     w(path.join(pluginsDir(), 'old-fashioned-plugin', 'plugin.json'), '{"name":"old-fashioned-plugin","version":"1.0.0"}');
 
-    sweepStaleUpgradeDirs();
+    await sweepStaleUpgradeDirs();
 
     const remaining = fs.readdirSync(pluginsDir()).sort();
     expect(remaining).toEqual(['old-fashioned-plugin', 'test-plugin']);
@@ -132,6 +132,6 @@ describe('plugin-installer upgrade primitives', () => {
 
   it('sweepStaleUpgradeDirs is a no-op when the plugins dir does not exist yet', async () => {
     const { sweepStaleUpgradeDirs } = await import('../src/main/plugin-installer');
-    expect(() => sweepStaleUpgradeDirs()).not.toThrow();
+    await expect(sweepStaleUpgradeDirs()).resolves.toBeUndefined();
   });
 });

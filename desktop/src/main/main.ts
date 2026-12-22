@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, webContents, dialog, net } from 'electron';
 import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
+import { documentPrintService } from './office/html-to-pdf';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
 // A write to a closed stdout/stderr throws EPIPE, which with no listener kills the main process over a log line.
@@ -21,6 +22,7 @@ import { hookWindowTargets } from './hook-window-route';
 import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
 import { bindApp } from './ipc/app';
+import { startDesktopAlerts } from './system-notifications-desktop';
 import { bindWindow } from './ipc/window';
 import { pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
@@ -428,7 +430,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   const { chatgptEnabled } = chatgpt;
 
   // The one runtime both the computer's windows and phones use.
-  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(),
+  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(), documents: documentPrintService(),
     agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
   { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
@@ -449,6 +451,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
       chatgptAuth,
       hasUsableProvider,
       antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
+      claudeAccount: nativeRuntime.claudeAccount,
+      askNow: true,
       onReopened: (manager) => {
         wireSetupDownloadHandoff(() => manager, ipcWiring.firstRunDeps);
         manager.on('state-changed', (state) => {
@@ -725,6 +729,12 @@ void app.whenReady().then(async () => {
   });
   buddyManagerRef = buddyManager; // for createAppWindow's 'closed' handler
   if (nativeRuntime) nativeRuntime.replyScreens.buddySession = () => buddyManager.watchedSession();
+  if (nativeRuntime) {
+    startDesktopAlerts({
+      userData: app.getPath('userData'), runtime: nativeRuntime, sessionManager, windows: windowRegistry,
+      buddySession: () => buddyManager.watchedSession(), mainWindow: () => mainWindow,
+    });
+  }
 
   // attention:report / attention:get-summary are table entries (ipc/app.ts).
   bindApp({ reportAttention: attention.report, attentionSummary: attention.summary });
