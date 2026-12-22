@@ -173,7 +173,7 @@ export const makeHelloEntry = (signer: DeviceIdentity, seen: Bytes[], at: number
 /** The ONE super-host role marker. A device signs "the super-host is `to`" or "there is none" (`to: null`, which is how the holder switches off).
  *  WHY a single statement about the whole set: the newest wins (one written after seeing another; between two that did not see each other, signed time, then signer id, then entry id) and every device honours only the newest, so a holder that
  *  was asleep during a move stops acting by itself when it sees the newer one. WHY only the holder's own statement may TAKE the role (`to` must be the signer, see `fold`): any
- *  member could otherwise name a device that never agreed, and the set would believe someone keeps its chats. A removed device's statement is voided like a rename (GATED). */
+ *  member could otherwise name a device that never agreed, and the set would believe someone keeps its chats. A removed device's statement is voided like any other entry of its own. */
 export const makeSuperHostEntry = (signer: DeviceIdentity, to: Bytes | null, seen: Bytes[], at: number): SignedEntry =>
   signEntry(signer, { kind: 'super-host', body: { to: to === null ? null : Buffer.from(to) }, seen, at });
 function readSuperHost(body: unknown): Buffer | null {
@@ -248,7 +248,10 @@ export const ROSTER_REMOVE_RESERVE = 64;
  *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/round3.test.ts. */
 // WHY no limit on how many devices one signer may add or remove (2026-12-22): there used to be 4 adds and 8 removals for the life of a device, which
 // ordinary re-pairing used up, silently. What bounds the work and the size of the set is MAX_KNOWN_KEYS (keys ever named) and MAX_SET_DEVICES.
-const GATED = new Set(['add', 'remove', 'rename', 'super-host']);
+// WHY every kind of entry is judged against its signer's removal, not a list of kinds: the list missed the joining entries, and a kind added later must be covered
+// without anyone remembering to add it. `merge` alone still counts when written at the same moment as the removal (never after seeing it): it records older groups whose
+// chats were already handed over, and dropping it would make those unreadable. join-sets.ts legacySetIds ranks a removed device's records last.
+const COUNTS_BESIDE_REMOVAL = new Set(['merge']);
 
 interface Computed {
   setId: Buffer;
@@ -585,11 +588,12 @@ export class RosterVerifier implements VerifiedRoster {
       } else {
         const ip = admitted.get(signer);
         if (ip === undefined || !inClosure(p, ip)) { isVoid = true; why = 'no-intro'; } // no effective introduction among its ancestors
-        else if (GATED.has(e.kind)) {
+        else {
           for (const q of killers.get(signer) ?? []) {
             if (q === p || inClosure(q, p)) continue; // made before the removal and seen by it: it stands
             if (inClosure(p, q)) { knew = true; isVoid = true; why = 'knew-removal'; break; } // it knew it was removed
             concurrent = true;
+            if (COUNTS_BESIDE_REMOVAL.has(e.kind)) continue;
             // concurrent with its own removal: void, except one half of a mutual removal
             let allowed = false;
             if (e.kind === 'remove' && targetOf(p) === toHex(order[q].device) && !inClosure(p, q)) {
