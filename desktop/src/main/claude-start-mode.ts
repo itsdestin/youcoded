@@ -40,3 +40,25 @@ export function userDefaultMode(): unknown { return rememberedDefaultMode; }
 export async function refreshUserDefaultMode(): Promise<void> {
   try { rememberedDefaultMode = await getField('permissions.defaultMode'); } catch { /* keep the last known value */ }
 }
+
+// The "System prompt" box in Claude Code preferences (settings.json `systemPrompt`). Claude Code reads no such
+// setting, so the app passes it to each chat it starts. Remembered for the same reason as the modes above.
+let rememberedSystemPrompt = '';
+/** The box's own limit. Windows refuses a command line much past this. */
+const SYSTEM_PROMPT_MAX = 20_000;
+
+export function userSystemPrompt(): string {
+  // Windows re-joins arguments into one command line, and an npm-installed claude.cmd cuts it at a line
+  // break or mangles a double quote.
+  return process.platform === 'win32'
+    ? rememberedSystemPrompt.replace(/\r?\n/g, ' ').replace(/"/g, "'")
+    : rememberedSystemPrompt;
+}
+
+export async function refreshUserSystemPrompt(): Promise<void> {
+  try {
+    const value = await getField('systemPrompt');
+    rememberedSystemPrompt = typeof value === 'string' ? value.trim().slice(0, SYSTEM_PROMPT_MAX) : '';
+  } catch { // benign: settings file unreadable for a moment; the last known value stands
+  }
+}

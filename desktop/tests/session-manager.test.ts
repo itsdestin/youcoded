@@ -528,6 +528,26 @@ describe('SessionManager', () => {
     expect(told).not.toMatch(/["'{}]/); // Windows re-joins the command line
   });
 
+  // The "System prompt" box writes settings.json `systemPrompt`, which Claude Code itself never reads.
+  it('passes the System prompt preference to a new Claude Code chat, in the one --append-system-prompt', async () => {
+    const settings = path.join(os.homedir(), '.claude', 'settings.json');
+    const before = fs.existsSync(settings) ? fs.readFileSync(settings, 'utf8') : null;
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, JSON.stringify({ systemPrompt: 'Always answer in French.' }));
+    try {
+      await manager.primeStartMode(tmpDir);
+      manager.createSession({ name: 'mine', cwd: tmpDir, skipPermissions: false });
+      const args: string[] = mockWorker.send.mock.calls[0][0].args;
+      expect(args.filter((a) => a === '--append-system-prompt')).toHaveLength(1);
+      const told = args[args.indexOf('--append-system-prompt') + 1];
+      expect(told).toContain('NotifyUser');
+      expect(told).toContain('Always answer in French.');
+    } finally {
+      if (before === null) fs.rmSync(settings, { force: true }); else fs.writeFileSync(settings, before);
+      await manager.primeStartMode(tmpDir);
+    }
+  });
+
   // The doc-comments MCP server rides the SAME two flags, one occurrence each (both are variadic;
   // youcoded/docs/cc-dependencies.md). The `mcpServers` key is a fresh random id per deployment, so it is
   // read back from the config file.
