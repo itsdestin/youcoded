@@ -420,6 +420,8 @@ process.on('message', (msg) => {
           if (typeof msg.controlEnv[key] === 'string') childEnv[key] = msg.controlEnv[key];
         }
       }
+      // A Mac app opened from the Dock inherits no language setting, so programs treat text as plain ASCII.
+      if (process.platform === 'darwin' && !childEnv.LANG && !childEnv.LC_ALL && !childEnv.LC_CTYPE) childEnv.LANG = 'en_US.UTF-8';
       try {
         ptyProcess = pty.spawn(shell, args, {
           name: 'xterm-256color',

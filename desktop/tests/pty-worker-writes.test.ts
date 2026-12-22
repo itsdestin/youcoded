@@ -206,6 +206,20 @@ describe('pty-worker handoff stop', () => {
   });
 });
 
+describe('the language of a Mac terminal', () => {
+  const none = { LANG: '', LC_ALL: '', LC_CTYPE: '' };
+
+  it('is UTF-8 when the app was opened with no language setting', () => {
+    expect(loadWorker(undefined, none, 'darwin').spawnedEnv.LANG).toBe('en_US.UTF-8');
+  });
+
+  it('keeps whatever is set, and is left alone elsewhere', () => {
+    expect(loadWorker(undefined, { ...none, LANG: 'de_DE.UTF-8' }, 'darwin').spawnedEnv.LANG).toBe('de_DE.UTF-8');
+    expect(loadWorker(undefined, { ...none, LC_ALL: 'C' }, 'darwin').spawnedEnv.LANG).toBe('');
+    expect(loadWorker(undefined, none, 'linux').spawnedEnv.LANG).toBe('');
+  });
+});
+
 describe('pty-worker writes', () => {
   let deliver: (msg: any) => void;
   let writes: string[];
