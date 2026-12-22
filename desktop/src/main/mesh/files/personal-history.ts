@@ -28,7 +28,7 @@ function entries(tree: Buffer): Entry[] {
 }
 
 /**
- * Every root tree of the older history -> the same tree without what never travels: the app's own folders, and at ANY depth links, nested repositories and files that count as secrets (the older sync had
+ * Every root tree of the older history -> the same tree without what never travels: what the app keeps there, and at ANY depth links, nested repositories and files that count as secrets (the older sync had
  * uploaded some that the Mesh never sends, `.npmrc` say; they would otherwise ride along inside the history).
  * A folder left with nothing is left out too. Level by level (one call to read and one to write each level), deepest written first.
  */
@@ -38,7 +38,7 @@ async function ownTrees(tmp: CarrierGit, roots: string[]): Promise<Map<string, s
   let wanted = roots.map((oid) => ({ at: '', oid }));
   while (wanted.length) {
     const raw = bodies((await tmp.bytes(['cat-file', '--batch'], { input: wanted.map((w) => w.oid).join('\n') + '\n' })).out);
-    const level = wanted.map((w, i) => ({ ...w, list: entries(raw[i]).filter((e) => (e.mode === '040000' || (e.mode.startsWith('100') && !neverSyncRule(w.at + e.name))) && !(w.at === '' && isAppPersonalPath(e.name))) }));
+    const level = wanted.map((w, i) => ({ ...w, list: entries(raw[i]).filter((e) => (e.mode === '040000' || (e.mode.startsWith('100') && !neverSyncRule(w.at + e.name))) && !isAppPersonalPath(w.at + e.name)) }));
     levels.push(level);
     const below = new Map<string, { at: string; oid: string }>();
     for (const t of level) for (const e of t.list) if (e.mode === '040000') below.set(`${t.at}${e.name}/\0${e.oid}`, { at: `${t.at}${e.name}/`, oid: e.oid });

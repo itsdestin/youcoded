@@ -108,7 +108,7 @@ import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
-import { APP_PERSONAL_FOLDERS } from '../sync-spaces/personal-folders';
+import { UNWATCHED_PERSONAL } from '../sync-spaces/personal-folders';
 import { setMeshRoot, hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
@@ -2122,7 +2122,7 @@ export class MeshService {
     const real = path.resolve(folder); const held = this.heldAt(real); const key = this.foldKey(held?.folder ?? real);
     if (!held || this.#projectWatchers.has(key)) return;
     // WHY the app's folders are not watched in the Personal share: chats are written there all the time and none of it travels
-    const w = ProjectWatcher.start({ ...(held.id === PERSONAL_FILES_ID ? { ignoredDirs: new Set<string>(APP_PERSONAL_FOLDERS) } : {}), root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
+    const w = ProjectWatcher.start({ ...(held.id === PERSONAL_FILES_ID ? { ignoredDirs: new Set<string>(UNWATCHED_PERSONAL) } : {}), root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
     // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
     held.project.setUnsettled(() => w.unsettled());
     this.#projectWatchers.set(key, w);

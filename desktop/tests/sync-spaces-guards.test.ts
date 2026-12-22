@@ -41,11 +41,12 @@ describe('DEFAULT_IGNORES — ephemeral lease heartbeats', () => {
   // commit: 93% of all file-changes in the real Personal repo were lease writes,
   // driving it to 30k commits / 673 MB and starving genuine conversation syncs.
   // The writer now targets userData, and this entry is the belt-and-braces guard
-  // so a legacy or stray Leases/ dir under a space can never be shipped again.
-  it('ignores lease heartbeat files under a space', () => {
-    expect(DEFAULT_IGNORES).toContain('Leases/');
-    expect(isIgnoredPath('Leases/8f3a-1234.json')).toBe(true);
-    expect(isIgnoredPath('Personal/Leases/8f3a-1234.json')).toBe(true);
+  // so a legacy or stray heartbeat file under a space can never be shipped again.
+  it('ignores lease heartbeat files under a space, and only those', () => {
+    const id = '0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b0001';
+    expect(isIgnoredPath(`Leases/${id}.json`)).toBe(true);
+    // a person's own "Leases" folder (rental papers) syncs
+    for (const p of ['Leases/flat 2.pdf', `Recipes/Leases/${id}.json`, 'Leases']) expect(isIgnoredPath(p), p).toBe(false);
   });
 
   it('does NOT ignore a user file or folder merely NAMED like it', () => {
