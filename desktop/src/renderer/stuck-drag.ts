@@ -23,7 +23,7 @@ export function watchForStuckDrags(release: () => void): () => void {
   };
   const signs = ['dragenter', 'dragover', 'dragleave', 'drop', 'dragend'] as const;
   window.addEventListener('dragstart', start);
-  for (const s of signs) window.addEventListener(s, alive, true);
+  for (const s of signs) window.addEventListener(s, alive, { capture: true, passive: true });
   return () => {
     clearTimeout(timer);
     window.removeEventListener('dragstart', start);
