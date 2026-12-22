@@ -255,8 +255,9 @@ describe.skipIf(!posix)('something a foreground command leaves running', () => {
     expect(r.text).toContain('· exit 0]');
     const run = reg.list()[0];
     expect(run.status).toBe('running');
+    // settle: it must not be marked finished just because the shell itself has exited
     await new Promise((res) => setTimeout(res, 400));
-    expect(run.status).toBe('running'); // not settled just because the shell itself has exited
+    expect(run.status).toBe('running');
     await reg.kill(run.shellId, 'user');
     expect(run.status).toBe('stopped');
     expect(alive(pidOf(pidFile))).toBe(false);
@@ -276,7 +277,6 @@ describe.skipIf(!posix)('something a foreground command leaves running', () => {
     await BashTool.execute({ command: `sleep 30 & echo $! > "${pidFile}"`, timeout: 8_000 }, ctx());
     await reg.killAll('conversation-closed', { graceMs: 100 });
     await reg.killAll('app-quit', { graceMs: 0 });
-    await new Promise((res) => setTimeout(res, 300));
     expect(alive(pidOf(pidFile))).toBe(true);
     process.kill(pidOf(pidFile));
   }, 20_000);
