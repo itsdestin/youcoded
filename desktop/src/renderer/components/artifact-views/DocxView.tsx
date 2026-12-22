@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ArtifactViewProps } from './types';
-import { BinaryContent, CenterLoading, CenterNote } from './BinaryContent';
+import { BinaryContent, CenterLoading } from './BinaryContent';
+import { UnreadableFile } from './UnreadableFile';
 import { sanitizeDocHtml } from './sanitize-doc-html';
 // A Word document shares the markdown comment layout (CommentableDocument).
 import { CommentableDocument } from '../comments/CommentableDocument';
@@ -14,6 +15,7 @@ export function DocxView({ absolutePath, path, commentsMode, onOpenComments, foc
       {(bytes) => (
         <DocxContent
           bytes={bytes}
+          absolutePath={absolutePath}
           path={path}
           commentsMode={commentsMode}
           onOpenComments={onOpenComments}
@@ -27,7 +29,7 @@ export function DocxView({ absolutePath, path, commentsMode, onOpenComments, foc
 
 type CommentProps = Pick<ArtifactViewProps, 'path' | 'commentsMode' | 'onOpenComments' | 'focusThreadId' | 'projectRoot'>;
 
-function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId, projectRoot }: { bytes: Uint8Array } & CommentProps) {
+function DocxContent({ bytes, absolutePath, path, commentsMode, onOpenComments, focusThreadId, projectRoot }: { bytes: Uint8Array; absolutePath: string } & CommentProps) {
   const [html, setHtml] = useState<string | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [timedOut, setTimedOut] = useState(false);
@@ -48,7 +50,11 @@ function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId,
   }, [bytes]);
 
   // Only the 60-second limit has a known cause, so only it gets the extra sentence.
-  if (parseError) return <CenterNote>Couldn’t open this document.{timedOut ? ' This document took too long to open.' : ''}</CenterNote>;
+  if (parseError) {
+    return timedOut
+      ? <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this document. This document took too long to open." />
+      : <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this document" unknownCause={parseError} />;
+  }
   if (html === null) return <CenterLoading what="document" />;
 
   return (

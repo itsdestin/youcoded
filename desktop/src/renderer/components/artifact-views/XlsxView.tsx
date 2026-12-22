@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, CSSProperties } from 'react';
 import type { ArtifactViewProps } from './types';
 import { BinaryContent, CenterLoading } from './BinaryContent';
+import { UnreadableFile } from './UnreadableFile';
 import {
   colLetter, formatCellNumber, cellRawValue, cellStyleToCss, colWidthToPx, parseMerges,
 } from './exceljs-cell';
@@ -297,7 +298,7 @@ export function XlsxView({ absolutePath, path, commentsMode, onOpenComments, foc
           source="sheet"
           fill
         >
-          <XlsxSheets bytes={bytes} path={path} projectRoot={projectRoot} />
+          <XlsxSheets bytes={bytes} absolutePath={absolutePath} path={path} projectRoot={projectRoot} />
         </CommentableDocument>
       )}
     </BinaryContent>
@@ -313,7 +314,7 @@ function parseAddr(addr: string | undefined): [number, number] | null {
   return [parseInt(m[2], 10) - 1, col - 1];
 }
 
-function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: string; projectRoot?: string }) {
+function XlsxSheets({ bytes, absolutePath, path, projectRoot }: { bytes: Uint8Array; absolutePath: string; path: string; projectRoot?: string }) {
   // Raw ExcelJS worksheets; each becomes a SheetVM only when its tab is shown.
   const [sheets, setSheets] = useState<Array<{ name: string; ws: any }> | null>(null);
   const [active, setActive] = useState(0);
@@ -412,7 +413,11 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
   const select = useCallback((r: number, c: number) => setSel({ r, c }), []);
 
   // Only the 60-second limit has a known cause, so only it gets the extra sentence.
-  if (parseError) return <Center>Couldn’t open this spreadsheet.{timedOut ? ' This spreadsheet took too long to open.' : ''}</Center>;
+  if (parseError) {
+    return timedOut
+      ? <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this spreadsheet. This spreadsheet took too long to open." />
+      : <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this spreadsheet" unknownCause={parseError} />;
+  }
   if (!sheets) return <CenterLoading what="spreadsheet" />;
 
   return (
@@ -469,8 +474,4 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
       )}
     </div>
   );
-}
-
-function Center({ children }: { children: React.ReactNode }) {
-  return <div className="flex items-center justify-center h-full text-fg-muted text-sm p-4">{children}</div>;
 }

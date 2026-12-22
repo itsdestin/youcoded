@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BinaryContent, CenterNote } from './BinaryContent';
+import { BinaryContent } from './BinaryContent';
+import { UnreadableFile } from './UnreadableFile';
 import * as pdfjs from 'pdfjs-dist';
 // pdfjs ships an ESM-only worker (.mjs): import it with Vite's `?url` as a static asset;
 // Vite cannot bundle it as a module.
@@ -31,19 +32,19 @@ export function PdfView({ absolutePath, findBarOpen }: ArtifactViewProps) {
   // BinaryContent owns the byte read; PdfPages remounts per file.
   return (
     <BinaryContent absolutePath={absolutePath} noun="PDF">
-      {(bytes) => <PdfPages bytes={bytes} findBarOpen={findBarOpen} />}
+      {(bytes) => <PdfPages bytes={bytes} absolutePath={absolutePath} findBarOpen={findBarOpen} />}
     </BinaryContent>
   );
 }
 
-function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boolean }) {
+function PdfPages({ bytes, absolutePath, findBarOpen }: { bytes: Uint8Array; absolutePath: string; findBarOpen?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   // Held in a ref: `scale` in the loading effect's deps would re-parse the file on every zoom.
   const docRef = useRef<any>(null);
   const [numPages, setNumPages] = useState(0);
   // Raised per loaded document, so pages already on screen draw again from a changed file.
   const [version, setVersion] = useState(0);
-  const [parseError, setParseError] = useState<string | null>(null);
+  const [parseError, setParseError] = useState<{ name?: string; message: string } | null>(null);
   const [pageSize, setPageSize] = useState({ w: 0, h: 0 });
 
   // Multiplier on BASE_SCALE.
@@ -70,7 +71,7 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
       setPageSize({ w: vp.width, h: vp.height });
     }).catch((e: any) => {
       // Corrupt or encrypted PDFs reject here.
-      if (!cancelled) setParseError(String(e?.message ?? e));
+      if (!cancelled) setParseError({ name: e?.name, message: String(e?.message ?? e) });
     });
     return () => {
       cancelled = true;
@@ -110,7 +111,11 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
     return null;   // between pages — the lens hides itself
   }, []);
 
-  if (parseError) return <CenterNote>Couldn’t open this PDF. It may be corrupt or password-protected.</CenterNote>;
+  if (parseError) {
+    return parseError.name === 'PasswordException'
+      ? <UnreadableFile absolutePath={absolutePath} message="This PDF is password-protected." />
+      : <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this PDF" unknownCause={parseError.message} />;
+  }
 
   // The pill sits outside the scroller: inside it would scroll away, `fixed` would pin it to
   // the window.
