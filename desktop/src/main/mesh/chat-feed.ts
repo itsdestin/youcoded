@@ -22,6 +22,7 @@
 // (never chat text). A file that merely disappeared (Claude Code deletes old chats) is NOT a rewrite: nothing is created, nothing is deleted.
 // SEAM (not built here): the new version should name the old one as its parent; that link belongs to the control log's version rules.
 import { placedNonce } from './chat-fold';
+import { isHelperHeader } from './side-files/helper-header';
 import * as fsp from 'node:fs/promises';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -128,6 +129,8 @@ export class ChatFeed {
   readonly #o: ChatFeedOptions;
   readonly #clock: Clock;
   readonly #chats = new Map<string, Chat>();           // by chat id
+  /** Files found to be a helper's conversation (YouCoded's own chats): never followed. They travel with their chat (side-files/). */
+  readonly #helpers = new Set<string>();
   readonly #byPath = new Map<string, string>();        // file path -> key of the file followed here (chat id, or lane key of a second file)
   /** Second files already compared with the chat's first file, by size and time at the time: not compared again until they change. */
   readonly #twinSig = new Map<string, string>();
@@ -306,6 +309,13 @@ export class ChatFeed {
       key = chatId; c = undefined;
     }
     if (c) c.size = st.size;
+    // WHY asked only for a file not followed yet, and remembered: the scan looks at every file every 30 s. A first line still being written says nothing yet, so the file waits for the next look.
+    if (!c && root.runtime === 'native') {
+      if (this.#helpers.has(file)) return;
+      const kind = await this.nativeKind(file);
+      if (kind === 'helper') this.#helpers.add(file);
+      if (kind !== 'chat') return;
+    }
     if (!c) {
       // WHY the chat's first copy is the file its progress note names, when that file is still there (not whichever file is found first or is newest today): after a restart both files are new to the feed, and
       // choosing again by age could hand the first copy's version a different file's lines (a rewrite) and copy both files twice.
@@ -428,6 +438,20 @@ export class ChatFeed {
     } finally { await fa.close(); await fb.close(); }
   }
   private seedsFor(chatId: string): ReturnType<typeof defaultChainSeeds> { return defaultChainSeeds({ chatId, version: Buffer.alloc(0), segment: 0 }); }
+
+  /** What a YouCoded chat file is, by its first line: `not-yet` while that line has no newline (a header is short; a line longer than 64 KB is not a header). */
+  private async nativeKind(file: string): Promise<'chat' | 'helper' | 'not-yet'> {
+    let fh: fsp.FileHandle | null = null;
+    try {
+      fh = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      const buf = Buffer.alloc(64 * 1024);
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      const nl = buf.subarray(0, bytesRead).indexOf(0x0a);
+      if (nl < 0) return bytesRead === buf.length ? 'chat' : 'not-yet';
+      return isHelperHeader(buf.subarray(0, nl)) ? 'helper' : 'chat';
+    } catch (cause) { this.#o.log?.('chat-head-unreadable', { cause: String(cause).slice(0, 80) }); return 'not-yet'; }
+    finally { await fh?.close(); }
+  }
 
   // ---------------------------------------------------------------- the work loop
   private kick(): void {
