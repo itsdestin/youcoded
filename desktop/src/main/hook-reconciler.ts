@@ -3,6 +3,7 @@ import path from 'path';
 import os from 'os';
 import { listInstalledPluginDirs } from './claude-code-registry';
 import { mutateSettings } from './claude-settings';
+import { pluginPathAliases } from './plugin-home';
 
 /**
  * Reconciles each plugin's hooks-manifest.json into ~/.claude/settings.json: add missing
@@ -192,7 +193,8 @@ export function reconcileHooksInto(settings: Settings): ReconcileHooksResult {
   let updatedPath = 0;
   let updatedTimeout = 0;
 
-  const ownershipRoots = [...listInstalledPluginDirs(), ...ownedLegacyRoots()];
+  // WHY aliases: hooks written before the plugins moved still name the old address.
+  const ownershipRoots = [...listInstalledPluginDirs().flatMap(pluginPathAliases), ...ownedLegacyRoots()];
   for (const { manifest, pluginDir } of manifests) {
     for (const [event, specs] of Object.entries(manifest.hooks)) {
       // One plugin's malformed manifest must not stop the other launch chores.
@@ -235,7 +237,7 @@ export function reconcileHooksInto(settings: Settings): ReconcileHooksResult {
   }
 
   // Prune last, so a path rewrite above can save an entry first.
-  const pluginRoots = [...listInstalledPluginDirs(), ...ownedLegacyRoots()];
+  const pluginRoots = [...listInstalledPluginDirs().flatMap(pluginPathAliases), ...ownedLegacyRoots()];
   const pruned = pruneDeadPluginHooks(settings, pluginRoots);
 
   return { added, updatedPath, updatedTimeout, pruned, manifestCount: manifests.length };
@@ -266,7 +268,7 @@ export function removePluginHooksInto(settings: Settings, pluginDir: string, man
       if (!Array.isArray(entry?.hooks)) continue;
       entry.hooks = entry.hooks.filter((h) => {
         if (typeof h?.command !== 'string') return true;
-        const ours = declared.has(h.command) || ownerRootOf(h.command, [pluginDir]) !== null;
+        const ours = declared.has(h.command) || ownerRootOf(h.command, pluginPathAliases(pluginDir)) !== null;
         if (ours) removed++;
         return !ours;
       });
