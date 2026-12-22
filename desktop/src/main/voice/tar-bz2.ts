@@ -21,6 +21,20 @@ export function safeJoin(destDir: string, entryName: string): string {
   return target;
 }
 
+/** The file name in a tar extended header (records are "<length> <key>=<value>\n", length in bytes and counting itself), or null when it sets none. */
+function paxPath(b: Buffer): string | null {
+  let found: string | null = null;
+  for (let at = 0; at < b.length;) {
+    const sp = b.indexOf(0x20, at);
+    const len = sp === -1 ? NaN : Number(b.subarray(at, sp).toString('latin1'));
+    if (!Number.isInteger(len) || len <= sp - at + 1 || at + len > b.length) break; // benign: padding or a damaged record sets no name, and the short one is used
+    const rec = b.subarray(sp + 1, at + len - 1).toString('utf8');
+    if (rec.startsWith('path=')) found = rec.slice(5);
+    at += len;
+  }
+  return found;
+}
+
 export async function unpackTarBz2(archive: string, destDir: string): Promise<{ files: number }> {
   let pending: Buffer = Buffer.alloc(0);
   let longName: string | null = null;
@@ -71,7 +85,10 @@ export async function unpackTarBz2(archive: string, destDir: string): Promise<{ 
         // Metadata entries are small; wait until all of it is here.
         if (size > MAX_META_BYTES) throw new Error(`${label} has a name or header entry larger than expected. The download was not installed.`);
         if (pending.length < BLOCK + size + pad) return;
-        if (type === 'L') longName = pending.subarray(BLOCK, BLOCK + size).toString('utf8').replace(/\0+$/, '');
+        const meta = pending.subarray(BLOCK, BLOCK + size);
+        if (type === 'L') longName = meta.toString('utf8').replace(/\0+$/, '');
+        // WHY: tar made on Windows or a Mac writes a long name as a 'x' record, not 'L'; skipping it silently cut the file's name at 100 letters.
+        if (type === 'x') longName = paxPath(meta) ?? longName;
         pending = pending.subarray(BLOCK + size + pad);
         continue;
       }
