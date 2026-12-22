@@ -548,6 +548,10 @@ export const IPC = {
   SPECIALISTS_STEER: 'specialists:steer',
   SPECIALISTS_INTERRUPT: 'specialists:interrupt',
   SPECIALISTS_EVENT: 'specialists:event',
+  // The person's own assistants (main/harness/preset-store.ts). Phones may list them; save and remove are desktopOnly.
+  ASSISTANTS_LIST: 'assistants:list',
+  ASSISTANTS_SAVE: 'assistants:save',
+  ASSISTANTS_REMOVE: 'assistants:remove',
   // Local llama.cpp engine
   ENGINE_STATUS: 'engine:status',
   ENGINE_INSTALL: 'engine:install',
@@ -1008,6 +1012,7 @@ type Ask<N extends keyof ChannelTypes> = ChannelTypes[N]['request'];
 type Push<T> = (cb: (payload: T) => void) => () => void;
 
 interface ClaudeApi {
+  assistants: Shared['assistants'];
   commands: Shared['commands'];
   integrations: Shared['integrations'];
   model: Shared['model'];

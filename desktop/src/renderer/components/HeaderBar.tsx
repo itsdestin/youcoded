@@ -176,6 +176,7 @@ interface SessionEntry {
   provider?: SessionProvider;
   /** Native preset and model, mirrored from SessionInfo. */
   harnessId?: string;
+  harnessName?: string;
   model?: string;
   /** Shell sessions only: the shell spawned ("Terminal · fish"). */
   shellName?: string;

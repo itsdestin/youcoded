@@ -1097,6 +1097,7 @@ contextBridge.exposeInMainWorld('claude', {
   arcade: shared.arcade,
   // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
+  assistants: shared.assistants,
   specialists: {
     ...shared.specialists,
     list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => ipcRenderer.invoke('specialists:list', opts),

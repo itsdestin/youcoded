@@ -43,6 +43,8 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // So the context panel has file text without a filesystem.
   'native.sessionContextText', 'native.onSessionContext',
   'fs.readHead',
+  // Your assistants, held in memory.
+  'assistants.list', 'assistants.save', 'assistants.remove',
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',

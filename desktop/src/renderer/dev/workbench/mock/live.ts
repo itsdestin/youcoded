@@ -5,6 +5,8 @@ import type { TranscriptEvent, DelegatedModelsView } from '../../../../shared/ty
 import { RUNS } from '../specialist-runs';
 import { buildHydratePayload } from '../seed-chat';
 import { specialistRoster, delegatedModels as seedDelegatedModels } from '../fixtures/specialists';
+import { builtinAssistantViews, seedAssistants } from '../fixtures/assistants';
+import type { AssistantDraft } from '../../../../shared/assistant-types';
 import type { Ns, MockContext } from './context';
 import { createSyncMocks } from './sync';
 import { createSessionMocks } from './sessions';
@@ -261,6 +263,19 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
       return { ok: true };
     },
   };
+  // Your assistants: the two built-ins and two of the person's own, kept for the page's life.
+  let ownAssistants = seedAssistants();
+  const assistants = {
+    list: async () => ({ assistants: [...builtinAssistantViews(), ...ownAssistants], skipped: [] }),
+    save: async (draft: AssistantDraft) => {
+      if (!draft.name.trim()) return { ok: false as const, field: 'name' as const, error: 'Give it a name.' };
+      if (!draft.instructions.trim()) return { ok: false as const, field: 'instructions' as const, error: 'Write what it should do.' };
+      const id = draft.id ?? `own-${ownAssistants.length + 1}`;
+      ownAssistants = [...ownAssistants.filter((a) => a.id !== id), { ...draft, id, builtin: false }];
+      return { ok: true as const, id };
+    },
+    remove: async (id: string) => { ownAssistants = ownAssistants.filter((a) => a.id !== id); return { ok: true as const }; },
+  };
   // `?lights=notify`: one conversation for each word the assistant or the app can put on a light.
   const light = (s: Record<string, unknown>) => ({ working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: false, ...s });
   const PRACTICE_LIGHTS: Record<string, ReturnType<typeof light>> = typeof location === 'undefined' || new URLSearchParams(location.search).get('lights') !== 'notify' ? {} : {
@@ -352,5 +367,5 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
   (on as any).specialistEvent = (cb: (e: any) => void) => { specialistSubs.add(cb); return () => { specialistSubs.delete(cb); }; };
   (on as any).agySideUpdate = (_cb: (e: any) => void) => () => {}; // no Antigravity chat exists in the workbench
   (on as any).shellEvent = (cb: (e: any) => void) => { shellSubs.add(cb); return () => { shellSubs.delete(cb); }; };
-  return { native, on, specialists, summarySubs, modes };
+  return { native, on, specialists, assistants, summarySubs, modes };
 }

@@ -520,6 +520,7 @@ export function registerIpcHandlers(
         checkWindow();
         // The resolved preset id (a stored legacy id maps to the current one), for the badge and resume rows.
         info.harnessId = nativeHost.getHarnessId(info.id) ?? undefined;
+        info.harnessName = nativeHost.getHarnessName(info.id) ?? undefined;
         // So a new session's first render knows whose plan it spends.
         info.providerType = bindingToPortableModel(nativeHost.getBinding(info.id), await providerRegistry.list())?.providerType;
 

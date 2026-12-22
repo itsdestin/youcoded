@@ -113,8 +113,10 @@ export interface SessionInfo {
   provider: SessionProvider;
   /** provider='shell' only: the spawned shell ('fish', 'zsh', …), used as the session's label. */
   shellName?: string;
-  /** Native only: the RESOLVED preset id ('assistant' | 'coder'; a stored 'chat' resolves to 'assistant'). */
+  /** Native only: the RESOLVED preset id ('assistant' | 'coder' or one of the person's own; a stored 'chat' resolves to 'assistant'). */
   harnessId?: string;
+  /** Native only, for one of the person's own assistants: its name, for the labels. */
+  harnessName?: string;
   /** Model alias the session was started with (e.g. 'claude-sonnet-4-6') */
   model?: string;
   /** The saved conversation this session resumed, so a pending handoff tab recognises its own creation push. */

@@ -121,6 +121,13 @@ artifacts.unwatchProject#2 | invoke artifacts:unwatch-project {"projectRoot":{"s
 artifacts.watchProject#0 | invoke artifacts:watch-project {"projectRoot":"<undefined>"} | = | = | =
 artifacts.watchProject#1 | invoke artifacts:watch-project {"projectRoot":"s0"} | = | = | =
 artifacts.watchProject#2 | invoke artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+assistants.list | invoke assistants:list  | = | = | =
+assistants.remove#0 | invoke assistants:remove {"id":"<undefined>"} | = | = | =
+assistants.remove#1 | invoke assistants:remove {"id":"s0"} | = | = | =
+assistants.remove#2 | invoke assistants:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+assistants.save#0 | invoke assistants:save  | = | = | =
+assistants.save#1 | invoke assistants:save "s0" | = | = | =
+assistants.save#2 | invoke assistants:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 attention.getSummary | invoke attention:get-summary  | = | = | =
 attention.presence#0 | send attention:presence "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.presence#1 | send attention:presence "s0" | "<undefined>" | "<undefined>" | "<undefined>"

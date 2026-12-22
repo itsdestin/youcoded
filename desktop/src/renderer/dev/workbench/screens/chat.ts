@@ -220,6 +220,8 @@ export const CHAT: readonly ScreenEntry[] = [
     escapeStepsBack: 'Recovery requires an explicit Resume or Start fresh choice; Escape must leave the popup open.' },
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
+  // A YouCoded-engine model picked, so the preset tiles (the built-in two and your own) are showing.
+  { name: 'welcome/new-session#own-assistants', tags: ['view'], scenario: 'empty', open: [{ do: 'click', target: { role: 'button', label: 'Model' } }, 'Claude Sonnet 4.6 · OpenRouter'] },
   // The one start screen phones keep: with past chats, a phone opens the newest.
   { name: 'welcome#phone-first', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   { name: 'projects', tags: ['view', 'projects'] },

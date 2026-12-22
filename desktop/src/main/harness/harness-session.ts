@@ -172,6 +172,10 @@ export interface HarnessSessionOpts {
   free?: boolean;
   /** Absent = plain chat with no tool plumbing. */
   tools?: NativeTool[];
+  /** Tool names a person's own assistant switched off: never offered and never runnable. */
+  blockedTools?: ReadonlySet<string>;
+  /** Attach no tools from connected (MCP) services. */
+  noConnectedServices?: boolean;
   /** Synchronous claim; `restore` returns it if the append fails. No await between. */
   takeReadyBusyMessage?: () => ({ id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
   /** Pure permission decision for (tool, subject) — the configured layers

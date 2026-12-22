@@ -2289,6 +2289,7 @@ export function installShim(): void {
     fs: shared.fs,
     arcade: shared.arcade,
     permissions: shared.permissions,
+    assistants: shared.assistants,
     // Object payloads; preload is positional.
     specialists: {
       ...shared.specialists,
