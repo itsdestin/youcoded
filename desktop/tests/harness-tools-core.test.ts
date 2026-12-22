@@ -390,6 +390,13 @@ describe('Edit', () => {
     expect(fs.readFileSync(p, 'utf8')).toBe('y\ny\ny\n');
   });
 
+  // One stray Windows ending turned every line of a Unix file into CRLF on a one-line edit.
+  it('a single stray CRLF does not rewrite every line: the majority ending wins', async () => {
+    const { preserveFormat } = await import('../src/main/harness/tools/edit');
+    expect(preserveFormat('#!/bin/sh\r\necho one\necho two\n', '#!/bin/sh\necho 1\necho two\n')).toBe('#!/bin/sh\necho 1\necho two\n');
+    expect(preserveFormat('a\r\nb\r\nc\n', 'a\nB\nc\n')).toBe('a\r\nB\r\nc\r\n');
+  });
+
   it('preserves CRLF line endings after an edit', async () => {
     const p = path.join(dir, 'crlf.txt');
     fs.writeFileSync(p, 'a\r\nb\r\n');

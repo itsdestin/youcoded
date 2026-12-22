@@ -22,8 +22,7 @@
     "dropTmp": 1
   },
   "main/artifacts/project-file-discovery.ts": {
-    "walk": 1,
-    "discoverProjectFiles": 1
+    "walk": 1
   },
   "main/artifacts/project-manager.ts": {
     "applyGitTreatment": 1
@@ -485,7 +484,7 @@
   "main/harness/tools/bash.ts": {
     "realPath": 1,
     "finish": 2,
-    "execute": 2
+    "execute": 1
   },
   "main/harness/tools/grep.ts": {
     "execute": 1
@@ -585,7 +584,7 @@
   },
   "main/ipc-handlers.ts": {
     "startSession": 2,
-    "registerIpcHandlers": 4
+    "registerIpcHandlers": 3
   },
   "main/kwin-helper.ts": {
     "readSettings": 1,
@@ -644,8 +643,7 @@
   },
   "main/native-home.ts": {
     "parseSessionLines": 1,
-    "listSessionFiles": 1,
-    "listSessionFilesAsync": 1
+    "listSessionFiles": 1
   },
   "main/office/editor-settings.ts": {
     "saveEditorSettings": 1
@@ -775,13 +773,13 @@
     "removeConnection": 1,
     "deleteSavedKey": 1,
     "plaid": 1,
-    "credentialFor": 1,
     "pruneAgainst": 1,
     "broadcastNow": 1,
     "stop": 2
   },
   "main/pages/pages-store.ts": {
     "list": 3,
+    "inForce": 1,
     "codeMovedSince": 1,
     "setPinned": 1,
     "foldJsonCopies": 1,
@@ -795,6 +793,9 @@
     "accountsFor": 1,
     "transactionsFor": 1,
     "runPlaid": 2
+  },
+  "main/pages/sharing/share-record.ts": {
+    "pageFollowsSomeoneElse": 1
   },
   "main/perf-marks.ts": {
     "perfMark": 1
@@ -941,8 +942,7 @@
     "r1CwdForSlug": 1,
     "walkSlugParts": 1,
     "readTopic": 1,
-    "readSessionTranscriptMeta": 1,
-    "listPastSessions": 1
+    "readSessionTranscriptMeta": 1
   },
   "main/session-discovery.ts": {
     "run": 2

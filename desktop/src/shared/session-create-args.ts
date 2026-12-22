@@ -34,6 +34,9 @@ export interface SessionCreateRequest {
   initialInput?: string;
   /** Antigravity only: agy's own thinking level (from its list). Dropped for the other engines. */
   effort?: string;
+  /** The page this chat is the assistant for (pages-finish step 3): main gives the chat the page's opening
+   *  note and remembers it as that page's, and windows add it without switching to it. */
+  pageId?: string;
 }
 
 /** The exact object `window.claude.session.create` expects. */
@@ -48,6 +51,8 @@ export interface SessionCreateArgs {
   resumeSessionId?: string;
   initialInput?: string;
   effort?: string;
+  /** The page this chat is the assistant for (pages-finish step 3). */
+  pageId?: string;
 }
 
 // Generic so a literal runtime stays literal in `provider` and the handoff types accept it without a cast.
@@ -70,5 +75,6 @@ export function buildSessionCreateArgs<R extends SessionRuntime>(req: SessionCre
     ...(req.initialInput !== undefined ? { initialInput: req.initialInput } : {}),
     // The level picked on an unopened Antigravity chat rides to its resume.
     ...(agy && req.effort ? { effort: req.effort } : {}),
+    ...(req.pageId ? { pageId: req.pageId } : {}),
   };
 }
