@@ -1,16 +1,6 @@
-// ContextTab — the agent-context files for one project, grouped by scope
-// (Task 4.1). Surfaces CLAUDE.md/AGENTS.md, rules, and memory notes in three
-// teaching groups (Project instructions / Global instructions / Memory), each
-// with a plain-language description and an (i) info button. Rows match the prototype's ctxRow:
-// icon avatar + basename + a plain-text load badge + a one-line description +
-// size. Rows use `bg-panel border border-edge-dim rounded-lg` (NOT .layer-surface,
-// whose overflow:hidden + flex compression clips text).
-//
-// NO ●◐○ status glyphs anywhere — load timing is spelled out in words.
-//
-// Data is fetched ONCE by ProjectView (shared with the hero count + cached per
-// project) and passed in as `groups` — this tab no longer fetches on its own,
-// which removed the duplicate context discovery that ran on every project switch.
+// ContextTab — one project's agent-context files (CLAUDE.md/AGENTS.md, rules, memory) in three
+// groups, each explained with an (i) button. Load timing is spelled out in words. Data comes from
+// ProjectView as `groups`. Rows use bg-panel, not .layer-surface, whose overflow:hidden clips text.
 import React from 'react';
 import type {
   ContextGroup,
@@ -18,15 +8,14 @@ import type {
   ContextScope,
 } from '../../../../shared/project-context-types';
 import { ContextIntroBanner } from '../ContextIntroBanner';
-// Plain-text load-timing label — shared with ContextEditorOverlay
-// (context-labels.ts); spelled out in words, never a glyph.
+// Shared with ContextEditorOverlay.
 import { timingLabel } from '../context-labels';
 import { CARD_LEVEL_1, ErrorState } from '../../ui';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 
 interface ContextTabProps {
-  // Lifted, cached groups from ProjectView. null = still loading for this project.
+    // Cached by ProjectView. null = still loading.
   groups: ContextGroup[] | null;
   onEditFile: (file: ContextFile) => void;
   onOpenInfo: (scope: ContextScope) => void;
@@ -35,10 +24,8 @@ interface ContextTabProps {
   onRetry?: () => void;
 }
 
-// Per-scope teaching copy. Descriptions are EXACT and intentionally have NO
-// trailing periods (the wording was specified verbatim by the user).
-// WHY the labels: the tab is now "Instructions & memories", so the scopes read
-// "Global instructions" and "Project instructions" — "Global"/"This project"
+// Descriptions are exact wording with NO trailing periods. Labels name "instructions", matching
+// the tab's name.
 // alone no longer said what the group contained.
 const GROUP_META: Record<ContextScope, { label: string; desc: string }> = {
   project: { label: 'Project instructions', desc: 'May be loaded for conversations in this project' },
@@ -46,8 +33,7 @@ const GROUP_META: Record<ContextScope, { label: string; desc: string }> = {
   memory: { label: 'Memory', desc: 'Recalled when relevant to a conversation' },
 };
 
-// Per-file row icon, by scope (matches the prototype: global→globe, memory→brain,
-// project files→doc).
+// Row icon by scope.
 function FileGlyph({ scope, size = 17 }: { scope: ContextScope; size?: number }) {
   const common = {
     width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
@@ -77,19 +63,14 @@ function FileGlyph({ scope, size = 17 }: { scope: ContextScope; size?: number })
   );
 }
 
-// Info-circle glyph (an "i", not a status glyph) — shared module.
+// An "i", not a status glyph.
 import { InfoIcon } from '../icons';
 import { useScreenOpen } from '../../../shoot-mode';
 import { Tooltip } from '../../ui';
 
-// Outer clips, inner scrolls with FilesTab's exact `p-2 -m-2` offset. This tab
-// used to scroll the PADDED element itself, which put its scrollbar hard against
-// the panel edge — a third distinct scrollbar position across three tabs. One
-// shell for all three branches so they can't drift apart again.
+// Outer clips, inner scrolls with FilesTab's `p-2 -m-2`, so all three tabs' scrollbars line up.
 function ContextTabShell({ children }: { children: React.ReactNode }) {
-  // WHY (2026-09-29, "fix scroll fade effects"): drives the see-through edge
-  // fade (.scroll-mask) — cards fade under the tab row and the window's edge
-  // instead of being cut off.
+    // Drives the .scroll-mask edge fade.
   const scrollRef = useScrollFade<HTMLDivElement>();
   return (
     <div className="flex flex-col h-full overflow-hidden px-2 sm:px-4 pt-4 pb-4 min-w-0 max-sm:h-auto max-sm:overflow-visible">
@@ -101,7 +82,7 @@ function ContextTabShell({ children }: { children: React.ReactNode }) {
 }
 
 export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry }: ContextTabProps) {
-  // Photo-only build: `shoot` opens the first context file's editor, or the explainer.
+    // Photo-only: `shoot` opens the first file's editor, or the explainer.
   useScreenOpen('projects/context/editor', () => { const f = groups?.flatMap((g) => g.files)[0]; if (f) onEditFile(f); });
   useScreenOpen('projects/context/how', () => onOpenInfo('project'));
   if (groups === null) {
@@ -114,7 +95,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
   }
 
   if (groups.length === 0 && loadError && onRetry) {
-    // WHY (error inventory 2026-09-10, Projects row 8): a failed read is not "no context files".
+      // A failed read is not "no context files".
     return (
       <ContextTabShell>
         <ContextIntroBanner />
@@ -139,14 +120,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
         const meta = GROUP_META[group.scope];
         return (
           <div key={group.scope} className="mb-5 shrink-0">
-            {/* Group header: micro-label (.lbl style) + hint + (i) info button. */}
-            {/* flex-wrap + min-w-0: label, a full-sentence description, and the
-                (i) button on one non-wrapping row compressed the description
-                into overlapping text at ~326px. ml-auto on the button still
-                right-aligns it on the first line. */}
-            {/* WHY TabHeading (header/section consistency): the same heading row
-                as Files and Conversations, the description UNDER the heading
-                instead of squeezed beside it, the (i) as its tool. */}
+                        {/* The shared heading row: description under the heading, (i) as its tool. */}
             <div className="mb-2">
             <TabHeading
               description={meta.desc}
@@ -175,9 +149,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
                   <Tooltip key={f.id} text={f.absolutePath}>
                     <button
                       type="button"
-                      // WHY CARD_LEVEL_1: the app's one first-level card, matching the
-                      // conversation cards on the tab beside it (was bg-panel + a
-                      // dimmer edge, a look no other list uses).
+                                    // The app's one first-level card.
                       className={`w-full text-left flex items-center gap-3 ${CARD_LEVEL_1} p-3 shrink-0 hover:bg-inset transition-colors`}
                       onClick={() => onEditFile(f)}
                     >
@@ -187,7 +159,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
                           <span className="text-sm font-medium font-mono text-fg truncate">{f.label}</span>
-                          {/* Plain-text load badge — subtle pill, never a glyph. */}
+                                            {/* Plain-text load badge. */}
                           <span className="inline-flex items-center text-3xs text-fg-dim bg-well border border-edge-dim rounded-full px-2 py-0.5 shrink-0">
                             {timingLabel(f)}
                           </span>

@@ -1,42 +1,24 @@
-// ProjectHero — the top card of the Project View main column (Task 2.2).
-// Replaces the minimal inline hero placeholder from Task 2.1.
-//
-// Layout (matches docs/archive/prototypes/2026-06-14-project-view-redesign.html):
-//   PROJECT eyebrow
-//   <project name button ▾>                        [New conversation]
-//   [folder] path · [octocat] owner/name  (both inline click targets)
-//   N files · N conversations · N context files · active <when>
-// (2026-07-23: the separate "N artifacts" stat was dropped when the Artifacts
-// tab merged into Files — there is no longer a tab for it to correspond to.)
-//
-// The project name is a clickable switcher trigger (opens <ProjectSwitcher>,
-// Task 2.3) and MUST NOT truncate — it wraps. The ONE accent use in this card is
-// the New conversation primary button.
+// ProjectHero — the top card of Project View: the project name (opens the switcher; it wraps,
+// never truncates), path and GitHub links, description, counts, sync pill, management actions
+// and New conversation (the card's one accent button).
 import { announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
 import { type SyncDot } from '../sync-dot-state';
 
-// Live, computed-in-ProjectView stats (NOT the stale stats.artifactCount).
-// 2026-07-23: the separate `artifacts` count was dropped when the Artifacts
-// tab merged into Files — see the file-merge spec.
+// Computed live in ProjectView, not the stored stats.artifactCount.
 interface HeroStats {
-  // All on-disk files (the Files tab). null = gated root (home dir /
-  // drive root — no scan runs, so there is no number to show).
+    // null = gated root (home/drive root: no scan).
   files: number | null;
-  // True when discovery hit a cap — render "N+" so a truncated sample never
-  // poses as an exact total.
+    // Discovery hit a cap — render "N+".
   filesTruncated?: boolean;
-  // null = the read FAILED (card #134, error inventory Projects row 8): shown as "—", never as a
-  // "0" that says the project has none.
+    // null = the read failed: show "—", never "0".
   conversations: number | null;
   contextFiles: number | null;
   activeLabel: string;
 }
 
-// "N", "N+" (truncated), or "—" (gated — no scan ran). Shared by the hero
-// stat line and ProjectView's segment badges so the two can't disagree.
 /** "N", or "—" when that count could not be read. */
 export function formatCount(n: number | null): string {
   return n === null ? '—' : String(n);
@@ -59,16 +41,14 @@ interface HeroSync {
   spaceId: string | null;
   lastSynced: string | null;
   errorMessage: string | null;
-  // True when this project's registry record is a `stopped` tombstone (review
-  // #4): a permanent detach, distinct from the global "Sync is turned off" state.
+    // A `stopped` tombstone: a permanent detach, unlike the global "Sync is off".
   stopped: boolean;
 }
 
 
-// Card #134 round 4: rename, description and Stop syncing used to swallow every failure (`.catch(() => {})`), so a refused change
-// just looked like it never took. `refused` = the channel answered "no" (false, or { ok:false }). A synced-project call can also
-// REJECT after the change was already written locally (the push to other devices is the last step), so for those a rejection is
-// only logged: saying "Couldn't rename" there could be false. Plain-folder calls are purely local, so a rejection is a failure.
+// A refused change must say so. `refused` = the channel answered no. A synced-project call can
+// REJECT after writing locally (the push is last), so that is only logged; a plain folder's
+// rejection is a real failure.
 function refused(r: unknown): { yes: boolean; why?: unknown } {
   if (r === false) return { yes: true };
   if (r && typeof r === 'object' && (r as { ok?: unknown }).ok === false) return { yes: true, why: (r as { error?: unknown }).error };
@@ -86,12 +66,9 @@ async function reportOutcome(what: string, call: Promise<unknown> | undefined, r
 
 interface ProjectHeroProps {
   project: CentralIndexProject;
-  // Synced display name from the cross-device project registry (2026-07-12),
-  // overlaid at read time — prefer it over the folder name for a synced project.
+    // Synced name from the cross-device registry; preferred over the folder name.
   displayName?: string | null;
-  // Synced description from the project registry when this project syncs, else
-  // the local saved-folders one. Same read-time-overlay shape as displayName;
-  // ProjectView picks which. null/empty → the "Add a description" affordance.
+    // Registry description when synced, else the saved-folders one. Empty → "Add a description".
   description?: string | null;
   stats: HeroStats;
   repo: HeroRepo | null;
@@ -101,7 +78,7 @@ interface ProjectHeroProps {
   onTurnOnSync: () => void;
   onSyncNow: (spaceId: string) => void;
   onRenamed: () => void;             // parent refreshes the list after a rename / stop
-  canRemove: boolean;                // true for every project since backlog row 10: a synced one is removed from THIS computer's list only (folders-service `hidden`)
+  canRemove: boolean;  // synced ones leave this computer's list only
   onRemove: () => void;
 }
 
@@ -121,10 +98,7 @@ import { Button, SectionLabel, TextInput, Textarea } from '../ui';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { OverlayPanel } from '../overlays/Overlay';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
-// Decision 2026-08-06: the sync pill reverted from per-state glyphs to the
-// plain colored dot — sync-spaces.md pins the dot as the ONE sanctioned
-// status-color use, and ProjectSwitcher rows already use it, so two visual
-// languages for one status was the wrong call. PROJECT_DESCRIPTION_MAX keeps
+// The cap comes from the shared type.
 // the input's cap in lockstep with the shared type instead of re-typing 200.
 import { PROJECT_DESCRIPTION_MAX } from '../../../shared/artifacts/types';
 import { Tooltip } from '../ui';
@@ -132,9 +106,7 @@ import { Tooltip } from '../ui';
 const MENU_WIDTH = 240;
 const SYNC_POPOVER_WIDTH = 288;
 
-/** One row in the hero's cog menu. `danger` items render red at rest — these
- *  are consequential enough that hover is the wrong moment to find out
- *  (carried over from the old danger-outline buttons, spec decision 67). */
+/** One cog-menu row. `danger` rows are red at rest. */
 interface MenuItem {
   key: string;
   label: string;
@@ -158,20 +130,17 @@ export function ProjectHero({
   onRemove,
 }: ProjectHeroProps) {
   const showRepoSlug = !!(repo?.webUrl && repo.owner && repo.name);
-  // R4-1: `openInOs` capability, not a platform-name guess.
+    // Capability, not a platform-name guess.
   const canOpenInOs = getCapabilities().openInOs;
 
-  // The visible name prefers the synced display name over the folder name.
+    // Synced display name wins over the folder name.
   const shownName = displayName || project.name;
-  // Folder name = the immutable sync identity, recovered from the space id. Non-
-  // null only for a SYNCED project — that's what routes rename/stop through sync.
+    // The folder name is the immutable sync identity; non-null only when synced.
   const syncedFolderName = sync?.spaceId?.startsWith('project:')
     ? sync.spaceId.slice('project:'.length)
     : null;
 
-  // Rename — inline field on the actions row. Resets whenever the active project
-  // changes (keyed on path) so a half-typed name from the last project doesn't
-  // bleed into the next. Seeded from the visible (possibly synced) name.
+    // Inline rename, reset when the project changes so a draft cannot bleed into the next.
   const [renaming, setRenaming] = useState(false);
   const [nickname, setNickname] = useState(shownName);
   useEffect(() => { setNickname(shownName); setRenaming(false); }, [project.path, shownName]);
@@ -180,35 +149,26 @@ export function ProjectHero({
     setRenaming(false);
     if (!n || n === shownName) return;
     if (syncedFolderName) {
-      // Synced project: change the SYNCED display name (propagates to every
-      // device via the Personal space). NEVER the folder on disk — the repo name
-      // is derived from the folder, so a folder move is a deferred flow (spec §15).
+            // Changes the synced DISPLAY name on every device; never the folder on disk.
       await reportOutcome('rename this project', (window.claude as any).syncSpaces.renameProject?.(syncedFolderName, n), false);
     } else {
-      // Plain local folder: picker nickname only. folders.rename updates the
-      // nickname, which buildSavedFolderProjects prefers for the display name.
+            // Plain folder: a picker nickname only.
       await reportOutcome('rename this project', (window.claude as any).folders.rename(project.path, n), true);
     }
     onRenamed();
   };
 
-  // Description — same inline-edit contract as rename (Enter commits, Escape
-  // reverts, blur commits) and the same reset-on-project-change guard, so a
-  // half-typed description can't bleed into the next project.
+    // Description: same inline-edit rules as rename.
   const [editingDesc, setEditingDesc] = useState(false);
   const [descDraft, setDescDraft] = useState(description ?? '');
   useEffect(() => { setDescDraft(description ?? ''); setEditingDesc(false); }, [project.path, description]);
-  // Size the description editor to its content so it matches the footprint of
-  // the rendered text it replaced. Set to 'auto' first: without that, height
-  // only ever grows (scrollHeight can't shrink below the height already set),
-  // so deleting a line would leave the box tall.
+    // Size the editor to its text. 'auto' first, or it can only ever grow.
   const fitDescHeight = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
   };
-  // Ref callback rather than an effect — it fires once the node exists, which is
-  // the moment the height is measurable.
+    // A ref callback: runs once the node exists and can be measured.
   const autoGrowDesc = (el: HTMLTextAreaElement | null) => fitDescHeight(el);
 
   const commitDescription = async () => {
@@ -216,23 +176,16 @@ export function ProjectHero({
     setEditingDesc(false);
     if (d === (description ?? '').trim()) return;
     if (syncedFolderName) {
-      // Synced: the description rides the cross-device project registry next to
-      // displayName, so every device sees the same words.
-      // No `?.` — both channels are real now (Tasks 2-5), so a missing one
-      // should fail loudly instead of silently no-opping.
+            // Synced: rides the project registry. No `?.`: a missing channel should fail loudly.
       await reportOutcome('save the description', (window.claude as any).syncSpaces.setProjectDescription(syncedFolderName, d), false);
     } else {
-      // Plain local folder: saved-folders record only — nothing to sync it to.
-      // `d` is always a string (descDraft.trim()) — the local-folder handler's
-      // trim() has no null guard, so this must never pass null/undefined.
+            // Plain folder. `d` must stay a string: the handler's trim() has no null guard.
       await reportOutcome('save the description', window.claude.folders.setDescription(project.path, d), true);
     }
     onRenamed();
   };
 
-  // Stop syncing — consequence-gated (destructive-UI convention): a first click
-  // arms the confirm, a second confirms. Detaches this project's sync on every
-  // device while keeping each local copy; permanent (no Resume — spec §15).
+    // Stop syncing needs a second click: it detaches every device, keeps local copies, no resume.
   const [confirmingStop, setConfirmingStop] = useState(false);
   useEffect(() => { setConfirmingStop(false); }, [project.path]);
   const commitStop = async () => {
@@ -242,43 +195,26 @@ export function ProjectHero({
     onRenamed(); // optimistic refresh; a Personal `synced` event also refreshes
   };
 
-  // NARROW ONLY. Below 640px the management actions collapse behind a cog:
-  // a row of six buttons plus a shrink-0 button column left the project name a
-  // couple of characters wide on a phone. Desktop has the room, so it keeps
-  // every action visible — collapsing there would cost a click for no gain.
+    // Below 640px the management actions collapse behind a cog, or the name is crushed.
   const narrow = useNarrowViewport();
   const menu = useAnchoredMenu<HTMLButtonElement>(MENU_WIDTH, 'right');
-  // The sync pill's own popover. Left-aligned (the pill sits at the LEFT of the
-  // actions row, unlike the cog) and wider than the cog menu because it carries
-  // a sentence rather than a list of one-line rows. Reuses the same hook, so
-  // outside-click and Escape dismissal behave identically to every other menu.
+    // The sync pill's popover: left-aligned and wider, since it holds a sentence.
   const syncMenu = useAnchoredMenu<HTMLButtonElement>(SYNC_POPOVER_WIDTH, 'left');
 
-  // Sync actions are NOT here — they live in the sync pill's popover, which
-  // renders at every width (2026-08-06: the popover replaced the cog as the
-  // sync entry point on narrow, so keeping the rows here would just duplicate
-  // it). The cog is management only now.
+    // Sync actions live in the pill's popover at every width; the cog is management only.
   const destructiveAction: MenuItem | null =
     canRemove
       ? { key: 'remove', label: 'Remove from YouCoded', onClick: onRemove, danger: true }
       : null;
 
-  // 'reveal'/'repo' rows used to live here, duplicating "Open in File Explorer"/
-  // "Open repo" — both are gone now that the path/repo line below is itself a
-  // click target at every width, cog menu included.
+    // Path and repo are click targets on the card itself, so not repeated here.
   const menuItems: MenuItem[] = [
     { key: 'rename', label: 'Rename', onClick: () => setRenaming(true) },
     ...(destructiveAction ? [destructiveAction] : []),
   ];
 
-  // The pill's five states. `short` is what fits on the pill; `detail` is the
-  // full sentence the 2026-07-09 spec pins, which now lives in the popover
-  // rather than being cut — shortening the readout must not delete the honesty
-  // copy. `action` is the one thing you can DO from that state, which the
-  // popover also carries, so no state's action is stranded at any width.
-  // WHY no `icon` field (2026-08-06 revert): the mockup gave each state its
-  // own glyph; the repo owner reverted to the plain dot post-approval, so the
-  // pill/popover render `sync.dot.color` directly instead of a per-state icon.
+    // The pill's five states: `short` on the pill, `detail` and `action` in the popover, so no
+    // state's action is unreachable. The dot is the one sanctioned status colour (sync-spaces.md).
   const syncPill: {
     short: string; tone: string;
     detail: string; action: { label: string; onClick: () => void } | null;
@@ -286,7 +222,7 @@ export function ProjectHero({
     : sync.dot.color === 'green'
       ? {
           short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced',
-          // The dot beside the words carries green/red; the words are the text colour (small-fixes-3#SF3-10).
+                // The dot carries the colour; the words stay text colour.
           tone: 'text-fg-2',
           detail: 'Syncs across your devices.',
           action: sync.spaceId ? { label: 'Sync now', onClick: () => onSyncNow(sync.spaceId!) } : null,
@@ -294,8 +230,7 @@ export function ProjectHero({
     : sync.dot.color === 'red'
       ? {
           short: 'Sync problem', tone: 'text-fg-2',
-          // The REAL error, never a guess — surfaced verbatim when the engine
-          // gave one (error-message-standards.md).
+                // The engine's real error, never a guess.
           detail: sync.errorMessage
             ? `Sync isn't working. ${sync.errorMessage}`
             : "Sync isn't working.",
@@ -305,56 +240,37 @@ export function ProjectHero({
       ? {
           short: 'Sync stopped', tone: 'text-fg-dim',
           detail: 'Sync stopped — this project stays on your devices but no longer syncs between them.',
-          action: null, // Permanent tombstone: there is no Resume (spec §15).
+          action: null,  // permanent: no Resume
         }
     : sync.spaceId
       ? {
           short: 'Sync off', tone: 'text-fg-dim',
           detail: 'Sync is turned off — this project will sync once you turn it on in Settings.',
-          action: null, // The switch is global; it lives in Settings, not here.
+          action: null,  // the global switch lives in Settings
         }
       : {
-          // WHY "Not synced" (project-switcher-2#P2Q-1, "match"): the project switcher's pill
-          // says it for the same state; one project, one wording. The full sentence below
-          // still says it stays on this computer.
+                // Same wording as the project switcher's pill.
           short: 'Not synced', tone: 'text-fg-2',
           detail: 'This project stays on this computer until you turn on sync for it.',
-          // The action that had NO desktop home in the refresh-icon shape.
           action: { label: 'Turn on sync for this project', onClick: onTurnOnSync },
         };
 
   return (
-    // Stacks below 640px. Before the cog collapse the right column was shrink-0
-    // with two size="lg" buttons (~268px together), which on a 390px phone left
-    // the entire left column — name, path, sync strip, stats — about 34px wide.
-    // data-guide-anchor: the first-run tour's Projects stop rings this card
+        // Stacks below 640px. data-guide-anchor: the first-run tour rings this card.
     // once a project exists (a fresh install rings "Add a project" instead).
     <div className="layer-surface p-3 sm:p-5 flex flex-col gap-3 sm:gap-4" data-guide-anchor="project-hero">
-      {/* Top row: the content column, plus the narrow-only cog pinned right.
-          WHY the card is a COLUMN now (2026-08-06): New conversation moved to
-          the bottom-right, so the old left/right split stopped describing the
-          layout — the cog is the only thing still anchored top-right. */}
+            {/* Content column plus the narrow-only cog, top right. */}
       <div className="flex items-start justify-between gap-3">
-        {/* Content: eyebrow + name switcher + path/repo + description + stats.
-            `flex-1` is load-bearing: without it the column is sized by its
-            widest child's MAX-CONTENT width. A <textarea>'s max-content width is
-            its default ~20 `cols`, not its text, so opening the description
-            editor collapsed the whole column to the stats row's width (~333px)
-            and the editor re-wrapped 2 lines into 3. `flex-1` makes the width
-            the row's, so read and edit modes occupy the same box. */}
+                {/* flex-1 is load-bearing: without it the column sizes to max-content and opening the
+                    description <textarea> narrows it, re-wrapping the text. */}
         <div className="flex-1 min-w-0">
-        {/* SectionLabel: the design guide's section heading. */}
+                  {/* The design guide's section heading. */}
         <SectionLabel className="mb-1.5">
           Project
         </SectionLabel>
 
-        {/* Name as the switcher trigger. WHY: must NOT truncate — the user
-            explicitly called this out. whitespace-normal + break-words let long
-            project names wrap instead of clipping. */}
-        {/* Renaming swaps the heading itself for the field. WHY here and not on
-            an actions row (where it used to live): the rename target IS the
-            name, so editing it anywhere else made you look in two places at
-            once — and with the actions row gone there is nowhere else to put it. */}
+                  {/* Switcher trigger. The name wraps, never truncates. */}
+                  {/* Renaming swaps the heading itself for the field. */}
         {renaming ? (
           <TextInput
             size="sm"
@@ -383,9 +299,7 @@ export function ProjectHero({
           </Tooltip>
         )}
 
-        {/* Path + optional owner/name repo slug — both double as click targets
-            (Open in File Explorer / Open on GitHub), replacing the old
-            standalone buttons this row now subsumes. */}
+                  {/* Path and owner/name are both click targets. */}
         <div className="flex items-center gap-2 mt-1.5 min-w-0">
           <Tooltip text={canOpenInOs ? 'Open in File Explorer' : project.path}>
             <button
@@ -421,19 +335,10 @@ export function ProjectHero({
           )}
         </div>
 
-        {/* Description — the slot the sync strip used to occupy. Italic inside
-            curly quotes: it reads as the user's own words about the project
-            rather than as another piece of app chrome, and the quotes make an
-            empty-vs-set state legible without a label. Curly, matching the
-            stop-sync confirm copy below. */}
+                  {/* Description, in curly quotes and italics: the user's own words. */}
         {editingDesc ? (
-          // A Textarea, not a TextInput, so the editor occupies the SAME box as
-          // the text it replaces: the rendered description wraps inside
-          // max-w-[46rem], and a single-line input made the card jump on click
-          // and hid the tail of a long description behind a scroll. Same
-          // max-width, same text-sm, and autoGrowDesc sizes it to its content on
-          // mount and on every keystroke. Enter still COMMITS (matching rename)
-          // — the wrap is for layout parity, not for multi-line values.
+                      // A Textarea so the editor wraps like the text it replaces and the card does not
+                      // jump. Enter still commits.
           <Textarea
             ref={autoGrowDesc}
             value={descDraft}
@@ -441,21 +346,13 @@ export function ProjectHero({
             autoFocus
             aria-label="Project description"
             placeholder="What is this project?"
-            // WHY no hang and upright (close-session-friction proposal 13; Destin on Session
-            // details' identical box, close-session-1#CS-3: "a bit odd"): the -ml-2.5 pulled the
-            // box into the card's left margin, so its right edge stopped short, and the italics
-            // made the field read as the saved quote rather than a box you type in. Now the
-            // app's plain text box, inside the card's own margins. The saved description below
-            // keeps its quotes and italics.
+                          // A plain text box inside the card's margins (no hang, no italics).
             className="mt-1.5 w-full max-w-[46rem] overflow-hidden"
-            // Cap at the keystroke, not just on commit — PROJECT_DESCRIPTION_MAX
-            // is the shared source of truth (shared/artifacts/types.ts), not a
-            // re-typed 200 that could drift from the main-process limit.
+                          // Capped as typed, to the main process's own limit.
             maxLength={PROJECT_DESCRIPTION_MAX}
             onChange={(e) => { setDescDraft(e.target.value); fitDescHeight(e.currentTarget); }}
             onKeyDown={(e) => {
-              // preventDefault so Enter commits instead of inserting the newline
-              // a textarea would otherwise take.
+                              // Commit instead of inserting a newline.
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void commitDescription(); }
               if (e.key === 'Escape') { setDescDraft(description ?? ''); setEditingDesc(false); }
             }}
@@ -466,21 +363,14 @@ export function ProjectHero({
             <button
               type="button"
               onClick={() => setEditingDesc(true)}
-              // The saved description hangs into the card's margin so its WORDS line up with the
-              // name above (the read state, kept as approved). The box you type in no longer
-              // copies that (above), so a click now moves the words in by the box's padding —
-              // the same as Session details' note since close-session-2.
+                          // Hangs into the margin so the words line up with the name.
               className="mt-1.5 block text-left rounded-lg border border-transparent -ml-2.5 px-2.5 py-1.5 hover:bg-inset transition-colors max-w-[46rem]"
             >
               <span className="text-sm italic text-fg-dim">“{description}”</span>
             </button>
           </Tooltip>
         ) : (
-          // Dashed-outline add affordance, matching QuickChips' "+ Add Chip" and
-          // ModelPicker's freeform row. Bare hover-only text read as a label,
-          // not a control -- there was nothing to see until the cursor was
-          // already on it. WHY no -ml-2 hang any more (close-session-friction proposal 13): a
-          // control keeps the card's margins; the label now starts at the card's edge.
+                      // Dashed outline so it reads as a control, not a label.
           <button
             type="button"
             onClick={() => setEditingDesc(true)}
@@ -491,9 +381,7 @@ export function ProjectHero({
           </button>
         )}
 
-        {/* Stop-syncing confirm. Armed from the cog menu; the consequence copy
-            is far too long for a menu row, so it lands here where the sync
-            state it's about is already on screen. */}
+                  {/* Stop-syncing confirm: the consequence is too long for a menu row. */}
         {confirmingStop && (
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-red-400/40 px-3 py-2">
             <span className="text-2xs text-fg-dim max-w-[22rem]">
@@ -508,7 +396,7 @@ export function ProjectHero({
           </div>
         )}
 
-        {/* Stat row — dot-separated. */}
+                  {/* Counts. */}
         <div className="flex flex-wrap gap-4 mt-3 text-xs text-fg-muted">
           <span><b className="text-fg-2 font-semibold">{formatFileCount(stats.files, stats.filesTruncated)}</b> files</span>
           <span><b className="text-fg-2 font-semibold">{formatCount(stats.conversations)}</b> conversations</span>
@@ -518,8 +406,7 @@ export function ProjectHero({
 
         </div>
 
-        {/* Narrow-only cog, now top-right of the card (it used to sit beside
-            New conversation, which moved to the bottom). */}
+                {/* Narrow-only cog. */}
         {narrow && (
           <Tooltip text="Project settings">
             <button
@@ -539,25 +426,13 @@ export function ProjectHero({
         )}
       </div>
 
-      {/* Bottom row: management actions left, the primary action right
-          (2026-08-06 — New conversation moved down here from the top-right).
-          It renders unconditionally because New conversation always exists,
-          even when the actions cluster inside it does not. */}
+            {/* Management actions left, New conversation right (always rendered). */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        {/* Management actions (spec §4). The cluster renders at every width
-            because the sync pill lives in it and the readout is not a
-            desktop-only luxury — only the management BUTTONS stay behind the
-            narrow cog (see the `narrow` note above).
-            Rename = picker nickname only; the field itself renders up at the
-            heading (one rename UI at both widths). Remove hides for synced
-            projects (move-out-of-sync is a deferred flow). */}
+                {/* The cluster renders at every width because the sync pill is in it; only the
+                    management buttons move to the cog. Rename is a nickname; its field is at the heading. */}
         {(syncPill || !narrow) && (
           <div className="flex flex-wrap items-center gap-2">
-            {/* Sync pill — the old status strip compressed to its state word,
-                sitting left of Rename. The dot colour is the ONE sanctioned
-                status-colour use (sync-spaces rule). The refresh button is the
-                whole action surface for the two states that HAVE a refresh;
-                see the states note on `syncPill` above for the other three. */}
+                        {/* Sync pill; its popover carries the state's action. */}
             {syncPill && (
               <button
                 type="button"
@@ -566,24 +441,13 @@ export function ProjectHero({
                 aria-expanded={syncMenu.open}
                 aria-label={`Sync status: ${syncPill.short}`}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors ${
-                  // Rest is UNFILLED, exactly like the `secondary` Buttons beside
-                  // it, so hover has somewhere to go: hover fills to `bg-inset`.
-                  // Two earlier attempts were too subtle because both relied on
-                  // a relationship no theme guarantees -- `edge-dim -> edge` is
-                  // one 1px line, and `inset -> edge` asks a BORDER token to read
-                  // as a background, which in green/low-contrast themes it does
-                  // not. `transparent -> bg-inset` is the app's most-used hover
-                  // pair (82 sites) and is visible in every shipped theme.
-                  // Label colour deliberately untouched: Button.tsx's rule is
-                  // "hover is ALWAYS a background fade, the label stays crisp".
+                                  // Unfilled at rest; transparent → bg-inset is the hover that shows in every theme.
                   syncMenu.open
                     ? 'border-edge bg-well'
                     : 'border-edge-dim hover:bg-inset hover:border-edge'
                 }`}
               >
-                {/* Plain colored dot (2026-08-06 revert) — same shape as
-                    ProjectSwitcher's row dot, the one sanctioned status-color
-                    use in this project (sync-spaces.md). */}
+                                {/* Plain dot, as in ProjectSwitcher. */}
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
                     sync!.dot.color === 'green' ? 'bg-green-400'
@@ -599,37 +463,22 @@ export function ProjectHero({
                 Rename
               </Button>
             )}
-            {/* "Open in File Explorer" used to live here — it's now the path
-                line above (every width, not desktop-only). */}
-            {/* WHY danger-outline (spec decision 67): "Remove from YouCoded" and
-                "Stop syncing" used to look neutral and only turn red on hover.
-                These are consequential enough that hover is the wrong moment to
-                find that out, so they read as destructive at rest. "Rename"
-                above stays neutral — being the only non-red one is what makes
-                it read as the safe action. */}
+                        {/* danger-outline: destructive actions read as such at rest. */}
             {!narrow && (canRemove ? (
               <Button variant="danger-outline" size="sm" onClick={onRemove}>
                 Remove from YouCoded
               </Button>
             ) : syncedFolderName ? (
-              // Nothing here for a synced project. "Stop syncing" moved INTO the
-              // sync popover (2026-08-05) so every sync action lives behind the
-              // pill, and the bare "Sync stopped" text that used to sit here is
-              // gone — the pill states that two inches to the left, and printing
-              // it twice in one row reads as a rendering bug.
+                            // Synced: Stop syncing is in the pill's popover, which also states "stopped".
               null
             ) : (
-              // Kept — this explains why there is no Remove button, which is a
-              // different fact from the pill's sync state.
+                              // Explains why there is no Remove button.
               <span className="text-2xs text-fg-muted">Managed by sync</span>
             ))}
           </div>
         )}
 
-        {/* "Open repo" used to live in a right-hand column — it's now the
-            repo-slug link in the path/repo row above, at every width.
-            The ONE accent use in this hero. `sm:ml-auto` keeps it hard right
-            even when the actions cluster above is absent. */}
+                {/* sm:ml-auto keeps it right even without the actions cluster. */}
         <Button
           size="lg"
           className="w-full sm:w-auto sm:shrink-0 sm:ml-auto"
@@ -643,18 +492,14 @@ export function ProjectHero({
         <OverlayPanel
           ref={menu.menuRef}
           role="menu"
-          // L4, not the old hardcoded z-[9000]. That value existed only to clear
-          // ProjectView's z-[8000]; ProjectView is a z-40 screen now (change 26),
-          // so 9000 would float this kebab above every overlay in the app. L4
-          // matches the other portaled anchored menus (ContextMenu, Select).
+                    // The portaled-menu layer, not a hardcoded z-index.
           layer={4}
           className="overlay-no-drag fixed py-1"
           style={{ top: menu.pos.top, left: menu.pos.left, width: MENU_WIDTH, borderRadius: 'var(--radius-lg)' }}
         >
           {menuItems.map((item, i) => (
             <React.Fragment key={item.key}>
-              {/* Hairline above the destructive item so it can't be hit by
-                  muscle memory aimed at the row above it. */}
+                            {/* Keeps the destructive item from being hit by muscle memory. */}
               {item.danger && i > 0 && <div className="my-1 border-t border-edge-dim" />}
               <button
                 type="button"
@@ -672,13 +517,7 @@ export function ProjectHero({
         document.body,
       )}
 
-      {/* Sync popover — the status strip's full copy and its one action, moved
-          off the card and behind the pill. Portaled at L4 like the cog menu
-          above, so it can't be clipped by the hero's own box, and it renders at
-          EVERY width: this is the only place the red state's real error message
-          and the "Turn on sync" action exist, so hiding it on narrow would
-          strand them (narrow-viewport.md — never hide a control unless another
-          entry point exists). */}
+            {/* Sync popover, at every width: the only place for the real error and "Turn on sync". */}
       {syncPill && syncMenu.open && syncMenu.pos && createPortal(
         <OverlayPanel
           ref={syncMenu.menuRef}
@@ -687,8 +526,7 @@ export function ProjectHero({
           style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, width: SYNC_POPOVER_WIDTH, borderRadius: 'var(--radius-lg)' }}
         >
           <div className="flex items-center gap-1.5 mb-1.5">
-            {/* Same dot as the trigger — the popover header restates the pill,
-                so it must restate it with the same visual language. */}
+                          {/* Same dot as the pill. */}
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
                 sync!.dot.color === 'green' ? 'bg-green-400'
@@ -709,13 +547,7 @@ export function ProjectHero({
               {syncPill.action.label}
             </Button>
           )}
-          {/* Stop syncing — moved off the actions row so every sync action sits
-              behind the pill. Still consequence-gated: this ARMS the on-card
-              confirm rather than acting, because the confirm's copy is far too
-              long for a 288px popover. Hairline above it for the same reason the
-              cog menu has one — a destructive action must not be hit by muscle
-              memory aimed at the button above it. Absent once stopped: the
-              tombstone is permanent, there is nothing left to stop (spec §15). */}
+                    {/* Only arms the on-card confirm. Absent once stopped. */}
           {syncedFolderName && !sync?.stopped && (
             <>
               <div className="my-2.5 border-t border-edge-dim" />

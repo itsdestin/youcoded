@@ -1,26 +1,10 @@
-// HowContextWorksPopup — the shared "How context works" teaching popup (Task 4.3).
-// Opened from each Context-tab group's (i) info button; ProjectView maps the
-// clicked ContextScope to an initial tab. A centered L2 popup with a left nav
-// column (5 tabs) and a scrollable content column.
-//
-// Copy is ported (near-verbatim) from the prototype's INFO_TABS / INFO /
-// overviewContent / infoContent at
-// docs/archive/prototypes/2026-06-14-project-view-redesign.html.
-//
-// ICON SAFETY: the prototype had a render-crash bug from referencing an icon
-// name that wasn't in its shared lookup table. Here every icon is an inline SVG
-// component — there is NO shared name→path lookup that can throw on a missing
-// key. Each page header / nav row / overview row references a local component
-// directly, so an unknown tab id can never crash the render.
-//
-// NO ●◐○ status glyphs — timing is spelled out in plain words, the same
-// vocabulary ContextTab uses (Always / Always · everywhere / When editing… /
-// On recall / Index).
+// HowContextWorksPopup — the "How context works" teaching popup, opened from a Context-tab
+// group's (i) button: a page list beside the chosen page. Timing is spelled out in words, the
+// same vocabulary ContextTab uses.
 import React, { useState } from 'react';
 import { Dialog, SectionLabel } from '../ui';
 
-// The five teaching topics. `overview` is the broad→specific stack; the other
-// four are per-kind deep dives.
+// `overview` is the broad→specific stack; the other four are per-kind deep dives.
 type InfoTabId = 'overview' | 'claude' | 'agents' | 'rules' | 'memory';
 
 interface HowContextWorksPopupProps {
@@ -28,9 +12,7 @@ interface HowContextWorksPopupProps {
   onClose: () => void;
 }
 
-// ── Inline icons (no shared lookup table — see ICON SAFETY note above) ──────
-// Every icon is a standalone component; referencing one is a compile-time check,
-// not a runtime string lookup, so a missing icon can never throw at render.
+// ── Inline icons ─────────────────────────────────────────────────────────────
 type IconProps = { size?: number };
 
 function LayoutIcon({ size = 16 }: IconProps) {
@@ -100,10 +82,8 @@ function InfoIcon({ size = 16 }: IconProps) {
   );
 }
 
-// (local CloseIcon removed — the header ✕ is now the shared <CloseButton /> primitive.)
 
-// Per-tab nav metadata. The `icon` is a component (not a string), so the nav can
-// never reference an undefined icon.
+// Per-tab nav metadata.
 const INFO_TABS: { id: InfoTabId; label: string; Icon: React.ComponentType<IconProps> }[] = [
   { id: 'overview', label: 'Overview', Icon: LayoutIcon },
   { id: 'claude', label: 'CLAUDE.md', Icon: DocIcon },
@@ -114,7 +94,7 @@ const INFO_TABS: { id: InfoTabId; label: string; Icon: React.ComponentType<IconP
 
 // ── Reusable sub-components for the topic pages ─────────────────────────────
 
-// SectionLabel: the design guide's section heading. Was the prototype's `.lbl`.
+// The design guide's section heading.
 function MicroLabel({ children }: { children: React.ReactNode }) {
   return <SectionLabel>{children}</SectionLabel>;
 }
@@ -139,15 +119,14 @@ function TopicPage({ data }: { data: TopicPageData }) {
           <Icon size={20} />
         </span>
         <div className="min-w-0">
-          {/* WHY 16px medium (the heading ladder's Large; final review F16): it was 18px semibold,
-              bigger than the popup's own 16px title. */}
+                {/* text-base: it must not be bigger than the popup's title. */}
           <h3 className="text-base font-medium text-fg leading-tight font-mono">{data.heading}</h3>
           <p className="text-xs text-fg-muted mt-0.5">{data.tag}</p>
         </div>
       </div>
 
       {/* Facts strip: Scope · When it loads · Lives at */}
-      {/* WHY no line under it (guide "Card levels": no line crosses a popup) — spacing separates. */}
+            {/* No divider: no line crosses a popup. */}
       <div className="flex flex-wrap gap-x-6 gap-y-2 mb-5">
         {data.facts.map(([label, value]) => (
           <div key={label}>
@@ -169,8 +148,7 @@ function TopicPage({ data }: { data: TopicPageData }) {
       {data.example && (
         <>
           <MicroLabel>Example</MicroLabel>
-          {/* WHY a frame around the <pre> (2026-10-15, the one scroll fade): the fade is a mask,
-              so on the box itself it would fade the border and fill too; only the text fades. */}
+                    {/* The scroll fade is a mask, so the frame sits outside the <pre> or it would fade too. */}
           <div className="bg-inset border border-edge-dim rounded-lg overflow-hidden mt-1.5">
             <pre className="scroll-mask-x p-3 text-xs font-mono text-fg-2 overflow-x-auto whitespace-pre leading-relaxed mb-0">
               {data.example}
@@ -182,7 +160,7 @@ function TopicPage({ data }: { data: TopicPageData }) {
   );
 }
 
-// ── Topic page data (copy ported from the prototype's INFO map) ─────────────
+// ── Topic page data ──────────────────────────────────────────────────────────
 const CLAUDE_PAGE: TopicPageData = {
   Icon: DocIcon,
   heading: 'CLAUDE.md',
@@ -243,7 +221,7 @@ const RULES_PAGE: TopicPageData = {
     ['What it is', 'Focused instruction files that apply conditionally. Each can target a path — for example, “only when editing files under app/**”.'],
     ['Why they help', 'They keep your always-on instructions short while deep guidance stays on tap exactly when it’s needed.'],
   ],
-  // The globs: frontmatter is what makes a rule conditional — load-bearing copy.
+    // The globs: frontmatter is what makes a rule conditional — keep it in the example.
   example: [
     '---',
     'description: Android runtime constraints',
@@ -265,9 +243,8 @@ const MEMORY_PAGE: TopicPageData = {
     ['When it loads', 'Recalled when relevant'],
     ['Index', 'MEMORY.md'],
   ],
-  // Bakes in the verified memory behavior: project-scoped (no global memory),
-  // agent-decided storage of durable/non-obvious facts, automatic recall via the
-  // MEMORY.md index loaded each conversation — NOT a user-driven search.
+    // Memory is project-scoped, stored at the assistant's discretion and recalled through the
+    // MEMORY.md index loaded each conversation — not a user search.
   secs: [
     ['What it is', 'Short notes Claude saves so it doesn’t re-learn things each time — your preferences, decisions you’ve made, and recurring gotchas. One fact per file.'],
     ['How Claude saves them', 'Claude decides what’s worth keeping — usually something durable it couldn’t just re-read from your code or history. You don’t have to ask; it writes the note and lists it in an index (MEMORY.md).'],
@@ -285,16 +262,13 @@ const MEMORY_PAGE: TopicPageData = {
 };
 
 // ── Overview page: the broad→specific load stack + "more specific wins" ──────
-// Each row: icon + label + mono path + plain-text load timing. Connected
-// top-to-bottom with ↓ separators.
 interface OverviewLayer {
   Icon: React.ComponentType<IconProps>;
   label: string;
   path: string;
   timing: string;
 }
-// WHY the labels: renamed with the tab ("Instructions & memories") so the
-// overview's vocabulary matches what the user just clicked.
+// Labels match the "Instructions & memories" tab.
 const OVERVIEW_LAYERS: OverviewLayer[] = [
   { Icon: GlobeIcon, label: 'Global instructions', path: '~/.claude/CLAUDE.md', timing: 'Always · every project' },
   { Icon: DocIcon, label: 'Project instructions', path: 'CLAUDE.md · AGENTS.md', timing: 'Always · this folder · overrides global' },
@@ -305,8 +279,7 @@ const OVERVIEW_LAYERS: OverviewLayer[] = [
 function OverviewPage() {
   return (
     <div>
-      {/* WHY no second "How context works" heading: the popup's own title already says it
-          (final review F16 — it was an 18px heading repeating the title). */}
+            {/* No second heading: the popup title already says it. */}
       <p className="text-xs text-fg-muted mb-4">
         Everything Claude reads before it starts — and which wins when they disagree.
       </p>
@@ -356,8 +329,7 @@ function OverviewPage() {
   );
 }
 
-// Render the page for a given tab. A switch with a default fallback so EVERY tab
-// id resolves to a real page — no undefined-icon path can throw.
+// Every tab id resolves to a page.
 function renderPage(tab: InfoTabId): React.ReactNode {
   switch (tab) {
     case 'overview':
@@ -371,8 +343,7 @@ function renderPage(tab: InfoTabId): React.ReactNode {
     case 'memory':
       return <TopicPage data={MEMORY_PAGE} />;
     default:
-      // Defensive fallback — an unexpected id renders the Overview rather than
-      // crashing. (Reachable only if a future caller passes a bad id.)
+            // An unknown id renders the Overview rather than crashing.
       return <OverviewPage />;
   }
 }
@@ -380,11 +351,7 @@ function renderPage(tab: InfoTabId): React.ReactNode {
 export function HowContextWorksPopup({ initialTab, onClose }: HowContextWorksPopupProps) {
   const [activeTab, setActiveTab] = useState<InfoTabId>(initialTab);
 
-  // WHY the shared popup (final review F16; decisions "Popup and side-panel titles", "Closing
-  // popups"): this was hand-built — its own header with a full-width line under it and its own
-  // Esc handling. The shared Dialog draws the 16px title, the ✕ and the tapered line, and owns
-  // Esc. Its two-pane body (a page list beside the page) is the `wide` size Assistant settings
-  // uses, with the body laid out here (scrollBody off), like that window.
+    // The shared Dialog owns the title, ✕ and Esc; the two-pane body scrolls itself.
   return (
     <Dialog
       open
@@ -396,16 +363,10 @@ export function HowContextWorksPopup({ initialTab, onClose }: HowContextWorksPop
       screen="projects/context/how"
     >
         {/* Body: left nav + scrollable content */}
-        {/* Stacks below 640px: a shrink-0 190px nav beside content in a 367px
-            panel left ~176px for the column, ~136px after its own padding.
-            Narrow turns the nav into a horizontal scroll strip on top. */}
+              {/* Below 640px the nav becomes a horizontal strip on top; beside the page it left ~136px. */}
         <div className="flex-1 flex flex-col sm:flex-row min-h-0 gap-2 sm:gap-0">
           {/* Left nav column */}
-          {/* WHY no border-b on narrow: a line across the popup (guide "Card levels"). */}
-          {/* WHY scroll-mask on an inner box (2026-10-15, the one scroll fade): it fades whichever
-              way this nav scrolls — sideways as the phone strip, down as the desktop column. The
-              divider stays on the outer box, because the fade is a mask and would otherwise fade
-              the divider line at its ends too. */}
+                  {/* The scroll fade is a mask: it goes on an inner box so the divider is not faded. */}
           <div className="w-full sm:w-[190px] shrink-0 sm:border-r border-edge-dim flex min-h-0">
           <aside className="scroll-mask flex-1 min-w-0 min-h-0 p-2 flex flex-row sm:flex-col gap-1 overflow-x-auto sm:overflow-x-visible overflow-y-auto no-scrollbar sm:[scrollbar-width:auto]">
             {INFO_TABS.map((t) => {
@@ -415,8 +376,7 @@ export function HowContextWorksPopup({ initialTab, onClose }: HowContextWorksPop
                 <button
                   key={t.id}
                   type="button"
-                  // shrink-0 + whitespace-nowrap so the tabs scroll horizontally
-                  // as a strip on narrow instead of squashing.
+                                // Keeps the tabs a scrolling strip on narrow.
                   className={`w-auto sm:w-full shrink-0 whitespace-nowrap text-left flex items-center gap-2.5 px-3 py-2 rounded-md text-sm-tight transition-colors ${
                     active
                       ? 'bg-inset text-fg font-medium'
