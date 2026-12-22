@@ -613,6 +613,7 @@ export class MeshProject {
   private tmpCounter = 0;
   /** Write one blob into the folder atomically: temp file in our own folder (same file system), then rename. */
   private async writeBlob(rel: string, oid: string, mode: string): Promise<void> {
+    await this.assertPlainPath(rel); // WHY here and not only at the callers: one caller (a copy coming back into view) did not check, and a link would send the write outside the project
     const bytes = (await this.sgit.bytes(['cat-file', 'blob', oid])).out;
     const tmpDir = path.join(this.meshDir, 'tmp');
     await this.rootStill(); await this.gone(() => ensureDirOne(tmpDir));
