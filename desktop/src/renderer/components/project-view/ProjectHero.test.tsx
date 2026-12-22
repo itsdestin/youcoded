@@ -184,6 +184,21 @@ describe('ProjectHero on desktop', () => {
     expect(screen.getByText('Cancel')).toBeTruthy();
   });
 
+  it("shows the computer's own reason when stopping is refused", async () => {
+    const said: string[] = []; const hear = (e: Event) => said.push((e as CustomEvent).detail.message);
+    window.addEventListener('youcoded:notice', hear);
+    (window as any).claude.syncSpaces = { ...(window as any).claude.syncSpaces, stopProject: async () => ({ ok: false, error: 'Not now. Try again.' }) };
+    renderHero({
+      canRemove: false, syncedFolderName: 'proj',
+      sync: { dot: { color: 'green' }, spaceId: 'project:proj', lastSynced: null, errorMessage: null, stopped: false },
+    } as any);
+    fireEvent.click(screen.getByLabelText('Sync status: Synced'));
+    fireEvent.click(screen.getByText('Stop syncing'));
+    fireEvent.click(screen.getAllByText('Stop syncing').at(-1)!);
+    await vi.waitFor(() => expect(said).toEqual(['Not now. Try again.']));
+    window.removeEventListener('youcoded:notice', hear);
+  });
+
   // A stopped project is a permanent tombstone — never re-offer the action.
   it('hides Stop syncing once the project is already stopped', () => {
     renderHero({

@@ -1,7 +1,7 @@
 // ProjectHero — the top card of Project View: the project name (opens the switcher; it wraps,
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
-import { announceFailed } from '../../utils/announce';
+import { announce, announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
@@ -54,10 +54,12 @@ function refused(r: unknown): { yes: boolean; why?: unknown } {
   if (r && typeof r === 'object' && (r as { ok?: unknown }).ok === false) return { yes: true, why: (r as { error?: unknown }).error };
   return { yes: false };
 }
-async function reportOutcome(what: string, call: Promise<unknown> | undefined, rejectionIsFailure: boolean): Promise<void> {
+/** `sayWhy`: the computer's refusals for this call are written for the person, so show them as they are. */
+async function reportOutcome(what: string, call: Promise<unknown> | undefined, rejectionIsFailure: boolean, sayWhy = false): Promise<void> {
   try {
     const r = refused(await call);
-    if (r.yes) announceFailed(what, r.why);
+    if (r.yes && sayWhy && typeof r.why === 'string') announce(r.why, { durationMs: 5000 });
+    else if (r.yes) announceFailed(what, r.why);
   } catch (e) {
     if (rejectionIsFailure) announceFailed(what, e);
     else console.warn(`[project-hero] ${what}: the call rejected (the change may still have been saved locally):`, e);
@@ -189,7 +191,7 @@ export function ProjectHero({
   const commitStop = async () => {
     setConfirmingStop(false);
     if (!syncedFolderName) return;
-    await reportOutcome('stop syncing this project', (window.claude as any).syncSpaces.stopProject?.(syncedFolderName), false);
+    await reportOutcome('stop syncing this project', (window.claude as any).syncSpaces.stopProject?.(syncedFolderName), false, true);
     onRenamed(); // optimistic refresh; a Personal `synced` event also refreshes
   };
 
