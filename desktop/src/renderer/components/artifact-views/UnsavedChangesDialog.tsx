@@ -58,8 +58,10 @@ function UnsavedChangesDialog({
  * pane, where the corresponding banner is showing).
  */
 export function useUnsavedGuard(
-  handleRef: React.RefObject<ActiveArtifactHandle | null>,
-  fileName: string
+  handleRef: React.RefObject<Pick<ActiveArtifactHandle, 'autosaves' | 'editing' | 'dirty' | 'saveEdit' | 'cancelEdit'> | null>,
+  fileName: string,
+  /** The editor lives inside the Projects screen. */
+  inProjects = false
 ): { guard: (action: () => void) => void; dialog: React.ReactNode } {
   const [pending, setPending] = useState<(() => void) | null>(null);
   const pendingRef = useRef<(() => void) | null>(null);
@@ -80,9 +82,9 @@ export function useUnsavedGuard(
   // in HeaderBar/OverflowMenu, session switching in App) — they cannot see
   // the handle, but they must not silently discard a dirty draft either.
   useEffect(() => {
-    registerDirtyEditorGuard(guard);
+    registerDirtyEditorGuard(guard, inProjects);
     return () => unregisterDirtyEditorGuard(guard);
-  }, [guard]);
+  }, [guard, inProjects]);
 
   // The Office half of the guard alone, for routes that switch the panel's file directly (a chat
   // file link, a tool card): save an Office edit first, never ask (dirty-editor-guard.ts).

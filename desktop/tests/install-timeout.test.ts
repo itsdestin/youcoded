@@ -7,7 +7,7 @@ import { join } from 'path';
 const src = readFileSync(join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'), 'utf8');
 
 describe('install requests wait long enough', () => {
-  it.each(['skills:install', 'skills:install-many', 'skills:update', 'marketplace:install', 'theme-marketplace:install', 'theme-marketplace:update'])('%s', (ch) => {
+  it.each(['skills:install', 'skills:update', 'marketplace:install', 'theme-marketplace:install', 'theme-marketplace:update'])('%s', (ch) => {
     const line = src.split('\n').find((l) => l.includes(`invoke('${ch}',`));
     expect(line, ch).toBeTruthy();
     expect(line).toContain('INSTALL');

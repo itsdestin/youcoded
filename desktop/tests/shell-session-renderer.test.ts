@@ -14,7 +14,7 @@
 // 2026-09-16): they are ast-grep rules in youcoded-dev's scripts/ast-grep/rules/ —
 // shell-session-view-forced, shell-session-view-toggle-hidden,
 // shell-session-no-claude-ui, shell-session-permission-cycle-guarded,
-// runtime-union-has-no-shell and session-strip-runtime-never-shell.
+// and runtime-union-has-no-shell.
 import { describe, it, expect } from 'vitest';
 import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
 import { modelChipFor, supportsAliasCycling } from '../src/renderer/components/model-chip';

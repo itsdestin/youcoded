@@ -51,7 +51,7 @@ const FALLBACK_DIR = ['.youcoded', 'loose-file-comments'];
 // 1 — high): `resolveWatchTarget`'s own native-format branch, below, is the
 // one entry point in this module that reads bytes-adjacent state (it starts
 // a live filesystem watch) for a no-`projectRoot` absolute path — the SAME
-// authority `doc-comments-dispatch.ts`'s `resolveDocxTarget`/`resolveXlsxTarget`/
+// authority `doc-comments-dispatch.ts`'s `resolveTarget`/
 // `listNativeComments` already gate a raw-byte read on (`authorizeBytesRead`,
 // `read-service.ts`), reused here rather than re-derived, so a watch can
 // never authorize a path a read would refuse.
@@ -786,7 +786,7 @@ export async function resolveSourceFilePath(args: {
  * (outside the project, doesn't exist, not absolute with no project root),
  * this returns `null` (never "native") rather than surfacing that refusal
  * itself — every caller below still runs its OWN resolve step right
- * afterward (inside `addComment`/`addNativeDocxComment`/etc.) and produces
+ * afterward (inside `addComment`/`nativeComments.add`/etc.) and produces
  * the exact same typed refusal it always did. This function's only job is
  * picking the RIGHT dispatch branch; it authorizes nothing on its own, and
  * path containment is still checked exactly where it already was.

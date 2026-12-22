@@ -3273,3 +3273,8 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
 ::highlight(ref-source-flash) {
   background-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
+
+/* A window narrower than any phone (the 320px buddy): a popup's title wraps instead of being cut off. */
+@media (max-width: 340px) {
+  .dialog-header h2 { white-space: normal; overflow-wrap: break-word; }
+}

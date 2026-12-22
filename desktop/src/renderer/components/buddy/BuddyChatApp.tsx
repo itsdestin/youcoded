@@ -3,6 +3,7 @@ import { ThemeProvider } from '../../state/theme-context';
 import { ChatProvider } from '../../state/chat-context';
 import { BuddyChat } from './BuddyChat';
 import { AgyNoticeDialog } from '../AgyNoticeDialog';
+import { EscCloseProvider } from '../../hooks/use-esc-close';
 
 type Phase = 'enter' | 'exit' | 'pre' | 'resize-out' | 'resize-in';
 
@@ -48,6 +49,8 @@ export function BuddyChatApp({ seed }: { seed?: React.ReactNode } = {}) {
   }, []);
 
   return (
+    // Escape closes the top popup first; BuddyChat hides the window only when nothing took the key.
+    <EscCloseProvider>
     <ThemeProvider>
       {/* ChatProvider: this window's own chat store — it does NOT share the main window's. */}
       <ChatProvider>
@@ -64,5 +67,6 @@ export function BuddyChatApp({ seed }: { seed?: React.ReactNode } = {}) {
         <AgyNoticeDialog />
       </ChatProvider>
     </ThemeProvider>
+    </EscCloseProvider>
   );
 }
