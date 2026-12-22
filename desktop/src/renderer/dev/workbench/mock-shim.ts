@@ -4359,8 +4359,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
 
   return {
     // Marketplace feedback (overhaul §1.7). PARTIAL on purpose: only these three
-    // are hand-written; `install`, `rate`, `deleteRating`, `likeTheme` and
-    // `report` keep falling through to the catch-all, because withCatchAll takes
+    // are hand-written; `install`, `likeTheme` and
+    // `reportItem` keep falling through to the catch-all, because withCatchAll takes
     // from `impl` only the keys it hasOwnProperty — a partial namespace does not
     // shadow the rest.
     //

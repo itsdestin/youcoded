@@ -2475,15 +2475,9 @@ export function installShim(): void {
     marketplaceApi: {
       install: (pluginId: string): Promise<ApiResult<unknown>> =>
         invoke('marketplace:install', { pluginId }, INSTALL),
-      // WHY: pass input flat so Android handler reaches payload.plugin_id directly,
-      // not payload.input.plugin_id — consistent with all other shim call sites.
-      rate: (input: { plugin_id: string; stars: 1 | 2 | 3 | 4 | 5; review_text?: string }): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:rate', input),
-      deleteRating: (pluginId: string): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:rate:delete', { pluginId }),
       likeTheme: (themeId: string): Promise<ApiResult<unknown>> =>
         invoke('marketplace:theme:like', { themeId }),
-      // WHY: pass input flat — same rationale as rate above.
+      // WHY flat: the host reads payload.plugin_id, not payload.input.plugin_id.
       thumb: (input: { plugin_id: string; value: 'up' | 'down' | null }): Promise<ApiResult<unknown>> =>
         invoke('marketplace:thumb', input),
       // WHY the object wrapper: every shim call sends an OBJECT payload, and the
@@ -2494,9 +2488,6 @@ export function installShim(): void {
         invoke('marketplace:thumb:get', { plugin_id: pluginId }),
       comment: (input: { plugin_id: string; text: string }): Promise<ApiResult<unknown>> =>
         invoke('marketplace:comment', input),
-      // WHY: pass input flat — same rationale as rate above.
-      report: (input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:report', input),
       reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
         invoke('marketplace:report-item', input),
     },

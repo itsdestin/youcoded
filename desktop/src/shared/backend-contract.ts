@@ -800,13 +800,10 @@ export const IPC = {
   SOCIAL_PRESENCE_SEND: 'social:presence-send',
   SOCIAL_PRESENCE_EVENT: 'social:presence-event',
   MARKETPLACE_INSTALL: 'marketplace:install',
-  MARKETPLACE_RATE: 'marketplace:rate',
-  MARKETPLACE_RATE_DELETE: 'marketplace:rate:delete',
   MARKETPLACE_THUMB: 'marketplace:thumb',
   MARKETPLACE_THUMB_GET: 'marketplace:thumb:get',
   MARKETPLACE_COMMENT: 'marketplace:comment',
   MARKETPLACE_THEME_LIKE: 'marketplace:theme:like',
-  MARKETPLACE_REPORT: 'marketplace:report',
   // Report a marketplace item itself (a skill, plugin or theme), not a review (deck iphone-app-store Q-5,
   // Destin 2026-12-12 "with-report"; Apple asks every app with other people's content for one).
   MARKETPLACE_REPORT_ITEM: 'marketplace:report-item',
@@ -1307,17 +1304,11 @@ interface ClaudeApi {
     onPresenceEvent: (cb: (ev: { type: string; [k: string]: unknown }) => void) => () => void;
   };
   // Fix: expose marketplaceApi on Window.claude so Tasks 9-12 can call install,
-  // rate, deleteRating, likeTheme, and report without (window as any) casts.
+  // likeTheme and reportItem without (window as any) casts.
   // Shape mirrors preload.ts — all methods return ApiResult<T> so callers can
   // distinguish 403 install-gate errors from generic failures.
   marketplaceApi: {
     install(pluginId: string): Promise<ApiResult<void>>;
-    rate(input: {
-      plugin_id: string;
-      stars: 1 | 2 | 3 | 4 | 5;
-      review_text?: string;
-    }): Promise<ApiResult<{ hidden: boolean }>>;
-    deleteRating(pluginId: string): Promise<ApiResult<void>>;
     likeTheme(themeId: string): Promise<ApiResult<{ liked: boolean }>>;
     /** Marketplace overhaul: one-tap vote. Returns the plugin's NEW totals
      *  with the write, so the button moves the number without re-fetching
@@ -1326,11 +1317,6 @@ interface ClaudeApi {
     /** The caller's own vote, so the buttons don't forget it between visits. */
     myThumb(pluginId: string): Promise<ApiResult<{ vote: 'up' | 'down' | null; thumbs_up: number; thumbs_down: number }>>;
     comment(input: { plugin_id: string; text: string }): Promise<ApiResult<{ id: string; hidden: boolean }>>;
-    report(input: {
-      rating_user_id: string;
-      rating_plugin_id: string;
-      reason?: string;
-    }): Promise<ApiResult<void>>;
     /** Report a marketplace item itself (POST /reports/item). */
     reportItem(input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<void>>;
   };

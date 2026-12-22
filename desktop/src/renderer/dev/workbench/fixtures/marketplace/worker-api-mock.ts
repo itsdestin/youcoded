@@ -1,5 +1,5 @@
 // The workbench's stand-in for the YouCoded Worker (the Cloudflare backend
-// behind install counts, ratings, thumbs and comments).
+// behind install counts, thumbs and comments).
 //
 // WHY: the stats/ratings code talks to the Worker with plain `fetch`, not
 // through `window.claude`, so the mock shim could not intercept it — every
@@ -44,7 +44,6 @@ export function installWorkerApiMock(): void {
       if (new URLSearchParams(window.location.search).get('statsFail')) return new Response('down', { status: 503 });
       return json({ generated_at: Math.floor(Date.now() / 1000), plugins: stats, themes: { 'golden-sunbreak': { likes: 41, installs: 512 }, 'meadow-mist': { likes: 88, installs: 1240 }, 'halftone-dimension': { likes: 120, installs: 87 } } });
     }
-    if (path.startsWith('/ratings/') && method === 'GET') return json({ ratings: [] });
     if (path.startsWith('/comments/') && method === 'GET') {
       const id = decodeURIComponent(path.slice('/comments/'.length));
       // `total` mirrors the Worker (2026-09-01): the full visible count beside

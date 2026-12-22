@@ -90,28 +90,21 @@ describe('skills:update from a phone', () => {
   });
 });
 
-describe('rate, vote, comment, report and the install count from a phone, as the owner', () => {
+describe('vote, comment and the install count from a phone, as the owner', () => {
   it('the write channels reach the owner\'s signed-in client; config and the file viewer stay refused', async () => {
     const client: any = {
-      postRating: vi.fn(async () => ({ ok: true })), deleteRating: vi.fn(async () => ({ ok: true })),
       setThumb: vi.fn(async () => ({ vote: 1, thumbs_up: 3, thumbs_down: 0, extra: 'dropped' })), getThumb: vi.fn(async () => ({ vote: 0, thumbs_up: 3, thumbs_down: 0 })),
       postComment: vi.fn(async () => ({ id: 'c1', hidden: false, leak: 'x' })), toggleThemeLike: vi.fn(async () => ({ liked: true })),
-      postReport: vi.fn(async () => ({ ok: true })), postInstall: vi.fn(async () => ({ ok: true })),
+      postInstall: vi.fn(async () => ({ ok: true })),
     };
     bindAccountDeps({ store: {} as any, client, installedSkillSource: null });
-    expect(await phone('marketplace:rate', { pluginId: 'p', rating: 5 })).toMatchObject({ reply: true });
-    expect(client.postRating).toHaveBeenCalledWith({ pluginId: 'p', rating: 5 });
-    await phone('marketplace:rate:delete', { pluginId: 'p' });
-    expect(client.deleteRating).toHaveBeenCalledWith('p');
     expect(await phone('marketplace:thumb', { plugin_id: 'p', value: 1 })).toMatchObject({ reply: true });
     expect(await phone('marketplace:thumb:get', { plugin_id: 'p' })).toMatchObject({ reply: true });
     expect(await phone('marketplace:comment', { plugin_id: 'p', body: 'nice' })).toMatchObject({ reply: true });
     expect(client.postComment).toHaveBeenCalled();
     await phone('marketplace:theme:like', { themeId: 't' });
     expect(client.toggleThemeLike).toHaveBeenCalledWith('t');
-    // R6-3: the Report button and the install count (the old refusals are gone)
-    expect(await phone('marketplace:report', { rating_user_id: 'u', rating_plugin_id: 'p', reason: 'spam' })).toMatchObject({ reply: true });
-    expect(client.postReport).toHaveBeenCalledWith({ rating_user_id: 'u', rating_plugin_id: 'p', reason: 'spam' });
+    // The install count
     expect(await phone('marketplace:install', { pluginId: 'p' })).toMatchObject({ reply: true });
     expect(client.postInstall).toHaveBeenCalledWith('p');
     for (const name of ['marketplace:read-component']) {

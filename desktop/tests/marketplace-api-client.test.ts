@@ -40,7 +40,7 @@ describe("MarketplaceApiClient", () => {
   it("throws typed error on 403 install-gate", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ message: "must install plugin before rating" }), { status: 403 }));
     const client = createMarketplaceApiClient({ host: HOST, getToken: () => "T" });
-    await expect(client.postRating({ plugin_id: "x", stars: 5 })).rejects.toMatchObject({ status: 403 });
+    await expect(client.postComment({ plugin_id: "x", text: "hi" })).rejects.toMatchObject({ status: 403 });
   });
 
   it("starts device-code flow unauthenticated", async () => {
@@ -57,45 +57,6 @@ describe("MarketplaceApiClient", () => {
     const client = createMarketplaceApiClient({ host: HOST, getToken: () => null });
     const out = await client.authPoll("d");
     expect(out.status).toBe("pending");
-  });
-
-  it("listRatings fetches GET /ratings/:plugin_id without auth", async () => {
-    const mockRating = {
-      id: "github:42:my-plugin",
-      user_id: "github:42",
-      user_login: "alice",
-      user_avatar_url: "https://avatars.githubusercontent.com/u/42",
-      stars: 5,
-      review_text: "Great plugin!",
-      created_at: 1712880000,
-    };
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ratings: [mockRating] })));
-    const client = createMarketplaceApiClient({ host: HOST, getToken: () => null });
-    const out = await client.listRatings("my-plugin");
-
-    // Verify URL uses the encoded plugin id
-    expect(fetchMock).toHaveBeenCalledWith(
-      `${HOST}/ratings/my-plugin`,
-      expect.objectContaining({ method: "GET" })
-    );
-    // Verify no Authorization header is set (unauthenticated endpoint)
-    const callArgs = fetchMock.mock.calls[0][1] as RequestInit;
-    expect((callArgs.headers as Record<string, string>)?.Authorization).toBeUndefined();
-    // Verify response shape
-    expect(out.ratings).toHaveLength(1);
-    expect(out.ratings[0]).toMatchObject({ user_login: "alice", stars: 5, review_text: "Great plugin!" });
-  });
-
-  it("listRatings forwards the AbortSignal to fetch", async () => {
-    // Verify that when a signal is passed, it reaches fetch — this is the load-bearing
-    // fix for the fake-abort bug where controller.abort() was called but signal was never wired.
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ratings: [] })));
-    const client = createMarketplaceApiClient({ host: HOST, getToken: () => null });
-    const controller = new AbortController();
-    await client.listRatings("my-plugin", controller.signal);
-
-    const callArgs = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(callArgs.signal).toBe(controller.signal);
   });
 
   // Accounts Phase 1: profile/handle/account/logout endpoints on the Worker.

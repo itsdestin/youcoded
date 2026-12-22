@@ -59,30 +59,6 @@ export interface CommentEntry {
   created_at: number;
 }
 
-// Shape of a single rating entry from GET /ratings/:plugin_id
-export interface RatingEntry {
-  /** Composite key: "<user_id>:<plugin_id>" */
-  id: string;
-  /** GitHub user id string, e.g. "github:123456" */
-  user_id: string;
-  user_login: string;
-  user_avatar_url: string;
-  stars: number;
-  review_text: string | null;
-  /** Unix timestamp in seconds */
-  created_at: number;
-}
-
-export interface ListRatingsResponse {
-  ratings: RatingEntry[];
-}
-
-export interface PostRatingInput {
-  plugin_id: string;
-  stars: 1 | 2 | 3 | 4 | 5;
-  review_text?: string;
-}
-
 // ── Social graph (accounts Phase 2) — snake_case wire shapes from GET/POST /social/* ──
 // A minimal public card. handle/avatar_url may be null (handle unclaimed;
 // GitHub always sets an avatar, but the column is nullable so we mirror it).
@@ -167,19 +143,11 @@ export interface MarketplaceApiClient {
   /** Invalidate EVERY session of this account server-side (POST /auth/logout-all, 204). Throws MarketplaceApiError (404 = server too old to have it). */
   logoutAll(): Promise<void>;
   postInstall(pluginId: string): Promise<void>;
-  postRating(input: PostRatingInput): Promise<{ hidden: boolean }>;
-  deleteRating(pluginId: string): Promise<void>;
   toggleThemeLike(themeId: string): Promise<{ liked: boolean }>;
-  postReport(input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<void>;
   /** Report a marketplace item itself (skill, plugin or theme). */
   postItemReport(input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<void>;
-  /** Fetch all visible ratings for a plugin. Unauthenticated; newest-first, LIMIT 50.
-   *  Pass an AbortSignal to cancel in-flight requests on unmount or refresh. */
-  listRatings(pluginId: string, signal?: AbortSignal): Promise<ListRatingsResponse>;
-
   // ── Marketplace overhaul (2026-08-27) — thumbs + comments. Both auth'd; thumbs
-  //    additionally require a prior install (same rule as ratings today, so
-  //    strangers can't game the number). ──
+  //    additionally require a prior install, so strangers can't game the number. ──
   /** `total` is the full visible count; the list itself is capped at the 50
    *  most recent. Optional because the Worker and the app deploy separately —
    *  an older Worker sends only `comments`, and the app must not break on it. */
@@ -252,7 +220,7 @@ export function createMarketplaceApiClient(opts: {
 }): MarketplaceApiClient {
   const { host, getToken } = opts;
 
-  // signal is threaded through only for endpoints that need cancellation (e.g. listRatings).
+  // signal is threaded through only for endpoints that need cancellation.
   // Other methods can opt-in later without changing callers.
   async function request<T>(path: string, init: RequestInit & { auth?: boolean; signal?: AbortSignal } = {}): Promise<T> {
     const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as Record<string, string>) };
@@ -318,7 +286,7 @@ export function createMarketplaceApiClient(opts: {
         auth: true,
       }),
     // Void endpoints: 204 No Content. request() tolerates empty bodies (res.json().catch → {}),
-    // so the same pattern as postInstall/deleteRating works — discard the return.
+    // so the same pattern as postInstall works — discard the return.
     deleteAccount: async () => {
       await request("/auth/account", { method: "DELETE", auth: true });
     },
@@ -338,30 +306,14 @@ export function createMarketplaceApiClient(opts: {
     postInstall: async (plugin_id) => {
       await request("/installs", { method: "POST", body: JSON.stringify({ plugin_id }), auth: true });
     },
-    postRating: (input) =>
-      request<{ hidden: boolean }>("/ratings", {
-        method: "POST",
-        body: JSON.stringify(input),
-        auth: true,
-      }),
-    deleteRating: async (plugin_id) => {
-      await request(`/ratings/${encodeURIComponent(plugin_id)}`, { method: "DELETE", auth: true });
-    },
     toggleThemeLike: (theme_id) =>
       request<{ liked: boolean }>(`/themes/${encodeURIComponent(theme_id)}/like`, {
         method: "POST",
         auth: true,
       }),
-    postReport: async (input) => {
-      await request("/reports", { method: "POST", body: JSON.stringify(input), auth: true });
-    },
     postItemReport: async (input) => {
       await request("/reports/item", { method: "POST", body: JSON.stringify(input), auth: true });
     },
-    // Unauthenticated — public read endpoint, no Authorization header needed.
-    // signal allows callers to cancel mid-flight on unmount or refreshKey change.
-    listRatings: (plugin_id, signal?) =>
-      request<ListRatingsResponse>(`/ratings/${encodeURIComponent(plugin_id)}`, { method: "GET", signal }),
     listComments: (plugin_id, signal?) =>
       request<{ comments: CommentEntry[]; total?: number }>(`/comments/${encodeURIComponent(plugin_id)}`, { method: "GET", signal }),
     postInstalls: (plugin_ids) =>

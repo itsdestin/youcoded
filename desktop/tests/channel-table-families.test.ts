@@ -339,17 +339,17 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
   it('every name in the contract has a table entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
-    expect(names.length).toBe(43); // 13 skills + 11 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
+    expect(names.length).toBe(40); // 13 skills + 8 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
   it('exactly these are open to a phone (what a phone could do before, plus the abilities opened on request); everything else is refused', () => {
     const open = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && !d.desktopOnly && d.remoteAllowed !== false).map((d) => d.name).sort();
     expect(open).toEqual([
-      // R6-1: rate, vote (plugin and theme), comment and the installed-packages read (what "update available" compares against)
-      'marketplace:comment', 'marketplace:get-packages', 'marketplace:rate', 'marketplace:rate:delete', 'marketplace:theme:like',
+      // R6-1: vote (plugin and theme), comment and the installed-packages read (what "update available" compares against)
+      'marketplace:comment', 'marketplace:get-packages', 'marketplace:theme:like',
       'marketplace:thumb', 'marketplace:thumb:get',
       // R6-3: the install-count report and the Report button
-      'marketplace:install', 'marketplace:report', 'marketplace:report-item',
+      'marketplace:install', 'marketplace:report-item',
       'skills:get-chips', 'skills:get-curated-defaults',
       'skills:get-favorites', 'skills:get-featured',
       'skills:install', 'skills:list', 'skills:list-marketplace', 'skills:publish',

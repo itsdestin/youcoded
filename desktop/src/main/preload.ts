@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent, webFrame, webUtils } from 'electron';
-import type { AuthStartResponse, AuthPollResponse, PostRatingInput } from '../renderer/state/marketplace-api-client';
+import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
 import type { MarketplaceUser } from './marketplace-auth-store';
 import type { ApiResult } from './marketplace-api-handlers';
 import type { AttentionSummary, AttentionReport, PerformanceConfigSnapshot, ReopenEntry, SessionMetaResult, TranscriptEvent } from '../shared/types';
@@ -501,13 +501,10 @@ const IPC = {
   SOCIAL_PRESENCE_SEND: 'social:presence-send',
   SOCIAL_PRESENCE_EVENT: 'social:presence-event',
   MARKETPLACE_INSTALL: 'marketplace:install',
-  MARKETPLACE_RATE: 'marketplace:rate',
-  MARKETPLACE_RATE_DELETE: 'marketplace:rate:delete',
   MARKETPLACE_THUMB: 'marketplace:thumb',
   MARKETPLACE_THUMB_GET: 'marketplace:thumb:get',
   MARKETPLACE_COMMENT: 'marketplace:comment',
   MARKETPLACE_THEME_LIKE: 'marketplace:theme:like',
-  MARKETPLACE_REPORT: 'marketplace:report',
   MARKETPLACE_REPORT_ITEM: 'marketplace:report-item',
   REMOTE_ATTENTION_CHANGED: 'remote:attention-changed',
   ANALYTICS_GET_OPT_IN: 'analytics:get-opt-in',
@@ -1471,10 +1468,6 @@ contextBridge.exposeInMainWorld('claude', {
   marketplaceApi: {
     install: (pluginId: string): Promise<ApiResult<void>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_INSTALL, { pluginId }),
-    rate: (input: PostRatingInput): Promise<ApiResult<{ hidden: boolean }>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_RATE, input),
-    deleteRating: (pluginId: string): Promise<ApiResult<void>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_RATE_DELETE, { pluginId }),
     likeTheme: (themeId: string): Promise<ApiResult<{ liked: boolean }>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_THEME_LIKE, { themeId }),
     thumb: (input: { plugin_id: string; value: 'up' | 'down' | null }): Promise<ApiResult<{ vote: 'up' | 'down' | null; thumbs_up: number; thumbs_down: number }>> =>
@@ -1483,8 +1476,6 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.MARKETPLACE_THUMB_GET, { plugin_id: pluginId }),
     comment: (input: { plugin_id: string; text: string }): Promise<ApiResult<{ id: string; hidden: boolean }>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_COMMENT, input),
-    report: (input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<ApiResult<void>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_REPORT, input),
     reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<void>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_REPORT_ITEM, input),
   },
