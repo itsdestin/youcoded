@@ -31,14 +31,15 @@ export function useStreamingGate(sessionId: string): boolean {
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 
-/** An Antigravity chat is compacting: a minutes-long turn that refuses messages, so Stop shows. */
-export function isAgyCompacting(session: Pick<SessionChatState, 'compactionPending'>, provider: string | undefined): boolean {
-  return provider === 'antigravity' && !!session.compactionPending;
+/** A summary the app runs itself (built-in or Antigravity chat): it takes minutes and refuses messages, so
+ *  Stop shows. Claude Code's own compacting is a turn and is covered by isTurnBusy. */
+export function isStoppableCompaction(session: Pick<SessionChatState, 'compactionPending'>, provider: string | undefined): boolean {
+  return (provider === 'antigravity' || provider === 'native') && !!session.compactionPending;
 }
 
-export function useAgyCompacting(sessionId: string, provider: string | undefined): boolean {
+export function useStoppableCompaction(sessionId: string, provider: string | undefined): boolean {
   const store = useChatStore();
-  const getSnapshot = useCallback(() => isAgyCompacting(store.getSession(sessionId), provider), [store, sessionId, provider]);
+  const getSnapshot = useCallback(() => isStoppableCompaction(store.getSession(sessionId), provider), [store, sessionId, provider]);
   const subscribe = useCallback((cb: () => void) => store.subscribeSession(sessionId, cb), [store, sessionId]);
   return useSyncExternalStore(subscribe, getSnapshot);
 }
