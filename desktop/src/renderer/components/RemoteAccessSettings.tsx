@@ -6,8 +6,9 @@ import { DEVICE_EXPIRY_DAYS } from '../../shared/remote-close-codes';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import type { ReportContext } from './development/BugReportPopup';
 import { useScreenOpen } from '../shoot-mode';
-import { Button, CARD_LEVEL_1, CloseButton, InputGroup, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip } from './ui';
+import { Button, CARD_LEVEL_1, CloseButton, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip } from './ui';
 import { Toggle } from './settings-toggle';
+import { RemotePasswordFields } from './remote/RemotePasswordFields';
 import { renderPrerequisite, renderSetupProgress, plainReason } from './remote-access-setup';
 import { useRemoteAccess, MIN_REMOTE_PASSWORD_LENGTH } from './use-remote-access';
 
@@ -73,7 +74,8 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
     return () => { live = false; unsub?.(); };
   }, []);
   const {
-    config, tailscale, clients, status, loading, newPassword, setNewPassword: onSetNewPassword, passwordStatus, copied,
+    config, tailscale, clients, status, loading, newPassword, setNewPassword: onSetNewPassword,
+    confirmPassword, setConfirmPassword: onSetConfirmPassword, passwordStatus, copied,
     showSetupQR, setShowSetupQR: onSetShowSetupQR, showAddDevice, setShowAddDevice: onSetShowAddDevice,
     enableError, setupStatus, setupError, setupCheck, saveNotices,
     toggleEnabled: onToggleEnabled, setKeepAwake: onSetKeepAwake, setPassword: onSetPassword,
@@ -231,25 +233,16 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         )}
 
                         <FieldRow title="Password" hint={`At least ${MIN_REMOTE_PASSWORD_LENGTH} characters.`}>
-                          <InputGroup size="sm">
-                            <InputGroup.Field
-                              type="password"
-                              placeholder={config?.hasPassword ? 'Change password...' : 'Set password...'}
-                              value={newPassword}
-                              onChange={(e) => onSetNewPassword(e.target.value)}
-                              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onSetPassword() /* not while an IME word is being confirmed */}
-                              aria-label="Remote access password"
-                              disabled={hostOnly}
-                            />
-                            {/* A text box's own action is a small filled button inside it. */}
-                            <Button
-                              size="sm"
-                              onClick={onSetPassword}
-                              disabled={hostOnly || !newPassword.trim() || passwordStatus === 'saving'}
-                            >
-                              {passwordStatus === 'saved' ? '✓' : passwordStatus === 'saving' ? '...' : 'Set'}
-                            </Button>
-                          </InputGroup>
+                          <RemotePasswordFields
+                            value={newPassword}
+                            confirm={confirmPassword}
+                            onValue={onSetNewPassword}
+                            onConfirm={onSetConfirmPassword}
+                            onSave={onSetPassword}
+                            status={passwordStatus}
+                            hasPassword={!!config?.hasPassword}
+                            hostOnly={hostOnly}
+                          />
                           {/* "Saved", not "Set": the button already says Set. */}
                           {config?.hasPassword && (
                             <p className="text-3xs text-fg-muted">Saved</p>
@@ -335,6 +328,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                                 : <Button variant="ghost" size="sm" disabled={hostOnly} aria-label={`Unpair ${row.name}`} onClick={() => setRevoking(row.id)}>Unpair</Button>}
                             />
                           ))}
+                          {saveNotices.remove}
                         </div>
                       </section>
                     )}

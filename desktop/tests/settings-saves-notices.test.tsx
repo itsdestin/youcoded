@@ -128,6 +128,7 @@ describe('Remote access password (desktop)', () => {
     await mount();
     await opened();
     await act(async () => { fireEvent.change(field(), { target: { value: 'correct-horse-9' } }); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Confirm remote access password'), { target: { value: 'correct-horse-9' } }); });
     await click(screen.getByRole('button', { name: 'Set' }));
   }
   it('a failed Set says "Couldn\'t set the password." and keeps the typed text', async () => {

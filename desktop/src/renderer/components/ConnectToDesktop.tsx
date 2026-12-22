@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useScreenOpen } from '../shoot-mode';
 import { plainMessage } from '../utils/ipc-error';
 import { Button, CARD_LEVEL_1, TextInput, Dialog, SettingRow, Callout, ErrorState, SectionLabel } from './ui';
+import { PasswordBox } from './remote/PasswordReveal';
 
 interface PairedDevice {
   name: string;
@@ -310,14 +311,11 @@ export default function ConnectToDesktopButton() {
                       </div>
                       <div>
                         <label className="text-xs font-medium text-fg-muted block mb-1">Password</label>
-                        <TextInput
-                          size="sm"
-                          type="password"
+                        <PasswordBox
                           value={formPassword}
                           onChange={e => setFormPassword(e.target.value)}
                           placeholder="Remote access password"
                           aria-label="Remote access password"
-                          className="w-full"
                         />
                       </div>
                       <div className="flex gap-2">
