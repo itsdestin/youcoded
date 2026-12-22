@@ -381,3 +381,20 @@ describe('isPrivateIp: multicast, benchmark and reserved ranges', () => {
     await expect(assertPublicHttpUrl('http://bench.example/a', async () => [{ address: '198.18.0.9' }] as any)).rejects.toBeInstanceOf(NetGuardError);
   });
 });
+
+describe('readBodyCapped reads the page in its own character set', () => {
+  const body = (bytes: number[], contentType?: string) =>
+    new Response(new Uint8Array(bytes), contentType ? { headers: { 'content-type': contentType } } : {});
+  const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
+  const nihon = [0x93, 0xfa, 0x96, 0x7b]; // 日本 in Shift_JIS
+
+  it('from the header, else the page\'s own meta tag, else UTF-8', async () => {
+    expect((await readBodyCapped(body(nihon, 'text/html; charset=Shift_JIS'), 1024)).text).toBe('日本');
+    expect((await readBodyCapped(body([...ascii('<meta charset="windows-1251">'), 0xcc, 0xe8, 0xf0], 'text/html'), 1024)).text).toBe('<meta charset="windows-1251">Мир');
+    expect((await readBodyCapped(body([...ascii('<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">caf'), 0xe9]), 1024)).text).toContain('café');
+    expect((await readBodyCapped(body([0xc3, 0xa9], 'text/html; charset=no-such-set'), 1024)).text).toBe('é');
+    expect((await readBodyCapped(body([0xc3, 0xa9]), 1024)).text).toBe('é');
+    // A meta tag saying utf-16 was read as plain bytes, so the page is not UTF-16 (the HTML standard's rule).
+    expect((await readBodyCapped(body([...ascii('<meta charset="utf-16">'), 0xc3, 0xa9]), 1024)).text).toContain('é');
+  });
+});
