@@ -12,10 +12,8 @@ import { stream, textChunks, finishChunk, toolCallChunk } from './helpers/script
 import { isAppGenerated } from '../src/main/harness/compaction';
 import { createContinuationCollector } from './helpers/continuation-collector.mjs';
 
-// WHY: isolate investigation interleavings from the already-modified host suite.
-// These are controlled scheduler/fault probes, NOT evidence of a live incident's cause.
-// Historical characterization is preserved in the workspace baseline report/logs.
-// Always-on assertions below pin the approved delivery guarantees.
+// Controlled scheduler and fault probes (not evidence of a live incident's cause), kept apart from the main host suite.
+// The always-on assertions pin the delivery guarantees.
 function gate() {
   let resolve!: () => void;
   const promise = new Promise<void>(r => { resolve = r; });

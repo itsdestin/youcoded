@@ -75,11 +75,7 @@ describe('McpRegistry', () => {
     expect(resolved?.env?.GMAIL_TOKEN).toBeUndefined();
   });
 
-  // NOTE: brief's original title ("rejects a duplicate id rather than silently
-  // overwriting a different server") did not match its own assertions — a
-  // same-id upsert is an intentional in-place UPDATE (used to edit a server's
-  // config/label), not a rejected collision. Renamed to match what the test
-  // actually asserts; assertions are verbatim from the brief.
+    // A same-id upsert is an intentional in-place update.
   it('updates in place when the same id is upserted again', async () => {
     const home = fakeHome(); const secrets = fakeSecrets();
     const reg = new McpRegistry(home, secrets);
@@ -101,10 +97,7 @@ describe('McpRegistry', () => {
     expect(sanitizeServerId('a__b')).toBe('a-b'); // '__' is the tool-name separator
   });
 
-  // Extra beyond the brief's six: upsert() is the one place that actually
-  // persists an id, so it's the backstop against a hand-built (not run
-  // through sanitizeServerId) id reaching disk and making
-  // mcp__{server}__{tool} ambiguous to parse later (Task 5).
+    // upsert() is the backstop: "__" would make mcp__{server}__{tool} ambiguous.
   it('rejects an id containing the reserved "__" tool-name separator', async () => {
     const home = fakeHome(); const secrets = fakeSecrets();
     const reg = new McpRegistry(home, secrets);
@@ -131,10 +124,7 @@ describe('McpRegistry', () => {
   });
 
   it('deletes ciphertext for every secret ref the entry held — both envRefs and headerRefs', async () => {
-    // WHY: remove() must iterate BOTH ref maps. An implementation that only
-    // handles envRefs (or only headerRefs) would silently orphan the other
-    // kind's ciphertext — no registry pointer left, so it's undeletable and
-    // resolve() never even reports it since the entry itself is gone.
+        // remove() must walk BOTH ref maps, or the other kind's ciphertext is orphaned for ever.
     const home = fakeHome(); const secrets = fakeSecrets();
     const refA = await secrets.set('env-secret');
     const refB = await secrets.set('header-secret');
@@ -148,11 +138,7 @@ describe('McpRegistry', () => {
   });
 
   it('deletes secret ciphertext BEFORE dropping the registry row (crash-safety ordering)', async () => {
-    // WHY: this is the guarantee the secret-split design exists for — a
-    // crash between the two steps must leave a dangling secretRef (harmless,
-    // resolve() just reports it missing) rather than an orphaned ciphertext
-    // blob with no pointer left to find it by. Swapped ordering would pass
-    // every other test in this file but fail this one.
+        // Order matters: a crash between steps must leave a dangling ref (reported missing), never an orphaned secret.
     const home = fakeHome(); const secrets = fakeSecrets();
     const reg = new McpRegistry(home, secrets);
     await reg.upsert(stdioEntry, { GMAIL_TOKEN: 'v' });
@@ -170,16 +156,8 @@ describe('McpRegistry', () => {
     expect(order).toEqual(['secrets.delete', 'mutateJson']);
   });
 
-  // Regression test for Finding 3: fromStored() used to spread `raw`
-  // wholesale, so a hand-written plaintext `env`/`headers` key sitting in
-  // ~/.youcoded/mcp.json (upsert() has no production caller, so hand-editing
-  // was the ONLY way to configure a secret-bearing server) survived verbatim
-  // into list()'s output and, via resolveEntry's spread, into
-  // ResolvedMcpServer.env/.headers — reaching mcp-client's buildTransport and
-  // mcp-reconciler's buildRegistryServerConfig. That is exactly the plaintext
-  // leak the envRefs/headerRefs split exists to prevent for a file that syncs
-  // across devices. Fails on the pre-fix spread (env survives); passes once
-  // fromStored builds the entry from known fields only.
+    // mcp.json syncs across devices and may be hand-edited: fromStored keeps known fields only, so a plaintext
+    // env/headers key never reaches list() or resolve().
   it('a hand-written plaintext env key never reaches list() or resolve()', async () => {
     const home = fakeHome(); const secrets = fakeSecrets();
     // Simulate a hand-edit: write mcp.json directly, bypassing upsert()
@@ -204,14 +182,8 @@ describe('McpRegistry', () => {
     expect(JSON.stringify(resolved)).not.toContain('hand-written-plaintext-secret');
   });
 
-  // Regression tests for Finding 4: assertSafeServerId only ever guarded
-  // upsert() (zero production callers) — list()/resolve()/resolveAllEnabled()
-  // are what every production consumer (McpManager.acquire(), the Claude Code
-  // projection) actually reads, and NEITHER guard applied there before this
-  // fix. An id containing "__" would make two different servers' tool names
-  // collide (mcp__{server}__{tool}), silently merging their remembered
-  // "always allow" grants; a duplicate id would make ensureConnected hand the
-  // SECOND entry the FIRST's pooled connection.
+    // The read path must guard too: "__" would merge two servers' tool names and grants, and a duplicate id would reuse
+    // the first's connection.
   it('an id containing the reserved "__" separator is rejected on the read path, not just on upsert()', () => {
     const home = fakeHome(); const secrets = fakeSecrets();
     home.files.set('mcp.json', {

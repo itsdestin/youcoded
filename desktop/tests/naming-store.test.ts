@@ -169,10 +169,7 @@ describe('createNamingStore', () => {
   });
 });
 
-// WHY (2026-09-24 main-blocking triage B3): get() runs on every completed
-// reply and used to list the whole naming folder synchronously each time.
-// These pin that the folder is listed only when it changed, that a stale or
-// racy index never hides a sync conflict copy, and that nothing blocks.
+// get() runs on every reply: list the folder only when it changed, never hide a sync conflict copy, never block.
 describe('conflict-copy index', () => {
   const OLD = new Date(Date.now() - 60_000);
   const age = (p: string) => fs.utimesSync(path.join(root, p), OLD, OLD);
@@ -231,11 +228,8 @@ describe('conflict-copy index', () => {
     const store = createNamingStore(root);
     await store.mutate('claude', 'c1', (cur) => ({ ...cur, manual: 'Mine', manualAt: '2026-09-09T10:00:00.000Z' }));
     await store.mutate('claude', 'c2', (cur) => ({ ...cur, manual: 'Other', manualAt: '2026-09-09T10:00:00.000Z' }));
-    // WHY the gate (fixed 2026-09-28, failed once under full-suite load): each get() reads its
-    // own record BEFORE it asks for the listing, so on a busy machine the first get's whole
-    // stat+listing could finish before the second get's read did — the two never overlapped,
-    // and the second listing was correct behaviour, not a lost single-flight. Holding the
-    // listing until both records have been read makes the overlap this test is about certain.
+        // The listing is held until both records are read, or on a loaded machine the two gets never overlap and a second
+        // listing is correct.
     const origReadFile = fs.promises.readFile.bind(fs.promises);
     const origReaddir = fs.promises.readdir.bind(fs.promises);
     let recordsRead = 0;

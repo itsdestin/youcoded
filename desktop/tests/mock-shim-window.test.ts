@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// mock-shim.ts — the UI Workbench's fake backend — in the parts that need a
-// browser window: scenarios read off the URL (engine states) and the voice fake's
-// window timers (mock contract). Everything else is in mock-shim.test.ts (node).
+// The parts of mock-shim.ts needing a window: URL scenarios (engine states) and the voice fake's timers. The rest is in
+// mock-shim.test.ts.
 import { seedSitePages } from '../src/renderer/dev/workbench/fixtures/site-pages';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { join } from 'node:path';
@@ -17,17 +16,8 @@ import { bridgeMethods } from '../src/shared/bridge-methods';
 
 setLatency(0);
 
-// The local-engine states the WORKBENCH must be able to show.
-//
-// WHY THIS SECTION EXISTS. Destin signs UI off in the workbench, so a state the
-// fake cannot produce is a state nobody ever looks at. Nothing noticed when one
-// quietly disappeared: removing the advice line from the fake's quants,
-// removing the reason under `refused`, and putting `onStatusChanged` back to a
-// no-op stub all left the whole suite green — and each of those blanks out one
-// of the five things T23 drew.
-//
-// These assert the FAKE, deliberately. The real backend has its own guards; the
-// hazard here is the mock silently drifting away from it.
+// The local-engine states the workbench must be able to show: UI is signed off there, so a state the fake cannot
+// produce is never looked at. These assert the FAKE on purpose.
 describe('site pages', () => {
   function pagesFor(scenario: 'site' | 'default' = 'site') {
     window.history.replaceState({}, '', `/?scenario=${scenario}`);
@@ -223,13 +213,9 @@ describe('engine states', () => {
   });
 });
 
-// jsdom (rather than this suite's default `node`) because the voice-fake block below
-// RUNS the workbench's voice fake, which schedules its scripted words with
-// `window.setTimeout`. Every other test in this section is a static scan.
-// WHY (small-fixes-1): the practice backend's openExternal called window.open, so a practice
-// screen pressing "Continue in GitHub" opened a real github.com sign-in page inside the
-// screenshot browser, which hid the app's tab and hung the screens after it. The practice app
-// must never open an outside page; it only remembers the address.
+// jsdom because the voice fake below schedules with window.setTimeout.
+// The practice app must never open an outside page (window.open would hang the screenshot browser); it only remembers
+// the address.
 describe('outside pages', () => {
   afterEach(() => { vi.restoreAllMocks(); delete (globalThis as any).__workbenchOpenedUrls; });
 
@@ -244,14 +230,8 @@ describe('outside pages', () => {
 });
 
 describe('mock contract', () => {
-  // WHY the channel checks below still read preload.ts and remote-shim.ts as text
-  // (Plan B source-grep sweep, 2026-09-16, row "channel parity stays"): they compare
-  // the mock's RUN-TIME lists (HAND_WRITTEN, MOCK_ONLY) with what the two real
-  // bridges declare — a cross-file check against values built at run time, which no
-  // ast-grep rule or type can express. readSource strips Windows line endings first.
-  // remote-shim is the OTHER real implementation of window.claude — a handful of
-  // channels can exist only there (a remote-only push). "Mirrors something real" has to mean
-  // either file, or the mock would be forced to declare a real channel MOCK_ONLY.
+    // Reads preload.ts and remote-shim.ts as text: the mock's run-time lists (HAND_WRITTEN, MOCK_ONLY) are checked against
+    // what the real bridges declare. A channel may exist only in remote-shim, so either file counts as real.
   const remoteShim = readSource(join(__dirname, '../src/renderer/remote-shim.ts'));
   const mockOnly = new Set(MOCK_ONLY.map((m) => m.channel));
 
@@ -271,15 +251,8 @@ describe('mock contract', () => {
     return end < 0 ? remoteShim.slice(start) : remoteShim.slice(start, end);
   }
 
-  /** `'on.something'` -> is there a `something` inside remote-shim's `on` block?
-   *
-   *  WHY namespace-scoped and not a bare leaf match (which is what this was until
-   *  2026-08-11): a leaf regex reports `permissions.list` as REAL because some
-   *  other namespace happens to have a `list:`. That false positive made the
-   *  MOCK_ONLY staleness check below fail the moment MOCK_ONLY got its first
-   *  entries — the check would have kept firing for any future `*.list` or
-   *  `*.remove` channel too. Scoping is strictly stronger; `on.something`, the
-   *  one channel that legitimately relies on this fallback, still resolves. */
+    /** `'on.something'`: is there a `something` in remote-shim's `on` block? Namespace-scoped, because a bare leaf match
+     *  calls `permissions.list` real when any namespace has `list:`. */
   function existsInRemoteShim(path: string): boolean {
     if (has(sharedMembers, path)) return true;
     const parts = path.split('.');
@@ -295,12 +268,8 @@ describe('mock contract', () => {
   }
 
   describe('workbench mock contract', () => {
-    // What this protects: the namespace scoping every parity case below relies on.
-    // It pins product facts about preload.ts — session.list, the top-level
-    // getPlatform and theme.readFile are exposed; memoryCheck lives under
-    // `models`, not `session` — and that a channel in the wrong namespace does not
-    // resolve. If preload is reformatted so the scan finds nothing, the parity
-    // cases would pass vacuously; this fails instead.
+        // Pins the namespace scoping of the preload scan: a scan that finds nothing would let the parity cases pass
+        // vacuously.
     it('the preload scan actually resolves known channels', () => {
       expect(existsInPreload('session.list')).toBe(true);
       expect(existsInPreload('getPlatform')).toBe(true);
@@ -312,22 +281,12 @@ describe('mock contract', () => {
       expect(existsInPreload('models.memoryCheck')).toBe(true);
     });
 
-    // What this protects: remote-shim's namespace scoping, which the fallback and
-    // MOCK_ONLY staleness cases below rely on. It pins product facts about
-    // remote-shim.ts — session.open (both bridges), providers.list and
-    // permissions.list are exposed; there is no notifications namespace — so a
-    // scan that resolved nothing, or matched a leaf in the wrong namespace, fails
-    // here instead of letting those cases pass vacuously.
+        // The same for the remote-shim scan.
     it('the remote-shim scan actually resolves known channels', () => {
       expect(existsInRemoteShim('session.open')).toBe(true);
       expect(existsInRemoteShim('providers.list')).toBe(true);
       expect(existsInRemoteShim('on.thisDoesNotExist')).toBe(false);
-      // The false positive that scoping exists to kill. This probe used to be
-      // `permissions.list` / `permissions.remove`, which stopped proving anything
-      // the moment permissions gained a real remote-shim namespace (M5 2a) — a
-      // probe has to name something that genuinely does NOT exist. `notifications`
-      // has no namespace in the shim, while `list:` and `remove:` are real leaves
-      // elsewhere in the file, so an unscoped leaf match would resolve these.
+            // Probe something that does NOT exist: `notifications` has no namespace, while `list:`/`remove:` are real leaves.
       expect(existsInRemoteShim('notifications.list')).toBe(false);
       expect(existsInRemoteShim('notifications.remove')).toBe(false);
       // ...and permissions, which DID gain one, must now resolve.
@@ -359,11 +318,7 @@ describe('mock contract', () => {
       expect(MOCK_ONLY.filter((m) => !m.feature.trim())).toEqual([]);
     });
 
-    // DERIVED from preload.ts rather than hand-listed, because a hand-list is
-    // exactly what failed: the mock's top-level members were enumerated from
-    // useIpc.ts, which omits getIncognito — and `window.claude?.getIncognito is
-    // not a function` took the app down at boot. A new top-level callable in
-    // preload now fails this test instead of the workbench.
+        // Derived from preload.ts: a hand list once missed a top-level callable and the app crashed at boot.
     it('implements every top-level callable preload exposes', () => {
       const topLevel = Object.keys(booted).filter((k) => !booted[k] || typeof booted[k] !== 'object'); // members, not namespaces
 
@@ -376,12 +331,8 @@ describe('mock contract', () => {
     });
   });
 
-  // The workbench fake is the surface the voice UI is actually designed against,
-  // so it has to obey the same event contract as the real host (voice-types.ts):
-  // `cancel` emits nothing, `stop` emits exactly one `final`. The fake used to
-  // answer a cancel with an empty `final` — which reads as "the mic closed and
-  // heard nothing", i.e. a finished utterance — so a composer that trusts the
-  // contract would have cleared text on cancel that the real app keeps.
+    // The fake follows the voice event contract (voice-types.ts): `cancel` emits nothing, `stop` emits exactly one
+    // `final`; a composer trusting it would otherwise clear text the real app keeps.
   describe('the workbench voice fake', () => {
     /** Start the fake, let it "hear" a few seconds of its scripted sentence, and
      *  hand back the recorder so the caller can clear it and watch what one more
@@ -399,12 +350,7 @@ describe('mock contract', () => {
       return { voice, seen };
     }
 
-    // WHY these two exist: reviewing T1 (2026-09-05) both of the behaviours below were
-    // MUTATED — the split reverted to the old hard-coded "grey the last two words", and
-    // the heartbeat emit deleted — and the whole suite stayed green. A guard that cannot
-    // fail on the exact regression it was written for is not a guard. The two-word split
-    // is what made the reviewed behaviour and the shipped behaviour two different things,
-    // which is the reason this task existed at all.
+        // Guards the sentence-based greying and the heartbeat; deleting either left the suite green.
     it("the fake greys by sentence, not by a fixed number of words", async () => {
       vi.useFakeTimers();
       try {
@@ -438,18 +384,14 @@ describe('mock contract', () => {
         const partials = seen.filter((e) => e.type === 'partial').length;
         const beats = seen.filter((e) => e.type === 'heartbeat').length;
         expect(partials).toBeGreaterThan(0);
-        // The composer's watchdog arms when heartbeats STOP, so a fake that never
-        // sends them would make the watchdog fire during every workbench review.
+                // The composer's watchdog arms when heartbeats STOP, so the fake must send them.
         expect(beats).toBe(partials);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    // The silence stop fires on its own once the script runs out. A `stop()` after
-    // that used to emit a SECOND `final` — and a composer that trusts the contract
-    // ("never zero and never two") would paste the whole utterance twice. Reachable
-    // in a review pane by holding Space longer than the ~13 s script.
+        // After the silence stop, a later stop() must not emit a second `final`: the composer would paste twice.
     it('a stop after the fake has already closed itself emits no second final', async () => {
       vi.useFakeTimers();
       try {
@@ -494,9 +436,7 @@ describe('mock contract', () => {
 
     it('the fake offers the two desktop-only members the composer gates on', async () => {
       const voice = createVoiceMock(null);
-      // The composer decides "does this computer capture its own audio?" by
-      // testing for these; a fake without them sends every review pane down the
-      // Android path, which opens no microphone and composes no readiness.
+            // Without these the composer takes the Android path (no microphone).
       expect(typeof voice.sendAudio).toBe('function');
       expect(typeof voice.micAccess).toBe('function');
       await expect(voice.micAccess!()).resolves.toBe('granted');

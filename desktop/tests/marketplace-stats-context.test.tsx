@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// marketplace-stats-context.test.tsx
-// Tests for MarketplaceStatsProvider — live /stats fetcher that replaces static stats.json.
-// Uses vi.fn() to mock globalThis.fetch directly (no window.claude involvement — the api
-// client calls fetch directly from the renderer, same as a browser would).
+// MarketplaceStatsProvider's live /stats fetch; globalThis.fetch is mocked, as the api client calls it directly.
 
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";

@@ -60,8 +60,7 @@ describe('ModelManager — the memory estimate uses the cache the engine really 
 
 describe('ModelManager — which graphics-memory figure the fit is scored against', () => {
   const GIB = 1024 ** 3;
-  // The engine's device list as written at install time: 84 GiB, from before a
-  // kernel setting raised the chip's share (Destin's Z13, September → December).
+    // A device list written at install time, stale after a kernel setting raised the chip's memory share.
   const STALE = [{ backend: 'Vulkan0', name: 'AMD Radeon 8060S', totalMiB: 86016, isGpu: true }];
   function withDevices(opts: Record<string, unknown>) {
     const userData = path.join(root, 'userData');
@@ -149,10 +148,7 @@ const visionQuant = {
 
 describe('ModelManager.download — the disk guard reserves the projector', () => {
   it('refuses when weights + projector do not fit, though the weights alone would', async () => {
-    // 3.5 GB free against a 3 GB model: the old guard, which reserved
-    // `totalSizeBytes` alone, let this through and the download then ran the
-    // disk out partway through the projector (T15 handoff 2). The refusal has
-    // to quote 4.3 GB (4 GiB in decimal units) — the whole job — not 3.0.
+        // The guard reserves the whole job (weights + projector); the refusal quotes that total.
     await expect(manager({ freeDiskBytes: 3.5 * GB }).download('unsloth/V-GGUF', visionQuant as any)).rejects.toThrow(
       'Not enough free space: this download needs about 4.3 GB but only 3.8 GB is free.');
     expect(urls).toEqual([]);          // nothing was fetched
@@ -170,10 +166,7 @@ describe('ModelManager.download — the disk guard reserves the projector', () =
   });
 
   it('credits the PROJECTOR already on disk, not only the weights', async () => {
-    // The projector is the half that was missing from bytesOnDiskFor's path
-    // list: with only it on disk, the guard has to see 3 GB left of a 4 GB job.
-    // Charging the whole 4 GB here would refuse a download that fits, and the
-    // obvious reaction — delete the .partial — destroys what made it fit.
+        // A projector already on disk counts: charging the whole job would refuse a download that fits.
     fs.mkdirSync(path.join(cacheDir, 'V-Q4_K_M'), { recursive: true });
     fs.writeFileSync(path.join(cacheDir, 'V-Q4_K_M', 'mmproj-F16.gguf'), '');
     fs.truncateSync(path.join(cacheDir, 'V-Q4_K_M', 'mmproj-F16.gguf'), GB);
@@ -188,8 +181,7 @@ describe('ModelManager.download — the disk guard reserves the projector', () =
   });
 
   it('credits a half-fetched model file in the folder, so a resume is judged on what is LEFT', async () => {
-    // The 2026-08-26 trap: charging a resume the full size tells the user to
-    // delete the very .partial that made it fit.
+        // A resume charged full size tells the user to delete the .partial that made it fit.
     fs.mkdirSync(path.join(cacheDir, 'V-Q4_K_M'), { recursive: true });
     // Sparse — statSync reports 3 GB, the disk holds nothing.
     fs.writeFileSync(path.join(cacheDir, 'V-Q4_K_M', 'V-Q4_K_M.gguf'), '');
@@ -308,11 +300,7 @@ function miniGguf(): Buffer {
 
 describe('a foldered model is found by the header reader and by the loaded-memory sum', () => {
   it("reads the model's HEADER from its folder — a wrong path degrades every estimate to 'up to'", async () => {
-    // localHeader used to build `<cacheDir>/<id>.gguf`, which for a vision model
-    // is not where the file is. The failure is silent: the read throws, the
-    // catch turns it into "header unknown", and the KV estimate quietly becomes
-    // a ceiling — the model card then reads "up to 8.0 GB for 32k context" for
-    // a file the app could have measured exactly.
+        // A vision model's file is in its folder. Reading the flat path fails silently into a ceiling estimate.
     const folder = path.join(cacheDir, 'V-Q4_K_M');
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, 'V-Q4_K_M.gguf'), miniGguf());
@@ -334,9 +322,7 @@ describe('a foldered model is found by the header reader and by the loaded-memor
   });
 
   it('a model in an ADDED folder (an external drive): exact context memory, projector counted once, draft head not a model (round 3)', async () => {
-    // Destin asked why a 27B model on the SanDisk warned. The numbers behind it must be this model's own:
-    // its header read from the DRIVE path (else every figure becomes an "up to" ceiling), the projector
-    // counted ONCE, and the speculative-decoding draft file beside it never counted as a second model.
+        // A drive-folder model: header read from the drive path, projector counted once, the draft file never a second model.
     const drive = path.join(root, 'SanDisk'); const sub = path.join(drive, 'qwen27');
     fs.mkdirSync(sub, { recursive: true });
     fs.writeFileSync(path.join(sub, 'Q27-UD-Q8_K_XL.gguf'), miniGguf());
@@ -357,13 +343,8 @@ describe('a foldered model is found by the header reader and by the loaded-memor
   });
 
   it("counts a RESIDENT model's projector in what is already loaded", async () => {
-    // loadedBytes sums the models holding memory right now. `sizeBytes` is the
-    // weights alone, so without the projector term a resident vision model is
-    // under-counted by up to 2.6 GB — and the number it feeds is the one that
-    // decides whether the NEXT model is refused.
-    // WHY a projector of exactly 1e9 bytes (2026-11-13): the headline is in 1000-based GB to one
-    // decimal (#143), so a 1024-based GB (1.074) made the delta 1.0 or 1.1 depending on how the
-    // rest of the sum rounded — it turned 1.1 when the default context became 64k.
+        // loadedBytes includes projectors, or the next model is wrongly allowed. Projector is exactly 1e9 so the 1000-based
+        // one-decimal headline does not flip with rounding.
     plantVisionFolder('R-Q4_K_M', 3 * GB, 1e9);          // the resident one
     plantVisionFolder('V-Q4_K_M', 4 * GB, 2 * GB);       // the one being checked
     const userData = path.join(root, 'userData');
@@ -391,38 +372,18 @@ describe('a foldered model is found by the header reader and by the loaded-memor
   });
 });
 
-// ── The remembered memory warning (design §D4) ──────────────────────────────
-//
-// The rule these pin, end to end through config.json: "don't warn me about this
-// model again" is a promise made AT ONE CONTEXT LENGTH. The same model at four
-// times the context needs about four times the memory, so the promise cannot
-// outlive a change to that length — the model's own setting or the engine-wide
-// default it inherits. fit-estimator.test.ts pins the same rule on the pure
-// function, which takes the context length as an argument; only these can reach
-// the half the design note is actually about, where nothing about the MODEL
-// changed and the engine-wide number moved underneath it.
+// ── The remembered memory warning ───────────────────────────────────────────
+// "Don't warn me about this model again" holds at ONE context length, whether the length is the model's own or the
+// engine-wide default it inherits.
 
-/** A model on disk with a real GGUF header, so its context memory is measured
- *  rather than guessed — the whole rule turns on a context length, so the number
- *  it turns on has to be a real reading of this file.
- *
- *  WHY the file is only the header, not padded to the model's size: every §D4
- *  test scores the model at the size `liveModels` reports (warnMachine's
- *  `sizeBytes`, or the too-large test's own stub), never at the file's length,
- *  and the header parse finishes inside the first read. Padding it with
- *  `truncateSync(file, 8 GB)` was free only on Linux and macOS (sparse files): on
- *  Windows it is not, and Windows CI measured that one call at
- *  226 ms to 3,133 ms (run 35328039563). The test that plants a model and then
- *  checks it six times timed out at 30 s on Windows (run 35325056026) while
- *  every other step in it took single-digit milliseconds. */
+/** A model on disk with a real GGUF header, so context memory is measured. Header only: every test takes the size from
+ *  `liveModels`, and padding with truncateSync is slow on Windows (no sparse files) and timed tests out. */
 function plantModel(id: string): void {
   fs.writeFileSync(path.join(cacheDir, `${id}.gguf`), miniGguf());
 }
 
-/** A manager for a machine with plenty of memory in total but little free right
- *  now — the `tight` tier, which is the ONLY verdict §D4 lets anyone dismiss.
- *  Rebuilt per call because the settings are read from config.json at each
- *  check, and a stale instance would answer from the file as it was. */
+/** A machine with plenty of memory but little free: the `tight` tier, the only dismissible verdict. Rebuilt per call,
+ *  as settings are read from config.json. */
 function warnMachine(ids: string[], sizeBytes = 8 * GB): ModelManager {
   const userData = path.join(root, 'userData');
   plantEngine(userData);
@@ -458,10 +419,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it("raising the ENGINE-WIDE context asks again, though this model's own setting never moved", async () => {
-    // The case the whole design note is about (R3-4/R3-23). This model is on the
-    // engine-wide default, so its own `contextLength` stays null throughout —
-    // storing THAT number, or a bare timestamp, would keep the dismissal alive
-    // for exactly the model that now needs four times the memory.
+        // On the engine-wide default the model's own contextLength stays null: storing that would keep the dismissal alive.
     plantModel('M-Q4_K_M');
     await writeModelSettings('M-Q4_K_M', {
       contextLength: null, memoryWarningDismissed: dismissedAt(DEFAULT_CONTEXT_SIZE),
@@ -502,10 +460,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it('a too-large model is never silenced — it is a hard block, not a warning', async () => {
-    // 8 GB of weights on an 8 GB machine: too large before a single byte of
-    // context cache is counted, so the "KV may reach tight, never too-large"
-    // clamp does not rescue it either. RuntimeBinding refuses to create the
-    // session on this verdict, so a dismissal must not be able to reach it.
+        // Too large for weights alone: RuntimeBinding refuses, so no dismissal may reach it.
     plantModel('H-Q4_K_M');
     await writeModelSettings('H-Q4_K_M', { memoryWarningDismissed: dismissedAt(DEFAULT_CONTEXT_SIZE) });
     const userData = path.join(root, 'userData');
@@ -522,10 +477,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it('a stored dismissal missing EITHER half is no dismissal', async () => {
-    // config.json is a plain file a person can edit and an older build can have
-    // written. A record without the length it was made at cannot answer "is this
-    // the same length?", and one without a time is not a record of an answer —
-    // both mean "ask again", never "assume yes".
+        // Hand-edited or older records without a length or time mean "ask again".
     plantModel('M-Q4_K_M');
     const broken = [
       { contextLength: 32768 },                    // no `at`
@@ -695,9 +647,7 @@ describe('ModelManager — downloading into an added folder', () => {
     (mm as any).downloaders.clear();
     const { downloadId } = await mm.download('o/Slow-GGUF', quant('Slow-Q4_K_M.gguf'));
     await expect(mm.removeFolder(drive)).rejects.toThrow(/download is writing into that folder/);
-    // WHY wait for it to stop: ending the test straight after cancel left the
-    // download still writing while the shared teardown deleted the folder
-    // (ENOTEMPTY under load, 2026-12-11). Wait on its own last event.
+        // Wait for the download's own last event, or teardown deletes the folder mid-write (ENOTEMPTY).
     const stopped = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => {
       if (p.state === 'cancelled' || p.state === 'error' || p.state === 'done') r();
     }));

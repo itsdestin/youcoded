@@ -25,10 +25,8 @@ function sidecar(artifacts: ArtifactRecord[]): ProjectSidecar {
 
 describe('migrateRelativeExternals', () => {
   it('reclassifies a relative external to internal with the full relative path', () => {
-    // NOTE: external records store the BASENAME in `path` and the real path in
-    // `absolutePath`. Both fields must change together — nulling absolutePath
-    // while leaving path='play.html' would yield join(root,'play.html'), which
-    // does not exist, turning a false orphan into a real one.
+        // External records keep the BASENAME in `path` and the real path in `absolutePath`: both change together, or a
+        // false orphan becomes a real one.
     const res = migrateRelativeExternals(sidecar([
       rec({ id: 'art_A', path: 'play.html', kind: 'external', absolutePath: 'flappy-bird/play.html' }),
     ]), ROOT);
@@ -98,17 +96,8 @@ describe('migrateRelativeExternals', () => {
   });
 
   it('MERGES into an existing internal twin instead of creating a duplicate', () => {
-    // 10 of the 18 real records hit this path. A plain field rewrite would
-    // leave two internal records at the same path with split histories.
-    //
-    // Fix: the brief's fixture used the literal ids 'art_OLD'/'art_NEW', but
-    // 'art_OLD' > 'art_NEW' lexicographically ('O' > 'N') — the OPPOSITE of
-    // the "lexicographically smaller id is older" rule this test exists to
-    // exercise. Run verbatim, the reference implementation picks 'art_NEW' as
-    // older and the test's own `expect(m.id).toBe('art_OLD')` fails. Renamed
-    // to 'art_1_OLD'/'art_2_NEW' so the ids actually encode the order the
-    // test's comments and dates (2026-07-25 vs 2026-08-13) describe; no other
-    // change.
+        // A plain field rewrite would leave two internal records at one path with split histories. The ids are chosen so
+        // lexicographic order matches age ("smaller id is older").
     const res = migrateRelativeExternals(sidecar([
       rec({ id: 'art_1_OLD', path: 'ROADMAP.md', kind: 'internal', absolutePath: null,
             lastModified: '2026-07-25T00:00:00.000Z',
@@ -147,18 +136,8 @@ describe('migrateRelativeExternals', () => {
   });
 
   it('resolves a 3-way collision chain, merging a third record into an already-merged pair', () => {
-    // WHY: after two records merge, the by-path index (`byPath`) must point at
-    // the MERGED record in place of the one it replaced, so a third record that
-    // resolves to the same path finds it there and merges in too — instead of
-    // `out.indexOf(existing)` returning -1 for a stale reference and either
-    // throwing or silently creating a duplicate at the same path.
-    //
-    // Ordered so the record processed FIRST ('art_3_FIRST') has the LARGEST id
-    // and is NOT the survivor: if ids happened to match processing order, a
-    // buggy "first one in wins" implementation could pass this test for the
-    // wrong reason. Here the true survivor ('art_1_SURVIVOR', smallest id) is
-    // processed SECOND, so the test only passes if the id-comparison ("older
-    // wins") logic actually ran on every collision, not just the first one.
+        // After a merge `byPath` must point at the MERGED record, so a third record merges too. The survivor (smallest id)
+        // is processed second, so "first in wins" cannot pass.
     const res = migrateRelativeExternals(sidecar([
       rec({ id: 'art_3_FIRST', path: 'note.md', kind: 'external', absolutePath: 'shared/note.md',
             versions: [{ id: 'v3', ts: '2026-08-03T00:00:00.000Z', sessionId: 's', type: 'edit', author: 'agent' }] }),
@@ -201,12 +180,8 @@ describe('migrateRelativeExternals', () => {
     expect(twice.sidecar).toEqual(once.sidecar);
   });
 
-  // THE RUN-ONCE GATE, MERGE EDITION. The plain idempotency test above only
-  // exercises the no-collision reclassify path. Production gates its run-once
-  // ratchet on `reclassified === 0` for EVERY sidecar, including ones that
-  // needed a merge on the first pass — if a merged record weren't stable under
-  // a second run, the app would keep rewriting (and possibly re-merging) the
-  // sidecar on every project open forever instead of exactly once.
+    // The run-once gate is `reclassified === 0`, so merged output must be stable or the sidecar is rewritten on every
+    // project open.
   it('is idempotent across a merge — a second run over merged output changes nothing', () => {
     const once = migrateRelativeExternals(sidecar([
       rec({ id: 'art_1_OLD', path: 'shared.md', kind: 'internal', absolutePath: null,

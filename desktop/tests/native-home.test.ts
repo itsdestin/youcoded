@@ -42,8 +42,7 @@ describe('NativeHome', () => {
     expect((home.readJson('providers.json') as any).providers).toHaveLength(1);
   });
 
-  // 2026-09-27: every read error used to be [] — a blank chat, a resume with no
-  // model memory, a compaction record digested over nothing. Only ENOENT is [].
+    // Only ENOENT reads as []; any other error must surface, or a resume loses its memory silently.
   describe('session reads: missing is empty, unreadable is an error', () => {
     const busy = () => Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
     const tooBig = () => Object.assign(new Error('Cannot create a string longer than 0x1fffffe8 characters'), { code: 'ERR_STRING_TOO_LONG' });
@@ -97,10 +96,7 @@ describe('NativeHome', () => {
     expect(home.readSessionLines('my-slug', 'missing')).toEqual([]);
   });
 
-  // Crash-torn tail: a process that died mid-append leaves a final line with
-  // no trailing newline. The next appendSessionLine must add a newline FIRST
-  // so the new record starts on its own line — otherwise the new JSON fuses
-  // onto the torn fragment and BOTH records are lost, not just the torn one.
+    // A crash-torn last line has no newline: the next append adds one first, or both records are lost.
   it('appendSessionLine after a torn tail keeps the new record readable', async () => {
     await home.appendSessionLine('my-slug', 'abc', { seq: 1 });
     const p = path.join(root, '.youcoded', 'sessions', 'my-slug', 'abc.jsonl');
@@ -110,11 +106,7 @@ describe('NativeHome', () => {
     expect(home.readSessionLines('my-slug', 'abc')).toEqual([{ seq: 1 }, { seq: 3 }]);
   });
 
-  // Contention: cas-write's lock is a <target>.lock DIRECTORY. Pre-creating it
-  // with a fresh mtime means acquireLock can't stale-break it (30s heuristic),
-  // so every attempt times out after LOCK_MAX_WAIT_MS (3s). maxRetries: 1 keeps
-  // the test at ~3s while exercising the exact same contention + throw path the
-  // default 5-retry production config uses. Real fs, no mocking of cas-write.
+    // A pre-made <target>.lock directory with a fresh mtime cannot be stale-broken; maxRetries 1 keeps it ~3s.
   it('mutateJson throws when the lock cannot be acquired', async () => {
     await home.writeJson('providers.json', { v: 1 });
     const lock = path.join(root, '.youcoded', 'providers.json.lock');
@@ -189,11 +181,7 @@ describe('NativeHome', () => {
     expect(ids).toContain('tiny');
   });
 
-  // DelegationLedger (plan 1b Task 2) writes one sidecar per parent session,
-  // sessions/<slug>/<parentId>.delegations.json — sitting in the SAME slug
-  // directory as real .jsonl session files. listSessionFiles feeds the Resume
-  // Browser and pruneNativePhantomRecords; a sidecar mistaken for a session
-  // would show up as a broken, unopenable row in both.
+    // Delegation sidecars share the session folder and must not show up as sessions.
   it('listSessionFiles ignores .delegations.json sidecars', async () => {
     await home.appendSessionLine('proj-c', 'real-session', { v: 1 });
     const slugDir = path.join(root, '.youcoded', 'sessions', 'proj-c');
@@ -203,11 +191,7 @@ describe('NativeHome', () => {
     expect(ids).toEqual(['real-session']);
   });
 
-  // Task 3 (plan 1c): ensureTextFile is the ONE sanctioned way the personal
-  // specialists folder and its starter file get created (ADR 008 — NativeHome
-  // is the only ~/.youcoded writer). First call creates parents + file and
-  // reports true; a second call must never overwrite whatever the user has
-  // since typed into that file.
+    // ensureTextFile is the sanctioned creator of the specialists folder and starter file; it never overwrites edits.
   it('ensureTextFile creates parents + file, returns true; second call returns false and leaves edits alone', async () => {
     const rel = path.join('specialists', 'example.md');
     const target = path.join(root, '.youcoded', rel);

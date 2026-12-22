@@ -1,8 +1,5 @@
-// mock-shim.ts — the UI Workbench's fake backend (window.claude without Electron).
-// Sections: the channels it serves, its Proxy semantics, the transcript fixture
-// the preview replays, and the promo video's URL/global switches. The two
-// sections that need a browser window (engine states, the mock contract) live in
-// mock-shim-window.test.ts, because they run under jsdom.
+// The UI Workbench's fake backend: channels, Proxy semantics, the preview's transcript fixture and the URL switches.
+// Window-dependent parts are in mock-shim-window.test.ts (jsdom).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Workbook } from 'exceljs';
 import { createStore } from '../src/renderer/dev/workbench/mock-store';
@@ -107,9 +104,8 @@ describe('channels', () => {
       } finally { vi.unstubAllGlobals(); }
     });
 
-    // WHY (2026-10-21, #79): a native send must record the typed message in the transcript first,
-    // like the real backend. That echo is what un-pends the bubble; without it the bubble stayed
-    // the timeline's tail and the scripted reply drew ABOVE the message it answered.
+        // A native send records the typed message first, as the real backend does: the echo un-pends the bubble, or the
+        // reply draws above it.
     it('a native send echoes the typed message AFTER its ack, so the app\'s bubble is confirmed and sits above the reply', async () => {
       vi.stubGlobal('location', { search: '?reply=theme-builder&replySpeed=50' });
       vi.useFakeTimers();
@@ -204,10 +200,7 @@ describe('channels', () => {
         .every((p: any) => !p.ready)).toBe(true);
     });
 
-    // The renderer does not poll — it re-fetches on these events. A mock that
-    // mutates the store without emitting them leaves the UI showing stale data,
-    // and "I created a session and nothing appeared" reads as a bug in the
-    // surface under design rather than a hole in the mock. Spec §3.3.
+        // The renderer re-fetches on these events; a mock that mutates without emitting leaves stale UI.
     it('session.create fires sessionCreated', async () => {
       const c = shim();
       const seen: any[] = [];
@@ -319,13 +312,7 @@ describe('channels', () => {
       expect(slugs.length).toBeGreaterThanOrEqual(2);
     });
 
-    // The gap this closes: a pack references its assets relatively
-    // ("assets/pattern.svg"), theme-asset-resolver turns that into a
-    // theme-asset:// URI, and a browser tab has no such scheme — so every
-    // pattern, mascot and wallpaper rendered broken. The mock rewrites them to
-    // Vite URLs first. If this regresses the themes still "work", just without
-    // their artwork, which is exactly the kind of silent degradation the
-    // workbench is supposed to make impossible.
+        // A browser has no theme-asset:// scheme, so the mock rewrites pack assets to Vite URLs or artwork silently breaks.
     it.each(['halftone-dimension', 'meadow-mist'])(
       '%s has every asset reference rewritten to a servable URL',
       async (slug) => {
@@ -339,11 +326,7 @@ describe('channels', () => {
       },
     );
 
-    // Vite inlines assets under its 4KB limit as `data:` URIs and serves larger
-    // ones as paths, so a rewritten manifest legitimately contains BOTH shapes —
-    // which is why theme-asset-resolver has to pass through both. Asserting on a
-    // filename would be wrong: pattern.svg is inlined, so its name is gone.
-    // The real invariant is "the resolver will leave every one of these alone".
+        // Vite inlines small assets as data: URIs, so assert "resolveAssetPath passes them through", not filenames.
     it.each(['halftone-dimension', 'meadow-mist'])(
       '%s asset values are all shapes resolveAssetPath passes through',
       async (slug) => {
@@ -392,15 +375,8 @@ describe('proxy semantics', () => {
     // it is standing in for. They are cheap to keep and expensive to rediscover.
 
     it('an unimplemented channel resolves [] rather than null', async () => {
-      // `const rows = await claude.x.list(); rows.map(...)` is the dominant
-      // consumer shape — null turns a missing stub into a crash in the surface
-      // under design.
-      // The example channel here keeps getting promoted out from under the test:
-      // `skills.list` held the role until 2026-08-25 (Marketplace/Library needed
-      // real cards to review) and `getChips` until 2026-08-28 (the composer chip
-      // row lost its hardcoded fallback, so the mock had to answer for real).
-      // `getCuratedDefaults` is the current catch-all — if it ever gains a
-      // fixture, repoint these two at whatever is still unimplemented.
+            // Consumers call rows.map(), so an unimplemented channel must give an array. If getCuratedDefaults gains a
+            // fixture, repoint these at another unimplemented channel.
       const rows = await shim().skills.getCuratedDefaults();
       expect(Array.isArray(rows)).toBe(true);
       expect(rows).toEqual([]);
@@ -471,12 +447,7 @@ describe('proxy semantics', () => {
       await expect(shim().someFutureNamespace.someFutureCall()).resolves.toEqual([]);
     });
 
-    // The regression that took the app down at boot: `getIncognito` is a bare
-    // top-level callable, but the catch-all handed back a namespace object, so
-    // `window.claude?.getIncognito()` threw "is not a function" inside App's
-    // startup path and RootErrorBoundary replaced the entire UI. An unknown
-    // member must work as EITHER shape, since the property access cannot tell
-    // which one the caller wants.
+        // An unknown top-level member must work as a function or a namespace: `getIncognito()` crashed the app at boot.
     it('an unknown top-level member is callable as a bare function', async () => {
       const c = shim();
       expect(typeof c.someFutureTopLevelCall).toBe('function');
@@ -488,17 +459,11 @@ describe('proxy semantics', () => {
       await expect(c.someOtherFuture.nested()).resolves.toEqual([]);
     });
 
-    // Nested namespaces under a HAND-WRITTEN namespace are the dangerous case:
-    // `theme` has an impl, so `theme.marketplace` misses it and hits the
-    // catch-all. A plain function there makes `.list` undefined, and calling it
-    // throws SYNCHRONOUSLY — before the caller's `.catch()` is even attached.
-    // marketplace-context.tsx:171 does exactly that inside a Promise.all, so one
-    // missing nested channel rejected the whole marketplace load and left theme
-    // favourites empty. The visible symptom was "Appearance offers one theme".
+        // Nested unknowns under a hand-written namespace must not throw synchronously, before the caller's .catch():
+        // that rejected the whole marketplace load.
     it('nested namespaces resolve to any depth, including under a real impl', async () => {
       const c = shim();
-      // `theme.marketplace.list` and `skills.getFeatured` have fixtures since
-      // 2026-08-25; `theme.marketplace.detail` is still an unimplemented sibling.
+            // `theme.marketplace.detail` is still unimplemented.
       await expect(c.theme.marketplace.detail()).resolves.toEqual([]);
       await expect(c.a.b.c.d()).resolves.toEqual([]);
       // And the fixture-backed nested member returns real rows, not the catch-all.
@@ -535,10 +500,7 @@ describe('proxy semantics', () => {
       expect(() => off()).not.toThrow();
     });
 
-    // `on[A-Z]` registrars exist on MANY namespaces, not just `on`. Callers do
-    // `const cleanup = ns.onThing(cb)` inside a useEffect and return it, so a
-    // Promise here makes React call a Promise as the cleanup — which is exactly
-    // how `cleanupDir is not a function` took the whole app down at boot.
+        // `on*` registrars on any namespace must return a cleanup function, not a Promise, or React calls it and crashes.
     it.each([
       ['detach', 'onDirectoryUpdated'],
       ['theme', 'onReload'],
@@ -552,11 +514,8 @@ describe('proxy semantics', () => {
       expect(() => cleanup()).not.toThrow();
     });
 
-    // The catch-all can only ever be right about SHAPE, not MEANING. These two
-    // gate app-level behaviour, so `[]` is actively wrong for them:
-    //   - firstRun: `[]` is truthy and `[].currentStep !== 'COMPLETE'`, so the app
-    //     routed to the onboarding wizard and crashed in it.
-    //   - terminal: the attention classifier does raw.split('\n') once a second.
+        // `[]` is wrong for these two: firstRun would route to onboarding, and the attention classifier splits the
+        // terminal string.
     it('firstRun.getState reports a completed first run', async () => {
       const state = await shim().firstRun.getState();
       expect(state.currentStep).toBe('COMPLETE');
@@ -564,14 +523,8 @@ describe('proxy semantics', () => {
     });
 
 
-    // Fix (final review): SpecialistsSection's "Open folder" button reads
-    // shell.openPath's resolved value as an error message whenever it is truthy
-    // (real openPath resolves '' on success, an error string on failure). Before
-    // this fix `shell` had no hand-written entry, so the call fell through to the
-    // catch-all, which resolves EVERY unknown member to `[]` — truthy, so the
-    // button always showed a blank error box. A unit test stubbing the IPC
-    // channel directly would not catch this; it has to exercise the mock shim's
-    // own resolution path the way the component actually calls it.
+        // openPath resolves '' on success and any truthy value shows as an error, so the catch-all's `[]` would show a
+        // blank error box.
     it('shell.openPath resolves to the empty-string success value, not []', async () => {
       const result = await shim().shell.openPath('/home/destin/.youcoded/specialists');
       expect(result).toBe('');
@@ -585,14 +538,8 @@ describe('proxy semantics', () => {
       expect(DEFAULT_LATENCY).toBeGreaterThan(0);
     });
 
-    // `?signedIn=1` is the switch that lets the games scene be filmed past the
-    // sign-in wall. Signed-out stays the default so the sign-in states remain
-    // reviewable — this pins all three legs of that contract. `refresh` matters
-    // as much as `signedIn`/`user`: account-context.tsx's window-focus listener
-    // calls it (confirmed empirically against the running workbench — it fires
-    // within seconds of sign-in), and a `refresh` that always resolved null
-    // silently flipped `signedIn` back to false the moment the recording window
-    // regained focus, even though `signedIn()`/`user()` still said true.
+        // `?signedIn=1` films past the sign-in wall. `refresh` must agree too: the window-focus listener calls it and
+        // would sign out.
     it('account.signedIn/user/refresh follow the ?signedIn=1 URL switch', async () => {
       vi.stubGlobal('location', { search: '?signedIn=1' });
       const c = shim();
@@ -609,11 +556,7 @@ describe('proxy semantics', () => {
       expect(await c.account.refresh()).toBeNull();
     });
 
-    // `?fail=` exists for review shots of LOAD failures. A read that runs on app mount
-    // (the skills list, the installed plugins, the tag registry) is out of reach of a
-    // shot's `eval`, which only runs after boot — so the failure has to be in the fake
-    // from the first call. Nested paths must work too: the theme list is
-    // `theme.marketplace.list`.
+        // `?fail=` must fail from the first call (mount-time reads precede a shot's eval), nested paths too.
     it('?fail= makes the named channels reject and leaves the rest alone', async () => {
       vi.stubGlobal('location', { search: '?fail=skills.list,theme.marketplace.list' });
       const c = shim();
@@ -650,13 +593,7 @@ describe('proxy semantics', () => {
       setLatency(0);
     });
 
-    // Native sessions (the `site` scenario's embed session, `provider: 'native'`)
-    // send through `native.send`, NOT `session.sendInput` — App's canPtySend
-    // refuses the PTY channel outright for provider:'native'. Pins that the two
-    // channels share the same reply machinery (startReply in mock-shim.ts) so a
-    // native send actually answers, and that the ack shape matches the real
-    // `NativeSendResult` contract (shared/types.ts) rather than session.sendInput's
-    // fire-and-forget `void`.
+        // provider:'native' sends through native.send (canPtySend refuses sendInput), with the NativeSendResult ack.
     it('native.send answers a message and resolves the real ack shape', async () => {
       vi.useFakeTimers();
       const c = createMockShim(createStore('site')) as any;
@@ -668,16 +605,13 @@ describe('proxy semantics', () => {
 
       await vi.advanceTimersByTimeAsync(15000);
       expect(transcript.length).toBeGreaterThan(0);
-      // The typed message is echoed first (2026-10-21, #79): the echo un-pends the app's bubble,
-      // so the reply that follows draws BELOW it. Then the assistant's own events.
+            // The typed message is echoed first, so the reply draws below it.
       expect(transcript[0]).toMatchObject({ type: 'user-message', data: { text: 'hello' } });
       expect(transcript[1]).toMatchObject({ type: 'assistant-text' });
       expect(transcript.at(-1)).toMatchObject({ type: 'turn-complete' });
       vi.useRealTimers();
     });
-    // A Claude Code session's typed message is recorded in the transcript first, as Claude
-    // Code does. Without it the sent bubble stayed "pending" — the timeline's tail — and every
-    // reply drew ABOVE the message it answered (seen in the practice app, 2026-09-26).
+        // Claude Code records the typed message in the transcript first; without it the bubble stays pending.
     it('session.sendInput records the typed message before the reply', async () => {
       vi.useFakeTimers();
       try {
@@ -709,14 +643,8 @@ describe('proxy semantics', () => {
   });
 });
 
-// The workbench's fake transcript must produce what the real reader produces:
-// pages of transcript events that the preview replays through the chat
-// reducer, including a real tool group — the shape a reviewer
-// most needs to see, and the one the old flat preview got wrong.
-//
-// Same family as tests/workbench-event-contract.test.ts, where the
-// fake dispatched an event the product never sent: a fake that disagrees with
-// the product is worse than no fake, because it is what everyone reviews.
+// The fake transcript must be what the real reader produces (pages of events replayed through the reducer, with a real
+// tool group): a fake that disagrees with the product is what everyone reviews.
 describe('transcript fixture', () => {
   const ID = 'wb-past-0';
   const KEY = `preview:${ID}`;
@@ -1022,8 +950,7 @@ describe('promo fakes', () => {
       const created = await c.session.create({ name: 'Resuming...', cwd: '/home/you/School/Econ 201', resumeSessionId: 'wb-past-0' });
       expect(created.name).toBe('econ midterm brief');
       await vi.waitFor(() => expect(hooks).toEqual([expect.objectContaining({ type: 'SessionStart', sessionId: created.id })]));
-      // A plain create keeps its given name, and is lifted out of "Initializing" too
-      // (2026-09-26: it used to sit there forever, so no journey could send a message).
+            // A plain create keeps its name and leaves "Initializing".
       const plain = await c.session.create({ name: 'fresh', cwd: '/home/you' });
       expect(plain.name).toBe('fresh');
       await vi.waitFor(() => expect(hooks).toEqual([expect.objectContaining({ sessionId: created.id }), expect.objectContaining({ type: 'SessionStart', sessionId: plain.id })]));

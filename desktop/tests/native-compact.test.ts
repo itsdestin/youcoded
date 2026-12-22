@@ -1,9 +1,4 @@
-// User-initiated /compact for a native session (M3 item 2).
-//
-// The point of this path is that it REPLACES a silent no-op: before it existed,
-// choosing /compact in a native session went to guardedPtySend, returned false,
-// and vanished. So the load-bearing assertions here are as much about honest
-// refusals as about the happy path.
+// User-initiated /compact for a native session: honest refusals matter as much as the happy path (never a silent no-op).
 import { getChatNotice, clearChatNotice } from '../src/renderer/state/chat-notice-store';
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
@@ -26,10 +21,7 @@ import { EMPTY_SKILL_CATALOG } from './helpers/harness-fakes';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { SHORT_FAKE_SUMMARY } from './helpers/harness-fakes';
 import { bridgeSource } from './helpers/bridge-source';
-// WHY: these tests feed the mock model RAW provider stream parts on purpose, with
-// deliberately minimal shapes (usage carries only `total`, finishReason may be
-// partial). The strict LanguageModelV4StreamPart type demands every usage field,
-// so the literal is cast once here rather than padding every fixture.
+// Fixtures are minimal raw provider stream parts, cast once here because the strict type demands every usage field.
 const asParts = (chunks: unknown[]): LanguageModelV4StreamPart[] => chunks as unknown as LanguageModelV4StreamPart[];
 
 const OPTS = { skillCatalog: EMPTY_SKILL_CATALOG, sessionId: 's-1', cwd: '/tmp/x', harness: ASSISTANT_PRESET, binding: { providerId: 'openrouter', modelId: 'm' } };

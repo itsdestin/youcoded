@@ -132,18 +132,13 @@ describe('PermissionBroker', () => {
   });
 
   it('stamps `dismissed` on a human deny — and ONLY on a deny', async () => {
-    // respond() is the only path a person's answer travels, so it is the only
-    // place that can honestly say "a human said no". The driver ends the turn on
-    // a dismissed AskUserQuestion; a POLICY askUser (childAskPolicy, the harness
-    // evaluator's jail) constructs its own decision, never sets this, and keeps
-    // the old carry-on semantics. Guard: harness-session-loop's POLICY-deny test.
+        // respond() alone carries a person's answer, so only it can say a human said no; a POLICY askUser never sets it and
+        // carries on.
     const broker = new PermissionBroker();
     const emitted: any[] = [];
     broker.on('hook-event', (e) => emitted.push(e));
 
-    // Filter to PermissionRequest — fix pass (Task 9 review): respond() now also
-    // emits a PermissionResolved per answer, so raw array indices no longer line
-    // up with "the Nth ask()".
+        // Filtered: respond() also emits PermissionResolved, so raw indices do not match ask() order.
     const requests = () => emitted.filter((e) => e.type === 'PermissionRequest');
 
     const denied = broker.ask({ sessionId: 's1', toolName: 'AskUserQuestion', toolInput: {}, denyListed: false });
@@ -220,9 +215,8 @@ describe('PermissionBroker', () => {
     expect(emitted.some((e) => e.type === 'PermissionExpired')).toBe(true); // clears the card
   });
 
-  // --- Task 8: raisedBy cancellation (a routed specialist ask) ---
-  // Since 2026-09-16 there is no timeout, "held" state or late-answer route:
-  // an entry is pending until answered or canceled, and nothing else.
+    // --- raisedBy cancellation (a routed specialist ask) ---
+    // No timeout or held state: an entry is pending until answered or canceled.
 
   // A helper waiting on the person must not read as "may be stuck" (the host's
   // staleness check and the Task list text both ask this question).
@@ -320,13 +314,8 @@ describe('PermissionBroker — grantScope', () => {
   });
 });
 
-// 2026-08-16 stuck-session investigation. A root ask has NO timeout — the turn
-// awaits it forever — so any delivery failure (a card the renderer never
-// rendered, one a later event overwrote, one lost to a transcript replay) is a
-// permanently hung turn with no error and no way to tell it from a slow model.
-// The heartbeat makes every such failure self-correcting: main keeps saying
-// "this ask is still open" until someone answers it. The renderer side is
-// idempotent-on-repeat (chat-reducer.test.ts → "re-delivered by the heartbeat").
+// A root ask has NO timeout, so a lost card hangs the turn for ever. The heartbeat re-sends open asks; the renderer is
+// idempotent on repeats.
 describe('PermissionBroker — pending-ask heartbeat', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
@@ -392,12 +381,8 @@ describe('PermissionBroker — pending-ask heartbeat', () => {
 
 });
 
-// Task 0 (2026-08-16 ROADMAP #permissions): TRANSCRIPT_REPLAY rebuilds cards
-// from the on-disk JSONL, but an open ask lives only in `pending` — nothing
-// re-sent the PermissionRequest, so a reloaded window's card came back with
-// no buttons and the turn hung forever (a root ask has no timeout). This is
-// the SAME idempotent-repeat mechanism the heartbeat above already proved
-// safe, just triggered by a replay instead of a timer.
+// A replay rebuilds cards from disk but open asks live only in `pending`: they must be re-sent or the card returns with
+// no buttons.
 describe('PermissionBroker — pendingEventsFor', () => {
   // Local — the heartbeat describe block above scopes its own `emitterFor` to
   // itself; this block needs the identical "record every hook-event" helper.
@@ -434,14 +419,8 @@ describe('PermissionBroker — pendingEventsFor', () => {
   });
 });
 
-// Fix pass (2026-08-16 review, "the catch-up replays asks that were already
-// answered"): every route that removes an entry from `pending` must emit a
-// signal RemoteServer can use to purge that request's buffered
-// PermissionRequest — otherwise a reconnecting phone is
-// replayed a dead question with live-looking buttons. `PermissionResolved`
-// is that signal; these tests pin it at EVERY removal route enumerated in
-// permission-broker.ts (every route goes through removeEntry: respond() and
-// cancelOne()).
+// Every route that removes an entry from `pending` (all via removeEntry) must emit PermissionResolved, or a
+// reconnecting phone is replayed a dead question.
 describe('PermissionBroker — PermissionResolved (fix pass)', () => {
   function emitterFor(broker: PermissionBroker) {
     const emitted: any[] = [];
@@ -498,10 +477,8 @@ describe('PermissionBroker — PermissionResolved (fix pass)', () => {
   });
 });
 
-// admin-password design: a password ask lives in the SAME pending map as a
-// permission ask (same heartbeat, same replay, same cancel-on-teardown) but
-// resolves through withdraw(), never respond() — these tests pin that both
-// kinds share the plumbing and never cross doors.
+// Password asks share the pending map (heartbeat, replay, teardown) but resolve only through withdraw(), never
+// respond().
 describe('PermissionBroker — password asks share the pending map, but resolve through withdraw() never respond()', () => {
   function emitterFor(broker: PermissionBroker) {
     const emitted: any[] = [];
@@ -629,10 +606,7 @@ describe('PermissionBroker — password asks share the pending map, but resolve 
   });
 
   it('a password ask does not appear in isWaitingOnUser\'s permission-shaped bookkeeping crash paths (raisedBy still works)', () => {
-    // Regression guard for the requestEventFor() bug this task fixed: before,
-    // requestEventFor hardcoded type: 'PermissionRequest', so EVERY replay/
-    // heartbeat of a password ask (including this raisedBy path) silently
-    // mislabeled it — a renderer reading `type` would never match PasswordRequest.
+        // requestEventFor must keep a password ask's type on replay and heartbeat.
     const broker = new PermissionBroker();
     broker.askPassword({ sessionId: 'parent-1', toolUseId: 'bash-1', command: 'apt update', raisedBy: 'child-1' });
     expect(broker.isWaitingOnUser('child-1')).toBe(true);

@@ -51,16 +51,7 @@ describe('MCP budget gating', () => {
     expect(Object.keys((s as any).buildAiTools())).toEqual([]);
   });
 
-  // Supplementary — NOT from the brief: `servers()` gives every server the
-  // SAME per-tool cost, so with 3 uniform servers the one that overflows the
-  // budget is always also the LAST one, and `break` vs a buggy `continue`
-  // produce an IDENTICAL result (verified empirically while mutation-testing
-  // the guard). That makes the brief's own fixture unable to distinguish the
-  // two. This test uses a deliberately UNEVEN server (one tiny server after
-  // a big one that doesn't fit) so a `continue` bug — which would let the
-  // tiny server slip in AFTER skipping the big one — is actually observable:
-  // it would keep srv0+srv2 and drop only srv1, which is NOT a prefix of
-  // registry order.
+    // UNEVEN server costs on purpose: with uniform ones `break` and a buggy `continue` give the same result.
   it('a later, cheaper server must not jump ahead of an earlier one that did not fit', async () => {
     const uneven = [
       ...servers(2),                         // srv0, srv1: 5 tools each (~295 tokens)
@@ -75,12 +66,7 @@ describe('MCP budget gating', () => {
     expect((s as any).droppedMcpServers).toEqual(['srv1', 'srv2']);
   });
 
-  // Supplementary — NOT from the brief: pins the "re-run per buildAiTools"
-  // claim in syncMcpTools' own header comment (setBinding re-resolves the
-  // profile, so a model swap must re-gate attached servers, exactly like
-  // Skill). Nothing in the brief's own five tests calls setBinding, so a
-  // regression that only re-syncs MCP tools ONCE (e.g. a stale memo/cache
-  // guard) would ship unnoticed without this.
+    // MCP tools must re-gate on every buildAiTools, since setBinding changes the budget.
   it('re-gates on the NEXT buildAiTools after setBinding swaps to a smaller budget', async () => {
     const roomy = { ...CLOUD_DEFAULT, mcpToolBudgetTokens: 20_000 };
     const tight = { ...CLOUD_DEFAULT, mcpToolBudgetTokens: 750 };

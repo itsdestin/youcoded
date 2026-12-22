@@ -87,14 +87,7 @@ describe('McpConnection', () => {
     let settled = false;
     p.then(() => { settled = true; });
 
-    // Regression pin: fix pass 1 built the backstop on the invariant that it
-    // must NEVER preempt the SDK's own (better-cleaning-up) timeout path, so
-    // its delay is callTimeoutMs + BACKSTOP_GRACE_MS, strictly longer than
-    // callTimeoutMs alone. Advancing exactly callTimeoutMs and asserting the
-    // call is still pending catches a revert to plain `this.callTimeoutMs`
-    // (mcp-client.ts's backstop timer) — the prior version of this test only
-    // ever advanced past the grace margin, so that regression fired inside
-    // the window and every assertion below still passed.
+        // The backstop must never preempt the SDK's own timeout: still pending at exactly callTimeoutMs.
     await vi.advanceTimersByTimeAsync(1000);
     expect(settled).toBe(false);
 
@@ -131,11 +124,8 @@ describe('McpConnection', () => {
     await conn.connect();
     const ac = new AbortController();
     await conn.callTool('search', { q: 'x' }, ac.signal);
-    // Assert the ACTUAL argument passed to the SDK call — not merely that
-    // the mock was invoked. Position 2 (resultSchema) must stay `undefined`
-    // so the SDK falls back to its default; position 3 must carry both the
-    // live signal and our timeout bound, or a real Client would apply its
-    // own 60s default instead and never send notifications/cancelled.
+        // resultSchema stays undefined; the options must carry the signal AND our timeout, or the SDK's 60s default
+        // applies with no notifications/cancelled.
     expect(callTool).toHaveBeenCalledWith(
       { name: 'search', arguments: { q: 'x' } },
       undefined,
@@ -164,13 +154,7 @@ describe('McpConnection', () => {
     expect(r.text).toContain('ECONNRESET: socket hang up');
   });
 
-  // Regression test for Finding 1: neither connect() nor listTools() threaded
-  // request options, so the SDK's own DEFAULT_REQUEST_TIMEOUT_MSEC (60_000ms)
-  // applied to EACH — a server that spawns but never speaks the protocol
-  // would freeze McpManager.acquire() (and so session creation) for up to
-  // ~120s with no message. This test's fake `connect()` NEVER settles at all,
-  // which the pre-fix code has no bound for whatsoever — it fails only once
-  // connectTimeoutMs is threaded in and raced against the real call.
+    // connect() and listTools() need our timeout, or a silent server freezes session creation for ~120s.
   it('bounds a hung connect() so it cannot freeze session creation', async () => {
     vi.useFakeTimers();
     const client = fakeClient({ connect: vi.fn(() => new Promise(() => {})) }); // never settles
