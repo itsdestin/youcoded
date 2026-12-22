@@ -543,6 +543,46 @@ describe('App: a command does the same thing wherever it is started', () => {
   });
 });
 
+describe('App: a terminal chat (a plain shell, no assistant)', () => {
+  it('is only ever its terminal: no message box or model, and no shortcut types into the person\'s own prompt', async () => {
+    await mount(1);
+    const [a] = app.sessionIds;
+    await announce('shell-1', { provider: 'shell', shellName: 'fish' });
+    await app.wait(500);
+    expect(active()).toBe('shell-1');
+    const asTerminal = () => ({ view: view(), box: !!composer(), chip: chip(), dialogs: dialogs().length });
+    const plain = { view: 'terminal', box: false, chip: '', dialogs: 0 };
+    expect(asTerminal()).toEqual(plain);
+    for (const press of [{ key: '`', ctrlKey: true }, { key: 'Tab', shiftKey: true }, { key: ' ', shiftKey: true }]) {
+      await key(press);
+      expect(asTerminal()).toEqual(plain);
+    }
+    expect(asked.filter((c) => c[0] === 'session.sendInput')).toEqual([]);
+    // The same keys still work in the Claude Code chat beside it.
+    await go(a);
+    expect(view()).toBe('chat');
+    await key({ key: 'Tab', shiftKey: true });
+    expect(asked.filter((c) => c[0] === 'session.sendInput').map((c) => c[1])).toEqual([a]);
+  });
+});
+
+describe('App: a window that opens onto chats already running', () => {
+  it('keeps the box closed on a chat still at its own start-up questions, and open on the others; the list counts once', async () => {
+    await mount();
+    const [a, , c] = app.sessionIds;
+    (window as any).__workbenchStore.setState((s: any) => ({ ...s, sessions: s.sessions.map((x: any) => (x.id === c ? { ...x, awaitingStart: true } : x)) }));
+    const marked = vi.spyOn(performance, 'mark');
+    await app.reload();
+    // The start-up timing tool reads these two marks.
+    expect(['yc:app-mounted', 'yc:sessions-listed'].map((m) => marked.mock.calls.filter((c) => c[0] === m).length)).toEqual([1, 1]);
+    marked.mockRestore();
+    await go(a);
+    expect(composer().disabled).toBe(false);
+    await go(c);
+    expect(composer().disabled).toBe(true);
+  });
+});
+
 describe('App: screens open, close and take Escape one at a time', () => {
   it('a shell chat that arrives closes Settings, so its terminal is seen', async () => {
     await mount(1);
