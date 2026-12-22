@@ -1269,6 +1269,14 @@ describe('Home row actions', () => {
     expect((await readFile(path.join(dir, 'memo (copy 2).docx'))).equals(await readFile(file))).toBe(true);
   });
 
+  // Home lists only Recent and the current project, so a copy made elsewhere must go into Recent to be seen at all.
+  it('puts the copy in Recent before it answers, so it shows on Home wherever it is', async () => {
+    const file = await aDocx();
+    const r = (await call('office:duplicate', win1, file)) as { ok: true; file: OfficeFile };
+    const status = (await call('office:status', win1, null)) as { recent: OfficeFile[] };
+    expect(status.recent.map((f) => f.path)).toEqual([r.file.path]);
+  });
+
   it('skips a copy name already taken by another file without touching it', async () => {
     const file = await aDocx();
     await writeFile(path.join(dir, 'memo (copy).docx'), 'precious');

@@ -651,7 +651,12 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
         return candidate;
       });
       folderChanged(path.dirname(filePath), path.dirname(shown));
-      return { ok: true, file: await describeNow(target) };
+      const file = await describeNow(target);
+      // Home shows only Recent and the current project: elsewhere a copy would appear nowhere. Awaited, so the
+      // list the page asks for next has it.
+      await recent.add(deps.userData, { ...file, at: new Date().toISOString() })
+        .catch((e) => log('WARN', 'Office', 'adding a copy to Recent failed', errorKind(e)));
+      return { ok: true, file };
     } catch (e) {
       if (e instanceof NameTaken) return { ok: false, message: MSG.tooManyCopies };
       return { ok: false, message: fsSentence(e, 'copy') };
