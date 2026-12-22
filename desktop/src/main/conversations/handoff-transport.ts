@@ -42,12 +42,14 @@ export function createHandoffTransport(controller: Controller | null) {
 
 function parseCreate(value: unknown, conversationId?: string, provider?: string): CreateSessionOpts {
   if (!record(value)) throw new Error('Invalid handoff create parameters.');
-  const keys = ['name', 'cwd', 'skipPermissions', 'resumeSessionId', 'provider', 'model', 'binding', 'cols', 'rows', 'preset'];
+  const keys = ['name', 'cwd', 'skipPermissions', 'resumeSessionId', 'provider', 'model', 'binding', 'cols', 'rows', 'preset', 'skipPermissionsChosen'];
   if (Object.keys(value).some(k => !keys.includes(k)) || !safeId(value.resumeSessionId) ||
       (conversationId && value.resumeSessionId !== conversationId) ||
       (value.provider !== 'claude' && value.provider !== 'native') || (provider && value.provider !== provider) ||
       typeof value.name !== 'string' || value.name.length > 512 || typeof value.cwd !== 'string' || value.cwd.length > 4096 ||
       typeof value.skipPermissions !== 'boolean' ||
+      // WHY (2026-12-21): a switch the person set for this resume must survive a take-over, or the chat's own mode would override it (carried-start.ts)
+      (value.skipPermissionsChosen !== undefined && typeof value.skipPermissionsChosen !== 'boolean') ||
       (value.model !== undefined && (typeof value.model !== 'string' || value.model.length > 512)) ||
       (value.preset !== undefined && (typeof value.preset !== 'string' || value.preset.length > 128)) ||
       (value.cols !== undefined && (!Number.isInteger(value.cols) || (value.cols as number) < 1 || (value.cols as number) > 1000)) ||

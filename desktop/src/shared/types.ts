@@ -195,7 +195,7 @@ export type HandoffAttemptResult =
   | { id: string; status: 'waiting' | 'incomplete' | 'cancelled' | 'failed'; cause?: string;
       holder?: { deviceId: string; device: string } }
   | { id: string; status: 'admitted'; source: 'confirmed' | 'saved-copy'; session: SessionInfo };
-export type HandoffCreateParams = { name: string; cwd: string; skipPermissions: boolean; resumeSessionId: string; provider: 'claude' | 'native'; model?: string; binding?: { providerId: string; modelId: string }; cols?: number; rows?: number; preset?: string };
+export type HandoffCreateParams = { name: string; cwd: string; skipPermissions: boolean; resumeSessionId: string; provider: 'claude' | 'native'; model?: string; binding?: { providerId: string; modelId: string }; cols?: number; rows?: number; preset?: string; /** The person set the Skip permissions switch for this resume. */ skipPermissionsChosen?: boolean };
 
 export interface HookEvent {
   type: string;
