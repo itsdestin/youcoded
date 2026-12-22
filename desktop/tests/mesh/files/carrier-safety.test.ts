@@ -155,14 +155,13 @@ describe('a very large deletion waits until the folder has been quiet for a minu
 });
 
 describe('a repository inside the project', () => {
-  it('the real snapshot refuses it as unsafe (the same word the look before sharing gives), and nothing is sent', async () => {
+  it('the real snapshot leaves it out and sends the rest', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all(); await w.quiesce();
     const nested = path.join(w.devs.get('A')!.root, 'vendor', 'lib'); fs.mkdirSync(nested, { recursive: true }); execFileSync('git', ['init', '-q', nested]); w.write('A', 'vendor/lib/x.txt', 'x\n'); w.write('A', 'ok.txt', 'ok\n');
     execFileSync('git', ['-C', nested, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'add', '-A']); execFileSync('git', ['-C', nested, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '-m', 'x']);
-    const r = await w.devs.get('A')!.project.pump();
-    expect(r.sent).toBe(0);
-    const ev = w.devs.get('A')!.events.find((e) => e.type === 'unsafe-outgoing');
-    expect(ev && 'issues' in ev ? ev.issues.map((i) => i.code) : []).toContain('link');
+    expect(await w.quiesce()).not.toBeNull();
+    expect(w.read('B', 'ok.txt')).toBe('ok\n'); expect(w.read('B', 'vendor/lib/x.txt')).toBeNull();
+    expect((await w.devs.get('A')!.project.status()).leftOut).toEqual([{ path: 'vendor/lib', why: 'repository' }]);
   }, 60_000);
 });
 

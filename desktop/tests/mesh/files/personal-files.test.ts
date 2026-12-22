@@ -88,9 +88,9 @@ describe('the Personal folder after the switch', () => {
 
   it('nothing the app keeps there travels or enters the history, even when the folder\'s own .gitignore asks for it', async () => {
     const { ra, rb } = await synced();
-    write(ra, '.gitignore', APP.map((f) => `!${f}/`).join('\n') + '\n!.secrets/\n');
+    write(ra, '.gitignore', APP.map((f) => `!${f}/`).join('\n') + '\n!.youcoded/\n');
     for (const f of APP) { write(ra, `${f}/only-a.json`, 'a\n'); write(ra, `${f}/kept.json`, 'changed on A\n'); }
-    write(ra, '.secrets/token', 't\n'); write(ra, '.env', 'KEY=1\n'); write(ra, 'device.key', 'k\n'); write(ra, 'conversations/lower.json', 'a\n');
+    write(ra, '.youcoded/mine.json', 't\n'); write(ra, '.directory', 'd\n'); write(ra, '._mine.txt', 'r\n'); write(ra, '.env', 'KEY=1\n'); write(ra, 'device.key', 'k\n'); write(ra, 'conversations/lower.json', 'a\n');
     write(ra, 'mine.txt', 'mine\n');
     const d = await world(['A', 'B']); await share(d, { A: ra, B: rb });
     await settle(d, { A: ra, B: rb }, () => own(rb).includes('mine.txt'));
@@ -98,9 +98,41 @@ describe('the Personal folder after the switch', () => {
       expect(fs.existsSync(path.join(rb, f, 'only-a.json')), f).toBe(false);
       if (f !== 'Leases') expect(read(rb, `${f}/kept.json`)).toBe(`{"of":"${f}"}\n`);   // (the older sync never carried Leases)
     }
-    for (const f of ['.secrets/token', '.env', 'device.key', 'conversations/lower.json']) expect(fs.existsSync(path.join(rb, f)), f).toBe(false);
-    const banned = (p: string): boolean => APP.some((a) => p.toLowerCase().startsWith(`${a.toLowerCase()}/`)) || /^\.(?!gitignore$)|\.env$|\.key$/.test(p);
+    for (const f of ['.youcoded/mine.json', '.directory', '._mine.txt', '.env', 'device.key', 'conversations/lower.json']) expect(fs.existsSync(path.join(rb, f)), f).toBe(false);
+    const banned = (p: string): boolean => APP.some((a) => p.toLowerCase().startsWith(`${a.toLowerCase()}/`)) || /^\.(youcoded\/|directory$|_)|\.env$|\.key$/.test(p);
     for (const r of [ra, rb]) expect(historyPaths(r).filter(banned)).toEqual([]);
+  }, 500_000);
+
+  it('hidden folders of the person\'s own travel; secrets and links the older sync had uploaded are not in what is shared', async () => {
+    const { a, b, ra, rb } = await synced();
+    write(ra, '.obsidian/app.json', '{}\n'); write(ra, '.plan', 'plan\n');
+    write(ra, '.npmrc', 'token=1\n'); write(ra, 'Recipes/secrets.yaml', 'k: 1\n'); write(ra, 'credentials.txt', 'pw\n');
+    fs.symlinkSync('soup.md', path.join(ra, 'Recipes', 'shortcut'));
+    await a.git.push(a.space, 'sync'); await b.git.pull(b.space);
+    const secret = ['.npmrc', 'Recipes/secrets.yaml', 'credentials.txt'];
+    expect(historyPaths(ra)).toEqual(expect.arrayContaining(secret));   // (the older sync really had uploaded them)
+    const d = await world(['A', 'B']); await share(d, { A: ra, B: rb });
+    write(ra, '.obsidian/later.json', 'x\n'); write(ra, 'after.txt', '1\n');
+    await settle(d, { A: ra, B: rb }, () => fs.existsSync(path.join(rb, '.obsidian', 'later.json')) && own(rb).includes('after.txt'));
+    expect(read(rb, '.plan')).toBe('plan\n'); expect(read(rb, '.obsidian/app.json')).toBe('{}\n');
+    const shared = execFileSync('git', ['--git-dir', path.join(ra, '.youcoded', 'sync.git'), 'log', 'main', '--format=', '--name-only', '-m'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+    expect(shared.filter((p) => [...secret, 'Recipes/shortcut'].includes(p))).toEqual([]);
+    // and each device still has its own copies on disk
+    for (const r of [ra, rb]) for (const f of secret) expect(fs.existsSync(path.join(r, f)), f).toBe(true);
+  }, 500_000);
+
+  it('a file moved into one of the app\'s folders only ever goes to the trash on the other devices, and moving it back restores it', async () => {
+    const { ra, rb } = await synced();
+    const d = await world(['A', 'B']); await share(d, { A: ra, B: rb });
+    write(ra, 'go.txt', 'precious\n');
+    await settle(d, { A: ra, B: rb }, () => own(rb).includes('go.txt'));
+    fs.renameSync(path.join(ra, 'go.txt'), path.join(ra, 'Tags', 'go.txt'));
+    await settle(d, { A: ra, B: rb }, () => !own(rb).includes('go.txt'));
+    const kept = (fs.readdirSync(path.join(rb, '.youcoded', 'deleted'), { recursive: true }) as string[]).filter((f) => f.endsWith('go.txt'));
+    expect(kept.map((f) => read(path.join(rb, '.youcoded', 'deleted'), f))).toEqual(['precious\n']);
+    expect(fs.existsSync(path.join(rb, 'Tags', 'go.txt'))).toBe(false);
+    fs.renameSync(path.join(ra, 'Tags', 'go.txt'), path.join(ra, 'go.txt'));
+    await settle(d, { A: ra, B: rb }, () => own(rb).includes('go.txt') && read(rb, 'go.txt') === 'precious\n');
   }, 500_000);
 
   it('app folders sent by another device are never written, and their later removal deletes nothing here', async () => {

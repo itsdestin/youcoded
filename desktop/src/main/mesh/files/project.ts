@@ -25,7 +25,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomBytes } from 'crypto';
-import { GitTransport } from '../../sync-spaces/git-transport';
+import { GitTransport, type LeftOut } from '../../sync-spaces/git-transport';
 import type { RepairOutcome, SyncSpace } from '../../sync-spaces/types';
 import { conflictCopyName, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
 import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trust';
@@ -137,6 +137,10 @@ interface State {
   refused: Record<string, string>;
   diverged: Record<string, string>;
   noted: string[];
+  /** Links and nested repositories the last save left out, so a screen can say so. */
+  leftOut?: LeftOut[];
+  /** Files received while something left out stood at their name (writeWithheld). */
+  withheld?: string[];
   /** Set by rejoinWithoutBase(): this device made a fresh history from its folder (the old one was lost). Other devices' histories share nothing with it, and are joined with an EMPTY base: nothing is ever deleted. */
   rejoin?: boolean;
   /** The first other device's history has been taken in (our own is not sent before that: it would be refused as unrelated there). */
@@ -216,7 +220,7 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
+    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
       ...(o.projectId === PERSONAL_FILES_ID ? { extraIgnores: personalExcludeLines() } : {}) });
   }
 
@@ -392,11 +396,48 @@ export class MeshProject {
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
     this.heldNow = 0; this.heldPaths = new Set();
+    await this.writeWithheld();
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
+    await this.loadState();
+    if (JSON.stringify(this.state.leftOut ?? []) !== JSON.stringify(this.inner.lastLeftOut)) { this.state.leftOut = this.inner.lastLeftOut; await this.saveState(); }
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
     await this.noteOverLimit(r.oversize);
     return { commit: r.commit, oversize: r.oversize, held: this.heldNow };
+  }
+
+  /** Is this path at or under a name that is left out here (a link, a nested repository)? Nothing is written or removed there. */
+  private leftOutHere(rel: string): boolean { return (this.state.leftOut ?? []).some((l) => rel === l.path || rel.startsWith(`${l.path}/`)); }
+  /** Files another device sent while something left out stood at their name: written once it is gone. WHY before the save: a file that is in the history and not in the folder would be saved as deleted,
+   *  and deleted on every other device. */
+  private async writeWithheld(): Promise<void> {
+    await this.loadState();
+    const waiting = this.state.withheld ?? []; if (waiting.length === 0) return;
+    const head = await this.head(); if (!head) return;
+    const entries = await this.hist.treeEntries(head);
+    const still: string[] = [];
+    for (const rel of waiting) {
+      const e = entries.get(rel); if (!e) continue;
+      if (await this.blockedOnDisk(rel)) { still.push(rel); continue; }
+      const st = await this.lstatOrNull(path.join(this.root, rel));
+      if (st?.isFile() && (await this.blobIdOfFile(path.join(this.root, rel))) !== e.oid) {
+        // the person put their own file here since: both are kept
+        await fs.promises.rename(path.join(this.root, rel), path.join(this.root, await this.freeCopyPath(rel)));
+      } else if (st && !st.isFile()) { still.push(rel); continue; }
+      await this.writeBlob(rel, e.oid, e.mode);
+    }
+    this.state.withheld = still; await this.saveState();
+  }
+  private async blockedOnDisk(rel: string): Promise<boolean> {
+    const parts = rel.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const prefix = parts.slice(0, i).join('/');
+      const st = await this.lstatOrNull(path.join(this.root, prefix));
+      if (!st) return false;
+      if (st.isSymbolicLink()) return true;
+      if (this.leftOutHere(prefix) && st.isDirectory() && (await this.lstatOrNull(path.join(this.root, prefix, '.git')))) return true;
+    }
+    return false;
   }
 
   private mergeBlockedSince: number | null = null;
@@ -506,7 +547,9 @@ export class MeshProject {
   private async massDeleteBrake(head: string | null): Promise<number> {
     if (!head) return 0;
     const names = async (args: string[]): Promise<number> => (await this.sgit.run(args, { workTree: this.root })).out.split('\0').filter(Boolean).length;
-    const deleted = await names(['diff', '--name-only', '--diff-filter=D', '-z', head]);
+    await this.loadState();
+    // (a file under a left-out name is not saved as deleted, so it does not count)
+    const deleted = (await this.sgit.run(['diff', '--name-only', '--diff-filter=D', '-z', head], { workTree: this.root })).out.split('\0').filter((p) => p && !this.leftOutHere(p)).length;
     if (deleted <= 20) { this.brake = null; return 0; }
     const total = await names(['ls-tree', '-r', '--name-only', '-z', head]);
     if (deleted * 2 <= total) { this.brake = null; return 0; }
@@ -559,7 +602,7 @@ export class MeshProject {
     // skip-worktree, so `status` is silent): heads equal, status clean, folders different (seed 4002)
     for (const p of hiddenCur) { if (!(await this.removeIfUnchanged(p, curEntries.get(p)!)) && prevEntries.has(p)) await this.removeIfUnchanged(p, prevEntries.get(p)!); }
     for (const p of hiddenPrev) {
-      if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p)) continue;
+      if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p) || this.leftOutHere(p)) continue;
       if (!(await this.lstatOrNull(path.join(this.root, p)))) await this.writeBlob(p, curEntries.get(p)!, (await this.hist.treeEntries(cur)).get(p)!.mode);
     }
     const skip = [...new Set([...hiddenCur, ...scan.dropped, ...scan.unwritable])].filter((p) => curEntries.has(p));
@@ -673,11 +716,18 @@ export class MeshProject {
     const skip = new Set([...scan.dropped, ...scan.unwritable, ...hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))]);
     const raw = (await this.sgit.run(['diff-tree', '-r', '--raw', '-z', '--no-renames', fromTree, toTree])).out.split('\0');
     const changes: Array<{ path: string; base: string | null; next: { oid: string; mode: string } | null }> = [];
+    const withheld = new Set(this.state.withheld ?? []);
     for (let i = 0; i + 1 < raw.length; i += 2) {
       if (!raw[i]) break;
       const f = raw[i].slice(1).split(' ');
-      changes.push({ path: raw[i + 1], base: /^0+$/.test(f[2]) ? null : f[2], next: /^0+$/.test(f[3]) ? null : { mode: f[1], oid: f[3] } });
+      const gone = /^0+$/.test(f[3]);
+      // a link or repository entry (only an older history holds one) leaving the history: what is in the folder under that name is left as it is
+      if (gone && (f[0] === '120000' || f[0] === '160000')) continue;
+      // WHY nothing at all at a left-out name: what is there stays as it is; what arrived for it is written when the name is free
+      if (this.leftOutHere(raw[i + 1])) { if (gone) withheld.delete(raw[i + 1]); else withheld.add(raw[i + 1]); continue; }
+      changes.push({ path: raw[i + 1], base: /^0+$/.test(f[2]) ? null : f[2], next: gone ? null : { mode: f[1], oid: f[3] } });
     }
+    if (withheld.size || this.state.withheld?.length) { this.state.withheld = [...withheld]; await this.saveState(); }
     const copies: string[] = []; const keptLocal: string[] = [];
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
     for (const c of changes) {
@@ -717,7 +767,7 @@ export class MeshProject {
     this.o.crash?.('apply:after-ref');
     this.viewHead = undefined;
     await this.syncView(from, to);
-    await this.verifyFolder(new Set([...keptLocal, ...copies]), new Set(hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))));
+    await this.verifyFolder(new Set([...keptLocal, ...copies, ...withheld]), new Set(hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))));
     await fs.promises.rm(this.journalFile(), { force: true });
     if (keptLocal.length) this.emit({ type: 'kept-local', project: this.o.projectId, paths: keptLocal });
     await this.noteLeftSync(from, to);
@@ -1064,11 +1114,11 @@ export class MeshProject {
     this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.noteAttention('history-rebuilt'); }
 
   /** Refusals and divergences, for a screen to show. */
-  async status(): Promise<{ refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> {
+  async status(): Promise<{ refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }>; leftOut: LeftOut[] }> {
     await this.loadState();
     return {
       refused: { ...this.state.refused }, diverged: { ...this.state.diverged }, head: await this.head(), peers: { ...this.state.peerHeads },
-      attention: [...this.attention.values()],
+      attention: [...this.attention.values()], leftOut: [...(this.state.leftOut ?? [])],
     };
   }
 
