@@ -313,7 +313,11 @@ describe('App: a model switch', () => {
     expect(await listed()).toBe(before.row);
   });
 
-  it('stops being checked when the chat moves to another window', async () => {
+  const LEAVES: Array<[string, (id: string) => Promise<unknown>]> = [
+    ['moves to another window', (id) => act(async () => { windows.lost!({ sessionId: id }); })],
+    ['ends', (id) => app.emit('sessionDestroyed', id, 0)],
+  ];
+  it.each(LEAVES)('stops being checked when the chat %s', async (_how, leave) => {
     const preference = vi.fn(async () => {});
     await mount(3, (claude) => {
       const model = claude.model;
@@ -332,7 +336,7 @@ describe('App: a model switch', () => {
     await turn(c, 'w1');
     await app.switchTo(a);
     await key({ key: ' ', shiftKey: true });
-    await act(async () => { windows.lost!({ sessionId: a }); });
+    await leave(a);
     await app.wait(1000);
     expect(Object.keys(await stripRows())).not.toContain(a); // c, last in the list, takes the screen
     preference.mockClear();

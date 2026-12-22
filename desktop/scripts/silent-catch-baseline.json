@@ -1172,8 +1172,7 @@
     "apply": 2
   },
   "renderer/App.tsx": {
-    "AppInner": 6,
-    "load": 1,
+    "AppInner": 4,
     "onHandoff": 1,
     "bootBuddyOnLaunch": 1
   },

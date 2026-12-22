@@ -1,7 +1,14 @@
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
-import { pendingModelAfterClose } from './state/closed-session-state';
 import { nativeModelChangedHandler } from './state/session-model-update';
 import { useSessionRegistry } from './hooks/useSessionRegistry';
+import { useAppPlaces } from './hooks/useAppPlaces';
+import { useSettingsBadges } from './hooks/useSettingsBadges';
+import { useModelSwitching } from './hooks/useModelSwitching';
+import { useGames } from './hooks/useGames';
+import { useAppBackButton } from './hooks/useAppBackButton';
+import { useHostStatusData } from './hooks/useHostStatusData';
+import { useChatFeeds } from './hooks/useChatFeeds';
+import { useArtifactFeeds } from './hooks/useArtifactFeeds';
 import { arriving, matchModelAlias, matchPermissionMode, NATIVE_MODES, type ViewMode } from './state/session-registry';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
@@ -219,55 +226,6 @@ import { useFirstTimeGate } from './components/FirstTimeWarning';
 import { NewSessionFields, useNewSessionForm } from './components/NewSessionForm';
 import type { GuideScreen } from './components/guide/guide-stops';
 
-interface SessionStats {
-  costUsd: number | null;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cacheReadTokens: number | null;
-  cacheCreationTokens: number | null;
-  contextTokens: number | null;
-  contextUsedTokens?: number | null;
-  duration: number | null;       // seconds (converted from ms in statusline.sh)
-  apiDuration: number | null;    // seconds (converted from ms in statusline.sh)
-  linesAdded: number | null;
-  linesRemoved: number | null;
-}
-
-interface StatusDataState {
-  usage: any;
-  /** The ChatGPT plan's rolling windows (Sign in with ChatGPT, 2026-09-04),
-   *  pushed beside Claude's on status:data. Shown only for a session bound to
-   *  a 'chatgpt' provider — see the StatusBar props below. */
-  chatgptUsage: any;
-  /** The Antigravity plan's limits, one entry per model group (shared/agy-usage.ts). */
-  agyUsage: AgyUsage | null;
-  announcement: any;
-  updateStatus: any;
-  model: string | null;
-  contextMap: Record<string, number>;
-  gitBranchMap: Record<string, string>;
-  sessionStatsMap: Record<string, SessionStats>;
-  // Cross-window/cross-platform attention feed (main's `lastAttentionBySession`,
-  // pushed every ~10s) — remote browsers have always used this for their dots;
-  // desktop now also reads it for a peer window's sessions in the switcher,
-  // since a peer session has no local chat-store entry to derive a color from.
-  attentionMap: Record<string, string>;
-  syncWarnings: SyncWarning[] | null;
-  lastSyncEpoch: number | null;
-  syncInProgress: boolean;
-  /** Backups a copy is running for right now; only the desktop backend sends it (absent = none). */
-  copyingBackendIds?: string[];
-  backupMeta: any;
-}
-
-/** Keep the previous list when the new one has the same ids (so an unchanged push redraws nothing); [] when absent. */
-function sameIds(prev: string[] | undefined, next: unknown): string[] {
-  const n = Array.isArray(next) ? (next as string[]) : [];
-  const p = prev ?? NO_IDS;
-  return p.length === n.length && p.every((id, i) => id === n[i]) ? p : n.length === 0 ? NO_IDS : n;
-}
-const NO_IDS: string[] = [];
-
 // For call sites that need a REAL model to send to CC (new/resumed session
 // creation) rather than something to display — 'unknown' is only ever a
 // display sentinel and must never be sent as a literal `/model unknown`.
@@ -401,16 +359,8 @@ function AppInner() {
   const [windowDirectory, setWindowDirectory] = useState<any>(null);
   const [leaderWindowId, setLeaderWindowId] = useState<number>(-1);
   const isLeader = myWindowId != null && leaderWindowId === myWindowId;
-  const [statusData, setStatusData] = useState<StatusDataState>({
-    usage: null, chatgptUsage: null, agyUsage: null, announcement: null, updateStatus: null,
-    model: null, contextMap: {}, gitBranchMap: {}, sessionStatsMap: {},
-    attentionMap: {},
-    syncWarnings: [],
-    lastSyncEpoch: null, syncInProgress: false, backupMeta: null,
-  });
-  // Read by feeds registered once, which need today's numbers and not the ones at mount.
-  const statusDataRef = useRef(statusData);
-  statusDataRef.current = statusData;
+  // What the computer pushes about this machine: usage, update, git, sync and per-chat stats.
+  const { statusData, statusDataRef } = useHostStatusData();
 
   // Has the list of open sessions arrived from this computer at least once? The welcome screen
   // must not call anyone a first-time user before it has — see first-run-screen.ts.
@@ -470,7 +420,12 @@ function AppInner() {
   useEffect(() => () => pendingRef.current?.dispose(), []);
   const headerRef = useRef<HTMLDivElement>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const {
+    settingsOpen, setSettingsOpen, closeSettings, syncAutoOpen, setSyncAutoOpen, providersAutoOpen, setProvidersAutoOpen,
+    specialistsAutoOpen, setSpecialistsAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
+    setMarketplaceInitialType, marketplaceInitialDetailId, setMarketplaceInitialDetailId, openMarketplace,
+    openMarketplaceDetail, clearMarketplaceInitialDetail,
+  } = useAppPlaces();
   const screensReady = useScreensReady();
   useEffect(() => {
     // The computer and the Android app read these screens from disk: at once. A phone browser waits for its conversation
@@ -480,7 +435,6 @@ function AppInner() {
     return () => clearTimeout(t);
   }, []);
   useEffect(() => { if (screensReady) for (const screen of OPENED_ON_DEMAND) screen.preload(); }, [screensReady]);
-  const [settingsBadge, setSettingsBadge] = useState(false);
   // Remote access batch 2: the phone's copy of the conversation (see the
   // remoteConversationStatus subscription below). Undefined on the desktop.
   const [conversationStatus, setConversationStatus] = useState<ConversationStatus | undefined>(undefined);
@@ -511,31 +465,6 @@ function AppInner() {
   const handleUsePhoneOnly = useCallback(() => {
     void import('./remote-shim').then((m) => m.disconnectFromHost()).catch(() => {});
   }, []);
-  const [syncAutoOpen, setSyncAutoOpen] = useState(false);
-  // Deep-link flag for the Model Providers popup — set by a provider-error
-  // bubble's "Open settings" jump so Settings opens straight to that section.
-  const [providersAutoOpen, setProvidersAutoOpen] = useState(false);
-  const [specialistsAutoOpen, setSpecialistsAutoOpen] = useState(false);
-
-  // "Manage models…" in the unified ModelPicker. The picker renders inside
-  // SessionStrip (which HeaderBar owns) and inside ResumeBrowser, so a prop
-  // would have to drill through HeaderBar for a rarely-used escape hatch.
-  // Deep component → top-level destination via a window event, because a prop
-  // would have to drill through HeaderBar for a rarely-used escape hatch.
-  useEffect(() => {
-    const open = () => { setProvidersAutoOpen(true); setSettingsOpen(true); };
-    window.addEventListener('youcoded:open-model-providers', open);
-    return () => window.removeEventListener('youcoded:open-model-providers', open);
-  }, []);
-  useEffect(() => {
-    // WHY the destination is owned here: App owns the outer Settings drawer;
-    // AssistantSettingsRow owns the page inside it, so both flags must move.
-    const open = () => { setSpecialistsAutoOpen(true); setSettingsOpen(true); };
-    window.addEventListener(SPECIALIST_SETTINGS_EVENT, open);
-    return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, open);
-  }, []);
-  // Track which sessions the user has "seen" (switched to after activity completed)
-  const [resumeRequested, setResumeRequested] = useState(false);
   // Await explicit handoff/retry consent. No lease is held while asking;
   // ownership and failure cleanup belong to the backend's session creation.
   const { prompt: takeoverPrompt, ask: askTakeover, answer: resolveTakeover } = useTakeoverPrompts();
@@ -589,59 +518,6 @@ function AppInner() {
   // Fast + effort state — surfaced via status bar chips. Persisted to ~/.claude/youcoded-model-modes.json.
   // WHY (card #134 round 4, Destin Q-1): the chips stay hidden until the saved values are really read (see the hook).
   const { fast: fastMode, effort: effortLevel, read: modesRead } = useModelModes(modelPickerOpen);
-  // App-scoped marketplace destinations (NOT per-session). The full-screen
-  // marketplace + library replaced the legacy three-tab modal entirely.
-  const [activeView, setActiveView] = useState<'chat' | 'terminal' | 'marketplace' | 'library'>('chat');
-  // Preferred type chip when the marketplace is opened from a legacy entry
-  // point (e.g. SettingsPanel theme picker). Cleared after the screen reads it.
-  const [marketplaceInitialType, setMarketplaceInitialType] = useState<'plugin' | 'theme' | undefined>(undefined);
-  // When the CommandDrawer's plugin-name badge is clicked, we navigate to
-  // the marketplace AND immediately open that plugin's detail overlay.
-  // MarketplaceScreen reads this, opens the overlay on mount, then calls
-  // the passed clearing callback so subsequent manual navigations start fresh.
-  const [marketplaceInitialDetailId, setMarketplaceInitialDetailId] = useState<string | undefined>(undefined);
-  // Tab to show when Library opens — consumed by LibraryScreen (Task 5.2 wires
-  // the prop; this state is lifted here so the event listener below can set it).
-
-  // Open the marketplace destination; `installed` routes to the Library
-  // sibling. Omit `tab` (or pass undefined) to land on the discovery page
-  // with no type chip pre-selected — the command drawer uses this so the
-  // user sees the hero + rails, not a pre-filtered grid.
-  const openMarketplace = useCallback((tab?: 'installed' | 'skills' | 'themes') => {
-    if (tab === 'installed') {
-      setActiveView('library');
-      return;
-    }
-    if (tab === 'skills') setMarketplaceInitialType('plugin');
-    else if (tab === 'themes') setMarketplaceInitialType('theme');
-    else setMarketplaceInitialType(undefined);
-    setActiveView('marketplace');
-  }, []);
-
-  // Navigate to the marketplace AND open a specific plugin's detail
-  // overlay. Called from the plugin-name badge on skill cards.
-  const openMarketplaceDetail = useCallback((pluginId: string) => {
-    setMarketplaceInitialType(undefined);
-    setMarketplaceInitialDetailId(pluginId);
-    setActiveView('marketplace');
-  }, []);
-
-  // A notice's "Browse skills" button (state/raise-notice.ts) has no prop path here, so it asks by event.
-  useEffect(() => {
-    const open = () => openMarketplace('skills');
-    window.addEventListener(OPEN_MARKETPLACE_EVENT, open);
-    return () => window.removeEventListener(OPEN_MARKETPLACE_EVENT, open);
-  }, [openMarketplace]);
-
-  // Stable callback so MarketplaceScreen's useEffect doesn't re-fire every
-  // render. Prior inline lambda recreated every parent render → the child's
-  // effect saw a new dep identity → re-ran → caused a setState-during-render
-  // React warning.
-  const clearMarketplaceInitialDetail = useCallback(
-    () => setMarketplaceInitialDetailId(undefined),
-    [],
-  );
-
   const [publishThemeSlug, setPublishThemeSlug] = useState<string | null>(null);
   const [shareSkillId, setShareSkillId] = useState<string | null>(null);
 
@@ -662,25 +538,13 @@ function AppInner() {
 
   // 'unknown' is a display-only sentinel — never a real /model target.
   const currentModel: ModelAlias | 'unknown' = sessionId ? (sessionModels.get(sessionId) ?? 'unknown') : 'sonnet';
-  const [pendingModel, setPendingModel] = useState<ModelAlias | null>(null);
-  // WHY (R-4): the session:destroyed handler is a mount-time closure, so it reads the open chat through a ref.
+  // WHY a ref (also used by pushes registered once): the open chat as last drawn.
   const openSessionIdRef = useRef<string | null>(null); openSessionIdRef.current = sessionId;
-  const consecutiveFailures = useRef(0);
-  // Fix: track whether a new user turn has started after the model switch.
-  // Events from the in-flight turn (before the switch takes effect) use the
-  // old model and would cause false "failed to switch" errors.
-  const postSwitchTurnReady = useRef(false);
   // WHY the toast state moved out of App (waiting-notice T3): there are now two floating slots (quick notices, and notices that stay
   // until closed), kept in state/floating-notices.ts and drawn by <FloatingNotices>. `setToast` keeps its old name and shapes (a
   // string, a { message, durationMs, action… } object, or null) so the ~15 call sites here are unchanged; null clears only the
   // quick slot and never removes a notice that needs you. announce() events are routed by <FloatingNotices> itself.
   const setToast = showRoutineToast;
-  // Plugin off-switch: the toast's "Show" button asks for Your library.
-  useEffect(() => {
-    const open = () => setActiveView('library');
-    window.addEventListener(OPEN_LIBRARY_EVENT, open);
-    return () => window.removeEventListener(OPEN_LIBRARY_EVENT, open);
-  }, []);
   // Zoom state + handlers extracted to useZoomControls (tranche 1).
   const { zoomPercent, zoomVisible, handleZoomIn, handleZoomOut, handleZoomReset } = useZoomControls();
 
@@ -781,12 +645,6 @@ function AppInner() {
     window.addEventListener('youcoded:ask-in-new-session', onAsk);
     return () => window.removeEventListener('youcoded:ask-in-new-session', onAsk);
   }, []);
-  // Ref mirror of artifact state so the (once-registered) tool-use handler can
-  // dedup Read-tracking against the session's already-known artifacts without
-  // re-subscribing on every reducer tick.
-  const artifactStateRef = useRef(artifactState);
-  useEffect(() => { artifactStateRef.current = artifactState; }, [artifactState]);
-
   // A card deep in the chat asks for its session's terminal view (utils/open-terminal-view.ts — why an event).
   useEffect(() => {
     const open = (e: Event) => {
@@ -881,83 +739,8 @@ function AppInner() {
   // (search for "Attention reporter effect" below).
   const lastAttentionReportedRef = useRef<Map<string, { attentionState: AttentionState; awaitingApproval: boolean; status: SessionStatusColor }>>(new Map());
 
-  const gameState = useGameState();
-  const gameDispatch = useGameDispatch();
-  // The game pane and the artifact drawer share the framed-shell's single right
-  // slot, so they're mutually exclusive: opening one closes the other. Two
-  // transition-gated effects (each keyed on only the OTHER pane's open flag)
-  // enforce this without ping-ponging — closing one pane never re-opens the
-  // other. Covers every open path, including the game panel auto-opening on an
-  // incoming challenge (CHALLENGE_RECEIVED sets panelOpen) and the artifact
-  // drawer opening from a file-pill / tool-card click.
-  // Drawer open/closed is per-session; exclusivity acts on the ACTIVE session.
-  const activeDrawerOpen = sessionId ? (artifactState.drawerOpenBySession[sessionId] ?? false) : false;
-  useEffect(() => {
-    if (gameState.panelOpen && activeDrawerOpen && sessionId) {
-      dispatchArtifact({ type: 'DRAWER_CLOSED', sessionId });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameState.panelOpen]);
-  useEffect(() => {
-    if (activeDrawerOpen && gameState.panelOpen) {
-      gameDispatch({ type: 'TOGGLE_PANEL' });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDrawerOpen]);
-  // The Browser panel (2026-10-13): the right slot's third occupant, same exclusivity.
-  const browserPaneOpen = useBrowserRightPane(sessionId, activeDrawerOpen, gameState.panelOpen,
-    () => sessionId && dispatchArtifact({ type: 'DRAWER_CLOSED', sessionId }), () => gameDispatch({ type: 'TOGGLE_PANEL' }));
-  // WHY (2026-12-21): the hitch recorder filed every freeze under "chat" because it only knew the view mode, so a freeze
-  // from the Files pane (pictures) was invisible in the owner's log. Which right-side pane is open is mirrored onto
-  // <html data-pane> (a fixed word, never a name or path) for the recorder's hitch-time context; it reads it only on a hitch.
-  const openPane = activeDrawerOpen ? 'files' : browserPaneOpen ? 'browser' : gameState.panelOpen ? 'game' : '';
-  useEffect(() => {
-    if (openPane) document.documentElement.dataset.pane = openPane;
-    else delete document.documentElement.dataset.pane;
-  }, [openPane]);
-  // Gate on isLeader so only the first-launched window opens the lobby
-  // socket — avoids duplicate presence for the same GitHub identity when
-  // multiple peer windows are open. When detach isn't available (remote
-  // shim / Android), myWindowId stays null so isLeader is false — fall
-  // back to true-by-default so the lobby still connects.
-  const lobbyLeader = getCapabilities().nativeWindows ? isLeader : true; // WHY nativeWindows (2026-11-01 phone: Games stuck "Connecting…"): the shim's no-op openDetached made the phone a non-leader that disconnected
-  // Presence socket lives in the platform layer now (spec §3); usePresence
-  // expresses desired state and maps relayed events onto the same reducer
-  // actions the retired PartyKit lobby hook used. Same public API shape.
-  const lobby = usePresence(lobbyLeader);
-  const game = usePartyGame(lobby.updateStatus, lobby.challengePlayer);
-  // Chess brings its own PartyKit client and its own room (spec §3.1) — a chess
-  // move is not a column number, so it cannot ride Connect 4's hook. Both hooks
-  // stay mounted for the life of the app; only the one whose game is actually
-  // open ever opens a socket, so this costs nothing when you are not playing.
-  const chess = useChessGame(lobby.updateStatus, lobby.challengePlayer);
-
-  // createGame is gone from GameConnection (2026-07-09): the manual room-code
-  // UI was removed — challenges are the only game entry. joinGame stays (an
-  // accepted challenge joins by the received code).
-  const gameConnection = useMemo(() => ({
-    joinGame: game.joinGame,
-    makeMove: game.makeMove,
-    sendChat: game.sendChat,
-    requestRematch: game.requestRematch,
-    leaveGame: game.leaveGame,
-    challengePlayer: game.challengePlayer,
-    respondToChallenge: lobby.respondToChallenge,
-    reconnectLobby: lobby.reconnect,
-  }), [game.joinGame, game.makeMove, game.sendChat, game.requestRematch, game.leaveGame, game.challengePlayer, lobby.respondToChallenge, lobby.reconnect]);
-
-  // Same interface, different game. The arcade shell picks between them by the
-  // id of the game that is open — every other consumer sees one shape.
-  const chessConnection = useMemo(() => ({
-    joinGame: chess.joinGame,
-    makeMove: chess.makeMove,
-    sendChat: chess.sendChat,
-    requestRematch: chess.requestRematch,
-    leaveGame: chess.leaveGame,
-    challengePlayer: chess.challengePlayer,
-    respondToChallenge: lobby.respondToChallenge,
-    reconnectLobby: lobby.reconnect,
-  }), [chess.joinGame, chess.makeMove, chess.sendChat, chess.requestRematch, chess.leaveGame, chess.challengePlayer, lobby.respondToChallenge, lobby.reconnect]);
+  const { gameState, gameDispatch, activeDrawerOpen, browserPaneOpen, lobby, game, gameConnection, chessConnection } =
+    useGames({ sessionId, isLeader, artifactState, dispatchArtifact });
 
   // Tranche 1: sessionStatuses now derives from the cached selector — AppInner
   // re-renders only when a triple changes, not on every dispatch (see
@@ -1014,24 +797,6 @@ function AppInner() {
   // Play the 'attention' sound when any session transitions to red (awaiting approval). WHY once per burst on a phone: a reconnect
   // can report many already-waiting sessions at once; see useAttentionSound. The computer's windows are unchanged.
   useAttentionSound(sessions, sessionStatuses, !!phoneSummaries);
-  // Remote attention diffing: tracks the last-seen attentionMap from status:data
-  // so we only dispatch ATTENTION_STATE_CHANGED when a session's state actually flips.
-  const prevAttentionRef = useRef<Record<string, string>>({});
-  // Perf: last status:data payload (serialized). Main pushes every 10s even
-  // when nothing changed; without this guard the unconditional setStatusData
-  // re-rendered the whole app tree at idle, forever.
-  const lastStatusJsonRef = useRef<string | null>(null);
-  // Did the last status push carry ChatGPT plan usage? Main starts (and stops)
-  // that usage poll the moment the browser sign-in completes or the user signs
-  // out, so this yes/no answer flipping is a reliable, app-wide "the ChatGPT
-  // account just changed" signal. WHY we need one at all: the only other place
-  // that notices a sign-in is the card inside the Settings popup, and the
-  // sign-in happens in a BROWSER TAB — close Settings on the way back from the
-  // browser and the card is gone before the sign-in lands, so a conversation on
-  // a plan model would show no usage chips and no plan on /usage until the app
-  // was restarted. For anyone who never signs in with ChatGPT this value is
-  // `false` on every push forever and nothing below ever runs.
-  const hadChatGptUsageRef = useRef(false);
   // The 'ready' sound: the computer says when (card #232, main/reply-attention.ts): once per burst, never for a reply being watched as it
   // lands, and to one window only.
   useEffect(() => window.claude.on.attentionChime?.(() => playSound('ready')), []);
@@ -1112,76 +877,11 @@ function AppInner() {
   // A tapped "needs you" alert (Android) opens its conversation, switching exactly as the buddy's focus request above does.
   useOpenSessionFromHost(sessions, useCallback((sid: string) => { if (recoveryBatchRef.current || pendingRef.current?.active) { selectCreatedSession(sid); return; } noteSwitchIntent('other'); setSessionId(sid); window.claude?.session?.switch?.(sid); }, []));
 
-  // Push stack-state changes to the host. On Android, MainActivity uses this
-  // to flip OnBackPressedCallback.isEnabled so hardware back is intercepted
-  // when an overlay is open and falls through to Android default (background)
-  // when nothing is dismissable. On desktop this call is a no-op (preload.ts's
-  // window.claude.system.notifyStackState is a stub).
-  const escStackEmpty = useEscStackEmpty();
-  useEffect(() => {
-    window.claude.system?.notifyStackState?.(escStackEmpty);
-  }, [escStackEmpty]);
+  useAppBackButton();
 
-  // Hardware back button (Android) → dismiss top of stack. dismissTop is a
-  // hook so we capture it in a ref the WS listener (which lives outside
-  // React's render cycle) can read. Re-subscribing the listener on every
-  // dismissTop change would churn the WebSocket subscription needlessly.
-  const dismissTop = useDismissTop();
-  const dismissTopRef = useRef(dismissTop);
-  useEffect(() => { dismissTopRef.current = dismissTop; }, [dismissTop]);
-
-  useEffect(() => {
-    const handler = () => dismissTopRef.current();
-    const unsubscribe = window.claude.system?.onBack?.(handler);
-    return unsubscribe;
-  }, []);
-  // A phone's web browser on remote access: its own Back (the edge swipe) closes the top screen, menu or popup, as the
-  // phone app's Back does, instead of leaving YouCoded (hooks/use-browser-back.ts).
-  useBrowserBackDismiss(usePhoneLayout() && getPlatform() === 'browser', useEscStackDepth(), dismissTop);
-
-  // The host pushes a native session's permission mode whenever it is seeded
-  // or changed — from this window, another window or a phone. ALWAYS applied
-  // (no has() guard): it is the authoritative value, and it is what corrects a
-  // chip that read the 'ask' fallback before the session had its real mode.
-  useEffect(() => {
-    const off = window.claude.native?.onPermissionMode?.((e) => {
-      if (!e?.sessionId || !NATIVE_MODES.includes(e.mode as NativePermissionMode)) return;
-      registry.dispatch({ type: 'nativeMode', id: e.sessionId, mode: e.mode as NativePermissionMode });
-    });
-    return off;
-  }, []);
-
-  // Native local-model residency → per-session ModelLoadingBar (2026-07-14).
-  // Main joins per-model engine state with session→model and pushes each native
-  // session its bound model's state (loaded/loading/sleeping/unloaded).
-  useEffect(() => {
-    const off = window.claude.native?.onModelState?.((s: any) => {
-      if (!s?.sessionId || !s?.modelId || !s?.state) return;
-      dispatch({
-        type: 'NATIVE_MODEL_STATE_CHANGED',
-        sessionId: s.sessionId,
-        state: s.state,
-        modelId: s.modelId,
-        sizeBytes: typeof s.sizeBytes === 'number' ? s.sizeBytes : null,
-        loadedBytes: typeof s.loadedBytes === 'number' ? s.loadedBytes : null,
-        loadExpectedMs: typeof s.loadExpectedMs === 'number' ? s.loadExpectedMs : null,
-      });
-    });
-    return () => { off?.(); };
-  }, []);
-
-  // What this session was given — pushed once as the session opens, and again on
-  // resume. Drives the line above the conversation and the panel behind it
-  // (contract R23: EVERY chat carries the line, including one where everything
-  // fit). A remote client that connects later gets the same record inside
-  // chat:hydrate, so there is no replay buffer to keep in step.
-  useEffect(() => {
-    const off = window.claude.native?.onSessionContext?.((e: any) => {
-      if (!e?.sessionId) return;
-      dispatch({ type: 'SESSION_CONTEXT', sessionId: e.sessionId, context: e.context ?? null });
-    });
-    return () => { off?.(); };
-  }, []);
+  // Declared before the session events below, which leaves what a chat streams to these two.
+  useChatFeeds({ registry, firstPages, statusDataRef });
+  useArtifactFeeds({ registry, artifactState, dispatchArtifact, focusedSessionIdRef });
 
   useEffect(() => {
     const createdHandler = window.claude.on.sessionCreated((info) => {
@@ -1270,7 +970,7 @@ function AppInner() {
         return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
       });
       // WHY (R-4): a still-pending model switch used to outlive its closed chat.
-      setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
+      forgetPendingSwitch(id);
       markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
       dispatch({ type: 'SESSION_REMOVE', sessionId: id });
       // WHY: free a closed session's file-pane entries. A resumed native chat reuses
@@ -1278,88 +978,6 @@ function AppInner() {
       // lost: that session lives on in another window and may be dragged back here.)
       dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
       confirmPending(`close:${id}`);
-    });
-
-    // Specialists 1c: the host's delegation feed — a hire's ledger record
-    // changed (status/steps/stale/model/notes). Lands on the launching Task
-    // card. MUST mirror useBuddyFeed.ts. Task 10: typed bridge — `on.specialistEvent`
-    // RETURNS the unsubscribe function directly (it does not hand back a raw
-    // listener for `.off()`, unlike most of this file's other `on.X` calls);
-    // there is also no separate 'note' event kind any more — a note is a
-    // field on the run record, so the SAME 'run' event carries it and
-    // SPECIALIST_RUN_CHANGED's reducer case derives the Activity-trail row.
-    const specialistHandler = window.claude.on.specialistEvent((event) => {
-      if (event.kind === 'run') {
-        dispatch({ type: 'SPECIALIST_RUN_CHANGED', sessionId: event.sessionId, run: event.run });
-      }
-    });
-
-    // G-1: a background command's run record changed — lands on its Bash card.
-    // MUST mirror useBuddyFeed.ts. WHY the flush: same drop class as the hook
-    // handler below — this dispatches immediately, its card's own tool-use may not.
-    const shellHandler = window.claude.on.shellEvent((event) => {
-      flushTranscriptActions();
-      dispatch({ type: 'SHELL_RUN_CHANGED', sessionId: event.sessionId, run: event.run });
-    });
-
-    // Antigravity side updates (usage, commands, mode, plan, context-restored). WHY flush first: a note dispatches immediately, its transcript lines may not have.
-    const agySideOff = window.claude.on.agySideUpdate?.((event) => {
-      flushTranscriptActions();
-      handleAgySideUpdate(event, dispatch);
-    });
-
-    const hookHandler = window.claude.on.hookEvent((event) => {
-      applyHookEvent(event, dispatch, (a) => {
-        // T2 re-review (4): a desktop window must not say "Answered on the computer" — the
-        // note would name the wrong device — but ignoring the resolution left live buttons
-        // whenever a phone's answer broadcast was lost. Clear the card quietly instead.
-        if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && !isRemoteMode()) a.silent = true;
-      });
-      // First hook event for a session = Claude is initialized
-      if (event.sessionId && !registry.get().started.has(event.sessionId)) {
-        registry.dispatch({ type: 'started', ids: [event.sessionId] });
-        // Broadcast so other devices transition out of Initializing too
-        window.claude?.remote?.broadcastAction({ type: '_SESSION_INITIALIZED', sessionId: event.sessionId });
-      }
-    });
-
-    // Batch transcript dispatches into animation frames — multiple fs.watch events
-    // within a single frame become one React render instead of N separate renders.
-    // The batcher lives in state/transcript-batch.ts (with its hidden-window
-    // timer fallback) so the remote snapshot exporter and the chat:hydrate
-    // handler can flush it on demand — see that module's WHY.
-    // dispatchMany, not dispatch: the frame's actions notify subscribers once (A4).
-    const transcriptBatcher = installTranscriptBatcher(chatStore.dispatchMany);
-
-    // WHY one translator + one route: this window, the buddy feed and the history pages
-    // all turn a transcript event into reducer actions through `eventToAction`, and this
-    // window sends every resulting action through the frame batcher, in arrival order
-    // (`routeTranscriptEvent`, state/transcript-batch.ts). Four types used to skip the
-    // batcher and could land AHEAD of earlier same-frame actions (a /clear drawn above
-    // the message sent just before it); R4-3 removed that. Only what is genuinely this
-    // window's stays here: the first-page nudge and the two facts only it can read.
-    const transcriptRouteDeps = {
-      batcher: transcriptBatcher,
-      // Did THIS window just run /compact? (A native automatic compaction needs no flag.)
-      compactionPending: (sid: string) => !!chatStore.getState().get(sid)?.compactionPending,
-      // Claude Code's statusline reading: the marker's "after" figure when the event has none.
-      fallbackContextTokens: (sid: string) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
-    };
-    // The listener itself is shared with the buddy (state/screen-feed.ts); `onLiveActivity` is the main window's first-page nudge.
-    const transcriptOff = attachTranscriptFeed({
-      ...transcriptRouteDeps,
-      onLiveActivity: (sid) => firstPages.noteLiveActivity(sid),
-    });
-
-    // One-core R5-4a: the shared lines and live facts from the computer's record: the queue of waiting messages, the model label, the
-    // model-switch and "Conversation cleared" dividers, the compaction spinner and prompt cards. Every screen draws them from here and none
-    // infers them (a host with no record, such as an older computer, keeps inferring: capabilities.sessionRecord; the Android app runs the shared backend and has one).
-    const liveOff = attachSessionLiveFeed({
-      batcher: transcriptBatcher,
-      contextTokens: (sid) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
-      isNative: (sid) => registry.find(sid)?.provider === 'native',
-      setChipModel: (sid, alias) => registry.dispatch({ type: 'model', id: sid, model: alias as ModelAlias }),
-      setSessionModel: (sid, model) => registry.dispatch({ type: 'patch', id: sid, patch: { model } }),
     });
 
     const renamedHandler = window.claude.on.sessionRenamed((sid, name) => {
@@ -1388,60 +1006,6 @@ function AppInner() {
     // a global pty:output listener; that channel is no longer broadcast
     // (every PTY chunk used to be double-sent to pay for a single listener —
     // see ipc-handlers.ts pty-output comments).
-
-    const statusHandler = window.claude.on.statusData((data) => {
-      // Skip byte-identical payloads. Safe to skip the attention diff below
-      // too: an identical payload implies an identical attentionMap, which
-      // was already folded into prevAttentionRef when first seen.
-      const json = JSON.stringify(data);
-      if (json === lastStatusJsonRef.current) return;
-      lastStatusJsonRef.current = json;
-      noteAgyNotice(data.agyNotice);
-      noteAgyUsage(data.agyUsage); // WHY here: main sends status only when it changes, so a Settings card opened later reads the held copy
-      const chatgptUsage = pruneExpiredUsage(data.chatgptUsage);
-      // Signed in or signed out since the last push → the list of providers and
-      // models has changed, so anything showing "which plan is this session on"
-      // has to look again. See hadChatGptUsageRef above for why the Settings
-      // card cannot be relied on to notice this itself.
-      const hasChatGptUsage = chatgptUsage != null;
-      if (hasChatGptUsage !== hadChatGptUsageRef.current) {
-        hadChatGptUsageRef.current = hasChatGptUsage;
-        invalidateProviderTypeCache();
-      }
-      setStatusData((prev) => ({
-        ...prev,
-        // A window past its reset time is stale, not current — see pruneExpiredUsage.
-        usage: pruneExpiredUsage(data.usage),
-        chatgptUsage,
-        agyUsage: data.agyUsage ?? null,
-        announcement: data.announcement,
-        updateStatus: data.updateStatus,
-        syncWarnings: Array.isArray(data.syncWarnings) ? data.syncWarnings : [],
-        lastSyncEpoch: data.lastSyncEpoch ?? prev.lastSyncEpoch,
-        syncInProgress: data.syncInProgress ?? prev.syncInProgress,
-        // WHY the identity check: this push lands every 10 s; a fresh [] each time would redraw the status bar for nothing.
-        copyingBackendIds: sameIds(prev.copyingBackendIds, data.copyingBackendIds),
-        backupMeta: data.backupMeta ?? prev.backupMeta,
-        contextMap: data.contextMap || prev.contextMap,
-        gitBranchMap: data.gitBranchMap || prev.gitBranchMap,
-        sessionStatsMap: data.sessionStatsMap || prev.sessionStatsMap,
-        attentionMap: data.attentionMap || prev.attentionMap,
-      }));
-
-      // Diff attentionMap and dispatch per-session when state flips.
-      const incoming = (data?.attentionMap ?? {}) as Record<string, string>;
-      const prev = prevAttentionRef.current;
-      for (const [sessionId, state] of Object.entries(incoming)) {
-        if (prev[sessionId] !== state) {
-          dispatch({
-            type: 'ATTENTION_STATE_CHANGED',
-            sessionId,
-            state: state as any,
-          });
-        }
-      }
-      prevAttentionRef.current = incoming;
-    });
 
     // UI action sync — receive actions broadcast from other devices
     const uiActionHandler = (window.claude.on as any).uiAction?.((action: any) => {
@@ -1485,16 +1049,6 @@ function AppInner() {
       confirmPending(`mode:${sid}`);
     });
 
-    // The list of permission asks still open in a session, sent at the end of every fill (`session.open`, one-core R5-2): every awaiting
-    // card not named was answered while this screen could not see it, and goes back to "answered elsewhere" with a neutral note, never
-    // a failure. (A Claude Code session's asks come from the computer's record, so this now also covers a torn-off window.)
-    const hookReplayCompleteOff = (window.claude.on as any).hookReplayComplete?.((p: { sessionId: string; pendingRequestIds: string[] }) => {
-      if (!p?.sessionId) return;
-      dispatch({ type: 'PERMISSION_REPLAY_COMPLETE', sessionId: p.sessionId, pendingRequestIds: Array.isArray(p.pendingRequestIds) ? p.pendingRequestIds : [] });
-    });
-    // The dev workbench only (workbench/seed-chat.ts): fixture timelines built through the real reducer, handed in whole. No real bridge
-    // declares it.
-    const seedChatOff = (window.claude.on as any).seedChat?.((payload: any) => { dispatch({ type: 'CHAT_STATE_SEEDED', sessions: payload }); });
     // Where the phone's copy of the conversation stands — reconnecting, restoring, incomplete, complete. Only a remote client ever
     // receives it; ChatView renders the strip (preload declares it and never fires).
     const conversationStatusOff = (window.claude as any).on.remoteConversationStatus?.((s: { phase: ConversationStatus; slow?: boolean }) => {
@@ -1502,94 +1056,14 @@ function AppInner() {
       setComputerSlow(s?.slow === true);
     });
 
-    // Artifact tracker: when Claude writes/edits a file inside the active project
-    // root, call appendVersion so the central index is populated, then refresh the
-    // session drawer from disk. We piggyback on the existing transcriptEvent
-    // subscription — filtering to Write/Edit/MultiEdit tool-use events and only
-    // paths inside the session's working directory (external files are never
-    // auto-tracked). appendVersion + ensureProject (called inside the IPC handler)
-    // are both idempotent, so duplicate events are safe.
-    //
-    // Note: the transcript event payload does NOT include cwd — only sessionId.
-    // We resolve cwd by looking up the session in the sessions state. Because
-    // the handler is registered in a useEffect that doesn't re-subscribe on
-    // sessions changes, we read the registry to always see fresh data.
-    // The handler itself lives in state/artifact-tool-use-tracker.ts (pinned by
-    // tests/artifacts/artifact-tool-use-tracker.test.ts). It appends one version
-    // per tracked tool call and refreshes the session's drawer list ONCE per
-    // burst — see the WHY there for the 2026-08-15 out-of-memory incident.
-    const artifactTracker = createArtifactToolUseTracker({
-      getSessions: () => registry.get().sessions,
-      getSessionArtifacts: (sessionId) => artifactStateRef.current.sessionArtifacts[sessionId] ?? [],
-      appendVersion: (projectRoot, sessionId, args) =>
-        window.claude.artifacts?.appendVersion?.(projectRoot, sessionId, args) ?? Promise.resolve(),
-      listSession: (sessionId, projectRoot) =>
-        window.claude.artifacts?.listSession?.(sessionId, projectRoot) ?? Promise.resolve(undefined),
-      onSessionArtifacts: (sessionId, artifacts) =>
-        dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: artifacts as any }),
-    });
-    const artifactToolUseHandler = window.claude.on.transcriptEvent?.((event) => {
-      artifactTracker.handle(event);
-    });
-
-    // Deliverables auto-open (spec 2026-08-25 §3): a SendUserFile result whose
-    // call asked for display:"render" opens the panel to its first file — once
-    // per reply, focused conversation only, desktop only, never for replayed
-    // history, and never over unsaved edits. Same raw event feed as the tracker.
-    const deliverableAutoOpen = createDeliverableAutoOpen({
-      getFocusedSessionId: () => focusedSessionIdRef.current,
-      canAutoOpen: () => getPlatform() === 'electron' && !window.matchMedia?.(NARROW_VIEWPORT_QUERY).matches,
-      guard: guardDirtyEditor,
-      open: (sid, path) => {
-        // drawerOpensImmediately: false — nobody clicked this. Opening the
-        // panel before the lookup resolves just shows an empty/list-only
-        // viewer for however long resolution takes (measured ~4s on a large
-        // workspace); deferred mode reveals the panel already showing the
-        // file, or stays silent entirely on a miss.
-        void openFilepath(
-          { state: artifactStateRef.current, dispatch: dispatchArtifact },
-          sid,
-          path,
-          { drawerOpensImmediately: false }
-        );
-      },
-    });
-    const deliverableAutoOpenHandler = window.claude.on.transcriptEvent?.((event) => {
-      deliverableAutoOpen.handle(event);
-    });
-
-    // NOTE: the artifacts:changed push event is consumed directly by
-    // ActiveArtifactView (edit-conflict banner). An earlier App-level
-    // subscription here only set a pendingRefresh flag that nothing read —
-    // removed as dead state.
-
     return () => {
-      transcriptBatcher.dispose();
       window.claude.off('session:created', createdHandler);
       window.claude.off('session:destroyed', destroyedHandler);
-      window.claude.off('hook:event', hookHandler);
-      // Task 10 fix: specialistHandler IS the unsubscribe function
-      // (on.specialistEvent's return type), not a listener reference — the
-      // old `window.claude.off('specialists:event', specialistHandler)` call
-      // passed that function where `.off` expects the ORIGINAL callback, so
-      // it silently unsubscribed nothing and the feed kept running per mount.
-      specialistHandler();
-      shellHandler();
-      agySideOff?.();
       window.claude.off('session:renamed', renamedHandler);
       if (movedHandler) window.claude.off('session:moved', movedHandler);
-      window.claude.off('status:data', statusHandler);
-      transcriptOff();
-      liveOff();
       if (uiActionHandler) window.claude.off('ui:action:received', uiActionHandler);
       if (sessionPermissionModeHandler) window.claude.off('session:permission-mode', sessionPermissionModeHandler);
-      if (typeof seedChatOff === 'function') seedChatOff();
-      if (typeof hookReplayCompleteOff === 'function') hookReplayCompleteOff();
       if (typeof conversationStatusOff === 'function') conversationStatusOff();
-      if (artifactToolUseHandler) window.claude.off('transcript:event', artifactToolUseHandler);
-      artifactTracker.dispose();
-      if (deliverableAutoOpenHandler) window.claude.off('transcript:event', deliverableAutoOpenHandler);
-      deliverableAutoOpen.dispose();
     };
   }, [dispatch]);
 
@@ -1857,7 +1331,7 @@ function AppInner() {
         return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
       });
       // A model switch being checked on this chat would wait forever once another window has it.
-      setPendingModel((prev) => pendingModelAfterClose(prev, sid, openSessionIdRef.current));
+      forgetPendingSwitch(sid);
       // Use SESSION_REMOVE — NOT SESSION_PROCESS_EXITED — because the session
       // is still alive, just owned by another window now.
       dispatch({ type: 'SESSION_REMOVE', sessionId: sid });
@@ -1921,70 +1395,7 @@ function AppInner() {
   // Its red failure dot goes when you open the chat.
   useEffect(() => { if (sessionId) markFailureSeen(sessionId); }, [sessionId]);
 
-  // Check if remote setup banner is active (show badge on gear icon)
-  // Badge shows whenever the blue "Set up remote access" banner would be visible
-  // in the settings panel — i.e., no remote clients are connected
-  // WHY no poll (audit W18): the count rides the remote status push now — one read seeds the badge, onStatus keeps it current; a remote browser or phone gets a no-op onStatus and keeps the seed, being a client itself.
-  useEffect(() => {
-    const claude = window.claude;
-    if (!claude?.remote) return;
-    claude.remote.getClientCount().then((count: number) => {
-      setSettingsBadge(count === 0);
-    }).catch(() => {});
-    const off = claude.remote.onStatus?.((status: { clientCount?: number } | null) => {
-      if (typeof status?.clientCount === 'number') setSettingsBadge(status.clientCount === 0);
-    });
-    return () => { off?.(); };
-  }, []);
-
-  // Seed syncWarnings once at mount so a danger badge shows instantly at
-  // launch. Ongoing updates ride the status:data push (same authoritative
-  // .sync-warnings.json source) — the old 15s getStatus poll duplicated data
-  // the push already carried and woke the main process for nothing.
-  useEffect(() => {
-    const claude = window.claude;
-    if (!claude?.sync?.getStatus) return;
-    claude.sync.getStatus()
-      .then((s: any) => {
-        if (!Array.isArray(s?.warnings)) return;
-        setStatusData((prev) =>
-          prev.syncWarnings && prev.syncWarnings.length > 0
-            ? prev // a status:data push beat us — it's the fresher source
-            : { ...prev, syncWarnings: s.warnings });
-      })
-      .catch(() => {});
-  }, []);
-
-  // Is GitHub sync (sync-spaces) failing right now? The gear used to read only
-  // the legacy backup warnings, so a sync-spaces failure showed red inside the
-  // Sync panel while the gear stayed calm (2026-09-16). Same derivation the
-  // panel uses; refreshed by the engine's own event push, no poll.
-  const [spacesFailing, setSpacesFailing] = useState(false);
-  useEffect(() => {
-    const api = window.claude?.syncSpaces;
-    if (typeof api?.status !== 'function') return;
-    let cancelled = false;
-    // Only the newest request may set the dot — answers can arrive out of order.
-    let seq = 0;
-    const load = () => {
-      const mine = ++seq;
-      api.status()
-        .then((s: SyncStatusData | null) => { if (!cancelled && mine === seq) setSpacesFailing(!!s?.enabled && !!latestUnresolvedError(s)); })
-        .catch(() => { /* no sync-spaces host (e.g. the phone) — no dot */ });
-    };
-    load();
-    // Any event: turning sync off arrives as 'projects-changed', not error/synced.
-    const off = api.onEvent?.(() => load());
-    return () => { cancelled = true; if (typeof off === 'function') off(); };
-  }, []);
-
-  // Red dot on the gear icon so the user can't miss a sync failure — from
-  // either sync system.
-  const signInExpired = useExpiredSignIns(); // card #236: an expired sign-in lights it too (round 2 Q-dot)
-  const settingsDangerBadge = useMemo(
-    () => spacesFailing || signInExpired || (statusData.syncWarnings ?? []).some(isSyncAlarm), // never-set-up is grey, no dot
-    [spacesFailing, signInExpired, statusData.syncWarnings],
-  );
+  const { settingsBadge, settingsDangerBadge } = useSettingsBadges(statusData.syncWarnings);
 
   const handleOpenDrawer = useCallback((searchMode: boolean) => {
     setDrawerSearchMode(searchMode);
@@ -1999,203 +1410,8 @@ function AppInner() {
     setDrawerFilter(undefined);
   }, []);
 
-  const rememberSessionModel = useCallback((sid: string, m: ModelAlias) => {
-    registry.dispatch({ type: 'switchedModel', id: sid, model: m });
-  }, [registry]);
-
-  // Shared core for any "switch THIS session to model X" flow — Shift+Space
-  // cycling and the typed `/model <alias>` chat command both route through
-  // this so the guarded PTY send, the optimistic pill update, and the
-  // drift-verification handshake below stay in exactly ONE place.
-  const switchSessionModel = useCallback((sid: string, target: ModelAlias, typed = false): 'sent' | 'blocked' | 'ineligible' => {
-    // Native/shell sessions can't cycle CC aliases — see supportsAliasCycling
-    // for the failure this prevents (a chip relabeled to a model the session
-    // isn't running, plus a stray write to the global model preference).
-    if (!supportsAliasCycling(sessions.find((s) => s.id === sid))) return 'ineligible';
-    // Send first, guarded: while a prompt is pending, "/model …\r" would land
-    // on CC's live Ink menu and answer it. Refusing BEFORE the optimistic
-    // state writes also keeps the model pill truthful when nothing was sent.
-    // `typed`: a /model command typed in the chat (not the picker or Shift+Space, which write the same bytes) tells the computer so, and the
-    // computer draws its "Model switched to ..." divider on every screen (one-core R5-4a).
-    if (!guardedPtySend(sid, `/model ${target}\r`, typed ? 'model-switch' : undefined)) return 'blocked';
-    rememberSessionModel(sid, target);
-    setPendingModel(target);
-    // Fix: don't verify against in-flight events from the current turn —
-    // wait until a new user turn starts so we know Claude is using the new model.
-    postSwitchTurnReady.current = false;
-    // Persist preference optimistically — the /model command is reliable,
-    // verification is just a safety net. If verification later shows a
-    // mismatch, the failure handler overwrites with the actual model.
-    window.claude.model?.setPreference(target);
-    return 'sent';
-  }, [guardedPtySend, sessions]);
-
-  // The "Try again" on a failed model switch reaches the latest switcher through this (the verify effect below must not re-subscribe for it).
-  const switchModelRef = useRef<typeof switchSessionModel | null>(null);
-  switchModelRef.current = switchSessionModel;
-  const [modelReportOpen, setModelReportOpen] = useState(false);
-
-  // Shift+Space cycles model in chat view
-  const cycleModelRef = useRef<(() => void) | null>(null);
-  const cycleModel = useCallback(() => {
-    if (!sessionId) return;
-    // currentModel may be 'unknown' — indexOf then legitimately returns -1,
-    // which wraps to index 0 below, so cycling from an unknown state starts fresh.
-    const idx = MODELS.indexOf(currentModel as ModelAlias);
-    const next = MODELS[(idx + 1) % MODELS.length];
-    switchSessionModel(sessionId, next);
-  }, [currentModel, sessionId, switchSessionModel]);
-  cycleModelRef.current = cycleModel;
-
-  // Typed `/model <alias>` in chat — see slash-command-dispatcher.ts for why
-  // this must never fall through to a normal chat-message send (the command
-  // is Claude-Code-local and produces no turn to end the "thinking" spinner).
-  const handleModelSwitchCommand = useCallback((alias: ModelAlias): 'sent' | 'blocked' | 'ineligible' => {
-    if (!sessionId) return 'ineligible';
-    return switchSessionModel(sessionId, alias, true);
-  }, [sessionId, switchSessionModel]);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      // Skip when a text input (or the CodeMirror editor) is focused —
-      // Shift+Space is a normal typing combo and would fire accidentally
-      // (spec §12.6).
-      if (isTypingTarget(e.target as Element)) return;
-      if (e.shiftKey && e.key === ' ') {
-        e.preventDefault();
-        cycleModelRef.current?.();
-      }
-    };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, []);
-
-  // Verify model switch via transcript events.
-  // Fix: (1) properly remove the listener on cleanup to prevent leaked handlers
-  // that fire stale closures and cause repeated false "failed to switch" errors.
-  // (2) Wait for a new user turn after the switch before verifying — events
-  // from the in-flight turn still carry the old model and would false-alarm.
-  useEffect(() => {
-    if (!pendingModel) return;
-
-    const handler = window.claude.on.transcriptEvent?.((event) => {
-      if (!event || event.sessionId !== sessionId) return;
-
-      // A user-message after the switch means the next assistant response
-      // will reflect the new model — safe to verify from here on.
-      if (event.type === 'user-message') {
-        postSwitchTurnReady.current = true;
-        return;
-      }
-
-      if (event.type !== 'assistant-text' || !event.data?.model) return;
-      // Skip events from the turn that was already in-flight when we switched
-      if (!postSwitchTurnReady.current) return;
-
-      const actualModel = event.data.model;
-      // Fix: a `<synthetic>` turn is CC talking, not a model — "You've hit your
-      // session limit", "You're out of usage credits", "Please run /login". It
-      // carries no evidence about which model the switch landed on, so
-      // verifying against it produced "Couldn't switch to Sonnet" (and on a
-      // second one, "Model switch failed again… report a bug") when the switch
-      // had not failed at all. That is a guessed cause in a user-facing string
-      // — see docs/error-message-standards.md. Stay pending and verify against
-      // the next REAL turn instead.
-      if (isPlaceholderModelId(actualModel)) return;
-      // Shared helper (lowercases the id); same family match the status bar uses.
-      const matches = claudeAliasForModelId(actualModel) === pendingModel;
-      if (matches) {
-        setPendingModel(null);
-        consecutiveFailures.current = 0;
-        // Preference already persisted optimistically in cycleModel
-      } else {
-        const actual = claudeAliasForModelId(actualModel);
-        // Revert this session's model and persisted preference to what Claude is actually using
-        if (actual) {
-          if (sessionId) rememberSessionModel(sessionId, actual);
-          window.claude.model?.setPreference(actual);
-        }
-        const failures = consecutiveFailures.current + 1;
-        consecutiveFailures.current = failures;
-        setPendingModel(null);
-        // WHY announce + untilClosed (waiting-notice T2, owner's "needs you" rule): the next message quietly uses the old model, so
-        // this stays until closed, with a button that does the useful thing — Try again, or (a second time) Report bug instead of
-        // telling the person to type a diagnose command.
-        const wanted = pendingModel.charAt(0).toUpperCase() + pendingModel.slice(1);
-        const failedSid = sessionId;
-        if (failures >= 2) {
-          announce(modelSwitchFailedAgain(wanted), { action: { label: 'Report bug', onClick: () => setModelReportOpen(true) }, untilClosed: true });
-        } else {
-          announce(modelSwitchFailed(wanted), { action: { label: 'Try again', onClick: () => { if (failedSid) switchModelRef.current?.(failedSid, pendingModel as ModelAlias); } }, untilClosed: true });
-        }
-      }
-    });
-
-    // Fix: properly remove the IPC/WebSocket listener on cleanup so stale
-    // closures don't accumulate and fire on future transcript events.
-    return () => {
-      if (handler) {
-        window.claude.off?.('transcript:event', handler);
-      }
-    };
-  }, [pendingModel, sessionId]);
-
-  // Passive drift reconciliation: silently align the session pill with what
-  // Claude actually used, whenever the transcript reveals they disagree.
-  //
-  // The verify-model-switch effect above only runs during a user-initiated
-  // Shift+Space / picker flip (pendingModel !== null). This effect catches the
-  // cases that flow doesn't see:
-  //   - user typed `/model sonnet` directly into the terminal view
-  //   - Claude Code auto-downshifted on rate-limit
-  //   - session resume picked up a different model than was selected
-  //
-  // Walks the timeline back to the most recent assistant turn with a known
-  // model (set by TRANSCRIPT_ASSISTANT_TEXT in Task 2.4 and reconfirmed by
-  // TRANSCRIPT_TURN_COMPLETE in Task 2.3), maps it to a ModelAlias, and if it
-  // disagrees with sessionModels[sessionId], silently updates both the pill
-  // state AND the persisted preference. No PTY writes — we're reflecting
-  // reality, not trying to change the backend model.
-  //
-  // Gated on !pendingModel so this doesn't race with the verify effect during
-  // a user-initiated switch (the in-flight turn still carries the old model
-  // and would cause this effect to undo the user's intent prematurely).
-  //
-  // Tranche 1: the timeline walk moved into useActiveSessionModel (a cached
-  // store selector). That preserves BOTH of this effect's original triggers —
-  // a transcript event that reveals a new model for the active session
-  // (activeSessionModel dep), AND a session switch (sessionId dep, so switching
-  // INTO a session that drifted while backgrounded still reconciles its pill) —
-  // without AppInner re-rendering on every dispatch the way the old
-  // [chatStateMap] dep forced. See the plan's Task 9 option (c).
-  const activeSessionModel = useActiveSessionModel(sessionId);
-  useEffect(() => {
-    if (!sessionId || pendingModel) return;
-    // Moved-session guard (merged from master's self-heal fix): a moved session
-    // (Plan 2b Moved Gate) deliberately deletes its sessionModels entry while
-    // KEEPING its timeline (destroyedHandler). Without this guard the loosened
-    // check below would read that undefined entry as drift, fire a spurious
-    // GLOBAL setPreference() for a session the user didn't pick and this window
-    // no longer owns, and resurrect the map entry the gate just cleaned up.
-    if (registry.get().moved.has(sessionId)) return;
-    if (!activeSessionModel) return;
-
-    const currentAlias = sessionModels.get(sessionId);
-    // Compare directly, NOT `currentAlias && currentAlias !== …` (master's fix):
-    // a session with NO map entry renders 'unknown' on the pill, but currentAlias
-    // is `undefined` here — falsy — so the old truthiness gate skipped the repair
-    // and the pill stayed stuck (red/unknown) forever. Direct comparison heals
-    // both the explicit 'unknown' sentinel and the missing-entry case.
-    if (currentAlias !== activeSessionModel) {
-      // Drift detected — reconcile silently. Also the self-heal path for a pill
-      // stuck on the 'unknown' sentinel: the moment a real model shows up in
-      // the transcript, this overwrites it. setPreference persists to disk
-      // (so next session boots with the correct default); the registry
-      // updates the status-bar pill + Shift+Space cycle start point.
-      (window.claude as any).model?.setPreference(activeSessionModel);
-      registry.dispatch({ type: 'model', id: sessionId, model: activeSessionModel });
-    }
-  }, [sessionId, activeSessionModel, sessionModels, pendingModel]);
+  const { switchSessionModel, handleModelSwitchCommand, modelReportOpen, setModelReportOpen, forgetPendingSwitch } =
+    useModelSwitching({ sessionId, sessions, sessionModels, currentModel, registry, guardedPtySend });
 
   // Snapshot factory for /cost and /usage. Pulls live stats from statusData
   // and freezes them as a point-in-time snapshot. Returns null only when the
@@ -2639,7 +1855,7 @@ function AppInner() {
     registry.dispatch({ type: 'remove', id });
     setSessionId((curr) => (curr !== id ? curr : (remaining.length > 0 ? remaining[remaining.length - 1].id : null)));
     // WHY (R-4): the same tidy-up as the session:destroyed handler
-    setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
+    forgetPendingSwitch(id);
     markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
     // WHY here too: this is the path for a phone's confirmed close, the Moved Gate's Exit/Resume and a conversation that ended while the screen
     // was away - none of them runs the session:destroyed handler, and a resumed Antigravity chat reuses its id.
@@ -3307,7 +2523,7 @@ function AppInner() {
   useEffect(() => registerPhoneNav((d) => {
     const go = () => {
       if (d !== 'sessions') closePhoneMenuNow();
-      if (d !== 'settings') { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }
+      if (d !== 'settings') closeSettings();
       if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
       // WHY (Destin's iPhone, 2026-12-13: Marketplace "gets stuck on top ... i cant easily switch back to sessions or other
       // tabs"): the tab bar opened the Marketplace but no other tab ever closed it, so it stayed over every other screen.
@@ -3517,7 +2733,7 @@ function AppInner() {
     lastGuideScreen.current = screen;
     if (previous === screen) return;
     const closeAll = () => {
-      setSettingsOpen(false); setProvidersAutoOpen(false); setResumeRequested(false);
+      closeSettings(); setResumeRequested(false);
       guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }));
       dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' });
       setActiveView('chat');
@@ -3575,7 +2791,7 @@ function AppInner() {
     // Skip/Done leave the person on the welcome screen or their session — never inside a page the
     // tour opened. Escape (`stay`) closes only the bubble, like any popup: the screen under it stays.
     // WHY (backup-warning-1): Escape used to close that screen and leave the tour floating.
-    if (!stay) { setSettingsOpen(false); setProvidersAutoOpen(false); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }
+    if (!stay) { closeSettings(); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }
     if (!stay) { dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); requestGuideReset(); }
   }, []);
 
@@ -4307,10 +3523,10 @@ function AppInner() {
           right slot (passed as ChatView's gamePane prop above), so it shares the
           artifact drawer's framed chrome instead of being a separate slide-out. */}
       <SettingsPanel
-        crashName="Settings" wanted={settingsOpen} crashClose={() => { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }}
+        crashName="Settings" wanted={settingsOpen} crashClose={closeSettings}
         load={screensReady || settingsOpen}
         open={settingsOpen}
-        onClose={() => { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }}
+        onClose={closeSettings}
         onSendInput={(text) => {
           // Guarded: with a permission/question pending, the text would land on
           // CC's live Ink menu and the trailing \r would answer it.
