@@ -99,6 +99,23 @@ describe('which file a command name means', () => {
     await expect(load('leak')).rejects.toMatchObject({ name: 'SkillNotFound' });
   });
 
+  it('lists and runs the commands of a plugin in the app\'s own marketplace folder, whose old address is only a link', async () => {
+    const home = os.homedir();
+    const real = path.join(home, '.youcoded', 'marketplace', 'plugins', 'moved');
+    const old = path.join(home, '.claude', 'plugins', 'marketplaces', 'youcoded', 'plugins', 'moved');
+    write(path.join(home, '.youcoded', 'marketplace', 'home.json'), '{}');
+    write(path.join(real, 'commands', 'hi.md'), 'HI');
+    write(path.join(home, '.youcoded', 'marketplace', 'plugins', '.upgrade-moved', 'commands', 'hi.md'), 'HALF');
+    fs.mkdirSync(path.dirname(old), { recursive: true });
+    fs.symlinkSync(real, old, 'junction');
+    const listed = (await new CommandProvider(async () => [], () => null).getCommands()).map((c) => c.name);
+    expect(listed).toContain('/moved:hi');
+    expect(listed.filter((n) => n.endsWith(':hi'))).toEqual(['/moved:hi']);
+    expect((await loadInvocation(none(), 'moved:hi', { cwd: project })).file).toBe(path.join(real, 'commands', 'hi.md'));
+    fs.rmSync(old, { force: true });
+    fs.rmSync(path.join(home, '.youcoded', 'marketplace'), { recursive: true });
+  });
+
   it('every command the list offers from a file can be run', async () => {
     // CommandProvider reads the real home folder, which vitest points at a throwaway one.
     const home = path.join(os.homedir(), '.claude');

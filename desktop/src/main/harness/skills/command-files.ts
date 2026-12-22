@@ -1,11 +1,12 @@
 // A person's own slash commands (`commands/*.md`) in a YouCoded-engine chat. Claude Code reads these itself; here the
-// app does. The folders are the same ones command-provider.ts lists in the drawer.
+// app does. The folders are the same ones command-provider.ts lists in the drawer (command-scanner.ts).
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
   fillPluginRoot, SkillAmbiguous, stripFrontmatter, type LoadedSkill, type SkillCatalog,
 } from './skill-catalog';
+import { commandPluginDirs } from '../../command-scanner';
 
 class CommandUnreadable extends Error {
   constructor(public readonly id: string, public readonly file: string, public readonly code: string) {
@@ -45,13 +46,8 @@ async function commandFiles(cwd: string, claudeDir: string): Promise<CommandFile
     ...await commandsIn(path.join(cwd, '.claude', 'commands')),
     ...await commandsIn(path.join(claudeDir, 'commands')),
   ];
-  const marketplaces = path.join(claudeDir, 'plugins', 'marketplaces');
-  for (const market of (await entriesOf(marketplaces)).filter((e) => e.isDirectory())) {
-    const plugins = path.join(marketplaces, market.name, 'plugins');
-    for (const plugin of (await entriesOf(plugins)).filter((e) => e.isDirectory())) {
-      const root = path.join(plugins, plugin.name);
-      out.push(...await commandsIn(path.join(root, 'commands'), `${plugin.name}:`, root));
-    }
+  for (const { slug, root } of await commandPluginDirs(claudeDir)) {
+    out.push(...await commandsIn(path.join(root, 'commands'), `${slug}:`, root));
   }
   return out;
 }

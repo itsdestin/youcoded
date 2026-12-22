@@ -158,7 +158,6 @@
     {"file": "claude-code-registry.ts", "fn": "hasPluginManifest", "call": "fs.existsSync", "count": 2},
     {"file": "claude-code-registry.ts", "fn": "listInstalledPluginDirs", "call": "fs.existsSync", "count": 2},
     {"file": "claude-code-registry.ts", "fn": "listInstalledPluginDirs", "call": "fs.readdirSync", "count": 2},
-    {"file": "command-provider.ts", "fn": "scanAllPluginCommandDirs", "call": "fs.readdirSync", "count": 2},
     {"file": "command-scanner.ts", "fn": "scanCommandsFromDir", "call": "fs.readFileSync", "count": 1},
     {"file": "command-scanner.ts", "fn": "scanCommandsFromDir", "call": "fs.readdirSync", "count": 1},
     {"file": "conversations/conversation-store.ts", "fn": "createConversationStore.heal", "call": "fs.readFileSync", "count": 1},

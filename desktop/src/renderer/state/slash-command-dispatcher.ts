@@ -266,7 +266,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       // so an installed skill can never shadow a built-in.
       const skill = cmd.slice(1);
       if (!skill) return { handled: false };
-      return { handled: false, nativeAction: { kind: 'invoke-skill', skill, ...(args ? { args } : {}) } };
+      // trimStart: a name followed by a blank line would otherwise start the arguments with empty lines.
+      return { handled: false, nativeAction: { kind: 'invoke-skill', skill, ...(args ? { args: args.trimStart() } : {}) } };
     }
   }
 }
