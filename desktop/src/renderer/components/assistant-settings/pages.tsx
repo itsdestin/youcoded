@@ -12,6 +12,7 @@ import {
   LOCAL_MODELS_INFO,
 } from '../ModelProviderBlocks';
 import { AntigravityBlock } from '../AntigravityBlock';
+import { CloudUsageSection } from '../usage/CloudUsageSection';
 import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
@@ -320,6 +321,7 @@ export const PAGES: PageDef[] = [
         <ChatGptBlock />
         <AntigravityBlock />
         <OpenRouterBlock />
+        <CloudUsageSection />
       </div>
     ),
   },

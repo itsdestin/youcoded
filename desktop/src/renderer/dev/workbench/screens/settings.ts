@@ -95,6 +95,9 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/general#read-aloud-speed', 'dialog'), open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], sameAs: { name: 'settings/assistant/general#read-aloud-voice', why: 'the Talking speed slider sits in the closed voice card' } },
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),
+  { ...settings('settings/assistant/cloud/usage', 'dialog'), params: { openrouter: 'verified' } },
+  { ...settings('settings/assistant/cloud/usage#empty', 'dialog'), mark: 'settings/assistant/cloud/usage', scenario: 'empty' },
+  { ...settings('settings/assistant/cloud/usage#failed', 'dialog', 'error-state'), mark: 'settings/assistant/cloud/usage', params: { fail: 'usage.history' } },
   // Scroll first: shoot scrolls to the page's mark, and the plan bars push the form below the first screenful.
   { ...settings('settings/assistant/cloud/add-provider', 'dialog') },
   { ...settings('settings/assistant/cloud/add-provider#search', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }] },

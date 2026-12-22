@@ -30,6 +30,7 @@ import { createDocCommentsMock } from './mock/doc-comments';
 import { createPagesMock } from './mock/pages';
 import { createOfficeMock } from './mock/office';
 import { createVoiceMock } from './mock/voice-engine';
+import { createUsageViewMock } from './mock/usage-view';
 
 export { HAND_WRITTEN, setLatency, getLatency, createVoiceMock };
 
@@ -98,6 +99,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
+    usage: createUsageViewMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
     // Mirrors main/media/wiring.ts's shapes. Open / View in folder / Save as answer {ok:true}.
     media: {

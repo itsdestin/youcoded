@@ -87,6 +87,7 @@ export const NAMESPACES = [
   'docComments',
   'browser',
   'media',
+  'usage',
 ];
 
 /** `?fail=<ns.method>[,…]`: those channels reject from the first call, so "couldn't load" states of

@@ -145,6 +145,9 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/tags#new-tag', 'dialog'), open: ['+ New tag'] },
   chat('chat/status-bar', 'dialog'),
   chat('chat/status-bar/themes', 'dialog'),
+  // Usage: what a usage or cost chip opens, one account per tab.
+  ...(['', '/chatgpt', '/openrouter', '/24h'] as const).map((k) => ({ ...chat(`chat/usage${k}`, 'dialog'), params: { planUsage: '1', openrouter: 'verified' } })),
+  { ...chat('chat/usage#phone', 'dialog', 'narrow'), params: { planUsage: '1', openrouter: 'verified' }, viewport: { width: 390, height: 844 } },
   chat('chat/context', 'dialog'),
   ...(['standard', 'other', 'small', 'off', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#auto-${z}`, 'dialog'), session: 'wb-1', params: { autoCompact: z } })),
   { ...chat('chat/context#auto-phone', 'dialog', 'narrow'), session: 'wb-1', params: { autoCompact: 'standard' }, viewport: { width: 390, height: 844 } },

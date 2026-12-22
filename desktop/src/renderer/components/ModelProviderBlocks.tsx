@@ -17,6 +17,8 @@ import { getCapabilities } from '../platform';
 import { startSignIn, cancelSignIn, resetSignIn, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { useUsageAccounts } from './usage/usage-live';
+import { ChatGptExtras, UsageLine } from './usage/ChatGptExtras';
 
 // The provider cards of Settings → Assistant settings; assistant-settings/ gives each its own page.
 
@@ -299,6 +301,7 @@ export function ChatGptBlock() {
   const canSignIn = getCapabilities().openExternal;
   const signInPhase = useSignInPhase('chatgpt').phase;
   useEffect(() => { resetSignIn('chatgpt'); }, []); // a new expiry must not hide behind an old outcome
+  const extras = useUsageAccounts()?.chatgpt; // a model's own limit and extra credits (computer only)
   const [status, setStatus] = useState<ChatGptAccountStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -473,7 +476,12 @@ export function ChatGptBlock() {
         action={action}
       >
         {/* No bars on the official route; an empty component would leave a blank strip. */}
-        {status?.state === 'signed-in' && !official && <PlanWindows usage={status.usage} />}
+        {status?.state === 'signed-in' && !official && (
+          <div className="space-y-2">
+            <PlanWindows usage={status.usage} />
+            <ChatGptExtras extras={extras} />
+          </div>
+        )}
       </ProviderRow>
     </>
   );
@@ -627,6 +635,8 @@ export function OpenRouterBlock() {
     await readSignIn();
   };
 
+  // Read only for a key OpenRouter accepted (main/usage-service.ts), so a figure here always belongs to it.
+  const balance = useUsageAccounts()?.openrouter;
   const connected = openrouter?.hasKey === true;
   const words = openRouterKeyWords(openrouter?.health);
   const waiting = signIn.state === 'waiting';
@@ -730,7 +740,11 @@ export function OpenRouterBlock() {
               Connect to OpenRouter
             </Button>
           )}
-        />
+        >
+          {connected && !waiting && !words.broken && balance
+            ? <UsageLine label={balance.limitedBy === 'key' ? "Left on this key's limit" : 'Credit left'} value={`$${balance.balanceUsd.toFixed(2)}`} />
+            : null}
+        </ProviderRow>
       </div>
 
       {/* Direct keys and custom endpoints, as same-level cards with no heading. */}
