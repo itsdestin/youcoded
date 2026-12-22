@@ -27,22 +27,16 @@ export type ScreenDoor = 'desktop' | 'remote';
 
 /** What waits unseen in a conversation: a finished reply (blue "Response ready"), the assistant's own notification (blue, its words), or a
  *  reply that failed (amber). One of them at a time: the newest. */
-export interface Unseen {
-  at: number; kind: 'reply' | 'note' | 'failure'; label?: string;
-  /** The "Notify user" call this waits on, so every screen drops that reply's outline when the light clears. WHY a plain reply or a failure can carry
-   *  one: the end of the work takes over the light of a checkpoint nobody saw, and that checkpoint is still unseen. */
-  id?: string;
-}
-/** On disk a plain reply is just its time, the form older versions read; they skip the rest. */
+export interface Unseen { at: number; kind: 'reply' | 'note' | 'failure'; label?: string }
+/** On disk a plain reply is just its time, the form older versions read; they skip the other two. */
 export type SavedUnseen = Record<string, number | Unseen>;
 
 function readUnseen(v: unknown): Unseen | null {
   if (typeof v === 'number') return Number.isFinite(v) ? { at: v, kind: 'reply' } : null;
   const o = v as Partial<Unseen> | null;
   if (!o || typeof o !== 'object' || typeof o.at !== 'number' || !Number.isFinite(o.at)) return null;
-  const id = typeof o.id === 'string' ? { id: o.id } : {};
-  if (o.kind === 'failure' || o.kind === 'reply') return { at: o.at, kind: o.kind, ...id };
-  return o.kind === 'note' && typeof o.label === 'string' ? { at: o.at, kind: 'note', label: o.label, ...id } : null;
+  if (o.kind === 'failure') return { at: o.at, kind: 'failure' };
+  return o.kind === 'note' && typeof o.label === 'string' ? { at: o.at, kind: 'note', label: o.label } : null;
 }
 
 /** What the session record says about one conversation, worked out by session-record.ts (`replyFacts`). */
@@ -136,13 +130,13 @@ export class ReplyAttention {
 
   /** What to write to disk. null = the saved file has not been read yet, so writing now would lose what is in it. */
   snapshot(): { v: 1; unseen: SavedUnseen } | null {
-    return this.loaded ? { v: 1, unseen: Object.fromEntries([...this.unseen].map(([id, u]) => [id, u.kind === 'reply' && !u.id ? u.at : u])) } : null;
+    return this.loaded ? { v: 1, unseen: Object.fromEntries([...this.unseen].map(([id, u]) => [id, u.kind === 'reply' ? u.at : u])) } : null;
   }
 
   unseenOf(sessionId: string): Unseen | null { return this.unseen.size > 0 ? this.unseen.get(this.deps.conversationOf(sessionId)) ?? null : null; }
 
   /** The assistant notified. Nothing for somebody already looking; a newer one replaces an older one, and says so with its own chime. */
-  notified(sessionId: string, label: string, id?: string): void { this.mark(sessionId, { at: this.now(), kind: 'note', label, ...(id ? { id } : {}) }); }
+  notified(sessionId: string, label: string): void { this.mark(sessionId, { at: this.now(), kind: 'note', label }); }
   /** The turn is over but the conversation is not finished: the light stays green. */
   isHolding(sessionId: string): boolean { return this.sessions.get(sessionId)?.busy === true; }
 
@@ -176,11 +170,8 @@ export class ReplyAttention {
       // WHY: an unread plain reply stays as it is, no second chime. The assistant's own words stay too when they announced this very ending;
       // an earlier checkpoint gives way, because the END of the work is always announced (deck e1-S-2).
       if (waiting?.kind === 'reply' || (waiting?.kind === 'note' && facts.announced)) return;
-      this.mark(sessionId, { at: this.now(), kind: 'reply', ...(waiting?.id ? { id: waiting.id } : {}) });
-    } else if (facts.failed) {
-      const id = this.unseenOf(sessionId)?.id;
-      this.mark(sessionId, { at: this.now(), kind: 'failure', ...(id ? { id } : {}) });
-    }
+      this.mark(sessionId, { at: this.now(), kind: 'reply' });
+    } else if (facts.failed) this.mark(sessionId, { at: this.now(), kind: 'failure' });
   }
 
   /** The session closed. Its unseen reply stays in the record: it is still unread when the chat is reopened. */

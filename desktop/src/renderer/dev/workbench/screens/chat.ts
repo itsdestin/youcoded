@@ -138,14 +138,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // A past chat opened from the phone menu to read; sending continues it (state/past-chat-reader.ts).
   { ...chat('chat/past-chat', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
   chat('chat/switcher', 'menu'),
-  // The assistant's own notifications (card #232, NotifyCard.tsx): one line, wrapped on a phone, the red "Needs your answer", and the
-  // jump button while the notification is scrolled away.
+  // The words the assistant and the app put on the lights (card #232).
   { ...chat('chat/sessions#notify', 'menu'), params: { lights: 'notify' }, newIn: 'after' as const },
-  { ...chat('chat#notify', 'view'), session: 'wb-2', params: { seed: 'bubbles-notify' }, newIn: 'after' as const },
-  { ...chat('chat#notify-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-notify' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
-  { ...chat('chat#notify-answer', 'view'), session: 'wb-2', params: { seed: 'bubbles-notify-answer' }, newIn: 'after' as const },
-  { ...chat('chat#notify-answer-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-notify-answer' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
-  { ...chat('chat#notify-jump', 'view'), session: 'wb-2', params: { seed: 'bubbles-notify-jump' }, newIn: 'after' as const },
   chat('chat/rename-session', 'dialog'),
   chat('chat/close-session', 'dialog'),
   // The close prompt's other faces (backlog row 17, deck close-session-1): a session

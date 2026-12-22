@@ -98,16 +98,15 @@ var NOTIFY_TOOL = {
   // Claude Code hides an MCP tool behind its tool search unless it carries this, and a model then never learns what the tool is for.
   _meta: { 'anthropic/alwaysLoad': true },
   description: [
-    'Notify the user with a short label of your own. It shows on this conversation in their list, where they may be looking at another one, and at the top of your reply.',
+    'Notify the user with a short label of your own. It shows on this conversation in their list, where they may be looking at another one. Nothing of it shows in the conversation itself.',
     'Use it when something is worth coming back for: a result or draft is ready, a checkpoint they could steer from while you keep working, or a finished job you can name better than the app can.',
     'The app itself tells them when you finish, so skip this for quick answers, routine progress, and pauses where you only wait for your own helpers or background work.',
-    'It sits beside your reply, so never repeat what the reply says.',
+    'Say everything they need to know or decide, a question included, in your reply.',
   ].join(' '),
   inputSchema: {
     type: 'object',
     properties: {
       label: { type: 'string', minLength: 1, description: 'Two or three words, such as Draft ready or Tests passing. At most 24 characters.' },
-      message: { type: 'string', description: 'Optional. One short sentence: what to look at or decide.' },
       needs_answer: { type: 'boolean', description: 'Rare. True only when you are stopping and nothing at all can move forward until the user answers. Leave it out for an optional question, an offer to do more, or when other work can continue.' },
     },
     required: ['label'],

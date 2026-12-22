@@ -518,7 +518,7 @@ describe('the assistant notifies', () => {
 
   it('needs an answer: green until it stops, then red with one alert until the person speaks, looked at or not', async () => {
     const r = await ready();
-    r.start('a'); notify(r, 'a', { label: 'Pick a day', needs_answer: true, message: 'Which day?' });
+    r.start('a'); notify(r, 'a', { label: 'Pick a day', needs_answer: true });
     expect(color(r, 'a')).toBe('green');
     r.end('a');
     expect(color(r, 'a')).toBe('red');
@@ -542,28 +542,6 @@ describe('the assistant notifies', () => {
     expect(r.records.summary('a')!.alerts).toBe(1);
   });
 
-  it('the reply keeps its outline until it is seen on any screen, through the end of the work and a restart', async () => {
-    const r = await ready();
-    const id = (label: string) => `n${JSON.stringify({ label })}`;
-    r.start('a'); notify(r, 'a', { label: 'Draft ready' });
-    expect(r.records.summary('a')!.newNotify).toBe(id('Draft ready'));
-    tool(r, 'a'); r.end('a');
-    expect(r.records.summary('a')).toMatchObject({ ready: true, newNotify: id('Draft ready') });
-    const again = await ready({ saved: JSON.parse(JSON.stringify(r.replies.snapshot()!.unseen)) });
-    again.records.begin('a');
-    expect(again.records.summary('a')).toMatchObject({ ready: true, newNotify: id('Draft ready') });
-    r.replies.report('remote', -1, { sessionId: 'a', front: true, input: true }); // read on the phone
-    expect(r.records.summary('a')!.newNotify).toBeUndefined();
-  });
-
-  it('a question keeps its outline until it is answered, as its red light does', async () => {
-    const r = await ready();
-    r.start('a'); notify(r, 'a', { label: 'Pick a day', needs_answer: true }); r.end('a'); r.watch('a');
-    expect(r.records.summary('a')!.newNotify).toBeDefined();
-    r.start('a');
-    expect(r.records.summary('a')!.newNotify).toBeUndefined();
-  });
-
   it('its words survive a restart', async () => {
     const first = await ready();
     first.start('a'); notify(first, 'a', { label: 'Draft ready' });
@@ -580,7 +558,7 @@ describe('the assistant notifies', () => {
 
   it('a call with no label does nothing, and the same call told twice does not come back once seen', async () => {
     const r = await ready();
-    r.start('a'); notify(r, 'a', { message: 'x' });
+    r.start('a'); notify(r, 'a', {});
     expect(r.records.summary('a')!.note).toBeUndefined();
     const once = { label: 'Draft ready' };
     notify(r, 'a', once); r.say('a', 'tool-result', { toolUseId: `n${JSON.stringify(once)}`, toolName: 'NotifyUser' });

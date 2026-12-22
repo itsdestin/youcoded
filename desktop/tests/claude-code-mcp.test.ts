@@ -9,7 +9,7 @@ import path from 'path';
 import { deployClaudeCodeLinkMcp, CLAUDE_CODE_MCP_DIR, LINK_SERVER_JS } from '../src/main/claude-code-mcp';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID, SEND_USER_LINK_TOOL } from '../src/shared/send-user-link';
 import { readSource } from './helpers/guard-scope';
-import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_ANSWER_DESCRIPTION, NOTIFY_LABEL_DESCRIPTION, NOTIFY_MESSAGE_DESCRIPTION, NOTIFY_USER_DESCRIPTION, NOTIFY_USER_TOOL } from '../src/shared/notify-user';
+import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_ANSWER_DESCRIPTION, NOTIFY_LABEL_DESCRIPTION, NOTIFY_USER_DESCRIPTION, NOTIFY_USER_TOOL } from '../src/shared/notify-user';
 import { deployClaudeCodePagesMcp } from '../src/main/claude-code-pages-mcp';
 import { deployClaudeCodeDocCommentsMcp } from '../src/main/claude-code-doc-comments-mcp';
 import { deployBrowserRelay } from '../src/main/assistant-browser/claude-code-browser-mcp';
@@ -123,7 +123,7 @@ describe('the deployed server over stdio', () => {
       const notify = res.result.tools[1];
       expect(notify._meta).toEqual({ 'anthropic/alwaysLoad': true });
       expect(notify.description).toBe(NOTIFY_USER_DESCRIPTION);
-      expect(Object.values(notify.inputSchema.properties).map((p: any) => p.description)).toEqual([NOTIFY_LABEL_DESCRIPTION, NOTIFY_MESSAGE_DESCRIPTION, NOTIFY_ANSWER_DESCRIPTION]);
+      expect(Object.values(notify.inputSchema.properties).map((p: any) => p.description)).toEqual([NOTIFY_LABEL_DESCRIPTION, NOTIFY_ANSWER_DESCRIPTION]);
       const call = (args: object) => request('tools/call', { name: NOTIFY_USER_TOOL, arguments: args });
       expect((await call({ label: 'Draft ready' })).result).toEqual({ content: [{ type: 'text', text: 'Notified the user.' }], isError: false });
       expect((await call({ label: 'A label far longer than the list has room for' })).result.content[0].text).toContain('cut to 24 characters');

@@ -190,7 +190,7 @@ interface PtyStream { chunks: string[]; length: number; base: number }
 export interface ReplyJudge {
   settle(sessionId: string, facts: ReplyFacts): void;
   unseenOf(sessionId: string): Unseen | null;
-  notified(sessionId: string, label: string, id?: string): void;
+  notified(sessionId: string, label: string): void;
   isHolding(sessionId: string): boolean;
   forget(sessionId: string): void;
 }
@@ -476,7 +476,7 @@ export class SessionRecords {
   private settleAnswer(sessionId: string, rec: Rec): void {
     if (rec.reply.answer !== 'asked' || rec.facts.working) return;
     if (!this.judge?.isHolding(sessionId)) { rec.reply.answer = 'raised'; rec.alerts++; return; }
-    if (this.judge.unseenOf(sessionId)?.label !== NEEDS_ANSWER_LABEL && !rec.reply.answerNoted) { rec.reply.answerNoted = true; this.judge.notified(sessionId, NEEDS_ANSWER_LABEL, rec.reply.notifiedBy); }
+    if (this.judge.unseenOf(sessionId)?.label !== NEEDS_ANSWER_LABEL && !rec.reply.answerNoted) { rec.reply.answerNoted = true; this.judge.notified(sessionId, NEEDS_ANSWER_LABEL); }
   }
 
   /** The fields a summary push is built from, as one string: equal strings mean no dot can have changed. */
@@ -487,11 +487,8 @@ export class SessionRecords {
     // so that when a push IS built it counts. (The permission mode and model left the summary in sync-fix3: no screen read them.)
     const live = this.safeLive(sessionId);
     const unseen = this.judge?.unseenOf(sessionId);
-    return `${f.working ? 1 : 0}|${this.askCount(rec)}|${this.haltedCount(rec)}|${rec.alerts}|${this.mayNeedYou(rec) ? 1 : 0}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}|${this.judge?.isHolding(sessionId) && !f.working ? 1 : 0}|${unseen ? `${unseen.kind}:${unseen.label ?? ''}` : ''}|${this.newNotifyOf(rec, unseen) ?? ''}`;
+    return `${f.working ? 1 : 0}|${this.askCount(rec)}|${this.haltedCount(rec)}|${rec.alerts}|${this.mayNeedYou(rec) ? 1 : 0}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}|${this.judge?.isHolding(sessionId) && !f.working ? 1 : 0}|${unseen ? `${unseen.kind}:${unseen.label ?? ''}` : ''}`;
   }
-
-  /** The "Notify user" call whose reply is outlined: a question until it is answered (as its red light), anything else until it is seen anywhere. */
-  private newNotifyOf(rec: Rec, unseen: Unseen | null | undefined): string | undefined { return rec.reply.answer ? rec.reply.notifiedBy : unseen?.id; }
 
   /** What the summary shows for attention: another writer's state wins; the computer's "stuck" shows when nothing else is wrong. */
   private attentionOf(rec: Rec): string { return rec.facts.attention !== 'ok' ? rec.facts.attention : rec.stuck ? 'stuck' : 'ok'; }
@@ -1003,13 +1000,12 @@ export class SessionRecords {
     const rec = this.records.get(sessionId)!;
     const unseen = this.judge?.unseenOf(sessionId);
     const halted = this.haltedCount(rec);
-    const newNotify = this.newNotifyOf(rec, unseen);
     // A card in the way is what the light is about; the assistant's words would describe something else.
     const note = f.awaitingCount === 0 ? (unseen?.kind === 'note' ? unseen.label : undefined)
       : f.awaitingCount === 1 && rec.reply.answer === 'raised' && !f.working ? NEEDS_ANSWER_LABEL : undefined;
     return {
       alerts: rec.alerts, ...(halted ? { haltedCount: halted } : {}), ...(this.mayNeedYou(rec) ? { mayNeedYou: true } : {}),
-      ...(unseen?.kind === 'failure' ? { failed: true } : {}), ...(note ? { note } : {}), ...(newNotify ? { newNotify } : {}),
+      ...(unseen?.kind === 'failure' ? { failed: true } : {}), ...(note ? { note } : {}),
       working: f.working, awaitingCount: f.awaitingCount, attention: reported ?? this.attentionOf(rec),
       hasHistory: f.hasHistory, queuedCount: f.queued.length, started: rec.started,
       ...(this.judge ? { holding: !f.working && this.judge.isHolding(sessionId), ready: !!unseen && unseen.kind !== 'failure' } : {}),
@@ -1270,7 +1266,7 @@ export class SessionRecords {
     // A question waits for the turn to end: only then is it known whether everything stopped (settleAnswer).
     rec.reply.answer = needsAnswer ? 'asked' : undefined;
     rec.reply.answerNoted = false;
-    if (!needsAnswer) this.judge?.notified(String(ev.sessionId ?? ''), shortNotifyLabel(label), rec.reply.notifiedBy);
+    if (!needsAnswer) this.judge?.notified(String(ev.sessionId ?? ''), shortNotifyLabel(label));
   }
 
   private foldAgySide(rec: Rec, update: Record<string, any>): void {

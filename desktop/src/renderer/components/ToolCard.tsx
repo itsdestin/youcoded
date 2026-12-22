@@ -300,7 +300,7 @@ export function friendlyToolDisplay(
       };
     }
 
-    // "Notify user": the chat draws a NotifyCard; this title is for one-line strips.
+    // "Notify user" is not drawn in the chat; this title is for places that list every step.
     case CLAUDE_CODE_NOTIFY_TOOL: case NOTIFY_USER_TOOL: return { label: 'Notified you', detail: `· ${notifyFieldsOf(input).label}` };
     case 'Write': {
       // Fix: a non-string file_path crashed basename().

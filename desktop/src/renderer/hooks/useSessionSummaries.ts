@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playSoundOncePerBurst } from '../utils/sound-burst';
-import { takeNewNotifies } from '../state/notify-seen';
 import type { SessionSummary } from '../../shared/session-summary-types';
 
 /**
@@ -27,7 +26,6 @@ export function useSessionSummaries(): Record<string, SessionSummary> | null {
       const signature = JSON.stringify(next);
       if (signature === last) return;
       last = signature;
-      takeNewNotifies(next);
       setSummaries(next);
     });
     return () => { unsub?.(); };

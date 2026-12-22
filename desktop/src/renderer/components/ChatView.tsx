@@ -25,7 +25,6 @@ import { useObservedRef } from '../hooks/use-observed-ref';
 import { useReturnWarm } from '../hooks/use-return-warm';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import { planFirstDraw, timelineEntryKey } from '../state/first-draw-plan';
-import { markNotifySeen, setChatShown, setLatestNotify, useNotifyOnScreen, useNotifySeen } from '../state/notify-seen';
 import { messageTimeMarks } from '../state/message-time-marks';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { prefersTouchInput } from '../utils/touch-input';
@@ -742,53 +741,6 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // turn restarted the fold idle timer so folding could never fire. It made the
   // measured numbers WORSE than doing nothing (2026-08-28).
   const registerFold = folding.registerEntry;
-
-  // "Jump to notification": the latest "Notify user" card since the person last
-  // spoke, while it is unclicked and off screen (NotifyCard reports both).
-  const notifyId = state.latestNotify?.toolUseId ?? null;
-  const notifySeen = useNotifySeen(notifyId);
-  const notifyOnScreen = useNotifyOnScreen(notifyId);
-  const showNotifyJump = !!notifyId && !notifySeen && !notifyOnScreen;
-  // Publish which call is this session's latest, so its reply knows it may glow
-  // (notify-seen.ts useNotifyActive). Null once the person speaks: the glow goes.
-  // Raised in a chat that is open and in front: born seen, no glow (deck e2-R-9). WHY the ref: opening a chat that already holds one also makes
-  // `notifyId` appear, and that one must glow. Only a chat that was already drawn, with a reply under way, can be watching it arrive.
-  const watchedRef = useRef(false);
-  useEffect(() => {
-    if (notifyId && watchedRef.current && visible && state.isThinking && document.hasFocus()) markNotifySeen(notifyId);
-    setLatestNotify(sessionId, notifyId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once, at the moment it arrives
-  }, [sessionId, notifyId]);
-  useEffect(() => { setChatShown(sessionId, visible); return () => setChatShown(sessionId, false); }, [sessionId, visible]);
-  useEffect(() => { watchedRef.current = visible && state.timeline.length > 0; });
-  // Render-phase mirror so the click handler stays one stable function.
-  const notifyJumpRef = useRef({ notifyId, presentation, toolGroups: state.toolGroups, revealAndPin: folding.revealAndPin });
-  notifyJumpRef.current = { notifyId, presentation, toolGroups: state.toolGroups, revealAndPin: folding.revealAndPin };
-  const jumpToNotify = useCallback(() => {
-    const { notifyId: id, presentation: p, toolGroups, revealAndPin } = notifyJumpRef.current;
-    const scroller = scrollContainerRef.current;
-    if (!id || !scroller) return;
-    // The card's row may be folded into a spacer far up the chat; find its
-    // timeline entry and unfold just that row before scrolling to the card.
-    // Walks the turns once, on a click only.
-    let entryKey: string | null = null;
-    for (const entry of p.timeline) {
-      if (entry.kind !== 'assistant-turn') continue;
-      const turn = p.assistantTurns.get(entry.turnId);
-      const holds = turn?.segments.some((seg) => seg.type === 'tool-group' && toolGroups.get(seg.groupId)?.toolIds.includes(id));
-      if (holds) { entryKey = timelineEntryKey(entry); break; }
-    }
-    // Leaving the bottom on purpose: stop stick-to-bottom pulling the view back down.
-    releaseStick();
-    const release = entryKey ? revealAndPin(entryKey) : () => {};
-    requestAnimationFrame(() => {
-      const card = scroller.querySelector<HTMLElement>(`[data-notify-id="${CSS.escape(id)}"]`)
-        ?? (entryKey ? scroller.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(entryKey)}"]`) : null);
-      card?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      // Hold the row unfolded while the smooth scroll lands; ordinary folding resumes after.
-      setTimeout(release, 1500);
-    });
-  }, [releaseStick]);
   // Live entry element per key, for the archived-entry hint, which sits beside
   // its entry rather than wrapping it (TimelineEntryHint.tsx says why).
   const entryElsRef = useRef(new Map<string, HTMLElement>());
@@ -1205,22 +1157,6 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         <div className="frame-edge" />
         <div className="chat-pane">
           {visible && <ScreenMark name="chat" />}
-          {/* "Jump to notification" (Destin, 2026-10-26): the assistant's latest
-              notification is still new and not on screen. Jump to bottom's look,
-              in the status blue, at the TOP of the chat (deck N-2: "should be at
-              top of screen"). Inside the chat pane, so it centres over the chat
-              when a side panel is open. */}
-          {showNotifyJump && (
-            <button
-              onClick={jumpToNotify}
-              data-notify-jump
-              data-tone={state.latestNotify?.needsAnswer ? 'red' : 'blue'}
-              className="jump-to-notify panel-glass absolute left-1/2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-inset hover:bg-edge text-fg border rounded-full shadow-lg transition-colors z-10"
-            >
-              <span className="notify-dot w-2 h-2 rounded-full shrink-0" aria-hidden="true" />
-              Jump to notification
-            </button>
-          )}
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}

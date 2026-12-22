@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { noteInputHere } from '../state/notify-seen';
 import { useOnRemoteReconnect } from './useOnRemoteReconnect';
 
 /** While somebody is using a screen, the computer hears about it at most this often. It forgets them after three minutes. */
@@ -20,7 +19,7 @@ export function usePresenceReport(sessionId: string | null): void {
   const current = useRef(sessionId);
   const lastPing = useRef(-Infinity);
   const send = useCallback((input: boolean, hello = false) => {
-    if (input) { lastPing.current = Date.now(); noteInputHere(); }
+    if (input) lastPing.current = Date.now();
     window.claude?.attention?.presence?.({
       sessionId: current.current, front: document.visibilityState === 'visible', input, ...(hello ? { hello } : {}),
     });

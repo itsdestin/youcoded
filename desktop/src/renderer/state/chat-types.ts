@@ -535,9 +535,6 @@ export interface SessionChatState {
   /** The "Background" chip's list: every background command / watcher of this
    *  session, independent of which cards are loaded. See state/background-commands.ts. */
   backgroundCommands: import('./background-commands').BackgroundCommands;
-  /** The assistant's last "Notify user" call since the person last spoke (state/notify-fact.ts). WHY a fact of its own: a walk of
-   *  `toolCalls`, which never shrinks, would run on every change (performance.md rule 4). Absent = none. */
-  latestNotify?: { toolUseId: string; needsAnswer: boolean } | null;
   /** The Browser's open approval card for this conversation (host's `session:live browser-ask`); a phone draws its card from this. Absent = none. */
   browserAsk?: import('../../shared/browser-types').BrowserPrompt | null;
   /** The media money card this conversation is waiting on (host's `session:live media-ask`, card #267), or null/absent = none. Every window and a phone draw the same card from it. */
@@ -1407,8 +1404,6 @@ export interface SerializedSessionChatState {
   // Optional so a pre-field snapshot from an older host still deserializes.
   ccBackgroundOutcomes?: Record<string, import('../../shared/types').CcBackgroundRun>;
   backgroundCommands?: import('./background-commands').BackgroundCommands;
-  /** Optional: an older computer sends none. */
-  latestNotify?: { toolUseId: string; needsAnswer: boolean } | null;
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
   mediaAsk?: import("../../shared/media-types").MediaAskFact | null;
   peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
@@ -1460,7 +1455,6 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         sessionContext: s.sessionContext,
         ccBackgroundOutcomes: s.ccBackgroundOutcomes,
         backgroundCommands: s.backgroundCommands,
-        latestNotify: s.latestNotify ?? null,
         browserAsk: s.browserAsk ?? null,
         mediaAsk: s.mediaAsk ?? null,
         ...(s.peerDeliveries ? { peerDeliveries: s.peerDeliveries } : {}),
@@ -1540,7 +1534,6 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       ccBackgroundOutcomes: ser.ccBackgroundOutcomes ?? {},
       // Older hosts predate the command list — start empty.
       backgroundCommands: ser.backgroundCommands ?? {},
-      latestNotify: ser.latestNotify ?? null,
       ...(ser.peerDeliveries ? { peerDeliveries: ser.peerDeliveries } : {}),
       ...(ser.workflowRuns ? { workflowRuns: ser.workflowRuns } : {}),
       ...(ser.runningWork ? { runningWork: ser.runningWork } : {}),
