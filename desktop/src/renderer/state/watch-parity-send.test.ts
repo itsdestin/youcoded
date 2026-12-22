@@ -7,6 +7,7 @@ import { getChatNotice, clearChatNotice } from './chat-notice-store';
 import { resetNotSent, noteNotSent } from './watch-not-sent';
 import * as notSent from './watch-not-sent';
 import { sendToClaudeCode, sendToNative, LATE_DELIVERED_EVENT } from './submit-outgoing';
+import { registerComposer } from './chat-draft';
 import './claude-control';
 
 const base = { provider: 'claude' as const, ptyText: 'hi', originalText: 'hi', content: 'hi', paths: [] as string[], dispatch: vi.fn() };
@@ -22,15 +23,16 @@ describe('a message from a watching device that the host did not take', () => {
       .mockResolvedValueOnce({ status: 'identity', identity: { queueId: '11111111-2222-4333-8444-555555555555', sendEpoch: '66666666-7777-4888-9999-aaaaaaaaaaaa' } })
       .mockResolvedValueOnce({ status: 'rejected', message: 'x', notSent: { reason: 'host-offline', keepText: true } });
     (window as any).claude = { session: { queue: { action }, control: vi.fn() } };
-    const restored = vi.fn(); window.addEventListener('youcoded:restore-unsent-text', restored);
+    const restored = vi.fn(); const off = registerComposer({ append: restored });   // the message box: refused words are joined to the chat's one draft (chat-draft.ts)
     sendToClaudeCode({ ...base, sessionId: 'w1' });
     await vi.waitFor(() => expect(note).toHaveBeenCalledWith('w1', 'host-offline'));
-    await vi.waitFor(() => expect(restored).toHaveBeenCalled());   // the words go back to the box
+    await vi.waitFor(() => expect(restored).toHaveBeenCalledWith('w1', 'hi', []));   // the words go back to the box
     // never fell back to typing into a terminal
     expect((window as any).claude.session.sendInput).toBeUndefined();
     action.mockResolvedValueOnce({ status: 'identity', identity: { queueId: '11111111-2222-4333-8444-555555555555', sendEpoch: '66666666-7777-4888-9999-aaaaaaaaaaaa' } }).mockResolvedValueOnce({ status: 'queued', identity: {}, itemId: 'i', sendId: 's' });
     sendToClaudeCode({ ...base, sessionId: 'w1', ptyText: 'again', originalText: 'again', content: 'again' });
     await vi.waitFor(() => expect(clear).toHaveBeenCalledWith('w1'));
+    off();
   });
 
   it('a native send the host could not be reached for is noted as host-offline; no answer at all is noted as no-answer', async () => {
@@ -67,9 +69,10 @@ describe('a too-long message from a watching device', () => {
       .mockResolvedValueOnce({ status: 'rejected', message: 'x', notSent: { reason: 'too-big', keepText: true } });
     (window as any).claude = { session: { queue: { action } } };
     const said = vi.fn(); window.addEventListener('youcoded:notice', said);
-    const restored = vi.fn(); window.addEventListener('youcoded:restore-unsent-text', restored);
+    const restored = vi.fn(); const off = registerComposer({ append: restored });   // the message box: refused words are joined to the chat's one draft (chat-draft.ts)
     sendToClaudeCode({ ...base, sessionId: 'w1', ptyText: 'long', originalText: 'long', content: 'long' });
-    await vi.waitFor(() => expect(restored).toHaveBeenCalled());
+    await vi.waitFor(() => expect(restored).toHaveBeenCalledWith('w1', 'long', []));
+    off();
     expect((said.mock.calls[0][0] as CustomEvent).detail.message).toMatch(/too long/);
     expect(notSent.noteNotSent).toBeDefined();
   });

@@ -214,13 +214,13 @@ describe('this device\'s own record of a chat\'s mode (review F4: Claude Code wr
   });
 });
 
-describe('a re-review\'s small cases', () => {
-  it('N1: the log and this device\'s record agreeing count from the LATER time, so an older looser transcript cannot win', () => {
+describe('records that agree, and a control log that cannot be read', () => {
+  it('the log and this device\'s record agreeing count from the LATER time, so an older looser transcript cannot win', () => {
     for (const [a, b] of [[10_000_000, 1000], [1000, 10_000_000]]) {
       expect(newerRecord(false, { mode: 'plan', at: a }, { mode: 'plan', at: b })).toEqual({ mode: 'plan', at: 10_000_000 });
     }
   });
-  it('N2: a control log that cannot be read is reported, and the other sources still decide', async () => {
+  it('a control log that cannot be read is reported, and the other sources still decide', async () => {
     const t = file([rec('plan')]); const failed = vi.fn();
     const ui = { chatKeyFor: (k: string, id: string) => `${k}:${id}`, carriedMode: async () => { throw new Error('unreadable'); }, settingsOf: async () => { throw new Error('unreadable'); } };
     const from = resumeModeSources({ ui: ui as never, native: false, id: 'n2', folder: undefined, transcriptPath: t, logOnly: false, failed });

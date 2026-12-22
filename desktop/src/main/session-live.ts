@@ -447,6 +447,7 @@ export class SessionLiveFacts {
     const ms = this.modeSettle.get(sessionId);
     if (ms !== undefined) (this.deps.clearTimer ?? ((h: unknown) => clearTimeout(h as NodeJS.Timeout)))(ms);
     this.modeSettle.delete(sessionId);
+    this.modeStepAt.delete(sessionId);   // WHY: one entry per chat that ever pressed Shift+Tab, kept for the app's whole life otherwise
     this.firstOutputAt.delete(sessionId);
     for (const [id, target] of this.stopTargets) if (target.sessionId === sessionId) this.stopTargets.delete(id);
     this.disarm(sessionId);
