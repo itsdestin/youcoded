@@ -261,7 +261,7 @@ describe('office IPC channels', () => {
   it('says a file open in another window is already open there', async () => {
     const file = await aDocx();
     await call('office:open', win1, file);
-    await expect(call('office:open', win2, file)).resolves.toEqual({ ok: false, message: 'This file is already open in another window.' });
+    await expect(call('office:open', win2, file)).resolves.toEqual({ ok: false, message: 'This file is already open in another window. Close it there, then try again.' });
   });
 
   it('says Office is not in this build when there is no session registry, or no add-on', async () => {
@@ -948,7 +948,7 @@ describe('office versions and restore', () => {
     const { file } = await openedIn(win1);
     const [opened] = (await call('office:versions', win1, file)) as { id: string }[];
     await writeFile(file, doc('newer'));
-    await expect(call('office:restore', win2, file, opened.id)).resolves.toEqual({ ok: false, message: 'This file is already open in another window.' });
+    await expect(call('office:restore', win2, file, opened.id)).resolves.toEqual({ ok: false, message: 'This file is already open in another window. Close it there, then try again.' });
     expect((await readFile(file)).equals(doc('newer'))).toBe(true);
   });
 

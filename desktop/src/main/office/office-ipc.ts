@@ -50,7 +50,7 @@ const MSG = {
   protected: "Office can't open files in this protected folder.",
   needsConfirm: "Office can't open settings files like this one yet.",
   noPermission: "Office doesn't have permission to open this file.",
-  openElsewhere: 'This file is already open in another window.',
+  openElsewhere: 'This file is already open in another window. Close it there, then try again.',
   couldNotOpen: "Office couldn't open this file.",
   couldNotCopy: "Office couldn't save a copy of this file.",
   refused: 'refused',
