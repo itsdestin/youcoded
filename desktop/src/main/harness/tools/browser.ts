@@ -3,7 +3,7 @@
 // happens in the Browser's worker (browser-tool-runners.ts), so a native session
 // and a Claude Code session get the same results byte for byte.
 //
-// Conditional (CONDITIONAL_TOOL_NAMES): attached by harness-session.ts's
+// Conditional (CONDITIONAL_TOOL_NAMES): attached by session-tools.ts's
 // syncBrowserTools only when the host injected `services.browser` (desktop),
 // the session is not a specialist child, and the profile isn't a small model's
 // simplified presentation. No permissionSubject: the Browser asks the person
@@ -40,7 +40,7 @@ function makeTool(name: BrowserToolName): NativeTool {
 }
 
 /** Add or remove the Browser tools on a session's tool map. `wanted` needs all
- *  three gates (harness-session.ts buildAiTools): the host injected
+ *  three gates (session-tools.ts build()): the host injected
  *  `services.browser` (desktop only), the session isn't a specialist child
  *  (children share the parent's tabs and have a fixed tool list), and the
  *  profile isn't a small model's simplified presentation (the extra Browser schemas

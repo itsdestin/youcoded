@@ -6,17 +6,15 @@ import { noteSwitchIntent, type SwitchCause } from '../state/switch-marks';
 import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
 import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
 import { CARD_LEVEL_1 } from './ui/cardLevels';
-import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener } from './header/phone-screen-menu';
+import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener, setPhoneMenuOpen } from './header/phone-screen-menu';
 import { phoneMenuStyle, usePhoneMenuLeaving, usePhoneMenuEntry, usePhoneMenuOpenSwipe, usePhoneMenuSwipe } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-chat-reader';
 import { getCapabilities, isAndroid } from '../platform';
-import FolderSwitcher from './FolderSwitcher';
-import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
 import { NO_FOLDER_CWD } from '../../shared/no-folder';
 import { inPhoneApp } from '../device';
-import { useNativeBinding, usePreset, NativeExtras, loadLastBinding, persistLastBinding, defaultRuntime, type Runtime, type Binding } from './RuntimeBinding';
-import ModelPicker, { type ModelChoice } from './model/ModelPicker';
+import { defaultRuntime, type Runtime } from './RuntimeBinding';
+import { type ModelChoice } from './model/ModelPicker';
 import { packSessions, PILL_GAP, type SessionMeasurement, type PackResult } from './header/pack-sessions';
 import { pillLabelStyle } from './header/pill-label-style';
 import { pillMetrics, NAME_FONT, type PillMetrics } from './header/pill-metrics';
@@ -27,6 +25,7 @@ import { nextSlotId, clampFloatLeft, layoutRects, reorderIndices, neighbourOffse
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
 import { useScrollFade } from '../hooks/useScrollFade';
+import { useClockText } from '../hooks/useSecondsTick';
 import { useArtifactDispatch } from '../state/ArtifactContext';
 import { useTheme } from '../state/theme-context';
 import { isTypingTarget } from '../utils/is-typing-target';
@@ -45,9 +44,7 @@ import SessionRenameDialog from './SessionRenameDialog';
 import { namingApi } from './assistant-settings/naming-api';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
 import type { MenuEntry } from './context-menu/build-menu';
-import { SkipPermissionsCaption } from './SkipPermissionsCaption';
-import { useFirstTimeGate } from './FirstTimeWarning';
-import { isSmallModel } from './first-time-warnings';
+import { NewSessionFields, useNewSessionForm } from './NewSessionForm';
 import { gateAgyNotice, type StartAnswer } from '../state/agy-notice';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { PhoneSessionCard, PhoneCardGroup, PhoneSessionDetails, type PhoneCardActions } from './header/phone-session-card';
@@ -151,6 +148,8 @@ interface SessionEntry {
   // provider='shell' only — the shell that was spawned ('fish'), which the
   // All Sessions menu shows where a model would otherwise go.
   shellName?: string;
+  // Last message from either side (SessionInfo.lastMessageAt): the idle pill's "Idle · 10m".
+  lastMessageAt?: number;
 }
 
 interface Props {
@@ -254,16 +253,27 @@ const STATUS_PILL: Record<SessionStatusColor, string> = {
   gray: 'bg-gray-500/15 border-gray-500/30',
 };
 
-// `label` exists for ONE caller: the mock-up page that shows two candidate
-// wordings side by side. Everywhere in the app it is omitted, so STATUS_LABEL
-// stays the single source of the words.
-function StatusPill({ color, isActive, label }: { color: SessionStatusColor; isActive: boolean; label?: string }) {
+function StatusPill({ color, isActive, lastMessageAt }: { color: SessionStatusColor; isActive: boolean; lastMessageAt?: number }) {
+  // Only the idle pill shows an age.
+  const showAge = color === 'gray' && lastMessageAt != null;
+  const age = useClockText(showAge, (now) => (showAge ? formatIdleAge(now - lastMessageAt!) : ''));
+  const text = showAge ? `${age} ${STATUS_LABEL[color]}` : STATUS_LABEL[color];
   return (
     <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
       <SessionDot color={color} isActive={isActive} />
-      {label ?? STATUS_LABEL[color]}
+      {text}
     </span>
   );
+}
+
+/** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Days all the way past a week.
+ *  WHY at least 1m (Destin, 2026-12-21: "just show 1m immediately? no bare idle or 0m"). */
+function formatIdleAge(ms: number): string {
+  const mins = Math.max(1, Math.floor(ms / 60000));
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
 }
 
 /* ── Project folder mark ─────────────────────────────────── */
@@ -356,7 +366,7 @@ const ActivePhoneCard = React.memo(function ActivePhoneCard({ s, color, current,
     model: rt.text.split(' · ').pop(),
     modelIcon: rt.icon,
     modelColor: rt.color,
-    status: { color, isActive: current, pill: <StatusPill color={color} isActive={current} /> },
+    status: { color, isActive: current, pill: <StatusPill color={color} isActive={current} lastMessageAt={s.lastMessageAt} /> },
     pinned: !!meta.flags.priority,
     tags: [...meta.tags].map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t),
     note: !!meta.note,
@@ -468,76 +478,21 @@ export default function SessionStrip({
   useScreenOpen('chat/switcher', () => { shiftNavActive.current = true; const i = sessions.findIndex((s) => s.id === activeSessionId); setShiftNavIdx(i >= 0 ? i : 0); setMenuOpen(true); });
   useScreenOpen('chat/rename-session', () => setRenameId(activeSessionId));
   const [showNewForm, setShowNewForm] = useState(false);
-  const [newCwd, setNewCwd] = useState('');
-  const [dangerous, setDangerous] = useState(false);
-  const [newModel, setNewModel] = useState<string>('sonnet');
-  // Antigravity's own model FAMILY id for this form (undefined = agy's default; effort is chosen later, in the chat chip); never mixed with the Claude alias above.
-  const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
-  // Runtime (Claude Code vs YouCoded native harness) + native binding. The
-  // whole control — Runtime toggle, provider/model picker, and all derivation —
-  // now lives in the shared RuntimeBinding module so this form and the welcome/
-  // app-open form can't drift on native-session creation.
-  // Opens on the install's remembered default (see RuntimeBinding.defaultRuntime):
-  // 'claude' normally, 'native' on an install that signed in with ChatGPT.
-  const [runtime, setRuntime] = useState<Runtime>(() => defaultRuntime());
-  const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
-  const nb = useNativeBinding({ active: showNewForm, runtime, binding, setBinding });
-
-  // First-time warnings (spec §5): Skip permissions on its toggle, small model
-  // on Create. The popover at z-9000 would sit ABOVE the warning and its
-  // outside-click closer would read a click in the dialog as "outside", so the
-  // popover hides while the warning is up and returns after. Only `menuOpen`
-  // flips — `showNewForm` and every field stay put, so Cancel lands back on the
-  // form exactly as it was (see useFirstTimeGate for the why).
-  const yieldToWarning = { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) };
-  const { gate: gateSkipPermissions, dialog: skipPermissionsDialog } = useFirstTimeGate('skip-permissions', yieldToWarning);
-  const { gate: gateSmallModel, dialog: smallModelDialog } = useFirstTimeGate('small-model', yieldToWarning);
-  // Native harness preset (Assistant | Coder) — shared lifecycle hook (see
-  // RuntimeBinding.usePreset). Follows the folder heuristic until the user picks a
-  // card, then latches; re-arms every time the form (re)opens via `showNewForm`.
-  const { preset, setPreset } = usePreset({ active: showNewForm, cwd: newCwd });
-
-  // Bridge between the unified <ModelPicker> and the create-time state the form
-  // already threads through (runtime / newModel / binding). Kept as a derived
-  // value + one setter so the create path below is untouched while the UI is
-  // being iterated on.
-  const modelChoice: ModelChoice | null = runtime === 'antigravity'
-    ? (agyModel ? { runtime: 'antigravity', modelId: agyModel } : { runtime: 'antigravity' })
-    : runtime === 'native'
-      ? (nb.effectiveBinding
-          ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
-          : null)
-      : { runtime: 'claude', alias: newModel };
-
-  // useCallback so the create path below can list it as a dependency: every
-  // setter it touches is stable, so this identity never changes.
-  const applyModelChoice = useCallback((c: ModelChoice) => {
-    if (c.runtime === 'claude') {
-      setRuntime('claude');
-      setNewModel(c.alias);
-    } else if (c.runtime === 'antigravity') {
-      setRuntime('antigravity');
-      setAgyModel(c.modelId);
-    } else {
-      setRuntime('native');
-      setBinding({ providerId: c.providerId, modelId: c.modelId });
-    }
-  }, []);
+  // The popover at z-9000 sits above a first-time warning, and its outside-click closer reads a click in the dialog as
+  // "outside", so the popover hides while one is up. Only `menuOpen` flips: the form keeps every field.
+  const form = useNewSessionForm({ active: showNewForm, warning: { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) } });
+  const { load, create, willSkip } = form;
   // The New session button's body, shared with the phone header's + button.
   const openNewForm = useCallback(() => {
     // WHY "No folder" on a phone (iPhone sweep F-7): the phone's first session opens on "No folder" (App.tsx openWelcomeForm); this form
     // opened on "Select folder…", an unexplained empty choice with Create still enabled.
-    setNewCwd(defaultProjectFolder || (inPhoneApp() ? NO_FOLDER_CWD : ''));
-    setDangerous(defaultSkipPermissions || false);
-    setNewModel(defaultModel || 'sonnet');
-    // The saved default, whatever provider it names — through the
-    // picker's own setter, which moves the engine with it.
-    if (defaultStartModel) applyModelChoice(defaultStartModel);
+    load({ cwd: defaultProjectFolder || (inPhoneApp() ? NO_FOLDER_CWD : ''), skipPermissions: defaultSkipPermissions, model: defaultModel, startModel: defaultStartModel });
     // usePreset re-arms the heuristic itself on the showNewForm
     // false→true edge — no manual touched reset needed here.
     setShowNewForm(true);
-  }, [defaultProjectFolder, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice]);
+  }, [defaultProjectFolder, defaultSkipPermissions, defaultModel, defaultStartModel, load]);
   useEffect(() => registerPhoneMenuOpener(() => setMenuOpen(true)), []);
+  useEffect(() => { setPhoneMenuOpen(phone && menuOpen); return () => setPhoneMenuOpen(false); }, [phone, menuOpen]);
   if (menuApiRef) menuApiRef.current = { openList: () => setMenuOpen(true), toggleList: () => handleMenuToggle(), openNewSession: () => { openNewForm(); setMenuOpen(true); } };
   // Launch the new session in its own peer window instead of this one.
   // Hidden on platforms without multi-window support (Android / remote-shim).
@@ -944,63 +899,34 @@ export default function SessionStrip({
   // Swipe right in the chat to pull the menu open (phone-session-menu.tsx).
   usePhoneMenuOpenSwipe(phone, menuOpen, reopenMenuList, closeMenuList, dropdownRef, settleMenuEntry);
 
-  const handleCreate = useCallback(() => {
-    // Native runtime carries a provider/model binding; a missing binding is
-    // already guarded by the disabled Create button, so bail defensively.
-    const nativeBinding = runtime === 'native' ? nb.effectiveBinding : null;
-    if (runtime === 'native' && !nativeBinding) return;
-    const proceed = () => {
-      // Persisted inside `proceed`, not before the gate: a cancelled create
-      // should leave no trace, and "last used" is a trace.
-      if (nativeBinding) persistLastBinding(nativeBinding);
-      const started = onCreateSession(
-        newCwd,
-        // Hidden for native (see the gate on the toggle), so a value left over
-        // from an earlier Claude pick must not ride along into the create.
-        runtime === 'claude' ? dangerous : false,
-        // '' = agy's own default model (the create drops an empty model)
-        runtime === 'antigravity' ? agyModel ?? '' : newModel,
-        runtime,
-        launchInNewWindow,
-        nativeBinding ?? undefined,
-        runtime === 'native' ? preset : undefined,
-      );
-      setMenuOpen(false);
-      setShowNewForm(false);
-      setDangerous(defaultSkipPermissions || false);
-      setNewModel(defaultModel || 'sonnet');
-      setLaunchInNewWindow(false);
-      // Reset to the remembered default, NOT the literal 'claude' -- otherwise a
-      // ChatGPT-only install's default would last one session (review R2-3).
-      setRuntime(defaultRuntime());
-      if (defaultStartModel) applyModelChoice(defaultStartModel);
-      // WHY not openNewForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was filled in.
-      if (runtime === 'antigravity') {
-        void Promise.resolve(started).then((answer) => {
-          if (answer !== 'declined') return;
-          setNewCwd(newCwd); setDangerous(dangerous); setNewModel(newModel); setLaunchInNewWindow(launchInNewWindow);
-          applyModelChoice({ runtime, modelId: agyModel });
-          setShowNewForm(true); setMenuOpen(true);
-        });
-      }
-    };
-    // First session on a small model gets the once-only explainer (spec §5).
-    // The catalog row supplies the label and, for a local model, the file size
-    // that decides when the name carries no parameter count. Claude aliases
-    // ('sonnet', 'haiku'…) name no size, so they never trip it.
-    const row = nativeBinding
-      ? nb.modelCatalog.find((m) => m.providerId === nativeBinding.providerId && m.id === nativeBinding.modelId)
-      : undefined;
-    // WHY not for Antigravity: the "small model" explainer is about the picked Claude alias or native model, and an Antigravity create carries neither.
-    const small = runtime !== 'antigravity' && isSmallModel({
-      modelId: nativeBinding ? nativeBinding.modelId : newModel,
-      modelLabel: row?.label,
-      localSizeBytes: (row as { local?: { sizeBytes?: number } } | undefined)?.local?.sizeBytes,
-    });
-    if (small) gateSmallModel(proceed);
-    else if (runtime === 'antigravity') gateAgyNotice(proceed, { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) });
-    else proceed();
-  }, [newCwd, dangerous, newModel, agyModel, launchInNewWindow, onCreateSession, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice, runtime, nb.effectiveBinding, nb.modelCatalog, preset, gateSmallModel]);
+  const handleCreate = () => create((pick) => {
+    const started = onCreateSession(
+      form.cwd,
+      pick.skipPermissions,
+      pick.model ?? '', // '' = agy's own default model (the create drops an empty model)
+      form.runtime,
+      launchInNewWindow,
+      pick.binding,
+      pick.preset,
+    );
+    setMenuOpen(false);
+    setShowNewForm(false);
+    form.setDangerous(defaultSkipPermissions || false);
+    form.setModel(defaultModel || 'sonnet');
+    setLaunchInNewWindow(false);
+    // The remembered default, not the literal 'claude': a ChatGPT-only install's default would otherwise last one chat.
+    form.setRuntime(defaultRuntime());
+    if (defaultStartModel) form.applyModelChoice(defaultStartModel);
+    // WHY not openNewForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was filled in.
+    if (form.runtime === 'antigravity') {
+      void Promise.resolve(started).then((answer) => {
+        if (answer !== 'declined') return;
+        form.setCwd(form.cwd); form.setDangerous(form.dangerous); form.setModel(form.model); setLaunchInNewWindow(launchInNewWindow);
+        form.applyModelChoice({ runtime: 'antigravity', modelId: form.agyModel });
+        setShowNewForm(true); setMenuOpen(true);
+      });
+    }
+  }, (go) => gateAgyNotice(go, { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) }));
 
   /* ── Pointer-event drag handlers ───────────────────────── */
 
@@ -2376,8 +2302,7 @@ export default function SessionStrip({
         })}
         {phoneDetails && <PhoneSessionDetails id={phoneDetails.id} name={phoneDetails.name} onClose={() => setPhoneDetails(null)} />}
         {renameId && <SessionRenameDialog id={renameId} name={sessions.find((s) => s.id === renameId)?.name ?? 'Untitled session'} onClose={() => setRenameId(null)} />}
-        {skipPermissionsDialog}
-        {smallModelDialog}
+        {form.warnings}
         {pillMenu && (
           <ContextMenu x={pillMenu.x} y={pillMenu.y} entries={pillMenuEntries} onClose={() => setPillMenu(null)} />
         )}
@@ -2712,7 +2637,7 @@ export default function SessionStrip({
                           <PinMark sessionId={s.id} />
                           {/* WHY the worded status stays on phones too (record deck R-2, 2026-11-14): Destin
                               rejected the dot ("dont like the status light changes"). */}
-                          <StatusPill color={color} isActive={s.id === activeSessionId} />
+                          <StatusPill color={color} isActive={s.id === activeSessionId} lastMessageAt={s.lastMessageAt} />
                         </span>
                         <span className="flex items-center gap-2 min-w-0">
                           <span className={`flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted ${phone ? 'min-w-[4.5rem]' : ''}`}>
@@ -2855,7 +2780,7 @@ export default function SessionStrip({
                                   </span>
                                 )}
                                 <PinMark sessionId={s.id} />
-                                <StatusPill color={color} isActive={false} />
+                                <StatusPill color={color} isActive={false} lastMessageAt={s.lastMessageAt} />
                               </span>
                               <span className="flex items-center gap-2 min-w-0">
                                 <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">
@@ -2936,77 +2861,16 @@ export default function SessionStrip({
               {/* WHY: The creation form is another long list inside the capped
                   dropdown, so this container must shrink and scroll before its
                   Model, permissions, and Create controls reach the bottom edge. */}
-              <div>
-                {/* WHY: field captions drop the spaced-caps eyebrow + sentence
-                    case (labels batch, guide: no spaced capitals). */}
-                <label className="text-xs font-medium text-fg-muted mb-1 block">Project folder</label>
-                <FolderSwitcher
-                  value={newCwd}
-                  onChange={setNewCwd}
-                  // "Manage projects…" bridges to Project View (same action as
-                  // the header button) and closes the session menu behind it.
-                  // The buddy (`viewer`) has no Projects screen to open, so its picker shows no Manage projects row.
-                  onManageProjects={viewer ? undefined : () => { setMenuOpen(false); artifactDispatch({ type: 'PROJECT_VIEW_OPENED' }); }}
-                />
-              </div>
-              {/* ONE model list. Replaces the Runtime toggle + the provider and
-                  model <Select> pair + this form's Claude alias row. The runtime
-                  is DERIVED from the pick (see applyModelChoice), so the user
-                  answers "which model?" instead of decoding "Runtime" first. */}
-              <div>
-                <label className="text-xs font-medium text-fg-muted mb-1 block">Model</label>
-                <ModelPicker
-                  value={modelChoice}
-                  onSelect={applyModelChoice}
-                  includeAntigravity
-                  onManageModels={() => {
-                    setMenuOpen(false);
-                    window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
-                  }}
-                />
-              </div>
-              {/* Native-only extras that are NOT model selection. They appear
-                  because a native model was picked, not because a runtime was
-                  declared. */}
-              {runtime === 'native' && nb.nativeSupported && (
-                <NativeExtras nb={nb} preset={preset} onPreset={setPreset} />
-              )}
-              {/* Skip permissions is CLAUDE-CODE ONLY. It works by starting the
-                  CLI with permissions bypassed, and a native session has no PTY
-                  and no CC permission flow for it to affect — so on a native
-                  model the control did nothing at all. The Resume Browser
-                  already gated it per row; this is the create-time half.
-                  Gated on the DERIVED runtime, so it appears and disappears as
-                  the model choice changes. */}
-              {runtime === 'claude' && (
-                <>
-                  <div className="flex items-center justify-between">
-                    {/* WHY "Skip permissions": sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
-                    <label className="text-xs font-medium text-fg-muted inline-flex items-center">
-                      Skip permissions
-                      <SkipPermissionsInfoTooltip />
-                    </label>
-                    {/* Shared Toggle (change 15). The "danger" tone replaces the raw
-                        #DD4444 hex, so community themes can restyle it. aria-label
-                        added — the neighbouring <label> was never wired to the
-                        control, so it announced as an unnamed button. */}
-                    <Toggle
-                      checked={dangerous}
-                      // Turning ON goes through the first-time warning; Cancel
-                      // there leaves it off. Turning off never asks.
-                      onChange={(next) => (next ? gateSkipPermissions(() => setDangerous(true)) : setDangerous(false))}
-                      tone="danger"
-                      aria-label="Skip permissions"
-                    />
-                  </div>
-                  {/* Warning text was a raw text-[#DD4444] hex. Change 17 moves it onto
-                      the same token as the toggle beside it, so a community theme
-                      restyling its red doesn't leave the two out of sync. */}
-                  {dangerous && (
-                    <SkipPermissionsCaption />
-                  )}
-                </>
-              )}
+              <NewSessionFields
+                form={form}
+                // "Manage projects…" opens Project View and closes the menu behind it. The buddy (`viewer`) has no
+                // Projects screen, so its picker shows no such row.
+                onManageProjects={viewer ? undefined : () => { setMenuOpen(false); artifactDispatch({ type: 'PROJECT_VIEW_OPENED' }); }}
+                onManageModels={() => {
+                  setMenuOpen(false);
+                  window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
+                }}
+              />
               {/* Launch in new window — hidden on platforms without multi-window support, and in the buddy (`viewer`), which
                   owns no window to launch from and ignored the switch */}
               {detachAvailable && !viewer && (
@@ -3032,13 +2896,13 @@ export default function SessionStrip({
                   white-on-pink. The non-dangerous branch also gains a real hover
                   (it was hover:bg-accent over bg-accent — inert; change 75). */}
               <Button
-                variant={dangerous && runtime === 'claude' ? 'danger' : 'primary'}
+                variant={willSkip ? 'danger' : 'primary'}
                 size="lg"
                 onClick={handleCreate}
-                disabled={nb.nativeCreateBlocked}
+                disabled={form.nb.nativeCreateBlocked}
                 className="w-full py-1.5"
               >
-                {dangerous && runtime === 'claude' ? 'Create (dangerous)' : 'Create session'}
+                {willSkip ? 'Create (dangerous)' : 'Create session'}
               </Button>
             </div>
           ) : phone ? null : (

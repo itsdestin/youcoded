@@ -10,10 +10,7 @@
 // their initial runtime AND for the reset they do after every create (review
 // R2-3: a reset to the literal 'claude' made the default last one session).
 //
-// WHY no source-scan cases here any more (Plan B, 2026-09-16): "one file owns the
-// key" and "both forms open on, and reset to, defaultRuntime()" are the ast-grep
-// rules runtime-default-key-single-owner (+ -tsx, -present) and
-// new-session-forms-use-default-runtime in the workspace's scripts/ast-grep/rules/.
+// The forms' own use of it: new-chat-forms.test.tsx.
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
 import { defaultRuntime, persistRuntimeDefault } from '../src/renderer/components/RuntimeBinding';
 

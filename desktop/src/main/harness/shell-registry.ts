@@ -121,6 +121,8 @@ export interface ShellRun {
   changeTimer: NodeJS.Timeout | null;
   /** The LONG_RUN_NOTICE_MS timers still pending; cleared on exit. */
   longRunTimers: NodeJS.Timeout[];
+  /** The first of those marks has passed (ShellRunView.stillRunningNoticed). */
+  stillRunningNoticed?: boolean;
 }
 
 export interface ShellStartSpec {
@@ -496,6 +498,8 @@ export class ShellRegistry extends EventEmitter {
       const delay = Math.max(0, ms - (Date.now() - spec.startedAt));
       const t = setTimeout(() => {
         if (run.status !== 'running') return;
+        // WHY before the notice (card #232): the light stops being held by this command at the same moment the assistant is told.
+        if (!run.stillRunningNoticed) { run.stillRunningNoticed = true; this.emitChangeNow(run); }
         this.emit('long-running', run, Date.now() - run.startedAt);
       }, delay);
       t.unref();
@@ -692,6 +696,7 @@ export class ShellRegistry extends EventEmitter {
       // D5: enough for a card/list that never saw the tool call, and an honest
       // reason when the process was killed by a signal we did not send.
       command: run.command, description: run.description, signal: run.signal,
+      ...(run.stillRunningNoticed ? { stillRunningNoticed: true as const } : {}),
     };
   }
 

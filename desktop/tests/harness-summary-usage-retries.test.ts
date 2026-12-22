@@ -21,7 +21,7 @@ describe('summary usage accounting', () => {
     const junk = { text: 'x', usage: { inputTokens: 100, outputTokens: 5, cacheReadTokens: 0, cacheCreationTokens: 0 } };
     const good = { text: FAKE_SUMMARY, usage: { inputTokens: 40, outputTokens: 3, cacheReadTokens: 0, cacheCreationTokens: 0 } };
     const replies = [junk, good];
-    s.generateSummary = async () => replies.shift();
+    s.summary.generate = async () => replies.shift();
     try { expect(await s.maybeCompact(model, {}, true)).toBe(true); } finally { s.abort = null; }
     const ev = events.find(e => e.type === 'compact-summary');
     expect(ev.data.usage.inputTokens).toBe(140);
@@ -36,7 +36,7 @@ describe('summary usage accounting', () => {
     const s = session as any;
     const u = (n: number) => ({ inputTokens: n, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0 });
     const replies: any[] = [{ text: '', threw: true, usage: u(100) }, { text: '', threw: true, usage: u(100) }, { text: FAKE_SUMMARY, usage: u(7) }];
-    s.generateSummary = async () => replies.shift();
+    s.summary.generate = async () => replies.shift();
     s.abort = new AbortController();
     try {
       expect(await s.maybeCompact(model, {}, true)).toBe(false);

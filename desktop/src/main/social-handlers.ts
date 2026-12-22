@@ -48,11 +48,16 @@ const WAKE_EVENTS = ["unlock-screen", "user-did-become-active"] as const;
 let lastAppInputAt: number | null = null;
 const inputWatched = new WeakSet<WebContents>();
 let watchingNewWebContents = false;
+/** Hears deliberate input to any window, frames inside it included (card #232: is anybody at the computer?). */
+let appInputListener: ((webContentsId: number) => void) | null = null;
+export function setAppInputListener(l: typeof appInputListener): void { appInputListener = l; }
 function watchAppInput(wc: WebContents): void {
   if (inputWatched.has(wc)) return;
   inputWatched.add(wc);
   wc.on("input-event", (_e, input) => {
-    if (HUMAN_INPUT_TYPES.has(input.type)) lastAppInputAt = Date.now();
+    if (!HUMAN_INPUT_TYPES.has(input.type)) return;
+    lastAppInputAt = Date.now();
+    appInputListener?.(wc.id);
   });
 }
 let idlePoller: NodeJS.Timeout | null = null;

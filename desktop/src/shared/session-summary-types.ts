@@ -9,9 +9,10 @@
  *  Deliberately NOT here (R5-3 decision, with the reason each is left out):
  *   - the session's name: the strip already receives every rename through `session:renamed` / `session:list`, to every phone, and a
  *     second copy would be a second thing to keep equal;
- *   - the last-activity time: it changes with every event, so carrying it would make every summary push differ and send one per event
- *     for a value no screen draws;
- *   - "unseen" (the blue dot): it depends on what THIS screen has looked at, so each screen works it out for itself. */
+ *
+ *  Card #232 (2026-12-21) put two things here that used to be left out: whether a reply is waiting to be seen, which is now ONE answer
+ *  for every screen instead of each screen's own guess, and the last message's time, which never causes a push while a reply streams
+ *  (session-summary-push.ts leaves it out of the comparison until the conversation is quiet). */
 export interface SessionSummary {
   /** A turn is in flight (what the chat calls "thinking"). Green. */
   working: boolean;
@@ -22,6 +23,12 @@ export interface SessionSummary {
   /** The conversation has at least one message (the blue "unseen" dot needs something to have been unseen). */
   hasHistory: boolean;
   queuedCount: number;
+  /** The turn is over but something it started still runs (or is about to be picked up): green "Working", no sound (card #232). */
+  holding?: boolean;
+  /** A finished reply nobody has seen, on any screen. Blue. Decided by main/reply-attention.ts. WHY optional: an older computer sends none. */
+  ready?: boolean;
+  /** When the last message (yours or the assistant's) was written; for a conversation with none yet, when it was opened. The idle pill counts from it. */
+  lastMessageAt?: number;
   /** Claude Code has run its first hook, so its startup dialogs are over (record `started`). WHY here (one-core sync-fix2): a phone that missed the moment it
    *  started (it was away, or not watching that conversation) used to read "initializing" forever, with a "check terminal view" button, for a session that is
    *  fine on the computer. The summary reaches every phone for every session, on connect and on every change. */

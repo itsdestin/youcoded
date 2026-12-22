@@ -11,9 +11,9 @@ import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import type { ArtifactRecord } from '../../../shared/artifacts/types';
 import { editTier, EDIT_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
-import { UnifiedDiff } from '../diff/UnifiedDiff';
+import { DiskConflictNotice } from './DiskConflictNotice';
 import { LoadingState, ErrorState } from '../ui/states';
-import { Button, Callout, FieldError, SectionLabel } from '../ui';
+import { Button, Callout, FieldError } from '../ui';
 import { CenterLoading } from './BinaryContent';
 import { RemoteFileCard } from './RemoteFileCard';
 import { describeReadError } from './read-error-copy';
@@ -290,7 +290,6 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const [draft, setDraft] = useState(content ?? '');
   // conflict.disk holds the on-disk version when a concurrent write is detected
   const [conflict, setConflict] = useState<{ disk: string } | null>(null);
-  const [showDiff, setShowDiff] = useState(false);
   // Surfaced save failures — replaces the old console-only error path (§2.4).
   const [saveError, setSaveError] = useState<string | null>(null);
   // Optimistic-concurrency token from artifacts:get, round-tripped into save as
@@ -331,7 +330,6 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   useEffect(() => {
     setDraft(content ?? '');
     setConflict(null);
-    setShowDiff(false);
     // Draft-stash restoration (draft-store.ts): an unguarded unmount (games
     // panel, view toggle, Project View, pill click, …) stashed the dirty
     // draft; the file is open again, so hand it back — edit mode, draft, and
@@ -997,29 +995,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     <CommentsActionsInPaneContext.Provider value={commentsActionsInPane ?? null}>
     <CommentsCloseContext.Provider value={closeCommentsPane}>
     <div ref={rootRef} className="h-full flex flex-col relative">
-      {/* Conflict banner — shown when the file changes on disk while the user
-          has UNSAVED edits. Three actions: keep draft, accept the disk version,
-          or view a real unified diff (shared UnifiedDiff renderer). */}
+      {/* The file changed on disk while there are UNSAVED edits. */}
       {conflict && (
-        // Theme-independent amber (matches ContextEditorOverlay's blast-radius
-        // banner — the house pattern for warnings). The previous `dark:` variants
-        // followed the OS color scheme, NOT the active YouCoded theme (the app
-        // themes via data-theme, not a .dark class), so the banner could render
-        // light-mode colors under a dark theme.
-        // WHY the shared notice box (small-fixes-3#SF3-10): this was dark-amber words on a fixed
-        // cream strip with underlined-text buttons — status colour in words, and underlined text is
-        // not a button (guide "Buttons"). Now the warning notice box with its buttons inside at
-        // the right, the way Unsaved changes before quit offers Discard / Save: the outlined
-        // choices first, keeping your version (the save) filled last.
-        <div className="px-3 py-2 shrink-0">
-          <Callout tone="warning" actions={<>
-            <Button size="sm" variant="secondary" onClick={() => setShowDiff((v) => !v)}>{showDiff ? 'Hide diff' : 'View diff'}</Button>
-            <Button size="sm" variant="secondary" onClick={resolveUseDisk}>Use disk version</Button>
-            <Button size="sm" onClick={resolveKeepMine}>Keep mine</Button>
-          </>}>
-            This file changed on disk while you were editing.
-          </Callout>
-        </div>
+        <DiskConflictNotice disk={conflict.disk} draft={draft} onUseDisk={resolveUseDisk} onKeepMine={resolveKeepMine} />
       )}
       {/* Save-failure banner — the real error, inline, dismissible. Replaces
           the old console-only failure path where a failed save looked identical
@@ -1031,28 +1009,6 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
           <Callout tone="danger" actions={<Button size="sm" variant="secondary" onClick={() => setSaveError(null)}>Dismiss</Button>}>
             {saveError}
           </Callout>
-        </div>
-      )}
-      {/* Real unified diff (jsdiff via the shared UnifiedDiff — same renderer as
-          the tool cards). Direction: disk → draft, i.e. what "Keep mine" would
-          change on disk. Replaces the old two-<pre> columns, which were not a
-          diff at all (spec §6.2). */}
-      {showDiff && conflict && (
-        // WHY the bottom line on an outer box (2026-10-15, the one scroll fade): the diff fades at
-        // its scrolled edges, and the fade is a mask — on this box it would fade its own bottom
-        // line too while more is below. The outer box keeps the line and the 40% cap.
-        <div className="border-b border-edge shrink-0 max-h-[40%] flex flex-col">
-        <div className="scroll-mask overflow-auto min-h-0 p-2">
-          {/* WHY SectionLabel (decisions "Heading ladder": small labels in normal case, no spaced
-              capitals): this was the retired `tracking-wider uppercase` eyebrow. */}
-          <SectionLabel className="mb-1">What keeping yours changes (disk → your draft)</SectionLabel>
-          {/* fill: the wrapper above is already the scroll surface
-              (overflow-auto max-h-[40%]) — without fill, UnifiedDiff's own
-              15-line cap + button stacked a second scrollbar inside it and
-              hid the rest of a long conflict diff behind that inner cap
-              (review round 1, 2026-09-18). */}
-          <UnifiedDiff oldStr={conflict.disk} newStr={draft} fill />
-        </div>
         </div>
       )}
       <div className="flex-1 overflow-hidden flex">

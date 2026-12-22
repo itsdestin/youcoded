@@ -209,10 +209,12 @@ export function bridgeMethods(wire: BridgeWire) {
       setConfig: (updates: Req<'sync:set-config'>['updates']) => call('sync:set-config', { updates }),
       getLog: (lines?: number) => call('sync:get-log', { lines }),
       dismissWarning: (warning: string) => call('sync:dismiss-warning', { warning }),
+      // Sets an unreadable backup-settings file aside so backups can be set up again.
+      startFresh: () => call('sync:start-fresh'),
       addBackend: (instance: Req<'sync:add-backend'>) => call('sync:add-backend', instance),
       removeBackend: (id: string) => call('sync:remove-backend', { id }),
       updateBackend: (id: string, updates: Req<'sync:update-backend'>['updates']) => call('sync:update-backend', { id, updates }),
-      pushBackend: (id: string) => call('sync:push-backend', { id }),
+      pushBackend: (id: string) => call('sync:push-backend', { id }, { timeoutMs: 10 * 60_000 }), // "Upload now" copies conversations and files too, past the usual wait
       openFolder: (id: string) => call('sync:open-folder', { id }),
       setup: {
         checkPrereqs: (backend: Req<'sync:setup:check-prereqs'>['backend']) => call('sync:setup:check-prereqs', { backend }),

@@ -129,6 +129,9 @@ artifacts.watchProject#0 | artifacts:watch-project {} wait 30000 | = | = | rejec
 artifacts.watchProject#1 | artifacts:watch-project {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#2 | artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 attention.getSummary |  | {"anyNeedsAttention":false,"perSession":{}} | {"anyNeedsAttention":false,"perSession":{}} | {"anyNeedsAttention":false,"perSession":{}}
+attention.presence#0 | attention:presence "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
+attention.presence#1 | attention:presence "s0" | "<undefined>" | "<undefined>" | "<undefined>"
+attention.presence#2 | attention:presence {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | "<undefined>" | "<undefined>" | "<undefined>"
 attention.report |  | "<undefined>" | "<undefined>" | "<undefined>"
 browser.ackFrame |  | "<undefined>" | "<undefined>" | "<undefined>"
 browser.answer#0 | browser:answer {} wait 30000 | = | = | reject unsupported
@@ -585,6 +588,7 @@ office.versions#0 | office:versions {} wait 30000 | = | = | reject unsupported
 office.versions#1 | office:versions {"path":"s0"} wait 30000 | = | = | reject unsupported
 office.versions#2 | office:versions {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 on.agySideUpdate |  | fn | fn | fn
+on.attentionChime |  | fn | fn | fn
 on.hookEvent |  | fn | fn | fn
 on.hookReplayComplete |  | fn | fn | fn
 on.ptyOutput |  | fn | fn | fn
@@ -958,16 +962,18 @@ sync.getStatus | sync:get-status "<undefined>" wait 30000 | = | = | reject unsup
 sync.openFolder#0 | sync:open-folder {} wait 30000 | = | = | reject unsupported
 sync.openFolder#1 | sync:open-folder {"id":"s0"} wait 30000 | = | = | reject unsupported
 sync.openFolder#2 | sync:open-folder {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
-sync.pushBackend#0 | sync:push-backend {} wait 30000 | = | = | reject unsupported
-sync.pushBackend#1 | sync:push-backend {"id":"s0"} wait 30000 | = | = | reject unsupported
-sync.pushBackend#2 | sync:push-backend {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sync.pushBackend#0 | sync:push-backend {} wait 600000 | = | = | reject unsupported
+sync.pushBackend#1 | sync:push-backend {"id":"s0"} wait 600000 | = | = | reject unsupported
+sync.pushBackend#2 | sync:push-backend {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 600000 | = | = | reject unsupported
 sync.removeBackend#0 | sync:remove-backend {} wait 30000 | = | = | reject unsupported
 sync.removeBackend#1 | sync:remove-backend {"id":"s0"} wait 30000 | = | = | reject unsupported
 sync.removeBackend#2 | sync:remove-backend {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 sync.setConfig#0 | sync:set-config {} wait 30000 | = | = | reject unsupported
 sync.setConfig#1 | sync:set-config {"updates":"s0"} wait 30000 | = | = | reject unsupported
 sync.setConfig#2 | sync:set-config {"updates":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
-sync.setup.authGdrive | sync:setup:auth-gdrive "<undefined>" wait 240000 | = | = | reject unsupported
+sync.setup.authGdrive#0 | sync:setup:auth-gdrive "<undefined>" wait 240000 | = | = | reject unsupported
+sync.setup.authGdrive#1 | sync:setup:auth-gdrive {"existingRemote":"s0"} wait 240000 | = | = | reject unsupported
+sync.setup.authGdrive#2 | sync:setup:auth-gdrive {"existingRemote":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 240000 | = | = | reject unsupported
 sync.setup.authGithub | sync:setup:auth-github "<undefined>" wait 240000 | = | = | reject unsupported
 sync.setup.checkGdrive | sync:setup:check-gdrive "<undefined>" wait 30000 | = | = | reject unsupported
 sync.setup.checkPrereqs#0 | sync:setup:check-prereqs {} wait 30000 | = | = | reject unsupported
@@ -977,6 +983,7 @@ sync.setup.createRepo#0 | sync:setup:create-repo {} wait 30000 | = | = | reject 
 sync.setup.createRepo#1 | sync:setup:create-repo {"repoName":"s0"} wait 30000 | = | = | reject unsupported
 sync.setup.createRepo#2 | sync:setup:create-repo {"repoName":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 sync.setup.installRclone | sync:setup:install-rclone "<undefined>" wait 30000 | = | = | reject unsupported
+sync.startFresh | sync:start-fresh "<undefined>" wait 30000 | = | = | reject unsupported
 sync.updateBackend#0 | sync:update-backend {} wait 30000 | = | = | reject unsupported
 sync.updateBackend#1 | sync:update-backend {"id":"s0","updates":"s1"} wait 30000 | = | = | reject unsupported
 sync.updateBackend#2 | sync:update-backend {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"updates":{"raw":true}} wait 30000 | = | = | reject unsupported

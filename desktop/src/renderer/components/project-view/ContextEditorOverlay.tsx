@@ -14,8 +14,11 @@
 import { announceFailed } from '../../utils/announce';
 import { copyText } from '../context-menu/clipboard';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ContextFile, ContextScope } from '../../../shared/project-context-types';
 import { ProjectDetailOverlay } from './ProjectDetailOverlay';
+import { useUnsavedGuard } from '../artifact-views/UnsavedChangesDialog';
+import { DiskConflictNotice } from '../artifact-views/DiskConflictNotice';
 import MarkdownContent from '../MarkdownContent';
 import {
   TOOL_BTN_ACCENT, TOOL_BTN_NEUTRAL, PencilIcon, CheckIcon, FolderIcon, LinkIcon,
@@ -54,6 +57,8 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
   // Inline confirm gate for global files — clicking Save first swaps the header
   // tools to Confirm/Cancel (matches the prototype + is testable without a modal).
   const [confirming, setConfirming] = useState(false);
+  // The file's text on disk when a Save found it had changed since it was opened.
+  const [conflict, setConflict] = useState<{ disk: string } | null>(null);
   const [copied, setCopied] = useState(false);
   // WHY a held, cleared timer: "Copied" resets 1.5 s later, and a popup closed sooner left that timer to set state
   // on an unmounted tree (it failed the test run after every test had passed).
@@ -74,6 +79,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     setSaveError(null);
     setEditing(false);
     setConfirming(false);
+    setConflict(null);
     (async () => {
       try {
         const res = await (window.claude as any).project.readContextFile(
@@ -101,20 +107,24 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
 
   const dirty = content !== null && draft !== content;
 
-  // Performs the actual write. For global files this only runs after the inline
-  // confirm; for project files it runs directly from the Save click.
-  const doSave = async () => {
+  // Performs the actual write; answers whether it landed. For global files this only runs after the inline confirm.
+  const doSave = async (opts?: { force?: boolean }): Promise<boolean> => {
     setSaving(true);
     setSaveError(null);
     try {
-      const res = await (window.claude as any).project.writeContextFile(
-        project.path, file.absolutePath, draft,
-      );
+      const api = (window.claude as any).project;
+      // WHY read first: the assistant edits these same files, and a blind write would drop what it wrote.
+      if (!opts?.force) {
+        const now = await api.readContextFile(project.path, file.absolutePath);
+        if (!now?.ok) { setSaveError(now?.error || 'Could not save this file.'); return false; }
+        const disk: string = now.content ?? '';
+        if (disk !== content && disk !== draft) { setConflict({ disk }); return false; }
+      }
+      const res = await api.writeContextFile(project.path, file.absolutePath, draft);
       if (res && res.ok) {
-        // Success: close the overlay (simplest contract — Save disables again
-        // would also be valid, but closing avoids a stale-on-screen editor).
+        // Close rather than stay on a stale-on-screen editor.
         onClose();
-        return;
+        return true;
       }
       // Surface the rejection reason; keep the overlay open with the draft intact.
       setSaveError(res?.error || 'Could not save this file.');
@@ -124,13 +134,14 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
       setSaving(false);
       setConfirming(false);
     }
+    return false;
   };
 
   const handleSaveClick = () => {
     if (!dirty || saving) return;
     // Global files get a confirm step (blast-radius gate); project files save now.
     if (isGlobal) setConfirming(true);
-    else doSave();
+    else void doSave();
   };
 
   const handleStartEdit = () => {
@@ -144,7 +155,33 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     setEditing(false);
     setConfirming(false);
     setSaveError(null);
+    setConflict(null);
   };
+
+  // Take what is on disk and drop the draft, as the file viewer does.
+  const resolveUseDisk = () => {
+    if (!conflict) return;
+    setContent(conflict.disk);
+    setDraft(conflict.disk);
+    setEditing(false);
+    setConflict(null);
+  };
+
+  // WHY the file viewer's own prompt: closing (✕, Escape, a click outside) must not drop typed text unasked.
+  const guardRef = useRef({ autosaves: false, editing, dirty, saveEdit: async () => false, cancelEdit: handleCancelEdit });
+  guardRef.current = {
+    autosaves: false,
+    editing,
+    dirty,
+    // A global file's Save stops at its own Confirm step, so the prompt leaves the person there.
+    saveEdit: async () => {
+      if (isGlobal) { setConfirming(true); return false; }
+      return doSave();
+    },
+    cancelEdit: handleCancelEdit,
+  };
+  const { guard, dialog: unsavedDialog } = useUnsavedGuard(guardRef, file.absolutePath.split(/[\\/]/).pop() || file.label, true);
+  const close = () => guard(onClose);
 
   const handleReveal = () => {
     (window.claude as any).shell?.showItemInFolder?.(file.absolutePath);
@@ -170,7 +207,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         </button>
       ) : confirming ? (
         <>
-          <button type="button" className={TOOL_BTN_ACCENT} onClick={doSave} disabled={saving}>
+          <button type="button" className={TOOL_BTN_ACCENT} onClick={() => void doSave()} disabled={saving}>
             <CheckIcon size={13} />
             {saving ? 'Saving…' : 'Confirm'}
           </button>
@@ -230,10 +267,16 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     </>
   ) : undefined;
 
-  return (
-    <ProjectDetailOverlay title={file.label} onClose={onClose} tools={tools} meta={meta}>
+  // Portalled: Projects' scrolling body is masked, which traps a popup inside it under the phone's "Projects" head.
+  return createPortal(
+    <ProjectDetailOverlay title={file.label} onClose={close} tools={tools} meta={meta}>
         <ScreenMark name="projects/context/editor" />
-      <div className="flex flex-col h-full min-h-0 px-5 py-4 gap-3">
+      {unsavedDialog}
+      <div className="flex flex-col h-full min-h-0">
+      {conflict && (
+        <DiskConflictNotice disk={conflict.disk} draft={draft} onUseDisk={resolveUseDisk} onKeepMine={() => void doSave({ force: true })} />
+      )}
+      <div className="flex flex-col flex-1 min-h-0 px-5 py-4 gap-3">
         {/* Blast-radius banner — always visible at the top of the body. WHY
             Callout, not hand-rolled hex colours (guide: every warning is the
             one tinted box; Callout's amber is ALREADY hardcoded per-theme for
@@ -288,6 +331,8 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
           </div>
         )}
       </div>
-    </ProjectDetailOverlay>
+      </div>
+    </ProjectDetailOverlay>,
+    document.body,
   );
 }

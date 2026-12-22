@@ -981,7 +981,7 @@ describe('NativeSessionHost', () => {
       const marked = new Promise<void>(resolve => { entered = resolve; });
       const realMark = ledger.markInjectionAttempted.bind(ledger);
       const mark = vi.spyOn(ledger, 'markInjectionAttempted').mockImplementation(async (...args) => { await realMark(...args); entered(); await held; });
-      (h as any).queueDelivery('closing-report');
+      (h as any).deliveries.queueDelivery('closing-report');
       await marked;
       const running = (h as any).live.get('closing-report').running;
       const closing = h.destroy('closing-report'); finish(); await Promise.all([closing, running]);
@@ -1017,7 +1017,7 @@ describe('NativeSessionHost', () => {
       });
       let outgoing: Promise<void> | undefined;
       try {
-        (h as any).queueDelivery(id); await marked;
+        (h as any).deliveries.queueDelivery(id); await marked;
         outgoing = (h as any).live.get(id).running;
         // Close must not await an optional/outgoing pass. Let the replacement scan
         // the still-stamped record before allowing that old pass to clean it up.
@@ -1026,7 +1026,7 @@ describe('NativeSessionHost', () => {
         // WHY: reopen no longer scans by itself; the user's next message is what reaches the report.
         expect(h.send(id, 'continue').status).toBe('sent');
         await (h as any).live.get(id).running;
-        expect((h as any).pendingDeliveryParents.has(id)).toBe(false);
+        expect((h as any).deliveries.pendingDeliveryParents.has(id)).toBe(false);
         expect(ledger.listFor(root, id)[0].injectionAttempted).toBe(true);
         expect(model).toHaveBeenCalledOnce(); // the user's own turn only: the stamped report is not injected yet
         finish(); await outgoing;
@@ -1061,7 +1061,7 @@ describe('NativeSessionHost', () => {
       });
       let outgoing: Promise<void> | undefined;
       try {
-        (h as any).queueDelivery(id); await oldReady;
+        (h as any).deliveries.queueDelivery(id); await oldReady;
         outgoing = (h as any).live.get(id).running;
         const oldToken = ledger.listFor(root, id)[0].deliveryClaimId;
         await h.destroy(id); await h.resume(id, root);
@@ -1098,7 +1098,7 @@ describe('NativeSessionHost', () => {
       const realMark = ledger.markInjectionAttempted.bind(ledger);
       vi.spyOn(ledger, 'markInjectionAttempted').mockImplementation(async (...args) => { await realMark(...args); entered(); await held; });
       try {
-        (h as any).queueDelivery(id); await marked;
+        (h as any).deliveries.queueDelivery(id); await marked;
         const outgoing = (h as any).live.get(id).running;
         await h.destroy(id); await h.resume(id, root);
         await (h as any).live.get(id).running;
@@ -1106,7 +1106,7 @@ describe('NativeSessionHost', () => {
         const writes = vi.spyOn(home, 'mutateJson').mockRejectedValueOnce(failed).mockRejectedValueOnce(failed);
         finish(); await outgoing; await (h as any).live.get(id).running;
         expect(writes).toHaveBeenCalledTimes(2); // cancellation + one recovery pass; no busy retry loop
-        expect((h as any).pendingDeliveryParents.has(id)).toBe(true);
+        expect((h as any).deliveries.pendingDeliveryParents.has(id)).toBe(true);
         expect(model).not.toHaveBeenCalled();
         writes.mockRestore();
         expect(h.send(id, 'storage recovered')).toMatchObject({ status: 'sent' });
@@ -1139,7 +1139,7 @@ describe('NativeSessionHost', () => {
       vi.spyOn(ledger, 'markInjectionAttempted').mockImplementation(async (...args) => { await realMark(...args); entered(); await held; });
       const realMutate = home.mutateJson.bind(home);
       try {
-        (h as any).queueDelivery(id); await marked;
+        (h as any).deliveries.queueDelivery(id); await marked;
         const outgoing = (h as any).live.get(id).running;
         await h.destroy(id);
         // Fail only the cancellation write, leaving subsequent recovery writes healthy.
@@ -2483,7 +2483,7 @@ describe('NativeSessionHost', () => {
         h.on('transcript-event', (e: any) => { if (e.type === 'user-message') events.push(e); });
         const huge = path.join(root, 'huge.png'); fs.writeFileSync(huge, pngHeader(2904, 17528));
         const small = path.join(root, 'small.png'); fs.writeFileSync(small, pngHeader(610, 3686));
-        (h as any).queueHostNotice(sid, 'notice', { kind: 'shell', runs: [] }, 'test');
+        (h as any).deliveries.queueHostNotice(sid, 'notice', { kind: 'shell', runs: [] }, 'test');
         await started;
         expect(h.send(sid, 'picture', [huge], [small]).status).toBe('queued');
         release();
@@ -2514,7 +2514,7 @@ describe('NativeSessionHost', () => {
         const seen: string[] = [];
         h.on('transcript-event', (e: any) => { if (e.type === 'user-message') seen.push(e.data.text); });
         if (start === 'user turn tail') h.send(sid, 'opening');
-        (h as any).queueHostNotice(sid, 'notice', { kind: 'shell', runs: [] }, 'test');
+        (h as any).deliveries.queueHostNotice(sid, 'notice', { kind: 'shell', runs: [] }, 'test');
         await started;
         const receipts = ['one', 'two', 'three'].map((text) => h.send(sid, text));
         expect(receipts.every((r) => r.status === 'queued')).toBe(true);
@@ -2657,7 +2657,7 @@ describe('NativeSessionHost', () => {
       vi.spyOn(entry.session, 'runNotice').mockImplementation(async () => { entered(); await gate; });
       const seen: string[] = [];
       host.on('transcript-event', (e: any) => { if (e.type === 'user-message') seen.push(e.data.text); });
-      (host as any).queueHostNotice(id, 'notice', { kind: 'shell', runs: [] }, 'test');
+      (host as any).deliveries.queueHostNotice(id, 'notice', { kind: 'shell', runs: [] }, 'test');
       await started;
       const head = host.send(id, 'head') as { status: 'queued'; queueId: string };
       const follower = host.send(id, 'follower') as { status: 'queued'; queueId: string };
@@ -2683,13 +2683,13 @@ describe('NativeSessionHost', () => {
       const failing = async () => { entered(); await gate; throw new Error('notice failed'); };
       vi.spyOn(entry.session, 'runNotice').mockImplementation(failing);
       vi.spyOn(entry.session, 'spliceNotice').mockImplementation(failing);
-      (host as any).queueHostNotice(id, 'notice', { kind: 'shell', runs: [] }, 'test');
+      (host as any).deliveries.queueHostNotice(id, 'notice', { kind: 'shell', runs: [] }, 'test');
       await started;
       const sent = host.send(id, 'survivor');
       release();
       expect(sent.status).toBe('queued');
       await waitForTurnComplete(host, 1);
-      expect((host as any).pendingHostNotices.get(id)).toHaveLength(1);
+      expect((host as any).deliveries.pendingHostNotices.get(id)).toHaveLength(1);
       expect(host.removeQueued(id, (sent as { queueId: string }).queueId)).toBe(false);
     });
 
@@ -2789,7 +2789,7 @@ describe('NativeSessionHost', () => {
         expect(events.map((e) => e.type)).toContain('user-interrupt');
         // The helper finishes while the user is (deliberately) silent.
         const n = shellNotice('sh-after');
-        (host as any).queueHostNotice(id, n.text, n.meta);
+        (host as any).deliveries.queueHostNotice(id, n.text, n.meta);
         await settle();
         expect(host.isIdle(id)).toBe(true);                                         // nothing woke the session
         expect(events.filter((e) => e.data?.injected)).toEqual([]);                  // nothing was delivered
@@ -2818,7 +2818,7 @@ describe('NativeSessionHost', () => {
         host.send(id, 'long');
         await new Promise((r) => setImmediate(r));
         const n = shellNotice('sh-during');
-        (host as any).queueHostNotice(id, n.text, n.meta);   // parent busy: only parked
+        (host as any).deliveries.queueHostNotice(id, n.text, n.meta);   // parent busy: only parked
         host.interrupt(id);
         await (host as any).live.get(id).running;
         await settle();
@@ -2841,7 +2841,7 @@ describe('NativeSessionHost', () => {
         host.send(id, 'queued-survivor');
         await new Promise((r) => setImmediate(r));
         const n = shellNotice('sh-queued');
-        (host as any).queueHostNotice(id, n.text, n.meta);
+        (host as any).deliveries.queueHostNotice(id, n.text, n.meta);
         host.interrupt(id);
         await waitForTurnComplete(host, 1);     // the survivor's turn
         const types = events.map((e) => e.type);
@@ -2855,7 +2855,7 @@ describe('NativeSessionHost', () => {
         // tail's drain and inFlight clearing is parked until the next boundary, as it always was.)
         await (host as any).live.get(id).running;
         const later = shellNotice('sh-later');
-        (host as any).queueHostNotice(id, later.text, later.meta);
+        (host as any).deliveries.queueHostNotice(id, later.text, later.meta);
         await waitForTurnComplete(host, 1);     // counts from here: the notice's own turn
         expect(events.filter((e) => e.type === 'turn-complete')).toHaveLength(2);
       });
@@ -3023,7 +3023,7 @@ describe('NativeSessionHost', () => {
       expect(await qHost.compact('qz4')).toEqual({ ok: false, reason: 'not-live' });
       expect(qHost.clear('qz4')).toEqual({ ok: false, reason: 'not-live' });
       expect(await qHost.invokeSkill('qz4', 'any-skill')).toEqual({ ok: false, reason: 'not-live' });
-      (qHost as any).kickIdleDeliveryPass('qz4');
+      (qHost as any).deliveries.kickIdle('qz4');
       expect((qHost as any).live.get('qz4').inFlight).toBeFalsy();
 
       // settle (negative assertion): no appends after quiesce.
@@ -4121,7 +4121,7 @@ describe('NativeSessionHost', () => {
       // genuinely a [] from an unrelated source landing after a real steer.
       const reservation = h.reserveSpecialist('root-1', { writer: false });
       if (!reservation.ok) throw new Error('unreachable — no capacity/writer conflict in this test');
-      await (h as any).runDelegation('root-1', childId, title, {
+      await (h as any).delegations.runDelegation('root-1', childId, title, {
         specialist: EXPLORER, prompt: 'find the config loader', workDir: root, parentToolCallId: 'tc-1',
         token: reservation.token, description: EXPLORER.description,
       }, reservation.token);
@@ -4199,7 +4199,7 @@ describe('NativeSessionHost', () => {
 
       const reservation = h.reserveSpecialist('root-1', { writer: false });
       if (!reservation.ok) throw new Error('unreachable — no capacity/writer conflict in this test');
-      await (h as any).runDelegation('root-1', childId, title, {
+      await (h as any).delegations.runDelegation('root-1', childId, title, {
         specialist: EXPLORER, prompt: 'find the config loader', workDir: root, parentToolCallId: 'tc-1',
         token: reservation.token, description: EXPLORER.description,
       }, reservation.token);
@@ -4717,11 +4717,11 @@ describe('NativeSessionHost', () => {
       h.on('transcript-event', (event) => events.push(event));
       try {
         await (h as any).ledger.recordStart(root, 'root-1', { ...record, [marker]: true });
-        (h as any).stashFallbackIfParentAlive('root-1', record.childId, record);
-        (h as any).queueDelivery('root-1');
+        (h as any).deliveries.stashFallbackIfParentAlive('root-1', record.childId, record);
+        (h as any).deliveries.queueDelivery('root-1');
         await (h as any).live.get('root-1').running;
         expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(0);
-        expect((h as any).inMemoryFallback.has(record.childId)).toBe(false);
+        expect((h as any).deliveries.inMemoryFallback.has(record.childId)).toBe(false);
       } finally { await h.destroyAll(); }
     });
 
@@ -4772,7 +4772,7 @@ describe('NativeSessionHost', () => {
         return originalList(...args);
       });
       // Hold the idle pass until the detached outcome handler has settled.
-      const queued = vi.spyOn(h as any, 'queueDelivery').mockImplementation(() => {});
+      const queued = vi.spyOn((h as any).deliveries, 'queueDelivery').mockImplementation(() => {});
       const events: any[] = [];
       h.on('transcript-event', (event) => events.push(event));
       try {
@@ -4784,22 +4784,22 @@ describe('NativeSessionHost', () => {
         });
         await vi.waitFor(() => expect(queued).toHaveBeenCalled());
         expect(unreadable).toBe(true);
-        expect((h as any).inMemoryFallback.has(childId)).toBe(true);
+        expect((h as any).deliveries.inMemoryFallback.has(childId)).toBe(true);
         queued.mockRestore();
-        (h as any).queueDelivery('root-1');
+        (h as any).deliveries.queueDelivery('root-1');
         await (h as any).live.get('root-1').running;
         expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(0);
-        expect((h as any).inMemoryFallback.has(childId)).toBe(true);
+        expect((h as any).deliveries.inMemoryFallback.has(childId)).toBe(true);
         unreadable = false;
-        (h as any).queueDelivery('root-1');
+        (h as any).deliveries.queueDelivery('root-1');
         await (h as any).live.get('root-1').running;
         const notices = events.filter((e) => e.data?.injected === 'specialist-report');
         expect(notices).toHaveLength(1);
         expect(notices[0].data.text).toContain(failed ? 'ACTUAL CHILD FAILURE' : 'ACTUAL CHILD REPORT');
-        (h as any).queueDelivery('root-1');
+        (h as any).deliveries.queueDelivery('root-1');
         await (h as any).live.get('root-1').running; // settle a second idle pass: no duplicate
         expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(1);
-        expect((h as any).inMemoryFallback.has(childId)).toBe(false);
+        expect((h as any).deliveries.inMemoryFallback.has(childId)).toBe(false);
       } finally {
         unreadable = false;
         queued.mockRestore();
@@ -5471,7 +5471,7 @@ describe('NativeSessionHost', () => {
         status: 'completed', startedAt: Date.now(), endedAt: Date.now(), delivered: true, owner: OWNER, missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toBeTruthy();
       expect(status).toContain('Nadia');
@@ -5492,7 +5492,7 @@ describe('NativeSessionHost', () => {
       );
       await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
 
-      expect((h as any).buildSpecialistStatus('root-1', root)).toBeNull();
+      expect((h as any).delegations.buildSpecialistStatus('root-1', root)).toBeNull();
 
       await destroyAllAndSettle(h, root);
     });
@@ -5517,7 +5517,7 @@ describe('NativeSessionHost', () => {
         status: 'running', startedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toBeTruthy();
       expect(status).not.toContain('step 0');
@@ -5545,7 +5545,7 @@ describe('NativeSessionHost', () => {
         status: 'running', startedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [], stale: true,
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toContain('no activity for at least 2m');
 
@@ -5589,7 +5589,7 @@ describe('NativeSessionHost', () => {
         missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
       const lines = (status ?? '').split('\n');
 
       const failedLine = lines.find((l) => l.startsWith('Fiona'));
@@ -6078,7 +6078,7 @@ describe('NativeSessionHost', () => {
           status: 'completed', startedAt: Date.now(), endedAt: Date.now(), steps: 1,
           rawReport: 'REPORT-LIVE-TOKEN', delivered: false, owner: OWNER, missedSteers: [],
         });
-        (h2 as any).queueDelivery('root-1'); // what a finishing background helper calls
+        (h2 as any).deliveries.queueDelivery('root-1'); // what a finishing background helper calls
         await vi.waitFor(() => expect(prompts.length).toBeGreaterThan(0));
         await (h2 as any).live.get('root-1').running;
         await vi.waitFor(() => {
@@ -6098,7 +6098,7 @@ describe('NativeSessionHost', () => {
           status: 'completed', startedAt: Date.now(), endedAt: Date.now(), steps: 1,
           rawReport: 'REPORT-LIVE-TOKEN', delivered: false, owner: OWNER, missedSteers: [],
         });
-        (h2 as any).queueDelivery('root-1');
+        (h2 as any).deliveries.queueDelivery('root-1');
         await new Promise((r) => setTimeout(r, 150));
         expect(prompts).toHaveLength(0);
         await h2.destroyAll();
@@ -6674,7 +6674,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
   // A parent whose every turn is one plain text step — the notice turn included.
   const chatty = async () => scriptedModel([stream(...textChunks('t', 'ok'), finishChunk('stop'))]) as any;
   const binding = { providerId: 'openrouter', modelId: 'm' };
-  function reg(id: string) { return (host as any).shellRegistries.get(id); }
+  function reg(id: string) { return (host as any).shells.registries.get(id); }
   function startIn(id: string, command: string, toolUseId = 'tu') {
     const r = reg(id).start({ toolUseId, command, cwd: root, ...BASH, env: { ...process.env } });
     if (!r.ok) throw new Error('start failed');
@@ -6752,7 +6752,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     const run = startIn('p3', 'echo a', 'ta');
     reg('p3').emit('long-running', run, 5 * 60_000);          // mark queued behind the busy turn
     await run.exited;                                         // ...then the run finishes (completion queued after it)
-    await vi.waitFor(() => expect(((host as any).pendingHostNotices.get('p3') ?? []).map((n: any) => n.meta?.kind)).toEqual(['shell-running', 'shell']));
+    await vi.waitFor(() => expect(((host as any).deliveries.pendingHostNotices.get('p3') ?? []).map((n: any) => n.meta?.kind)).toEqual(['shell-running', 'shell']));
     release();
     await waitForEvent(host, (e) => e.type === 'user-message' && e.data.injected === 'shell-complete');
     await host.drain('p3');
@@ -6777,7 +6777,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     const run = startIn('p1', 'echo x', 'tu-done');
     await run.exited;
     reg('p1').emit('long-running', run, 5 * 60_000);
-    const pending = ((host as any).pendingHostNotices.get('p1') ?? []) as Array<{ meta?: { kind?: string } }>;
+    const pending = ((host as any).deliveries.pendingHostNotices.get('p1') ?? []) as Array<{ meta?: { kind?: string } }>;
     expect(pending.filter((n) => n.meta?.kind === 'shell-running')).toEqual([]);
   });
 
@@ -6871,8 +6871,8 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     await host.destroy('p1');
     expect(a.stopReason).toBe('conversation-closed');   // reason recorded at once
     expect(a.status).toBe('running');                   // but the process is still up
-    expect((host as any).shellRegistries.has('p1')).toBe(false);
-    expect((host as any).drainingShellRegistries.size).toBe(1);   // still reachable
+    expect((host as any).shells.registries.has('p1')).toBe(false);
+    expect((host as any).shells.draining.size).toBe(1);   // still reachable
     await host.destroyAll();
     await a.exited;                                     // SIGKILL from the quit sweep
     expect(a.status).toBe('stopped');
@@ -6968,10 +6968,10 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix)('a command that finished before the app closed keeps its real exit code when the conversation is reopened', async () => {
     host = boot();
     await host.create({ sessionId: 's1', cwd: root, binding });
-    const reg = (host as any).shellRegistries.get('s1');
+    const reg = (host as any).shells.registries.get('s1');
     const started = reg.start({ toolUseId: 'tu-1', command: 'echo built; exit 4', description: 'build', cwd: root, ...BASH, env: { ...process.env } });
     await started.run.exited;
-    await (host as any).shellSidecars.get('s1').flush();
+    await (host as any).shells.sidecars.get('s1').flush();
 
     // "Restart": a brand-new host over the same home.
     await host.destroyAll();
@@ -6985,9 +6985,9 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix)('a conversation this host is not running still serves its saved commands (D4)', async () => {
     host = boot();
     await host.create({ sessionId: 's2', cwd: root, binding });
-    const started = (host as any).shellRegistries.get('s2').start({ toolUseId: 'tu-2', command: 'exit 0', cwd: root, ...BASH, env: { ...process.env } });
+    const started = (host as any).shells.registries.get('s2').start({ toolUseId: 'tu-2', command: 'exit 0', cwd: root, ...BASH, env: { ...process.env } });
     await started.run.exited;
-    await (host as any).shellSidecars.get('s2').flush();
+    await (host as any).shells.sidecars.get('s2').flush();
     await host.destroyAll();
     host = boot(); // s2 is NOT live here
     expect(host.shellRunsFor('s2')).toEqual([]); // the live-only view is still empty...
@@ -6998,11 +6998,11 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix || process.platform !== 'linux')('after a crash, a command whose process is still alive is reported running and Stop ends it (D3)', async () => {
     host = boot();
     await host.create({ sessionId: 's3', cwd: root, binding });
-    const reg = (host as any).shellRegistries.get('s3');
+    const reg = (host as any).shells.registries.get('s3');
     const started = reg.start({ toolUseId: 'tu-3', command: 'sleep 60', cwd: root, ...BASH, env: { ...process.env } });
     const pid = started.run.child.pid as number;
     await vi.waitFor(() => expect(started.run.procStart).toBeTruthy());
-    await (host as any).shellSidecars.get('s3').flush();
+    await (host as any).shells.sidecars.get('s3').flush();
     // Crash: the file claims "running" from an owner that no longer exists; the process lives on.
     const file = path.join(root, '.youcoded', 'sessions');
     const sidecar = fs.readdirSync(file, { recursive: true, encoding: 'utf8' }).map(String).find((f) => f.endsWith('s3.shells.json'))!;

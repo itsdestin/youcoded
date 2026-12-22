@@ -122,6 +122,9 @@ artifacts.watchProject#0 | invoke artifacts:watch-project {"projectRoot":"<undef
 artifacts.watchProject#1 | invoke artifacts:watch-project {"projectRoot":"s0"} | = | = | =
 artifacts.watchProject#2 | invoke artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 attention.getSummary | invoke attention:get-summary  | = | = | =
+attention.presence#0 | send attention:presence "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
+attention.presence#1 | send attention:presence "s0" | "<undefined>" | "<undefined>" | "<undefined>"
+attention.presence#2 | send attention:presence {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | "<undefined>" | "<undefined>" | "<undefined>"
 attention.report#0 | send attention:report "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.report#1 | send attention:report "s0" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.report#2 | send attention:report {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | "<undefined>" | "<undefined>" | "<undefined>"
@@ -642,6 +645,7 @@ office.versions#0 | invoke office:versions {"path":"<undefined>"} | = | = | =
 office.versions#1 | invoke office:versions {"path":"s0"} | = | = | =
 office.versions#2 | invoke office:versions {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 on.agySideUpdate |  | fn | fn | fn
+on.attentionChime |  | fn | fn | fn
 on.hookEvent |  | fn | fn | fn
 on.hookReplayComplete |  | fn | fn | fn
 on.ptyOutput |  | fn | fn | fn
@@ -1041,7 +1045,9 @@ sync.removeBackend#2 | invoke sync:remove-backend {"id":{"sessionId":"s","id":"i
 sync.setConfig#0 | invoke sync:set-config {"updates":"<undefined>"} | = | = | =
 sync.setConfig#1 | invoke sync:set-config {"updates":"s0"} | = | = | =
 sync.setConfig#2 | invoke sync:set-config {"updates":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
-sync.setup.authGdrive | invoke sync:setup:auth-gdrive  | = | = | =
+sync.setup.authGdrive#0 | invoke sync:setup:auth-gdrive  | = | = | =
+sync.setup.authGdrive#1 | invoke sync:setup:auth-gdrive {"existingRemote":"s0"} | = | = | =
+sync.setup.authGdrive#2 | invoke sync:setup:auth-gdrive {"existingRemote":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 sync.setup.authGithub | invoke sync:setup:auth-github  | = | = | =
 sync.setup.checkGdrive | invoke sync:setup:check-gdrive  | = | = | =
 sync.setup.checkPrereqs#0 | invoke sync:setup:check-prereqs {"backend":"<undefined>"} | = | = | =
@@ -1051,6 +1057,7 @@ sync.setup.createRepo#0 | invoke sync:setup:create-repo {"repoName":"<undefined>
 sync.setup.createRepo#1 | invoke sync:setup:create-repo {"repoName":"s0"} | = | = | =
 sync.setup.createRepo#2 | invoke sync:setup:create-repo {"repoName":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 sync.setup.installRclone | invoke sync:setup:install-rclone  | = | = | =
+sync.startFresh | invoke sync:start-fresh  | = | = | =
 sync.updateBackend#0 | invoke sync:update-backend {"id":"<undefined>","updates":"<undefined>"} | = | = | =
 sync.updateBackend#1 | invoke sync:update-backend {"id":"s0","updates":"s1"} | = | = | =
 sync.updateBackend#2 | invoke sync:update-backend {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"updates":{"raw":true}} | = | = | =

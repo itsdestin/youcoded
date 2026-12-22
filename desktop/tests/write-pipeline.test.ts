@@ -7,7 +7,7 @@
 // EVERY xlsx write op (add/reply/resolve/reopen/move) delegates its
 // backup/atomic-write/verify/rollback behaviour to this one function.
 import { describe, it, expect, vi } from 'vitest';
-import { readFile, writeFile, mkdtemp, rm, stat } from 'fs/promises';
+import { readFile, writeFile, mkdtemp, rm, stat, chmod, symlink, lstat } from 'fs/promises';
 import { promises as fsp } from 'fs';
 // WHY dirname/basename (not slicing at the last '/'): a Windows temp path uses
 // backslashes, so the slice built a nonsense sibling path and every
@@ -325,5 +325,42 @@ describe('write-pipeline — concurrency', () => {
       const final = (await readFile(target)).toString();
       expect(final).toMatch(/^0(\+a\+b|\+b\+a)$/);
     });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('write-pipeline — the file keeps its permissions', () => {
+  it('writes through a symlinked document to its target and leaves a private file private', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ycd-write-pipeline-mode-'));
+    const real = join(dir, 'private.docx');
+    const link = join(dir, 'link.docx');
+    await writeFile(real, 'old');
+    await chmod(real, 0o600);
+    await symlink(real, link);
+    const result = await writeFileMutation<{}, { ok: false }>(link, '.docx.bak', async () => ({ ok: true, bytes: Buffer.from('new') }), async () => true);
+    expect(result.ok).toBe(true);
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await readFile(real, 'utf8')).toBe('new');
+    expect((await stat(real)).mode & 0o777).toBe(0o600);
+  });
+});
+
+// Security: a backup is a whole copy of the person's document.
+describe.skipIf(process.platform === 'win32')('write-pipeline — backups are private', () => {
+  it('keeps the backup folder and each copy readable only by the person, tightening looser old ones', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ycd-write-pipeline-backup-'));
+    const target = join(dir, 'f.docx');
+    await writeFile(target, 'old');
+    const backupPath = backupPathFor(target, '.docx.bak');
+    const write = () =>
+      writeFileMutation<{}, { ok: false }>(target, '.docx.bak', async () => ({ ok: true, bytes: Buffer.from('new') }), async () => true);
+    const modes = async () => [(await stat(dirname(backupPath))).mode & 0o777, (await stat(backupPath)).mode & 0o777];
+
+    await write();
+    expect(await modes()).toEqual([0o700, 0o600]);
+
+    await chmod(dirname(backupPath), 0o755);
+    await chmod(backupPath, 0o644);
+    await write();
+    expect(await modes()).toEqual([0o700, 0o600]);
   });
 });

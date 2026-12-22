@@ -28,6 +28,7 @@ export interface SyncChannelTypes {
   'sync:force': { request: void; response: Res<typeof SyncState.forceSync> };
   'sync:get-log': { request: { lines?: number } | undefined; response: string[] };
   'sync:dismiss-warning': { request: { warning: string }; response: void };
+  'sync:start-fresh': { request: void; response: boolean };
   'sync:add-backend': { request: Omit<BackendInstance, 'id'>; response: Res<typeof SyncState.addBackend> };
   'sync:remove-backend': { request: { id: string }; response: void };
   'sync:update-backend': { request: { id: string; updates: Parameters<typeof SyncState.updateBackend>[1] }; response: Res<typeof SyncState.updateBackend> };
@@ -37,7 +38,7 @@ export interface SyncChannelTypes {
   'sync:setup:check-prereqs': { request: { backend: Parameters<typeof SyncSetup.checkSyncPrereqs>[0] }; response: Res<typeof SyncSetup.checkSyncPrereqs> };
   'sync:setup:install-rclone': { request: void; response: Res<typeof SyncSetup.installRclone> };
   'sync:setup:check-gdrive': { request: void; response: Res<typeof SyncSetup.checkGdriveRemote> };
-  'sync:setup:auth-gdrive': { request: void; response: Res<typeof SyncSetup.authGdrive> };
+  'sync:setup:auth-gdrive': { request: { existingRemote?: string } | undefined; response: Res<typeof SyncSetup.authGdrive> };
   'sync:setup:auth-github': { request: void; response: Res<typeof SyncSetup.authGithub> };
   'sync:setup:create-repo': { request: { repoName: string }; response: Res<typeof SyncSetup.createGithubRepo> };
 

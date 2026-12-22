@@ -106,6 +106,10 @@ type OverlayPanelProps = {
   className?: string;
   style?: React.CSSProperties;
   onClick?: (e: React.MouseEvent) => void;
+  /** A scrolling `AnchorTip` bubble takes the pointer; these reach the div through `...rest`. */
+  onMouseDown?: (e: React.MouseEvent) => void;
+  onPointerEnter?: (e: React.PointerEvent) => void;
+  onPointerLeave?: (e: React.PointerEvent) => void;
   children?: React.ReactNode;
   role?: string;
   /** Needed by `Tooltip`, whose bubble is the target of the control's

@@ -9,7 +9,7 @@
 // is Task 7 — this file only ever gets as far as calling services.spawn().
 //
 // Only ever attached when profile.canDelegate is true AND the session is not
-// itself a specialist child (harness-session.ts's syncTaskTool) — delegation
+// itself a specialist child (session-tools.ts's syncTaskTool) — delegation
 // depth is capped at 1 by construction (two independent gates), never by
 // convention.
 import { z } from 'zod';
@@ -226,7 +226,7 @@ const TASK_ID_DOCTRINE =
 // Task 4: `roster` defaults to BUILTIN_ROSTER so every pre-existing
 // caller (and every test that constructs this tool with no argument) keeps
 // seeing exactly the four built-ins, unchanged. The REAL caller
-// (harness-session.ts's syncTaskTool) now passes the session's own per-cwd
+// (session-tools.ts's syncTaskTool) now passes the session's own per-cwd
 // roster (SpecialistCatalog.roster(cwd)) and calls this fresh at the start of
 // EVERY turn — never once at module load — because the roster can change
 // between turns (a file dropped into a specialists folder) and a stale

@@ -9,7 +9,7 @@ in the workspace repo.
 
 **File:** `<userData>/perf/hitches.jsonl`, rolling over at 5 MiB to `hitches.1.jsonl` (two files, ~10 MiB at most).
 Per profile (dev instances have their own), mode 0600 in a 0700 folder, never synced, never in `~/.claude`, **never
-attached to a bug report** (owner decision pending). **Off switch:** `YOUCODED_HITCH_LOG=0` (no file, no timers, no
+attached to a bug report** yet (Destin 2026-12-21: yes to a summary with private details removed, shown in full before sending, can be unticked; design first, card #104; and NO Settings on/off switch). **Off switch:** `YOUCODED_HITCH_LOG=0` (no file, no timers, no
 observers). No UI.
 
 **Format.** One JSON object per line. Every line: `ts` (ISO), `v` (app version), `launch` (random per launch),
@@ -147,7 +147,7 @@ The diagnostic fields are only the stage enum, `durationMs`
 and `outcome` (`ok`/`failed`), not content or error messages. Compare their log timestamps with hitch records to locate
 slow setup work. Elapsed stage time includes asynchronous waits and **does not establish main-thread blocking**.
 
-**Attaching to a bug report (not done):** `dev-tools.ts` `buildIssueBody` already attaches a redacted log tail; an equivalent
+**Attaching to a bug report (approved 2026-12-21, not built, card #104: the person sees the exact summary and can untick it):** `dev-tools.ts` `buildIssueBody` already attaches a redacted log tail; an equivalent
 would read the last N lines of this file through `hitch-report`'s `analyse()` and attach only the summary (counts, causes by
 function/bundle name, per-hour totals, memory start/end per process type), never raw lines.
 

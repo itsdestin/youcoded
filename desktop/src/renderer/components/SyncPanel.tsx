@@ -11,7 +11,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTheme } from '../state/theme-context';
-import { Badge, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, ErrorState, FieldError, FoldRow, OneJobCard, OneJobText, TextInput, Toggle, LoadingState, SettingRow, RowStatus, SectionLabel } from './ui';
+import { Badge, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, ErrorState, FieldError, FoldRow, Pill, OneJobCard, OneJobText, TextInput, Toggle, LoadingState, SettingRow, RowStatus, SectionLabel } from './ui';
 import { BugReportPopup } from './development/BugReportPopup';
 import type { ReportContext } from './development/ReportDesign';
 import type { SyncWarning } from '../../main/sync-state';
@@ -19,7 +19,9 @@ import { deriveSettingsRowState, isSyncAlarm, type SyncDisplayState } from '../s
 import { createPortal } from 'react-dom';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import { BackupLogo } from './BackupLogo';
-import SyncSetupWizard, { githubBackupWorks, WizardHeaderContext, type FirstBackup, type WizardHeaderInfo } from './SyncSetupWizard';
+import SyncSetupWizard, { WizardHeaderContext, type WizardHeaderInfo } from './SyncSetupWizard';
+import { backupTypeOffered, backupEntryNotice, backupEntryText, onOwnPhone, reconnectDriveBackend } from './backup-availability';
+import { BackupTypePicker } from './BackupTypePicker';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
@@ -118,6 +120,8 @@ interface BackendInstanceStatus {
   connected: boolean;
   lastPushEpoch: number | null;
   lastError: string | null;
+  /** A backup copy to this destination is running right now (the backend's own state; absent from an older backend). */
+  syncing?: boolean;
 }
 
 interface SyncStatus {
@@ -128,6 +132,7 @@ interface SyncStatus {
   warnings: SyncWarning[];
   syncInProgress: boolean;
   syncingBackendId: string | null;
+  copyingBackendIds?: string[];
   syncedCategories: string[];
   // Per-device sync recency: key = device machineId (= the row's `d.id`), value =
   // epoch-ms of that device's most recent successful sync. Carried over the
@@ -617,6 +622,10 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                 ...prev,
                 lastSyncEpoch: epoch ?? prev.lastSyncEpoch,
                 syncInProgress: data.syncInProgress ?? prev.syncInProgress,
+                // The same push says which backups are copying, so a row's "Uploading..." follows the backend between refreshes.
+                backends: Array.isArray(data.copyingBackendIds)
+                  ? (prev.backends ?? []).map(b => (!!b.syncing === data.copyingBackendIds.includes(b.id) ? b : { ...b, syncing: data.copyingBackendIds.includes(b.id) }))
+                  : prev.backends,
                 backupMeta: data.backupMeta ?? prev.backupMeta,
                 // Per-device recency rides the same push (feeds the device list).
                 lastSyncByDevice: data.lastSyncByDevice ?? prev.lastSyncByDevice,
@@ -629,6 +638,17 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
       if (handler) (window as any).claude?.off?.('status:data', handler);
     };
   }, [refreshStatus]);
+
+  // WHY a short poll while a copy runs (backup fixes 2026-11-18, B-1): the row's "Uploading..." comes from the backend,
+  // and the ~10 s status push is too slow to show the moment a long first upload finishes (or its failure). Only while
+  // some backup is copying; it stops by itself.
+  const anyCopying = !!status?.backends?.some(b => b.syncing);
+  useEffect(() => {
+    if (!anyCopying) return;
+    // A hidden window does no work; the next visible tick (or the 10 s push) catches up.
+    const timer = setInterval(() => { if (!document.hidden) void refreshStatus(); }, 3000);
+    return () => clearInterval(timer);
+  }, [anyCopying, refreshStatus]);
 
   // Force sync all sync-enabled backends
   const handleForceSync = useCallback(async () => {
@@ -717,6 +737,9 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
   // we stash the backend id+type here so SyncSetupWizard jumps straight to the right flow.
   const [wizardPreselect, setWizardPreselect] = useState<{ id: string; type: 'drive' | 'github' | 'icloud' } | undefined>();
 
+  // The backup a warning's "Sign in again" is repairing, while the wizard is open for it.
+  const reconnectBackend = wizardPreselect ? status?.backends.find(b => b.id === wizardPreselect.id) : undefined;
+
   const handleFixAction = useCallback(async (w: SyncWarning) => {
     const action = w.fixAction;
     if (!action) return;
@@ -746,8 +769,21 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
       case 'dismiss':
         await handleDismiss(w.code);
         break;
+      case 'recheck-settings':
+        // Asking for the status reads the settings file again, which retries a repair that could not be saved.
+        try { await refreshStatus(); setActionFailure(null); }
+        catch (e) { failAction("Couldn't check the backup settings", e, () => { void handleFixAction(w); }); }
+        break;
+      case 'start-fresh':
+        // Sets the unreadable settings file aside (kept, dated) so backups can be set up again; the notice goes with it.
+        try {
+          await claude.sync.startFresh();
+          setActionFailure(null);
+          await refreshStatus();
+        } catch (e) { failAction("Couldn't set the damaged file aside", e, () => { void handleFixAction(w); }); }
+        break;
     }
-  }, [status, claude, handleDismiss, handlePushBackend]);
+  }, [status, claude, handleDismiss, handlePushBackend, refreshStatus, failAction]);
 
   // Close overflow menu on outside click
   useEffect(() => {
@@ -1065,53 +1101,30 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
           <SyncSetupWizard
             initialType={addType ?? undefined}
             existingBackends={(status?.backends ?? []).map(b => ({ type: b.type, config: b.config }))}
-            onComplete={async (instance): Promise<FirstBackup> => {
+            onComplete={async (instance) => {
               // WHY no catch (error inventory 2026-09-10, false message 2): a `catch {}`
               // here swallowed a failed save, and the wizard shows its error box ONLY when
               // this rejects — so it announced "You're all set!" for a backup never written.
               const added = await claude.sync.addBackend(instance);
-              let first: FirstBackup;
-              if (!instance.syncEnabled) {
-                // Auto-backup is off. The old force() skipped this destination entirely,
-                // yet the done step said its first backup was syncing. Attempt nothing,
-                // claim nothing.
-                first = { kind: 'paused' };
-              } else if (typeof added?.id !== 'string') {
-                // Saved, but with no id there is no way to back up THIS destination.
-                first = { kind: 'unknown' };
-              } else {
-                // WHY pushBackend(id), not force(): force() re-uploads EVERY enabled
-                // destination, so a failure in an older one was reported as this one
-                // failing. pushBackend never throws on a failed upload — it answers
-                // { success: false } — so the answer is read, not assumed.
-                try {
-                  const r = await claude.sync.pushBackend(added.id);
-                  first = r?.success ? { kind: 'finished' } : { kind: 'failed', error: r?.error ?? '' };
-                } catch {
-                  // No answer is not a failure: over remote access a timed-out request
-                  // may still have run.
-                  first = { kind: 'unknown' };
-                }
-              }
               await refreshStatus();
-              // WHY (small-fixes-3#SF3-5, Destin: "we can probably just remove this page and dump
-              // them back on the main backup & sync page"): the wizard has no Done page now — it
-              // closes onto this list, where the new backup's row shows how its first upload went.
-              // A first upload that failed or went unconfirmed is the same error box under its row
-              // as a failed "Upload now" (handlePushBackend's three sentences).
-              if (typeof added?.id === 'string') {
-                const fail = first.kind === 'failed'
-                  ? (first.error
-                    ? { message: `Upload failed: ${plainMessage(first.error)}`, reportable: true }
-                    : { message: "Upload hasn't run yet — try again in a moment.", reportable: false })
-                  : first.kind === 'unknown' ? { message: "Couldn't confirm the upload finished.", reportable: true } : null;
-                if (fail) setUploadFailure(prev => ({ ...prev, [added.id]: fail }));
-              }
-              return first;
+              // WHY the first upload runs in the background (backup fixes 2026-11-18, B-1; Destin: close, show progress
+              // on the row): with conversations and project files now copied as well, a first upload can take many
+              // minutes, and the wizard sat open the whole time. It closes the moment the backup is SAVED. The row says
+              // "Uploading…" from the backend's own state, and a failure lands in the same red box under the row as a
+              // failed "Upload now" — exactly what Sign in again (onReconnect below) already does.
+              // Auto-backup off: nothing is attempted and nothing is claimed.
+              if (instance.syncEnabled && typeof added?.id === 'string') void handlePushBackend(added.id);
             }}
             onClose={closeWizard}
             preselectedBackendId={wizardPreselect?.id}
             preselectedBackendType={wizardPreselect?.type}
+            reconnectRemote={reconnectBackend?.type === 'drive' ? (reconnectBackend.config?.rcloneRemote || 'gdrive') : undefined}
+            onReconnect={reconnectBackend?.type === 'drive' ? async (remoteName) => {
+              await reconnectDriveBackend(claude, reconnectBackend, remoteName);
+              // A good upload proves it works and clears the failure; the row shows "Uploading…" and any failure
+              // lands in its usual error box, so the wizard does not sit open for a long first upload.
+              void refreshStatus().then(() => handlePushBackend(reconnectBackend.id));
+            } : undefined}
           />
           </WizardHeaderContext.Provider>
         ) : view === 'edit' && editingId ? (
@@ -1498,8 +1511,12 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
               const list = status?.backends ?? [];
               const masterOn = list.some(b => b.syncEnabled) || additionalIntent;
               const pausedCount = list.filter(b => !b.syncEnabled).length;
-              const anyActive = list.some(b => b.syncEnabled);
+              // On a phone an entry that cannot copy anything does not count: "Back up all now" would do nothing.
+              const anyActive = list.some(b => b.syncEnabled && !(onOwnPhone() && backupEntryNotice(b.type)));
               const isOffline = (status?.warnings ?? []).some(w => w.code === 'OFFLINE');
+              // WHY (backup fixes 2026-11-18): on a phone running its own backend no kind of second copy can be
+              // started, so with nothing already saved this card would be a switch that leads nowhere.
+              if (onOwnPhone() && list.length === 0) return null;
 
               const sub =
                 masterOn && list.length === 0 ? 'Pick where the second copy goes' :
@@ -1546,17 +1563,22 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                       {list.map(b => {
                         // Pending = sync-enabled backend that can't currently push (offline or errored).
                         const isPending = b.syncEnabled && (b.lastError != null || isOffline);
-                        const inFlight = actionFeedback[b.id]?.includes('ing');
+                        // A copy is running when this panel started one OR the backend says so (survives closing and reopening the panel).
+                        const copying = !!b.syncing && actionFeedback[b.id] !== 'uploaded';
+                        const inFlight = actionFeedback[b.id]?.includes('ing') || copying;
                         // Status light: blue in-flight / red error / green healthy / gray paused-or-disconnected.
                         const lightClass = inFlight ? 'bg-blue-400 animate-pulse'
                           : b.lastError ? 'bg-red-500 ring-2 ring-red-500/25'
                           : (b.syncEnabled && b.connected) ? 'bg-green-400 ring-2 ring-green-400/25'
                           : 'bg-fg-muted/40';
                         const failure = uploadFailure[b.id];
-                        // A GitHub backup set up before it was removed on computers (small-fixes-2):
-                        // kept and shown honestly — its settings and the files on GitHub are never
-                        // touched — with Remove inside a notice ("Problem on a list item").
-                        const unsupported = b.type === 'github' && !githubBackupWorks();
+                        // A GitHub backup set up before it was removed (small-fixes-2), or a Google Drive
+                        // backup on a phone (backup fixes 2026-11-18 — a phone has no tool to run it):
+                        // kept and shown honestly — its settings and what is already on GitHub / Drive are
+                        // never touched — with Remove inside a notice ("Problem on a list item").
+                        const notice = backupEntryNotice(b.type);
+                        const unsupported = notice !== null;
+                        const noticeText = notice ? backupEntryText(notice) : null;
                         return (
                           <React.Fragment key={b.id}>
                           {/* WHY always the plain nested box (nothing-bare-3#N3-2, Destin: "styled more
@@ -1574,7 +1596,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                             <div className="flex-1 min-w-0">
                               <div className="text-xs text-fg font-medium truncate">{b.label}</div>
                               <div className="text-3xs text-fg-muted truncate">
-                                {unsupported ? 'No longer supported' :
+                                {noticeText ? noticeText.status :
                                  b.lastError ? b.lastError :
                                  b.lastPushEpoch ? `Backed up ${timeAgo(b.lastPushEpoch)}` :
                                  !b.syncEnabled ? 'Auto-backup paused' :
@@ -1584,17 +1606,23 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                                   no coloured body text for messages; matches
                                   the status light above, which already
                                   carries the state). */}
-                              {isPending && !actionFeedback[b.id] && (
+                              {isPending && !actionFeedback[b.id] && !copying && (
                                 <span className="text-4xs font-medium text-fg-muted">Changes pending upload</span>
                               )}
-                              {actionFeedback[b.id] && (
-                                <span className="text-4xs font-medium text-fg-muted">
-                                  {actionFeedback[b.id] === 'uploading' ? 'Uploading...' : 'Uploaded!'}
-                                </span>
-                              )}
                             </div>
-                            {/* Status light (state at a glance) — controls moved into the cog menu. */}
-                            <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${unsupported ? 'bg-fg-muted/40' : lightClass}`} />
+                            {/* WHY a status pill at the top right instead of bare text under the name (Destin, backup-fixes
+                                deck U-1: "this should be a standard status indicator ... at the top right of the google drive
+                                box"): the shared Pill (dot + word, tint carries the colour) is the same one Subagents rows and
+                                the friends panel use. It REPLACES the status light while a copy runs or has just finished, so
+                                the row never shows two statuses at once; the light returns afterwards. Wording unchanged. */}
+                            {(actionFeedback[b.id] || copying) ? (
+                              <Pill tone={actionFeedback[b.id] === 'uploaded' ? 'ok' : 'info'} dot>
+                                {actionFeedback[b.id] === 'uploaded' ? 'Uploaded!' : 'Uploading...'}
+                              </Pill>
+                            ) : (
+                              /* Status light (state at a glance) — controls moved into the cog menu. */
+                              <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${unsupported ? 'bg-fg-muted/40' : lightClass}`} />
+                            )}
                             {/* Cog menu (replaces the old ⋯ kebab + per-row on/off toggle). Not on an
                                 unsupported GitHub backup: Upload now and the rest would do nothing;
                                 its Remove sits in its notice below. */}
@@ -1631,7 +1659,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                               <Callout tone="warning" compact actions={
                                 <Button size="sm" variant="secondary" onClick={() => setConfirmRemoveId(b.id)}>Remove</Button>
                               }>
-                                GitHub backups are no longer supported on computers, so nothing is copied here. What's already on GitHub stays there.
+                                {noticeText?.body}
                               </Callout>
                             </div>
                           )}
@@ -1654,26 +1682,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
 
                   {/* Inline picker — master on but nothing connected yet (initialType
                       skips the type picker). Real Button now (card-levels trial). */}
-                  {masterOn && list.length === 0 && (
-                    <div className="flex gap-2">
-                      <Button
-                        variant="secondary"
-                        onClick={() => { setAddType('drive'); setView('add-config'); }}
-                        className="flex-1"
-                      >
-                        <BackupLogo type="drive" size={14} />
-                        Google Drive
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={() => { setAddType('icloud'); setView('add-config'); }}
-                        className="flex-1"
-                      >
-                        <BackupLogo type="icloud" size={14} />
-                        iCloud
-                      </Button>
-                    </div>
-                  )}
+                  {masterOn && list.length === 0 && <BackupTypePicker onPick={(t) => { setAddType(t); setView('add-config'); }} />}
 
                   {/* Add-a-backup + compact "Back up all now" (replaces the standalone Back
                       up now row; keeps handleForceSync's syncing state + label behavior). */}
@@ -1684,7 +1693,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                           dashed 'add' boxes — use a normal outlined full-width
                           button." Was a `border-dashed` override on `secondary`
                           (spec decision 64) — that exception is retired. */}
-                      <Button
+                      {(backupTypeOffered('drive') || backupTypeOffered('icloud')) && <Button
                         variant="secondary"
                         onClick={() => setView('add-type')}
                         // w-full only (fix batch 2): the same height as "Back up all
@@ -1692,7 +1701,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                         className="w-full"
                       >
                         ＋ Add a backup
-                      </Button>
+                      </Button>}
                       {/* WHY a full-width outlined Button (fix batch 2 — decisions.md
                           "Follow-up actions", settings-pieces#P-3; Destin named "back up
                           all now button" in B1-6): never underlined text. */}
@@ -1759,6 +1768,12 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                       <Callout
                         key={detailsKey}
                         tone={isSyncAlarm(w) ? 'danger' : w.level === 'danger' ? 'info' : 'warning'} // never set up: calm, not red (isSyncAlarm)
+                        // WHY 'below' only for the four backup-settings notices (Destin, backup-fixes deck U-3..U-6: "put dismiss /
+                        // button at bottom right"): the words run full width and the button sits at the bottom right. Every other
+                        // warning keeps the side-by-side default. Callout already offered this option; nothing shared changed.
+                        // WHY an exact list, not "starts with CONFIG_": CONFIG_MISSING (the backup tool's own config warning) shares
+                        // the prefix and was never part of that request, so a prefix test quietly restyled it too.
+                        actionsPlacement={['CONFIG_RESTORED', 'CONFIG_SALVAGED', 'CONFIG_DAMAGED', 'CONFIG_WRITE_FAILED'].includes(w.code) ? 'below' : 'right'}
                         title={w.title}
                         actions={actions}
                       >
