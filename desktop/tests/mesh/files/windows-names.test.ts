@@ -1,0 +1,37 @@
+// WHY: a name that is ordinary on Linux or a Mac but that Windows cannot write ("what?.txt", "CON", "notes.") made the whole update be refused on a Windows
+// device, and the project stopped syncing there. Now that one file is left out on that device, everything else arrives, and leaving it out is never a deletion.
+import { describe, expect, it, vi } from 'vitest';
+import { FilesWorld } from './world';
+
+vi.setConfig({ testTimeout: 180_000 });
+const ODD = ['what?.txt', 'CON', 'aux.c', 'notes.', 'trailing /in.txt', 'q: next.md', 'tab\there'];
+
+describe('file names Windows cannot write', () => {
+  it('are left out on that device only, listed there, and never come back as deletions', async () => {
+    const w = new FilesWorld(['A', 'B']);
+    await w.device('A');
+    await w.device('B', { windowsNames: true, foldsNames: true });
+    w.write('A', 'plain.txt', 'hello');
+    w.write('A', 'notes', 'keep me');
+    for (const p of ODD) w.write('A', p, `odd ${p}`);
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    expect(w.files('B').sort()).toEqual(['notes', 'plain.txt']);
+    expect((await (w as any).devs.get('B').project.notWrittenHere()).sort()).toEqual([...ODD].sort());
+
+    // B sends its own version: the files it never had stay where they are
+    w.write('B', 'from-b.txt', 'b');
+    w.write('B', 'plain.txt', 'edited on b');
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    for (const p of ODD) expect(w.read('A', p)).toBe(`odd ${p}`);
+    expect(w.read('A', 'plain.txt')).toBe('edited on b');
+
+    // changed and deleted on A: B's own files are not touched, and the list follows
+    w.write('A', 'CON', 'changed');
+    w.rm('A', 'notes.');
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    expect(w.read('B', 'notes')).toBe('keep me');
+    expect((await (w as any).devs.get('B').project.notWrittenHere()).sort()).toEqual(ODD.filter((p) => p !== 'notes.').sort());
+    expect(w.read('A', 'CON')).toBe('changed');
+    expect(w.events('B').filter((e) => e.type === 'refused' || e.type === 'blocked' || e.type === 'folder-mismatch')).toEqual([]);
+  });
+});
