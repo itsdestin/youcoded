@@ -224,15 +224,11 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
             Try again
           </Button>
         )}
-        {state === 'session-died' && onResume && (
-          <Button size="sm" onClick={onResume} className="ml-auto shrink-0">
-            Resume
-          </Button>
-        )}
-        {state === 'session-died' && onClose && (
-          <Button size="sm" variant="secondary" onClick={onClose} className={`shrink-0${onResume ? '' : ' ml-auto'}`}>
-            Close
-          </Button>
+        {state === 'session-died' && (onResume || onClose) && (
+          <div className="ml-auto flex shrink-0 gap-2">
+            {onResume && <Button size="sm" onClick={onResume}>Resume</Button>}
+            {onClose && <Button size="sm" variant="secondary" onClick={onClose}>Close</Button>}
+          </div>
         )}
         {showStop && (
           // Stop is ESC in visible form. Secondary, because "wait for it" and
