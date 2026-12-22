@@ -95,7 +95,7 @@ describe('N1: an entry that never left the device must not strand the device\'s 
     const [A, B, C] = await group(3);
     const dirA = dirs.get(A)!;
     A.setOffline(true);
-    await A.renameSelf('A renamed offline');
+    await A.renameThisDevice('A renamed offline');
     await A.stop();
     const A2 = await mk('A', {}, dirA);
     await until(() => A2.status().relay === 'ready', 'A back');

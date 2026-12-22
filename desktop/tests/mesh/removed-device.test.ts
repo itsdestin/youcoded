@@ -146,7 +146,7 @@ describe('a removed device learns it was removed (checked, never taken on the re
     for (const n of ['A', 'B', 'C', 'D']) await W.boot(n);
     await W.makeSet('A', 'B', 'C');
     await W.stop('C');
-    await W.get('B').renameSelf('Bee'); // a rename in between does not break the chain
+    await W.get('B').renameThisDevice('Bee'); // a rename in between does not break the chain
     await W.pair('A', 'D'); // D joins while C is in the drawer
     await until(() => W.get('A').status().activeDevices.length === 4 && W.get('D').status().activeDevices.length === 4, 'D is in the set', 30_000);
     await W.get('D').removeDevice(W.deviceId('C'));

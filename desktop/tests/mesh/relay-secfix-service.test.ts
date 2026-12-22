@@ -71,8 +71,8 @@ describe('the service sends only its own roster statements over its own connecti
     await A.hostPairingDecide(A.pairingPrompt()!.conn, true);
     await until(() => B.joinStatus().done && B.status().relay === 'ready', 'B in');
     await until(() => A.status().rosterCount >= 2 && B.status().rosterCount >= 2, 'both know both');
-    await B.renameSelf('B2');
-    await A.renameSelf('A2');
+    await B.renameThisDevice('B2');
+    await A.renameThisDevice('A2');
     await until(() => relay.accepted.filter((a) => a.kind === 'rename').length >= 2, 'both renames reached the relay');
     const outcome = await A.removeDevice(B.status().deviceId);
     try { await until(() => relay.accepted.some((a) => a.kind === 'remove'), 'the removal reached the relay'); }

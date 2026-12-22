@@ -2527,32 +2527,17 @@ export class MeshService {
   chatFeedStatus(): FeedStatus | null { return this.#feed?.status() ?? null; }
   /** TEST CONTROL: look at every chat folder now and copy what grew, as a folder watcher would. */
   async chatFeedPoke(): Promise<void> { await this.#recovery; await this.#feed?.poke(); }
-  /** TEST CONTROL (rig): the replicator's surface, so a real process can be driven the way an adapter will drive it later. */
   private get rep(): import('./replicator').Replicator { if (!this.#rep || !this.#repStore) throw new Error('the replicator is not running (needs the replicator and a set)'); return this.#rep; }
-  /** The rig's way to start a chat: the version id is DERIVED from the set, the chat, this device and a nonce (the first 16 bytes of `nonce`), like any adapter must; the derived id is returned. */
-  async repCreate(nonce: Buffer, chatId: string): Promise<Buffer> {
-    const n = nonce.subarray(0, 16); const version = deriveRootId(this.#k.setId as Buffer, chatId, this.id.deviceId, n);
-    await this.rep.createVersion({ version, chatId, runtime: 'claude-code', parent: null, forkLine: null, forkHash: null, token: null, nonce: n });
-    return version;
+  /** The replicator and its store, for the read below and for test-verbs.ts (test mode only). */
+  repParts(): { rep: import('./replicator').Replicator; store: import('./store').ChatStore; setId: Buffer } {
+    return { rep: this.rep, store: this.#repStore as import('./store').ChatStore, setId: this.#k.setId as Buffer };
   }
-  /** The rig's append: the caller's "expected head" is this device's own current head (a real adapter keeps its own ledger of what it was told). */
-  async repAppend(version: Buffer, lines: Buffer[]): Promise<{ lines: number; hash: string; result: string }> {
-    const h = await this.#repStore!.head(await this.rep.localId(version));
-    return this.rep.appendLocal(version, lines, { lines: h.lines, hash: h.hash });
-  }
+  /** What this device holds of every chat copy, as advertised (the switch-over inventory compares these). */
   async repHeads(): Promise<Array<{ version: string; lines: number; hash: string; conversationHash: string; state: string; status: string }>> {
-    const rep = this.rep; const out = [];
+    const { rep } = this.repParts(); const out = [];
     for (const e of await rep.advertised()) out.push({ version: e.version.toString('hex'), lines: e.lines, hash: e.hash.toString('hex'), conversationHash: e.conversationHash.toString('hex'), state: e.state, status: (await rep.status(e.version)).state });
     return out;
   }
-  async repRead(version: Buffer, from: number, to: number): Promise<Buffer[]> {
-    const rep = this.rep; const store = this.#repStore as import('./store').ChatStore;
-    const local = await rep.localId(version);
-    const r = await store.read(local, 0, from, to);
-    if (r === 'evicted') throw new Error('evicted');
-    return r;
-  }
-  async repVerify(version: Buffer): Promise<boolean> { return (await (this.#repStore as import('./store').ChatStore).verify(await this.rep.localId(version))).ok; }
 
   // ---------------------------------------------------------------- incoming frames
   private async onFrame(f: LinkFrame): Promise<void> {
@@ -3317,19 +3302,6 @@ export class MeshService {
     return relay === 'ok' && this.#core.currentLabel() !== null ? 'done' : 'pending';
   }
 
-  /** Change this device's own name (a signed `rename` entry; the relay is told it happened but never the name). */
-  renameSelf(name: string): Promise<void> {
-    return this.serial(async () => {
-      if (!this.inSet()) throw new Error('not in a set');
-      const entry = makeRenameEntry(this.id, name, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now());
-      this.#queueingEntry++;
-      try { await this.#sync.enqueue(toHex(entry.id)); await this.roster.append(entry); } finally { this.#queueingEntry--; }
-      this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay());
-      void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the updated device list to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
-      this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
-    });
-  }
-
   /** Operator action: read every group again from the start (a damaged or poisoned read position). Already-applied frames stay refused as replays. */
   async resetReadPosition(): Promise<void> {
     await this.#link?.resetReadPosition();
@@ -3340,18 +3312,6 @@ export class MeshService {
     this.#offline = offline;
     if (offline) this.#relay?.stop();
     else this.#relay?.start();
-  }
-
-  /** Rig only: append `n` valid roster entries (renames) one by one, each fsynced, to give a kill something to interrupt. */
-  async stressAppend(n: number): Promise<number> {
-    let done = 0;
-    for (let i = 0; i < n; i++) {
-      // Appends directly (no relay statement): a stand-in for entries the relay was never told about. The statement of a later add
-      // is built from entries the relay knows (relaySeen), which is exactly what this exercises.
-      await this.roster.append(makeRenameEntry(this.id, `${this.o.deviceName}-${i}`, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now()));
-      done++;
-    }
-    return done;
   }
 
   /** Targets of removals recorded here that the relay has not accepted yet, or whose new shared secret is not held yet. */

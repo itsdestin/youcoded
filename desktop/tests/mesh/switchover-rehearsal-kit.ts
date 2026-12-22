@@ -23,6 +23,7 @@ import { backupBranch, newBackupId } from '../../src/main/mesh/switchover/lane';
 import { hex } from '../../src/main/mesh/store/chain';
 import { createHash } from 'node:crypto';
 import { ccChat } from './switchover-kit';
+import { repCreate, repAppend, repRead } from '../../src/main/mesh/test-verbs';
 
 type Lines = Buffer[];
 const readLines = (f: string): Lines => { const b = fs.readFileSync(f); const out: Lines = []; let s = 0; for (let i = 0; i < b.length; i++) if (b[i] === 0x0a) { out.push(b.subarray(s, i + 1)); s = i + 1; } return out; };
@@ -106,15 +107,15 @@ export function rehearsal(names: string[]) {
     const headOf = async (v: Buffer): Promise<{ lines: number; hash: string }> => { const h = (await svc.repHeads()).find((x) => x.version === v.toString('hex')); if (!h) throw new Error('unknown version'); return { lines: h.lines, hash: h.hash }; };
     return {
       // WHY the test control: the service keeps its replicator private; `repCreate` derives the same root id as the real adapter does (deriveRootId over set, chat, device, nonce) and is idempotent
-      ensure: async (chatId, _runtime, nonce) => { const v = await svc.repCreate(nonce, chatId); chatOf.set(v.toString('hex'), chatId); return v; },
+      ensure: async (chatId, _runtime, nonce) => { const v = await repCreate(svc, nonce, chatId); chatOf.set(v.toString('hex'), chatId); return v; },
       head: headOf,
       async hashAt(v, n) {
         const h = await headOf(v); if (n > h.lines) return null;
         let prev = seedHash(chatOf.get(v.toString('hex')) as string);
-        if (n > 0) for (const l of await svc.repRead(v, 0, n)) prev = createHash('sha256').update(prev).update(l).digest();
+        if (n > 0) for (const l of await repRead(svc, v, 0, n)) prev = createHash('sha256').update(prev).update(l).digest();
         return hex(prev);
       },
-      async append(v, lines) { const r = await svc.repAppend(v, lines); if (r.result !== 'saved' && r.result !== 'already-saved') throw new Error(`waiting: ${r.result}`); return { lines: r.lines, hash: r.hash }; },
+      async append(v, lines) { const r = await repAppend(svc, v, lines); if (r.result !== 'saved' && r.result !== 'already-saved') throw new Error(`waiting: ${r.result}`); return { lines: r.lines, hash: r.hash }; },
     };
   }
   const mineByChat = (svc: MeshService) => async (): Promise<Map<string, Array<{ lines: number; hash: string }>>> => {
