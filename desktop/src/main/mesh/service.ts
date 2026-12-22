@@ -1624,7 +1624,9 @@ export class MeshService {
         // after the take-over: start the chat here, in the background (the same resume the Resume list makes, with no window and no focus taken)
         // the provider the chat ran on is remembered, in a file, with the chat so a later on-demand start (even after a restart) uses the same one (an assistant chat is never started on another provider)
         // WHY the picked model is written BEFORE the start: the start reads it (factsOf), and so does any later on-demand start on this device
-        startHere: async (chat, prov, picked) => { if (picked) await this.#modelChoices.set(chat, picked); if (prov) { await this.#providers.set(chat, prov); this.#providerNoted.add(chat); } await this.startChatHere(chat); },
+        startHere: async (chat, prov, picked) => { if (picked) await this.#modelChoices.set(chat, picked); if (prov) { await this.#providers.set(chat, prov); this.#providerNoted.add(chat); } return this.startChatHere(chat); },
+        leaseOf: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.hostEntry ?? null; },
+        hasEntry: async (chat, entry) => (await this.hostChange.decision(chat)).isReady(entry),
         hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
         // WHY the feed is poked first: whatever the running session wrote to the chat's file must be in the store before the final transcript is named (see FinalCopy)
         finalOf: async (chat) => this.finalTranscriptOf(chat),
