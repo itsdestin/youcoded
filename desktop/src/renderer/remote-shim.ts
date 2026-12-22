@@ -2194,14 +2194,14 @@ export function installShim(): void {
     // offering them: naming-api.ts treats available:false exactly like a host
     // that never heard of naming, which is today's behaviour there.
     sessionNaming: {
-...shared.sessionNaming,
+      ...shared.sessionNaming,
       available: false,
       set: (value: unknown) => unwrapRemote(invoke('session-naming:set', { value })),
       rename: (sessionId: string, title: string) =>
         unwrapRemote(invoke('session-naming:rename', { sessionId, title })),
     },
     session: {
-...shared.session,
+      ...shared.session,
       // WHY: the Android-local router explicitly refuses these; a paired desktop uses its real admission owner.
       handoff: shared.session.handoff,
       create: (opts: any) => invoke('session:create', withStartSize(opts)),   // the size it will keep: terminal-hidden-size.ts
@@ -2361,7 +2361,7 @@ export function installShim(): void {
     // as preload.ts; args are object-wrapped. Every method returns ApiResult so the
     // renderer sees .status (404 unknown/blocked handle, 429 caps, 400 self-request).
     social: {
-...shared.social,
+      ...shared.social,
       onPresenceEvent: (cb: (ev: Record<string, unknown>) => void) => {
         const handler = addListener('social:presence-event', cb as Callback);
         return () => removeListener('social:presence-event', handler);
@@ -2373,7 +2373,7 @@ export function installShim(): void {
     // Marketplace modal can reach theme install/uninstall/update on Android.
     // Only marketplace methods are exposed — native theme editor lives elsewhere.
     theme: {
-...shared.theme,
+      ...shared.theme,
       list: () => invoke('theme:list').catch(() => []),
       readFile: (slug: string) => invoke('theme:read-file', { slug }).catch(() => null),
       writeFile: (slug: string, content: string) => invoke('theme:write-file', { slug, content }).catch(() => {}),
@@ -2386,7 +2386,7 @@ export function installShim(): void {
         return () => removeListener('theme:reload', handler);
       },
       marketplace: {
-...shared.theme.marketplace,
+        ...shared.theme.marketplace,
         // Publish-lifecycle: read-side APIs work on Android (registry fetch + gh PR lookup)
         // if gh is installed. If IPC itself fails, degrade to unknown so the UI shows the
         // same "couldn't verify" state as a gh auth failure rather than crashing.
@@ -2450,7 +2450,7 @@ export function installShim(): void {
       openPath: async () => '',
     },
     update: {
-...shared.update,
+      ...shared.update,
       // Mirrors main-side IPC channels for parity (see tests/update-install-ipc.test.ts):
       //   'update:download'           — stub below (throws remote-unsupported)
       //   'update:cancel'             — stub below (returns { success: false })
@@ -2477,13 +2477,13 @@ export function installShim(): void {
       },
     },
     remote: {
-...shared.remote,
+      ...shared.remote,
       // No push channel over the socket yet: a remote client reads the state when it opens
       // the panel. Returning a no-op unsubscribe keeps the caller's cleanup honest.
       onStatus: () => () => {},
       // Renaming and unpairing are refused over this socket by design; list is read-only.
       devices: {
-...shared.remote.devices,
+        ...shared.remote.devices,
         list: () => invoke('remote:devices:list').then((r: { devices?: unknown[] }) => r?.devices ?? []),
       },
       broadcastAction: (action: any) => fire('ui:action', action),
@@ -2495,7 +2495,7 @@ export function installShim(): void {
     },
     model: shared.model,
     appearance: {
-...shared.appearance,
+      ...shared.appearance,
       getFavoriteThemes: () => invoke('appearance:get-favorite-themes', {}),
       // WHY these are real now (Destin, 2026-09-11: the phone kept an old theme until it was
       // reloaded): a phone is one more window on the computer's appearance. A change here
@@ -2512,17 +2512,17 @@ export function installShim(): void {
     analytics: shared.analytics,
     // Parity with preload.ts — Preferences panel uses this over remote too
     settings: {
-...shared.settings,
+      ...shared.settings,
       takeRepairNotice: (): Promise<{ backupPath: string } | null> => invoke('settings:repair-notice').catch(() => null), // open to a phone since card #11 a (deck C-1); an older computer refuses it, which reads as no notice
     },
     modes: shared.modes,
     sync: {
-...shared.sync,
+      ...shared.sync,
       // Full sync can transfer megabytes across slow cellular — 10 min ceiling.
       force: () => invoke('sync:force', undefined, { timeoutMs: 10 * 60_000 }),
       // Guided setup wizard
       setup: {
-...shared.sync.setup,
+        ...shared.sync.setup,
         // OAuth waits on the user completing sign-in in a browser tab; Android
         // side has a 180s rclone wait, gh device flow can poll longer — give a
         // 4 min ceiling so the shim doesn't cut the kotlin timeout short.
@@ -2535,7 +2535,7 @@ export function installShim(): void {
     // browsers + Android (PITFALLS parity rule). onEvent returns an
     // unsubscribe function to match preload's shape.
     syncSpaces: {
-...shared.syncSpaces,
+      ...shared.syncSpaces,
       onEvent: (cb: (e: unknown) => void) => {
         const handler: Callback = (e: any) => cb(e);
         addListener('syncspaces:event', handler);
@@ -2547,7 +2547,7 @@ export function installShim(): void {
     // The whole flow is main-process; the shim just relays requests + the
     // connect-done push. Token never crosses the WS (only status/login/error do).
     github: {
-...shared.github,
+      ...shared.github,
       onConnectDone: (cb: (payload: { ok: boolean; login?: string; error?: string }) => void) => {
         const handler: Callback = (p: any) => cb(p);
         addListener('github:connect-done', handler);
@@ -2556,7 +2556,7 @@ export function installShim(): void {
     },
     folders: shared.folders,
     artifacts: {
-...shared.artifacts,
+      ...shared.artifacts,
       listProjectsIndex: (opts?: { withCounts?: boolean }) =>
         invoke('artifacts:list-projects-index', opts ?? {}),
       // Bridged by remote-server.ts since batch 3 (with the phone's smaller
@@ -2589,7 +2589,7 @@ export function installShim(): void {
     // build-design.md §1.6) — mirrors preload.ts's docComments namespace
     // exactly (core parity invariant: SAME shared window.claude shape).
     docComments: {
-...shared.docComments,
+      ...shared.docComments,
       // `projectRoot` (F3, T5 review): mirrors preload.ts's onChanged shape.
       onChanged: (cb: (evt: { path: string; projectRoot?: string }) => void) => {
         const handler: Callback = (evt: any) => cb(evt);
@@ -2598,7 +2598,7 @@ export function installShim(): void {
       },
     },
     git: {
-...shared.git,
+      ...shared.git,
       onChanged: (cb: (event: any) => void) => {
         const handler: Callback = (evt: any) => cb(evt);
         addListener('git:changed', handler);
@@ -2609,7 +2609,7 @@ export function installShim(): void {
     // call is refused ("Office isn't available via remote access yet.") — not a "not a function" crash.
     // No onUnsavedPrompt: the quit gate is the desktop window's own (unsaved-quit.ts). onChanged never fires (restore is refused).
     office: {
-...shared.office,
+      ...shared.office,
       onChanged: (cb: (p: { path: string; token: string }) => void) => { const h: Callback = (p: any) => cb(p); addListener('office:changed', h); return () => removeListener('office:changed', h); },
     },
     // Project View IPC — sibling to artifacts. Object-payload invoke style
@@ -2893,7 +2893,7 @@ export function installShim(): void {
     // Browser's card the computer publishes (PhoneBrowserAskCard, card #205).
     // No pushes reach a phone, so the listeners never fire.
     browser: {
-...shared.browser,
+      ...shared.browser,
       ackFrame: (_sessionId: string) => { /* no pictures reach a phone */ },
       input: (_sessionId: string, _event: unknown) => { /* no browser page reaches a phone */ },
       viewSize: (_sessionId: string, _width: number, _height: number) => { /* no browser page reaches a phone */ },
@@ -2904,7 +2904,7 @@ export function installShim(): void {
     // GPU / performance preference — mirrors preload.ts performance namespace.
     // multiGpuDetected: false in the response means the UI section stays hidden.
     performance: {
-...shared.performance,
+      ...shared.performance,
       // WHY a fixed answer, not invoke: a phone or remote browser draws with its own graphics chip, and the host's
       // answer is about the host's screen. The Reduce visual effects offer never shows here (deck D-4).
       drawing: async (_opts?: { claim?: boolean }) => ({ withoutGpu: false, claimed: false }),
@@ -2915,7 +2915,7 @@ export function installShim(): void {
     app: shared.app,
     // Native capability comes from the host handshake, including Android's own backend.
     native: {
-...shared.native,
+      ...shared.native,
       get supported(): boolean { return window.claude?.capabilities?.nativeSessions === true; },
       // M1: invoke — returns {status,reason} so remote UI matches desktop
       send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => (noteSendEpoch(sessionId, sendId), invoke('native:send', { sessionId, text, attachments, sendId })),
@@ -2944,7 +2944,7 @@ export function installShim(): void {
     // payload (remote-server reads `payload` directly); remove/test read
     // payload.id; set-key reads payload.id + payload.key.
     providers: {
-...shared.providers,
+      ...shared.providers,
       test: (id: string, key?: string) => invoke('provider:test', key === undefined ? { id } : { id, key }),
       refreshAgyUsage: () => invoke('provider:agy-refresh-usage', undefined, { timeoutMs: 2 * 60_000 }), // a phone is answered at once inside the minute (last numbers); otherwise a running or fresh read, up to 30 s
     },
@@ -2970,7 +2970,7 @@ export function installShim(): void {
     // Antigravity's own Google sign-in. A visiting phone may read the status (a fresh ask at most once a minute); the verbs answer false: the
     // page opens on the computer, so its cards say to sign in there. The invokes exist for parity.
     antigravity: {
-...shared.antigravity,
+      ...shared.antigravity,
       signIn: () => invoke('antigravity:sign-in'),
       cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
       signOut: () => invoke('antigravity:sign-out'),
@@ -2980,7 +2980,7 @@ export function installShim(): void {
     // actually runs on. A browser has no `claude` binary of its own, so asking
     // locally would be meaningless.
     claudeCode: {
-...shared.claudeCode,
+      ...shared.claudeCode,
       // Card #236: refused over remote access (a visiting phone answers false; the card tells
       // people to sign in from the host computer). Invokes exist for parity.
       signIn: () => invoke('claude-code:sign-in'),
@@ -3008,14 +3008,14 @@ export function installShim(): void {
     // shim namespace above (permissions, search) — preload takes positional
     // args instead, same split as those.
     specialists: {
-...shared.specialists,
+      ...shared.specialists,
       list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => invoke('specialists:list', opts ?? {}),
     },
     // Local llama.cpp engine (Plan B). Server pushes engine:install-progress /
     // engine:status-changed via the WS dispatcher; subscriptions return an
     // unsubscribe, matching provider/dev patterns above.
     engine: {
-...shared.engine,
+      ...shared.engine,
       onInstallProgress: (cb: (p: unknown) => void) => {
         const handler: Callback = (payload: any) => cb(payload);
         addListener('engine:install-progress', handler);
@@ -3032,7 +3032,7 @@ export function installShim(): void {
     // payload.quant / payload.downloadId / payload.id / payload.backend). The
     // server pushes models:download-progress via the WS dispatcher above.
     models: {
-...shared.models,
+      ...shared.models,
       onDownloadProgress: (cb: (p: unknown) => void) => {
         const handler: Callback = (payload: any) => cb(payload);
         addListener('models:download-progress', handler);

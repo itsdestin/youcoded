@@ -499,13 +499,13 @@ contextBridge.exposeInMainWorld('claude', {
   // and keep the previously saved value, which a resolved failure would paint
   // over as success.
   sessionNaming: {
-...shared.sessionNaming,
+    ...shared.sessionNaming,
     set: (value: unknown) => unwrap(ipcRenderer.invoke(IPC.SESSION_NAMING_SET, { value })),
     rename: (sessionId: string, title: string) =>
       unwrap(ipcRenderer.invoke(IPC.SESSION_NAMING_RENAME, { sessionId, title })),
   },
   session: {
-...shared.session,
+    ...shared.session,
     // WHY: begin returns the pending token immediately; wait is a separate bounded observation.
     handoff: shared.session.handoff,
     create: (opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string }) =>
@@ -746,7 +746,7 @@ contextBridge.exposeInMainWorld('claude', {
   // handle, 429 caps, 400 self-request). Args are positional to match the
   // ipcMain.handle signatures in social-handlers.ts.
   social: {
-...shared.social,
+    ...shared.social,
     // Subscribe to relayed presence events (server frames + synthetic
     // connection-state events). Returns an unsubscribe that removes the listener
     // — same pattern as onChatExportSnapshot above.
@@ -791,7 +791,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.OPEN_PATH, { filePath }),
   },
   update: {
-...shared.update,
+    ...shared.update,
     download: () => ipcRenderer.invoke(IPC.UPDATE_DOWNLOAD),
     cancel: (jobId: string) => ipcRenderer.invoke(IPC.UPDATE_CANCEL, { jobId }),
     launch: (jobId: string, filePath: string) => ipcRenderer.invoke(IPC.UPDATE_LAUNCH, { jobId, filePath }),
@@ -810,14 +810,14 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   remote: {
-...shared.remote,
+    ...shared.remote,
     onStatus: (cb: (status: unknown) => void) => {
       const listener = (_e: unknown, status: unknown) => cb(status);
       ipcRenderer.on(IPC.REMOTE_STATUS, listener);
       return () => ipcRenderer.removeListener(IPC.REMOTE_STATUS, listener);
     },
     devices: {
-...shared.remote.devices,
+      ...shared.remote.devices,
       list: () => ipcRenderer.invoke(IPC.REMOTE_DEVICES_LIST),
     },
     installTailscale: () => ipcRenderer.invoke(IPC.REMOTE_INSTALL_TAILSCALE),
@@ -830,7 +830,7 @@ contextBridge.exposeInMainWorld('claude', {
   },
   model: shared.model,
   appearance: {
-...shared.appearance,
+    ...shared.appearance,
     // Multi-window appearance sync: any window calling broadcast forwards its
     // change to every OTHER peer window so ThemeProvider can apply it without
     // reading from disk. onSync receives those forwards.
@@ -850,7 +850,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Claude Code settings.json — used by Preferences panel (/config intercept).
   // Field names follow Claude Code's schema; dot-paths supported (e.g. 'permissions.defaultMode').
   settings: {
-...shared.settings,
+    ...shared.settings,
     // Card #11 a: asked once at start-up; answers the backup's path the first time after a repair, then null.
     takeRepairNotice: (): Promise<{ backupPath: string } | null> => ipcRenderer.invoke(IPC.SETTINGS_REPAIR_NOTICE),
   },
@@ -862,11 +862,11 @@ contextBridge.exposeInMainWorld('claude', {
   off: (channel: string, handler: (...args: any[]) => void) =>
     ipcRenderer.removeListener(channel, handler),
   sync: {
-...shared.sync,
+    ...shared.sync,
     force: () => ipcRenderer.invoke(IPC.SYNC_FORCE),
     // Guided setup wizard
     setup: {
-...shared.sync.setup,
+      ...shared.sync.setup,
       authGdrive: () => ipcRenderer.invoke('sync:setup:auth-gdrive'),
       authGithub: () => ipcRenderer.invoke('sync:setup:auth-github'),
     },
@@ -875,7 +875,7 @@ contextBridge.exposeInMainWorld('claude', {
   // engine. Kept as its own namespace so it never entangles with the legacy
   // sync.* backup API above.
   syncSpaces: {
-...shared.syncSpaces,
+    ...shared.syncSpaces,
     // Returns an unsubscribe function — callers MUST invoke it on unmount to
     // avoid leaking listeners across mounts.
     onEvent: (cb: (e: unknown) => void) => {
@@ -889,7 +889,7 @@ contextBridge.exposeInMainWorld('claude', {
   // requests and the connect-done push event. The access token NEVER crosses this
   // boundary — only the public status/login/error fields do.
   github: {
-...shared.github,
+    ...shared.github,
     // Push subscription — returns an unsubscribe function (callers MUST invoke it
     // on unmount to avoid leaking listeners across modal open/close cycles).
     onConnectDone: (cb: (payload: { ok: boolean; login?: string; error?: string }) => void) => {
@@ -1017,7 +1017,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.TRANSCRIPT_PAGE, req),
   },
   theme: {
-...shared.theme,
+    ...shared.theme,
     list: () => ipcRenderer.invoke(IPC.THEME_LIST),
     readFile: (slug: string) => ipcRenderer.invoke(IPC.THEME_READ_FILE, { slug }),
     writeFile: (slug: string, content: string) => ipcRenderer.invoke(IPC.THEME_WRITE_FILE, { slug, content }),
@@ -1027,7 +1027,7 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener(IPC.THEME_RELOAD, wrapped);
     },
     marketplace: {
-...shared.theme.marketplace,
+      ...shared.theme.marketplace,
       // Publish-lifecycle: derive button state from registry + gh PRs + local content hash
       resolvePublishState: (slug: string): Promise<any> =>
         ipcRenderer.invoke(IPC.THEME_MARKETPLACE_RESOLVE_PUBLISH_STATE, { slug }),
@@ -1186,7 +1186,7 @@ contextBridge.exposeInMainWorld('claude', {
   // The Browser (2026-10-13): computer's own window only (capabilities.assistantBrowser); pictures arrive only for a
   // conversation this window asked to watch. Helpers browserInvoke/browserListen sit above exposeInMainWorld.
   browser: {
-...shared.browser,
+    ...shared.browser,
     ackFrame: (sessionId: string) => ipcRenderer.send(IPC.BROWSER_FRAME_ACK, { sessionId }),
     input: (sessionId: string, event: unknown) => ipcRenderer.send(IPC.BROWSER_INPUT, { sessionId, event }),
     viewSize: (sessionId: string, width: number, height: number) => ipcRenderer.send(IPC.BROWSER_VIEW_SIZE, { sessionId, width, height }),
@@ -1197,7 +1197,7 @@ contextBridge.exposeInMainWorld('claude', {
   // GPU / performance preference — read and write the preferPowerSaving flag.
   // multiGpuDetected: false in the response means the UI section stays hidden.
   performance: {
-...shared.performance,
+    ...shared.performance,
     // Drawing without the graphics chip? (main/drawing-status.ts; the Reduce visual effects offer.)
     drawing: (opts?: { claim?: boolean }): Promise<{ withoutGpu: boolean; claimed?: boolean }> =>
       ipcRenderer.invoke(IPC.PERFORMANCE_DRAWING, opts ?? {}),
@@ -1212,7 +1212,7 @@ contextBridge.exposeInMainWorld('claude', {
   app: shared.app,
   // Native first-party harness: enabled by default; YOUCODED_NATIVE=0 is the kill switch.
   native: {
-...shared.native,
+    ...shared.native,
     supported: process.env.YOUCODED_NATIVE !== '0',
     // M1: invoke — matches the handle signature, returns {status,reason}
     send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => ipcRenderer.invoke(IPC.NATIVE_SEND, { sessionId, text, attachments, sendId }),
@@ -1249,7 +1249,7 @@ contextBridge.exposeInMainWorld('claude', {
   // runtime model providers. All request-response; positional args match the
   // ipcMain.handle signatures in ipc-handlers.ts.
   providers: {
-...shared.providers,
+    ...shared.providers,
     // `key`: an optional CANDIDATE key checked instead of the saved one, so the
     // Connect dialog can refuse a bad key before it replaces a working one.
     test: (id: string, key?: string) => ipcRenderer.invoke(IPC.PROVIDER_TEST, { id, key }),
@@ -1289,7 +1289,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Antigravity's own Google sign-in (main/agy/account.ts). Its verbs can THROW a sentence for the card, hence unwrapInvokeError.
   // `refresh: true` asks Antigravity again (it may have been signed in or out outside the app).
   antigravity: {
-...shared.antigravity,
+    ...shared.antigravity,
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_OUT)),
@@ -1300,7 +1300,7 @@ contextBridge.exposeInMainWorld('claude', {
   // `refresh: true` drops main's 60s cache first; the Cloud providers page
   // passes it so opening Settings always shows today's answer.
   claudeCode: {
-...shared.claudeCode,
+    ...shared.claudeCode,
     // Card #236: sign in again. signIn() can THROW a sentence written for the screen, so it
     // goes through unwrapInvokeError like the other providers' sign-ins.
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_SIGN_IN)),
@@ -1332,13 +1332,13 @@ contextBridge.exposeInMainWorld('claude', {
   // (permissions, search, providers) — the remote-shim equivalent below takes
   // an object payload instead, same split as those.
   specialists: {
-...shared.specialists,
+    ...shared.specialists,
     list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => ipcRenderer.invoke('specialists:list', opts),
   },
   // Local llama.cpp engine (Plan B). Progress/status pushes return an
   // unsubscribe, matching every other on* subscription in this file.
   engine: {
-...shared.engine,
+    ...shared.engine,
     onInstallProgress: (cb: (p: unknown) => void) => {
       const listener = (_e: unknown, p: unknown) => cb(p);
       ipcRenderer.on(IPC.ENGINE_INSTALL_PROGRESS, listener);
@@ -1354,7 +1354,7 @@ contextBridge.exposeInMainWorld('claude', {
   // detectors, engine backend switch. Download progress pushes return an
   // unsubscribe, matching engine.onInstallProgress above.
   models: {
-...shared.models,
+    ...shared.models,
     onDownloadProgress: (cb: (p: unknown) => void) => {
       const listener = (_e: unknown, p: unknown) => cb(p);
       ipcRenderer.on(IPC.MODELS_DOWNLOAD_PROGRESS, listener);
@@ -1404,7 +1404,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   artifacts: {
-...shared.artifacts,
+    ...shared.artifacts,
     listProjectsIndex: (opts?: { withCounts?: boolean }) =>
       ipcRenderer.invoke('artifacts:list-projects-index', opts),
     // Read a file as base64 — binary viewers (xlsx/docx/pdf/image) decode this
@@ -1463,7 +1463,7 @@ contextBridge.exposeInMainWorld('claude', {
   // (review 3, F1): the sidecar holding a comment id can only be found by
   // knowing the file.
   docComments: {
-...shared.docComments,
+    ...shared.docComments,
     // `projectRoot` (F3, T5 review): identifies WHICH project's copy of a
     // possibly-shared relative path changed — see doc-comments-store.ts's
     // (renderer) `keyFor`.
@@ -1474,7 +1474,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   git: {
-...shared.git,
+    ...shared.git,
     onChanged: (cb: (event: any) => void) => {
       const handler = (_e: any, payload: any) => cb(payload);
       ipcRenderer.on('git:changed', handler);
@@ -1483,7 +1483,7 @@ contextBridge.exposeInMainWorld('claude', {
   },
   // Office (§3a): editor requests reach main only via invoke (main re-checks). Shape: shared/office-types.ts; handlers: main/office/office-ipc.ts, main/unsaved-quit.ts.
   office: {
-...shared.office,
+    ...shared.office,
     // After a restore, the editor holding the token reopens its file (EditorFrame).
     onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
     // Before its window closes, its editors journal their newest edits (main/office/office-journal-sync.ts) — desktop only.
