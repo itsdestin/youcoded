@@ -179,9 +179,11 @@ export interface HarnessSessionOpts {
   tools?: NativeTool[];
   /** Synchronous claim; `restore` returns it if the append fails. No await between. */
   takeReadyBusyMessage?: () => ({ id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
-  /** Absent = every gated tool asks. */
+  /** Pure permission decision for (tool, subject) — the configured layers
+   *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
   decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
-  /** Also carries the max_steps and doom_loop asks. */
+  /** Raise an interactive permission ask (broker.ask bound to this session).
+   *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
   /** Absent = nothing about thinking is sent. */
   reasoning?: SessionReasoningWiring;
@@ -2497,20 +2499,30 @@ export class HarnessSession extends EventEmitter {
     };
   }
 
-  /** The permission sequence: validate, doom loop, guards, decide, ask, execute. Tool failures are results; a user
-   *  cancel is 'interrupted', a dismissal ends the turn. */
+  /** Run one tool call through the EXACT permission sequence (spec §2.1/§2.4):
+   *  validate → doom-loop → guards → decide → (ask) → execute. Permission
+   *  callbacks throw a tagged failure for the driver to finalize the group;
+   *  ordinary tool failures are RESULTS the model can repair from, except a
+   *  user cancel which returns the 'interrupted' sentinel, and a dismissed
+   *  question which returns EndTurnResult — both let the loop unwind. */
   private async runOneTool(call: ToolCall, recentCalls: string[]): Promise<ToolResultPayload | 'interrupted' | EndTurnResult> {
     const tool = this.toolByName.get(call.toolName);
     if (!tool) return { text: `Unknown tool ${call.toolName}. Available: ${[...this.toolByName.keys()].join(', ')}.`, isError: true };
 
-    // 1. Validate before permissions.
+    // 1. Validate (zod) — invalid args are a RESULT the model repairs from, not
+    //    a crash, and precede permissions (never ask about garbage).
     const parsed = parseToolArgs(tool, call.input);
     if (!parsed.success) {
+      // Worded in arg-errors.ts (ledger D-2): names the unknown / missing /
+      // mistyped parameter and, for an unknown one, the parameters that exist —
+      // the strict schemas below make that the common case for CC-trained models.
       return { text: formatArgErrors(call.toolName, parsed.error, tool.inputSchema), isError: true };
     }
     const args = parsed.data;
 
-    // Checked after validation; replaces the doom loop for this tool.
+    // G-1: per-turn BashOutput cap (D7) — checked AFTER validation so a
+    // malformed call never spends a read, and BEFORE the doom loop, which it
+    // replaces for this tool.
     if (call.toolName === 'BashOutput') {
       this.bashOutputReadsThisTurn += 1;
       if (this.bashOutputReadsThisTurn > BASH_OUTPUT_READS_PER_TURN) {
@@ -2518,12 +2530,18 @@ export class HarnessSession extends EventEmitter {
       }
     }
 
-    // 2. Doom loop, before permissions. Parsed args make key order irrelevant.
+    // 2. Doom loop (BEFORE permissions — a stuck model shouldn't spam asks).
+    //    `args` is parsed.data (zod-NORMALIZED), so the signature is canonical:
+    //    two calls that differ only in JSON key order still count as identical.
     const sig = `${call.toolName}:${JSON.stringify(args)}`;
-    // The last `threshold` identical calls trip it; an allow resets.
+    // Window length = the profile's doom-loop threshold: small local
+    // models (threshold 2) trip sooner than cloud models (default 3). Trip when
+    // the last `threshold` calls are all identical; an allow resets the window.
+    // G-1: BashOutput never enters the window — see DOOM_LOOP_EXEMPT_TOOLS.
     const threshold = this.profile.doomLoopThreshold;
     if (!DOOM_LOOP_EXEMPT_TOOLS.has(call.toolName)) {
-      // A first repeat gets a steering note; asking the person is the backstop.
+      // WHY (recovery piece): the first repeat is answered with a steering note INSIDE the result and the turn goes on;
+      // the old person question is only the backstop for a model that ignores the notes (tool-loop-guard.ts).
       const verdict = judgeToolCall(recentCalls, sig, threshold);
       if (verdict.kind === 'steer') return { text: verdict.text, isError: true };
       if (verdict.kind === 'ask') {
@@ -2534,26 +2552,47 @@ export class HarnessSession extends EventEmitter {
       }
     }
 
-    // 2.5 Interactive tools: the ask is the execution. Below the doom loop on purpose.
+    // 2.5 Interactive tools (AskUserQuestion): the ask IS the execution. Skip
+    //     guards/decide — there is no side effect to gate; the ask rail supplies
+    //     pause/cancel semantics. The card's answers come back via updatedInput
+    //     (broker passthrough), formatted here into the tool result. Kept BELOW
+    //     the doom-loop check on purpose: a model re-asking the identical question
+    //     three times IS a doom loop and should still trip.
     if (tool.interactive) {
       if (!this.opts.askUser) return { text: `No user-interaction handler is wired for this session; ${call.toolName} cannot run. This is a configuration error.`, isError: true };
       const d = await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: call.toolName, toolInput: call.input as any, denyListed: false }));
       if (d.behavior === 'canceled') return 'interrupted';
-      // A human dismissal ends the turn. `dismissed` comes only from PermissionBroker: policy denies mean "carry on".
+      // A HUMAN dismissal ENDS THE TURN: closing the card is the user taking the
+      // turn back, not permission to guess. Still a real tool result so
+      // call/result pairing holds — the loop stops right after recording it.
+      // `dismissed` is stamped only by PermissionBroker.respond (see its WHY):
+      // the OTHER askUser implementations are policies with no human behind
+      // them, and for them a deny means "you may not ask, carry on and finish".
       if (d.behavior === 'deny' && d.dismissed) return { kind: 'end-turn', payload: { text: DISMISSED_TOOL_TEXT, isError: true } };
       if (d.behavior !== 'allow') return { text: REFUSED_ASK_TEXT, isError: true };
       return { text: formatAnswers(args as any, d.updatedInput) };
     }
 
-    // 3. Guards below all configuration, path tools only.
+    // 3. Tool-layer guards (below ALL configuration) — PATH-subject tools only.
+    //    See NON_PATH_SUBJECT_TOOLS: Bash's subject is a command string and
+    //    Skill's is a skill id; TodoWrite's is undefined and skipped by the
+    //    `subject !== undefined` test.
     const subject = tool.permissionSubject(args);
     let externalAsk = false;
     if (subject !== undefined && !NON_PATH_SUBJECT_TOOLS.has(call.toolName)) {
       const verdict = checkPathGuard(subject, this.opts.cwd, this.opts.internalReadRoots);
       if (verdict.kind === 'deny') return { text: verdict.reason, isError: true };
       if (verdict.kind === 'external') {
-        // A model may invent an outside path for a workspace file. Redirect only when the outside one is absent and
-        // the inside one exists, so reach never widens.
+        // Before raising the ask: did the model INVENT this outside path for a
+        // file that actually lives in the workspace? (2026-08-16 stuck-session
+        // investigation — a local model turned Glob's workspace-relative
+        // "ROADMAP.md" into "/youcoded-dev/ROADMAP.md" and the turn hung on an
+        // approval prompt for a location that exists nowhere.) Answering with
+        // the real path is both more useful and less alarming than asking the
+        // user to authorize fiction. Only fires for tools whose target must
+        // pre-exist, only when the outside path is confirmed absent, and only
+        // when the replacement is confirmed present INSIDE the cwd jail — so
+        // it can never widen what the model may reach.
         const match = REQUIRES_EXISTING_TARGET.has(call.toolName)
           ? workspaceMatchFor(subject, this.opts.cwd, isExistingFile)
           : null;
@@ -2564,38 +2603,56 @@ export class HarnessSession extends EventEmitter {
             isError: true,
           };
         }
-        // Falls through so the person's deny or ask rules on reads still win.
+        // A read tool looking outside the workspace no longer forces a card —
+        // see READ_ONLY_PATH_TOOLS for why this is not a hole. Falling THROUGH
+        // (rather than returning 'ok' early) is deliberate: decide() still runs
+        // below, so an explicit deny/ask rule the user set for Read still wins,
+        // and — because the ask is no longer synthetic — an "Always allow" on
+        // one of those rule-driven asks is now a promise the engine can keep.
         if (!READ_ONLY_PATH_TOOLS.has(call.toolName)) {
-          // Waives only the outside-folder ask; credential denies already ran.
+          // WHY: this grant removes only the outside-folder toll. The normal
+          // permission decision still runs, and credential denies ran above.
           externalAsk = !(this.externalEditsAllowed && !this.opts.isSpecialistChild
             && (call.toolName === 'Write' || call.toolName === 'Edit'));
         }
       }
     }
 
-    // 3a. A comment tool on an outside file asks, once or per chat.
+    // 3a. Card #207: a comment tool pointed at a file in another folder. Before
+    //     this, ReadFileComments had no path subject at all and the store
+    //     refused the call outright ("path-outside-project"), so the person
+    //     was never asked. Now it asks — once, or for the rest of this chat —
+    //     and the tool keeps that file's comments by its real location.
     const commentsReach = outsideCommentsVerdict(call.toolName, args, this.opts.cwd);
     if (commentsReach.kind === 'deny') return { text: commentsReach.reason, isError: true };
     if (commentsReach.kind === 'outside') {
       externalAsk = !(this.outsideCommentsAllowed && !this.opts.isSpecialistChild);
     }
 
-    // 3b. Admin commands ask. A grant waives only the sudo toll, not protected-folder or secret-file floors.
+    // 3b. Admin commands ask unless explicitly approved; refused elevation tools
+    // stay refused. WHY: an admin grant waives only the sudo toll, so removing
+    // protected folders or naming secret files still triggers its own floor.
+    // These are friction, not a sandbox; the parsers read visible shell syntax.
     const bashCtx = { cwd: this.opts.cwd, shellCwd: this.shellCwd ?? undefined, home: os.homedir() };
     const isBash = call.toolName === 'Bash' && typeof subject === 'string';
     const judged = isBash ? judgeCommand(subject, bashCtx) : null;
     const adminVerdict = judged?.admin;
     if (adminVerdict?.kind === 'refuse') {
-      // Never logs the command.
+      // Denied below every rule, same as a deny-list hit — never logs the
+      // command, only which of the four words tripped it.
       log('INFO', 'HarnessSession', 'the admin floor refused a command outright', { sessionId: this.opts.sessionId, word: adminVerdict.word });
+      // Per-word message (review T1-4): pkexec/run0 vs doas/su fail for
+      // DIFFERENT reasons — refuseMessage states the true one for each word.
       return { text: refuseMessage(adminVerdict.word), isError: true };
     }
     const isAdmin = adminVerdict?.kind === 'admin';
-    // 4. Rules are re-read on every call.
+    // 4. Re-read configured rules (including mode-scoped admin consent) on every call.
     const decidedBase: PermissionDecision = externalAsk
       ? { action: 'ask', denyListed: false }
       : await permissionCallback(() => this.opts.decide?.(call.toolName, subject, { shellCwd: this.shellCwd ?? undefined, envChanged: this.shellEnv !== null && Object.keys(this.shellEnv).length > 0, work: judged?.work }) ?? Promise.resolve<PermissionDecision>({ action: 'ask', denyListed: false }));
-    // A site approved in this chat softens only an ask, never a deny.
+    // Ask first, websites: a site already approved in this chat (here, or by the parent
+    // chat for a helper) turns the first-visit ask into an allow. Only an ASK is
+    // softened: a deny rule the person set for the site still denies.
     const siteApproved = call.toolName === 'WebFetch' && typeof subject === 'string'
       && (this.approvedSites.has(subject) || (this.opts.parentApprovedSites?.().has(subject) ?? false));
     const configuredBase: PermissionDecision = siteApproved && decidedBase.action === 'ask' && !decidedBase.denyListed
@@ -2604,53 +2661,83 @@ export class HarnessSession extends EventEmitter {
     const configured = isAdmin ? applyAdminApproval(configuredBase, subject!, skipUpfrontAdminPassword, judged?.work) : configuredBase;
     const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(call.toolName, subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
     if (floorStop) log('INFO', 'HarnessSession', 'a floor below the permission rules forced an ask', { sessionId: this.opts.sessionId, floor: floorStop });
-    // denyListed: so Full auto stops too.
+    // denyListed: true so Full auto shows its stop band (worded per floorStop —
+    // deny-list-copy.ts) like any deny-list stop, instead of silently running.
     const decision: PermissionDecision = floorStop && configured.action !== 'deny'
       ? { action: 'ask', denyListed: true }
       : configured;
-    // A forced ask cannot be remembered, so no "Always allow".
+    // A forced ask never consults stored rules, so "Always allow" could never
+    // be honoured for it — the card hides the button and nothing is remembered.
     const forcedAsk = externalAsk || floorStop !== undefined;
-    // A deny may carry its own reason for the model, or it retries blindly.
+    // A deny may carry its own model-facing reason (PermissionDecision.message):
+    // the specialist caps (child-permissions.ts) refuse with "not available to
+    // this specialist" / "read-only charter", which tells the model what to do
+    // instead. Without the reason a refused child reads the generic copy and
+    // retries the identical call until its step budget is gone. The generic
+    // sentence stays the default for every decide() that supplies no message.
     if (decision.action === 'deny') return { text: decision.message ?? `The ${call.toolName} call was blocked by a permission rule.`, isError: true };
-    // "For this conversation" softens only an ordinary ask.
+    // Q-2: the person already said "for this conversation" to file edits. Only an ordinary ask is softened: a deny, a
+    // deny-list stop and every forced ask (outside the project, secrets floor, saved-permissions floor) still happen.
     const editsPreApproved = decision.action === 'ask' && !decision.denyListed && !forcedAsk && this.editsAllowedForChat
       && !this.opts.isSpecialistChild && (call.toolName === 'Write' || call.toolName === 'Edit');
+    // Set below when the person's Always allow saves a one-website download rule (see 4b).
     let ask_savedDownloadHost: string | undefined;
     if (decision.action === 'ask' && !editsPreApproved) {
-      // A missing handler is wiring, not a user cancel.
+      // An ABSENT handler is a WIRING gap, not a user cancel — surface it as a
+      // decline RESULT (the model can't proceed) instead of the 'interrupted'
+      // sentinel, so a misconfiguration never masquerades as an ESC/interrupt.
       if (!this.opts.askUser) return { text: `No approval handler is wired for this session; the ${call.toolName} call cannot be approved. This is a configuration error.`, isError: true };
-      // `external` hides "Always allow"; `subject` lets a child's ask save the same rule.
+      // `external` tells the renderer this ask was forced by the path guard, so
+      // ToolCard hides "Always allow" (see the guarded emit below for why).
+      // `subject` is the SAME value the remember-rule emit below uses
+      // as `pattern` — threaded through so a routed CHILD ask (child-ask-
+      // router.ts, which has no other way to reach it) can persist the exact
+      // same rule a root session's own remember-rule listener would.
       const d = await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: call.toolName, toolInput: call.input as any, denyListed: decision.denyListed, external: externalAsk, ...(floorStop ? { floorStop } : {}), subject }));
       if (d.behavior === 'canceled') return 'interrupted';
-      // d.message covers denies no user made.
+      // Task 8: d.message carries specific copy for a deny that ISN'T a real
+      // user decline — e.g. child-ask-router's outside-the-folder refusal for
+      // a specialist, which must not read as "the user said no" when no user
+      // was ever asked. Falls back to the real-decline copy
+      // (still accurate for an actual respond({behavior:'deny'})).
       if (d.behavior !== 'allow') return { text: d.message ?? 'The user declined this action. Ask what they would like instead, or try a different approach.', isError: true };
+      // Yes on a website's first-visit card covers that site for the rest of this chat.
       if (call.toolName === 'WebFetch' && typeof subject === 'string') this.approvedSites.add(subject);
-      // Memory only, from this ask only; never for helpers.
+      // WHY: only the specific outside-file ask can authorize this memory-only
+      // exception. Child sessions never inherit it, even when sharing a parent.
       if (externalAsk && !this.opts.isSpecialistChild && d.allowExternalEditsForSession === true
         && (call.toolName === 'Write' || call.toolName === 'Edit')) this.externalEditsAllowed = true;
       if (d.allowEditsForChat === true && !externalAsk && !floorStop && !this.opts.isSpecialistChild
         && (call.toolName === 'Write' || call.toolName === 'Edit')) this.editsAllowedForChat = true;
+      // Card #207: the comment-tool counterpart — main assistant only.
       if (externalAsk && commentsReach.kind === 'outside' && !this.opts.isSpecialistChild
         && d.allowOutsideCommentsForSession === true) this.outsideCommentsAllowed = true;
-      // Honour an admin choice without the floor marker, never over a path floor.
+      // WHY: a later destructive-command ask can carry a valid admin choice
+      // without the admin floor marker. Honor it, but never a protected-path floor.
       if (isAdmin && (!floorStop || floorStop === 'admin') && d.adminApprovalScope) {
         skipUpfrontAdminPassword = true; // real password needs still go through verified askpass
         if (d.adminApprovalScope === 'session') this.adminCommandsAllowed = true;
         const rule = adminRuleFor(d.adminApprovalScope, subject!);
         if (rule) this.emit('remember-rule', rule);
       }
-      // Forced asks are never remembered.
+      // Ordinary Always allow persists only when no external/path floor forced the ask.
+      // Admin consent above reuses exact Bash rules; its Full Auto scope is a distinct subject.
       if (d.always && !forcedAsk && !d.adminApprovalScope) {
-        // The rule is derived here; null means not rememberable.
+        // The card sent a width, not a pattern — rememberedRuleFor derives the
+        // rule here, in main. null means this command may not be remembered at
+        // any width, so nothing is emitted.
         for (const rule of rememberedRulesFor(call.toolName, subject, d.grantScope, this.opts.cwd, { chains: getShell().label !== 'PowerShell' })) {
           this.emit('remember-rule', rule);
-          // The first run is guarded too.
+          // WHY: they chose "this website only", so this first run is guarded too. (guardDownload re-checks the command's own website.)
           if (rule.match === 'download-host') ask_savedDownloadHost = rule.pattern?.split(' ')[1];
         }
       }
     }
 
-    // No up-front password for an approved passwordless command; askpass still asks if sudo does.
+    // WHY: approved passwordless commands must not ask for a password speculatively.
+    // The same adminPasswordService/env still reaches Bash below: sudo's REAL
+    // password request is verified and shown by askpass if one is actually needed.
+    // A one-time Run it keeps the existing up-front password flow.
     if (isAdmin && isBash && !skipUpfrontAdminPassword && this.opts.adminPasswordService) {
       const expectedArgvLines = visibleSudoLines(subject);
       if (expectedArgvLines.length > 0) {
@@ -2663,7 +2750,8 @@ export class HarnessSession extends EventEmitter {
       }
     }
 
-    // 4b. Only runs allowed by a saved one-website rule are rewritten.
+    // 4b. Same-website guard (review deck round 3, Q-7): only a link-following download allowed by a saved one-website rule
+    //     (or just saved with Always allow) is walked and rewritten; a plain Yes, exact grant or mode runs as typed.
     let execArgs = args;
     const guardHost = decision.action === 'allow' ? decision.downloadGuard?.host : ask_savedDownloadHost;
     if (guardHost !== undefined && isBash && typeof subject === 'string') {
@@ -2672,14 +2760,20 @@ export class HarnessSession extends EventEmitter {
       execArgs = { ...(args as object), command: g.command } as typeof args;
     }
 
-    // 5. Execute.
+    // 5. Execute (defineTool owns truncation + the actionable-error catch).
     this.toolCallCount += 1;
     return tool.execute(execArgs, {
       sessionId: this.opts.sessionId,
       cwd: this.opts.cwd,
       signal: this.abort!.signal,
+      // Task 6/7: the Task tool's own call id, threaded through as
+      // createChild's future parentToolCallId so the host can stamp the
+      // child's display events with the launch card they belong under.
       toolCallId: call.toolCallId,
-      // The live binding, so a mid-session swap shows.
+      // This session's CURRENT binding identifies the provider for automatic
+      // specialist defaults and serves an explicit `model: "parent"` request.
+      // Reads this.binding, not opts.binding, so a mid-session swap is reflected on the
+      // very next tool call, same as every other live-state field here.
       binding: this.binding,
       readRegistry: this.readRegistry,
       servedReads: this.servedReads,      // G-11 re-read dedupe (see the field's WHY)
@@ -2693,15 +2787,20 @@ export class HarnessSession extends EventEmitter {
       setShellEnv: (next: Record<string, string>) => {
         this.shellEnv = next;
       },
-      // Unwired leaves the key absent.
+      // G-1: the session's shell registry (host-owned — see
+      // NativeSessionHost.shellsFor). Spread so an unwired session leaves
+      // ctx.shells genuinely absent rather than explicitly undefined.
       ...(this.opts.shells ? { shells: this.opts.shells } : {}),
-      // Same: absent means no askpass.
+      // admin-password design §2.3/§6/§11 task 5: same spread convention —
+      // absent means Bash never registers/never gets the askpass env,
+      // exactly the pre-feature behavior.
       ...(this.opts.runningCalls ? { runningCalls: this.opts.runningCalls } : {}),
       ...(this.opts.adminPasswordEnv ? { adminPasswordEnv: this.opts.adminPasswordEnv } : {}),
       ...(this.opts.adminPasswordService ? { adminPasswordService: this.opts.adminPasswordService } : {}),
       todos: this.todos,
       supportsVision: this.profile.supportsVision,
-      // The same limits the driver gates with.
+      // WHY: Read prepares an over-limit picture against the SAME limits the
+      // driver gates with, so its derivative is never refused downstream.
       imageLimits: this.imageLimits,
       ...(this.opts.toolServices ? { services: this.opts.toolServices } : {}),
     });
