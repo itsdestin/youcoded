@@ -10,6 +10,7 @@ import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
 import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
+import { isNotifyUserToolName } from '../../shared/notify-user';
 import { MediaResults, drawsAsMediaResult } from './media/MediaResults';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
@@ -407,7 +408,9 @@ function bubblePaintsSomething(
       // `t` to never on its false branch, which tsc rejects at the next line.
       // A link delivery counts like a file: a bubble whose ONLY content is a
       // link must still paint (it's a deliverable, not a no-op turn).
-      if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isSendUserLinkToolName(t.toolName)) continue;
+      if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isSendUserLinkToolName(t.toolName)
+        // WHY: a "Notify user" call shows only on the conversation's light, never in the chat (Destin, 2026-12-21).
+        || isNotifyUserToolName(t.toolName)) continue;
       if (drawsAsMediaResult(t)) continue; // counted above
       if (t.status !== 'awaiting-approval') return true;
     }
@@ -583,7 +586,8 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         if (bubble.text?.apiError === 'authentication_failed' && bubble.toolGroupIds.length === 0) {
           return <ClaudeSignInNotice key={bubble.key} latest={!!latest} />;
         }
-        const hasTools = bubble.toolGroupIds.length > 0;
+        // A group holding only notifications draws nothing, so it must not change the reply's spacing.
+        const hasTools = bubble.toolGroupIds.some((g) => toolGroups.get(g)?.toolIds.some((id) => !isNotifyUserToolName(toolCalls.get(id)?.toolName ?? '')) ?? true);
         // A sent-files card counts as content: a bubble holding only that card
         // must get the prose padding, not the tight tools-only padding.
         const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || media.length);
@@ -699,7 +703,7 @@ function bubbleSteps(groupIds: string[], toolGroups: Map<string, ToolGroupState>
     for (const id of toolGroups.get(gid)?.toolIds ?? []) {
       const t = toolCalls.get(id);
       if (!t || t.toolName === 'Skill' || t.status === 'awaiting-approval') continue;
-      if (!isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t)) out.push(t);
+      if (!isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t)) out.push(t);
     }
   }
   return out;
@@ -827,7 +831,7 @@ function ToolGroupInline({
     // SendUserFile/SendUserLink are ALSO pulled out: they render as the
     // DeliverablesCard at the end of the bubble, after the tool cards
     // (collectBubbleSentFiles).
-    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t));
+    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t));
 
   if (tools.length === 0) return null;
 

@@ -38,6 +38,9 @@ async function silent(during: Step[] = [say('S', 'working')], next: Step[] = reo
 }
 const told = (r: AgyRig) => vi.waitFor(() => expect(cancels(r)).toBe(1));
 const dead = (r: AgyRig) => vi.waitFor(() => expect(r.states.at(-1)).toBe('dead'));
+/** WHY waited for (2026-12-21, failed once on a busy Windows computer): the chat is 'dead' as soon as the pipe is being closed; the fake, a process of its
+ *  own, writes down what it was sent a moment later. */
+const answered = (r: AgyRig) => vi.waitFor(() => expect(r.sent().find((m) => m.id === '1')).toMatchObject({ result: { outcome: { outcome: 'cancelled' } } }), 5000);
 
 describe('Stop when agy does not end the turn', () => {
   it('ends it as stopped after ten seconds, and the next message goes on in the same conversation with a new agy', async () => {
@@ -156,7 +159,7 @@ describe('Stop when agy does not end the turn', () => {
     expect(r.manager.respondPermission(String(hooks[0].payload._requestId), { decision: { behavior: 'allow' } })).toBe(false);
     t.tenSeconds();
     await dead(r);
-    expect(r.sent().find((m) => m.id === '1')).toMatchObject({ result: { outcome: { outcome: 'cancelled' } } });
+    await answered(r);
 
     let rulesRead!: (rules: unknown[]) => void;
     const reading = new Promise<unknown[]>((done) => { rulesRead = done; });
@@ -168,7 +171,7 @@ describe('Stop when agy does not end the turn', () => {
     held.t.tenSeconds();
     await dead(held.r);
     expect(held.hooks.filter((h) => h.type === 'PermissionRequest')).toEqual([]);
-    expect(held.r.sent().find((m) => m.id === '1')).toMatchObject({ result: { outcome: { outcome: 'cancelled' } } });
+    await answered(held.r);
   });
 
   it('what the old agy says afterwards draws nothing', async () => {

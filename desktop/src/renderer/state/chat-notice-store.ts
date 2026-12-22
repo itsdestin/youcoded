@@ -139,7 +139,7 @@ export function chatNoticeUserActed(sessionId: string): void {
   if (notices.get(sessionId)?.leave === 'next-action') clearChatNotice(sessionId);
 }
 
-// ---- The red dot for a failure in a chat you are not looking at (waiting-notice T2, R-elsewhere) ----
+// ---- The amber dot (card #232; red until then) for a failure in a chat you are not looking at (waiting-notice T2, R-elsewhere) ----
 //
 // WHY store-level and not per list row (review S1/N5): one subscription in App reads the whole set and paints the dots, so no
 // row subscribes and no chat's streaming reaches the list. The set is only ever replaced when it really changes, so the
@@ -152,6 +152,8 @@ function addUnseenFailure(id: string): void {
   if (unseenFailures.has(id)) return;
   setUnseen(new Set([...unseenFailures, id]));
 }
+/** A message of this chat was not sent. Its own bubble says so; a chat nobody is looking at also gets the dot. */
+export function noteSendFailed(id: string): void { if (!closedChats.has(id) && !isViewed(id)) addUnseenFailure(id); }
 function dropUnseenFailure(id: string): void {
   if (!unseenFailures.has(id)) return;
   const next = new Set(unseenFailures);
