@@ -291,7 +291,7 @@ export class ThemeMarketplaceProvider {
 
   // Re-downloads over the same folder; the person's config is not touched.
   async updateTheme(slug: string, confirmed?: boolean): Promise<ThemeUpdateResult> {
-    const recorded = this.configStore?.getPackages()[`theme:${slug}`]?.filesHash;
+    const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
     if (!confirmed && recorded && folderHash(path.join(THEMES_DIR, slug)) !== recorded) {
       return { ok: false, needsOk: { id: slug, name: slug, kind: 'theme', changed: true } };
     }

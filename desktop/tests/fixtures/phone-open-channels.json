@@ -238,6 +238,7 @@
   "skills:set-favorite",
   "skills:uninstall",
   "skills:update",
+    "skills:updates",
   "specialists:delegated-get",
   "specialists:delegated-set",
   "specialists:interrupt",

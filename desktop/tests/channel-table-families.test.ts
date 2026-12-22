@@ -331,7 +331,7 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
   it('every name in the contract has a table entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
-    expect(names.length).toBe(40); // 13 skills + 8 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
+    expect(names.length).toBe(41); // 14 skills + 8 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
   it('exactly these are open to a phone (what a phone could do before, plus the abilities opened on request); everything else is refused', () => {
