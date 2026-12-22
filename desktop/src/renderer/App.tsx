@@ -29,7 +29,7 @@ import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
 import { sendWaitingOffScreen } from './state/waiting-send';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow, usePhoneMenuOpen } from './components/header/phone-screen-menu';
-import { registerPhoneNav } from './components/header/phone-tabs';
+import { goPhone, registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
 import WallpaperBackdrop from './components/WallpaperBackdrop';
@@ -1841,10 +1841,7 @@ function AppInner() {
     target: sessionId && !isShellSession && !movedGate ? sessionId : null,
     deliver: (sid, text, paths) => {
       // Whatever screen is up, the message box it landed in is what should be seen.
-      closeSettings(); setResumeRequested(false); setActiveView('chat');
-      dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' });
-      guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }));
-      if (gameState.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' });
+      goPhone('chat'); setResumeRequested(false); dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' });
       if (currentViewMode !== 'chat') handleToggleView('chat');
       inputBarRef.current?.addShared(sid, text, paths);
     },
