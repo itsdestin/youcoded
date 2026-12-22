@@ -1228,7 +1228,10 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         // Unpaired or retired: forget the key and ask once.
         localStorage.removeItem('youcoded-remote-token');
         console.warn('[remote-shim] host refused this device permanently:', event.code, event.reason);
-        noteRefusedAfterConnecting(event.code === 4003 ? 'revoked' : event.code === CLOSE_DEVICE_EXPIRED ? 'expired' : event.code === 4004 ? 'retired' : 'unsupported-version');
+        const why = event.code === 4003 ? 'revoked' : event.code === CLOSE_DEVICE_EXPIRED ? 'expired' : event.code === 4004 ? 'retired' : 'unsupported-version';
+        noteRefusedAfterConnecting(why);
+        // The phone app has no password screen to move to: without this it sits on the computer's dead screens.
+        if (isAndroidAppPage() && targetUrl) fallBackToLocalRuntime(why);
       } else {
         const storedToken = localStorage.getItem('youcoded-remote-token');
         if (storedToken) {

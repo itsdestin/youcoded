@@ -1009,6 +1009,52 @@ describe('remote-shim — overlapping connections', () => {
       expect(claude().capabilities).toMatchObject({ });
     });
 
+    const noticesSeen = () => {
+      const seen: any[] = [];
+      g.addEventListener('youcoded:notice', (e: any) => seen.push(e.detail));
+      return seen;
+    };
+
+    it('says why the phone is back on its own chats when a reconnect is refused', async () => {
+      const seen: any[] = [];
+      const off = (e: any) => seen.push(e.detail);
+      await setup({ protocol: 'file:', search: '?bridgeToken=bt&bridgePort=9901' });
+      g.addEventListener('youcoded:notice', off);
+      const pairing = shim.connectToHost('desk.tail1234.ts.net', 9900, 'pw');
+      for (let i = 0; i < 200 && FakeWebSocket.instances.length === 0; i++) await new Promise((r) => setImmediate(r));
+      latest().open();
+      latest().receive({ type: 'auth:ok', deviceId: 'dev-1', secret: 's', platform: 'desktop' });
+      await pairing;
+      latest().fireClose(1006);
+      await vi.advanceTimersByTimeAsync(1000);
+      latest().open();
+      latest().receive({ type: 'auth:failed', reason: 'revoked' });
+      await settle();
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ untilClosed: true });
+      expect(seen[0].message).toContain('removed or signed out this phone');
+    });
+
+    // Removed on the computer WHILE connected: the socket is closed, no sign-in is refused.
+    it.each([
+      [4003, 'removed or signed out this phone'],
+      [4006, 'without use'],
+      [4005, 'Update YouCoded on this phone'],
+    ])('a close with %i while connected returns the phone to its own runtime and says why', async (code, words) => {
+      await setup({ protocol: 'file:', search: '?bridgeToken=bt&bridgePort=9901' });
+      const seen = noticesSeen();
+      const pairing = shim.connectToHost('desk.tail1234.ts.net', 9900, 'pw');
+      for (let i = 0; i < 200 && FakeWebSocket.instances.length === 0; i++) await new Promise((r) => setImmediate(r));
+      latest().open();
+      latest().receive({ type: 'auth:ok', deviceId: 'dev-1', secret: 's', platform: 'desktop' });
+      await pairing;
+      latest().fireClose(code as number);
+      await settle();
+      expect(latest().url).toMatch(/^ws:\/\/localhost:/);
+      expect(store['youcoded-last-computer']).toBeUndefined();
+      expect(seen.map((n) => n.message).join()).toContain(words);
+    });
+
     it('keeps its computer through a long outage instead of falling back to its own runtime', async () => {
       // A laptop asleep a long time must not lose its pairing.
       await setup({ protocol: 'file:', search: '?bridgeToken=bt&bridgePort=9901' });
