@@ -19,9 +19,22 @@ class StartFailureTest {
     }
 
     @Test fun `a new key is not made while the encrypted one is out of reach`() {
-        assertTrue(SecretKeyStore.refusesStandIn(encrypted = false, hadEncryptedKey = true))
-        assertFalse(SecretKeyStore.refusesStandIn(encrypted = false, hadEncryptedKey = false))
-        assertFalse(SecretKeyStore.refusesStandIn(encrypted = true, hadEncryptedKey = true))
+        assertTrue(SecretKeyStore.refusesStandIn(encrypted = false, hadEncryptedKey = true, refusedBefore = false))
+        assertFalse(SecretKeyStore.refusesStandIn(encrypted = false, hadEncryptedKey = false, refusedBefore = false))
+        assertFalse(SecretKeyStore.refusesStandIn(encrypted = true, hadEncryptedKey = true, refusedBefore = false))
+    }
+
+    @Test fun `a secure store that stays broken never locks the app out`() {
+        assertFalse(SecretKeyStore.refusesStandIn(encrypted = false, hadEncryptedKey = true, refusedBefore = true))
+    }
+
+    @Test fun `a page that keeps dying stops being rebuilt`() {
+        val limit = RebuildLimit()
+        assertTrue(limit.allow(0))
+        assertTrue(limit.allow(1_000))
+        assertTrue(limit.allow(2_000))
+        assertFalse(limit.allow(3_000))
+        assertTrue(limit.allow(120_000)) // an occasional low-memory kill never adds up
     }
 
     @Test fun `the run before is kept, and a report carries its end`() {

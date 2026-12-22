@@ -33,7 +33,7 @@ object AppWebView {
         host: HostJsBridge,
         homeDir: File,
         pickFiles: (ValueCallback<Array<Uri>>) -> Unit,
-        onRendererGone: (WebView) -> Unit,
+        onRendererGone: (WebView) -> Boolean,
     ): WebView {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         return WebView(context).apply {
@@ -94,8 +94,7 @@ object AppWebView {
                 // Android kills the whole app, the running assistant with it, unless this says it was handled.
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     android.util.Log.w("AppWebView", "the page's process is gone (crashed=${detail.didCrash()}); building a new page")
-                    onRendererGone(view)
-                    return true
+                    return onRendererGone(view)
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

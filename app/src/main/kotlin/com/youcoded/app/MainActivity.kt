@@ -237,15 +237,20 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     }
 
     /** The page's process was killed (low memory) or crashed. The assistant runs on; only the page is rebuilt. */
-    private fun replaceDeadPage(dead: WebView) {
+    private fun replaceDeadPage(dead: WebView): Boolean {
+        // Unhandled means Android closes the app, which beats rebuilding a page that dies on every load.
+        if (!pageRebuilds.allow(android.os.SystemClock.elapsedRealtime())) return false
         (dead.parent as? android.view.ViewGroup)?.removeView(dead)
         dead.destroy()
-        if (webView !== dead) return
+        if (webView !== dead) return true
         webView = null
         loadedToken = null
         pageReady.value = false
         pageGeneration.intValue++
+        return true
     }
+
+    private val pageRebuilds = com.youcoded.app.runtime.RebuildLimit()
 
     /** The brand loading screen (ui/BrandLoading.kt). Dark status-bar icons while it shows, so they read on the lavender;
      *  the page sets its own once it loads, so the previous setting is put back when this screen goes. */
