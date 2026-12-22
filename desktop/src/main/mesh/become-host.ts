@@ -78,7 +78,7 @@ export async function loadAliases(fs: Fs, dir: string): Promise<AliasJournal[]> 
 }
 
 /** WHY (run 12): the file Claude Code actually writes after a resume is a NEW file; the chat is bound to it (service.adoptSessionFile). Remembered here, beside the placement journals, so a restart still follows that file. */
-export interface AdoptedFile { v: 1; chat: string; file: string; at: number }
+export interface AdoptedFile { v: 1; chat: string; file: string; at: number; /** the takeover it was adopted under */ under?: string }
 const adoptPath = (dir: string, chat: string): string => nodePath.join(dir, `adopted-${hash16(chat)}.json`);
 export async function saveAdoption(fs: Fs, dir: string, a: AdoptedFile): Promise<void> { await mkdirDurable(fs, dir); await writeFileAtomic(fs, adoptPath(dir, a.chat), Buffer.from(JSON.stringify(a))); }
 export async function loadAdoptions(fs: Fs, dir: string): Promise<AdoptedFile[]> {

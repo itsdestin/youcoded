@@ -458,6 +458,8 @@ export class MeshService {
   #recovery: Promise<void> = Promise.resolve();
   /** Chats whose file on this device has a fresh session id (placed BESIDE an older file): chat -> file, and file -> chat. Loaded from `<mesh>/placed` before the feed starts. */
   readonly #boundFile = new Map<string, string>();
+  /** The takeover each followed file was adopted under (mirrors the adoption notes, so it survives a restart). */
+  readonly #boundUnder = new Map<string, string>();
   readonly #boundChat = new Map<string, string>();
   #unregAliases: (() => void) | null = null;
   /** Chats this device has just stopped hosting whose own session has not been ended yet: their placed file still stands for the chat until the hand-over has ended it. */
@@ -1145,7 +1147,7 @@ export class MeshService {
       for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); this.#aliasOf.set(`claude-code:${path.basename(a.dest, '.jsonl')}`, a.chat); this.#aliasFile.set(path.basename(a.dest, '.jsonl'), a.dest); this.#placedAt.set(path.basename(a.dest, '.jsonl'), a.at); }   // (the newest takeover's file wins)
       // WHY the newest of the two: a file adopted after the last placement is the chat's file; a placement made after the adoption wins again (its journal is newer)
       const placedAt = new Map<string, number>(); for (const a of await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) placedAt.set(a.chat, Math.max(placedAt.get(a.chat) ?? 0, a.at));
-      for (const a of await loadAdoptions(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) { if (a.at > (placedAt.get(a.chat) ?? 0)) this.#boundFile.set(a.chat, a.file); this.#foldedStrays.add(`claude-code:${path.basename(a.file, '.jsonl')}`); }
+      for (const a of await loadAdoptions(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) { if (a.at > (placedAt.get(a.chat) ?? 0)) { this.#boundFile.set(a.chat, a.file); if (a.under) this.#boundUnder.set(a.chat, a.under); } this.#foldedStrays.add(`claude-code:${path.basename(a.file, '.jsonl')}`); }
       for (const [chat, file] of this.#boundFile) this.#boundChat.set(file, chat);
       this.#unregAliases?.(); this.#unregAliases = registerChatAliases({
         // WHY only while the control log says the chat runs HERE (review): a placed-beside file of a chat that now runs on another device must not pass for that chat on this one, or its rows, pins and renames would be
@@ -1343,7 +1345,8 @@ export class MeshService {
       }
       // WHY (run 12): a transcript placed over the chat's own file (or an own file kept as it is) makes THAT file the one the app resumes; an older binding (to a placed-beside or adopted file of an earlier stay) would make the feed
       // follow the wrong file and write its stale lines into the new version.
-      if ((r.outcome === 'placed' || r.outcome === 'kept-own-file' || r.outcome === 'already-placed') && !('beside' in r && r.beside) && this.#boundFile.has(chat) && this.#boundFile.get(chat) !== r.file) await this.bindChatFile(chat, r.file);
+      // EXCEPT a file adopted under THIS takeover (found by the random-moves simulator): it is the session's own newer file, and every app restart runs this again. Going back dropped each turn since the move at the next move.
+      if ((r.outcome === 'placed' || r.outcome === 'kept-own-file' || r.outcome === 'already-placed') && !('beside' in r && r.beside) && this.#boundFile.has(chat) && this.#boundFile.get(chat) !== r.file && this.#boundUnder.get(chat) !== key) await this.bindChatFile(chat, r.file);
       if (r.outcome === 'placed') {
         // the feed now writes this device's lines of the chat into the child version (and ingests the placed file, which the child already holds)
         await this.#feed?.rebind(chat);
@@ -2433,7 +2436,9 @@ export class MeshService {
   }
   private async bindChatFileNow(chat: string, file: string): Promise<void> {
     // WHY saved BEFORE the maps change: a restart must find the same file bound (the placement journals only know the placed file) ...
-    await saveAdoption(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'), { v: 1, chat, file, at: this.now() });
+    const under = this.#hostEntries.get(chat);
+    await saveAdoption(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'), { v: 1, chat, file, at: this.now(), ...(under ? { under } : {}) });
+    if (under) this.#boundUnder.set(chat, under); else this.#boundUnder.delete(chat);
     // ... and the maps change and the feed forgets the chat's old file in one step with no wait between: a look at the new file in between would find the chat still followed at its old file and read the new one as a second copy of it
     const old = this.#boundFile.get(chat); if (old) this.#boundChat.delete(old);
     this.#boundFile.set(chat, file); this.#boundChat.set(file, chat);
