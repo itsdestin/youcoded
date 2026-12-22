@@ -1144,8 +1144,8 @@ async function mutateDeleteThread(
   const rootParaId = commentParaIdOf(rootEl);
   if (!rootParaId) return { ok: false, error: 'comment-not-found' };
 
-  // A comment whose range an edit already removed is still deletable.
-  removeCommentRangeAndReference(archive.documentDoc, rawId);
+  // A comment whose range an edit already removed is still deletable: take whichever marks are left.
+  removeCommentRangeAndReference(archive.documentDoc, rawId, true);
   archive.documentChanged = true;
 
   for (const replyEl of collectReplyEntries(archive, rootParaId)) {
@@ -1169,9 +1169,8 @@ async function mutateDeleteThread(
   return { ok: true, bytes };
 }
 
-/** Delete build: removes ONE reply — its `<w:comment>` and its own
- *  extended/ids/extensible entries — never touching document.xml (a reply
- *  has no range of its own) or the root/other replies. */
+/** Removes one reply: its `<w:comment>`, its extension entries and, for a reply Word wrote, its own
+ *  marks in document.xml. A reply made here has none. The root and other replies are untouched. */
 async function mutateDeleteReply(
   currentBytes: Buffer,
   args: { id: string; replyId: string }
@@ -1307,12 +1306,12 @@ async function verifyOoxmlWiring(bytes: Buffer, originalBytes: Buffer): Promise<
 function docxWrite<Extra extends Record<string, unknown>>(
   args: { absolutePath: string; path: string },
   mutate: MutateFn<Extra>,
-  check: (comments: PersistedComment[], extra: Extra, newBytes: Buffer) => boolean | Promise<boolean>
+  check: (comments: PersistedComment[], extra: Extra, newBytes: Buffer, originalBytes: Buffer) => boolean | Promise<boolean>
 ): Promise<({ ok: true } & Extra) | { ok: false; error: DocxWriteError }> {
   return writeDocxMutation<Extra>(args.absolutePath, mutate, async (newBytes, extra, originalBytes) => {
     if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
     const result = await readDocxComments(newBytes, args.path);
-    return result.ok && check(result.comments, extra, newBytes);
+    return result.ok && check(result.comments, extra, newBytes, originalBytes);
   });
 }
 
@@ -1411,12 +1410,45 @@ export async function editDocxReply(args: {
     !!comments.find((c) => c.id === args.id)?.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text));
 }
 
+/** No range or reference mark is left for the deleted comment or any reply removed with it. */
+async function noMarksLeft(newBytes: Buffer, originalBytes: Buffer, id: string): Promise<boolean> {
+  const rawId = stripWPrefix(id);
+  if (rawId === null) return false;
+  let documentXml: string | null;
+  let originalCommentsXml: string | null;
+  let newCommentsXml: string | null;
+  try {
+    const zip = await JSZip.loadAsync(newBytes);
+    documentXml = await readPartBounded(zip, 'word/document.xml');
+    newCommentsXml = await readPartBounded(zip, 'word/comments.xml');
+    originalCommentsXml = await readPartBounded(await JSZip.loadAsync(originalBytes), 'word/comments.xml');
+  } catch {
+    return false;
+  }
+  const idsOf = (xml: string | null): Set<string> =>
+    new Set(
+      xml === null
+        ? []
+        : elementsByTag(parseXml(xml), 'w:comment')
+            .map((el) => el.getAttribute('w:id'))
+            .filter((v): v is string => v !== null)
+    );
+  const stillThere = idsOf(newCommentsXml);
+  const removed = [...idsOf(originalCommentsXml)].filter((v) => !stillThere.has(v));
+  if (!removed.includes(rawId)) removed.push(rawId);
+  if (documentXml === null) return true;
+  const xml = documentXml;
+  return removed.every((v) =>
+    ['w:commentRangeStart', 'w:commentRangeEnd', 'w:commentReference'].every((tag) => countAttrOccurrences(xml, tag, 'w:id', v) === 0));
+}
+
 export async function deleteDocxComment(args: {
   absolutePath: string;
   path: string;
   id: string;
 }): Promise<{ ok: true } | { ok: false; error: DocxWriteError }> {
-  return docxWrite<{}>(args, (bytes) => mutateDeleteThread(bytes, args), (comments) => !comments.find((c) => c.id === args.id));
+  return docxWrite<{}>(args, (bytes) => mutateDeleteThread(bytes, args), async (comments, _extra, newBytes, originalBytes) =>
+    (await noMarksLeft(newBytes, originalBytes, args.id)) && !comments.some((c) => c.id === args.id));
 }
 
 export async function deleteDocxReply(args: {
