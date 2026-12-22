@@ -144,7 +144,7 @@ it('Summarize and switch says a compaction began, on the same push every screen 
     setBinding: vi.fn(async () => true),
     publishAcceptedHistory: vi.fn(),
     emit: (name: string, payload: any) => emitted.push([name, payload]),
-    pendingDeliveryParents: new Set(), pendingHostNotices: new Map(),
+    deliveries: { hasWaiting: () => false, kickIdle: vi.fn() },
   };
   host.compact = NativeSessionHost.prototype.compact.bind(host);
   const result = await NativeSessionHost.prototype.switchModel.call(host, 's', { providerId: 'p', modelId: 'small' }, true);

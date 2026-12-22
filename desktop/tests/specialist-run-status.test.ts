@@ -121,7 +121,7 @@ describe('B8: the run says when its report has not reached the assistant', () =>
     await ledger().recordStart(root, 'root-1', rec({ childId: 'done-1', status: 'completed', endedAt: Date.now() }));
     host.interrupt('root-1');
     // The hand-over itself is out of scope here: make it deliver nothing, so the report stays unread.
-    (host as any).drainDeliveries = async () => {};
+    (host as any).deliveries.drainDeliveries = async () => {};
     const events: any[] = [];
     host.on('specialists-event', (e) => events.push(e));
     host.send('root-1', 'carry on');

@@ -14,15 +14,15 @@ const LISTS: Record<string, Record<string, string>> = {
   'session-screens.ts': { per: F, sizes: F, queueWaiters: F },
   'session-record.ts': { records: F, gone: 'exempt: tombstones, capped at TOMBSTONES_MAX', extraSummaryListeners: 'exempt: app-wide listeners, not per chat' },
   'harness/hosted-shells.ts': { registries: F, sidecars: F, restores: F, draining: 'exempt: emptied when the kill settles' },
+  'harness/specialists/parent-deliveries.ts': { pendingDeliveryParents: F, inMemoryFallback: F, pendingHostNotices: F, receipts: 'exempt: a local variable inside one function' },
   'harness/native-session-host.ts': {
     live: F, modelRefs: 'exempt: keyed by model, released per chat', specialistMetaByChildId: F,
     modeFor: 'exempt: one short word per chat, kept on purpose so the chosen mode survives close and resume',
     rememberedFor: F, contextModeFor: F, effortFor: F, reasoningFacts: 'exempt: keyed by model (a catalog fact), not per chat', childrenOf: F, takenNamesOf: F, specialistSlots: F, activeWriterChild: F, specialistSpawnCounts: F,
-    pendingDeliveryParents: F, inMemoryFallback: F, pendingHostNotices: F,
     contextSizeWrites: 'exempt: each save removes itself when it settles',
     effortWrites: 'exempt: each save removes itself when it settles (same as contextSizeWrites)',
     unwrittenOutcomes: 'exempt: emptied by its own bounded retries',
-    presetIdFor: F, lastQueueAnnounced: F, receipts: 'exempt: a local variable inside one function', destroying: 'exempt: holds a teardown only while it runs',
+    presetIdFor: F, lastQueueAnnounced: F, destroying: 'exempt: holds a teardown only while it runs',
   },
 };
 

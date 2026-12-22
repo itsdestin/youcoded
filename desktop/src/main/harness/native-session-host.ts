@@ -21,6 +21,8 @@ import * as path from 'path';
 import { stampSubagent } from '../../shared/types';
 import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, NativeContextSizeResult, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, InjectedMeta, SessionContext, SessionContextText } from '../../shared/types';
 import { HostedShells } from './hosted-shells';
+import { ParentDeliveries, reportKey } from './specialists/parent-deliveries';
+import { formatSpecialistReport, SPECIALIST_REPORT_SPILL_SUBDIR } from './specialists/report';
 import { shellListLines } from './shell-registry';
 import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts, type AcceptedHistorySnapshot } from './harness-session';
@@ -242,22 +244,6 @@ export function mergeChildEvents(
 // child's attention.
 const EMPTY_REPORT_NUDGE = 'Your final message is your report — reply with your findings now.';
 
-// Fix (Important 5, final review): the SUBDIRECTORY every specialist-report
-// spill file (writeSessionArtifact) lands in, under a project's
-// sessions/<slug>/ directory — and the ONLY thing toolWiring's
-// internalReadRoots exemption is scoped to (see its own comment). Before this
-// fix the exemption covered the ENTIRE sessions/<slug>/ directory, which also
-// holds every OTHER conversation's transcript .jsonl and the delegation
-// ledger sidecars — a truncated report's footer names a path under
-// sessions/<slug>/, and the model could then Read/Grep/Glob anything else in
-// that same directory (other conversations included) without the
-// external_directory ask it would need for any other path outside its own
-// session. Narrowing writeSessionArtifact's target AND the exemption to this
-// one subdirectory closes that without touching what the exemption exists
-// for: a spilled report is still readable, nothing else in the project's
-// session storage is.
-const SPECIALIST_REPORT_SPILL_SUBDIR = 'specialist-reports';
-
 // Task 1 — the placeholder value activeWriterChild holds for a
 // writer reservation between reserveSpecialist() (which must set the lock
 // SYNCHRONOUSLY, before the real child exists) and bindReservation() (which
@@ -297,7 +283,7 @@ export interface SpecialistRunError extends Error {
   stoppedByUser?: true;
 }
 
-interface LiveEntry {
+export interface LiveEntry {
   session: HarnessSession;
   cwd: string;
   // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/local-models.md): a LOCAL model's helper cap is
@@ -566,120 +552,8 @@ export class NativeSessionHost extends EventEmitter {
   // undefined under the identical condition `ledger` is.
   private nativeHome?: NativeHome;
   /** Every conversation's background commands. */
+  private readonly deliveries: ParentDeliveries;
   private readonly shells: HostedShells;
-
-  // Task 4 — parent session ids with at least one background
-  // specialist report waiting to be injected. Drained by runTurns' own tail
-  // (after its queue-drain loop, before entry.inFlight = false) and by
-  // queueDelivery() itself when the parent is already idle. A Set, not a
-  // counter: membership is all that matters — the delivery loop re-reads the
-  // real count from the ledger every time it runs.
-  private pendingDeliveryParents = new Set<string>();
-
-  // Task 4 fix-pass 2 — in-memory fallback delivery lane. WHY this exists:
-  // runDelegation's own completion write is deliberately log-only on failure
-  // (a bookkeeping failure must never relabel a real run 'failed'), and fix
-  // pass 1's answer was a SECOND ledger write fired synchronously right after
-  // the first failed. Re-review rejected that: DelegationLedger.update() and
-  // .updateIfRunning() both bottom out in the SAME NativeHome.mutateJson call
-  // against the SAME sidecar file, so a systemic cause (disk full,
-  // permissions, corrupt file, lock exhaustion) reproduces on the retry
-  // identically — it raised the illusion of resilience, not the fact of it.
-  // This map is what replaces that retry: when the completion write is
-  // confirmed NOT to have landed (see the read-back in spawnSpecialistBackground's
-  // .then handlers), the report the child actually produced is held here,
-  // keyed by childId, until the delivery loop injects it. WHAT THIS DOES NOT
-  // GIVE YOU: durability. If the app restarts before the delivery loop drains
-  // this entry, the report is gone — nothing durable was ever written for it.
-  // That loss is accepted ONLY because the parent already receives the report
-  // in THIS session, at the very next idle boundary, same as a normal
-  // ledger-backed delivery — see the delivery loop in runTurns below.
-  private inMemoryFallback = new Map<string, { parentId: string; rec: DelegationRecord }>();
-
-  // Plan 1b Task 8 — plain-text notices for a parent that are NOT a specialist
-  // RUN outcome (a DelegationRecord): today the producers are background
-  // shell commands (onShellLongRunning / onShellExit below). Kept as its own,
-  // much simpler lane rather than shoehorned into DelegationRecord's
-  // completed/failed status machine. It still lands through the SAME idle-boundary injection
-  // mechanism Task 4 built for background completions (kickIdleDeliveryPass +
-  // drainDeliveries' runNotice call) rather than a second delivery path.
-  // Purely in-memory, like inMemoryFallback above: an app restart losing an
-  // unread notice is an accepted loss, not a durability promise
-  // this lane makes.
-  // G-1: notices now carry the structured meta the renderer folds into a
-  // card; shell notices ready in one drain are concatenated into ONE turn (D8).
-  private pendingHostNotices = new Map<string, Array<{ text: string; meta?: InjectedMeta }>>();
-  /** Pop (remove) the first in-memory fallback report belonging to `parentId`,
-   *  if any — the delivery loop's second-choice lane, tried only after the
-   *  ledger has nothing more claimable. Removing on read (not just on
-   *  successful delivery) would risk losing it to a runNotice failure with no
-   *  way to retry, so callers that fail to actually deliver must put it back;
-   *  see the delivery loop's own catch for that half. */
-  /** Card #148: identity of ONE run's report. A resumed helper keeps its row and its original card id
-   *  (parentToolCallId) but gets a higher runNumber, so the number is what tells run 2's report from run 1's. */
-  private reportKey(childId: string, parentToolCallId: string | undefined, runNumber: number | undefined): string {
-    return JSON.stringify([childId, parentToolCallId, runNumber ?? 1]);
-  }
-
-  private clearFallbackForRun(parentId: string, rec: DelegationRecord): void {
-    // WHY: a completed notice turn may already have started a NEW run of this child; remove only this run's copy.
-    const fallback = this.inMemoryFallback.get(rec.childId);
-    if (fallback?.parentId === parentId && (fallback.rec.runNumber ?? 1) === (rec.runNumber ?? 1)) this.inMemoryFallback.delete(rec.childId);
-  }
-
-  private restoreFallback(parentId: string, rec: DelegationRecord): void {
-    // Never replace a newer run's sole fallback copy after an old notice await.
-    if (!this.inMemoryFallback.has(rec.childId)) this.inMemoryFallback.set(rec.childId, { parentId, rec });
-  }
-
-  private takeInMemoryFallback(parentId: string): { childId: string; rec: DelegationRecord } | undefined {
-    // WHY: a rejected outcome write may have committed. Never inject its
-    // memory copy until readback rules out durable delivery/attempt/lease.
-    // A failed read throws before deleting anything; the idle pass defers.
-    const cwd = this.live.get(parentId)?.cwd;
-    const records = this.ledger && cwd ? this.ledger.listFor(cwd, parentId) : [];
-    for (const [childId, entry] of this.inMemoryFallback) {
-      if (entry.parentId === parentId) {
-        const durable = records.find((record) => record.childId === childId);
-        if (durable?.delivered || durable?.injectionAttempted ||
-            (durable && durable.status !== 'running')) {
-          this.inMemoryFallback.delete(childId); // durable lane owns terminal outcomes
-          continue;
-        }
-        if (durable?.claimedBy) continue;
-        this.inMemoryFallback.delete(childId);
-        return { childId, rec: entry.rec };
-      }
-    }
-    return undefined;
-  }
-
-  /** Stash a background completion/failure into the in-memory fallback lane
-   *  — but only if the parent might still come back to read it.
-   *
-   *  WHY this guard exists (Task 4 fix pass 4, Finding 4): destroy()'s own
-   *  inMemoryFallback sweep only removes entries present AT THE MOMENT it
-   *  runs — it has no way to see an entry stashed by THIS chain's `.then`
-   *  handler landing AFTER a plain (non-shutdown) destroy() has already
-   *  dropped `parentId` from `this.live`. That is the exact ordering a
-   *  background run's own completion produces: the child keeps running for
-   *  a while after its parent could, independently, be destroyed. Without
-   *  this check, such an entry would sit in the map — reachable by nothing,
-   *  since drainDeliveries only ever drains a LIVE parent's queue — until
-   *  destroyAll()'s own belt-and-suspenders `.clear()` at app quit: a real
-   *  leak for the rest of the app's run, not just a delayed delivery.
-   *  Checking HERE, at the write site, closes it at the source instead of
-   *  reactively: a torn-down parent can never come back to read this
-   *  either way (see the field's own WHY above), so there is nothing to
-   *  gain by holding it — the report is honestly logged as undeliverable
-   *  rather than silently leaked in memory. */
-  private stashFallbackIfParentAlive(parentId: string, childId: string, rec: DelegationRecord): void {
-    if (!this.live.has(parentId)) {
-      log('WARN', 'NativeSessionHost', 'a background specialist finished after its parent session was already destroyed — the report has nowhere left to be delivered', { childId, parentId });
-      return;
-    }
-    this.inMemoryFallback.set(childId, { parentId, rec });
-  }
 
   // Task 14 — the on-disk budget/frontier tiers (delegated-models.ts). Same
   // "undefined whenever no NativeHome was injected" contract as `ledger`
@@ -1168,7 +1042,7 @@ export class NativeSessionHost extends EventEmitter {
     // since Task 10 — a truncated report spills its full body to a file. The
     // resumed-child path records that path the same way the fresh-spawn path
     // does, so a resumed run's footer points at a file the ledger knows about.
-    const { text: report, reportPath } = this.formatSpecialistReport({ parentId, childId: opts.childId, specialist, title, body: run.report });
+    const { text: report, reportPath } = this.formatReport({ parentId, childId: opts.childId, specialist, title, body: run.report });
     if (this.ledger && parent.cwd) {
       if (reportPath) {
         try {
@@ -1562,7 +1436,7 @@ export class NativeSessionHost extends EventEmitter {
     // second time. Harmless (deterministic overwrite, same bytes) and the
     // rare case, so left as an accepted inefficiency rather than threading an
     // extra return value through runDelegation for it.
-    const { text: report, reportPath } = this.formatSpecialistReport({ parentId, childId, specialist: opts.specialist, title, body: run.report });
+    const { text: report, reportPath } = this.formatReport({ parentId, childId, specialist: opts.specialist, title, body: run.report });
     const parentCwd = this.live.get(parentId)?.cwd;
     if (this.ledger && parentCwd) {
       // Task 10: the ledger's reportPath should reflect a truncation-time
@@ -1649,7 +1523,7 @@ export class NativeSessionHost extends EventEmitter {
           // No detached-handler storage reads means no read rejection can
           // escape this chain or discard the only copy of the report.
           if (this.ledger && parentCwd) {
-            this.stashFallbackIfParentAlive(parentId, childId, {
+            this.deliveries.stashFallbackIfParentAlive(parentId, childId, {
               childId, parentToolCallId: opts.parentToolCallId, agentType: opts.specialist.id, title,
               workDir: opts.workDir, description: opts.description, background: true,
               status: 'completed', startedAt, endedAt: Date.now(), steps: run.steps, rawReport: run.report,
@@ -1664,7 +1538,7 @@ export class NativeSessionHost extends EventEmitter {
           // successful report; durable-state reconciliation happens at idle.
           log('ERROR', 'NativeSessionHost', 'background specialist run failed', { childId, parentId, error: String(err?.message ?? err) });
           if (this.ledger && parentCwd) {
-            this.stashFallbackIfParentAlive(parentId, childId, {
+            this.deliveries.stashFallbackIfParentAlive(parentId, childId, {
               childId, parentToolCallId: opts.parentToolCallId, agentType: opts.specialist.id, title,
               workDir: opts.workDir, description: opts.description, background: true,
               status: 'failed', startedAt, endedAt: Date.now(), failureText: err?.message ?? String(err),
@@ -1686,156 +1560,10 @@ export class NativeSessionHost extends EventEmitter {
         try { this.releaseReservation(reservation); } catch (err) {
           log('ERROR', 'NativeSessionHost', 'failed to release a background specialist reservation', { childId, parentId, error: String(err) });
         }
-        try { this.queueDelivery(parentId); } catch (err) {
+        try { this.deliveries.queueDelivery(parentId); } catch (err) {
           log('ERROR', 'NativeSessionHost', 'failed to queue a background specialist delivery', { childId, parentId, error: String(err) });
         }
       });
-  }
-
-  /** Task 4 — mark `parentId` as having a background report waiting, and kick
-   *  a delivery pass immediately if the parent is ALREADY idle (nothing else
-   *  is going to reach runTurns' own post-drain tail on its own in that case).
-   *  When the parent is mid-turn, this only records the pending flag — that
-   *  same tail (reached from the real, in-flight turn once it finishes) is
-   *  what actually drains it. Delivery happens at an idle boundary, or (card #148) at the
-   *  running driver's own safe gaps (after a completed response / tool batch), where it is
-   *  appended at the history TAIL only: never inside a stream, a tool run or a call/result
-   *  group, so role alternation and the local prompt cache's prefix stay intact.
-   *
-   *  startTurns() claims the idle slot SYNCHRONOUSLY, in the same
-   *  tick as the isIdle() check — mirroring send()'s own dispatch — so a
-   *  send() racing in right after this call queues behind the delivery pass
-   *  instead of racing HarnessSession's turn re-entrancy guard. The
-   *  dispatched "first" turn is a no-op: it exists only to get INTO runTurns
-   *  from an idle start — runTurns' own tail (the SAME delivery-loop code a
-   *  real turn reaches too) is what actually injects the report(s). */
-  private queueDelivery(parentId: string, recovered = false): void {
-    this.pendingDeliveryParents.add(parentId);
-    const entry = this.live.get(parentId);
-    if (entry) entry.deliveryVersion = (entry.deliveryVersion ?? 0) + 1;
-    // WHY: reports recovered at reopen wait for the user's next message (no
-    // unprompted model turn on an old chat); a live arrival lifts that hold.
-    if (entry && recovered) { entry.holdDeliveries = true; entry.holdFromReopen = true; }
-    else if (entry?.holdFromReopen) { entry.holdDeliveries = false; entry.holdFromReopen = false; }
-    this.kickIdleDeliveryPass(parentId);
-  }
-
-  /** Shared by queueDelivery (the ledger lane) and queueHostNotice (the
-   *  plain-notice lane, below): if the parent is ALREADY idle, nothing else
-   *  is going to reach runTurns' own post-drain tail on its own, so dispatch
-   *  a no-op "first" turn just to get INTO runTurns from an idle start —
-   *  drainDeliveries (runTurns' own tail) is what actually injects whatever
-   *  is now pending, and drains BOTH lanes in one pass regardless of which
-   *  one triggered the kick. */
-  private kickIdleDeliveryPass(parentId: string): void {
-    const entry = this.live.get(parentId);
-    if (!entry || !this.entryReady(entry) || !this.isIdle(parentId)) return;
-    // Held after Stop (see LiveEntry.holdDeliveries): the report stays queued
-    // and rides in with the user's next message instead of waking the model.
-    if (entry.holdDeliveries) return;
-    // Nor while a takeover winds the session down (quiesce): the report stays
-    // queued rather than waking the model past the flush.
-    if (entry.quiescing) return;
-    this.startTurns(parentId, entry, IDLE_PASS);
-  }
-
-  /** Plan 1b Task 8 — queue a plain-text notice for `parentId`, delivered the
-   *  same way a background completion is (see pendingHostNotices' own WHY).
-   *  Guarded on parent liveness the same way stashFallbackIfParentAlive is:
-   *  a torn-down parent can never come back to read this, so there is
-   *  nothing to gain by holding it in memory forever — log it as
-   *  undeliverable instead of silently leaking. */
-  private queueHostNotice(
-    parentId: string,
-    text: string,
-    meta: InjectedMeta,
-    // Why a caller-supplied message: each producer knows what was lost, and a
-    // generic line printed about a finished build would be misleading (review I5).
-    whyDropped: string,
-  ): void {
-    if (!this.live.has(parentId)) {
-      log('WARN', 'NativeSessionHost', whyDropped, { parentId });
-      return;
-    }
-    const arr = this.pendingHostNotices.get(parentId) ?? [];
-    arr.push({ text, meta });
-    this.pendingHostNotices.set(parentId, arr);
-    const entry = this.live.get(parentId)!;
-    entry.deliveryVersion = (entry.deliveryVersion ?? 0) + 1;
-    // WHY: a live notice lifts the reopen-only hold (see LiveEntry.holdFromReopen); a Stop hold stays.
-    if (entry.holdFromReopen) { entry.holdDeliveries = false; entry.holdFromReopen = false; }
-    this.kickIdleDeliveryPass(parentId);
-  }
-
-  /** Task 4 — format one claimed ledger record into the text runNotice()
-   *  injects. Success wraps formatSpecialistReport (now concurrency-aware)
-   *  with a preamble that reminds the parent what it delegated; failure is a
-   *  short, typed notice built from the ledger's own failureText — never a
-   *  guessed cause (error-message-standards.md). `concurrentReporters` is
-   *  computed ONCE by the caller for the whole delivery pass (see runTurns),
-   *  not per-record, because every report drained in the SAME pass is
-   *  competing for the same slice of the parent's headroom regardless of
-   *  delivery order within the pass. Returns `reportPath` alongside the text
-   *  (Task 10) so the caller can persist a NEWLY-created truncation-time spill
-   *  to the ledger — a failed/missing-specialist body has none to give.
-   *
-   *  `cwd`: the LIVE parent entry's cwd, passed by the
-   *  caller rather than re-derived here — resolves rec.agentType against the
-   *  parent's OWN per-cwd roster (a project's specialists folders live at
-   *  its cwd, not at some default), instead of the bare built-in lookup. */
-  private formatDelivery(sessionId: string, cwd: string, rec: DelegationRecord, concurrentReporters: number): { text: string; reportPath?: string } {
-    if (rec.status === 'failed') {
-      return { text: `[Background specialist failed] ${rec.title} (${rec.agentType}): ${rec.failureText ?? 'unknown error'}. Partial transcript: specialist session ${rec.childId}.` };
-    }
-    const minutesAgo = Math.max(0, Math.round((Date.now() - rec.startedAt) / 60000));
-    const preamble = `[Background specialist finished] ${rec.title} (${rec.agentType}) completed the task you delegated ("${rec.description}", started ${minutesAgo}m ago, ${rec.steps ?? 0} steps).\n\n`;
-    const specialist = this.specialistCatalog.roster(cwd).resolve(rec.agentType);
-    // Fix (Task 4 fix-pass, finding 1): rec.rawReport is the copy that rode in
-    // the ledger file, already capped at RAW_REPORT_CAP_CHARS by
-    // DelegationLedger.update() on every write — formatting from it alone
-    // would understate the report's true size in formatSpecialistReport's own
-    // truncation notice for anything the completion handler had to spill to
-    // disk. When a spill file exists, read the FULL body back from disk so
-    // that notice's totals are accurate; fall back to the capped ledger copy
-    // only if the spill file itself can't be read (e.g. deleted out from
-    // under us) — a missing spill file must never fail delivery outright.
-    const spilledBody = rec.reportPath ? this.nativeHome?.readSessionArtifact(rec.reportPath) : undefined;
-    const readSucceeded = typeof spilledBody === 'string';
-    const rawBody = readSucceeded ? spilledBody : (rec.rawReport ?? '');
-    if (!specialist) return { text: preamble + rawBody };
-    // Critical fix pass 1 (external review 2026-08-13): reportPath is reused
-    // ONLY when the read two lines up actually just proved the file is still
-    // there — passing rec.reportPath through unconditionally (as before pass
-    // 1) made formatSpecialistReport treat it as truthy and skip its own
-    // write-guard, so a spill file deleted out from under us still got named
-    // in the footer as "Full report saved to: <path>".
-    //
-    // Critical fix pass 2 (2026-08-13): pass 1 stopped there, but its OWN fix
-    // still lied — when the read fails, `rawBody` above falls back to
-    // `rec.rawReport`, the ledger's copy that DelegationLedger.update() caps
-    // at RAW_REPORT_CAP_CHARS on every write. That capped copy is not the
-    // full report. Passing it as `body` with `reportPath: undefined` sent it
-    // into formatSpecialistReport's ordinary "no path yet, please spill"
-    // branch, which dutifully wrote the CAPPED copy to the exact filename
-    // the real full body might still legitimately live at — clobbering a
-    // possibly-recoverable file with a strictly worse one, and then naming
-    // that same path as "Full report saved to" once the overwrite succeeded.
-    // `bodyIsFull` tells formatSpecialistReport the truth about what `body`
-    // actually is: full (`readSucceeded`, real disk content) or, when there
-    // was never a completion-time spill at all (`!rec.reportPath`), the
-    // ledger copy that in that case genuinely IS the whole report because it
-    // was never capped in the first place. Any other case (read failed AND a
-    // spill path exists in the ledger) is neither — reportPath stays
-    // undefined AND bodyIsFull stays false, so formatSpecialistReport must
-    // neither reuse a path it can't prove is current NOR write a lesser body
-    // over one that might still be.
-    const bodyIsFull = readSucceeded || !rec.reportPath;
-    const spilled = this.formatSpecialistReport({
-      parentId: sessionId, childId: rec.childId, specialist, title: rec.title, body: rawBody, concurrentReporters,
-      reportPath: readSucceeded ? rec.reportPath : undefined,
-      bodyIsFull,
-    });
-    return { text: preamble + spilled.text, reportPath: spilled.reportPath };
   }
 
   // Background commands live in HostedShells; these are what the app's channels call.
@@ -2079,132 +1807,8 @@ export class NativeSessionHost extends EventEmitter {
     }
   }
 
-  /** Wrap a child's last message as the tool result the parent model reads.
-   *
-   *  Three jobs: say WHO reported (the parent asked for a specialist, not for
-   *  an anonymous blob of text), cap the body against what the parent can still
-   *  afford, and point somewhere real for anything that got cut. 1a's footer
-   *  named the child's own session id — nothing in this harness can Read a
-   *  transcript by session id, so a model told to "read" it hit a dead end.
-   *  Task 10 fixes that: when the cap truncates the body, the FULL
-   *  text is spilled to sessions/<slug>/specialist-reports/<childId>.report.md
-   *  (NativeHome.writeSessionArtifact, narrowed to this subdirectory — see
-   *  SPECIALIST_REPORT_SPILL_SUBDIR's own WHY — by Important 5, final review)
-   *  and the footer names that real,
-   *  Readable path instead (internalReadRoots, wired by toolWiring below, is
-   *  what lets the parent actually open it without an external_directory
-   *  ask). The untruncated case still needs SOME pointer for 1c's card
-   *  linking, so it keeps a short `[specialist session <id>]` tag.
-   *
-   *  Critical fix pass 2 (2026-08-13): `body` is not always the full report —
-   *  formatDelivery can hand this a ledger's CAPPED copy when the real spill
-   *  file can no longer be read (see `bodyIsFull` below). This method must
-   *  never write that lesser copy to the spill path (it could overwrite a
-   *  still-good full file there) and must never claim in the footer that a
-   *  path holds the full report when it does not know that to be true. */
-  private formatSpecialistReport(i: {
-    parentId: string; childId: string; specialist: SpecialistDefinition; title: string; body: string;
-    // Task 4: how many reports are landing in this parent TOGETHER — defaults
-    // to 1 (1a's foreground assumption: the parent is blocked on exactly one
-    // child). The background delivery loop (formatDelivery) passes the real
-    // pending count so simultaneous reports split the parent's headroom
-    // instead of each claiming the full single-reporter share.
-    concurrentReporters?: number;
-    // Task 10: a spill path the CALLER already knows is READABLE right now —
-    // formatDelivery passes rec.reportPath only when it just confirmed (via
-    // readSessionArtifact) that Task 4's completion-time spill is still on
-    // disk. Reusing it means this method never writes the identical bytes to
-    // the identical path a second time. Absent for the foreground path, for
-    // any background report the completion handler never had to spill, AND
-    // for a background report whose spill file WAS written but is gone by
-    // delivery time — in that case the caller deliberately omits it so this
-    // method does not blindly name a path it just failed to read.
-    reportPath?: string;
-    // Critical fix pass 2 (2026-08-13): is `body` actually the WHOLE report,
-    // or a lesser stand-in (the ledger's RAW_REPORT_CAP_CHARS-capped copy,
-    // substituted by formatDelivery when the real spill file couldn't be
-    // read)? Defaults to true — every OTHER caller (the foreground path, and
-    // background delivery whenever no completion-time spill ever happened)
-    // really does hand over the complete body. When false, this method must
-    // neither write `body` to the spill path (it would overwrite a
-    // possibly-still-good full file with a worse copy) nor claim in the
-    // footer that any path holds the full report — see the honest-shortfall
-    // branch below.
-    bodyIsFull?: boolean;
-  }): { text: string; reportPath?: string } {
-    const parent = this.live.get(i.parentId)?.session;
-    const window = parent?.contextWindowTokens ?? null;
-    const used = parent?.contextUsedTokens ?? null;
-    // Infinity = "we cannot measure the parent's occupancy" (a parent that has
-    // not completed a step, or a provider that reports no usage). That degrades
-    // to the definition's static cap — see computeReportBudget.
-    const remaining = window != null && used != null ? window - used : Infinity;
-    const budgetTokens = computeReportBudget({
-      staticCapTokens: i.specialist.reportBudgetTokens,
-      parentRemainingTokens: remaining,
-      concurrentReporters: i.concurrentReporters ?? 1,
-    });
-    const cut = truncateOutput(i.body, { maxChars: budgetTokens * APPROX_CHARS_PER_TOKEN });
-    // Same notice vocabulary every other capped tool result uses, so a cut
-    // report reads like a cut Bash/Grep result rather than a new dialect. The
-    // hint has to be in the PARENT's vocabulary — it cannot re-read this child
-    // (the session is torn down), so the advice is about the next delegation.
-    const notice = cut.truncated
-      ? composeNotice(undefined, { shown: cut.text.length, total: cut.totalChars },
-        'delegate a narrower piece of work, or ask for a shorter report')
-      : '';
-    let reportPath = i.reportPath;
-    let footer: string;
-    // Critical fix pass 2 (2026-08-13): only attempt a spill when `body` is
-    // actually the full report. Writing a lesser (capped) body to the spill
-    // path would silently downgrade whatever was already there — the exact
-    // data-loss bug this pass fixes (see the class doc comment above and
-    // formatDelivery's caller comment).
-    const bodyIsFull = i.bodyIsFull ?? true;
-    if (cut.truncated) {
-      if (!reportPath && bodyIsFull) {
-        const parentCwd = this.live.get(i.parentId)?.cwd;
-        if (this.nativeHome && parentCwd) {
-          try {
-            reportPath = this.nativeHome.writeSessionArtifact(nativeStoreSlug(parentCwd), path.join(SPECIALIST_REPORT_SPILL_SUBDIR, `${i.childId}.report.md`), i.body);
-          } catch (err) {
-            // Fix: a spill failure must degrade gracefully — the parent still
-            // gets the truncated text above, and the footer below must NEVER
-            // claim a file exists that isn't actually there
-            // (error-message-standards.md: no misleading claims).
-            log('ERROR', 'NativeSessionHost', 'failed to spill a truncated specialist report to disk — the footer will not name a file', { childId: i.childId, parentId: i.parentId, error: String(err) });
-          }
-        }
-      }
-      if (reportPath) {
-        footer = `[Truncated to fit. Full report saved to: ${reportPath} — Read it if you need the rest.]`;
-      } else if (!bodyIsFull) {
-        // Honest-shortfall branch (critical fix pass 2): the true full body
-        // is gone (a completion-time spill existed but couldn't be read back)
-        // and `body` here is only the ledger's capped copy. No write was
-        // attempted — see the `bodyIsFull` guard above — so there is no path
-        // to name. General-but-non-committal per error-message-standards.md:
-        // say plainly that the rest is unrecoverable, without naming a file
-        // or guessing why the read failed.
-        footer = '[Truncated to fit. The full report is no longer available; this is a shortened copy and the rest cannot be retrieved.]';
-      } else {
-        footer = '[Truncated to fit. The full report could not be saved to disk.]';
-      }
-    } else {
-      // 1c's card linking reads this short tag for the child's session id —
-      // deliberately NOT "full transcript:" wording, since nothing here can
-      // actually open a transcript by session id (that phrasing is now
-      // reserved for the truncated branch's real, Readable path above).
-      footer = `[specialist session ${i.childId}]`;
-    }
-    // Task 8: the header uses the child's assigned (fun) title, not the bare
-    // displayName — the role id stays alongside it either way, so the parent
-    // can always tell WHICH kind of specialist answered even though the name
-    // is per-run.
-    return {
-      text: `## Report from ${i.title} (${i.specialist.id})\n\n${cut.text}${notice}\n\n${footer}`,
-      reportPath,
-    };
+  private formatReport(input: Parameters<typeof formatSpecialistReport>[1]): { text: string; reportPath?: string } {
+    return formatSpecialistReport({ nativeHome: this.nativeHome, parent: this.live.get(input.parentId) }, input);
   }
 
   // Per-session resolved preset id (POST legacy-mapping, e.g. a stored 'chat'
@@ -2405,6 +2009,18 @@ export class NativeSessionHost extends EventEmitter {
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
     this.contextSizes = nativeHome ? new ContextSizeStore(nativeHome) : undefined;
     this.efforts = nativeHome ? new EffortStore(nativeHome) : undefined;
+    this.deliveries = new ParentDeliveries({
+      get: (sessionId) => this.live.get(sessionId),
+      has: (sessionId) => this.live.has(sessionId),
+      entryReady: (entry) => this.entryReady(entry),
+      isIdle: (sessionId) => this.isIdle(sessionId),
+      startIdlePass: (sessionId, entry) => this.startTurns(sessionId, entry, IDLE_PASS),
+      shell: (sessionId) => this.shells.get(sessionId),
+      store: this.store,
+      ledger: this.ledger,
+      nativeHome,
+      specialistCatalog: this.specialistCatalog,
+    });
     this.shells = new HostedShells({
       nativeHome,
       runningCalls: this.runningCalls,
@@ -2412,7 +2028,7 @@ export class NativeSessionHost extends EventEmitter {
       wipeUpfront: (toolCallId) => this.adminPasswordService?.wipeUpfront(toolCallId),
       isLive: (sessionId) => this.live.has(sessionId),
       changed: (event) => this.emit('shell-event', event satisfies ShellEvent),
-      notice: (sessionId, text, meta, whyDropped) => this.queueHostNotice(sessionId, text, meta, whyDropped),
+      notice: (sessionId, text, meta, whyDropped) => this.deliveries.queueHostNotice(sessionId, text, meta, whyDropped),
     });
   }
 
@@ -3030,7 +2646,7 @@ export class NativeSessionHost extends EventEmitter {
           }
         } catch (error) { log('WARN', 'NativeSessionHost', 'could not describe finalized tools', { sessionId, errorType: error instanceof Error ? error.name : 'unknown' }); }
         this.kickReadyQueue(sessionId, entry);
-        if (this.pendingDeliveryParents.has(sessionId) || this.pendingHostNotices.get(sessionId)?.length) this.kickIdleDeliveryPass(sessionId);
+        if (this.deliveries.hasWaiting(sessionId)) this.deliveries.kickIdle(sessionId);
       },
     });
   }
@@ -3455,7 +3071,7 @@ export class NativeSessionHost extends EventEmitter {
     // finished helper's or background command's report reaches the assistant mid-turn instead of after it.
     session.setDeliveryBoundary(async () => {
       if (this.live.get(sessionId) !== entry || entry.holdDeliveries || entry.quiescing) return;
-      await this.drainDeliveries(sessionId, entry, 'boundary');
+      await this.deliveries.drainDeliveries(sessionId, entry, 'boundary');
     });
     this.retainModel(sessionId, session.binding.modelId); // ref-count this model
     // Persist "Always allow" decisions for THIS session's project. The session
@@ -3470,7 +3086,7 @@ export class NativeSessionHost extends EventEmitter {
       if (event.type === 'user-message' && event.data.injected) entry.noticeReceipts = (entry.noticeReceipts ?? 0) + 1;
       if (event.type === 'user-message' && event.data.injected === 'specialist-report') {
         const meta = event.data.injectedMeta;
-        if (meta && 'childId' in meta) (entry.injectedReports ??= new Set()).add(this.reportKey(meta.childId, meta.parentToolCallId, meta.runNumber));
+        if (meta && 'childId' in meta) (entry.injectedReports ??= new Set()).add(reportKey(meta.childId, meta.parentToolCallId, meta.runNumber));
       }
       // (1) Forward NOW — not gated on disk, with live-only correlation (never mutate the source).
       this.emit('transcript-event', withLiveCompactionOperation(event, entry.compactionOperation));
@@ -3977,116 +3593,6 @@ export class NativeSessionHost extends EventEmitter {
     });
   }
 
-  /**
-   * Restart recovery — reconcile this parent's delegation ledger
-   * against reality the moment its session becomes live again. Three
-   * independent passes, each individually guarded (a bookkeeping failure here
-   * must never cost the user their session — the standing rule every other
-   * ledger call in this file already follows):
-   *
-   *  1. A record still marked 'running' whose owner process is gone really
-   *     did stop — nothing ever wrote its outcome, because the process that
-   *     would have written it is the one that died. Marked 'interrupted'
-   *     HONESTLY, never 'failed' or silently dropped: the child is an
-   *     ordinary session the user can still pick back up by its task_id.
-   *  2. A record holding a delivery LEASE (`claimedBy`) whose owner is dead
-   *     has that lease released — delegation-ledger.ts's module comment: a
-   *     claim is a lease, not a delivery, so a dead owner's lease must not
-   *     block redelivery forever (the crash-between-claim-and-injection gap,
-   *     external review 2026-08-12).
-   *  3. A record that is 'completed' and undelivered is queued via the
-   *     EXISTING delivery machinery (queueDelivery/drainDeliveries) so its
-   *     report lands at the first idle boundary after resume — this never
-   *     builds a second delivery path.
-   *
-   *  Only ever touches records whose owner FAILS isOwnerAlive — a lease or a
-   *  'running' record belonging to a still-live process (including this
-   *  process, mid-run) is left completely alone.
-   */
-  private async reconcileDelegations(parentId: string, cwd: string): Promise<void> {
-    if (!this.ledger) return;
-    let records: DelegationRecord[];
-    try {
-      records = this.ledger.listFor(cwd, parentId);
-    } catch (err) {
-      log('WARN', 'NativeSessionHost', 'reconcileDelegations: failed to read the ledger — skipping restart reconcile for this resume', { parentId, error: String((err as any)?.message ?? err) });
-      return;
-    }
-    // Card #148: a report may already be in the durable transcript even though its ledger write never
-    // landed (or the app died between the marker and the injection). Match records to the transcript's
-    // report receipts so restart neither replays a shown report nor excludes an unshown one forever.
-    let receipts: Set<string>;
-    try {
-      const events = records.some(r => r.background && !r.delivered) ? await this.store.readEventsAsync(parentId, cwd) : [];
-      receipts = new Set(events.flatMap(e => {
-        if (e.type !== 'user-message' || e.data.injected !== 'specialist-report') return [];
-        const meta = e.data.injectedMeta;
-        return meta && 'childId' in meta ? [this.reportKey(meta.childId, meta.parentToolCallId, meta.runNumber)] : [];
-      }));
-    } catch (err) {
-      // Absence is evidence only after a successful, complete transcript read.
-      log('WARN', 'NativeSessionHost', 'delivery receipt reconcile could not read transcript', { parentId, error: String(err) });
-      return;
-    }
-    let hasUndelivered = false;
-    for (const rec of records) {
-      if (rec.background && !rec.delivered && (!rec.claimedBy || !isOwnerAlive(rec.claimedBy))) {
-        try {
-          if (receipts.has(this.reportKey(rec.childId, rec.parentToolCallId, rec.runNumber))) {
-            await this.ledger.confirmDelivered(cwd, parentId, rec.childId, rec.runNumber ?? 1);
-            continue;
-          }
-          // WHY: a complete durable transcript holds no receipt, so a marker-before-injection crash left
-          // an unshown report. Never infer this from delivered=false alone.
-          if (rec.injectionAttempted) await this.ledger.update(cwd, parentId, rec.childId, { injectionAttempted: false });
-        } catch (err) {
-          log('WARN', 'NativeSessionHost', 'delivery receipt reconcile failed', { childId: rec.childId, error: String(err) });
-          continue;
-        }
-      }
-      if ((rec.status === 'running' && !isOwnerAlive(rec.owner)) ||
-          (rec.claimedBy && !isOwnerAlive(rec.claimedBy))) {
-        try {
-          // WHY: recheck the exact run/claim under lock, not this stale snapshot.
-          await this.ledger.reconcileOwner(cwd, parentId, rec);
-        } catch (err) {
-          log('WARN', 'NativeSessionHost', 'reconcileDelegations: dead-owner cleanup failed', { parentId, childId: rec.childId, error: String((err as any)?.message ?? err) });
-        }
-      }
-      // Read from the ORIGINAL snapshot, not a re-fetch — a record just
-      // marked 'interrupted' above can never also be 'completed'/'failed'
-      // here, so there is no ordering hazard in checking the pre-reconcile
-      // status.
-      //
-      // Fix (Important 4, final review): claimUndelivered's own eligibility
-      // (delegation-ledger.ts) was deliberately widened to 'completed' OR
-      // 'failed' — a dead background child still owes the parent a typed
-      // failure notice, not silence. This flag stayed 'completed'-only, so a
-      // parent whose ONLY undelivered record was 'failed' never got queued
-      // after a restart: the ledger delivery lane was skipped entirely and
-      // the failure notice never arrived, even though claimUndelivered itself
-      // was perfectly willing to hand it over once asked.
-      //
-      // Fix (external review 2026-08-13, the foreground re-delivery finding):
-      // `rec.background` gates this too, mirroring claimUndelivered's own new
-      // gate — a foreground record can sit 'completed'/'failed' + undelivered
-      // forever (delivery already happened inline as the tool result;
-      // nothing ever calls confirmDelivered on the failure branch), and
-      // that's expected, not a bug. Without this gate, reopening the
-      // conversation would call queueDelivery() for a parent whose only
-      // "undelivered" record claimUndelivered will now always refuse to
-      // claim — harmless (the kicked pass would just find nothing), but a
-      // wasted no-op turn on every resume, and untrue to this method's own
-      // "queued ... so its report lands" class comment above.
-      if (rec.background && (rec.status === 'completed' || rec.status === 'failed') && !rec.delivered) hasUndelivered = true;
-    }
-    // One call regardless of how many records are undelivered — queueDelivery
-    // just marks the parent pending and kicks a pass if it's already idle;
-    // drainDeliveries itself drains every eligible record in the ledger, not
-    // just one.
-    if (hasUndelivered) this.queueDelivery(parentId, true); // recovered at reopen: held for the user's next message
-  }
-
   /** Rebuild a live session from its stored header + events. Returns false when
    *  no native session file exists for this id (caller should fall through).
    *  `bindingOverride` (Task 6 — resume-time model selector) wins over the
@@ -4220,7 +3726,7 @@ export class NativeSessionHost extends EventEmitter {
     // there. A ledger/reconcile failure must never fail resume() itself —
     // reconcileDelegations already guards every fallible step internally, so
     // it is not wrapped in a try/catch here on top of that.
-    await this.reconcileDelegations(sessionId, cwd);
+    await this.deliveries.reconcile(sessionId, cwd);
     this.assertStartup(start);
     return true;
   }
@@ -4399,13 +3905,13 @@ export class NativeSessionHost extends EventEmitter {
           if (this.live.get(sessionId) !== entry || !this.entryReady(entry)) return;
           // A user-started turn lifts the post-Stop hold so the model reads
           // parked reports as context, not as a new turn of their own.
-          if (next !== IDLE_PASS && (entry.holdDeliveries || this.pendingDeliveryParents.has(sessionId) || this.pendingHostNotices.has(sessionId))) {
+          if (next !== IDLE_PASS && (entry.holdDeliveries || this.deliveries.hasWaiting(sessionId))) {
             // Card #148: a report that finished while earlier human messages were queued is supplied BEFORE
             // the next human dispatch (history-only), not after every queued message has run.
             const held = entry.holdDeliveries;
             entry.holdDeliveries = false;
             entry.holdFromReopen = false;
-            await this.drainDeliveries(sessionId, entry, held ? 'splice' : 'boundary');
+            await this.deliveries.drainDeliveries(sessionId, entry, held ? 'splice' : 'boundary');
             if (this.live.get(sessionId) !== entry || entry.quiescing) return;
             // Review F7: a report the splice could not hand over is no longer "held until you
             // continue" — re-push those cards (a delivered one was already pushed by its write).
@@ -4432,7 +3938,7 @@ export class NativeSessionHost extends EventEmitter {
         // Stop pressed during this pass: leave reports parked, but never park
         // submitted user messages. A notice pass can receive sends while awaiting.
         const drainedVersion = entry.deliveryVersion;
-        if (!entry.holdDeliveries && !entry.quiescing) await this.drainDeliveries(sessionId, entry, 'turn');
+        if (!entry.holdDeliveries && !entry.quiescing) await this.deliveries.drainDeliveries(sessionId, entry, 'turn');
         if (this.live.get(sessionId) !== entry || entry.quiescing) return;
         // WHY: a completion that arrived during the final await could not wake this still-in-flight owner.
         // Revisit only for NEW arrivals, never for an unchanged failed report (no busy-spin).
@@ -4443,414 +3949,6 @@ export class NativeSessionHost extends EventEmitter {
       }
     } finally {
       entry.inFlight = false;
-    }
-  }
-
-  /** The idle-boundary delivery pass: drains both the durable ledger lane and
-   *  the in-memory fallback lane for `sessionId` until neither has anything
-   *  left, or a destroy() race stops the pass early. Split out of runTurns so
-   *  the "no throw escapes, inFlight always clears" guarantee at that
-   *  function's try/finally applies here as a BACKSTOP even though every
-   *  ledger call below is already individually guarded — belt AND suspenders,
-   *  not either/or: the per-call guards are what let a broken ledger lane
-   *  still fall through to the fallback lane in the SAME pass (see below);
-   *  the outer finally is what protects against a throw from anywhere this
-   *  function didn't anticipate. */
-  /** `mode` — 'turn': each notice is a real model turn (runNotice); 'splice':
-   *  each notice is written into history and the transcript with NO model
-   *  call (spliceNotice) — the post-Stop path, run right before the user's
-   *  next message so the model reads the reports as that message's context. */
-  private deliverNotice(entry: LiveEntry, mode: 'turn' | 'splice' | 'boundary', text: string, meta?: InjectedMeta): Promise<void> {
-    // 'boundary' (card #148): history-only, inside the active driver's completed-response / tool-batch
-    // gap. Active continuation, not a Stop-held splice and never a reentrant turn.
-    return mode === 'turn' ? entry.session.runNotice(text, meta) : entry.session.spliceNotice(text, meta);
-  }
-
-  private async drainDeliveries(sessionId: string, entry: LiveEntry, mode: 'turn' | 'splice' | 'boundary'): Promise<void> {
-    // WHY: a notice turn also reaches a response/tool boundary and may splice OTHER results before a human
-    // correction; items being injected are removed/marked first, so they cannot consume themselves.
-    const outerDrain = entry.deliveryDraining;
-    if (outerDrain && mode !== 'boundary') return;
-    entry.deliveryDraining = true;
-    try {
-      let version: number | undefined;
-      do {
-        version = entry.deliveryVersion;
-        await this.drainDeliveriesInner(sessionId, entry, mode);
-      } while (this.live.get(sessionId) === entry && !entry.holdDeliveries && !entry.quiescing && entry.deliveryVersion !== version);
-    } finally { entry.deliveryDraining = outerDrain; }
-  }
-
-  private async drainDeliveriesInner(sessionId: string, entry: LiveEntry, mode: 'turn' | 'splice' | 'boundary'): Promise<void> {
-    if (!this.entryReady(entry)) return; // park before any durable claim/injection stamp
-    // Plan 1b Task 8: plain-text host notices drain FIRST, unconditionally —
-    // no `this.ledger` gate, since this lane exists whether or not a
-    // NativeHome/ledger was ever wired (see pendingHostNotices' own WHY).
-    // Same destroy()-race shape as the ledger loop below: recheck liveness
-    // before AND after the injecting await, and leave the text in place
-    // (don't shift it off) on either a destroy race or a genuine runNotice
-    // failure, so the next idle boundary retries it.
-    const notices = this.pendingHostNotices.get(sessionId);
-    if (notices) {
-      while (notices.length > 0) {
-        if (this.live.get(sessionId) !== entry || !this.entryReady(entry) || entry.holdDeliveries || entry.quiescing) break;
-        // D8: every shell notice already queued goes out as ONE turn — each
-        // runNotice is a full model turn over the whole conversation, so three
-        // builds finishing during one busy turn must not cost three turns.
-        // Any other notice keeps its one-per-turn shape.
-        const head = notices[0];
-        // A still-running mark (2026-09-16) is only true while the run is
-        // still running: one that finished while the mark waited behind a
-        // busy turn is dropped here — its finished notice, queued behind it,
-        // says the truth. Otherwise the model would be told "still running"
-        // right above a card that already says it exited, and answer it.
-        if (head.meta?.kind === 'shell-running') {
-          const reg = this.shells.get(sessionId);
-          if (!head.meta.runs.some((r) => reg?.get(r.shellId)?.status === 'running')) { notices.shift(); continue; }
-        }
-        const headKind = head.meta?.kind;
-        const batched = headKind === 'shell' || headKind === 'shell-running';
-        const batch = batched ? notices.filter((n) => n.meta?.kind === headKind) : [head];
-        const text = batch.map((n) => n.text).join('\n\n');
-        const meta: InjectedMeta | undefined = headKind === 'shell'
-          ? { kind: 'shell', runs: batch.flatMap((n) => (n.meta?.kind === 'shell' ? n.meta.runs : [])) }
-          : headKind === 'shell-running'
-            ? { kind: 'shell-running', runs: batch.flatMap((n) => (n.meta?.kind === 'shell-running' ? n.meta.runs : [])) }
-            : head.meta;
-        // Card #148: claim BEFORE awaiting. The driver's nested safe boundary may consume newer notices,
-        // but never the batch being injected (one injection owner).
-        for (const n of batch) { const i = notices.indexOf(n); if (i >= 0) notices.splice(i, 1); }
-        const receiptsBefore = entry.noticeReceipts;
-        try {
-          await this.deliverNotice(entry, mode, text, meta);
-        } catch (err) {
-          // Only a provably uninjected batch goes back; an observed injection is never replayed.
-          if (entry.noticeReceipts === receiptsBefore && this.live.get(sessionId) === entry) {
-            const pending = this.pendingHostNotices.get(sessionId) ?? [];
-            pending.unshift(...batch);
-            this.pendingHostNotices.set(sessionId, pending);
-          }
-          log('WARN', 'NativeSessionHost', 'host notice delivery failed — uninjected notices stay pending for the next boundary', { sessionId, error: String((err as any)?.message ?? err) });
-          break;
-        }
-        if (this.live.get(sessionId) !== entry) break; // destroy raced the notice itself
-      }
-      if (notices.length === 0 && this.pendingHostNotices.get(sessionId) === notices) this.pendingHostNotices.delete(sessionId);
-    }
-    // WHY (spec §3, Task 4; card #148): background completions inject as a synthetic user-role
-    // turn at an idle boundary, or are spliced history-only at the driver's safe gaps (appended at
-    // the tail, never inside a stream, tool run or call/result group: role alternation + the local
-    // prompt cache prefix both depend on that). A claim is a LEASE: delivered flips
-    // only after the injected turn has run. A crash between claim and
-    // injection leaves a dead-owner lease that Task 9's reconcile releases —
-    // the report is re-delivered after restart, never lost. Guarded on
-    // `pendingDeliveryParents.has(sessionId)` first (cheap, in-memory) so this
-    // never pays for a ledger read on the common case (a session with no
-    // specialists, ever).
-    if (this.ledger && this.pendingDeliveryParents.has(sessionId)) {
-      // Snapshotted ONCE, before the pass starts: every report drained in
-      // THIS pass shares the parent's headroom together, so each is formatted
-      // as if all of them are landing at once — not optimistically
-      // re-measured smaller after an earlier one in the SAME pass has already
-      // been confirmed delivered (the 1a arithmetic pin: computeReportBudget
-      // splits headroom across CONCURRENT reporters, and everything queued
-      // here became concurrent the moment it queued while the parent was busy).
-      // Counts only 'completed' records: a 'failed' record's notice is a
-      // short, fixed string built straight from failureText in formatDelivery
-      // — it never goes through formatSpecialistReport's budget math, so it
-      // isn't a "reporter" competing for headroom in the sense this count means.
-      // Includes the in-memory fallback lane's own 'completed' entries for
-      // this parent — those are just as much competing
-      // for the same headroom in this pass as a ledger-backed one is.
-      //
-      // Fix (Task 4 fix pass 4, Finding 5): `this.ledger.listFor(...)` reads
-      // the sidecar file straight off disk (NativeHome.readJson) and CAN
-      // throw on a real I/O error (anything but ENOENT rethrows — see its
-      // own comment) — unlike every ledger call inside the while loop below,
-      // this one was unguarded, so a throw here escaped this whole function
-      // before the loop even started, with nothing to log it: not a wedge
-      // (runTurns' outer finally still clears inFlight) and not a lost
-      // report (the pending flag is untouched, so the next idle boundary
-      // retries) — but silent, unlike every other ledger failure in this
-      // file. Guarded here the same way: log, then degrade to the
-      // single-reporter default rather than let a purely cosmetic budget
-      // computation abort a delivery pass that could otherwise still
-      // succeed via claimUndelivered/takeInMemoryFallback below.
-      let concurrentReporters = 1;
-      try {
-        const fallbackCompletedForParent = [...this.inMemoryFallback.values()]
-          .filter((e) => e.parentId === sessionId && e.rec.status === 'completed').length;
-        concurrentReporters = Math.max(1, fallbackCompletedForParent + this.ledger.listFor(entry.cwd, sessionId)
-          .filter((d) => d.status === 'completed' && !d.delivered).length);
-      } catch (err) {
-        log('WARN', 'NativeSessionHost', 'failed to compute concurrentReporters for this delivery pass — defaulting to 1 (a report may be formatted as if it were the only one landing)', { sessionId, error: String((err as any)?.message ?? err) });
-      }
-      // ONE loop drains both lanes: the ledger (durable, tried first every
-      // iteration) and the in-memory fallback (Task 4 fix-pass 2 — tried only
-      // once the ledger has nothing left to claim). A single loop, rather
-      // than two sequential ones, is what keeps every `break` below reaching
-      // the SAME `entry.inFlight = false` at the bottom — an early `return`
-      // here would leave a session permanently stuck "in flight".
-      while (this.pendingDeliveryParents.has(sessionId)) {
-        if (this.live.get(sessionId) !== entry || !this.entryReady(entry) || entry.quiescing || entry.holdDeliveries) break;
-        const claimVersion = entry.deliveryVersion;
-        // Fix: claimUndelivered itself can throw under the
-        // exact systemic failure (disk full, corrupt sidecar, lock
-        // exhaustion) the in-memory fallback lane exists to survive — and it
-        // runs at the TOP of every iteration, before the fallback lane below
-        // gets a turn. Guarding it here (rather than leaving it unguarded, as
-        // it was pre-fix) is what stops that throw from both wedging the
-        // session (now also backstopped by runTurns' outer finally) AND, more
-        // subtly, from stranding a report already sitting safely in
-        // `inMemoryFallback` by never letting this pass reach it. Treat "the
-        // ledger threw" the same as "the ledger has nothing claimable this
-        // iteration" — `rec` stays null and control falls through to the
-        // fallback lane below in the SAME iteration.
-        let rec: DelegationRecord | null = null;
-        let claimFailed = false;
-        try {
-          rec = await this.ledger.claimUndelivered(entry.cwd, sessionId);   // lease, not delivery
-        } catch (err) {
-          claimFailed = true;
-          log('WARN', 'NativeSessionHost', 'claimUndelivered failed — falling back to the in-memory lane for this pass', { sessionId, error: String((err as any)?.message ?? err) });
-        }
-        if (rec) {
-          // Fix (Task 4 fix-pass, finding 3): destroy() (direct, or via
-          // destroyAll() at app shutdown, which has no in-flight gate) can
-          // land in the gap between any of this loop's awaits. destroy() sets
-          // no "destroyed" flag anything here checks — it aborts the stream
-          // and removeAllListeners()s the session (THAT is what actually
-          // stops transcript appends being persisted), then drops it from
-          // `this.live`. So `entry` can go on being a perfectly usable,
-          // callable object pointing at an orphaned session that no longer
-          // persists or emits anything — runNotice() on it would resolve
-          // normally, having shown the report to nobody. The sibling
-          // queue-drain loop above guards the exact same race with
-          // `this.live.get(sessionId) !== entry`; this recheck is that same
-          // guard, run before every remaining step so a destroy mid-delivery
-          // releases the claimed lease (leaving the record claimable again
-          // for the next real delivery pass) instead of either silently
-          // confirming a report nobody saw or losing the lease forever.
-          if (this.live.get(sessionId) !== entry || !this.entryReady(entry) || entry.quiescing || entry.holdDeliveries) {
-            await this.releaseClaimSafely(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId);
-            break;
-          }
-          // Card #148: this live generation already witnessed the genuine injection (both bookkeeping
-          // writes failed earlier). Retry the confirmation only, never the model request.
-          if (entry.injectedReports?.has(this.reportKey(rec.childId, rec.parentToolCallId, rec.runNumber))) {
-            try { await this.ledger.confirmDelivered(entry.cwd, sessionId, rec.childId, rec.runNumber ?? 1); this.clearFallbackForRun(sessionId, rec); continue; }
-            catch (err) {
-              log('WARN', 'NativeSessionHost', 'confirmation retry for an already-injected report failed', { childId: rec.childId, error: String(err) });
-              await this.releaseClaimSafely(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId); break;
-            }
-          }
-          // Fix pass 5: stamp the durable "about to inject" marker strictly
-          // BEFORE calling runNotice() — never after. HarnessSession.beginTurn
-          // (harness-session.ts) emits the transcript event SYNCHRONOUSLY,
-          // before its own first await, so by the time runNotice()'s
-          // returned promise has even begun its async work the injection has
-          // either already happened or (only its re-entrancy guard, which
-          // cannot fire here — this loop only calls runNotice() at an idle
-          // boundary) never will. This is what lets claimUndelivered tell a
-          // claim that never reached runNotice() apart from one that did.
-          //
-          // If THIS write itself throws, we can't learn afterward whether it
-          // committed (see markInjectionAttempted's own comment for the full
-          // reasoning) — logged, and deliberately NOT treated as a reason to
-          // abandon this delivery attempt: proceeding to runNotice() anyway.
-          // Tracked so the catch below can say something TRUE about whether
-          // a later failure is retryable, instead of assuming it always is
-          // (final-review fix — see that catch's own comment).
-          let injectionMarkerStamped = true;
-          try {
-            await this.ledger.markInjectionAttempted(entry.cwd, sessionId, rec.childId, rec.runNumber ?? 1);
-          } catch (err) {
-            injectionMarkerStamped = false;
-            log('WARN', 'NativeSessionHost', 'markInjectionAttempted failed — proceeding with delivery anyway; see markInjectionAttempted\'s own comment for the residual duplicate risk this can leave', { childId: rec.childId, parentId: sessionId, error: String((err as any)?.message ?? err) });
-          }
-          try {
-            const delivery = this.formatDelivery(sessionId, entry.cwd, rec, concurrentReporters);
-            // Task 10: a NEWLY-created truncation-time spill (delivery.reportPath
-            // absent from the claimed record) gets recorded in the ledger too —
-            // own try/catch, log-only: a bookkeeping failure here must never
-            // block the delivery itself, which already has the right path in
-            // hand for THIS injection either way.
-            if (delivery.reportPath && delivery.reportPath !== rec.reportPath) {
-              try {
-                await this.ledger.update(entry.cwd, sessionId, rec.childId, { reportPath: delivery.reportPath });
-              } catch (err) {
-                log('WARN', 'NativeSessionHost', 'failed to record a truncation-time spill path in the ledger', { childId: rec.childId, parentId: sessionId, error: String((err as any)?.message ?? err) });
-              }
-            }
-            if (this.live.get(sessionId) !== entry || !this.entryReady(entry) || entry.quiescing || entry.holdDeliveries) {
-              // WHY: retain known-unstarted cleanup across failed/commit-then-throw writes;
-              // unlike an attempted delivery, this exact claim is safe to retry.
-              try { await this.ledger.cancelUnstartedInjection(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId); }
-              catch (error) {
-                log('WARN', 'NativeSessionHost', 'unstarted report rollback pending — will retry on the next ledger write', { sessionId, childId: rec.childId, error: String(error) });
-              }
-              this.queueDelivery(sessionId);
-              break;
-            }
-            await this.deliverNotice(entry, mode, delivery.text, {
-              // Header data for the renderer's compact SpecialistReportCard —
-              // from the ledger record, the same source formatDelivery's prose
-              // is written from, so header and body can never disagree.
-              childId: rec.childId, title: rec.title, agentType: rec.agentType,
-              description: rec.description, status: rec.status === 'failed' ? 'failed' : 'completed',
-              ...(rec.steps !== undefined ? { steps: rec.steps } : {}),
-              parentToolCallId: rec.parentToolCallId,
-              runNumber: rec.runNumber ?? 1,
-            });
-            // Recheck AGAIN: destroy() can land during the runNotice() await
-            // itself (no throw, per the WHY above), so confirmDelivered must
-            // never be reached on a session that stopped being live while the
-            // notice was in flight.
-            if (this.live.get(sessionId) !== entry) {
-              await this.releaseClaimSafely(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId);
-              break;
-            }
-            await trackWrite(entry.handoffChildDrains ??= new Set(), this.ledger.confirmDelivered(entry.cwd, sessionId, rec.childId, rec.runNumber ?? 1)); // only now is it delivered. WHY (card #266): destroyEntry awaits this set, so a quit cannot drop the flag and re-deliver on resume
-            // A ledger write CAN still land after all — the in-memory
-            // fallback only exists for the window where
-            // it didn't; clean up any leftover entry for the same run so it
-            // can never be double-delivered by the fallback lane below.
-            this.clearFallbackForRun(sessionId, rec);
-            continue; // more ledger records may remain — try the ledger again before falling to the fallback lane
-          } catch (err) {
-            // Fix: releaseClaimSafely (not a bare await)
-            // — this catch already fires from a genuine failure (runNotice or
-            // confirmDelivered threw); a SECOND throw from the release call
-            // itself must not escape and skip the `break` below, which is
-            // what lets the fallback lane still run this same pass.
-            // Card #148: when no injection was observed, the failure was provably before injection
-            // (formatting, spill, marker): put the report back instead of excluding it forever.
-            // Never clear after an observed injection or an ambiguous confirmation failure.
-            if (this.live.get(sessionId) === entry && !entry.injectedReports?.has(this.reportKey(rec.childId, rec.parentToolCallId, rec.runNumber))) {
-              try { await this.ledger.cancelUnstartedInjection(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId); }
-              catch (releaseError) { log('WARN', 'NativeSessionHost', 'pre-injection marker release failed', { error: String(releaseError) }); }
-            }
-            await this.releaseClaimSafely(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId);
-            // Final-review fix: this used to unconditionally say "will retry
-            // at the next idle boundary". That was false in the dominant
-            // case — markInjectionAttempted (above) durably stamps
-            // injectionAttempted BEFORE runNotice() is ever called, and
-            // claimUndelivered's eligibility filter (delegation-ledger.ts)
-            // excludes any record with injectionAttempted set, no matter
-            // what releaseClaimSafely just did to the lease. Once that
-            // marker landed, THIS record can never be reclaimed again — the
-            // release above only frees a lease nothing is allowed to grab.
-            // The message now says what's actually true given whether the
-            // marker write above succeeded; it is internal-log-only, but
-            // it's exactly the line a future session would trust while
-            // debugging a "report never arrived" complaint.
-            const retryNote = injectionMarkerStamped
-              ? 'the injection marker was already stamped before this failure, so claimUndelivered will never reclaim this record again — this report will not be retried'
-              : 'markInjectionAttempted itself failed above, so this record MAY still be reclaimed at the next idle boundary (not guaranteed — see markInjectionAttempted\'s own comment on the ambiguity when its own write fails)';
-            log('WARN', 'NativeSessionHost', `background specialist delivery failed — ${retryNote}`, { childId: rec.childId, parentId: sessionId, error: String((err as any)?.message ?? err) });
-            break;
-          }
-        }
-        // Ledger has nothing more claimable this pass — second-choice lane:
-        // a report whose completion write never landed on disk still needs
-        // to reach the parent THIS session (see inMemoryFallback's own WHY
-        // for what that guarantees and what it genuinely does not).
-        //
-        // WHY: unknown write outcomes must not bypass durable attempt markers.
-        // An unreadable sidecar defers this lane, retaining both copy and wake-up.
-        let fallback: ReturnType<NativeSessionHost['takeInMemoryFallback']>;
-        try { fallback = this.takeInMemoryFallback(sessionId); }
-        catch (error) {
-          log('WARN', 'NativeSessionHost', 'fallback outcome readback failed — deferring delivery', { sessionId, error: String(error) });
-          break;
-        }
-        // WHY: an unreadable ledger is not an empty queue. Retain its wake-up
-        // for the next ordinary idle boundary, without spinning on failed storage.
-        if (!fallback) {
-          // A completion queued while the empty claim awaited owns a NEW hint: look again.
-          if (!claimFailed && entry.deliveryVersion !== claimVersion) continue;
-          if (!claimFailed) this.pendingDeliveryParents.delete(sessionId);
-          break;
-        }
-        // Same destroy()-race guard as the ledger path above; Stop/quiesce during the awaited claim
-        // also means this copy must not be consumed (it is the only one).
-        if (this.live.get(sessionId) !== entry || entry.holdDeliveries || entry.quiescing) {
-          this.restoreFallback(sessionId, fallback.rec); // put it back — never delivered, so never drop it
-          break;
-        }
-        if (entry.injectedReports?.has(this.reportKey(fallback.childId, fallback.rec.parentToolCallId, fallback.rec.runNumber))) continue;
-        try {
-          // Task 10: no ledger persistence attempt here for a newly-spilled
-          // reportPath — unlike the claimed-record path above, `fallback.rec`
-          // has no live ledger row in a deliverable state to attach it to (see
-          // this lane's own WHY, right above); the correct path is still what
-          // lands in THIS injection's footer either way.
-          // WHY no meta (as before card #148): passing it would make the chat draw this report as the helper-report
-          // card instead of plain text — a visible change. This lane takes the only copy before injecting, so it
-          // needs no injection witness of its own.
-          await this.deliverNotice(entry, mode, this.formatDelivery(sessionId, entry.cwd, fallback.rec, concurrentReporters).text);
-          if (this.live.get(sessionId) !== entry) {
-            // destroy() landed mid-notice: runNotice on a torn-down session
-            // resolves normally without showing the report to anyone (same
-            // "no throw" shape the ledger path's own recheck guards against)
-            // — put the entry back so a later pass can still try.
-            this.restoreFallback(sessionId, fallback.rec);
-            break;
-          }
-          // Delivered — this was the ONLY copy (nothing durable backs it), so
-          // it is intentionally NOT put back. There is no confirmDelivered to
-          // call: there is no ledger record in a deliverable state for it.
-        } catch (err) {
-          // Delivery genuinely failed (not a destroy race) — put it back so
-          // the next idle boundary retries it, same as the ledger path's
-          // releaseClaim.
-          this.restoreFallback(sessionId, fallback.rec);
-          log('WARN', 'NativeSessionHost', 'in-memory fallback specialist delivery failed — will retry at the next idle boundary', { childId: fallback.childId, parentId: sessionId, error: String((err as any)?.message ?? err) });
-          break;
-        }
-      }
-    }
-    // No `entry.inFlight = false` here — that guarantee now lives ONLY in
-    // runTurns' outer try/finally (the whole point of this fix pass: one
-    // control-flow guarantee, not a statement duplicated at every function
-    // that happens to precede it).
-  }
-
-  /** Best-effort release of a delivery-claim lease: swallows a throw from the
-   *  ledger itself rather than letting it propagate.
-   *
-   *  WHY this needs to exist — NOT what an earlier version of this comment
-   *  claimed. All three call sites in drainDeliveries `break` UNCONDITIONALLY
-   *  right after calling this, regardless of whether the release itself
-   *  succeeds: every one of them exits the delivery `while` loop outright: the
-   *  fallback lane is only ever reached through the DIFFERENT branch at the
-   *  top of that loop (where `rec` came back null), never by falling through
-   *  from here. And runTurns' own outer try/finally already
-   *  guarantees `entry.inFlight` clears even if this were a bare, unguarded
-   *  `await this.ledger.releaseClaim(...)`. So this helper is not load-bearing
-   *  for either of those.
-   *
-   *  What it DOES earn its place for: every other ledger call in this file
-   *  logs its own failure on the way out (recordDelegationStart,
-   *  runDelegation, spawnSpecialist above). Without this wrapper, a
-   *  releaseClaim failure would be the one ledger call in the file that fails
-   *  SILENTLY — the throw would propagate out of drainDeliveries and then out
-   *  of runTurns with nothing left to log it, and it would never even surface
-   *  as a rejection for anything to notice: startTurns resolves
-   *  `entry.running` on rejection too (`.then(resolve, resolve)`), so
-   *  the error would vanish with no record anywhere, not even a delayed one.
-   *  Not releasing leaves the lease claimed by this (live) session's owner
-   *  marker, so claimUndelivered won't reclaim it until this session dies
-   *  (Task 9's dead-owner reconcile) or a later pass recognizes it as this
-   *  same process's own stale lease (fix pass 4's self-claim branch in
-   *  claimUndelivered) — an honest degradation, not a silent one; logged here
-   *  so it's actually visible. */
-  private async releaseClaimSafely(parentCwd: string, parentId: string, childId: string, expectedClaimId?: string): Promise<void> {
-    try {
-      // WHY: an outgoing generation must not release a replacement's newer lease.
-      await this.ledger?.releaseClaim(parentCwd, parentId, childId, expectedClaimId);
-    } catch (err) {
-      log('WARN', 'NativeSessionHost', 'releaseClaim failed — the delivery lease may stay held until owner-liveness reconcile releases it', { parentId, childId, error: String((err as any)?.message ?? err) });
     }
   }
 
@@ -4902,8 +4000,8 @@ export class NativeSessionHost extends EventEmitter {
       // WHY: a report queued while the summary held the idle slot has no
       // runTurns tail to wake it; give pending deliveries an idle pass now.
       if (this.live.get(sessionId) === entry &&
-          (this.pendingDeliveryParents.has(sessionId) || (this.pendingHostNotices.get(sessionId)?.length ?? 0) > 0)) {
-        this.kickIdleDeliveryPass(sessionId);
+          this.deliveries.hasWaiting(sessionId)) {
+        this.deliveries.kickIdle(sessionId);
       }
     }
   }
@@ -5613,8 +4711,7 @@ export class NativeSessionHost extends EventEmitter {
     // racing one).
     await this.destroyChildrenOf(sessionId);
     if (entry?.handoffChildDrains?.size) await Promise.all([...entry.handoffChildDrains]);
-    // WHY (R-4): a waiting report's id outlived its chat; cleared after children (they may queue one); reopen re-queues it from the ledger
-    this.pendingDeliveryParents.delete(sessionId);
+    this.deliveries.forgetReports(sessionId);
     if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
     // De-register from the parent's child set (this session IS a child when
@@ -5652,19 +4749,7 @@ export class NativeSessionHost extends EventEmitter {
     // Card #342 (review F5): the size is on disk; a reopen reads it from there.
     this.contextModeFor.delete(sessionId);
     this.effortFor.delete(sessionId);
-    // Fix: drop any in-memory fallback reports still
-    // queued for this parent. They can only ever be delivered by THIS
-    // parent's own runTurns idle boundary (drainDeliveries reads
-    // `this.live.get(sessionId)`, which is now gone) — leaving them in the
-    // map after the parent is torn down would hold a full specialist report
-    // in memory forever for a session that is never coming back to read it.
-    for (const [childId, fb] of this.inMemoryFallback) {
-      if (fb.parentId === sessionId) this.inMemoryFallback.delete(childId);
-    }
-    // Plan 1b Task 8: same reasoning as inMemoryFallback above — a host notice
-    // is keyed directly by the PARENT id it's queued for, so if THIS destroy()
-    // is tearing down that parent, nothing is ever coming back to read it.
-    this.pendingHostNotices.delete(sessionId);
+    this.deliveries.forget(sessionId);
     // Drop per-session runtime state so it can't leak and so a destroy→resume of
     // the SAME sessionId within one app run starts clean: the in-memory
     // remembered rules fall back to the disk record (never carried across a
@@ -5727,15 +4812,7 @@ export class NativeSessionHost extends EventEmitter {
       catch (err) { log('WARN', 'NativeSessionHost', 'destroy on quit failed', { sessionId: id, error: String(err) }); }
     }
     await this.shells.closeAll();
-    // Fix: belt-and-suspenders sweep on top of the
-    // per-session cleanup destroy() now does above. Covers the one case that
-    // loop can't: a fallback entry whose parent's destroy() already ran
-    // BEFORE spawnSpecialistBackground's async `.then` handler got around to
-    // stashing the report (the parent left `this.live` first, so destroy()'s
-    // own cleanup found nothing for it yet). App shutdown is exactly the
-    // moment such a stray entry can never be delivered anyway, so clearing
-    // the whole map here is correct, not just convenient.
-    this.inMemoryFallback.clear();
+    this.deliveries.clearFallbacks();
     await this.store.flushAll();
     // Tear down every pooled MCP server connection HERE too. Without this, an
     // MCP server's spawned subprocess (e.g. a stdio server) would outlive the
