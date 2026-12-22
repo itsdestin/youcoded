@@ -358,7 +358,7 @@ export class LocalSkillProvider {
     const marketplaceEntry = entry as any;
 
     // Decided here, from what is on disk and listed right now: no screen can skip the question.
-    const asks = confirmed ? undefined : this.needsOk(id, marketplaceEntry);
+    const asks = confirmed ? undefined : await this.needsOk(id, marketplaceEntry);
     if (asks) return { ok: false, needsOk: asks };
 
     if (entry.type === 'prompt') {
