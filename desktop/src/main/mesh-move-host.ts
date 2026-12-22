@@ -29,6 +29,8 @@ export interface MoveHostDeps {
   modelsFor(runtime: string): Promise<HostModels>;
   /** The scratch folder a talk-only chat runs in (created if needed): ONE shared folder for every talk-only chat, `<userData>/talk-only/shared`, inside the app's own data folder (the chat id is ignored). Never the person's home folder. */
   talkOnlyDir?(chat: string): Promise<string>;
+  /** Resolves false when the session just started for this conversation exited before it was up (main/first-start.ts). */
+  cameUp?(conversationId: string): Promise<boolean>;
   /** The account's sign-in state ('signed-in' | 'signed-out' | 'not-installed' | 'unknown'). */
   claudeSignIn(): Promise<string>;
 }
@@ -79,6 +81,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       return null;
     },
     signInRefusal,
+    cameUp: async (conversationId) => (await d.cameUp?.(conversationId)) ?? true,
     async startSession(a) {
       if (sessionOf(a.chat)) return true;
       // WHY (live bug: a second process on one conversation was possible): this device's own window may have started the chat a moment ago and not yet been registered as its session. Never start a second one beside it.
@@ -98,6 +101,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
         const cwd = a.talkOnly ? await d.talkOnlyDir!(a.chat) : a.cwd!;
         await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: false, provider: native ? 'native' : 'claude', resumeSessionId: a.sessionId, meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
       } catch { return false; /* benign: the caller logs that the chat did not start and leaves it this device's */ }
+      // WHY: see first-start.ts. A program that exits at once is answered "cannot start", so the chat goes back.
+      if (!native && (await d.cameUp?.(a.sessionId)) === false) return false;
       return sessionOf(a.chat) !== null;
     },
   };

@@ -50,6 +50,7 @@ import { talkOnlyNote } from './mesh/talk-only-words';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { reportFailure } from './report-failure';
 import { makeMoveHost, signInForTakeover } from './mesh-move-host';
+import { FirstStarts } from './first-start';
 import { adoptChatModes, launchModesOf, rememberChatMode } from './chat-modes';
 import { SessionModeTrust } from './persisted-mode';
 import { prepareFastSettings } from './launch-fast-settings';
@@ -738,6 +739,7 @@ export function registerIpcHandlers(
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
+    if (info.provider === 'claude' && opts.resumeSessionId) firstStarts.expect(info.id, opts.resumeSessionId);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
     if (info.provider !== 'native' && info.provider !== 'shell') {
       modeTrust.start(info.id, info.permissionMode ?? null, !!info.skipPermissions || info.permissionMode === 'bypass', modeUnread);
@@ -1197,6 +1199,7 @@ export function registerIpcHandlers(
   // Forward session exit events — exitCode is piped through to the renderer
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
+    firstStarts.ended(sessionId, exitCode);
     chatOnlyModes.delete(sessionId);
     modeTrust.end(sessionId);
     startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId);
@@ -1475,6 +1478,8 @@ export function registerIpcHandlers(
   const nativeExited = new Set<string>();
   const admittedResumes = new Set<string>();
   const awaitingFirstResumeHook = new Set<string>();
+  /** Did a resumed session come up? A chat that moved here and exits at once is given back (first-start.ts). */
+  const firstStarts = new FirstStarts();
   /** Control-log writes that wait for a Claude Code session's first SessionStart report (see startSession). */
   const startAfter = new Map<string, () => Promise<void>>();
   /** Chats that started again and still need their own effort / Fast mode typed in (desktop id -> conversation id), done at the first SessionStart report. */
@@ -2204,6 +2209,7 @@ export function registerIpcHandlers(
       if (hookEventName === 'SessionStart') {
         if (resumedWithOwnModes.delete(desktopId)) { /* launched with its own modes: nothing to do */ } else void adoptChatModes(desktopId, claudeId).catch((e) => log('ERROR', 'IPC', 'could not move a new chat\'s effort / Fast mode to its own id', { error: String(e) }));
       }
+      if (hookEventName === 'SessionStart') firstStarts.up(desktopId);
       if (hookEventName === 'SessionStart') { const after = startAfter.get(desktopId); if (after) { startAfter.delete(desktopId); void after().catch((e) => log('ERROR', 'IPC', 'could not write the talk-only entry after the chat started', { error: String(e) })); } }
       // WHY (reviewer round 5, talk-only backstop): a talk-only chat must stay on its own conversation id; a new one means rows would land under the scratch folder and reach no other device. End it (loudly), never remap it.
       if (hookEventName === 'SessionStart' && current && current !== claudeId && sessionManager.isTalkOnly(desktopId)) { sessionManager.endTalkOnlyDiverged(desktopId); return; }
@@ -2717,6 +2723,7 @@ export function registerIpcHandlers(
     // and the old tab waits out its whole linger (2.7 s) before the words are carried.
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,
     createSession: (opts) => createSession(null, opts),
+    cameUp: (conversationId) => firstStarts.outcome(conversationId),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
     talkOnlyDir: talkOnlyScratchDir,
     // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over

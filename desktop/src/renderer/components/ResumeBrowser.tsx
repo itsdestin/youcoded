@@ -45,6 +45,7 @@ import { ProjectName } from './ProjectName';
 import { SignInHere } from './mesh/MoveChat';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, type MeshPrompt } from './MeshChatBits';
 import { reportFailure } from '../utils/report-failure';
+import { confirmStarted } from './mesh/confirm-started';
 
 // ── The conversation preview panel (2026-09-10) ─────────────────────────────
 // Every decision below is an answered review-deck step, not a default. Five
@@ -1338,6 +1339,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
     setMeshPrompt(null);
     if (await resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume)) {
+      confirmStarted({ chatId: p.fact.chatId }, r.sessionId);
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId)); else onClose();
     }
   };

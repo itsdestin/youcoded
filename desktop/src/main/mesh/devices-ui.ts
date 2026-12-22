@@ -21,6 +21,7 @@ import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenCha
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
+import { moveHost } from './move-bridge';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -316,6 +317,18 @@ export class MeshDevicesUi {
    * Safe to repeat: a chat that is already this device's answers ok. The engine's named refusals become named reasons (never a guessed cause, error-message-standards).
    * WHY `knowing: true`: the person pressed the button on a screen that said the other device is off, so the engine does not ask again.
    */
+  /** chat -> the device "Continue here" last took it from (only while that device was on). */
+  readonly #cameFrom = new Map<string, string>();
+  /** The window started the chat it brought here: did it come up? Same give-back as a talk-only start that fails (below). */
+  private async confirmStart(chatId: string, sessionId: string): Promise<MeshContinueResult> {
+    const up = (await moveHost()?.cameUp?.(sessionId)) ?? true;
+    const from = this.#cameFrom.get(chatId); this.#cameFrom.delete(chatId);
+    if (up) return { ok: true, sessionId };
+    // WHY `error` when it could not be given back: the chat stays on this device, so no sentence about "that device" would be true
+    if (from && !(await this.#svc.moveChatTo(from, chatId)).ok) return fail('error');
+    return fail('cannot-start');
+  }
+
   async continueHere(req: MeshContinueRequest): Promise<MeshContinueResult> {
     const svc = this.#svc;
     if (!svc.inSet()) return fail('off');
@@ -326,6 +339,7 @@ export class MeshDevicesUi {
       chatId = svc.chatOfVersion(version) ?? undefined;
     }
     if (!chatId) return fail('chat-not-found');
+    if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
@@ -372,6 +386,8 @@ export class MeshDevicesUi {
       }
     }
     svc.releaseContinue(chatId, hold.held);
+    // WHY remembered: if the program exits the moment the window starts it, the chat goes back where it came from (confirmStart)
+    if (before && !before.isThisDevice && before.deviceOnline) this.#cameFrom.set(chatId, before.device); else this.#cameFrom.delete(chatId);
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).

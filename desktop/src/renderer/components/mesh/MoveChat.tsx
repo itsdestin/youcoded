@@ -28,6 +28,7 @@ import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSitu
 import { cancelPending, startPending, usePending, type PendingAttempt } from './pending-move';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
+import { confirmStarted } from './confirm-started';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -208,7 +209,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     if (!ack.resume) { if (alive.current) setStep({ kind: 'failed', failure: { reason: 'error' }, again: 'move' }); return 'finished'; }
     const switched = await resumeHere(ack.sessionId, ack.resume, sessionId);
     // A resume that did not start has already raised the app's own "Couldn't resume" notice with Try again; the popup closes and the chat stays as the person's only view.
-    void switched;
+    if (switched) confirmStarted({ version: watch.version }, ack.sessionId);
     if (alive.current) onClose();
     return 'finished';
   }, [watch, sessionId, onClose]);

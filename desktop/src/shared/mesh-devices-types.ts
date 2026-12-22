@@ -222,7 +222,9 @@ export type MeshContinueRequest = { chatId?: string; version?: string;
   /** "Talk here; files stay there": the chat may continue on this device although its project folder is not here (no files, no commands; the assistant is told). Without it, a missing project is refused as `project-missing`. */
   talkOnly?: boolean;
   /** with `talkOnly`: start the chat WITHOUT its project files even though the project is here (puts a chat back as it was after the person said no to Claude's folder question, or the project could not be opened). */
-  restricted?: boolean };
+  restricted?: boolean;
+  /** Asked AFTER the window resumed the chat, with the session id the answer named: did it come up? If it exited at once the chat is given back and the answer is `cannot-start`. Nothing else happens. */
+  startedSession?: string };
 /** Where and how the app resumes a chat that is this device's now: the same four things the Resume list's own rows carry. Absent when the chat names no project folder. */
 export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }
 export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget; /** The engine already started the chat here (talk-only): the window must NOT resume it again. */ started?: true } | { ok: false; failure: MeshFailure };
