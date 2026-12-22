@@ -122,7 +122,7 @@ export function setOptIn(value: boolean): void {
   writeState(state);
   // The opt-out notice: only on an on→off flip, once per device.
   if (wasOn && !value && !state.optOutReported && analyticsSuppression() === null) {
-    void reportOptOut();
+    reportOptOut().catch((e) => log("WARN", "analytics", "opt-out notice not recorded", { code: (e as NodeJS.ErrnoException)?.code }));
   }
 }
 

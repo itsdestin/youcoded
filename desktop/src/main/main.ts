@@ -22,6 +22,7 @@ import { hookWindowTargets } from './hook-window-route';
 import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
 import { bindApp } from './ipc/app';
+import { startDesktopAlerts } from './system-notifications-desktop';
 import { bindWindow } from './ipc/window';
 import { pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
@@ -450,6 +451,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
       chatgptAuth,
       hasUsableProvider,
       antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
+      claudeAccount: nativeRuntime.claudeAccount,
+      askNow: true,
       onReopened: (manager) => {
         wireSetupDownloadHandoff(() => manager, ipcWiring.firstRunDeps);
         manager.on('state-changed', (state) => {
@@ -726,6 +729,12 @@ void app.whenReady().then(async () => {
   });
   buddyManagerRef = buddyManager; // for createAppWindow's 'closed' handler
   if (nativeRuntime) nativeRuntime.replyScreens.buddySession = () => buddyManager.watchedSession();
+  if (nativeRuntime) {
+    startDesktopAlerts({
+      userData: app.getPath('userData'), runtime: nativeRuntime, sessionManager, windows: windowRegistry,
+      buddySession: () => buddyManager.watchedSession(), mainWindow: () => mainWindow,
+    });
+  }
 
   // attention:report / attention:get-summary are table entries (ipc/app.ts).
   bindApp({ reportAttention: attention.report, attentionSummary: attention.summary });
