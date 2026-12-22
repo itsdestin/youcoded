@@ -793,6 +793,20 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     expect(await reg.testConnection(id)).toMatchObject({ ok: false, verdict: 'unchecked' });
     expect((await reg.list()).find((p) => p.id === id)!.health?.verdict).toBe('verified');
   });
+  it('a direct provider checks the key it is handed, before anything is saved', async () => {
+    const id = await reg.upsert({ type: 'openai', label: 'OpenAI', enabled: true });
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await reg.testConnection(id, ' sk-typed ')).toMatchObject({ ok: false, verdict: 'rejected' });
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer sk-typed' });
+    expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
+  });
+  it('a lost connection reads as nothing answering, not as "fetch failed"', async () => {
+    const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    const r = await reg.testConnection(id, 'sk-ant-x');
+    expect(r).toMatchObject({ ok: false, verdict: 'unchecked', message: 'Could not reach Anthropic: nothing answered.' });
+  });
   it('a new key forgets the old key’s verdict', async () => {
     const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
     await reg.setKey(id, 'sk-bad');

@@ -33,3 +33,28 @@ describe('Git will not install', () => {
     expect(screen.queryByRole('button', { name: 'Continue without Git' })).toBeNull();
   });
 });
+
+describe('the API key page', () => {
+  const openKeyPage = async (api: Record<string, unknown>) => {
+    const firstRun = await view({ authMode: 'apikey' }, api);
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-ant-api03-abcdefgh' } });
+    return firstRun;
+  };
+
+  it('says it is checking, and cannot be pressed twice', async () => {
+    const submitApiKey = vi.fn(() => new Promise<void>(() => {}));
+    await openKeyPage({ submitApiKey });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify & Continue' }));
+    const busy = screen.getByRole('button', { name: 'Checking…' }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+    fireEvent.click(busy);
+    expect(submitApiKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('Back asks setup to drop the key error', async () => {
+    const cancelAuth = vi.fn(async () => {});
+    await openKeyPage({ cancelAuth });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sign-in' }));
+    expect(cancelAuth).toHaveBeenCalled();
+  });
+});

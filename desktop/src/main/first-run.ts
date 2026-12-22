@@ -570,6 +570,7 @@ export class FirstRunManager extends EventEmitter {
   /** Key for YouCoded's own assistant, tested before setup finishes. WHY no failed 'auth' row on
    * a bad key: its "Try again" re-runs the whole install pass; the key page stays open instead. */
   async handleNativeApiKey(key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
+    const round = ++this.authRound;
     this.startWay();
     this.updateState({ authMode: 'apikey', lastError: undefined });
     this.noteSetupChoice('key');
@@ -578,34 +579,31 @@ export class FirstRunManager extends EventEmitter {
       this.noteSetupFailure('keyunsupported');
       return;
     }
+    let id = 'openrouter';
+    let created = false;
+    // A key that did not go in leaves no half-made provider in Settings.
+    const undo = async () => { if (created) await deps.providers.remove(id).catch(() => { /* benign: an entry with no key answers nothing */ }); };
     try {
-      let id = 'openrouter';
       if (service !== 'openrouter') {
         const existing = (await deps.providers.list()).find((p) => p.type === service);
+        created = !existing;
         id = existing?.id ?? await deps.providers.upsert({ type: service, label: PROVIDERS[service].keyLabel, enabled: true });
       }
-      if (service === 'openrouter') {
-        // Check BEFORE saving: a refused key never lands, but one that cannot be checked is saved
-        // and setup continues, so an offline first run is not stranded.
-        const check = await deps.providers.testConnection(id, key.trim());
-        if (check.verdict === 'rejected' || (!check.ok && check.verdict !== 'unchecked')) {
-          this.updateState({ lastError: check.message });
-          this.noteSetupFailure(check.verdict === 'rejected' ? 'keyrejected' : 'keycheckfailed');
-          return;
-        }
-        await deps.providers.setKey(id, key.trim());
-      } else {
-        await deps.providers.setKey(id, key.trim());
-        const check = await deps.providers.testConnection(id);
-        if (!check.ok) {
-          this.updateState({ lastError: `Couldn't verify the key: ${check.message}` });
-          this.noteSetupFailure('keyunverified');
-          return;
-        }
+      // Check BEFORE saving: a refused key never lands, but one that cannot be checked is saved and setup
+      // continues, so an offline first run is not stranded.
+      const check = await deps.providers.testConnection(id, key.trim());
+      if (round !== this.authRound) return undo(); // Back was pressed
+      if (check.verdict === 'rejected' || (!check.ok && check.verdict !== 'unchecked')) {
+        await undo();
+        this.updateState({ lastError: check.message });
+        this.noteSetupFailure(check.verdict === 'rejected' ? 'keyrejected' : 'keycheckfailed');
+        return;
       }
+      await deps.providers.setKey(id, key.trim());
       log('INFO', 'first-run', 'API key setup succeeded', { service });
       this.finishNativeSetup({ setupProvider: id });
     } catch (err) {
+      await undo();
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'API key setup failed', { service, detail });
       this.updateState({ lastError: `Couldn't save the key: ${detail}` });
@@ -750,6 +748,12 @@ export class FirstRunManager extends EventEmitter {
   /** The wait screen's Cancel: back to the sign-in choices, with no error line. */
   async cancelAuth(): Promise<void> {
     const mode = this.state.authMode;
+    // The key page's Back: drop its refusal line, and whatever check is still out.
+    if (mode === 'apikey') {
+      this.authRound++;
+      this.updateState({ authMode: 'none', lastError: undefined });
+      return;
+    }
     if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity') return;
     this.authRound++;
     const signIn = this.activeSignIn;

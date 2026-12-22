@@ -96,7 +96,7 @@ function AuthScreen({
   onChatGpt: () => void;
   onOpenRouter: () => void;
   onAntigravity: () => void;
-  onApiKey: (key: string, service: KeyService) => void;
+  onApiKey: (key: string, service: KeyService) => void | Promise<void>;
   // Claude Code installs after "Log in with Claude", not before this screen.
   claudeInstalling: boolean;
   /** iPhone only: first-start stage and download share. */
@@ -149,7 +149,7 @@ function AuthScreen({
   if (keyOpen) {
     return (
       <div className={card}>
-        <ApiKeySetup onBack={() => setKeyOpen(false)} onSubmit={onApiKey} />
+        <ApiKeySetup onBack={() => { setKeyOpen(false); onCancel(); }} onSubmit={onApiKey} />
       </div>
     );
   }
@@ -316,9 +316,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     window.claude.firstRun.startAuth('antigravity');
   }, []);
 
-  const handleApiKey = useCallback((key: string, service: KeyService) => {
-    window.claude.firstRun.submitApiKey(key, service);
-  }, []);
+  const handleApiKey = useCallback((key: string, service: KeyService) => window.claude.firstRun.submitApiKey(key, service), []);
 
   const launching =
     state?.currentStep === 'LAUNCH_WIZARD' || state?.currentStep === 'COMPLETE';

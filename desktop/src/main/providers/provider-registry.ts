@@ -460,6 +460,8 @@ export class ProviderRegistry {
     let p: ProviderConfig | undefined;
     // The saved key this check used, so its verdict can be remembered.
     let usedKey: string | undefined;
+    // A key typed but not saved yet: it gets a verdict, which is never stored.
+    let typed = false;
     try {
       p = this.readAll().find((x) => x.id === id);
       // Kill switch: same wording as the send path, not "not configured".
@@ -517,9 +519,10 @@ export class ProviderRegistry {
         case 'anthropic':
         case 'openai':
         case 'google': {
-          const key = await this.keyFor(p);
+          typed = !!candidateKey?.trim();
+          const key = candidateKey?.trim() || await this.keyFor(p);
           if (!key) return needsKey;
-          usedKey = key;
+          if (!typed) usedKey = key;
           const [url, headers] = DIRECT_PROBES[p.type](key);
           res = await fetch(url, { headers, signal });
           break;
@@ -545,17 +548,19 @@ export class ProviderRegistry {
         if (usedKey && p?.secretRef) this.health?.recordCheck(p.secretRef, usedKey, verdict);
         return verdict;
       };
-      if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey ? { verdict: remember('verified') } : {}) };
+      if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}) };
       if (res.status === 401 || res.status === 403) {
-        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey ? { verdict: remember('rejected') } : {}) };
+        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}) };
       }
       return { ok: false, message: `The provider responded with HTTP ${res.status}.` };
     } catch (e: any) {
       // Never throw. Only a check that sent a saved key counts as "unchecked"; recordCheck never
       // lets that overwrite a real answer.
       if (usedKey && p?.secretRef) this.health?.recordCheck(p.secretRef, usedKey, 'unchecked');
-      return { ok: false, message: `Could not reach ${p?.label ?? id}: ${e?.message ?? String(e)}`,
-        ...(usedKey ? { verdict: 'unchecked' as const } : {}) };
+      // fetch's own words for a lost or silent connection ("fetch failed") tell the person nothing.
+      const silent = e?.message === 'fetch failed' || e?.name === 'TimeoutError';
+      return { ok: false, message: `Could not reach ${p?.label ?? id}: ${silent ? 'nothing answered.' : e?.message ?? String(e)}`,
+        ...(usedKey || typed ? { verdict: 'unchecked' as const } : {}) };
     }
   }
 }

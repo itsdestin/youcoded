@@ -109,3 +109,46 @@ describe('the next way in', () => {
     expect(stoppedSentence(fr.getState())).not.toContain("Signing in didn't finish");
   });
 });
+
+describe('a direct API key is checked before it is saved', () => {
+  function providers(check: { ok: boolean; message: string; verdict?: string }) {
+    return {
+      list: vi.fn(async () => []), upsert: vi.fn(async () => 'new-id'), setKey: vi.fn(async () => {}),
+      remove: vi.fn(async () => {}), testConnection: vi.fn(async () => check),
+    };
+  }
+
+  it('a refused key is never saved and leaves no provider behind', async () => {
+    const p = providers({ ok: false, verdict: 'rejected', message: 'The API key was rejected.' });
+    const fr = await atSignIn();
+    await fr.handleNativeApiKey('sk-ant-typo', 'anthropic', { providers: p } as any);
+    expect(p.testConnection).toHaveBeenCalledWith('new-id', 'sk-ant-typo');
+    expect(p.setKey).not.toHaveBeenCalled();
+    expect(p.remove).toHaveBeenCalledWith('new-id');
+    expect(fr.getState().currentStep).toBe('AUTHENTICATE');
+  });
+
+  it('offline, it is saved and setup finishes', async () => {
+    const p = providers({ ok: false, verdict: 'unchecked', message: 'nothing answered' });
+    const fr = await atSignIn();
+    await fr.handleNativeApiKey('sk-ant-x', 'anthropic', { providers: p } as any);
+    expect(p.setKey).toHaveBeenCalledWith('new-id', 'sk-ant-x');
+    expect(fr.getState().currentStep).toBe('COMPLETE');
+  });
+
+  it('Back while it is being checked: nothing is saved, and Back clears an earlier refusal', async () => {
+    let answer!: (v: any) => void;
+    const p = providers({ ok: true, message: '' });
+    p.testConnection = vi.fn(() => new Promise((r) => { answer = r; })) as any;
+    const fr = await atSignIn();
+    const run = fr.handleNativeApiKey('sk-ant-x', 'anthropic', { providers: p } as any);
+    await vi.waitFor(() => expect(p.testConnection).toHaveBeenCalled());
+    await fr.cancelAuth();
+    answer({ ok: true, message: '', verdict: 'verified' });
+    await run;
+    expect(p.setKey).not.toHaveBeenCalled();
+    expect(p.remove).toHaveBeenCalledWith('new-id');
+    expect(fr.getState()).toMatchObject({ currentStep: 'AUTHENTICATE', authMode: 'none' });
+    expect(fr.getState().lastError).toBeUndefined();
+  });
+});
