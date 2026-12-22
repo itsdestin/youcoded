@@ -53,7 +53,8 @@ import type { Allowance } from '../../shared/work-limit';
 import { protectedConfigStop } from './tools/protected-config-bash';
 import { refuseMessage, visibleSudoLines } from './tools/admin-command';
 import * as os from 'os';
-import { readImageFromDisk, MAX_IMAGES_PER_TURN, MAX_IMAGE_BYTES_PER_TURN, MAX_ATTACHMENT_BYTES, imageNote, withEdgeCap } from './image-support';
+import { withEdgeCap } from './image-support';
+import { deliverToolImages, keepShownImages, type SeenImages } from './tool-images';
 import { collapseOversizedImageParts, collapseLargestImageParts, fitHistoryToImageLimits, fitHistoryToImageLimitsSync, userAttachmentParts } from './image-history';
 
 // Tools whose permission subject is not a path (a command, skill id or consent key), so the path guard and path rules
@@ -463,7 +464,7 @@ export class HarnessSession extends EventEmitter {
   }
   /** Images already delivered. Whatever drops or trims history must forget them, or Read claims one is visible when it
    *  is not. */
-  private shownImages = new Map<string, { mtime: number; toolCallId: string }>();
+  private shownImages: SeenImages = new Map();
   /** The host sizes a /skill body with this; re-resolving there could drift. */
   get profileSnapshot(): Readonly<CapabilityProfile> { return this.profile; }
   private get maxOutputTokens(): number {
@@ -932,22 +933,8 @@ export class HarnessSession extends EventEmitter {
     }
     // The two rules above can together leave nothing, which providers reject.
     const fitted = kept.length === 0 ? this.salvageOversizedTail(messages, budgetTokens, total0) : kept;
-    this.reconcileShownImages(fitted);
+    keepShownImages(this.shownImages, fitted);
     return fitted;
-  }
-
-  /** Forget images whose result is not in the trimmed window, or a re-Read says "already visible" and withholds it. */
-  private reconcileShownImages(fitted: ModelMessage[]): void {
-    if (this.shownImages.size === 0) return;
-    const inView = new Set<string>();
-    for (const m of fitted) {
-      if ((m as any).role !== 'tool' || !Array.isArray((m as any).content)) continue;
-      for (const part of (m as any).content) {
-        if (part?.type === 'tool-result' && part.output?.type === 'content' && Array.isArray(part.output.value)
-          && part.output.value.some((v: any) => v?.type === 'file')) inView.add(part.toolCallId);
-      }
-    }
-    for (const [p, shown] of this.shownImages) if (!inView.has(shown.toolCallId)) this.shownImages.delete(p);
   }
 
   /** Keeps the oversized call/result pair and cuts the text; dropping the result makes the model repeat the call. */
@@ -1349,52 +1336,6 @@ export class HarnessSession extends EventEmitter {
   private imagePartsFor(entries: ModelAttachment[]): UserPart[] {
     if (!entries.length || !this.profile.supportsVision) return [];
     return userAttachmentParts(entries, this.imageLimits);
-  }
-
-  /** Resolves a tool's image paths under the per-turn budget and dedupe, noting each skip in the result text. `budget`
-   *  is shared by the turn's calls. Vision is gated by Read and wire-adapter. */
-  private resolveToolImages(
-    payload: ToolResultPayload,
-    budget: { count: number; bytes: number },
-    toolCallId: string,
-  ): { text: string; images: Array<{ path: string; mediaType: string; data: Buffer; filename: string }>; labels?: string[] } {
-    const paths = payload.images ?? [];
-    if (!paths.length) return { text: payload.text, images: [] };
-    let text = payload.text;
-    const images: Array<{ path: string; mediaType: string; data: Buffer; filename: string }> = [];
-    for (const p of paths) {
-      // The file may have vanished since the tool checked. Notes use the label, never a cache filename.
-      const label = payload.imageLabels?.[paths.indexOf(p)] ?? path.basename(p);   // N9: a derivative keeps its ORIGINAL name
-      let mtime: number;
-      try { mtime = fs.statSync(p).mtimeMs; } catch {
-        text += `\n[image not attached: ${label} is no longer readable]`; continue;
-      }
-      if (this.shownImages.get(p)?.mtime === mtime) {
-        text += `\n[image not re-attached: ${label} is unchanged and already visible earlier in this conversation]`; continue;
-      }
-      if (budget.count >= MAX_IMAGES_PER_TURN) {
-        text += `\n[image not attached: ${label} is over the ${MAX_IMAGES_PER_TURN}-images-per-turn budget — ask again next turn if you still need it]`; continue;
-      }
-      // Refuse an over-limit picture before it enters history: every later request would resend it.
-      const img = readImageFromDisk(p, this.imageLimits);
-      if (!img.ok) {
-        // The same note a rebuild writes.
-        if (img.reason === 'oversized') text += `\n${imageNote({ kind: 'oversized', label, width: img.width ?? 0, height: img.height ?? 0 })}`;
-        else if (img.reason === 'undeliverable') text += `\n[image not attached: ${label} is not a deliverable image format]`;
-        else if (img.reason === 'too-many-bytes') text += `\n[image not attached: ${label} exceeds the ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB per-image size limit]`;
-        else text += `\n[image not attached: ${label} could not be read]`;
-        continue;
-      }
-      if (budget.bytes + img.data.length > MAX_IMAGE_BYTES_PER_TURN) {
-        text += `\n[image not attached: ${label} is over the ${MAX_IMAGE_BYTES_PER_TURN / (1024 * 1024)} MB-per-turn image budget]`; continue;
-      }
-      budget.count += 1; budget.bytes += img.data.length;
-      this.shownImages.set(p, { mtime, toolCallId });
-      // Labelled by the original filename, not the cache name or tool name.
-      images.push({ path: p, mediaType: img.mediaType, data: img.data, filename: label });
-    }
-    // Saved so a reopen names files the same way.
-    return { text, images, ...(payload.imageLabels ? { labels: images.map((i) => i.filename) } : {}) };
   }
 
   private acceptUserMessage(text: string, modelPaths: ModelAttachment[], emit: () => string, appGenerated = false): void {
@@ -1817,7 +1758,7 @@ export class HarnessSession extends EventEmitter {
               for (const key of [...this.servedReads.keys()]) if (key.startsWith(prefix)) this.servedReads.delete(key);
             }
           }
-          const delivered = this.resolveToolImages({ ...payload, text: roomText }, imageBudget, call.toolCallId);
+          const delivered = deliverToolImages(this.shownImages, { ...payload, text: roomText }, imageBudget, call.toolCallId, this.imageLimits);
           // Exactly the text the model got.
           recordResult(this.emitEvent('tool-result', {
             toolUseId: call.toolCallId, toolName: call.toolName,
