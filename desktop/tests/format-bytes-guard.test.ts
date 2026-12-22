@@ -3,8 +3,8 @@ import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative } from 'path';
 import { stripComments } from './helpers/guard-scope';
 
-// Card #143 (Destin 2026-11-12): sizes are 1000-based and come from shared/format-bytes.ts.
-// This fails when a new line turns bytes into KB/MB/GB words with its own 1024 arithmetic.
+// Sizes are 1000-based and come from shared/format-bytes.ts; this fails on new hand-made 1024 arithmetic into
+// KB/MB/GB.
 const SRC = join(__dirname, '..', 'src');
 
 function walk(dir: string, out: string[] = []): string[] {

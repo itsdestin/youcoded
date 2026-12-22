@@ -1,6 +1,5 @@
-// The "+ Add file" duplicate-name check reads the destination folder itself
-// (artifacts:list-folder), names only, and stops once it reaches the folders.
-// Code review 2026-09-18, F4/F5 — the check had no guard.
+// The "+ Add file" duplicate-name check reads the destination folder itself (artifacts:list-folder), names
+// only, and stops once it reaches the folders.
 import { describe, it, expect, vi } from 'vitest';
 import { folderFileNames } from '../src/renderer/components/project-view/folder-file-names';
 import { folderPageFromRecords } from '../src/shared/artifacts/folder-page';

@@ -1,10 +1,6 @@
-// Destin, 2026-09-11, phone test of remote access batches 2/3: "the project selector for new
-// sessions isn't listing my projects?" The phone's folder list came from a hand-copied handler
-// in remote-server.ts that returned only ~/.claude/youcoded-folders.json, while the desktop
-// handler also lists every synced project under ~/YouCoded/Projects. Both transports now call
-// ONE service, pinned here. WHY no source-text guard below any more (Plan B, 2026-09-16): the
-// "no copy comes back" half is the ast-grep rules no-folders-json-outside-service and
-// folders-service-called-by-both-transports (youcoded-dev scripts/ast-grep/rules/).
+// Both transports list folders through ONE service, including synced projects under ~/YouCoded/Projects, not
+// just youcoded-folders.json. The "no copy comes back" half is the ast-grep rules
+// no-folders-json-outside-service and folders-service-called-by-both-transports.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -97,10 +93,8 @@ describe('the folder writes behave as the desktop handlers always did', () => {
   });
 });
 
-// Backlog row 10 (Destin, project-switcher-1 PQ-1: "stop syncing on all devices, remove from
-// list on all devices"). A synced project is listed because its FOLDER sits in
-// ~/YouCoded/Projects; once it is marked removed (on any device) it leaves this computer's
-// lists too, its files stay, and Add a project on this computer lists it again.
+// A synced project marked removed on any device leaves this computer's lists; its files stay, and Add a
+// project lists it again.
 describe('a synced project removed on any device leaves the lists; its files stay', () => {
   function setup() {
     const projectsRoot = path.join(dir, 'Projects');
@@ -139,9 +133,8 @@ describe('a synced project removed on any device leaves the lists; its files sta
   });
 });
 
-// WHY (card #151 item 4): "same folder" now goes through one pathKey(): letter case is ignored
-// on Windows and macOS (their disks ignore it) but NOT on Linux, where Docs and docs are two
-// folders. The platform is stubbed so every OS's CI checks all three behaviours.
+// WHY: folder identity goes through pathKey(), which ignores letter case on Windows and macOS but not Linux.
+// The platform is stubbed so every CI OS checks all three.
 describe('folder paths that differ only by letter case', () => {
   const realPlatform = process.platform;
   const setPlatform = (p: string) => Object.defineProperty(process, 'platform', { value: p });
@@ -210,8 +203,7 @@ describe('folder order by last use', () => {
   });
 });
 
-// Destin, Q-8 ("if its synced, then shouldnt it be in the list?"): a synced project he uses rises to the top like any folder, without
-// ever becoming a saved folder.
+// A synced project in use rises in the order like any folder, without becoming a saved folder.
 describe('folder order: synced projects', () => {
   // A fresh module copy per test (the stamps live in memory per process); both modules come from the SAME copy.
   beforeEach(() => { vi.resetModules(); });

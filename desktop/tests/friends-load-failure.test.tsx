@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// WHY (error inventory 2026-09-10, Marketplace rows 18/21): a failed friends read left "Loading your
-// friends…" for ever, and a failed requests read read as "no requests". Both now say they could not load.
-// game-context and account-context are mocked (same style as use-presence.test.tsx)
-// so we can drive game state + signed-in status directly; window.claude.social is
-// a vi.fn mock so we observe exactly which social IPC calls the UI makes.
+// WHY: a failed friends or requests read must say it could not load, not "Loading…" for ever or "no
+// requests". game-context and account-context are mocked; window.claude.social is a vi.fn.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup, fireEvent, waitFor } from '@testing-library/react';

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Destin, 2026-09-11 phone pass: "the project selector for new sessions isn't listing my
-// projects?" … "okay all of my projects just randomly popped back in". The picker loaded its
-// list once on mount and swallowed a failure, so one request lost while the phone slept left
-// it empty — indistinguishable from having no projects — until something remounted it.
+// The project picker must not stay empty after one failed load (a phone asleep): that looks like having no
+// projects.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FolderSwitcher from '../src/renderer/components/FolderSwitcher';
