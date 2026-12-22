@@ -309,6 +309,46 @@ describe('Browser panel', () => {
     expect(pagePoint({ left: 0, top: 0, width: 800, height: 400 }, { w: 400, h: 400 }, 100, 10)).toBeNull();
   });
 
+  // AltGr and Option are how many keyboards type @ € { — as a "shortcut" the page's channel refused them.
+  it('sends AltGr and Mac Option characters as text, and keeps real shortcuts', () => {
+    const base = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+    const altGr = { ...base, ctrlKey: true, altKey: true };
+    expect(keyEventFor({ ...altGr, key: '@' }, false)).toEqual({ type: 'text', text: '@' });
+    expect(keyEventFor({ ...altGr, key: '€' }, false)).toEqual({ type: 'text', text: '€' });
+    expect(keyEventFor({ ...altGr, key: 'q', getModifierState: (k: string) => k === 'AltGraph' }, false)).toEqual({ type: 'text', text: 'q' });
+    expect(keyEventFor({ ...altGr, key: 't' }, false)).toEqual({ type: 'key', key: 'Control+Alt+t' });
+    expect(keyEventFor({ ...base, altKey: true, key: '@' }, true)).toEqual({ type: 'text', text: '@' });
+    expect(keyEventFor({ ...base, altKey: true, key: 'f' }, false)).toEqual({ type: 'key', key: 'Alt+f' });
+  });
+
+  it('text composed by an input method reaches the page once', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState());
+    render(<BrowserPanel sessionId="s1" />);
+    act(() => b.pushFrame('s1'));
+    fireEvent.mouseDown(screen.getByRole('img'), { button: 0 });
+    const field = document.activeElement as HTMLTextAreaElement;
+    expect(field.tagName).toBe('TEXTAREA');
+    b.bridge.input.mockClear();
+    const escapes = vi.fn();
+    window.addEventListener('keydown', escapes);
+    fireEvent.compositionStart(field);
+    // While composing, keys are the input method's: nothing goes to the page or to the app's shortcuts.
+    fireEvent.keyDown(field, { key: 'Process', keyCode: 229 });
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    fireEvent.input(field, { target: { value: 'にほ' }, isComposing: true });
+    expect(b.bridge.input).not.toHaveBeenCalled();
+    expect(escapes).not.toHaveBeenCalled();
+    field.value = '日本';
+    fireEvent.compositionEnd(field, { data: '日本' });
+    fireEvent.input(field, { isComposing: false });
+    expect(b.bridge.input.mock.calls).toEqual([['s1', { type: 'text', text: '日本' }]]);
+    // Text put in without keys (the system's emoji picker) goes too.
+    fireEvent.input(field, { target: { value: '🙂' } });
+    expect(b.bridge.input).toHaveBeenLastCalledWith('s1', { type: 'text', text: '🙂' });
+    window.removeEventListener('keydown', escapes);
+  });
+
   it('tells the browser the picture area\'s size, so a hidden page is laid out to fit', async () => {
     const observed: Array<(e: any[]) => void> = [];
     const original = (globalThis as any).ResizeObserver;

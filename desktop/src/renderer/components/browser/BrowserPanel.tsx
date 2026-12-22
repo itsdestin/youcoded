@@ -77,7 +77,12 @@ const SPECIAL_KEY = /^(F\d{1,2}|Enter|Backspace|Tab|Escape|Delete|Arrow(Left|Rig
  *  plain character, a named key (with modifiers) otherwise, 'paste' for
  *  Ctrl/Cmd+V (the page gets the clipboard's text), 'copy'/'cut' for Ctrl/Cmd+C/X
  *  (the page's highlight goes to the clipboard), null to ignore. */
-export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): BrowserInputEvent | 'paste' | 'copy' | 'cut' | { panel: PanelKey } | null {
+export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (k: 'AltGraph') => boolean }, mac = /mac/i.test(navigator.platform)): BrowserInputEvent | 'paste' | 'copy' | 'cut' | { panel: PanelKey } | null {
+  const single = [...e.key].length === 1;
+  // AltGr (Windows: Ctrl+Alt) and Option (Mac) are how many keyboards TYPE @ € {: send the character, not a shortcut.
+  if (single && (e.getModifierState?.('AltGraph') || (e.ctrlKey && e.altKey && !/^[a-z0-9]$/i.test(e.key)) || (mac && e.altKey && !e.ctrlKey && !e.metaKey))) {
+    return { type: 'text', text: e.key };
+  }
   const cmd = e.ctrlKey || e.metaKey;
   // The app does copy/cut/paste: a hidden browser's clipboard is its own, not the computer's.
   if (cmd && !e.altKey) {
@@ -97,7 +102,6 @@ export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean
   if (e.altKey && !cmd && e.key === 'ArrowLeft') return { panel: 'back' };
   if (e.altKey && !cmd && e.key === 'ArrowRight') return { panel: 'forward' };
   if (e.key === 'F5') return { panel: 'reload' };
-  const single = [...e.key].length === 1;
   if (single && !cmd && !e.altKey) return { type: 'text', text: e.key };
   if (!single && !SPECIAL_KEY.test(e.key)) return null; // Shift alone, Dead, Process…
   const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.metaKey && 'Meta', e.shiftKey && !single && 'Shift'].filter(Boolean);
@@ -149,6 +153,9 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
 }) {
   const img = useRef<HTMLImageElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  // A hidden text field takes the typing: input methods (Chinese, Japanese, Korean) only compose into one.
+  const field = useRef<HTMLTextAreaElement>(null);
+  const focusPage = () => field.current?.focus({ preventScroll: true });
   const [hasFrame, setHasFrame] = useState(false);
   /** The page size the current picture shows (CSS px) — clicks map onto it. */
   const frame = useRef({ w: 1280, h: 800 });
@@ -211,9 +218,11 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   useEffect(() => () => endDrag.current?.(), []);
   const onMouseDown = (e: React.MouseEvent) => {
     e.preventDefault(); // no image drag, no app text selection
-    box.current?.focus({ preventScroll: true });
-    // A tap was already sent by onPointerUp; its follow-on mouse events are not a second one.
-    if (lastPointerWasTouch.current || e.button !== 0) return;
+    // A tap was already sent by onPointerUp; its follow-on mouse events are not a second one. (A finger focuses
+    // the box only: focusing the field would raise the on-screen keyboard at every tap.)
+    if (lastPointerWasTouch.current) { box.current?.focus({ preventScroll: true }); return; }
+    focusPage();
+    if (e.button !== 0) return;
     const p = point(e);
     if (!p) return;
     endDrag.current?.();
@@ -375,6 +384,8 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // The input method's own keys: left alone, and kept from the app's shortcuts.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) { e.stopPropagation(); return; }
     const ev = keyEventFor(e);
     if (!ev) return;
     // Every key belongs to the page while the picture has focus — none may
@@ -404,6 +415,24 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
       // No focus ring: it framed the page in accent on every click; the page's caret shows where typing goes.
       className="relative flex-1 min-h-0 flex items-start justify-center overflow-hidden focus:outline-none"
     >
+      <textarea
+        ref={field}
+        aria-label="Typing into the page"
+        autoComplete="off"
+        spellCheck={false}
+        className="absolute left-0 top-0 w-px h-px opacity-0 resize-none pointer-events-none"
+        onCompositionEnd={(e) => {
+          const text = e.currentTarget.value || e.data;
+          e.currentTarget.value = '';
+          if (text) send({ type: 'text', text: text.slice(0, 10_000) });
+        }}
+        // Text that arrives without keys (the system's emoji picker, dictation). Typed keys never get here.
+        onInput={(e) => {
+          if ((e.nativeEvent as InputEvent).isComposing || !e.currentTarget.value) return;
+          send({ type: 'text', text: e.currentTarget.value.slice(0, 10_000) });
+          e.currentTarget.value = '';
+        }}
+      />
       <img
         ref={img}
         onLoad={onLoad}
@@ -444,7 +473,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          onClose={() => { setMenu(null); box.current?.focus({ preventScroll: true }); }}
+          onClose={() => { setMenu(null); focusPage(); }}
           entries={[
             { type: 'item', id: 'copy', label: 'Copy', icon: 'copy', disabled: !menu.text, run: () => { void navigator.clipboard?.writeText(menu.text).catch(() => {}); } },
             { type: 'item', id: 'paste', label: 'Paste', icon: 'paste', run: paste },
