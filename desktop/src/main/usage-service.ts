@@ -283,7 +283,8 @@ export class UsageService {
 
   /** One request at a time: several cards on one page ask together. */
   private openRouterBalance(): Promise<UsageAccounts['openrouter'] | null> {
-    return this.asking ??= this.readOpenRouterBalance().finally(() => { this.asking = null; });
+    this.asking ??= this.readOpenRouterBalance().finally(() => { this.asking = null; });
+    return this.asking;
   }
 
   private async readOpenRouterBalance(): Promise<UsageAccounts['openrouter'] | null> {
