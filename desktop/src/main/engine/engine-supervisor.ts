@@ -4,6 +4,7 @@
 import { spawn, ChildProcess, execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
+import * as path from 'path';
 import { EventEmitter } from 'events';
 import type { EngineModel, EngineModelState, EngineRunState } from '../../shared/engine-types';
 import type { ModelSettings } from '../../shared/model-manager-types';
@@ -34,6 +35,10 @@ export interface EngineSupervisorOpts {
   port: number;
   /** Records this copy's engine pid (per profile): the only process a later run may stop. */
   pidFilePath?: string;
+  /** This copy's engine folder, for recognising a leftover that has no pid record. */
+  engineRoot?: string;
+  /** Test seam. */
+  platform?: NodeJS.Platform;
   /** Read fresh at every spawn. */
   readConfig: (forSpawn?: boolean) => EngineSpawnConfig;
   /** Called only after models.ini is REALLY written for a spawn. Merely reading config for a poll must not count:
@@ -667,17 +672,45 @@ export class EngineSupervisor extends EventEmitter {
     return pid === child.pid;
   }
 
-  /** Kill an earlier run's engine on our port: only the recorded pid, only if still llama-server.
+  /** Kill an earlier run's engine on our port: the recorded pid, or an abandoned one of this copy's.
    *  Another copy's engine or the person's own must never be stopped. */
   private async reapStaleEngineOnPort(): Promise<void> {
     const pid = await this.pidOnOurPort();
     if (pid == null) return;
     if (this.child && this.child.pid === pid) return;  // our own live child
-    if (pid !== await this.recordedPid()) return;  // not started by this copy
     let exe: string | null = null;
     try { exe = await (this.opts.exeForPid ?? defaultExeForPid)(pid); } catch { return; }
     if (exe == null || !exe.includes('llama-server')) return;  // pid reused by another program
+    if (pid !== await this.recordedPid() && !await this.isAbandonedEngine(pid, exe)) return;
     try { process.kill(pid, 'SIGKILL'); } catch { /* already gone / not ours to kill */ }
+  }
+
+  /** An unrecorded engine (an older version's) may go only if it runs from our engine folder, was started on
+   *  our port, and its starter is gone. Linux only; anything unreadable means leave it running. */
+  private async isAbandonedEngine(pid: number, exe: string): Promise<boolean> {
+    const root = this.opts.engineRoot;
+    if (!root || (this.opts.platform ?? process.platform) !== 'linux') return false;
+    const procFs = this.opts.procFs ?? realProcFs;
+    try {
+      // /proc reports the resolved program path, so a symlinked profile folder must be resolved too.
+      const realRoot = await fs.promises.realpath(root).catch(() => root);
+      if (!exe.startsWith(realRoot + path.sep)) return false;
+      const args = (await procFs.readFile(`/proc/${pid}/cmdline`)).split('\0');
+      const flag = args.indexOf('--port');
+      if (flag < 0 || args[flag + 1] !== String(this.opts.port)) return false;
+      const parent = Number(/^PPid:\s+(\d+)/m.exec(await procFs.readFile(`/proc/${pid}/status`))?.[1]);
+      if (!parent) return false;
+      if (parent === 1) return true;
+      // An orphan can also be handed to the user's session manager; a living app or shell protects it.
+      try {
+        const [program, ...rest] = (await procFs.readFile(`/proc/${parent}/cmdline`)).split('\0');
+        return path.basename(program) === 'systemd' && rest.includes('--user');
+      } catch (err) {
+        return (err as NodeJS.ErrnoException).code === 'ENOENT';
+      }
+    } catch {
+      return false;  // benign: unreadable, so the engine is left running and the port conflict is reported
+    }
   }
 
   private async recordPid(pid: number | undefined): Promise<void> {

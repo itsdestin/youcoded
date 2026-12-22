@@ -763,6 +763,52 @@ describe('EngineSupervisor', () => {
     }
   });
 
+  // No pid record (an engine left by an older version). Stand-in processes, and a made-up /proc describing them.
+  it('stops an unrecorded leftover only when it is from this engine folder, on our port, and its starter is gone', async () => {
+    const real = await vi.importActual<typeof import('child_process')>('child_process');
+    const path = await import('path');
+    const root = path.join(path.sep, 'profile', 'engine');
+    const started: ChildProcess[] = [];
+    const alive = (p: ChildProcess) => p.exitCode === null && p.signalCode === null;
+    const gone = (p: ChildProcess) => new Promise<void>((done) => { if (!alive(p)) done(); else p.once('exit', () => done()); });
+    const attempt = async (over: { exe?: string; port?: string; ppid?: number; parent?: string | null; platform?: string; unreadable?: boolean }) => {
+      const standIn = real.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      started.push(standIn);
+      const files: Record<string, string> = {
+        [`/proc/${standIn.pid}/cmdline`]: ['llama-server', '--port', over.port ?? '9999', ''].join('\0'),
+        [`/proc/${standIn.pid}/status`]: `Name:\tllama-server\nPPid:\t${over.ppid ?? 77}\n`,
+      };
+      if (over.parent !== null) files['/proc/77/cmdline'] = over.parent ?? '/usr/lib/systemd/systemd\0--user\0';
+      if (over.unreadable) delete files[`/proc/${standIn.pid}/cmdline`];
+      mockSpawn.mockReturnValue(makeFakeChild());
+      sup = makeSupervisor(vi.fn(async () => { throw new Error('ECONNREFUSED'); }), {
+        engineRoot: root, platform: over.platform ?? 'linux', procFs: fakeProcFs(files).procFs, pidOnPort: () => standIn.pid!,
+        exeForPid: () => over.exe ?? path.join(root, 'b1-vulkan', 'llama-server'), readyDeadlineMs: 30,
+      });
+      await expect(sup.ensureRunning()).rejects.toThrow();
+      return standIn;
+    };
+    try {
+      const spared = [
+        await attempt({ exe: path.join(path.sep, 'elsewhere', 'llama-server') }),
+        await attempt({ exe: `${root}-other${path.sep}llama-server` }),
+        await attempt({ port: '9970' }),
+        await attempt({ parent: '/opt/YouCoded/youcoded\0' }),      // another running copy
+        await attempt({ parent: '/usr/lib/systemd/systemd\0--switched-root\0' }),
+        await attempt({ unreadable: true }),
+        await attempt({ platform: 'darwin' }),
+        await attempt({ platform: 'win32' }),
+      ];
+      await new Promise((r) => setTimeout(r, 200)); // a signal would have landed by now
+      expect(spared.map(alive)).toEqual(spared.map(() => true));
+      await gone(await attempt({}));                 // handed to the user session manager
+      await gone(await attempt({ ppid: 1 }));        // handed to the first process
+      await gone(await attempt({ parent: null }));   // parent no longer exists
+    } finally {
+      for (const p of started) p.kill('SIGKILL');
+    }
+  });
+
   it('stop() escalates SIGTERM → SIGKILL when the child ignores TERM', async () => {
     vi.useFakeTimers();
     try {

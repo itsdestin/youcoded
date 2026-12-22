@@ -1030,6 +1030,7 @@ export class EngineManager extends EventEmitter {
     this.supervisor = new EngineSupervisor({
       binaryPath: installed.binaryPath,
       port: this.port,
+      engineRoot: path.join(this.userDataDir, 'engine'),
       pidFilePath: path.join(this.userDataDir, 'engine', `server-${this.port}.pid`),
       // A CALLBACK so config.json is re-read at every spawn and a restart picks up new settings.
       // forSpawn is true only for a real spawn; a poll's read is light.
