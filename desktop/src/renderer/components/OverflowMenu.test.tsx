@@ -11,6 +11,8 @@ import { ArtifactContext } from '../state/ArtifactContext';
 // Pages are offered everywhere except the iPhone's first App Store version (pages-offered.ts).
 let pagesOn = true;
 vi.mock('./pages/pages-offered', () => ({ pagesOffered: () => pagesOn }));
+let waitingTotal = 0;
+vi.mock('./automations/use-automations', () => ({ useAutomationsWaiting: () => ({ total: waitingTotal, pages: new Set<string>() }) }));
 
 function renderTiles(props: Partial<React.ComponentProps<typeof ScreenMenuFooter>> = {}, dispatch = vi.fn()) {
   // sessionArtifacts / drawerOpenBySession are read by the shared list of places.
@@ -43,6 +45,7 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'requestAnimationFrame'] });
     sent = [];
     pagesOn = true;
+    waitingTotal = 0;
     unregister = registerPhoneNav((d) => { sent.push(d); });
   });
   afterEach(() => { unregister(); vi.runAllTimers(); vi.useRealTimers(); });
@@ -83,6 +86,16 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     expect(tile(/Projects/).getAttribute('aria-current')).toBe('page');
     fireEvent.click(tile(/Projects/));
     expect(sent).toEqual([]);
+  });
+
+  // The wide header's Pages button dots for a waiting automation; on a phone the Pages tab must.
+  it('dots the Pages tab while an automation waits for you', () => {
+    renderTiles();
+    expect(tile(/^Pages/).querySelector('.bg-amber-500')).toBeNull();
+    cleanup();
+    waitingTotal = 1;
+    renderTiles();
+    expect(tile(/^Pages/).querySelector('.bg-amber-500')).not.toBeNull();
   });
 
   // A collapsed control's badge moves with it (narrow-viewport rule): the wide header's gear and

@@ -588,9 +588,7 @@
   },
   "main/ipc-handlers.ts": {
     "startSession": 2,
-    "registerIpcHandlers": 4,
-    "warmLocalModel": 1,
-    "applyTopic": 1
+    "registerIpcHandlers": 3
   },
   "main/kwin-helper.ts": {
     "readSettings": 1,
@@ -786,6 +784,7 @@
   },
   "main/pages/pages-store.ts": {
     "list": 3,
+    "inForce": 1,
     "codeMovedSince": 1,
     "setPinned": 1,
     "foldJsonCopies": 1,
@@ -799,6 +798,9 @@
     "accountsFor": 1,
     "transactionsFor": 1,
     "runPlaid": 2
+  },
+  "main/pages/sharing/share-record.ts": {
+    "pageFollowsSomeoneElse": 1
   },
   "main/perf-marks.ts": {
     "perfMark": 1
@@ -1309,9 +1311,6 @@
     "read": 1,
     "dismiss": 1,
     "openProject": 1
-  },
-  "renderer/components/first-run/LocalModelSetup.tsx": {
-    "LocalModelSetup": 1
   },
   "renderer/components/first-time-warnings.ts": {
     "markAcknowledged": 1

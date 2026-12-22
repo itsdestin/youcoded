@@ -3,6 +3,7 @@
 // WHY a hook with a small shared "changed" signal: Page settings reads the share state, and the Share flow (a popup over it)
 // CHANGES it (a publish writes the record). Without a signal, the row would keep saying "Not shared" until the window was
 // reopened. After any publish the flow calls `pageShareChanged(pageId)` and every open reader asks again.
+import { openTab } from '../../../utils/open-tab';
 import { useCallback, useEffect, useState } from 'react';
 import type { PageShareBridge, ShareStateAnswer } from '../../../../shared/page-share-types';
 
@@ -60,7 +61,7 @@ export function installsWords(n: number | null): string | null {
 /** Open an address in the computer's own browser (or a new tab on a phone). */
 export function openAddress(url: string): void {
   const sh = (window as unknown as { claude?: { shell?: { openExternal?: (u: string) => unknown } } }).claude?.shell;
-  if (sh?.openExternal) void sh.openExternal(url); else window.open(url, '_blank', 'noopener');
+  if (sh?.openExternal) void sh.openExternal(url); else openTab(url);
 }
 
 /** Put a link on the clipboard. */

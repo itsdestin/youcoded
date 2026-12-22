@@ -62,7 +62,7 @@ describe('PageHost on a host with the wall', () => {
     say({ type: 'youcoded:data:set', data: { from: 'elsewhere' } }, window);
     say({ type: 'youcoded:data:set', data: { n: 1 } }, frame.contentWindow);
     await waitFor(() => expect(setData).toHaveBeenCalledTimes(1), { timeout: 2000 });
-    expect(setData).toHaveBeenCalledWith('p:news', { n: 1 });
+    expect(setData).toHaveBeenCalledWith('p:news', { n: 1 }, expect.anything());
     view.unmount();
   });
   it('shows the failure with Try again when the wall cannot open, and draws no frame', async () => {

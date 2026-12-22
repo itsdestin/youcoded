@@ -1,4 +1,5 @@
 import type { NativeTool } from './types';
+import { hostOs } from '../../headless/host-bridge';
 import { ReadTool } from './read';
 import { WriteTool } from './write';
 import { EditTool } from './edit';
@@ -27,8 +28,8 @@ import {
  *  free in every preset and mode (permission-types.rulesForMode). */
 export const CORE_TOOLS: NativeTool[] = [ReadTool, WriteTool, EditTool, BashTool, BashOutputTool, KillShellTool, GlobTool, GrepTool, TodoWriteTool, WebFetchTool, WebSearchTool, SendUserFileTool, SendUserLinkTool, ProposeAutomationTool, ReadFileCommentsTool, ReplyToCommentTool, ResolveCommentTool, ReopenCommentTool, AddCommentTool, MoveCommentTool, AskUserQuestionTool];
 
-/** The tools a session on this device can be given; today all of them (iOS has a
- *  built-in shell). One place to withhold a tool if a device ever needs it. */
+/** The tools a session on this device can be given. One place to withhold a tool if a device needs it: an iPhone
+ *  offers no Pages, and an automation is checked and run from the Automations page. */
 export function deviceTools(): NativeTool[] {
-  return CORE_TOOLS;
+  return hostOs() === 'ios' ? CORE_TOOLS.filter((t) => t !== ProposeAutomationTool) : CORE_TOOLS;
 }

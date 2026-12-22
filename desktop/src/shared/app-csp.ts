@@ -3,7 +3,7 @@
 //
 // STATUS (task 21, 2026-12-11): script-src stays wide. The desktop window and a phone's browser now frame pages and HTML previews from
 // the walled-off address, which does not inherit this policy, but the Android app's wall is built and not yet proven on a device, and
-// the UI workbench (pictures, journeys) still frames in-page. Both inherit script-src, so enforcing `'self'` would break HTML previews
+// the UI workbench (pictures, journeys) still frames in-page. Each such frame INHERITS script-src, so enforcing `'self'` would break HTML previews
 // and pages there, and the page's own inline boot script (index.html) would be refused too. The `candidate` option below is the policy
 // to enforce once those are gone; its violations are listed in the design note ("Changed while building").
 //

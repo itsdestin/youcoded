@@ -24,6 +24,7 @@ export async function preparePageChat(raw: CreateSessionOpts): Promise<{ opts: C
   if (!dir || !summary) throw new Error('This page is no longer in your library.');
   const cwd = opts.resumeSessionId ? opts.cwd : path.dirname(path.dirname(dir));
   const note = await buildPageAssistantNote(summary, dir, cwd);
+  // AGY-SILENT-DEFAULT: a page's chat is only ever started as claude or native (use-page-assistant.ts).
   return { opts: { ...opts, cwd, ...(opts.provider !== 'native' ? { appendSystemPrompt: note } : {}) }, page: { id: summary.id, note } };
 }
 

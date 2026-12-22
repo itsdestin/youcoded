@@ -109,12 +109,13 @@ describe('update on an untouched copy', () => {
     expect(await listedLine('extra')).toMatchObject({ approved: false }); // brand new
   });
 
-  it('a page-only update leaves the person\'s program approval standing', async () => {
+  // The page is what talks to its program, and someone else wrote the new one: it asks again.
+  it('a page-only update from someone else asks for the program again', async () => {
     await install();
     expect((await service.approve(ID, {}, { remote: false, acknowledgedPrograms: ['work'] })).ok).toBe(true);
     serve = V2SAME;
     expect((await run('update')).ok).toBe(true);
-    expect(await listedLine('work')).toMatchObject({ approved: true });
+    expect(await listedLine('work')).toMatchObject({ approved: false });
   });
 
   it('a page.md that arrives with an update stays withheld from the assistant until allowed', async () => {

@@ -197,7 +197,7 @@ class PagesService {
     const info = await this.store.connectionsOf(pageId);
     const pageKey = await this.store.approvalKeyFor(pageId);
     if (!store || !info || !pageKey) return null;
-    const records = await store.approvalsFor(pageKey).catch(() => ({} as Record<string, PageApproval>));
+    const records = await this.approvalsInForce(id, pageKey).catch(() => ({} as Record<string, PageApproval>));
     const lines: FileLine[] = info.connections.flatMap((c) => (c.kind === 'files' && records[c.id]?.fingerprint === fingerprint(c)
       ? [{ id: c.id, level: c.level, access: c.access, ...(c.types ? { types: c.types } : {}) }] : []));
     const { folders, remembered } = await store.filesFor(pageKey);
@@ -328,7 +328,7 @@ class PagesService {
     if (!info || !pageKey) return { ok: false, message: 'This page is no longer in your library.' };
 
     let recorded: Record<string, PageApproval>;
-    try { recorded = await store.approvalsFor(pageKey); }
+    try { recorded = await this.approvalsInForce(id, pageKey); }
     catch (e) { return { ok: false, message: messageOf(e) }; }
     // The address is re-checked here: a crafted message must not record a website.
     const waiting: PageConnection[] = [];
@@ -431,11 +431,12 @@ class PagesService {
 
     const at = new Date().toISOString();
     const htmlHash = hashHtml(info.html);
+    const foreign = await this.store.followsSomeoneElse(id);
     const fresh: Record<string, PageApproval> = {};
     for (const c of waiting) {
       // '' for session and program lines: they are not keyed to the page's code.
       fresh[c.id] = {
-        fingerprint: fingerprint(c), approvedAt: at, htmlHash: c.kind === 'session' || c.kind === 'program' ? '' : htmlHash,
+        fingerprint: fingerprint(c), approvedAt: at, htmlHash: !foreign && (c.kind === 'session' || c.kind === 'program') ? '' : htmlHash,
         ...(c.kind === 'device' ? { address: c.address } : {}),
         ...(c.kind === 'program' ? { programHash: programHashes.get(c.id) ?? '' } : {}),
       };
@@ -596,6 +597,12 @@ class PagesService {
     }
   }
 
+  /** A page's recorded permissions that still stand (PagesStore.inForce). Every check of an approval reads this. */
+  private async approvalsInForce(id: string, pageKey: string): Promise<Record<string, PageApproval>> {
+    const records = await this.deps.connections!.approvalsFor(pageKey);
+    return this.store.inForceFor(id, records);
+  }
+
   /** Only an approved `program` line whose file still has the approved hash, read fresh. */
   async runProgram(owner: string, id: string, file: string, input: string): Promise<PageProgramResult> {
     if (typeof file !== 'string' || typeof input !== 'string') return { ok: false, reason: 'The program name or its input was not valid.' };
@@ -606,7 +613,7 @@ class PagesService {
     const notAllowed: PageProgramResult = { ok: false, reason: 'This page has not been allowed to run that program.' };
     if (!store || !pageKey || !target) return notAllowed;
     let records: Record<string, PageApproval>;
-    try { records = await store.approvalsFor(pageKey); } catch (e) { return { ok: false, reason: messageOf(e) }; }
+    try { records = await this.approvalsInForce(id, pageKey); } catch (e) { return { ok: false, reason: messageOf(e) }; }
     const record = records[target.line.id];
     if (record?.fingerprint !== fingerprint(target.line)) return notAllowed;
     // WHY programHashFor and not the entry file's hash: for a page from elsewhere a changed HELPER must refuse the run too.
@@ -642,7 +649,7 @@ class PagesService {
     const c = info.connections.find((x) => x.kind === 'plaid');
     if (!c || c.kind !== 'plaid') return refuse('This page has no bank connection.');
     let records: Record<string, PageApproval>;
-    try { records = await store.approvalsFor(pageKey); } catch (e) { return refuse(messageOf(e)); }
+    try { records = await this.approvalsInForce(id, pageKey); } catch (e) { return refuse(messageOf(e)); }
     if (records[c.id]?.fingerprint !== fingerprint(c)) return refuse('This page has not been allowed to use your banks yet.');
     const record = await store.savedKey(PLAID_SERVICE, plaidAddress(c.environment));
     const creds = parseCredentials(record ? await store.keyValue(record).catch(() => null) : null);
@@ -695,7 +702,7 @@ class PagesService {
     let approved: Record<string, string> = {};
     let records: Record<string, PageApproval> = {};
     try {
-      records = await store.approvalsFor(pageKey);
+      records = await this.approvalsInForce(id, pageKey);
       approved = Object.fromEntries(Object.entries(records).map(([k, v]) => [k, v.fingerprint]));
     } catch (e) { return { ok: false, refusal: { ok: false, reason: 'not-approved', message: messageOf(e) } }; }
     const connections = info.connections.flatMap((c) => {

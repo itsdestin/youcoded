@@ -34,9 +34,9 @@ describe('names agree everywhere', () => {
     const preload = read('../src/main/preload.ts');
     const shim = read('../src/renderer/remote-page-share-bridge.ts');
     for (const n of requests) expect(shim, n).toContain(`'${n}'`);
-    for (const [k, v] of Object.entries(IPC).filter(([k2]) => k2.startsWith('PAGESHARE_'))) { expect(preload, k).toContain(`IPC.${k}`); expect(preload, `generated ${k}`).toContain(`'${v}'`); }
+    for (const [k, v] of Object.entries(IPC).filter(([k2]) => k2.startsWith('PAGESHARE_'))) { expect(preload, `${k} (${v})`).toContain(`IPC.${k}`); }
     expect(shim).toContain("'pageshare:update-changed'");
-    expect(read('../src/renderer/remote-shim.ts')).toContain("case 'pageshare:update-changed'");
+    expect(read('../src/renderer/remote-shim.ts')).toMatch(/PLAIN_PUSHES[\s\S]*'pageshare:update-changed'/);
   });
 });
 

@@ -163,6 +163,14 @@ export async function pageTrust(pageDir: string): Promise<PageTrust> {
   return { foreign, setHash: foreign || r.foreign === false || !!r.basedOn };
 }
 
+/** True when someone ELSE's changes can reach this page's code (it was added from them and still follows them). A
+ *  "Create your own" copy is not: only the person's own edits change it. */
+export async function pageFollowsSomeoneElse(pageDir: string): Promise<boolean> {
+  if (!(await pageTrust(pageDir)).foreign) return false;
+  const r = await readRecord(pageDir).catch(() => null);
+  return !r || r.origin !== 'local';
+}
+
 /**
  * True for a page whose package id is someone else's, so publishing it would be impersonation (Share button hidden, publish
  * answers NOT_YOURS).

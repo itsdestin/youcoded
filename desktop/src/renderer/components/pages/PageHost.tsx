@@ -3,6 +3,7 @@
 // a page's links and window.open come to the host, which opens an allowed site or asks first. Its
 // document is fixed at load; theme and data changes are posted in, so a page keeps its state. A
 // pinned button opens a page "focused": same band, no list.
+import { openTab } from '../../utils/open-tab';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
@@ -258,7 +259,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // main only records "Don't ask again".
   const confirmOpen = async (url: string, remember: boolean): Promise<string | null> => {
     const here = getCapabilities().openExternal;
-    if (!here) window.open(url, '_blank', 'noopener,noreferrer');
+    if (!here) openTab(url);
     const r = await pagesBridge()?.openWebsite?.(pageId ?? '', url, remember, here);
     if (!r) return here ? 'Opening addresses is not available here.' : null;
     publishPages(r.pages);

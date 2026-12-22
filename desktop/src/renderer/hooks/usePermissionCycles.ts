@@ -89,6 +89,7 @@ export function usePageChatPermission(deps: {
     const s = sessionsRef.current.find((x) => x.id === id);
     // Antigravity's modes are neither of these two sets, so no chip rather than a wrong one.
     if (!s || s.provider === 'shell' || s.provider === 'antigravity') return null;
+    // AGY-SILENT-DEFAULT: shell and Antigravity returned above, so the other branch is Claude Code.
     return s.provider === 'native'
       ? { mode: nativeModes.get(id) ?? ('ask' as const), cycle: () => { void cycleNative(id); } }
       : { mode: modes.get(id) ?? ('unknown' as const), cycle: () => cycleClaude(id) };

@@ -1,4 +1,5 @@
 import { claudeBox } from './claude-box';
+import { hostOs } from './headless/host-bridge';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import type { ToolServerConfig } from './agy/tool-files';
 import type { ClaudeControlBridge } from './claude-control-bridge';
@@ -649,7 +650,8 @@ export class SessionManager extends EventEmitter {
     }
     // Page data: UpdatePageData is deliberately not pre-approved.
     try {
-      const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
+      // No page tools on an iPhone: Pages are not offered there.
+      const pages = hostOs() === 'ios' ? null : deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
       if (pages) { mcpConfigPaths.push(pages.configPath); Object.assign(servers, pages.servers); allowedToolNames.push(...pages.allowedTools); }
     } catch (err) {
       log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });

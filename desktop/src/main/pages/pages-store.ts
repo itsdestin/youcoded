@@ -14,7 +14,7 @@ import { isRecord, keepDamagedCopy, parseStoreText, StoreShapeError } from '../s
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
 import { programApprovalHash } from './page-program';
-import { readRecord, writeRecord, pageTrust, type PageTrust } from './sharing/share-record';
+import { readRecord, writeRecord, pageTrust, pageFollowsSomeoneElse, type PageTrust } from './sharing/share-record';
 import { parsePageCustomIcon } from '../../shared/page-custom-icon';
 import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
@@ -153,7 +153,7 @@ export class PagesStore {
         const jsonStat = await fs.stat(path.join(dir, 'page.json')).catch(() => null);
         const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
         next.set(id, { id, dir, slug: e.name, home: h.home });
-        const approvals = saved.pages[approvalKey(h.home, e.name)] ?? {};
+        let approvals = saved.pages[approvalKey(h.home, e.name)] ?? {};
         const openSites = saved.openSites[approvalKey(h.home, e.name)] ?? [];
         const folders = saved.folders[approvalKey(h.home, e.name)] ?? {};
         const remembered = saved.remembered[approvalKey(h.home, e.name)] ?? {};
@@ -165,6 +165,7 @@ export class PagesStore {
         // WHY for EVERY page, not only those with a program line (review 3, finding 1): a stranger chooses whether to include a
         // program line, and the wall fallback ("someone else's page never opens without the wall") reads `foreign` from this list.
         const trust = await pageTrust(dir);
+        approvals = await this.inForce(dir, approvals);
         for (const m of manifest.connections) {
           let ok = approvals[m.id]?.fingerprint === fingerprint(m);
           if (ok && m.kind === 'program') {
@@ -228,6 +229,15 @@ export class PagesStore {
     this.lastListPossiblyIncomplete = incomplete;
     out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
+  }
+
+  /** The permissions that still stand. WHY: for a page from someone else, what was allowed was THAT code, so any change
+   *  to page.html drops every record and each line asks again. The person's own pages keep theirs across rebuilds. */
+  async inForce<T extends { htmlHash: string }>(dir: string, records: Record<string, T>): Promise<Record<string, T>> {
+    if (Object.keys(records).length === 0 || !(await pageFollowsSomeoneElse(dir))) return records;
+    const html = await fs.readFile(path.join(dir, 'page.html'), 'utf8').catch(() => null);
+    const now = html === null ? null : hashHtml(html);
+    return Object.fromEntries(Object.entries(records).filter(([, r]) => r.htmlHash === now));
   }
 
   /** The page.html hash per folder, keyed by its mtime so a listing re-reads a
@@ -317,6 +327,17 @@ export class PagesStore {
   async trustOf(id: string): Promise<PageTrust> {
     const loc = await this.locate(id);
     return loc ? pageTrust(loc.dir) : { foreign: false, setHash: false };
+  }
+
+  /** `inForce` for a page by id; a page that is gone has no permissions. */
+  async inForceFor<T extends { htmlHash: string }>(id: string, records: Record<string, T>): Promise<Record<string, T>> {
+    const loc = await this.locate(id);
+    return loc ? this.inForce(loc.dir, records) : {};
+  }
+
+  async followsSomeoneElse(id: string): Promise<boolean> {
+    const loc = await this.locate(id);
+    return !!loc && pageFollowsSomeoneElse(loc.dir);
   }
 
   /** The person has been through the first program approval of a "Create your own" copy: its code is theirs now.

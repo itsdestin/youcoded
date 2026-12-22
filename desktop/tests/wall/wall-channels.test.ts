@@ -78,12 +78,12 @@ describe('a window\'s documents close when the window cannot hold them any more'
 });
 
 describe('every surface agrees', () => {
-  it('the window bridge and the phone/browser shim both call both channels, and the preload list is generated', () => {
+  it('the window bridge and the phone/browser shim both call both channels, and preload reads the names from the contract', () => {
     // The shim builds its wall bridge in remote-wall.ts (task 20), and wires it in with makeRemoteWallBridge.
     const preload = read('../../src/main/preload.ts'), shim = read('../../src/renderer/remote-wall.ts');
     expect(read('../../src/renderer/remote-shim.ts')).toContain('makeRemoteWallBridge(invoke');
-    expect(preload).toContain('IPC.WALL_OPEN'); expect(preload).toContain("WALL_OPEN: 'wall:open'");
-    expect(preload).toContain('IPC.WALL_CLOSE'); expect(preload).toContain("WALL_CLOSE: 'wall:close'");
+    expect(preload).toContain('IPC.WALL_OPEN');
+    expect(preload).toContain('IPC.WALL_CLOSE');
     expect(shim).toContain("invoke('wall:open'"); expect(shim).toContain("invoke('wall:close'");
   });
   it('only the computer\'s own window says wall: true by default; a phone host turns it on in its handshake only when its listener is up', () => {
