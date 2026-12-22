@@ -1,14 +1,24 @@
 import fs from 'fs';
 import { listPastSessions } from './session-browser';
-import { ccProjectSlug } from './slug-encoding';
+import { ccProjectSlug, nativeStoreSlug } from './slug-encoding';
 import type { PastSession } from '../shared/types';
 
-// One project's past sessions, matched by the slug CC uses for its folder.
-export async function listProjectConversations(projectPath: string): Promise<PastSession[]> {
+/** Every `projectSlug` one project's chats can carry: Claude Code's and the app's own store name
+ *  folders differently. */
+export async function projectChatSlugs(projectPath: string): Promise<Set<string>> {
   // CC slugs realpath(cwd) and falls back to the raw path; a symlinked project must match the same way.
-  let resolved: string;
-  try { resolved = fs.realpathSync.native(projectPath); } catch { resolved = projectPath; }
-  const slug = ccProjectSlug(resolved);
-  const all = await listPastSessions();
-  return all.filter((s) => s.projectSlug === slug);
+  const resolved = await fs.promises.realpath(projectPath).catch(() => projectPath);
+  const slugs = new Set<string>();
+  for (const p of [projectPath, resolved]) {
+    slugs.add(ccProjectSlug(p));
+    slugs.add(nativeStoreSlug(p));
+    // The native slug keeps the drive letter's case, and our saved paths lower it.
+    slugs.add(nativeStoreSlug(p.replace(/^[a-z]:/, (drive) => drive.toUpperCase())));
+  }
+  return slugs;
+}
+
+export async function listProjectConversations(projectPath: string): Promise<PastSession[]> {
+  const slugs = await projectChatSlugs(projectPath);
+  return (await listPastSessions()).filter((s) => slugs.has(s.projectSlug));
 }

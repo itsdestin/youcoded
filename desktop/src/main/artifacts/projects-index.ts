@@ -16,7 +16,7 @@ import { readFolders, homeIsAppPrivate, withoutPrivateHome, type SavedFolder } f
 import { isRemovedFromLists } from '../folders-service';
 import { getManagedRoots } from '../sync-spaces/service';
 import { listPastSessions } from '../session-browser';
-import { ccProjectSlug } from '../slug-encoding';
+import { projectChatSlugs } from '../project-conversations';
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 
@@ -95,7 +95,6 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
   const projects = buildSavedFolderProjects(saved, indexProjects);
 
   // Global session scan, so only on request.
-  const ccSlug = ccProjectSlug;
   let convBySlug: Map<string, number> | null = null;
   if (opts?.withCounts) {
     const sessions = await listPastSessions();
@@ -116,7 +115,8 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
         fileCount = allFiles.count;
         fileCountTruncated = allFiles.truncated || undefined;
       }
-      conversationCount = convBySlug!.get(ccSlug(p.path)) ?? 0;
+      conversationCount = 0;
+      for (const slug of await projectChatSlugs(p.path)) conversationCount += convBySlug!.get(slug) ?? 0;
     } else {
       // Fast path: no disk scan or existence check.
       const sidecar = await readSidecarShared(p.path);
