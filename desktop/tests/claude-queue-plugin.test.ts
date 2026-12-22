@@ -308,6 +308,18 @@ describe('single-module native queue admission', () => {
     expect(h.events.at(-1)).toMatchObject({ kind: 'revoked', composerSafe: false });
     h.release(); await pending;
   }, 15000);
+  it('cleans a restored prompt whose trailing space Claude Code dropped, keeping its leading space', async () => {
+    const h = harness(); const { pending, lease } = await h.arm('  padded words  \n');
+    h.setBox('');
+    const revoking = h.pollCommand({ kind: 'revoke', lease });
+    await new Promise(r => setTimeout(r, 10));
+    await h.emit('prompt.submit', { text: '  padded words', turnId: 'turn' }, vi.fn());
+    h.setBox('  padded words'); // measured 2.1.354, test-conpty/probe-composer-drop.mjs
+    await revoking;
+    expect(h.box()).toBe('');
+    expect(h.events.at(-1)).toMatchObject({ kind: 'revoked', composerSafe: true });
+    h.release(); await pending;
+  });
   it('does not call the box clean when Enter went in and the submit never reaches the hook', async () => {
     const h = harness(); const { pending, lease } = await h.arm('gone');
     h.setBox('');

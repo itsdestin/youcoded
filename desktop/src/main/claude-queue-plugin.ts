@@ -219,9 +219,10 @@ async function queueRevoke($, lease) {
     }
     cleanupDetail = 'cleanupLength=' + box.text.length + '; trimEqual=' + (box.text === lease.wireText.trim()) + '; inFlight=' + inFlight;
     if (box.text === '') safe = !inFlight;
-    else if (queueOwned?.attemptId === lease.attemptId && queueOwned.staged === true && (queueBoxIsOurs(box.text, queueOwned) || ((beforeInvocation || queueOwned.submitted === true) && (box.text === lease.wireText.trim() || box.text === queueOwned.stagedText?.trim())))) {
+    else if (queueOwned?.attemptId === lease.attemptId && queueOwned.staged === true && (queueBoxIsOurs(box.text, queueOwned) || ((beforeInvocation || queueOwned.submitted === true) && (box.text === lease.wireText.trim() || box.text === lease.wireText.trimEnd() || box.text === queueOwned.stagedText?.trim())))) {
       // Never erase a changed human draft. Exact staged bytes are required, except
       // actual 2.1.303 restores the exact trim on a terminal not-invoked drop (measured).
+      // 2.1.354 restores only the END trimmed (leading spaces stay).
       // That exception requires BOTH the same lease's terminal proof and staged ownership.
       const cleared = await $.prompt.fill({ text: '', mode: 'replace' });
       safe = cleared.isFilled && (await $.prompt.read()).text === '';
