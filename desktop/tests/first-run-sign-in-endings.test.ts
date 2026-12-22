@@ -87,4 +87,14 @@ describe('a Claude login that ends after the browser opened', () => {
     cli.exit(1); // the app's own kill
     expect(fr.getState()).toMatchObject({ authComplete: true, lastError: undefined });
   });
+
+  it('that never gave a link puts the choices back instead of "Opening your browser"', async () => {
+    const cli = login(null);
+    const fr = signInScreen();
+    await fr.handleOAuthLogin();
+    cli.exit(1);
+
+    expect(fr.getState()).toMatchObject({ authMode: 'none', lastError: NO_LOGIN_LINK_MESSAGE });
+  });
 });
+

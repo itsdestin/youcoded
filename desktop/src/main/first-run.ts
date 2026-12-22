@@ -487,7 +487,7 @@ export class FirstRunManager extends EventEmitter {
 
     if (!oauth || !url) {
       this.stopOAuth = null; // openClaudeLogin already ended the process
-      this.updateState({ lastError: NO_LOGIN_LINK_MESSAGE });
+      this.updateState({ authMode: 'none', lastError: NO_LOGIN_LINK_MESSAGE });
       this.noteSetupFailure('claudenolink');
       this.updatePrereq('auth', { status: 'failed', error: 'No login URL' });
       return { url: null };
