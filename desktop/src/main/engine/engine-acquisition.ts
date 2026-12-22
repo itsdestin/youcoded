@@ -12,6 +12,7 @@ import { ENGINE_VERSION, assetUrl } from './engine-pin';
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
 import { fetchToFile, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
+import { atomicWriteSync } from '../atomic-write';
 
 const execFileAsync = promisify(execFile);
 
@@ -235,12 +236,7 @@ export class EngineAcquisition {
       // A re-probe that SUCCEEDED must take the stale error away with it, or
       // the pair keeps saying "we don't know" over a list we now have.
       else delete marker.devicesError;
-      // Per-process temp name: the built app and a dev instance can hold the
-      // same engine directory, and two of them racing one fixed `<file>.tmp`
-      // makes the loser's rename throw ENOENT over a half-written marker.
-      const tmp = `${markerPath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(marker));
-      fs.renameSync(tmp, markerPath);
+      atomicWriteSync(markerPath, JSON.stringify(marker));
     } catch { return; /* unreadable/unwritable marker → leave it alone */ }
     this.onMarkerUpdated?.();
   }

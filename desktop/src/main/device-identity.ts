@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { atomicWriteSync } from './atomic-write';
 
 // Reads a device-id.json without ever creating one. Returns null for
 // absent/corrupt/empty — callers treat null as "no durable identity here".
@@ -36,8 +37,7 @@ export function getDeviceIdentity(userDataDir: string): { id: string } {
   if (existing) return existing;
   const fresh = { id: randomUUID() };
   try {
-    fs.mkdirSync(userDataDir, { recursive: true });
-    fs.writeFileSync(path.join(userDataDir, 'device-id.json'), JSON.stringify(fresh));
+    atomicWriteSync(path.join(userDataDir, 'device-id.json'), JSON.stringify(fresh));
   } catch { /* read-only disk: ephemeral id this launch — see getMachineIdentity */ }
   return fresh;
 }

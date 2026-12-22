@@ -2,11 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import type { UserSkillConfig, ChipConfig, MetadataOverride, SkillEntry, PackageInfo } from '../shared/types';
+import { atomicWriteSync } from './atomic-write';
 
 const CONFIG_PATH = path.join(os.homedir(), '.claude', 'youcoded-skills.json');
 
 // Per-writer counter for save()'s temp filename — see the comment there.
-let tmpSeq = 0;
 
 // The built-in theme slugs (YouCoded pair first), seeded as favorites on first-read so a new user
 // sees a populated Appearance panel. Mirrors the skill-favorites seeding in
@@ -113,25 +113,8 @@ export class SkillConfigStore {
 
   private save(): void {
     if (this.readFailed) return; // WHY: never overwrite a file we could not read
-    const dir = path.dirname(CONFIG_PATH);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    // Atomic write: write to a temp file, then rename over the target.
-    //
-    // The temp name must be UNIQUE PER WRITER, not a fixed `<file>.tmp`.
-    // A shared name is atomic against a crash but NOT against a second writer:
-    // both write the same temp path, the first rename consumes it, and the
-    // second throws ENOENT renaming a file that no longer exists. That is
-    // reachable in production because `~/.claude/` is shared — run-dev.sh
-    // isolates userData and ports but NOT the home dir, so a dev instance and
-    // the installed app are two live writers of this exact file. It first
-    // showed up as a cross-file failure in the test suite, whose parallel
-    // workers are the same shape.
-    // Matches the convention already used by mcp-reconciler.ts,
-    // hook-reconciler.ts, saved-folders.ts, and transcript-mirror.ts. The
-    // counter covers workers that share a pid (vitest's thread pool).
-    const tmpPath = `${CONFIG_PATH}.${process.pid}.${++tmpSeq}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(this.config, null, 2), 'utf8');
-    fs.renameSync(tmpPath, CONFIG_PATH);
+    // Atomic with a temp name per write: the dev instance and the installed app both write this file.
+    atomicWriteSync(CONFIG_PATH, JSON.stringify(this.config, null, 2));
   }
 
   configExists(): boolean {

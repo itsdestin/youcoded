@@ -31,6 +31,7 @@ import {
   type KdeCallResult,
   type KdeSession,
 } from './kde-dbus';
+import { atomicWriteSync } from './atomic-write';
 
 export type HelperStatus = {
   /**
@@ -187,8 +188,7 @@ export class KwinHelper {
 
   private writeSettings(next: HelperSettings): void {
     try {
-      fs.mkdirSync(this.io.userDataDir, { recursive: true });
-      fs.writeFileSync(this.settingsPath(), JSON.stringify(next), 'utf8');
+      atomicWriteSync(this.settingsPath(), JSON.stringify(next));
     } catch { /* read-only profile: the token is derived, so it still resolves */ }
   }
 

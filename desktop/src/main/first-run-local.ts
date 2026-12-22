@@ -48,8 +48,7 @@ export function readSetupDownload(dir: string): SetupDownloadRecord | null {
 }
 
 export function writeSetupDownload(dir: string, record: SetupDownloadRecord): void {
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, RECORD_FILE), JSON.stringify(record, null, 2));
+  atomicWriteSync(path.join(dir, RECORD_FILE), JSON.stringify(record, null, 2));
 }
 
 export function clearSetupDownload(dir: string): void {
@@ -59,6 +58,7 @@ export function clearSetupDownload(dir: string): void {
 /** What the band above the message box shows — shape shared with the renderer's strip. */
 // WHY (2026-09-30 one-core R3-3): declared once in shared/first-run-types.ts (also read by the strip).
 import type { SetupDownloadStatus } from '../shared/first-run-types';
+import { atomicWriteSync } from './atomic-write';
 export type { SetupDownloadStatus };
 
 const pct = (received: number, total: number | null | undefined) =>
