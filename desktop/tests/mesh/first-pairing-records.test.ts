@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JoinWorld, until } from './join-world';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { startRecordsBridge, type RecordsMesh } from '../../src/main/mesh-records-bridge';
 import { createTagRegistry } from '../../src/main/conversations/tag-registry';
 import { createConversationStore } from '../../src/main/conversations/conversation-store';
