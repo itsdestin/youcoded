@@ -1,0 +1,46 @@
+// @vitest-environment jsdom
+// An unconfirmed send gets ONE recovery Enter. It used to be re-tracked after that retry, so every later
+// change to the chat pressed Enter in Claude Code again, into whatever was half typed in its terminal.
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, cleanup, act } from '@testing-library/react';
+import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
+import { useSubmitConfirmation } from '../src/renderer/hooks/useSubmitConfirmation';
+
+afterEach(() => { cleanup(); vi.useRealTimers(); delete (window as any).claude; });
+
+function mount() {
+  const sendInput = vi.fn();
+  (window as any).claude = { session: { sendInput } };
+  let dispatch!: ReturnType<typeof useChatDispatch>;
+  function Harness() {
+    dispatch = useChatDispatch();
+    useSubmitConfirmation({ activeSessionId: 's', activeViewMode: 'chat', providerForSession: () => 'claude' });
+    return null;
+  }
+  render(<ChatProvider><Harness /></ChatProvider>);
+  act(() => { dispatch({ type: 'SESSION_INIT', sessionId: 's' }); });
+  return { sendInput, dispatch: (a: Parameters<typeof dispatch>[0]) => act(() => { dispatch(a); }) };
+}
+
+describe('lost-Enter recovery', () => {
+  it('never presses Enter for a message kept as "didn\'t send": it was never typed into Claude Code', () => {
+    vi.useFakeTimers();
+    const { sendInput, dispatch } = mount();
+    dispatch({ type: 'UNSENT_RETAINED', sessionId: 's', content: 'hi', timestamp: 1, sendId: 'x1', note: 'not-sent' });
+    dispatch({ type: 'UNSENT_RETAINED', sessionId: 's', content: 'there', timestamp: 2, sendId: 'x2', note: 'unsure' });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(sendInput).not.toHaveBeenCalled();
+  });
+  it('presses Enter once for an unconfirmed message, however often the chat changes afterwards', () => {
+    vi.useFakeTimers();
+    const { sendInput, dispatch } = mount();
+    dispatch({ type: 'USER_PROMPT', sessionId: 's', content: '/sync', timestamp: 1, noTurn: true });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(sendInput).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 5; i++) {
+      dispatch({ type: 'MODEL_SWITCH_MARKER', sessionId: 's', markerId: `m${i}`, timestamp: 2 + i, label: 'Model switched' });
+      act(() => { vi.advanceTimersByTime(60_000); });
+    }
+    expect(sendInput).toHaveBeenCalledTimes(1);
+  });
+});

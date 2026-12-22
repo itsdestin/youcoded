@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useChatStore } from '../state/chat-context';
 import { canRetrySubmit, screenInputBlock } from '../state/pty-input-gate';
 import { isPastTabId } from '../state/past-chat-reader';
+import type { TimelineEntry } from '../state/chat-types';
 
 // An optimistic bubble still pending after this, in an observably idle session, gets one
 // `\r`. CC can take 7-8s to show a spinner and writes the user line to the transcript only
@@ -12,6 +13,12 @@ const RETRY_DELAY_MS = 8000;
 
 // Recheck delay while Claude is busy.
 const RECHECK_DELAY_MS = 1000;
+
+// Enter recovers only words actually typed into the terminal. A direct or queued send never was, and nor was a
+// message kept as "didn't send" (it carries a note): pressing Enter for one could submit a draft or answer a menu.
+function typedIntoTerminal(entry: Extract<TimelineEntry, { kind: 'user' }>): boolean {
+  return entry.sendTransport !== 'direct' && entry.sendTransport !== 'queue' && !entry.sendNote;
+}
 
 interface TrackedSubmit {
   sessionId: string;
@@ -56,8 +63,7 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
     const stillPending = session.timeline.find(
       (e) => e.kind === 'user' && e.message.id === messageId && e.pending,
     );
-    // A direct or queued send is not recovered by Enter, which could submit a draft or answer a menu.
-    if (!stillPending || (stillPending.kind === 'user' && (stillPending.sendTransport === 'direct' || stillPending.sendTransport === 'queue'))) {
+    if (!stillPending || (stillPending.kind === 'user' && !typedIntoTerminal(stillPending))) {
       tracked.delete(messageId);
       return;
     }
@@ -82,11 +88,9 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
       return;
     }
 
-    if (info.retried) {
-      // One retry only; the bubble stays pending.
-      tracked.delete(messageId);
-      return;
-    }
+    // One retry only; the bubble stays pending. WHY the entry is KEPT: deleting it let the next chat change track
+    // the same bubble again, pressing Enter again every time. It goes once the bubble stops being pending.
+    if (info.retried) return;
 
     // A single byte takes pty-worker's passthrough path, so it arrives as a keystroke, not paste.
     window.claude.session.sendInput(info.sessionId, '\r');
@@ -118,7 +122,7 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
         // Only a Claude PTY can be written a bare Enter.
         if (!isClaudeCode(trackProvider)) continue;
         for (const entry of session.timeline) {
-          if (entry.kind !== 'user' || !entry.pending || entry.sendTransport === 'direct' || entry.sendTransport === 'queue') continue;
+          if (entry.kind !== 'user' || !entry.pending || !typedIntoTerminal(entry)) continue;
           const messageId = entry.message.id;
           seen.add(messageId);
           if (tracked.has(messageId)) continue;
