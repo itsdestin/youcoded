@@ -63,3 +63,13 @@ describe('FilesTab matches inside files', () => {
     expect(screen.queryByText('table.csv')).toBeNull();
   });
 });
+
+describe('FilesTab whole-project list the computer refused', () => {
+  it('says it could not load, never that there are no files', async () => {
+    searchContent.mockResolvedValue({ ok: true, hits: [], truncated: false });
+    (window as any).claude.artifacts.listAllFiles.mockResolvedValue({ ok: false, error: 'bad-request' });
+    tab();
+    expect((await screen.findByRole('alert', {}, { timeout: 3000 })).textContent).toMatch(/Couldn’t load your files: bad-request/);
+    expect(screen.queryByText(/No files match/)).toBeNull();
+  });
+});

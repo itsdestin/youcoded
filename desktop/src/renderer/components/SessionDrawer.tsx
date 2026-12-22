@@ -258,7 +258,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     setListError(null);
     window.claude.artifacts?.listSession?.(sessionId, projectRoot)
       .then((r: any) => {
-        if (cancelled || !r?.ok || !Array.isArray(r.artifacts)) return;
+        if (cancelled) return;
+        if (r && r.ok === false) { setListError(typeof r.error === 'string' ? r.error : ''); return; }
+        if (!r?.ok || !Array.isArray(r.artifacts)) return;
         dispatch({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: r.artifacts });
       })
       .catch((err: any) => {

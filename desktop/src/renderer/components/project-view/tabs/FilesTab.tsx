@@ -229,7 +229,8 @@ function FilesTabImpl({
         if (gen !== allGen.current) return;
         setAllLoading(false);
         if (res && res.ok) { setArtifacts(res.files ?? res.artifacts ?? []); setTruncated(!!res.truncated); }
-        else { setArtifacts([]); setTruncated(false); }
+        // A refusal is a failure too, never an empty project.
+        else { setArtifacts([]); setTruncated(false); setAllError(typeof res?.error === 'string' ? res.error : ''); }
       })
       .catch((err: any) => {
         if (gen !== allGen.current) return;
@@ -553,7 +554,7 @@ function FilesTabImpl({
     && (contentError !== null || (contentTruncated && contentRows.length === 0));
   // Nothing matched anywhere and nothing is in flight: one empty state with a way out.
   const noSearchResults = searching && flatResults.length === 0 && contentRows.length === 0
-    && !contentSearching && !allLoading && !contentUnfinished;
+    && !contentSearching && !allLoading && !contentUnfinished && allError === null;
   const segments = currentDir ? currentDir.split('/') : [];
 
   // One file card.
@@ -808,7 +809,7 @@ function FilesTabImpl({
         </div>
       )}
       {/* The type-filter's empty line; search uses the EmptyState below. */}
-      {!loading && flat && !searching && flatResults.length === 0 && (
+      {!loading && flat && !searching && flatResults.length === 0 && allError === null && (
         <p className="text-sm text-fg-muted">Nothing matches the current filters.</p>
       )}
       {emptyHere && (
