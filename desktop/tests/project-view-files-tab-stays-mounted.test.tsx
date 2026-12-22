@@ -268,4 +268,25 @@ describe('project counts', () => {
     fireEvent.click(trigger());
     expect(index.mock.calls.filter(([o]) => o?.withCounts)).toHaveLength(1);
   });
+
+  // The view closes while counting and opens again: the old answer must not mark the new list counted.
+  it('ignores counts that arrive after the list was read again', async () => {
+    const answers: ((v: unknown) => void)[] = [];
+    const index = vi.fn((opts?: { withCounts?: boolean }) => (opts?.withCounts
+      ? new Promise((r) => { answers.push(r); })
+      : Promise.resolve({ ok: true, projects: [{ ...project, stats: { artifactCount: 1 } }] })));
+    (window as any).claude.artifacts.listProjectsIndex = index;
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    const trigger = () => view.container.querySelector('button.group') as HTMLElement;
+    fireEvent.click(trigger());
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.click(view.getByRole('button', { name: 'Close project switcher' }));
+    await act(async () => { setArtifactState((st: any) => ({ ...st, projectViewOpen: false })); });
+    await act(async () => { setArtifactState((st: any) => ({ ...st, projectViewOpen: true })); });
+    await act(async () => { answers[0]({ ok: true, projects: [{ ...project, stats: { artifactCount: 1 }, fileCount: 40 }] }); });
+    fireEvent.click(trigger());
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(view.baseElement.querySelector('[data-counts]')).toBeNull();
+  });
 });

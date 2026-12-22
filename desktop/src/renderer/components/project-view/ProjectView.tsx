@@ -338,13 +338,16 @@ export function ProjectView(props: ProjectViewProps) {
   useEffect(() => {
     if (!projectViewOpen || !switcherOpen || wantCounts.current) return;
     wantCounts.current = true;
-    void listRead.current
+    const list = listRead.current;
+    // Counts that land after the list was read again (closed and reopened) belong to the old one.
+    const current = () => listRead.current === list;
+    void list
       .then(() => readIndex())
-      .then((res: any) => { if (res?.ok) setProjects(res.projects); })
+      .then((res: any) => { if (res?.ok && current()) setProjects(res.projects); })
       .catch(() => { /* the names already show; reopening or a reconnect asks again */ })
       // Settled either way: a failed count falls back to the tracked-file number.
-      .finally(() => setCountsReady(true));
-  }, [projectViewOpen, switcherOpen, readIndex]);
+      .finally(() => { if (current()) setCountsReady(true); });
+  }, [projectViewOpen, switcherOpen, indexTry, readIndex]);
 
   // After a remote reconnect, re-read list, conversations and counts (a read lost in the drop
   // would stay empty). Does not re-home.
