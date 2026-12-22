@@ -9,9 +9,9 @@ import { ManagedRoots } from '../sync-spaces/managed-roots';
 import { getManagedRoots } from '../sync-spaces/service';
 import type { ImportJob } from './worker';
 
-export const IMPORT_FOLDER_NAME = 'Imported chats';
+const IMPORT_FOLDER_NAME = 'Imported chats';
 
-export const importFolder = () => path.join((getManagedRoots() ?? new ManagedRoots()).youcodedRoot, IMPORT_FOLDER_NAME);
+const importFolder = () => path.join((getManagedRoots() ?? new ManagedRoots()).youcodedRoot, IMPORT_FOLDER_NAME);
 
 /** The slice of a Worker this uses; a test hands in its own. */
 export interface ImportWorker {

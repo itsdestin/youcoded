@@ -103,6 +103,13 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
     onClose();
   };
 
+  const openFolder = async (folder: string) => {
+    // Listed again in case the person removed it from their projects since an earlier import.
+    try { await window.claude.folders.add(folder); }
+    catch { /* benign: it is still listed from the import, or Project View stays where it was */ }
+    onDone(folder);
+  };
+
   const closeButton = <Button variant="secondary" onClick={onClose}>Close</Button>;
   const fresh = step.kind === 'counted' ? step.counts.found - step.counts.already : 0;
 
@@ -113,7 +120,8 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
         onClose={close}
         // Escape or a click outside must not abandon a long import by accident; Cancel stops it.
         busy={step.kind === 'importing'}
-        title="Import chats from ChatGPT or Claude"
+        // Short enough not to be cut off in a narrow window.
+        title="Import chats"
         size="panel"
         screen="projects/import-chats"
       >
@@ -149,7 +157,7 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
         {step.kind === 'counted' && (
           <OneJobCard actions={<>
             {fresh > 0 && <Button onClick={() => void run(step.path, false)}>Import {chats(fresh)}</Button>}
-            {fresh === 0 && step.counts.already > 0 && <Button onClick={() => onDone(step.folder)}>Open folder</Button>}
+            {fresh === 0 && step.counts.already > 0 && <Button onClick={() => void openFolder(step.folder)}>Open folder</Button>}
             {fresh === 0 && step.counts.already === 0 && <Button onClick={() => void pick()}>Choose another file</Button>}
             <Button variant="secondary" onClick={onClose}>{fresh > 0 ? 'Cancel' : 'Close'}</Button>
           </>}>
@@ -164,7 +172,7 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
         )}
 
         {step.kind === 'done' && (
-          <OneJobCard actions={<><Button onClick={() => onDone(step.folder)}>Open folder</Button>{closeButton}</>}>
+          <OneJobCard actions={<><Button onClick={() => void openFolder(step.folder)}>Open folder</Button>{closeButton}</>}>
             <OneJobText>
               <p className="text-fg">Imported {chats(step.imported)}.</p>
               <Leftovers counts={step.counts} />
@@ -175,7 +183,7 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
 
         {step.kind === 'stopped' && (
           <OneJobCard actions={<>
-            {step.imported > 0 && <Button onClick={() => onDone(step.folder)}>Open folder</Button>}
+            {step.imported > 0 && <Button onClick={() => void openFolder(step.folder)}>Open folder</Button>}
             {closeButton}
           </>}>
             <OneJobText>

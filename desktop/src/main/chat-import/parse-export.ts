@@ -27,7 +27,7 @@ function when(v: unknown): number | null {
 
 const fallbackId = (...parts: unknown[]) => createHash('sha1').update(JSON.stringify(parts)).digest('hex').slice(0, 24);
 
-export function sourceOf(item: unknown): ChatImportSource | null {
+function sourceOf(item: unknown): ChatImportSource | null {
   const o = record(item);
   if (!o) return null;
   if (record(o.mapping)) return 'chatgpt';

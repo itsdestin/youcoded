@@ -12,7 +12,7 @@ const answer = (extra: object) => ({ ok: true, cancelled: false, counts, importe
 
 function mount(chatImport: Record<string, unknown>, capabilities = DESKTOP_WINDOW_CAPABILITIES) {
   const api = { pick: vi.fn(async () => '/d/export.zip'), progress: vi.fn(async () => null), cancel: vi.fn(async () => {}), ...chatImport };
-  (window as any).claude = { capabilities, chatImport: api, syncSpaces: { status: async () => ({ enabled: true }) } };
+  (window as any).claude = { capabilities, chatImport: api, folders: { add: async () => null }, syncSpaces: { status: async () => ({ enabled: true }) } };
   return api;
 }
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
@@ -30,7 +30,7 @@ describe('ImportChatsModal', () => {
     click('Import 3 chats');
     await screen.findByText('Imported 3 chats.');
     click('Open folder');
-    expect(onDone).toHaveBeenCalledWith('/h/YouCoded/Imported chats');
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('/h/YouCoded/Imported chats'));
   });
 
   it('a wrong file says what was expected and lets another be chosen', async () => {
