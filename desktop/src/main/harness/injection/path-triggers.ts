@@ -18,6 +18,8 @@ export interface PathTrigger {
 export interface TriggerIndex {
   /** Triggers the path activates, LEAST specific first, so the most specific is read last. */
   match(touchedPath: string): PathTrigger[];
+  /** The `.claude/rules` files this chat can actually load, for the context pop-up. */
+  rules?: ReadonlyArray<{ path: string; globs: string[] }>;
 }
 
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'];
@@ -253,7 +255,7 @@ async function readRule(file: string): Promise<{ globs: string[]; body: string }
   return globs.length ? { globs, body } : null;
 }
 
-interface OwnedRule { owner: string; globs: string[]; trigger: PathTrigger }
+interface OwnedRule { owner: string; file: string; globs: string[]; trigger: PathTrigger }
 
 async function findRules(cwd: string): Promise<OwnedRule[]> {
   // Rules belong only to the nearest Git project; .git can be a file (linked worktree).
@@ -285,7 +287,7 @@ async function findRules(cwd: string): Promise<OwnedRule[]> {
       } catch { identity = file; }
       if (seen.has(identity)) continue;
       seen.add(identity);
-      out.push({ owner, globs: parsed.globs,
+      out.push({ owner, file, globs: parsed.globs,
         trigger: { id: `rule:${file}`, source: path.relative(cwd, file), body: parsed.body } });
     }
   }
@@ -302,6 +304,7 @@ export async function buildTriggerIndex(cwd: string): Promise<TriggerIndex> {
   const rules = await findRules(cwd);
 
   return {
+    rules: rules.map((r) => ({ path: r.file, globs: r.globs })),
     match(touchedPath: string): PathTrigger[] {
       const abs = path.resolve(cwd, touchedPath);
       const nested = scoped

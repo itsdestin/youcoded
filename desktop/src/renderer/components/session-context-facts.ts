@@ -7,6 +7,7 @@ import type { SessionContext, SessionContextText } from '../state/chat-types';
 export function wasTrimmed(ctx: SessionContext): boolean {
   return !!(
     ctx.projectInstructions?.truncated
+    || ctx.userInstructions?.truncated
     || ctx.projectInstructionFiles?.some(f => f.truncated)
     || ctx.skillsOffered === false
     || (ctx.droppedMcpServers && ctx.droppedMcpServers.length > 0)
@@ -22,6 +23,8 @@ export function useSessionContextText(
   kind: 'project' | 'user' | 'skill',
   id: string | undefined,
   enabled: boolean,
+  /** Bumped by "Try again". */
+  attempt = 0,
 ): Fetched | null {
   const [fetched, setFetched] = useState<Fetched | null>(null);
   // Ignore a late reply, or one file's text lands under another's name.
@@ -42,7 +45,7 @@ export function useSessionContextText(
       }
     })();
     return () => { live = false; };
-  }, [enabled, sessionId, kind, id]);
+  }, [enabled, sessionId, kind, id, attempt]);
 
   return fetched;
 }
