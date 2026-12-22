@@ -1,14 +1,7 @@
-// What a browser shows before the app, when the page reaches its computer through the shim.
-//
-// WHY its own module (Destin, 2026-09-11, phone pass of remote access batches 2/3: "password
-// screen occasionally flickering before loading back into the thing without actually needing
-// a password"): this lived in index.tsx, where the password screen was the answer to every "not
-// connected yet", including the second or two a SAVED key takes to sign in, which happens each
-// time a phone's browser reloads the tab after sleep. The rule now: the password box shows only
-// when a password is actually needed. Out here it can be tested (tests/remote-gate.test.tsx).
-//
-// Only TYPES come from remote-shim. The caller loads the shim with a dynamic import, so the
-// desktop bundle never evaluates it (the same reason remote-events.ts exists).
+// What a browser shows before the app when the page reaches its computer through the shim.
+// The password box shows only when a password is actually needed, never while a saved key is
+// signing in. Tested by tests/remote-gate.test.tsx. Only TYPES from remote-shim: the caller
+// imports it dynamically so the desktop bundle never evaluates it.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { markBootReady } from './boot-ready';
 import { Button, ErrorState, FieldError, TextInput } from './components/ui';
@@ -17,17 +10,10 @@ import BrailleSpinner from './components/BrailleSpinner';
 import type { RemoteConnectionState, SavedKeySignInEvent, SignInFailure } from './remote-shim';
 import { DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
 
-/**
- * Every screen before the app: the brand surface setup wears — lavender, the stacked name, Outfit, one white card.
- * WHY (phone-reliability review, P-3/P-5, Destin: "style this properly w brand material", "this breaks a bunch of design
- * guide principles"): these were bare centred lines and buttons on the theme's panel, a title in plain bold type, a
- * borderless "Use this phone only" that read as loose text, and a password box under a notice that no password could fix.
- * They are sign-in screens, and the guide gives sign-in screens setup's look.
- */
+/** The shell of every pre-app screen: sign-in screens wear setup's brand look. */
 function GateShell({ children, loading = false }: { children: React.ReactNode; loading?: boolean }) {
-  // A screen that asks something of the user (sign in, can't reach the computer, reload) tells the Android app the
-  // page is ready, so its brand loading screen gives way to it (MainActivity pageReady; App.tsx says so for the app).
-  // A "connecting…" screen does not: the app's own loading screen keeps covering until there is something to see.
+  // A screen that asks something tells the Android app the page is ready, so its loading screen
+  // gives way; a "connecting…" screen leaves it covering.
   useEffect(() => { if (!loading) markBootReady(); }, [loading]);
   return (
     <div className="brand-surface absolute inset-0">
@@ -41,7 +27,7 @@ function GateShell({ children, loading = false }: { children: React.ReactNode; l
   );
 }
 
-/** One white card: a heading, its plain sentence, then whatever acts on it, stacked full width. */
+/** One white card: heading, sentence, then the actions stacked full width. */
 function GateCard({ heading, line, children, role }: { heading: string; line?: React.ReactNode; children?: React.ReactNode; role?: string }) {
   return (
     <section className="brand-card w-full p-6 flex flex-col gap-4" role={role}>
@@ -54,7 +40,7 @@ function GateCard({ heading, line, children, role }: { heading: string; line?: R
   );
 }
 
-/** A full-width button on the gate: the one filled action in the name's gradient, anything else outlined under it. */
+/** Full width: the one filled action in the name's gradient, others outlined. */
 function GateButton({ main, ...rest }: { main?: boolean } & React.ComponentProps<typeof Button>) {
   return main
     ? <Button variant="primary" size="lg" {...rest} className="brand-primary w-full justify-center" />
@@ -75,25 +61,21 @@ export interface RemoteGateShim {
   disconnectFromHost(): Promise<void>;
 }
 
-/** Refusals that mean the computer will not take this device's key again. */
-/** Why the gate is showing instead of the app, after the computer closed this page's connection. */
+/** Why the gate shows instead of the app after the computer closed this page's connection. */
 type Notice =
-  // A reload of this tab is the only fix, so the card offers that and no password box (P-5).
+  // Only a reload fixes it: no password box.
   | { kind: 'reload'; heading: string; line: string }
-  // The computer stopped taking this device's key: the password box, with the reason over it.
+  // The computer refused this device's key: password box, with the reason.
   | { kind: 'password'; line: string };
-// WHY: the host closes with 4005 when this page is older than the computer's YouCoded. Before
-// this, the gate showed a bare password box with no hint, so later version bumps looped silently.
+// 4005: this page is older than the computer's app.
 const OLD_PAGE_NOTICE: Notice = { kind: 'reload', heading: 'This page needs a refresh', line: "Your computer's YouCoded was updated. Refresh to get the new page." };
-// WHY (2026-10-22): the computer now closes an older connection when the same browser signs in again, so a second tab
-// takes over from the first. Only a reload of THIS tab brings it back; the password is not needed.
+// The computer closes an older connection when the same browser signs in again.
 const OTHER_TAB_NOTICE: Notice = { kind: 'reload', heading: 'Open in another tab', line: 'YouCoded is open in another tab of this browser. Reload this tab to use it here instead.' };
-// WHY its own sentence (Destin 2026-10-31): a device signed out for sitting unused 90 days should hear that, not the generic refusal.
+// Signed out for 90 days of no use: say that, not the generic refusal.
 const DEVICE_EXPIRED_NOTICE: Notice = { kind: 'password', line: `This device was signed out after ${DEVICE_EXPIRY_DAYS} days without use. Enter the password to connect again.` };
 const KEY_REFUSED_NOTICE: Notice = { kind: 'password', line: 'This computer no longer accepts this device. Enter the password to connect again.' };
-// WHY exported: the photo-only screen list shows this toast with these very words (dev/workbench/ToastPractice).
-/** WHY by reason (branch review F9): only a refused credential means the saved password is wrong; a computer with remote access
- *  switched off, or one refusing for another reason, says so instead of sending the person to change a password that is fine. */
+// Exported for the photo-only screen list (dev/workbench/ToastPractice).
+/** Only a refused credential means the saved password is wrong; other refusals say so. */
 export const savedPasswordRefusedNotice = (name: string, reason = 'invalid-credentials') =>
   reason === 'no-password-configured'
     ? `${name} has no remote access password set yet. Set one on that computer, in Settings → Remote access.`
@@ -106,7 +88,7 @@ const KEY_REFUSALS = new Set(['revoked', 'expired', 'unknown', 'invalid-credenti
 
 type Trouble = Exclude<SignInFailure['kind'], 'refused'>;
 
-/** Plain words for a sign-in that did not finish. Each says only what the failure proves. */
+/** Each message says only what the failure proves. */
 export function troubleText(kind: Trouble): string {
   switch (kind) {
     case 'unreachable': return "Can't reach your computer.";
@@ -119,18 +101,14 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  // WHY the screen asks the host before drawing: a computer with no password set cannot
-  // accept ANY password, and this screen used to show the box anyway — you typed a guess,
-  // pressed Connect, and only then were told it was never configured. null = we have not
-  // heard back yet, and until we do the box behaves exactly as it always has.
+  // Ask the host first: a computer with no password set can accept none. null = not heard back.
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
     fetch('/remote-state', { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then(state => { if (live && state && typeof state.needsSetup === 'boolean') setNeedsSetup(state.needsSetup); })
-      // An older host has no such endpoint. Staying on the password box is the right
-      // fallback: it is what this screen did before, not a guess about the host.
+      // An older host has no such endpoint: keep the password box.
       .catch(() => {});
     return () => { live = false; };
   }, []);
@@ -144,16 +122,14 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
       await onLogin(password);
     } catch (err: any) {
       const failure: SignInFailure | undefined = err?.signInFailure;
-      // WHY not "Invalid password" for everything (it was): a phone with no signal typing the
-      // right password was told it was wrong, and tried other passwords.
-      // Each says only what the answer proves (review of the 2026-09-11 fixes, finding 10).
+      // Not "Invalid password" for everything: a phone with no signal is not a wrong password.
       setError(
         failure?.kind === 'refused'
           ? failure.reason === 'no-password-configured'
             ? 'This computer has no remote access password yet. Set one on the computer itself, in Settings → Remote access.'
             : failure.reason === 'invalid-credentials'
               ? 'Invalid password'
-              // WHY (security audit RA-1): the computer now pauses password tries after repeated wrong ones.
+              // The computer pauses tries after repeated wrong ones.
               : failure.reason === 'too-many-attempts'
                 ? 'Too many wrong passwords. Wait a few minutes and try again.'
                 : 'Your computer refused this sign-in.'
@@ -166,8 +142,7 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
   };
 
   if (notice?.kind === 'reload') {
-    // WHY no password box (P-5): a password can't fix a page that is older than its computer, or bring back a tab another
-    // tab took over; only a reload does, so the card carries that one button and nothing to type.
+    // No password box: only a reload fixes an old or taken-over page.
     return (
       <GateShell>
         <GateCard heading={notice.heading} line={notice.line} role="status">
@@ -178,8 +153,7 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
   }
 
   if (needsSetup) {
-    // No password on the host: there is nothing to type, so nothing is offered to type
-    // into. The one thing that moves this forward happens on the other computer.
+    // No password on the host, so nothing to type: it moves forward on the computer.
     return (
       <GateShell>
         <GateCard
@@ -219,7 +193,7 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
   );
 }
 
-/** Connecting with nothing to decide: the heading with the app's spinner beside it, as setup's busy steps show. */
+/** Connecting with nothing to decide. */
 function GateConnecting({ label }: { label: string }) {
   return (
     <GateShell loading>
@@ -231,11 +205,11 @@ function GateConnecting({ label }: { label: string }) {
   );
 }
 
-/** The saved key is signing in, or trying to. No password box: none is needed yet. Also the Android
- *  app's way back to the computer it was last using (`computerName` set, the way out is the phone). */
+/** The saved key is signing in. No password box. Also the Android app returning to its last
+*  computer (`computerName` set; the way out is the phone). */
 function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerName, otherLabel = 'Enter password instead' }: {
   trouble: Trouble | null;
-  /** "Try now" was pressed and that attempt has not finished (review finding 7). */
+  /** "Try now" was pressed and that attempt has not finished. */
   attempting: boolean;
   onTryNow: () => void;
   onPassword: () => void;
@@ -248,24 +222,21 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
   return (
     <GateShell>
       <GateCard heading={heading} line="It keeps trying by itself every few seconds." role="status">
-        {/* WHY "Try again" (was "Try now"): the guide names every retry button exactly that. Filled on top, the way out
-            outlined under it (Buttons → two buttons, stacked); the way out was a borderless line before (P-4). */}
         <GateButton main onClick={onTryNow} disabled={attempting}>Try again</GateButton>
-        {/* The way out when the computer is gone for good, or this browser should pair
-            again. The saved key is kept: a reload tries it once more. */}
+        {/* The saved key is kept: a reload tries it once more. */}
         <GateButton onClick={onPassword}>{otherLabel}</GateButton>
       </GateCard>
     </GateShell>
   );
 }
 
-/** A computer the Android app can go back to: the saved row from the phone's own list, password included. */
+/** A saved row from the phone's computer list, password included. */
 interface SavedComputer { name: string; host: string; port: number; password: string }
 
-/** How long the Android app waits before trying its computer again, by attempt. The last value repeats. */
+/** Retry delays by attempt; the last repeats. */
 const COMPUTER_RETRY_MS = [5_000, 10_000, 20_000, 30_000];
 
-/** The saved computer the app was last using, if it is still in the phone's list. Never throws. */
+/** The last-used computer if still listed. Never throws. */
 async function findLastComputer(): Promise<SavedComputer | null> {
   const { lastComputer } = await import('./last-computer');
   const last = lastComputer();
@@ -283,11 +254,9 @@ async function findLastComputer(): Promise<SavedComputer | null> {
 const CONNECTING_WORDS_AFTER_MS = 1500;
 
 /**
- * The page's own boot spinner (index.html), drawn by React. WHY (Destin, 2026-09-11: "still flashes
- * the password screen at me on refresh"): the "YouCoded Remote" titled screen, shown for the second a
- * saved key takes, read as the password screen. A normal refresh now looks like one continuous load.
- * Not id="boot": dev-mount-probe.ts reads that element's absence as "React mounted".
- */
+* The page's boot spinner (index.html) drawn by React, so a refresh looks like one load.
+* Not id="boot": dev-mount-probe.ts reads that element's absence as "React mounted".
+*/
 function BootSpinner({ label }: { label: string }) {
   const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   return (
@@ -306,10 +275,7 @@ function BootSpinner({ label }: { label: string }) {
 /** `pending` until the shim has loaded; then whether a saved key is being tried, and how it went. */
 type SavedKey = 'pending' | 'none' | 'connecting' | Trouble;
 
-/**
- * Owns the connection state before the app exists. Once connected the app stays on screen
- * through any later drop — the strip inside it reports those.
- */
+/** Owns connection state before the app exists. Once connected the app stays through drops. */
 export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   isAndroid: boolean;
   loadShim: () => Promise<RemoteGateShim>;
@@ -325,11 +291,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   const [notice, setNotice] = useState<Notice | null>(null);
   // A saved-key sign-in still going after CONNECTING_WORDS_AFTER_MS.
   const [slow, setSlow] = useState(false);
-  // Android only: going back to the computer the app was last using. 'pending' until the phone's
-  // own runtime has answered and the saved list was read; then the computer being tried, or 'none'.
-  // WHY the app waits here (2026-10-22 phone reliability, cause 1 + review item 9): mounting the app
-  // on the phone's own runtime first would show the phone's conversations for seconds and let a
-  // message go to the wrong place before the switch.
+  // Android only: returning to the last computer. The app waits for the answer, or it would
+  // show the phone's own conversations and could send a message to the wrong place.
   const [resume, setResume] = useState<'pending' | 'none' | SavedComputer>(isAndroid ? 'pending' : 'none');
   const [computerTrouble, setComputerTrouble] = useState(false);
   const [computerAttempting, setComputerAttempting] = useState(false);
@@ -341,24 +304,23 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     setComputerAttempting(true);
     try {
       await s.connectToHost(c.host, c.port, c.password);
-      // "Use this phone only" was pressed while this attempt was still going: honour it.
+      // "Use this phone only" pressed meanwhile: honour it.
       if (r.cancelled) { await s.disconnectFromHost().catch(() => {}); return; }
       setResume('none');
     } catch (err: any) {
       if (r.cancelled) return;
       if (err?.cleartextRefused) {
-        // A saved computer at a non-Tailscale address can never connect (2026-10-30 audit A1): retrying forever would only say
-        // "can't reach". Open the phone's own runtime and say why, in the same words the pairing form uses.
+        // A non-Tailscale address can never connect: open the phone's runtime and say why.
         setResume('none');
         const { announce } = await import('./utils/announce');
         window.setTimeout(() => announce(String(err.message), { durationMs: 8000, untilClosed: true }), 1500);
         return;
       }
       if (err?.signInFailure?.kind === 'refused') {
-        // A changed password will not fix itself: open the phone's own runtime and say where to fix it.
+        // A changed password will not fix itself.
         setResume('none');
         const { announce } = await import('./utils/announce');
-        // After the app has mounted its toast. WHY untilClosed (K-7): both of these need you to act (fix the password / use Tailscale), so they stay until closed.
+        // After the app has mounted its toast; untilClosed because it needs action.
         window.setTimeout(() => announce(savedPasswordRefusedNotice(c.name, String(err.signInFailure.reason)), { durationMs: 8000, untilClosed: true }), 1500);
         return;
       }
@@ -404,10 +366,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         setConnected(isConnected);
         if (isConnected) setHasConnectedOnce(true);
       });
-      // The computer stopped accepting this device after it had connected (unpaired, or a password
-      // change retired its key). WHY leave the app (review of the 2026-09-11 fixes, finding 4): it
-      // stayed on screen saying "Reconnecting" with no way to type the password. The Android app
-      // goes back to its own runtime by itself, so there is nothing to show there.
+      // The computer stopped accepting this device after connecting: leave the app so the password
+      // can be typed. Android returns to its own runtime by itself.
       s.onCredentialRefused((reason) => {
         if (isAndroid) return;
         setConnected(false);
@@ -416,8 +376,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         setNotice(reason === 'replaced' ? OTHER_TAB_NOTICE : reason === 'unsupported-version' ? OLD_PAGE_NOTICE : reason === 'expired' ? DEVICE_EXPIRED_NOTICE : KEY_REFUSALS.has(reason) ? KEY_REFUSED_NOTICE : null);
       });
       setShim(s);
-      // Android WebView: auto-connect to LocalBridgeServer. If the bridge server isn't
-      // listening yet (startup race), retry with backoff.
+      // Android: the local bridge may not be listening yet; retry with backoff.
       if (isAndroid) {
         s.connect('android-local', false).catch((err) => {
           console.error('Android auto-connect failed:', err);
@@ -429,16 +388,16 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
       const started = s.startSavedKeySignIn((e) => {
         setAttempting(false);
         setSavedKey(e.type === 'refused' ? 'none' : e.kind);
-        // The saved key was timed out at page load: say why before asking for the password.
+        // Timed out at page load: say why before asking for the password.
         if (e.type === 'refused' && e.reason === 'expired') setNotice(DEVICE_EXPIRED_NOTICE);
       });
       setSavedKey(started ? 'connecting' : 'none');
     }).catch((err) => {
-      // WHY (webkit-code W2): a shim file that failed to load (a flaky connection) or an install that threw left "Loading YouCoded" on screen for good.
+      // A shim that failed to load would leave "Loading YouCoded" for good.
       console.error('[remote-gate] could not start the page', err);
       setLoadFailed(true);
     });
-    // Once, for the page's life: the shim is a module-level singleton.
+    // Once per page: the shim is a module singleton.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -461,11 +420,11 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     );
   }
 
-  // Once connected, keep showing the app even during transient disconnections.
+  // Stay on the app through transient disconnections.
   if ((connected || hasConnectedOnce) && resume === 'none') return <>{renderApp()}</>;
 
   if (loadFailed) {
-    // Not a known cause: the page's own code did not finish starting. Reloading is the one thing that can help.
+    // Unknown cause; reloading is the one thing that can help.
     return (
       <div className="fixed inset-0 flex items-center justify-center p-4">
         <div className="w-full max-w-md">
@@ -480,10 +439,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   }
   if (!shim || savedKey === 'pending') return <BootSpinner label="Loading YouCoded" />;
 
-  // Android always auto-connects to local bridge — never show the password screen.
-  // Fix: wait for connection/auth to complete BEFORE mounting App. IPC calls made during the
-  // pre-auth window (theme:list, skills:list, etc.) are dropped by the host's
-  // unauthenticated-client guard, then time out silently after 30s.
+  // Android never shows the password screen. Do not mount App before auth completes: calls made
+  // before it are dropped by the host and time out silently after 30s.
   if (isAndroid) {
     return <GateConnecting label="Starting YouCoded…" />;
   }

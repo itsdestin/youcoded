@@ -1,9 +1,8 @@
-// Workbench-only clock (a no-op everywhere else). Must stay the FIRST import: modules evaluate in order, so
-// everything below reads the shifted clock. See dev/workbench/clock-shim.ts.
+// Workbench-only clock (no-op elsewhere). Must stay the FIRST import: modules evaluate in
+// order, so everything below reads the shifted clock.
 import './dev/workbench/clock-shim';
-// Must run before any component import — sets window.__PLATFORM__ synchronously
-// so module-level isAndroid()/isRemoteMode() reads in imported files see the
-// right value. See platform.ts (the startup block) for why.
+// Must precede component imports: sets window.__PLATFORM__ for module-level
+// isAndroid()/isRemoteMode() reads.
 import './platform';
 import React from 'react';
 import { isAndroidAppPage, phoneOs } from './android-page';
@@ -15,83 +14,51 @@ import { RemoteGate } from './remote-gate';
 import { defaultThemeFor, guessThemeDefault } from '../shared/theme-default';
 import { installChipCopy } from './components/context-menu/chip-copy';
 
-// Perf lab startup mark (read over CDP by youcoded-dev/scripts/perf-lab). Free.
-// WHY the name says "modules-evaluated" and not "start": ESM hoists EVERY import
-// declaration in this file above every statement in the module body, so by the
-// time this line runs, React, react-dom, globals.css, App.tsx and the whole
-// component graph above have already finished evaluating. This mark is the END
-// of bundle evaluation, not the start of it — it is written below the imports so
-// the source reads the way it actually executes. The window it used to hide
-// (page navigation -> here) is recovered by the rig for free as
-// `modulesEvaluated - documentStart`, using performance.timeOrigin.
+// Perf lab mark (read by scripts/perf-lab). Imports are hoisted, so this is the END of
+// bundle evaluation, not the start.
 performance.mark('yc:modules-evaluated');
 
-// Ctrl/Cmd+C over a file chip copies its full path, not the name it shows
-// (chip-copy.ts). Once, at the document, so every window this file boots —
-// main, buddy, a torn-off chat, a phone — behaves the same.
+// Copying a file chip copies its full path. Installed here so every window behaves alike.
 installChipCopy();
 
-// An iPhone never sends the event the app's right-click menus wait for; a press-and-hold makes it (ios-long-press.ts).
+// iOS sends no contextmenu on press-and-hold (ios-long-press.ts).
 if (phoneOs() === 'ios') installLongPressMenus();
-// The stylesheet's iPhone-only rules key on this (what may be selected by a press-and-hold: globals.css).
+// globals.css keys its iPhone-only rules on this.
 if (phoneOs() === 'ios') document.documentElement.dataset.phoneOs = 'ios';
 
-// The iPhone's `python` runs in a worker of this page (ios/runtime/python/): load the small script that starts one.
-// It sits beside the page in the iPhone app only, so nothing is asked for anywhere else.
+// The iPhone app's `python` worker loader; the script exists only there.
 if (phoneOs() === 'ios') {
   const script = document.createElement('script');
   script.src = 'pyodide/python-page.js';
   document.head.appendChild(script);
 }
 
-// A live-candidate pane (?mode=workbench&child=1&view=live) is addressed purely by URL: the
-// review deck embeds it from another origin and so cannot reach this origin's localStorage to
-// set a theme. Seeding the stored value HERE — above the anti-FOUC read below, which IS the
-// first paint, and which reads the same key ThemeProvider's initialiser reads
-// (state/theme-context.tsx: STORAGE_KEY / activeSlug) — is what makes a pane arrive already
-// wearing its theme instead of flashing the previous one on every step of a review.
-//
-// WHY not teach the theme system to read ?theme=: that file is the app's real theming on every
-// surface, and the remote web UI has real URLs, so a query-string override there would reach
-// far outside this dev-only tool. Scoped to this exact three-parameter address instead.
-// (The write persists on this origin, so the last theme a pane used becomes the default for a
-// plain ?mode=workbench tab on the same port. Dev-only, and the deck always passes a theme.)
+// A review-deck live pane is cross-origin, so its theme comes in the URL. Seed it BEFORE the
+// anti-FOUC read below (same key as theme-context's) or the pane flashes the previous theme.
+// Scoped to this exact address so ?theme= never affects real theming.
 const __liveQuery = new URLSearchParams(location.search);
 const __liveTheme = __liveQuery.get('theme');
-// A deck's real-app pane ({"app": …}) carries theme + scenario but no view=live — it
-// must obey its theme too, or it wears whatever theme that browser last stored for
-// this port (2026-09-26: Destin's panes stayed on a broken Meadow Mist after the deck
-// was pinned to Midnight).
+// A deck's real-app pane has no view=live but must obey its theme too.
 if (__liveTheme && __liveQuery.get('mode') === 'workbench' && __liveQuery.get('child') === '1'
     && (__liveQuery.get('view') === 'live' || __liveQuery.has('scenario'))) {
   try { localStorage.setItem('youcoded-theme', __liveTheme); } catch { /* private mode */ }
 }
 
-// Apply theme before React mounts to prevent FOUC (flash of unstyled content)
-// The first paint matches what ThemeProvider will pick when no theme was ever chosen: the
-// YouCoded pair (by the computer's light/dark setting) on a new install, Midnight on an
-// install that was in use before it (final review F1 — shared/theme-default.ts).
+// Apply the theme before React mounts (no flash). Matches what ThemeProvider picks when none
+// was chosen (shared/theme-default.ts).
 const storedTheme = localStorage.getItem('youcoded-theme')
   || defaultThemeFor(guessThemeDefault(localStorage), !!window.matchMedia?.('(prefers-color-scheme: dark)').matches);
 document.documentElement.setAttribute('data-theme', storedTheme);
 
-// Mark buddy windows on <html> SYNCHRONOUSLY (before first paint) so the
-// buddy.css transparency overrides (color-scheme: normal, bg transparent)
-// take effect immediately. If we waited for BuddyMascotApp's useEffect to
-// set data-mode on body, the browser would paint the first frame using the
-// theme's color-scheme: dark (Midnight/Dark) and a dark rectangle would
-// flash — and on Electron's transparent:true window that dark canvas
-// persists as a visible dark square around the mascot until the effect runs.
-// Setting on <html> also means the selector doesn't need :has(), which has
-// had subtle ordering bugs with color-scheme in some Chromium versions.
+// Mark buddy windows on <html> SYNCHRONOUSLY: otherwise the first frame paints with the
+// theme's dark color-scheme and leaves a dark square around the mascot on a transparent
+// window. On <html> so buddy.css needs no :has() (ordering bugs with color-scheme).
 const __buddyMode = new URLSearchParams(location.search).get('mode');
 if (__buddyMode === 'buddy-mascot' || __buddyMode === 'buddy-chat' || __buddyMode === 'buddy-bar') {
   document.documentElement.setAttribute('data-mode', __buddyMode);
 }
 
-// Mirror document visibility onto <html> so CSS keyframe loops can pause. JS
-// drivers gate themselves on visibilitychange directly; CSS animations have no
-// equivalent hook, so they key off this attribute (see mascot.css).
+// Mirror visibility onto <html> so CSS keyframe loops can pause (mascot.css).
 const syncDocHidden = () => {
   document.documentElement.setAttribute(
     'data-doc-hidden',
@@ -101,8 +68,7 @@ const syncDocHidden = () => {
 document.addEventListener('visibilitychange', syncDocHidden);
 syncDocHidden();
 
-// macOS traffic lights need left padding on the header bar.
-// In fullscreen the traffic lights disappear, so we remove the inset.
+// macOS traffic lights need header padding, except in fullscreen.
 if (navigator.platform === 'MacIntel' || navigator.platform === 'MacPPC') {
   document.body.classList.add('mac-titlebar-inset');
   const claude = window.claude;
@@ -119,68 +85,45 @@ if (navigator.platform === 'MacIntel' || navigator.platform === 'MacPPC') {
 
 // Capture before any shim can modify window.claude
 const isElectron = !!window.claude;
-// Android WebView loads from file:// — always auto-connects, never needs a password screen
+// Loads from file://: always auto-connects, never a password screen.
 const isAndroid = isAndroidAppPage();
 
 // __PLATFORM__ is already set by platform.ts for electron/android;
 // browser/remote path leaves it undefined until remote-shim auth:ok fills it in.
 
 /**
- * Electron has its bridge already. Every other page reaches its computer (or the Android
- * app's own runtime) through the shim, and RemoteGate owns what shows until it connects —
- * including when the password box is shown at all (remote-gate.tsx says why).
- */
+* Electron has its bridge already; every other page connects through the shim, and
+* RemoteGate owns what shows until then (remote-gate.tsx).
+*/
 function Root() {
   if (isElectron) return <App />;
   return <RemoteGate isAndroid={isAndroid} loadShim={() => import('./remote-shim')} renderApp={() => <App />} />;
 }
 
-// Workbench boot. `import.meta.env.DEV` is statically replaced with `false` in
-// production, so Vite drops this whole branch and never emits the chunk.
-//
-// WHY it renders <App/> and not <Root/>: Root exists only to own remote
-// connection state, and its `isElectron` (line 112) is a module-eval-time
-// const — an async mock install lands too late for it, so going through Root
-// would mean converting that const to a function and updating its six readers
-// in a file every launch goes through. The workbench has no connection state;
-// skipping Root costs nothing and touches no production boot code.
-//
-// It also does NOT route through App.tsx: WorkbenchFrame renders <App/>, so an
-// App-side route would recurse and need a `workbenchChild` prop threaded
-// through App purely to break it. `?mode=workbench` matches none of App's
-// existing buddyMode branches, so <App/> falls through to the main app.
+// Workbench boot; DEV is `false` in production, so this branch is never emitted. Renders
+// <App/>, not <Root/> (whose `isElectron` is read at module eval, before the async mock
+// installs), and is not routed through App.tsx, which WorkbenchFrame renders.
 const __mount = createRoot(document.getElementById('root')!);
 // Photo-only build flag (vite.config.ts `define`); see shoot-mode.tsx.
 declare const __SHOOT__: boolean;
 // @ts-ignore TS1343 — import.meta is intercepted by Vite at build time
-// Site mode: the landing page embeds the workbench as a live demo, built with
-// `npm run build:site` (VITE_WORKBENCH=1). Any other production build still
-// tree-shakes this whole branch — VITE_WORKBENCH is unset, so the condition is
-// statically false and the workbench chunks never ship in the app.
+// Site mode: the landing page's live demo is this workbench built with VITE_WORKBENCH=1.
+// Other production builds tree-shake the branch.
 if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMode === 'workbench') {
-  // `child=1` is the iframe the workbench frame hosts (see WorkbenchFrame.tsx
-  // for why it is an iframe): it renders the app itself, at the iframe's own
-  // viewport width, so useNarrowViewport() sees a real narrow viewport. The
-  // outer document renders the toolbar frame around it.
+  // `child=1` is the app inside WorkbenchFrame's iframe (a real narrow viewport); the outer
+  // document is the toolbar.
   const isChild = new URLSearchParams(location.search).get('child') === '1';
-  // WHY (Destin, review deck Q-9, 2026-11-14: "block them from the website"): the landing page's demo is this same build with
-  // VITE_WORKBENCH=1, so every developer practice page below used to be reachable from a web address there. They now exist ONLY in
-  // the dev workbench (import.meta.env.DEV) and the photo-only `shoot` build (__SHOOT__). In the site build both are literal
-  // `false`, so each guarded branch folds away and its chunk is never emitted — left OUT of the bundle, not hidden at run time.
-  // The demo itself (`?mode=workbench&child=1&scenario=site`) is unaffected. Guard: tests/shoot-build-guard.test.ts.
+  // Developer practice pages exist ONLY in the dev workbench and the `shoot` build, never the
+  // public site build: both flags are literal false there, so the chunks are left out.
+  // Guard: tests/shoot-build-guard.test.ts.
   // @ts-ignore TS1343 — import.meta is intercepted by Vite at build time
   const __devPages = import.meta.env.DEV || (typeof __SHOOT__ !== 'undefined' && __SHOOT__);
   import('./dev/workbench/install-mock').then(async ({ installMock }) => {
-    // The mock installs in BOTH documents: the child needs it to run the app,
-    // and the parent frame would otherwise fall through to Root's login path if
-    // anything there ever reads the bridge.
+    // Both documents: the parent frame would otherwise fall through to Root's login path.
     installMock();
-    // In the site build there is no toolbar page either: any address opens the demo app itself.
+    // The site build has no toolbar page: any address opens the demo.
     if (isChild || !__devPages) {
-      // The tool gallery is a separate surface, not part of the app shell, so it
-      // renders in place of <App/> rather than inside it. It DOES get a real
-      // ThemeProvider — the ?mode=tool-sandbox route it replaces rendered
-      // outside the provider tree and so was never themed.
+      // Tool gallery: replaces <App/>, inside a real ThemeProvider.
       if (__devPages) {
         const __view = new URLSearchParams(location.search).get('view');
         if (__view === 'tools') {
@@ -191,11 +134,7 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
           __mount.render(<ThemeProvider><ToolGallery /></ThemeProvider>);
           return;
         }
-        // Comparison view — same deal as the tool gallery: its own surface, not
-        // part of the app shell, so it replaces <App/> rather than mounting
-        // inside it. ChatProvider rides along because a candidate may isolate a
-        // chat-side component (ToolCard calls useChatDispatch and would crash
-        // outside it); it costs nothing for candidates that don't.
+        // Comparison view. ChatProvider because a candidate may use a chat component (ToolCard).
         if (__view === 'compare') {
           const [{ CompareView }, { ThemeProvider }, { ChatProvider }] = await Promise.all([
             import('./dev/workbench/CompareView'),
@@ -205,15 +144,9 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
           __mount.render(<ThemeProvider><ChatProvider><CompareView /></ChatProvider></ThemeProvider>);
           return;
         }
-        // ONE candidate from the compare registry, alone and chrome-free — what a review
-        // deck embeds as a live pane (?view=live&surface=…&round=…&candidate=…), and with no
-        // ?surface an index of every candidate there is. Both providers for the same reason
-        // view=compare documents: a candidate may borrow a real chat component and would
-        // crash outside ChatProvider.
+        // ONE compare candidate alone (a review deck's live pane); no ?surface lists them all.
         if (__view === 'live') {
-          // WHY: real popup candidates use the app's centralized Escape stack;
-          // without its provider the hook soft-fails and a live pane falsely
-          // reports that Escape cannot dismiss either popup.
+          // EscCloseProvider: popup candidates use the central Escape stack.
           const [{ LiveCandidate }, { ThemeProvider }, { ChatProvider }, { EscCloseProvider }] = await Promise.all([
             import('./dev/workbench/LiveCandidate'),
             import('./state/theme-context'),
@@ -223,14 +156,7 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
           __mount.render(<ThemeProvider><ChatProvider><EscCloseProvider><LiveCandidate /></EscCloseProvider></ChatProvider></ThemeProvider>);
           return;
         }
-        // The buddy floater's empty screen (dev/workbench/mockups/BuddySessionScreens.tsx)
-        // — its New session form and Resume list at the floater's real 320x480, so
-        // both panes can be operated in every theme without launching a dev
-        // Electron instance. ThemeProvider so the themes are the real ones; no
-        // ChatProvider because nothing on that screen touches chat state.
-        // The buddy's chat window with a conversation in it (dev/workbench/mockups/BuddyChatScreen.tsx) — the buddy
-        // rebuild's review screen. It brings its own providers, as the real buddy window does.
-        // The whole buddy group on a desktop (dev/workbench/mockups/BuddyGroupScreen.tsx) — where its actions live.
+        // Buddy screens at their real size for review (dev/workbench/mockups/Buddy*.tsx).
         if (__view === 'buddy-group') {
           const [{ BuddyGroupScreen }, { ThemeProvider }] = await Promise.all([
             import('./dev/workbench/mockups/BuddyGroupScreen'),
@@ -252,20 +178,16 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
           __mount.render(<ThemeProvider><BuddySessionScreensMockup /></ThemeProvider>);
           return;
         }
-        // Photo-only build (`shoot`): install the driver that opens named screens
-        // directly. `__SHOOT__` is false in every other build, so this import and the
-        // screen list never ship in the app or the landing page's demo.
+        // Photo-only build: the driver that opens named screens. Absent from every other build.
         if (typeof __SHOOT__ !== 'undefined' && __SHOOT__) {
           const [{ installScreenDriver }, { SCREENS }, { default: IconSheet }, { default: PillSheet }, { default: OpenTasksPractice }, { default: GatePractice }, { default: ToastPractice }] = await Promise.all([
             import('./shoot-mode'),
             import('./dev/workbench/screens'),
-            // The icon sheet (`dev/icons`) sits beside the app only in the photo-only build.
+            // Practice sheets that exist only in the photo-only build (dev/icons, dev/pills,
+            // dev/open-tasks, dev/gate, dev/toast).
             import('./dev/workbench/IconSheet'),
-            // So does the status-tag sheet (`dev/pills`, submit-ticket-5 tint check).
             import('./dev/workbench/PillSheet'),
-            // And the Open tasks popup over practice tasks (`dev/open-tasks`, submit-ticket-5).
             import('./dev/workbench/OpenTasksPractice'),
-            // And the phone's start-up screens and two new notices (`dev/gate`, `dev/toast`; phone-reliability deck).
             import('./dev/workbench/GatePractice'),
             import('./dev/workbench/ToastPractice'),
           ]);
@@ -274,7 +196,7 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
           return;
         }
       }
-      // App is already statically imported above (Root renders it).
+      // App is already imported above.
       __mount.render(<App />);
       return;
     }
@@ -282,7 +204,7 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
     __mount.render(<WorkbenchFrame />);
   });
 } else {
-  // Perf lab: last renderer-side mark before the root component tree renders.
+  // Perf lab: last mark before the root render.
   performance.mark('yc:root-render');
   __mount.render(<Root />);
 }
