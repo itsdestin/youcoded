@@ -415,7 +415,7 @@ function judgeSecrets(command: string, ctx: SecretPathContext): SecretHit | null
     // A program typed without a folder is not looked for where a `cd` led: in `cd ~/.config/gh && git status`, `git` is no file there.
     for (const c of candidates) if (isSecret(c.raw, c.tilde, c.program ? [base] : bases)) return sure(c.raw);
     for (const c of candidates) if (c.word && globCouldMatch(c.word)) return maybe(c.raw);
-    const dest = CHANGE_DIR.has(name) ? args.find((a) => !a.value.startsWith('-')) : undefined;
+    const dest = CHANGE_DIR.has(name) ? args.find((a) => !a.value.startsWith('-') && !(win && /^\/d$/i.test(a.value))) : undefined;
     if (dest) {
       guessed ||= dest.glob.includes(true);
       bases = [...new Set([base, ...foldersAfter(dest, bases, home, onTheWay, dotglob)])];

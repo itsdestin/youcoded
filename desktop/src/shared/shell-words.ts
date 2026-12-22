@@ -372,8 +372,11 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     if (c === '"') {
       start();
       const from = i;
+      let inner = false; // inside a `\"…\"`
       i++;
       while (i < command.length && command[i] !== '"') {
+        // `"rd /s \"C:\x\""`: quotes inside quotes, as Git Bash takes them. WHY only before more text: in `"C:\x\" y` the quote ends the path.
+        if (reading === 'powershell' && command[i] === '\\' && command[i + 1] === '"' && (inner || !/^(?:$|[\s;,)&|}])/.test(command.slice(i + 2, i + 3)))) { push('"'); inner = !inner; i += 2; continue; }
         if (asBash && command[i] === '\\' && command[i + 1] === '\n') { i += 2; continue; }
         // WHY not in PowerShell (2026-12-21): a backslash there is only a folder sign. Dropping it made `"C:\Users\me\.ssh\id_rsa"` one
         // meaningless name, so a quoted path to a secret file was read with no question.
@@ -1184,21 +1187,37 @@ export function inlineShellScript(name: string, args: Word[]): string | null {
  *  question, because nothing looked behind the first word. WHY apart from inlineShellScript: that one also names the command on cards and in
  *  saved answers; this is only for the Windows checks, each of which reads it on top of the command as typed. */
 export function windowsScript(name: string, args: Word[]): string | null {
-  let rest: Word[];
   if (name === 'cmd') {
-    const at = args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a.value)); // `//c` is how it is typed in Git Bash
+    const flags = /^(?:\/{1,2}[a-z](?::[a-z]+)?)*?\/{1,2}[ck]/i; // `/c`, `/q/c`, `/c"rd x"`; `//c` is how it is typed in Git Bash
+    const at = args.findIndex((a) => flags.test(a.value));
     if (at === -1) return null;
-    rest = args.slice(at + 1);
-  } else if (name === 'powershell' || name === 'pwsh') {
-    let at = args.findIndex((a) => /^-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$/i.test(a.value));
-    if (at === -1) at = args.findIndex((a) => /\s/.test(a.value)) - 1; // `powershell -NoProfile "Remove-Item …"` needs no -Command
-    if (at < -1 || (at === -1 && !/\s/.test(args[0]?.value ?? ''))) return null;
-    rest = args.slice(at + 1);
-  } else return null;
-  if (rest.length === 0) return null;
-  // Several words are put back into one line, so one with a space in it needs its quotes again.
-  return rest.length === 1 ? rest[0].value : rest.map((a) => (/\s/.test(a.value) && !a.value.includes('"') ? `"${a.value}"` : a.value)).join(' ');
+    const tail = args[at].value.slice(flags.exec(args[at].value)![0].length);
+    const script = oneLine(args.slice(at + 1));
+    return tail || script ? plainCmd([tail, script].filter(Boolean).join(' ')) : null;
+  }
+  if (name !== 'powershell' && name !== 'pwsh') return null;
+  for (let k = 0; k < args.length; k++) {
+    const { value } = args[k];
+    if (/^[-/]c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$/i.test(value)) return oneLine(args.slice(k + 1)) || null;
+    const joined = /^-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?:/i.exec(value); // `-Command:"rd x"`
+    if (joined) return [value.slice(joined[0].length), oneLine(args.slice(k + 1))].filter(Boolean).join(' ') || null;
+    if (/^[-/](?:f(?:i(?:le?)?)?|ec?|en[a-z]*)$/i.test(value)) return null; // a script file, or code nobody can read here
+    if (/^[-/](?:ep|ex[a-z]*|v|ve[a-z]*|w[a-z]*|o[a-z]*|i[nf][a-z]*|config[a-z]*|pscons[a-z]*|settings[a-z]*|custom[a-z]*)$/i.test(value)) { k++; continue; } // takes a value
+    if (/^[-/][a-z]+$/i.test(value)) continue;
+    return /^\S+\.ps1$/i.test(value) ? null : oneLine(args.slice(k)); // `powershell -NoProfile Remove-Item …` needs no -Command
+  }
+  return null;
 }
+/** Several words put back into one line: one with a space in it needs its quotes again. */
+const oneLine = (words: Word[]): string =>
+  words.length === 1 ? words[0].value : words.map((a) => (/\s/.test(a.value) && !a.value.includes('"') ? `"${a.value}"` : a.value)).join(' ');
+/** cmd's own ways of writing a command, as the checks read one: no `@`, `call`, `start` or `if exist x` in front, `rd/s` and `cd..` with their space. */
+const plainCmd = (script: string): string => script
+  .replace(/%(?:SystemRoot|windir)%/gi, 'C:\\Windows').replace(/%SystemDrive%/gi, 'C:')
+  .replace(/(^|[&|(])\s*@/g, '$1 ')
+  .replace(/\bif (?:not )?(?:exist|defined) (?:"[^"]{0,1000}"|\S+) /gi, ' ')
+  .replace(/(^|[&|(])\s*(?:call|start(?: "[^"]{0,200}")?(?: \/[a-z]+)*) /gi, '$1 ')
+  .replace(/(^|[\s&|(])(rd|rmdir|del|erase|cd|chdir)(?=[\\/])/gi, '$1$2 ').replace(/(^|[\s&|(])(cd|chdir)(?=\.)/gi, '$1$2 ');
 
 /** The inline script an interpreter runs (`python -c`, `node -e/-p/--eval`,
  *  `ruby -e`, `perl -e/-E`, `deno eval`), or null. */
@@ -1213,7 +1232,7 @@ export function inlineInterpreterScript(name: string, args: Word[]): string | nu
  *  `$env:USERPROFILE`, `%USERPROFILE%` at the start of a word. The guarded
  *  forms still expand to the home folder — `rm -rf "${HOME:?}"/` removes it. */
 export function homeVariable(value: string): RegExpMatchArray | null {
-  return value.match(/^(\$HOME|\$\{HOME(?::?[-?=+][^}]*)?\}|\$env:USERPROFILE|\$env:HOME|%USERPROFILE%)(?=$|[\\/])/i);
+  return value.match(/^(\$HOME|\$\{HOME(?::?[-?=+][^}]*)?\}|\$env:USERPROFILE|\$env:HOME|%USERPROFILE%|%HOMEDRIVE%%HOMEPATH%)(?=$|[\\/])/i);
 }
 
 /** Replace a leading `~` (when the shell would expand it) or home variable

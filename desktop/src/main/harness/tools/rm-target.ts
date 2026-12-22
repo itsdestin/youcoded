@@ -38,6 +38,7 @@ export interface RmTargetContext {
 const REMOVERS = new Set(['rm', 'remove-item', 'ri', 'del', 'erase', 'rd']);
 /** On Windows `rmdir` removes a full folder too (`rmdir /s`, `rmdir -Recurse`); elsewhere only an empty one. */
 const WINDOWS_REMOVERS = new Set([...REMOVERS, 'rmdir']);
+const LISTERS = new Set(['get-childitem', 'gci', 'ls', 'dir', 'get-item', 'gi']);
 const CHANGE_DIR = new Set(['cd', 'pushd', 'popd', 'chdir', 'set-location', 'sl']);
 
 const POSIX_SYSTEM_DIRS = [
@@ -216,6 +217,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
     let bases = startBase;
     const stack: Array<readonly string[]> = [];
     let words: Word[] = [];
+    let listed: Word[] | null = null; // the command left of the `|`
     // Variables this line set to a fresh temp folder (`tmp=$(mktemp -d)`):
     // `cd "$tmp" && rm -rf *` then clears that temp folder, a known place —
     // the everyday idiom must not read as "a folder that can't be known".
@@ -269,6 +271,13 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
         }
         targets.push(a);
       }
+      // PowerShell: `Get-ChildItem ~ | Remove-Item -Recurse` removes all it lists. With a filter, only some of it goes.
+      const list = win && targets.length === 0 && listed && LISTERS.has(baseName(listed[0].value)) ? listed.slice(1) : null;
+      if (list && list.every((a) => !a.value.startsWith('-') || /^-(?:force|recurse|directory|file|path|literalpath)$/i.test(a.value))) {
+        const from = list.filter((a) => !a.value.startsWith('-'));
+        recursive = true;
+        targets.push(...(from.length > 0 ? from : [{ value: '.', glob: [false], vars: [], subs: [], tilde: false }]));
+      }
       for (const t of targets) {
         for (const [i, base] of (bases.length > 0 ? bases : [null]).entries()) {
           const why = judgeTarget(t, recursive, base);
@@ -281,8 +290,10 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
     for (const tok of tokens) {
       const op = (tok as Op).op;
       if (!op) { words.push(tok as Word); continue; }
+      const left = op === '|' && words.length > 0 ? words : null;
       const why = runCommand();
       if (why) return why;
+      listed = left;
       if (op === '(') stack.push(bases);
       else if (op === ')' && stack.length) bases = stack.pop()!;
     }
