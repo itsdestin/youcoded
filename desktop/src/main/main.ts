@@ -53,6 +53,7 @@ import { safeOpenExternal } from './window-hardening';
 // the table's Office channels reach the modules below through this (ipc/office.ts)
 import { startOffice } from './office/office-boot';
 import { getOfficeSessions, quitOfficeSessions } from './office/office-session-registry';
+import { flushOfficeComments } from './office/office-comments';
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
@@ -785,7 +786,7 @@ async function runShutdown(): Promise<void> {
     new Promise<void>((r) => setTimeout(r, 1_000)),
   ]).catch(() => {});
   // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals. Awaited last.
-  const officeQuit = shutdownStep('Office', quitOfficeSessions);
+  const officeQuit = shutdownStep('Office', () => quitOfficeSessions().then(() => flushOfficeComments()));
   const browserStopped = shutdownStep('browser', stopBrowserSupport);
   // Awaited before app.quit(), or the model engine outlives the app and holds its port.
   const engineStopped = shutdownStep('runtime', () => cleanupIpcHandlers?.());
