@@ -19,3 +19,17 @@ export function sameEndpoint(a: string, b: string): boolean {
   const na = normalizeEndpoint(a);
   return na !== null && na === normalizeEndpoint(b);
 }
+
+// This computer, the home network and Tailscale's range: servers there rarely speak https.
+const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|127\..*|0\.0\.0\.0|10\..*|192\.168\..*|172\.(1[6-9]|2\d|3[01])\..*|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\..*|\[.*\]|[^.]+)$/i;
+
+/** A typed address with the scheme people leave off, or null when it is not a web address. */
+export function completeAddress(typed: string): string | null {
+  const t = typed.trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return normalizeEndpoint(t) ? t : null;
+  // "http:/x" and "http//x" are typos, not a host called "http".
+  if (/^https?[:/]/i.test(t)) return null;
+  let host: string;
+  try { host = new URL(`https://${t}`).hostname; } catch { return null; }
+  return `${PRIVATE_HOST.test(host) ? 'http' : 'https'}://${t}`;
+}

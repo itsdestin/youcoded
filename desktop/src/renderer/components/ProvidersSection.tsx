@@ -8,7 +8,7 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 
 
 // The same rule main's catalog uses, so form and picker agree.
-import { sameEndpoint } from '../../shared/endpoint-address';
+import { sameEndpoint, completeAddress } from '../../shared/endpoint-address';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 
 function afterWrite<T>(value: T): T {
@@ -429,7 +429,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const [error, setError] = useState<string | null>(null);
 
   // A typed address needs no key; an empty box keeps a saved one.
-  const keepsKey = choice !== null && keepsSavedKey(initial, choice, baseUrl);
+  const keepsKey = choice !== null && keepsSavedKey(initial, choice, completeAddress(baseUrl) ?? baseUrl);
   const keyRequired = choice !== null && choice.kind !== 'other' && !keepsKey;
 
   // Scroll to the button only after a pick; opening a saved provider moves nothing.
@@ -451,8 +451,9 @@ function ProviderForm({ initial, onDone, onCancel }: {
 
   const submit = async () => {
     if (!choice) { setError('Choose a provider.'); return; }
-    const address = choice.kind === 'service' ? choice.service.baseUrl : choice.kind === 'other' ? baseUrl.trim() : undefined;
-    if (choice.kind === 'other' && !address) { setError('Type the service’s address.'); return; }
+    if (choice.kind === 'other' && !baseUrl.trim()) { setError('Type the service’s address.'); return; }
+    const address = choice.kind === 'service' ? choice.service.baseUrl : choice.kind === 'other' ? completeAddress(baseUrl) : undefined;
+    if (address === null) { setError('That is not a web address. It looks like https://api.example.com/v1.'); return; }
     const name = label.trim() || (choice.kind === 'other' && address ? hostOf(address) : '');
     if (!name) { setError('Give the provider a name.'); return; }
     const key = apiKey.trim();
@@ -467,7 +468,13 @@ function ProviderForm({ initial, onDone, onCancel }: {
         ...(address ? { baseUrl: address } : {}),
         enabled: initial?.enabled ?? true,
       });
-      if (key) await safeProviders.setKey(id, key);
+      try {
+        if (key) await safeProviders.setKey(id, key);
+      } catch (e) {
+        // A new row without its key is half-made, and pressing Add again would make a second one.
+        if (!initial) await safeProviders.remove(id).catch(() => { /* benign: the key's error below is the one to show */ });
+        throw e;
+      }
       // A failed check never unsaves what was typed.
       const res = await safeProviders.test(id);
       await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: address });
@@ -481,7 +488,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
     <ProviderCard
       screen={editing ? undefined : 'settings/assistant/cloud/add-provider'}
       title={editing ? `Edit ${initial!.label}` : 'Add provider'}
-      actions={<CloseButton size="icon-sm" label={editing ? 'Stop editing' : 'Close Add provider'} onClick={onCancel} />}
+      actions={<CloseButton size="icon-sm" label={editing ? 'Stop editing' : 'Close Add provider'} onClick={onCancel} disabled={busy} />}
     >
       <div className="space-y-1">
         <p className="text-2xs text-fg-muted">Provider</p>
@@ -542,7 +549,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
           {error && <FieldError as="p">{error}</FieldError>}
 
           <div ref={lastRowRef} className="flex justify-end gap-2 pt-1 scroll-mb-6">
-            <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>
+            <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>Cancel</Button>
             <Button size="sm" onClick={() => void submit()} disabled={busy}>
               {busy ? 'Checking…' : editing ? 'Save' : 'Add provider'}
             </Button>

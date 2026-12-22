@@ -64,3 +64,57 @@ describe('a provider whose check failed', () => {
     expect(screen.getByText(/Remove My key\?/)).toBeInTheDocument();
   });
 });
+
+async function openCustomForm(address: string, key = '') {
+  render(<ProvidersSection embedded="cloud" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Add provider/ }));
+  const box = screen.getByRole('combobox', { name: 'Provider' });
+  fireEvent.change(box, { target: { value: 'another' } });
+  fireEvent.keyDown(box, { key: 'Enter' });
+  fireEvent.change(await screen.findByLabelText('Address'), { target: { value: address } });
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Mine' } });
+  if (key) fireEvent.change(screen.getByLabelText(/API key/), { target: { value: key } });
+}
+const submitAdd = () => fireEvent.click(screen.getByRole('button', { name: 'Add provider' }));
+const bridge = () => (window as any).claude.providers;
+
+describe('what Add provider saves', () => {
+  beforeEach(() => {
+    bridge().upsert.mockResolvedValue('new-id');
+    bridge().test.mockResolvedValue({ ok: true, message: 'Connected.' });
+  });
+
+  it.each([
+    ['localhost:11434/v1', 'http://localhost:11434/v1'],
+    ['192.168.1.20:8080/v1', 'http://192.168.1.20:8080/v1'],
+    ['api.example.com/v1', 'https://api.example.com/v1'],
+    ['http://api.example.com/v1', 'http://api.example.com/v1'],
+  ])('an address typed as %s is saved as %s', async (typed, saved) => {
+    await openCustomForm(typed);
+    submitAdd();
+    await waitFor(() => expect(bridge().upsert).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: saved })));
+  });
+
+  it('refuses something that is not a web address, in words', async () => {
+    await openCustomForm('my server');
+    submitAdd();
+    expect(await screen.findByText(/That is not a web address/)).toBeInTheDocument();
+    expect(bridge().upsert).not.toHaveBeenCalled();
+  });
+
+  it('leaves no half-made provider when its key cannot be saved', async () => {
+    bridge().setKey.mockRejectedValue(new Error('The keychain is locked.'));
+    await openCustomForm('api.example.com/v1', 'sk-1');
+    submitAdd();
+    expect(await screen.findByText('The keychain is locked.')).toBeInTheDocument();
+    expect(bridge().remove).toHaveBeenCalledWith('new-id');
+  });
+
+  it('cannot be closed while it is saving', async () => {
+    bridge().upsert.mockReturnValue(new Promise(() => {}));
+    await openCustomForm('api.example.com/v1');
+    submitAdd();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Close Add provider' })).toBeDisabled();
+  });
+});
