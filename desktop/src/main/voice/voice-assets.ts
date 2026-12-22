@@ -86,6 +86,8 @@ export class VoiceAssets {
     /** Test seam; after `unpack`, which tests pass third. */
     private openWrite: OpenWrite = fs.createWriteStream,
     private stallMs = 60_000,
+    /** Waits before trying a failed download again. */
+    private retryDelaysMs: number[] = [1_000, 4_000, 10_000],
   ) {
     this.fetchImpl = fetchImpl ?? defaultFetch;
   }
@@ -367,15 +369,30 @@ export class VoiceAssets {
     }
   }
 
-  /** Download (resumable) and check the pin before unpacking. */
+  /** Download (resumable) and check the pin before unpacking. A dropped connection, a stall or a busy server is
+   *  tried again from where it stopped; a wrong fingerprint is fetched once more from the start. */
   private async getVerified(
     archive: VoiceArchive, dest: string, report: (received: number) => void,
   ): Promise<void> {
-    await this.download(archive, dest, report);
-    const actual = await fileDigest(dest, archive.digest);
-    if (actual !== archive.digest.digest) {
+    let hiccups = 0;
+    let refetched = false;
+    for (;;) {
+      let status = 0;
+      let actual: string;
+      try {
+        const short = await this.download(archive, dest, report, (s) => { status = s; });
+        actual = await fileDigest(dest, archive.digest);
+        if (actual === archive.digest.digest) return;
+        // Ended before the length the server gave: the part-file is good so far, so the next request resumes it.
+        if (short) throw new Error(`Could not download ${archive.label}: the connection ended before the whole file arrived.`);
+      } catch (e) {
+        if (hiccups >= this.retryDelaysMs.length || !worthRetrying(e, status)) throw e;
+        await new Promise((r) => setTimeout(r, this.retryDelaysMs[hiccups++]));
+        continue;
+      }
       // Or a corrupt file is "resumed" forever.
       fs.rmSync(dest, { force: true });
+      if (!refetched) { refetched = true; continue; }
       throw new Error(
         `${capitalise(archive.label)} did not download correctly — its ${describeDigest(archive.digest)} `
         + `should be ${archive.digest.digest} but the downloaded file is ${actual}. `
@@ -386,8 +403,8 @@ export class VoiceAssets {
 
   /** Range resume; npm and GitHub both support it. */
   private async download(
-    archive: VoiceArchive, dest: string, report: (received: number) => void,
-  ): Promise<void> {
+    archive: VoiceArchive, dest: string, report: (received: number) => void, onHttpError: (status: number) => void,
+  ): Promise<boolean> {
     let start = 0;
     try { start = fs.statSync(dest).size; } catch { /* no partial file yet */ }
 
@@ -395,26 +412,35 @@ export class VoiceAssets {
     // and restarts from zero).
     if (start >= archive.bytes) {
       const good = await digestMatches(dest, archive.digest);
-      if (good) { report(archive.bytes); return; }
+      if (good) { report(archive.bytes); return false; }
       fs.rmSync(dest, { force: true }); // fetchToFile then starts from zero
     }
 
     // Range/416/restart live in download-stream.ts. The net-failure wrapper applies
     // only to the fetch call; the pre-check above re-fetches corrupt files silently.
-    await fetchToFile({
+    let expected: number | null = null;
+    const { bytes } = await fetchToFile({
       fetchImpl: this.fetchImpl, url: archive.url, dest, openWrite: this.openWrite,
       // Downloads take turns, so a silent stall would block all later ones.
       stall: { ms: this.stallMs, message: `Could not download ${archive.label}: nothing arrived for a minute. Try again; it carries on from where it stopped.` },
       errors: {
-        http: (status) => `Could not download ${archive.label}: the server responded with HTTP ${status}.`,
+        http: (status) => { onHttpError(status); return `Could not download ${archive.label}: the server responded with HTTP ${status}.`; },
         empty: () => `Could not download ${archive.label}: the server sent an empty response.`,
         network: (e) => `Could not download ${archive.label}: ${networkReason(e)}`,
       },
-      onProgress: (received) => report(received),
+      onProgress: (received, total) => { expected = total; report(received); },
     });
+    return expected !== null && bytes < expected;
   }
 }
 
+
+/** Not a full or refused disk, and not an answer that would be the same next time (404 and other 4xx). */
+function worthRetrying(e: unknown, httpStatus: number): boolean {
+  const code = (e as { code?: string })?.code ?? '';
+  if (['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS'].includes(code) || /ENOSPC/.test(String((e as Error)?.message))) return false;
+  return !httpStatus || httpStatus >= 500 || httpStatus === 408 || httpStatus === 429;
+}
 
 /** True if the file already matches the pin. */
 async function digestMatches(file: string, pin: DigestPin): Promise<boolean> {

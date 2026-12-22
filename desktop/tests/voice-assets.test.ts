@@ -453,3 +453,47 @@ describe('VoiceAssets when the disk fills up', () => {
     expect(assets.installed()).toBeNull();
   });
 });
+
+describe('VoiceAssets — a hiccup in the download', () => {
+  /** Fails the first `times` requests the way `how` says, then serves normally. */
+  const flaky = (times: number, how: (url: string) => Promise<Response>) => {
+    const calls: string[] = [];
+    const fetch: VoiceFetch = async (url, init) => { calls.push(url); return calls.length <= times ? how(url) : fetchServing(url, init); };
+    return { fetch, calls };
+  };
+  const quick = (fetch: VoiceFetch) => new VoiceAssets(userData, fetch, undefined, undefined, undefined, [1, 1, 1]);
+
+  it('tries again by itself after a dropped connection or a server error', async () => {
+    const drop = flaky(2, async () => { throw new Error('net::ERR_NETWORK_CHANGED'); });
+    await quick(drop.fetch).install(() => {});
+    const busy = flaky(1, async () => new Response(null, { status: 503 }));
+    fs.rmSync(userData, { recursive: true, force: true });
+    await quick(busy.fetch).install(() => {});
+    expect(quick(busy.fetch).installed()).not.toBeNull();
+  });
+
+  it('carries on from where a short answer ended instead of throwing the part away', async () => {
+    const ranges: string[] = [];
+    let cut = false;
+    const fetch: VoiceFetch = async (url, init) => {
+      if (init?.headers?.Range) ranges.push(init.headers.Range);
+      if (cut) return fetchServing(url, init);
+      cut = true;
+      const whole = fs.readFileSync(served.get(url)!);
+      return new Response(new Blob([whole.subarray(0, 10)]).stream(), { status: 200, headers: { 'content-length': String(whole.length) } });
+    };
+    await quick(fetch).install(() => {});
+    expect(ranges[0]).toBe('bytes=10-');
+    expect(quick(fetch).installed()).not.toBeNull();
+  });
+
+  it('gives up after a few tries with the real reason, and does not retry a file that is not there', async () => {
+    const down = flaky(99, async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); });
+    await expect(quick(down.fetch).install(() => {})).rejects.toThrow(/ERR_INTERNET_DISCONNECTED/);
+    expect(down.calls).toHaveLength(4);
+    const gone = flaky(99, async () => new Response(null, { status: 404 }));
+    await expect(quick(gone.fetch).install(() => {})).rejects.toThrow(/HTTP 404/);
+    expect(gone.calls).toHaveLength(1);
+  });
+});
+
