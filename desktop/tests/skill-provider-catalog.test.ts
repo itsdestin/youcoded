@@ -1,19 +1,12 @@
-// Pins the marketplace overhaul's read path (Tasks 16 + 18).
-//
-// WHY this test exists: the app used to read one file — index.json on GitHub raw.
-// The Worker's /catalog is now the source of truth (it carries the type / origin /
-// scan / capabilities block the redesigned UI renders) and index.json is only the
-// fallback for an outage or an old Worker. Getting the ORDER wrong, or dropping the
-// ETag, would either blank the grid or re-download several megabytes every hour.
+// The marketplace read path: the Worker's /catalog is the source of truth and index.json on GitHub raw the
+// fallback. Wrong order or a lost ETag blanks the grid or re-downloads megabytes hourly.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 
-// The provider builds its cache path from os.homedir() AT MODULE LOAD, and reads
-// YOUCODED_CATALOG_URL the same way. vi.hoisted runs before the imports below, so
-// this is the only place these can be set — a plain assignment here would run too
-// late and the test would write into the real ~/.claude cache.
+// The provider reads os.homedir() and YOUCODED_CATALOG_URL AT MODULE LOAD, so they are set in vi.hoisted, or
+// the test writes into the real ~/.claude cache.
 const home = vi.hoisted(() => {
   const fsMod = require('fs') as typeof import('fs');
   const osMod = require('os') as typeof import('os');

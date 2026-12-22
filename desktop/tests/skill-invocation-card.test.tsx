@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-// The skill-invocation card's link affordance.
-//
-// Destin, 2026-07-28: "instead of a separate 'SKILL.md' card i'd rather this
-// appear as dotted underline under 'theme-builder'." The name is already the
-// most natural thing to click; a file chip beside it repeated the same thing.
+// The skill-invocation card: the skill name itself is the dotted link, with no separate file chip.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import SkillInvocationCard from '../src/renderer/components/SkillInvocationCard';

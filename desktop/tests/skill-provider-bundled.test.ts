@@ -7,17 +7,12 @@ const inst = vi.hoisted(() => ({
   // the export here the real call throws "not a function".
   upgradePluginFromGit: vi.fn(),
   readPluginVersion: vi.fn(), isPluginInstalled: vi.fn(),
-  // Fix (Track B final review, Finding F1): reconcileBundledPlugins() now
-  // sweeps stale .old-/.upgrade- litter at the top of every run — the mock
-  // module needs the export or the real call throws "not a function".
+  // reconcileBundledPlugins() sweeps stale upgrade dirs, so the mock needs the export; the other two stand in
+  // for the git work of the pinned commit.
   sweepStaleUpgradeDirs: vi.fn(),
   // Audit item 24: reconcile now decides against the app's pinned commit. These two stand in for the git work.
   readPinMarker: vi.fn(), materializePinnedSource: vi.fn(),
-  // Review fix (Finding 2): skill-provider.ts now imports marketplaceCacheDir
-  // from plugin-installer instead of hand-building the cache path. Mirror the
-  // real helper's shape (contains 'youcoded-marketplace-cache' + the source
-  // ref) so the readPluginVersion mock below — which switches on that
-  // substring — still tells an installed-tree read from a cache-clone read.
+  // Mirrors marketplaceCacheDir's shape, which the readPluginVersion mock switches on.
   marketplaceCacheDir: vi.fn((mp: string, sourceRef: string) => `/home/test/.claude/youcoded-marketplace-cache/${mp}/${sourceRef}`),
 }));
 vi.mock('../src/main/plugin-installer', () => inst);
@@ -113,9 +108,8 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     await expect(p.ensureBundledPluginsInstalled()).resolves.toBeUndefined();
   });
 
-  // Fix (Track B final review, Finding F1): sweep runs for a real reconcile,
-  // but never on the dev-instance skip path — a dev-mode launch must not
-  // mutate the shared real ~/.claude install at all.
+  // The sweep runs for a real reconcile, never on the dev-instance skip path, which must not touch the real
+  // ~/.claude.
   it('sweeps stale upgrade dirs on a real reconcile, but not on the dev-instance skip path', async () => {
     await p.reconcileBundledPlugins();
     expect(inst.sweepStaleUpgradeDirs).toHaveBeenCalledTimes(1);
@@ -126,11 +120,8 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     expect(inst.sweepStaleUpgradeDirs).not.toHaveBeenCalled();
   });
 
-  // Fix (Track B final review, Finding F3): readPluginVersion() returning
-  // null after a successful install does not only mean an unreadable
-  // manifest — ensurePluginJson() legitimately writes a manifest with no
-  // version field. Falls back to the marketplace entry's version, records
-  // the install, and reports 'installed' rather than a false 'failed'.
+  // A null readPluginVersion() after a good install (ensurePluginJson may write no version) falls back to the
+  // marketplace entry's version and reports 'installed'.
   it('falls back to the marketplace entry version and still records the install when plugin.json has no version field', async () => {
     inst.isPluginInstalled.mockReturnValue(false);
     inst.installPlugin.mockResolvedValue({ status: 'installed' });
@@ -160,11 +151,8 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     expect(recordPackageInstall).not.toHaveBeenCalled();
   });
 
-  // Fix (Track B final review, Finding F9): guard order matches update()'s —
-  // a Claude-Code-owned bundled id gets already_installed/via: 'Claude Code'
-  // in the install branch too. This is a permanent, expected, non-actionable
-  // conflict, not a bug in our own reconcile, so it must log at WARN, never
-  // the ERROR every other 'failed' action gets.
+  // A Claude-Code-owned bundled id is a permanent expected conflict: already_installed via 'Claude Code', logged
+  // at WARN, not ERROR.
   it('reports a Claude-Code-owned bundled id as failed with via carried through, and logs it at WARN not ERROR', async () => {
     inst.isPluginInstalled.mockReturnValue(false);
     inst.installPlugin.mockResolvedValue({ status: 'already_installed', via: 'Claude Code' });
@@ -190,11 +178,8 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
   });
 });
 
-// Fix (Track B final review, Finding F2): the launch reconcile only rewrites
-// the three bundled ids' package records to the disk version — every other
-// tracked package keeps a stale, permanently-wrong recorded version forever.
-// repairPackageVersions() is the one-time-per-launch fix: disk is the source
-// of truth for every tracked package, not just the bundled three.
+// repairPackageVersions() corrects EVERY tracked package's recorded version from disk, not just the bundled
+// three.
 describe('LocalSkillProvider.repairPackageVersions', () => {
   let p: LocalSkillProvider;
   beforeEach(() => {
@@ -286,20 +271,9 @@ describe('LocalSkillProvider.repairPackageVersions', () => {
     expect(repaired).toEqual([{ id: 'civic-report', from: '1.0.2', to: '0.1.0' }]);
   });
 
-  // WHY: a record written by an old config upgrade carries the component path
-  // ~/.claude/plugins/<id> — a path that does not exist for a marketplace-installed
-  // plugin. Before this fix, readPluginVersion(pluginComponent.path) on that
-  // dead path returned null and the record was skipped forever. It must
-  // fall back to resolvePluginDir(id), which also checks the marketplace
-  // subtree (~/.claude/plugins/marketplaces/youcoded/plugins/<id>) where the
-  // plugin is actually installed.
-  //
-  // resolvePluginDir() calls the real fs.existsSync against a real HOME dir
-  // (it isn't routed through the mocked plugin-installer module), so this
-  // test uses a real tmp HOME + real files, matching the pattern in
-  // claude-code-registry-listing.test.ts, rather than mocking 'fs' (vitest
-  // can't spy on an ESM module's named export — "Module namespace is not
-  // configurable in ESM").
+  // An old record can carry ~/.claude/plugins/<id>, which does not exist for a marketplace plugin, so it falls
+  // back to resolvePluginDir(id). That uses the real fs.existsSync and HOME, so this test uses a tmp HOME and
+  // real files (vitest cannot spy on an ESM export of 'fs').
   it('falls back to resolvePluginDir when the recorded component path is a dead legacy path', async () => {
     const fs = await import('node:fs');
     const os = await import('node:os');
@@ -317,10 +291,7 @@ describe('LocalSkillProvider.repairPackageVersions', () => {
       const { LocalSkillProvider: FreshProvider } = await import('../src/main/skill-provider');
       const fresh = new FreshProvider();
 
-      // Real marketplace-subtree install — the only place the plugin
-      // actually exists on disk. Nothing is created at the legacy path
-      // (~/.claude/plugins/legacy-plugin), which is also resolvePluginDir's
-      // own first ("top-level toolkit") candidate, so both miss.
+      // The plugin exists only in the marketplace subtree, so the legacy path misses.
       const marketplacePath = path.join(home, '.claude', 'plugins', 'marketplaces', 'youcoded', 'plugins', 'legacy-plugin');
       fs.mkdirSync(marketplacePath, { recursive: true });
       const legacyPath = path.join(home, '.claude', 'plugins', 'legacy-plugin');
@@ -346,10 +317,7 @@ describe('LocalSkillProvider.repairPackageVersions', () => {
   });
 });
 
-// Review fix (Finding 4): update() had zero test coverage — Finding 1 (a
-// missing via check that could create a duplicate install) is exactly the
-// kind of bug that gap let through.
-// Built-in ids are refused by update() (they only move with the app, audit item 24), so these use an ordinary local plugin.
+// Built-in ids are refused by update() (they only move with the app), so these use an ordinary local plugin.
 describe('LocalSkillProvider.update', () => {
   let p: LocalSkillProvider;
   const versions: Record<string, string> = {};

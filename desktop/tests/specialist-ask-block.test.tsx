@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-/**
- * Pins the nested SpecialistAskBlock's copy: the external-ask explainer, and
- * (since 2026-09-16, when a helper's ask stopped timing out) the absence of
- * any "waited 5 minutes, then carried on" line.
- */
+/** The nested SpecialistAskBlock's copy: the external-ask explainer, and no "waited, then carried on" line. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { SpecialistAskBlock } from '../src/renderer/components/specialists/SpecialistAskBlock';
@@ -85,9 +81,7 @@ describe('SpecialistAskBlock — copy', () => {
     expect(screen.getByText(/outside the project folder/i).textContent).toBe(
       'This is outside the project folder, so Wren has to ask every time.',
     );
-    // Destin's 2026-08-26/27 copy review dropped the "no “Always allow”" clause
-    // from the sentence, so this assertion is now the only thing pinning the
-    // fact it described: the button is absent, not merely unmentioned.
+    // The copy does not mention "Always allow", so this is what pins that the button is absent.
     expect(screen.queryByRole('button', { name: /always allow/i })).toBeNull();
   });
 });

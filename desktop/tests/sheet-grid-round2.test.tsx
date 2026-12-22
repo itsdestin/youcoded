@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Second review round for the windowed spreadsheet viewers: a merged cell's value stays readable, Find stays marked
-// while scrolling and works without the CSS Highlight API, wrapped rows are measured both ways, builds are cheap to
-// start and possible to stop, and the selection / copy edge cases.
+// Windowed spreadsheet viewers: merged values stay readable, Find stays marked while scrolling and works
+// without the CSS Highlight API, wrapped rows are measured both ways, builds are cheap to start and can be
+// stopped, and selection / copy edge cases.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 import { Workbook } from 'exceljs';
@@ -80,8 +80,7 @@ describe('Find marks what is on screen, also after scrolling, and only data cell
   });
 
   it('without the Highlight API the count is right, Next scrolls there, and the current cell gets an outline', async () => {
-    // WHY 600 × 20, not 2,000 × 100: the 200,000-cell sheet took 40 s on a busy machine (2026-11-18, past the 30 s budget) and
-    // proved nothing more — row 500 is still far below the first drawn window, so reaching it means scrolling.
+    // 600 × 20 is enough (and fast): row 500 is still far below the first drawn window.
     const view = render(<CsvView {...csvProps(bigCsv(600, 20))} />);
     const bar = withBar(view.container);
     const input = bar.getByLabelText('Find in document');

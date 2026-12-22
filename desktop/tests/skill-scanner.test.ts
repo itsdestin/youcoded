@@ -53,11 +53,9 @@ describe('scanSkills', () => {
   });
 
   it('a youcoded-* plugin NOT in the curated registry gets the bare skill id (pins the id rule)', () => {
-    // WHY: the bare-id rule keeps saved favourites like "journaling-assistant"
-    // resolving for first-party youcoded-* plugins. It must survive the
-    // youcoded-core retirement. "zz-uncurated" is deliberately absent from
-    // skill-registry.json so the curated spread (which would override source)
-    // is not in play; the root plugin.json is the manifest the scanner requires.
+    // The bare-id rule keeps saved favourites like "journaling-assistant" resolving for first-party youcoded-*
+    // plugins. "zz-uncurated" is absent from skill-registry.json so no curated entry overrides source; the
+    // scanner requires the root plugin.json.
     const root = path.join(tmpHome, '.claude', 'plugins', 'youcoded-foo');
     write(path.join(root, 'plugin.json'), '{"name":"youcoded-foo"}');
     mkdir(path.join(root, 'skills', 'zz-uncurated'));
@@ -72,9 +70,7 @@ describe('scanSkills', () => {
   });
 
   it('reads a plugin skill\'s real SKILL.md description instead of the generic fallback', () => {
-    // Regression test: Pass 1/2 used to pass '' as fallbackDesc unconditionally,
-    // so every plugin skill without a curated registry entry showed "Run the X
-    // skill" in the drawer even though its SKILL.md has a real description.
+    // A plugin skill without a curated entry takes SKILL.md's description, not "Run the X skill".
     const root = path.join(tmpHome, '.claude', 'plugins', 'test-plugin');
     write(path.join(root, 'plugin.json'), '{"name":"test-plugin"}');
     write(path.join(root, 'skills', 'setup-wizard', 'SKILL.md'),

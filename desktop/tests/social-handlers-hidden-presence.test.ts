@@ -42,8 +42,7 @@ describe('presence-connect while incognito', () => {
   beforeEach(() => {
     for (const f of Object.values(h.sock)) (f as ReturnType<typeof vi.fn>).mockClear?.();
     h.sent.length = 0;
-    // WHY startSocial + getSocialOps (merge of master, 2026-10-13): social:presence-connect became a channel-table
-    // entry (main/ipc/social.ts) that calls this operation; nothing is registered with ipcMain any more.
+    // social:presence-connect is a channel-table entry calling this operation.
     startSocial({ getToken: () => 'tok' } as never);
   });
   afterEach(() => { destroySocialHandlers(); });
@@ -62,8 +61,8 @@ describe('presence-connect while incognito', () => {
     expect(h.sent).toContainEqual({ type: 'hidden-unsupported' });
   });
 
-  // Final review F2: the order is the privacy guarantee — mode first (which opens nothing), the
-  // server's answer second, and only then the one call that opens a socket.
+  // The order is the privacy guarantee: mode first (opens nothing), the server's answer, then the one call that
+  // opens a socket.
   it('asks the server before anything can connect hidden', async () => {
     const order: string[] = [];
     h.sock.setHidden.mockImplementationOnce(() => { order.push('setHidden'); });
@@ -73,7 +72,7 @@ describe('presence-connect while incognito', () => {
     expect(order).toEqual(['setHidden', 'probe', 'setDesired']);
   });
 
-  // Final review F26: a check still in flight must not act after a newer choice.
+  // A check still in flight must not act after a newer choice.
   it('a check that returns after a disconnect connects nothing', async () => {
     let answer!: (v: 'yes') => void;
     h.probe.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
@@ -102,7 +101,7 @@ describe('presence-connect while incognito', () => {
     expect(h.sock.setDesired).toHaveBeenLastCalledWith(true);
   });
 
-  // Final review F4: "couldn't check" is not "the server can't": stay disconnected, say so, try again.
+  // "Couldn't check" is not "the server can't": stay disconnected, say so, retry.
   describe('when the check cannot be made', () => {
     beforeEach(() => { vi.useFakeTimers(); });
     afterEach(() => { vi.useRealTimers(); });
@@ -138,7 +137,7 @@ describe('presence-connect while incognito', () => {
     });
   });
 
-  // Final review F30: a frame the hidden socket dropped is reported as not sent.
+  // A frame the hidden socket dropped is reported as not sent.
   it('presenceSend reports a dropped frame as a failure', () => {
     h.sock.isConnected.mockReturnValueOnce(true);
     h.sock.send.mockReturnValueOnce(false);
@@ -154,8 +153,8 @@ describe('presence-connect while incognito', () => {
   });
 });
 
-// WHY (2026-11-01 phone: Games stuck on "Connecting…"): startSocial builds a fresh socket that starts with desired=off. A connect
-// the renderer already made must carry over to it, or the new socket sits idle until the page happens to ask again.
+// A rebuilt service's new socket starts desired=off, so an earlier renderer connect must carry over or Games
+// sits on "Connecting…".
 describe('a rebuilt social service keeps the renderer\'s wish to be connected', () => {
   afterEach(() => { destroySocialHandlers(); });
 

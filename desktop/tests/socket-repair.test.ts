@@ -1,6 +1,5 @@
-// relistenIfDeleted (src/main/socket-repair.ts): re-creating a socket file that was
-// deleted while the app runs (2026-10-22: the live app's hook socket vanished from
-// /tmp and every new session sat on "Initializing session…").
+// relistenIfDeleted: re-creating a socket file deleted while the app runs (a vanished /tmp hook socket leaves
+// new sessions "Initializing…").
 import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as net from 'net';
