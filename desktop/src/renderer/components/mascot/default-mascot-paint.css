@@ -1,5 +1,4 @@
-/* WHY: mark bundled artwork, never blanket-paint authored community SVGs.
-   A narrow rim preserves the pale silhouette at icon/game sizes. */
+/* Marks bundled art only, never community SVGs; the rim keeps a pale silhouette visible. */
 svg[data-default-mascot="rig"] #rig-body > path:first-child,
 svg[data-default-mascot="rig"] [id^="rig-arm-"] > path:first-child,
 svg[data-default-mascot="rig"] [id^="rig-leg-"] > rect:first-child,

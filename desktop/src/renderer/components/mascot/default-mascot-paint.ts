@@ -6,8 +6,7 @@ const PALETTES: Record<string, { body: string; face: string; catchlight: string 
   creme: { body: '#EAD7B4', face: '#3D2D23', catchlight: '#FFF4D0' },
 };
 
-/** WHY: mascot art is not a button inversion. Only default-art callers opt in;
- * authored community rigs retain their existing token contract and fills. */
+/** Only default-art callers opt in. */
 export function defaultMascotPaint(theme: string, small = false): CSSProperties & Record<string, string> {
   const palette = PALETTES[theme];
   return {

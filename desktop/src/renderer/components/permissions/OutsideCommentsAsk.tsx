@@ -1,13 +1,10 @@
 import type { ReactNode, RefObject } from 'react';
 import { BROAD_ALLOW_COLORS } from './FullAutoStops';
 
-/** Card #207: a comment tool reaching a file outside the chat's project asks
- *  Yes / Allow for this chat / No. WHY this shape (Destin's deck note,
- *  2026-10-29: "these buttons dont seem to actually match how we'd style
- *  other/similar cards"): it is ToolCard's generic Yes / Always allow / No row
- *  with only the middle button renamed, and the scope note UNDER the buttons
- *  like that row's notes. ToolCard owns the answers and the arrow-key walk;
- *  this draws the row. */
+/**
+ * A comment tool reaching outside the chat's project: ToolCard's Yes / Always / No row with the
+ * middle renamed. ToolCard owns the answers and key walk.
+ */
 export function OutsideCommentsAsk({ inset, responding, focusIdx, buttonsRef, pad, ring, unconfirmedNote, onChoose }: {
   inset: boolean;
   responding: boolean;
@@ -16,14 +13,12 @@ export function OutsideCommentsAsk({ inset, responding, focusIdx, buttonsRef, pa
   pad: string;
   ring: string;
   unconfirmedNote: ReactNode;
-  /** 0 Yes, 1 Allow for this chat, 2 No — the same order as the keyboard walk. */
+  /** Keyboard-walk order. */
   onChoose: (index: number) => void;
 }) {
   return (
     <div className={inset ? 'space-y-1.5' : 'px-3 py-2 border-t border-edge bg-inset/30 space-y-1.5'}>
-      {/* WHY nowrap + flex-wrap: at phone width "Allow for this chat" broke
-          mid-label into a two-line pill; a whole button dropping to the next
-          row reads cleaner than a split one. */}
+      {/* A whole button wraps to the next row; a label never splits. */}
       <div className="flex flex-wrap items-center gap-2">
         {([
           ['Yes', 'bg-green-400/60 hover:bg-green-400/80 text-green-100'],
@@ -41,8 +36,7 @@ export function OutsideCommentsAsk({ inset, responding, focusIdx, buttonsRef, pa
           </button>
         ))}
       </div>
-      {/* WHY the Word/Excel clause: those files keep comments inside themselves,
-          so approving one does change it; every other file's comments are kept apart. */}
+      {/* Word/Excel keep comments inside the file; others are kept apart. */}
       <p className="text-3xs text-fg-muted leading-relaxed">
         This file is outside this chat&apos;s project. Allow for this chat covers comments on any outside file until the chat ends. Word and Excel comments are saved inside the file; other files are never changed.
       </p>

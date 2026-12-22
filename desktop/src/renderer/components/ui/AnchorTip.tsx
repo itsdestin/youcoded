@@ -6,29 +6,10 @@ import { useScrollFade } from '../../hooks/useScrollFade';
 import { EDGE, placeBubble } from './anchor-position';
 
 /**
- * Anchored info bubble (change 28, §1.7).
- *
- * Replaces the two hand-rolled `fixed z-[9999]` / `bg-panel border rounded-lg
- * shadow-lg` boxes — InfoPopover and SkipPermissionsInfoTooltip — with one
- * .layer-surface at L4, so Overlay.tsx stays the only z-index authority
- * (design rule 11).
- *
- * L4 on purpose: these explain L2 popups, so they must float above z-61 or the
- * bubble gets trapped behind the panel it's describing.
- *
- * NOTE — the spec described SkipPermissionsInfoTooltip as "a copy of"
- * InfoPopover. It isn't. They share the (i) glyph and the panel styling, but
- * their interaction models differ: InfoPopover is click-toggled and dismissible,
- * SkipPermissionsInfoTooltip is hover/focus-shown and pointer-events-none. Both
- * modes are supported here rather than forcing one call site to change behavior.
- *
- * Native `title=` hover hints are NOT this component — they stay as-is
- * (~231 across 63 files). AnchorTip is for rich/click-open info; `title` is for
- * plain hover hints. Two tools, one documented policy.
+ * Anchored info bubble for rich or click-open info (plain hover hints are Tooltip). L4 so it
+ * floats above the L2 popup it explains.
  */
 
-/** The gaps the bubble has always sat at, kept exactly: 6 px under the trigger,
- *  10 px above it. */
 const GAP_BELOW = 6;
 const GAP_ABOVE = 10;
 
@@ -36,30 +17,19 @@ export type AnchorTipTrigger = 'click' | 'hover';
 export type AnchorTipPlacement = 'top' | 'bottom';
 
 export type AnchorTipProps = {
-  /** Accessible name for the trigger, e.g. "About OpenRouter". */
+  /** Accessible name for the trigger. */
   label: string;
-  /** Optional bold heading inside the bubble. */
   title?: string;
   children: React.ReactNode;
-  /** click (default) = toggled + dismissible. hover = transient, non-interactive. */
+  /** click (default) = toggled and dismissible; hover = transient. */
   trigger?: AnchorTipTrigger;
   placement?: AnchorTipPlacement;
-  /** Tailwind width class for the bubble. */
+  /** Tailwind width class. */
   widthClass?: string;
   className?: string;
-  /**
-   * Render THIS as the trigger instead of the (i) glyph — a dotted-underlined
-   * number that breaks down on hover, an eye icon that says "Sees images".
-   * Same bubble, same layer, and the same touch behaviour — a finger tap opens
-   * it (see the hover handlers below). Added 2026-09-05 for the Local Models
-   * screen (design deck P-5 / P-6).
-   */
+  /** Use this as the trigger instead of the (i) glyph. */
   anchor?: React.ReactNode;
-  /**
-   * `start` lines the bubble's left edge up with the trigger's left edge instead of
-   * centring on it — for triggers at the left of a row, where a centred bubble hangs
-   * out of the panel it belongs to (round-2 P-12). Default `center`.
-   */
+  /** `start` aligns left edges, for triggers at the left of a row. */
   align?: 'center' | 'start';
 };
 
@@ -79,21 +49,15 @@ export function AnchorTip({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const scrollRef = useScrollFade<HTMLDivElement>();
-  // Set when the window is too short for the whole bubble: it then scrolls, so it has to take the pointer.
+  // The window is too short, so the bubble scrolls and must take the pointer.
   const [scrolls, setScrolls] = useState(false);
   const leaveTimer = useRef<number | null>(null);
   const stay = () => { if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current); leaveTimer.current = null; };
   useEffect(() => stay, []);
 
   /**
-   * Where the bubble actually goes. Two passes by construction: the first render
-   * after `open` commits the panel to the DOM at 0,0, this runs as a LAYOUT
-   * effect (so it is measured and moved before the browser paints — no flash),
-   * and it can read the panel's real width and height, which is what makes
-   * "does it fit below?" answerable at all.
-   *
-   * The arithmetic — dialog-aware bounds, flip, clamp — is shared with `Tooltip`
-   * in `anchor-position.ts`; see the WHY there.
+   * Two passes: rendered at 0,0, then measured and moved in a layout effect, before paint.
+   * Arithmetic shared with Tooltip (anchor-position.ts).
    */
   const measure = () => {
     const el = triggerRef.current;
@@ -104,7 +68,7 @@ export function AnchorTip({
       gapBelow: GAP_BELOW,
       gapAbove: GAP_ABOVE,
     });
-    // Inside a popup the bounds are the popup's, so a tall bubble could still run off the window: lift it back on.
+    // Popup bounds can still run off the window: lift it back on.
     const height = panelRef.current?.offsetHeight ?? 0;
     const { left } = placed;
     const top = height ? Math.max(EDGE, Math.min(placed.top, window.innerHeight - EDGE - height)) : placed.top;
@@ -118,26 +82,11 @@ export function AnchorTip({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, placement, align]);
 
-  /**
-   * Esc goes through the shared dismissal stack rather than a hand-rolled
-   * capture-phase listener.
-   *
-   * The spec said to keep the capture-phase Esc "because it must beat the parent
-   * popup's Esc". It doesn't need to: useEscClose is a LIFO stack, and the tip
-   * pushes AFTER the popup that hosts it, so Esc pops the tip first by
-   * construction — which is the exact behavior the capture-phase hack was
-   * hand-rolling. Going through the stack also means the tip responds to
-   * Android's hardware-back button, which the raw listener never did.
-   */
+  /** The shared Esc stack: the tip pushes after its host popup, so it closes first. */
   useEscClose(open && (trigger === 'click' || scrolls), () => setOpen(false));
 
-  // Outside-press dismissal. This used to be click-mode only, on the reasoning
-  // that a hover tip closes itself when the mouse moves away. A finger has no
-  // "moves away": once a tap can open a hover tip (see below), a tap somewhere
-  // else has to be what closes it, so hover mode is in here too now. Both
-  // `pointerdown` and `mousedown` are listened for because they are not
-  // redundant — jsdom-based tests fire mousedown, and a stylus/finger fires
-  // pointerdown; closing twice is harmless.
+  // Outside press closes hover tips too (a finger cannot move away). Both events are needed:
+  // jsdom tests fire mousedown.
   useEffect(() => {
     if (!open) return;
     const onDown = (e: Event) => {
@@ -153,9 +102,7 @@ export function AnchorTip({
     };
   }, [open, trigger]);
 
-  // These live inside scrollable settings panels, so a bubble measured once on
-  // open detaches from its trigger the moment the panel scrolls. Capture-phase
-  // catches scrolls on ANY ancestor, not just window.
+  // Capture: any scrolling ancestor detaches the bubble.
   useEffect(() => {
     if (!open) return;
     const reposition = () => measure();
@@ -169,29 +116,9 @@ export function AnchorTip({
   }, [open, placement, align]);
 
   /**
-   * Hover-mode triggers, and why they listen to POINTER events instead of mouse
-   * events (contract R20, fixed 2026-09-06).
-   *
-   * Tapping one of these with a finger used to do nothing at all. The reason is
-   * that after a touch, the browser REPLAYS the whole mouse sequence for
-   * compatibility — mouseover, mouseenter, focus, click, mouseout, mouseleave —
-   * so `onMouseEnter` opened the bubble and the trailing `mouseleave` closed it
-   * again in the same frame. Polled every 60 ms for 1.5 s after a real tap, the
-   * bubble was never once on screen. Destin drives this machine by touchscreen
-   * and has no mouse, so on his hardware the size breakdown was unreachable.
-   *
-   * Pointer events carry `pointerType`, so hovering can be restricted to an
-   * actual mouse and the replayed mouse events are ignored. A tap is then
-   * handled on its own terms:
-   *
-   *   · `onPointerDown` for a finger/stylus FLIPS the bubble, so a second tap on
-   *     the same number closes it.
-   *   · `onFocus` still opens it, which is both the keyboard path (Tab to the
-   *     number) and the reason the flip is correct in every case: the browser
-   *     focuses the button on the first tap, and focus and the flip agree (both
-   *     open). On a later tap the button is already focused, so no focus event
-   *     follows and the flip is the only thing that acts.
-   *   · `onBlur` closes it, which is what "tap somewhere else" does.
+   * POINTER events, not mouse events: after a touch the browser replays mouseenter and
+   * mouseleave, which opens and closes the bubble in one frame. A finger's pointerdown flips
+   * it; focus opens it (keyboard); blur closes it.
    */
   const hoverProps =
     trigger === 'hover'
@@ -199,7 +126,7 @@ export function AnchorTip({
           onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') { stay(); setOpen(true); } },
           onPointerLeave: (e: React.PointerEvent) => {
             if (e.pointerType !== 'mouse') return;
-            // A scrolling bubble gets a moment for the mouse to reach it.
+            // A scrolling bubble gives the mouse a moment to reach it.
             if (scrolls) leaveTimer.current = window.setTimeout(() => setOpen(false), 300);
             else setOpen(false);
           },
@@ -248,13 +175,10 @@ export function AnchorTip({
             className={`fixed flex flex-col p-3 text-left max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1.5rem)] ${widthClass} ${
               trigger === 'hover' && !scrolls ? 'pointer-events-none' : ''
             }`}
-            // Plain left/top, no transform: `measure()` above has already done
-            // the centring arithmetic, because a bubble positioned by transform
-            // cannot also be clamped back inside its panel.
-            // TOOLTIP_Z so a bubble opened inside a z-9000 menu clears it (Overlay.tsx).
+            // left/top, no transform: a transformed bubble cannot be clamped.
             style={{ left: pos.left, top: pos.top, zIndex: TOOLTIP_Z }}
             onClick={(e) => e.stopPropagation()}
-            // Keeps focus on the trigger (a hover bubble closes on blur) and keeps it open under the mouse.
+            // Keeps focus on the trigger, so a hover bubble stays open.
             onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
             onPointerEnter={stay}
             onPointerLeave={(e: React.PointerEvent) => { if (trigger === 'hover' && e.pointerType === 'mouse') setOpen(false); }}

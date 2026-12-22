@@ -21,14 +21,8 @@ export default function SessionNaming() {
   };
   useEffect(load, [api]);
 
-  // WHY the choice is painted BEFORE the write, and nothing appears while it
-  // runs: this used to set `saving`, which rendered an inline loading row and
-  // disabled the fieldset, while the segmented control kept showing the OLD
-  // choice until the write came back. Three visible movements for one click on
-  // a control that answers in milliseconds — Destin read it as a flicker, and
-  // he was right. Same optimistic-with-revert shape as StepGuardRow, whose
-  // comments explain the queue: a superseding click must win over a failed
-  // request rather than be discarded with it.
+  // Optimistic with no loading state (it flickered). A newer click wins over a failed request;
+  // same queue as StepGuardRow.
   const drainWrites = useCallback(async () => {
     if (writingRef.current) return;
     writingRef.current = true;
@@ -58,7 +52,6 @@ export default function SessionNaming() {
     pendingRef.current = { ...value, ...patch };
     void drainWrites();
   };
-  // WHY: naming is a General option, so it uses the same level-1 card as FieldRow.
   return <section className={`${CARD_LEVEL_1} px-3 py-2.5 space-y-2`} aria-label="Session naming">
     <div className="flex items-center gap-1"><h3 className="text-xs font-medium text-fg">Session naming</h3>
       <AnchorTip label="About session naming" title="Session naming"><div className="space-y-2 text-xs">
@@ -86,18 +79,12 @@ export default function SessionNaming() {
   </section>;
 }
 
-// WHY: reuse the specialist picker, not a second provider/model catalog.
 function ModelSelection({ value, update }: { value: NamingPreferences; update: (p: Partial<NamingPreferences>) => void }) {
-  // WHY the default is the PICKER'S OWN label rather than a line above it: with
-  // both, the card said "Conversation model (default)" and then, underneath,
-  // "Choose a model…" — a prompt to make a choice that had already been made.
-  // The control now reads as the setting it is.
+  // The default is the picker's own label.
   return <div className="space-y-2">
     <p className="text-xs font-medium text-fg">Naming model</p>
     <ModelPicker value={value.model} includeClaude={false} runsOn="host" /* the computer names the conversations */
       emptyLabel="Same as Conversation (default)"
-      // Card-levels trial: nested inside this section's own level-1 card, so
-      // the trigger matches the page's other nested controls (level-2).
       triggerClassName=""
       onSelect={(model) => update({ model })} />
     {value.model && <Button size="sm" variant="ghost" onClick={() => update({ model: null })}>Use conversation model instead</Button>}

@@ -1,12 +1,10 @@
-// A page's unsaved data, kept outside PageHost so that closing or switching the page cannot drop it.
-// Saves are debounced, one in flight per page, and retried; only data that cannot be saved at all
-// stays unsent, and it stays here until the person copies or discards it.
+// A page's unsaved data, kept outside PageHost so closing the page cannot drop it. Debounced,
+// one write in flight per page, retried; unsavable data stays until copied or discarded.
 import { useSyncExternalStore } from 'react';
 import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, type PagesBridge } from '../../../shared/pages-types';
 
 const DEBOUNCE_MS = 500;
 const MAX_WAIT_MS = 30_000;
-/** Silent retries before the person is told. */
 const QUIET_ATTEMPTS = 3;
 
 export interface SaveProblem { pageId: string; name: string; message: string; final: boolean }
@@ -15,11 +13,9 @@ interface Entry {
   name: string;
   data: unknown;
   editedAt: number;
-  /** `data` is over the cap, whatever the answer to an earlier write says. */
+  /** Over the cap, whatever an earlier write answers. */
   tooBig: boolean;
-  /** `data` still has to be sent. */
   dirty: boolean;
-  /** Writes not yet answered. */
   sending: number;
   timer: ReturnType<typeof setTimeout> | null;
   attempts: number;
@@ -28,7 +24,7 @@ interface Entry {
 
 const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
-/** The `savedAt` of this window's last write per page, so it never counts as someone else's. */
+/** So our own write never counts as someone else's. */
 const written = new Map<string, string>();
 let superseded = 0;
 let problems: SaveProblem[] = [];
@@ -51,7 +47,7 @@ function schedule(pageId: string, e: Entry, wait: number): void {
   if (e.timer === null) e.timer = setTimeout(() => send(pageId), wait);
 }
 
-// `force` sends even with a write in flight: the window is going away and there is no later.
+// `force` sends over a write in flight: there is no later.
 function send(pageId: string, force = false): void {
   const e = entries.get(pageId);
   if (!e) return;
@@ -66,7 +62,6 @@ function send(pageId: string, force = false): void {
     if (entries.get(pageId) !== e) return;
     e.sending--;
     const newer = e.data !== sent;
-    // A newer edit is on disk: drop ours and let the page take it.
     const dropped = !!failure?.superseded && !newer;
     if (dropped) superseded++;
     if (!failure || failure.superseded) {
@@ -75,7 +70,7 @@ function send(pageId: string, force = false): void {
       if (e.dirty) schedule(pageId, e, DEBOUNCE_MS);
       else if (e.sending === 0) entries.delete(pageId);
     } else {
-      e.dirty = true; // `data` is the newest there is, so it is what gets retried
+      e.dirty = true; // newest, so it is what gets retried
       e.attempts++;
       const final = !newer && (!!failure.final || (!!failure.gone && e.attempts > QUIET_ATTEMPTS));
       if (!e.tooBig) e.problem = final || e.attempts > QUIET_ATTEMPTS ? { pageId, name: e.name, message: failure.message, final } : null;
@@ -92,7 +87,6 @@ function send(pageId: string, force = false): void {
   );
 }
 
-/** A page asked to save. `json` is `data` serialised, which the caller already has. */
 export function queuePageSave(pageId: string, name: string, data: unknown, json: string): void {
   let e = entries.get(pageId);
   if (!e) {
@@ -103,7 +97,7 @@ export function queuePageSave(pageId: string, name: string, data: unknown, json:
   e.data = data;
   e.editedAt = Date.now();
   e.dirty = true;
-  // Measured here so an impossible message is never sent: an oversized one can drop a remote connection.
+  // An oversized message can drop a remote connection, so never send one.
   e.tooBig = json.length * 3 > MAX_PAGE_DATA_BYTES && new Blob([json]).size > MAX_PAGE_DATA_BYTES;
   if (e.tooBig) {
     cancel(e);
@@ -130,13 +124,11 @@ export function discardPageSave(pageId: string): void {
   publish();
 }
 
-/** The data the page holds that the disk does not, or null when everything is saved. */
 export function unsavedPageData(pageId: string): { data: unknown } | null {
   const e = entries.get(pageId);
   return e ? { data: e.data } : null;
 }
 
-// `closing` may send over a write in flight; otherwise one page's data is never in flight twice.
 function flushAll(closing: boolean): void {
   for (const [pageId, e] of entries) if (!e.problem?.final) send(pageId, closing);
 }
@@ -145,13 +137,12 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => flushAll(true));
   window.addEventListener('beforeunload', () => flushAll(true));
   window.addEventListener('online', () => flushAll(false));
-  // A phone may never come back from the background.
+  // A phone may never return from the background.
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAll(false); });
 }
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
-/** Counts edits dropped for a newer one on disk, so the page knows to read it. */
 export function usePageSaveSuperseded(): number {
   return useSyncExternalStore(subscribe, () => superseded);
 }

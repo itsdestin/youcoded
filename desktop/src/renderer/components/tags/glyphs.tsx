@@ -1,17 +1,6 @@
-// src/renderer/components/tags/glyphs.tsx
-//
-// The three glyphs the tag/note surfaces share. Extracted 2026-07-31 when the
-// close prompt's rebuilt summary needed the same mirrored tag mark the Resume
-// Browser card already drew inline — two hand-copied `d` attributes is exactly
-// the drift the shared-primitive rule exists to stop.
-//
-// All three are 24-viewBox, stroke-based, and take their size from `className`
-// so a caller can render w-3 or w-4 without the path changing shape.
+// The tag and note glyphs shared by every tag/note surface; size comes from `className`.
 
-/** Tag, MIRRORED so the wide punched end sits on the RIGHT. The mirror matters
- *  where the glyph sits at a container's right edge (the Resume Browser card's
- *  icon cluster): the point should aim back into the content, not off the
- *  panel. Kept mirrored everywhere so the mark is one recognisable shape. */
+/** Mirrored: the point aims back into the content at a right edge. */
 export function TagGlyph({ className = '' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
@@ -24,9 +13,7 @@ export function TagGlyph({ className = '' }: { className?: string }) {
   );
 }
 
-/** A lined page with a folded corner — "there is a note here", as an OBJECT.
- *  Replaced the notebook-and-pencil glyph, which read as "edit this note" and
- *  collided with the pencil that actually edits. */
+/** A page, not a pencil (which means edit). */
 export function NotePageGlyph({ className = '' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
