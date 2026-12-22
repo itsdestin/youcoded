@@ -16,6 +16,8 @@ interface Props {
   open: boolean;
   sessionName?: string;
   sessionId?: string | null;
+  /** Messages queued behind the running reply: closing drops them. */
+  waitingMessages?: number;
   onCancel: () => void;
   // Close WITHOUT writing; offered only after a save failed, so a failing save can't trap the chat.
   onCloseAnyway: () => void;
@@ -34,7 +36,7 @@ const SUPPRESS_KEY = CLOSE_PROMPT_SUPPRESS_KEY;
 
 // Same cards as Session details, but nothing is written until Close session: they edit local
 // state and the caller writes the delta (tag renames/colours still write at once).
-function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAnyway, onConfirm }: Props) {
+function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0, onCancel, onCloseAnyway, onConfirm }: Props) {
   const [sel, setSel] = useState<Record<FlagName, boolean>>({ priority: false, complete: false });
   // Persisted so the caller can skip the prompt.
   const [dontShowAgain, setDontShowAgain] = useState(false);
@@ -164,6 +166,9 @@ function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAny
             <Button size="sm" className="whitespace-nowrap" onClick={confirm} disabled={saving}>Close session</Button>
           </div>
         }>
+            {waitingMessages > 0 && (
+              <Callout tone="warning">{waitingMessages === 1 ? '1 waiting message' : `${waitingMessages} waiting messages`} won’t be sent.</Callout>
+            )}
             {failedParts !== null && (
               // The chat is still open: Try again rewrites; Close anyway drops only what won't save.
               <Callout tone="danger" role="alert" actionsPlacement="below"
