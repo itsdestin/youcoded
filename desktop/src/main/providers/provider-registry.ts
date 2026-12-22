@@ -58,6 +58,13 @@ const CHATGPT_ORIGINATOR = 'youcoded';
 // (see docs/provider-dependencies.md).
 const OPENROUTER_HEADERS = { 'HTTP-Referer': 'https://youcoded.ai', 'X-Title': 'YouCoded' };
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+// fetch() throws before sending a key with a line break or a pasted '…' in it, which would read as
+// "could not be checked" and let a key that can never work be saved.
+const UNSENDABLE_KEY = /[^\x20-\x7e]/;
+const UNSENDABLE_KEY_ANSWER = {
+  ok: false, verdict: 'rejected' as const,
+  message: 'The API key has a line break or a symbol that no key contains. Copy it again.',
+};
 // Connection probes fail fast rather than hang the Providers panel.
 const TEST_TIMEOUT_MS = 10_000;
 
@@ -496,6 +503,7 @@ export class ProviderRegistry {
             }
           }
           if (!key) return needsKey;
+          if (UNSENDABLE_KEY.test(key)) return UNSENDABLE_KEY_ANSWER;
           if (!this.health) return { ok: false, message: 'Checking OpenRouter keys is not available in this build.' };
           const saved = candidateKey === undefined && p.secretRef ? p.secretRef : undefined;
           const r = await this.health.check(p.baseUrl ?? OPENROUTER_BASE_URL, key, saved);
@@ -522,6 +530,7 @@ export class ProviderRegistry {
           typed = !!candidateKey?.trim();
           const key = candidateKey?.trim() || await this.keyFor(p);
           if (!key) return needsKey;
+          if (UNSENDABLE_KEY.test(key)) return UNSENDABLE_KEY_ANSWER;
           if (!typed) usedKey = key;
           const [url, headers] = DIRECT_PROBES[p.type](key);
           res = await fetch(url, { headers, signal });
@@ -560,7 +569,8 @@ export class ProviderRegistry {
       // fetch's own words for a lost or silent connection ("fetch failed") tell the person nothing.
       const silent = e?.message === 'fetch failed' || e?.name === 'TimeoutError';
       return { ok: false, message: `Could not reach ${p?.label ?? id}: ${silent ? 'nothing answered.' : e?.message ?? String(e)}`,
-        ...(usedKey || typed ? { verdict: 'unchecked' as const } : {}) };
+        // A typed key is "unchecked" (and so saved when offline) only if nothing answered at all.
+        ...(usedKey || (typed && silent) ? { verdict: 'unchecked' as const } : {}) };
     }
   }
 }

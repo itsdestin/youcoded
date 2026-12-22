@@ -807,6 +807,24 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     const r = await reg.testConnection(id, 'sk-ant-x');
     expect(r).toMatchObject({ ok: false, verdict: 'unchecked', message: 'Could not reach Anthropic: nothing answered.' });
   });
+  it('a key that cannot be sent is refused, not mistaken for being offline', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    for (const type of ['anthropic', 'openai', 'openrouter'] as const) {
+      const id = type === 'openrouter' ? 'openrouter' : await reg.upsert({ type, label: type, enabled: true });
+      for (const key of ['sk-abc…wxyz', 'sk-abc\ndef']) {
+        expect(await reg.testConnection(id, key)).toMatchObject({ ok: false, verdict: 'rejected' });
+      }
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('a typed key is only "unchecked" when the request got no answer', async () => {
+    const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('invalid header value'); }));
+    const r = await reg.testConnection(id, 'sk-ant-x');
+    expect(r.ok).toBe(false);
+    expect(r.verdict).toBeUndefined();
+  });
   it('a new key forgets the old key’s verdict', async () => {
     const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
     await reg.setKey(id, 'sk-bad');
