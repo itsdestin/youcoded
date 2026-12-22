@@ -1,8 +1,5 @@
-// Outbox protocol between the chatsearch CLI and the app. Spec: docs/active/specs/
-// 2026-08-27-chatsearch-writes-and-bundled-plugin-upgrade-design.md §A2.
-// WHY a file protocol: the CLI can't reach the running app (no auth-free local
-// endpoint), direct store edits would race the app's in-memory records, and a
-// mailbox works when the app is closed (drained at launch).
+// Outbox protocol between the chatsearch CLI and the app. A file mailbox: the CLI can't reach the running app,
+// direct store edits would race its in-memory records, and a mailbox works while the app is closed.
 export const OUTBOX_FORMAT_VERSION = 1;
 export const NOTE_MAX_CHARS = 8000; // matches SESSION_SET_NOTE
 
@@ -74,19 +71,12 @@ export function parseOutboxRequest(raw: string): { ok: true; req: OutboxRequest 
 /** append formatting: blank note → just the line; else two newlines then the line. */
 export function appendNoteText(existing: string, day: string, text: string): string {
   const line = `${day}: ${text}`;
-  // Fix: trimEnd (not the untrimmed `existing`) in the template — deciding on
-  // trimmed text but appending to the untrimmed string let a note ending in
-  // "\n\n" accumulate to four newlines on every append.
+  // trimEnd in the template too, or trailing newlines accumulate.
   return existing.trim() ? `${existing.trimEnd()}\n\n${line}` : line;
 }
 
-// WHY a block match, not a single-line match: `text` may itself contain a
-// newline (an ordinary multi-line close note). appendNoteText writes it as one
-// block ("<date>: line one\nline two"), so the old per-line comparison could
-// never match a single split line against the whole `text` and every retried
-// append re-appended. Matching the whole block (date wildcarded, anchored on
-// both ends so "superseded" doesn't false-match "superseded by X") fixes that
-// while keeping the retried-`close`-is-a-no-op guarantee for single-line notes.
+// Matches the whole dated block, so a retried multi-line append is a no-op; anchored both ends so "superseded"
+// does not match "superseded by X".
 export function hasDatedLine(existing: string, text: string): boolean {
   const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`(^|\\n\\n)\\d{4}-\\d{2}-\\d{2}: ${escaped}($|\\n)`);

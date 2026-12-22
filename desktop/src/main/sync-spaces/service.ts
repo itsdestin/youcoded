@@ -1,7 +1,6 @@
 // desktop/src/main/sync-spaces/service.ts
-// Composition root: owns the singleton ManagedRoots/SpaceManager/Engine and
-// exposes the functions IPC + remote-server call. Mirrors the sync-state.ts
-// singleton pattern (setSyncService).
+// Composition root: owns the singleton ManagedRoots/SpaceManager/Engine and exposes the
+// functions IPC and remote-server call.
 import fs from 'fs';
 import { selfDeviceName } from './device-registry';
 import path from 'path';
@@ -27,51 +26,32 @@ let engine: SpaceSyncEngine | null = null;
 let backup: DailyBackup | null = null;
 let backupTimer: ReturnType<typeof setInterval> | null = null;
 let recentEvents: SpaceSyncEvent[] = [];
-// Projects removed from every device's lists (ProjectSync/Removed/, project-registry.ts —
-// backlog row 10). Held in memory because the lists that read it (folders-service,
-// projects-index) are on click paths; refreshed at startup, on every discovery pass (i.e.
-// after each Personal pull, which is how an offline device catches up), and on a local remove.
+// Projects removed from every device's lists. In memory because readers are on click paths;
+// refreshed at startup, on every discovery pass, and on a local remove.
 let removedNames = new Set<string>();
 /** Names removed by THIS run (see refreshRemoved's WHY). */
 const locallyRemoved = new Set<string>();
-// Every over-limit file reported this launch, per space. Kept outside the
-// last-50 event buffer so the Sync panel can keep telling the user which
-// files are not syncing for as long as that is true (the engine reports each
-// file once per launch, so the buffer alone would forget it). status() drops
-// entries that have since shrunk or been deleted.
+// Over-limit files reported this launch, per space. Outside the 50-event buffer so the panel
+// can keep listing them (the engine reports each once). status() drops shrunk or deleted ones.
 const oversizeBySpace = new Map<string, Set<string>>();
 let logFn: (m: string) => void = console.log;
 
-// SyncHub: the WebSocket that relays "something changed" signals
-// between this account's devices. Held for the enabled lifetime; the engine's
-// 120s poll is the fallback when it's down. hubStatus feeds syncSpacesStatus().
+// SyncHub: the WebSocket relaying "something changed" signals between this account's devices.
+// The engine's poll is the fallback.
 let hubSocket: ReturnType<typeof createSyncHubSocket> | null = null;
 let hubStatus: 'off' | 'connecting' | 'connected' | 'disconnected' = 'off';
 
-// Durable per-MACHINE id (machineIdentity.id from main.ts), threaded into the hub
-// connection so the DO can key this device's sync recency. Null on machines with
-// no durable id (dev-only / no built app) — we then connect without a deviceId.
+// Durable per-MACHINE id; the hub keys sync recency on it. Null with no built app.
 let machineId: string | null = null;
 
-// Per-device sync recency: machineId → epoch-ms of that device's most
-// recent successful sync. Seeded from the hub's hello snapshot (sync-map) and
-// advanced by each live signal that carries a deviceId + server timestamp. This
-// is the field surfaced on getSyncStatus()/status:data so the "Your devices" rows
-// can show real recency. Reset on teardown so a stale map never outlives the hub.
+// machineId → epoch-ms of that device's last successful sync, from the hub. Cleared on
+// teardown.
 let lastSyncByDevice: Record<string, number> = {};
-// Read by sync-state.ts's getSyncStatus() and ipc-handlers' buildStatusData()
-// (the status:data push) — the two paths SyncPanel reads recency from.
+// Read by getSyncStatus() and the status:data push.
 export function getLastSyncByDevice(): Record<string, number> { return lastSyncByDevice; }
 
-/** Max persisted last-sync-that-REACHED-GitHub across this device's spaces
- *  (ms), or null when sync is off / has never contacted the remote. Since
- *  2026-09-16 broadcast() stamps the per-space marker only from a 'synced'
- *  event whose `contacted` is not false — an offline cycle (git-transport's
- *  silent-by-design network failure, spec §13) completes and emits, but no
- *  longer advances this. Corruption and auth failures THROW and
- *  never reach it either. Still the MAX across spaces: one healthy space and
- *  two broken ones read as the healthy one's time — a separate decision
- *  (docs/archive/design/2026-10-05-roadmap-triage/ledger/sync.md), left as it was. */
+/** Latest sync that REACHED GitHub across this device's spaces, or null. The MAX: one healthy
+ *  space hides broken ones. */
 export function getSelfLastSyncEpochMs(): number | null {
   if (!manager || !roots) return null;
   let max: number | null = null;
@@ -82,8 +62,7 @@ export function getSelfLastSyncEpochMs(): number | null {
   return max;
 }
 
-/** Destinations (`<type>|<base>`) the conversations-and-project-files backup is copying to right now (backup fixes
- *  2026-11-18, B-1). Empty when nothing is running or the service has not started. */
+/** Destinations (`<type>|<base>`) the spaces backup is copying to right now. */
 export function spacesBackupCopyingTargets(): string[] {
   return backup?.copyingTargets() ?? [];
 }
@@ -93,36 +72,24 @@ export function isSyncSpacesSyncing(): boolean {
   return engine?.anySyncing() ?? false;
 }
 
-// Auth store facade (marketplace token) wired from main.ts. Read lazily per
-// connect so a mid-session sign-in/out takes effect without an app restart.
-// Kept as a narrow facade so service.ts doesn't import the whole auth store.
+// Read per connect, so sign-in/out applies without a restart.
 let authStore: { getToken(): string | null } | null = null;
 export function setSyncSpacesAuthStore(store: { getToken(): string | null } | null): void {
   authStore = store;
 }
 
-// Lease client bridge. The lease client lives in main.ts (it
-// needs sessionIdMap via ipc-handlers), but the hub SOCKET lives here — so this
-// module exposes a thin passthrough for the client's request() transport, and a
-// listener facade to forward the hub's UNSOLICITED lease-events back to the
-// client. Both are narrow facades so service.ts never imports the lease client.
+// Lease bridge: the lease client lives in main.ts, the hub socket here. Narrow facades so
+// this module never imports the lease client.
 
-// Route a lease op to the hub socket. Returns null when the hub is down (the
-// lease client treats null as "no answer" and falls back to its file / never-block).
+// Returns null when the hub is down (the client then falls back to its file, never blocks).
 export function hubLeaseRequest(op: string, sessionId: string, deviceId: string, transferNonce?: string, expectedHolderId?: string): Promise<LeaseResult | null> {
-  // Debug: takeover/lease failures are silent by design (never-block), which made
-  // "takeover didn't happen" undiagnosable from logs (2026-07-23). Log every op +
-  // whether the hub could answer — `null` here means the op had NO delivery path.
-  // Elapsed-ms (2026-09-21, deck Q-1 rider): claim-before-open leans on this round
-  // trip happening before a resume can show anything, so its real latency needs to
-  // be measurable on Destin's devices before that order is committed to.
+  // Logged with elapsed time: lease failures are silent by design, so this is the only trace.
   if (!hubSocket) {
     console.warn(`[lease] ${op} ${sessionId.slice(0, 8)}: hub socket absent (status=${hubStatus}) — no delivery path, answering null`);
     return Promise.resolve(null);
   }
   const startedAt = Date.now();
-  // WHY: the exact caller-provided transfer nonce must survive this facade; a
-  // socket reqId only correlates replies, not a final transcript snapshot.
+  // The caller's transfer nonce must survive; a socket reqId only correlates replies.
   return (expectedHolderId !== undefined
     ? hubSocket.request(op, sessionId, deviceId, undefined, expectedHolderId)
     : transferNonce === undefined ? hubSocket.request(op, sessionId, deviceId)
@@ -134,54 +101,35 @@ export function hubLeaseRequest(op: string, sessionId: string, deviceId: string,
 
 type LeaseEvent = Extract<SyncHubEvent, { type: 'lease-event' }>;
 let leaseEventListener: ((ev: LeaseEvent) => void) | null = null;
-// main.ts wires this to leaseClient.handleTakeoverRequest so a hub takeover-request
-// reaches the holder. Kept as a facade so service.ts doesn't import the lease client.
+// Wired by main.ts so a hub takeover-request reaches the holder.
 export function setSyncSpacesLeaseEventListener(fn: ((ev: LeaseEvent) => void) | null): void { leaseEventListener = fn; }
 
-// The ONE factory for every GitTransport this service creates (engine,
-// materialize, create, import) — so the app-token credential provider can
-// never be forgotten at a single site. getAuthToken feeds the transport's
-// per-call inline credential helper: app/gh token when one exists (cached in
-// the client), null otherwise (system credential helper keeps working — the
-// no-migration guarantee). Failure-tolerant: a client error means "no token".
+// The ONE factory for every GitTransport here, so the token provider is never forgotten. A
+// client error means "no token" (system credential helper still works).
 function makeTransport(): GitTransport {
   return new GitTransport({
-    deviceName: selfDeviceName(), // the phone's real name, not "localhost" (device-registry)
+    deviceName: selfDeviceName(), // the phone's real name, not "localhost"
     getAuthToken: async () => {
       try { return (await getGithubClient()?.getToken())?.token ?? null; }
       catch { return null; }
     },
-    // Thread the service log into the transport so repair() traces (which tier
-    // ran, what it deleted) land in the same main-process log as the rest of
-    // sync-spaces. Late-bound on purpose: logFn is reassigned by
-    // startSyncSpaces, and a direct `log: logFn` would freeze the default.
+    // Late-bound: startSyncSpaces reassigns logFn.
     log: (m) => logFn(m),
   });
 }
 
-// Why: enable(true) racing enable(false) (two windows, or panel double-click)
-// would otherwise interleave — the disable stops the half-started engine and
-// the resuming start adds watchers to a dead instance. Chaining every
-// transition onto the previous one makes toggles strictly sequential.
+// Enable/disable toggles are chained: interleaved, a disable would stop a half-started engine
+// and the start would add watchers to a dead one.
 let transition: Promise<void> = Promise.resolve();
 
-// Cross-device project discovery (2026-07-12). Single-flight + one coalesced
-// rerun (mirrors the engine's syncSpace guard) so overlapping triggers (boot,
-// hub-connected, Personal-updated) can't race two createProject calls for one name.
+// Project discovery: single-flight plus one coalesced rerun, so overlapping triggers can't
+// race two createProject calls for one name.
 let discovering = false;
 let discoverAgain = false;
 
-// main.ts wires this to RemoteServer.broadcast so engine events also reach
-// remote browser / Android clients. There is NO central push forwarder in this
-// app — each emit site fans out to BOTH BrowserWindows and remote clients (see
-// how ipc-handlers.ts sends transcript/status pushes via webContents AND
-// remoteServer.broadcast). This keeps service.ts free of a remote-server import
-// (remote-server imports THIS module, so importing back would be circular).
+// Wired by main.ts so engine events reach remote clients (and, below, windows). Injected
+// because remote-server imports this module, and Electron must not be required here.
 let remoteBroadcast: ((e: SpaceSyncEvent) => void) | null = null;
-// WHY (2026-09-29 one-core R1): the window fan-out used to call Electron's BrowserWindow directly,
-// which made everything that imports this file (the native runtime, via getManagedRoots) need
-// Electron. Same shape as the remote hand-out above: main.ts wires it at module load, before any
-// sync work can start, so no event is ever emitted without it.
 let windowBroadcast: ((e: SpaceSyncEvent) => void) | null = null;
 export function setSyncSpacesWindowBroadcaster(fn: ((e: SpaceSyncEvent) => void) | null): void {
   windowBroadcast = fn;
@@ -190,9 +138,7 @@ export function setSyncSpacesRemoteBroadcaster(fn: ((e: SpaceSyncEvent) => void)
   remoteBroadcast = fn;
 }
 
-// Main-process subscribers (conversations service materializes on 'synced').
-// Renderer/remote consumers use the existing window/remote fan-outs; this hook
-// exists because main-process modules have no webContents to receive on.
+// Main-process subscribers, which have no webContents to receive on.
 const localListeners = new Set<(e: SpaceSyncEvent) => void>();
 
 export function onSyncSpacesEvent(fn: (e: SpaceSyncEvent) => void): () => void {
@@ -201,8 +147,7 @@ export function onSyncSpacesEvent(fn: (e: SpaceSyncEvent) => void): () => void {
 }
 
 function broadcast(e: SpaceSyncEvent): void {
-  // Stamp at emit time — the renderer derives "Last synced N min ago" from it,
-  // so every stored + fanned-out copy must carry the same timestamp.
+  // Stamped once, so every copy carries the same time ("Last synced N min ago").
   const stamped: SpaceSyncEvent = { ...e, at: Date.now() };
   recentEvents = [...recentEvents.slice(-49), stamped];
   if (stamped.type === 'oversize') {
@@ -210,34 +155,20 @@ function broadcast(e: SpaceSyncEvent): void {
     for (const f of stamped.files) set.add(f);
     oversizeBySpace.set(stamped.spaceId, set);
   }
-  // Persist "this space has actually synced" evidence. The engine refuses to
-  // emit 'synced' for a space with no remote (it provisions or errors
-  // instead), and since 2026-09-16 the event also says whether the cycle
-  // REACHED GitHub: an offline cycle completes silently by design
-  // and still emits 'synced', but stamping recency from it is what made a
-  // device offline for days read "Synced just now" every poll. So the marker
-  // — which feeds "Last synced" on the self device row and the Settings row,
-  // and gates the panel's green "All synced" — moves only on contact.
+  // "Has really synced" evidence. An offline cycle still emits 'synced', so the marker moves
+  // only on contact; it feeds "Last synced" and gates the green "All synced".
   try {
     if (stamped.type === 'synced' && stamped.at && stamped.contacted !== false) manager?.recordSyncSuccess(stamped.spaceId, stamped.at);
   } catch { /* a failed marker write must never block event delivery */ }
   try { windowBroadcast?.(stamped); } catch { /* window closing */ }
-  // Fan out to remote clients too (see comment on remoteBroadcast above).
+  // Remote clients.
   try { remoteBroadcast?.(stamped); } catch { /* remote server not up / closing */ }
-  // Fan out to main-process subscribers (each isolated — same rationale as the
-  // window/remote blocks). Runs BEFORE the hub send so a bad listener can't
-  // strand the cross-device signal, and its own try/catch keeps one throwing
-  // listener from aborting the rest.
+  // Main-process subscribers, each isolated, BEFORE the hub send.
   for (const fn of localListeners) {
     try { fn(stamped); } catch { /* one bad listener must not strand the rest */ }
   }
-  // A local push means this account's OTHER devices should pull now — signal
-  // the room LAST, isolated in its own try/catch like the fan-outs above:
-  // broadcast() is the single fan-out chokepoint invoked from the engine's
-  // onEvent, and a hub send must never block or kill local event delivery.
-  // Signalling is best-effort anyway — the 120s poll covers any miss. Guard on
-  // type + pushed so hub-status / error / pull-only events never recurse into
-  // a send.
+  // Tell other devices to pull. LAST and isolated: a hub send must never block or break local
+  // delivery. Only on 'synced' + pushed, so it cannot recurse.
   try {
     if (stamped.type === 'synced' && stamped.pushed && hubSocket) {
       const space = roots?.spaces().find(s => s.id === stamped.spaceId);
@@ -245,9 +176,7 @@ function broadcast(e: SpaceSyncEvent): void {
     }
   } catch { /* best-effort — the poll fallback covers it */ }
 
-  // A Personal pull that APPLIED changes may have added/renamed/stopped registry
-  // records — reconcile. Guarded to Personal + updated so it fires only when the
-  // registry could have changed; runDiscovery is single-flight so bursts coalesce.
+  // An applied Personal pull may have changed the registry: reconcile.
   try {
     if (stamped.type === 'synced' && stamped.updated && roots) {
       const personal = roots.spaces().find((s) => s.kind === 'personal');
@@ -256,14 +185,11 @@ function broadcast(e: SpaceSyncEvent): void {
   } catch { /* discovery is best-effort — boot/connect retries */ }
 }
 
-/** Called once from main.ts after app ready. Roots always exist (the picker
- *  needs them); the engine only starts when the user enabled sync.
- *  getBackupTargets is async because the backend config read (getSyncConfig)
- *  is async — the daily backup timer awaits it fresh each cycle. */
+/** Called once from main.ts after app ready. Roots always exist (the picker needs them); the
+ *  engine starts only with sync enabled. */
 export async function startSyncSpaces(getBackupTargets: () => Promise<BackupTarget[]>, log: (m: string) => void, machineIdArg: string | null = null): Promise<void> {
   logFn = log;
-  // Stash the durable machineId so startEngine (here AND on a later enable toggle)
-  // can hand it to the hub socket for per-device recency keying.
+  // Set before startEngine, which also runs on a later enable toggle.
   machineId = machineIdArg;
   roots = new ManagedRoots();
   roots.ensure();
@@ -271,8 +197,7 @@ export async function startSyncSpaces(getBackupTargets: () => Promise<BackupTarg
   manager = new SpaceManager();
   if (manager.isEnabled()) await startEngine(logFn);
   backup = new DailyBackup();
-  // runIfDue never throws by contract, but resolving the targets (async config
-  // read) can — guard so the hourly timer can never become an unhandled reject.
+  // runIfDue never throws, but resolving targets can; guard the timer.
   const runBackup = async () => {
     try { await backup!.runIfDue(await activeSpaces(), await getBackupTargets(), logFn); }
     catch (e: any) { logFn(`sync-spaces: daily backup check failed: ${String(e?.message ?? e)}`); }
@@ -283,11 +208,8 @@ export async function startSyncSpaces(getBackupTargets: () => Promise<BackupTarg
 }
 
 /**
- * "Back up now" for conversations and project files: copy every space to the given destinations right now.
- *
- * WHY here (backup fixes 2026-11-18): the button used to run only the settings-and-skills half of a backup
- * (sync-service.ts); this service owns the spaces, the destinations' copy job and its once-at-a-time guard.
- * Never throws: a backup that cannot start answers ok:false so the caller reports it instead of "finished".
+ * "Back up now": copy every space to the given destinations. Never throws: a backup that
+ * cannot start answers ok:false so the caller does not report "finished".
  */
 export async function syncSpacesBackupNow(targets: BackupTarget[]): Promise<BackupRunResult> {
   if (!backup) return { ok: false, failures: targets.map((target) => ({ target, message: 'The backup service is still starting up.' })) };
@@ -295,25 +217,19 @@ export async function syncSpacesBackupNow(targets: BackupTarget[]): Promise<Back
   catch (e: any) { return { ok: false, failures: targets.map((target) => ({ target, message: String(e?.message ?? e) })) }; }
 }
 
-// The spaces the engine should actually run — spaces() minus stopped projects
-// (spec §7 single enforcement point). Reads the registry on disk each call;
-// cheap (a small dir of tiny files).
+// The single place stopped projects are excluded from what the engine runs.
 async function activeSpaces() {
   if (!roots) return [];
   return activeManagedSpaces(await readProjectRegistry(roots.personalRoot), roots.spaces());
 }
 
-// Materialize one registered project this device is missing. ORDERING IS
-// LOAD-BEARING: ensureRemote FIRST (uses only the id — a gh-auth
-// failure creates NOTHING); createProject makes the empty folder; addSpace makes
-// it a live, poll-retriable space BEFORE the first pull (a failed pull leaves a
-// recoverable empty space, not an orphan); setRemote + syncSpace's first-sync
-// pull adopts origin/main (unborn local main → checkout -B main origin/main).
+// Materialize a registered project this device lacks. ORDER IS LOAD-BEARING: ensureRemote
+// first (an auth failure then creates nothing), addSpace before the first pull (a failed pull
+// leaves a retriable empty space, not an orphan), then setRemote + syncSpace adopts origin.
 async function materializeProject(entry: { name: string; repoName: string }): Promise<void> {
   if (!engine || !roots || !manager) return;
-  // WHY: the sync identity is the lowercased name, so a local folder whose
-  // name differs only by case already syncs this very repo. A second folder
-  // would sync into it too, mixing two trees (Linux allows both folders).
+  // Identity is the lowercased name: a second folder differing only by case would sync into
+  // the same repo and mix two trees.
   const lower = entry.name.toLowerCase();
   if (roots.listProjects().some((p) => p.name !== entry.name && p.name.toLowerCase() === lower)) return;
   const e = engine;
@@ -328,13 +244,9 @@ async function materializeProject(entry: { name: string; repoName: string }): Pr
   await e.syncSpace(space);
 }
 
-// Reconcile local projects against the synced registry: materialize missing
-// active projects, detach stopped ones (keeping the folder). Reads the registry
-// ON DISK — callers ensure freshness (startEngine awaits a Personal pull; the
-// broadcast/connected triggers fire after a Personal sync) — rather than syncing
-// Personal itself (which would recurse through the broadcast trigger). Never
-// throws: a per-project failure becomes an error event and retries next
-// boot/connect. Single-flight with one coalesced rerun.
+// Materialize missing projects and detach stopped ones (folder kept). Reads the registry ON
+// DISK; syncing Personal here would recurse through broadcast(). Never throws; a failed
+// project retries next boot/connect.
 async function runDiscovery(): Promise<void> {
   if (!engine || !roots) return;
   if (discovering) { discoverAgain = true; return; }
@@ -343,9 +255,9 @@ async function runDiscovery(): Promise<void> {
     do {
       discoverAgain = false;
       if (!engine || !roots) break;
-      await refreshRemoved(); // a remove made on another device arrives with this Personal pull
+      await refreshRemoved(); // a remove made elsewhere arrives with this pull
       const registry = await readProjectRegistry(roots.personalRoot);
-      // WHY re-check: sync may have been turned off while the registry was being read.
+      // Sync may have been turned off during the read.
       if (!engine || !roots) break;
       const localNames = roots.listProjects().map((p) => p.name);
       const liveNames = engine.liveSpaceIds()
@@ -353,22 +265,15 @@ async function runDiscovery(): Promise<void> {
       const plan = planReconcile(registry, localNames, liveNames);
       for (const name of plan.toStop) {
         if (!engine) break;
-        // 'projects-changed' tells the renderer to refetch its folder/project
-        // lists so the detached project's badge updates live (see the event
-        // comment in types.ts). Sentinel spaceId 'projects' — NOT the real
-        // project id — so it can't mask that space's error/synced dot state.
-        // Emitted only on a successful change.
+        // 'projects-changed' makes the renderer refetch. Sentinel spaceId 'projects', so it
+        // can't mask that project's error/synced dot.
         try { await engine.removeSpace(`project:${name}`); broadcast({ type: 'projects-changed', spaceId: 'projects' }); } // keep the folder
         catch (err: any) { broadcast({ type: 'error', spaceId: `project:${name}`, message: `Could not stop syncing "${name}": ${String(err?.message ?? err)}` }); }
       }
       for (const entry of plan.toMaterialize) {
         if (!engine || !roots) break;
-        // Emit AFTER a successful materialize so a project synced from another
-        // device shows up in the picker + Project View immediately (dogfood fix,
-        // 2026-07-13) instead of only after a manual reopen. Sentinel spaceId
-        // 'projects' (see the toStop emit above / types.ts) — a real project id
-        // here would land after materializeProject's own error event (syncSpace
-        // never throws) and flip the dot to green over a failed first sync.
+        // Emitted only after success, with the sentinel id: a real project id would turn the
+        // dot green over a failed first sync (syncSpace never throws).
         try { await materializeProject(entry); broadcast({ type: 'projects-changed', spaceId: 'projects' }); }
         catch (err: any) { broadcast({ type: 'error', spaceId: `project:${entry.name}`, message: `Could not add project "${entry.name}" from another device: ${String(err?.message ?? err)}` }); }
       }
@@ -380,19 +285,13 @@ async function runDiscovery(): Promise<void> {
 
 async function startEngine(log: (m: string) => void): Promise<void> {
   const transport = makeTransport();
-  // Provision-on-demand hook for the engine: every sync cycle for a remote-less
-  // space retries repo provisioning through here (poll, debounce, "Sync now"),
-  // so a failed enable — gh missing, not signed in — self-heals once the user
-  // fixes the cause, instead of staying remote-less until an app restart.
+  // Every sync cycle of a remote-less space retries provisioning, so a failed enable heals
+  // once the cause is fixed.
   const ensureProvisioned = async (space: SyncSpace) => {
     const url = await manager!.ensureRemote(space);
     await transport.setRemote(space, url);
   };
-  // Capture this start's instance locally: if a disable (or another start)
-  // supersedes us mid-loop, the module-level `engine` no longer points at `e`
-  // and we must stop OUR instance ourselves — otherwise its chokidar watchers
-  // leak with nothing left holding a reference to close them.
-  // Refuse to sync into a repo that is (or became) public. Cached ~30 min per repo.
+  // Refuse to sync into a public repo. Cached per repo.
   const checkVisibility = makeRepoVisibilityChecker((method, apiPath) => {
     const c = getGithubClient();
     if (!c) throw new Error('no github client');
@@ -404,88 +303,61 @@ async function startEngine(log: (m: string) => void): Promise<void> {
   };
   const e = new SpaceSyncEngine(transport, { onEvent: broadcast, ensureProvisioned, verifyBeforeSync });
   engine = e;
-  // WHY read the list first, then re-check: the registry read is async now, so a disable could land
-  // during it; the old synchronous code could not be superseded at this point.
+  // Re-checked after the await: a disable may have landed.
   const initialSpaces = await activeSpaces();
   if (engine !== e) { await e.stop(); return; }
-  for (const space of initialSpaces) { // stopped projects never re-added (spec §7 gate)
-    if (engine !== e) { await e.stop(); return; } // superseded — clean up and bail (no socket created yet)
+  for (const space of initialSpaces) { // stopped projects are never re-added
+    if (engine !== e) { await e.stop(); return; } // superseded: stop OUR instance or its watchers leak
     try {
       await e.addSpace(space);
-      // Same closure the engine retries with — provisioning here surfaces a
-      // failure IMMEDIATELY at enable time (the error event below) instead of
-      // waiting for the first sync cycle to discover it.
+      // Provision now so a failure shows at enable time.
       await ensureProvisioned(space);
       void e.syncSpace(space); // initial reconcile
     } catch (err: any) {
       log(`sync-spaces: failed to start space ${space.id}: ${String(err?.message ?? err)}`);
-      // Keep the typed marker (github-auth): the panel only offers Connect
-      // GitHub for a coded sign-in failure (2026-09-16 review F8).
+      // Keep the code: the panel offers Connect GitHub only for a coded sign-in failure.
       broadcast({ type: 'error', spaceId: space.id, message: String(err?.message ?? err), errorCode: typeof err?.syncErrorCode === 'string' ? err.syncErrorCode : undefined });
     }
   }
 
-  // Supersession guard: while we were awaiting addSpace above, a disable (or a
-  // newer start) may have replaced our engine — the app-boot start isn't
-  // chained through `transition`, so it can race a disable/enable pair. A
-  // superseded run owns NO global state: it must not create a socket and must
-  // not touch hubStatus — the newer run's live socket may already have set it
-  // to 'connected', and stamping 'connecting'/'off' here would make
-  // syncSpacesStatus() lie until the next disconnect/reconnect. (Our engine
-  // was already stopped by whichever transition superseded us.) Everything
-  // below the check is synchronous, so it can't be re-raced.
+  // A superseded run (the boot start is not chained through `transition`) owns NO global
+  // state: no socket, no hubStatus. Everything below is synchronous.
   if (engine !== e) return;
 
-  // Cross-device discovery: await a fresh Personal pull so the registry is
-  // current, register this device's own projects, then reconcile.
-  // The loop above already started Personal's initial sync. Awaiting a second
-  // syncSpace call here now waits for that run AND a full follow-up (an
-  // in-flight call waits for the rerun it queues), which on a device with a
-  // backlog held discovery and SyncHub back for minutes (2026-09-16 review F4).
-  // Discovery doesn't need it: it re-runs when that sync lands with changes
-  // (broadcast → 'synced' + updated).
+  // Register this device's projects, then reconcile. Don't await Personal's sync: it can take
+  // minutes on a backlog, and discovery re-runs when it lands (broadcast).
   if (engine !== e) return; // disabled meanwhile — bail
   backfillRegistry();
   void runDiscovery();
 
-  // SyncHub: instant "something changed" signals between this
-  // account's devices. The 120s poll in the engine stays as the fallback —
-  // SyncHub being down never blocks sync, it only makes it less instant.
+  // SyncHub only makes sync instant; being down never blocks it.
   hubStatus = 'connecting';
   const spaceForKey = (key: string) =>
     roots!.spaces().find((s) => repoNameForSpace(s) === key) ?? null;
   hubSocket = createSyncHubSocket({
     getToken: () => authStore?.getToken() ?? null,
-    deviceName: selfDeviceName(), // the phone's real name, not "localhost" (device-registry)
-    // Durable machineId (undefined when this machine has none) — keys the DO's
-    // per-device recency map so a relayed signal maps to a "Your devices" row.
+    deviceName: selfDeviceName(), // the phone's real name, not "localhost"
+    // Keys the hub's per-device recency map.
     deviceId: machineId ?? undefined,
     onEvent: (ev) => {
       if (ev.type === 'signal') {
-        // Recency: a signal carrying the durable deviceId + server
-        // timestamp records that peer's most recent sync. Independent of kind so
-        // any future signal type still advances recency. Math.max guards against
-        // out-of-order replay/live interleaving so recency never moves backwards.
+        // Math.max: replayed and live signals can arrive out of order.
         if (ev.deviceId && ev.at) {
           lastSyncByDevice[ev.deviceId] = Math.max(lastSyncByDevice[ev.deviceId] ?? 0, ev.at);
         }
         if (ev.kind === 'space-updated') {
-          // Another device pushed — pull that space now. syncSpace is single-flight
-          // + coalescing, so signal bursts and hello-replay dupes are free.
+          // syncSpace coalesces, so bursts and replays are free.
           const space = spaceForKey(ev.spaceKey);
           if (space && engine) void engine.syncSpace(space);
         }
       } else if (ev.type === 'sync-map') {
-        // Seed/replace from the hub's hello snapshot — the DO's durable map is
-        // authoritative (it already includes every recorded peer signal), so a
-        // reconnect starts fully populated rather than rebuilding from live only.
+        // The hub's snapshot is authoritative: replace.
         lastSyncByDevice = ev.map;
       } else if (ev.type === 'connected') {
         hubStatus = 'connected';
         console.log('[lease] hub connected');
         broadcast({ type: 'hub-status', spaceId: 'hub', status: 'connected' });
-        // Reconcile-on-connect: pull anything missed while we were offline.
-        // WHY async IIFE: activeSpaces() reads the registry off the main thread now (2026-10-22 freeze hunt).
+        // Pull anything missed while offline.
         if (engine && roots) void activeSpaces().then((list) => { if (engine) for (const s of list) void engine.syncSpace(s); }).catch(() => {});
         void runDiscovery(); // retry any project a prior materialize missed; apply stop tombstones
       } else if (ev.type === 'disconnected') {
@@ -493,8 +365,7 @@ async function startEngine(log: (m: string) => void): Promise<void> {
         console.log('[lease] hub disconnected');
         broadcast({ type: 'hub-status', spaceId: 'hub', status: 'disconnected' });
       } else if (ev.type === 'lease-event') {
-        // DO-pushed lease notification (released/taken/takeover-request). Forward
-        // to main.ts's listener (the lease client filters by held session).
+        // The lease client filters by held session.
         console.log(`[lease] hub event received: ${JSON.stringify({ ...ev, type: undefined })}`);
         leaseEventListener?.(ev);
       }
@@ -503,16 +374,13 @@ async function startEngine(log: (m: string) => void): Promise<void> {
   hubSocket.setDesired(true);
 }
 
-// Tear the SyncHub socket down. setDesired(false) stops its reconnect loop
-// BEFORE destroy() closes the current socket, so no retry fires after teardown.
-// Matches where `engine` is nulled — the hub belongs to the engine's lifetime.
+// setDesired(false) stops the reconnect loop BEFORE destroy(), so no retry fires.
 function teardownHub(): void {
   hubSocket?.setDesired(false);
   hubSocket?.destroy();
   hubSocket = null;
   hubStatus = 'off';
-  // Drop the recency map with the socket — a stale map must not outlive the hub
-  // (sign-out / disable). The next connect's hello re-seeds it authoritatively.
+  // A stale recency map must not outlive the hub.
   lastSyncByDevice = {};
 }
 
@@ -523,21 +391,14 @@ export async function stopSyncSpaces(): Promise<void> {
     await engine?.stop();
   } finally {
     engine = null;
-    // WHY: SpaceManager writes sync-spaces.json asynchronously (2026-09-24,
-    // blocking-call batch B6). Without this flush, quitting within milliseconds
-    // of a change — e.g. turning sync off — could drop that write. In `finally`
-    // so a failing engine stop can't skip it; after stop() so the last-sync
-    // times recorded by syncs that finish during stop are included.
+    // Flush SpaceManager's async write, or quitting just after turning sync off drops it. In
+    // `finally`, after stop(), to include syncs that finish during it.
     await manager?.flush().catch(() => {});
   }
 }
 
-// Cheap SYNCHRONOUS "is sync on?" check. Reads the same enable flag
-// syncSpacesStatus() exposes, without the async project-registry read that
-// function does. Used by the CC SessionStart lease-acquire gate so we don't take
-// a lease (+ 30s renew timer + Personal/Leases writes) for users who never
-// enabled sync — leases only coordinate CROSS-DEVICE writers, which only exist
-// once a conversation is actually synced.
+// Synchronous "is sync on?". Gates the lease acquire at session start, so users without sync
+// never write leases.
 export function isSyncSpacesEnabled(): boolean {
   return manager?.isEnabled() ?? false;
 }
@@ -554,16 +415,11 @@ export async function syncSpacesStatus() {
       return {
         ...s,
         remote: manager?.remoteFor(s.id) ?? null,
-        // Persisted "has ever completed a real sync" marker (ms epoch or null).
-        // The panel's status ladder gates green on this — a device that has
-        // never synced must read as hydrating/setting-up, never "All synced".
+        // Ms epoch or null. The panel gates green on it.
         lastSyncAt: manager?.lastSyncFor(s.id) ?? null,
-        // Read-time overlay: synced display name + lifecycle state.
+        // Synced display name + lifecycle state.
         displayName: rec?.displayName ?? name,
-        // Read-time overlay: peers pick up a description written on another
-        // device without any local write. UNLIKE displayName above (which
-        // falls back to the space's own name), an unset description falls
-        // back to null, not to any name-shaped default.
+        // Unlike displayName, unset is null, not the space's name.
         description: rec?.description ?? null,
         state: rec?.state ?? (s.kind === 'project' ? 'active' : undefined),
       };
@@ -587,8 +443,7 @@ async function currentOversize(): Promise<Array<{ spaceId: string; files: string
   for (const [spaceId, set] of oversizeBySpace) {
     const root = roots?.spaces().find((s) => s.id === spaceId)?.root;
     if (!root) continue;
-    // WHY async + bounded (2026-10-22 freeze hunt): one statSync per reported file ran on the main
-    // thread inside every syncspaces:status poll. Nothing is cached, so the answer is as fresh as before.
+    // Async and bounded: this runs on every status poll.
     const rels = [...set];
     const over = await mapLimit(rels, 8, async (rel) => {
       try { return (await fs.promises.stat(path.join(root, rel))).size > MAX_SYNC_FILE_BYTES; } catch { return false; }
@@ -606,15 +461,11 @@ function repoNameFor(name: string): string {
 async function pushPersonal(): Promise<void> {
   if (!engine || !roots) return;
   const personal = roots.spaces().find((s) => s.kind === 'personal');
-  // Not awaited: a sync never throws, so waiting only made rename/stop/description
-  // hang until the upload finished — longer still now that a call made mid-sync
-  // waits for the follow-up run (2026-09-16 review F4).
+  // Not awaited: waiting would hang rename/stop until the upload finished.
   if (personal) void engine.syncSpace(personal); // push the registry change to peers
 }
 
-/** Rename = change the SYNCED display name only (no folder move). Propagates via
- *  the Personal space; peers relabel via the read-time overlay in the status
- *  payload. */
+/** Rename changes only the SYNCED display name; the folder does not move. */
 export async function syncSpacesRenameProject(name: string, displayName: string) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   await setProjectDisplayName(roots.personalRoot, name, repoNameFor(name), displayName);
@@ -622,8 +473,7 @@ export async function syncSpacesRenameProject(name: string, displayName: string)
   return { ok: true as const };
 }
 
-/** Describe = change the SYNCED description only. Propagates via the Personal
- *  space; peers pick it up through the read-time overlay above. */
+/** Sets the SYNCED description only. */
 export async function syncSpacesSetProjectDescription(name: string, description: string) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   await setProjectDescription(roots.personalRoot, name, repoNameFor(name), description);
@@ -631,13 +481,10 @@ export async function syncSpacesSetProjectDescription(name: string, description:
   return { ok: true as const };
 }
 
-/** Re-read the removed-projects markers; tell the renderer to refetch its lists if the set
- *  changed, so a project removed on another device leaves the switcher and picker live. */
+/** Re-read the removed-project markers; tell the renderer if the set changed. */
 async function refreshRemoved(): Promise<void> {
   if (!roots) return;
-  // WHY the union with this run's own removes (final review F31): a read that began before a remove
-  // finished would otherwise overwrite the set without it, and the project showed again until the
-  // next pass. Markers are never taken back, so a name this device removed stays removed.
+  // Union with this run's removes: a read begun before a remove finished would drop it.
   const next = new Set([...(await readRemovedProjects(roots.personalRoot)), ...locallyRemoved]);
   const changed = next.size !== removedNames.size || [...next].some((n) => !removedNames.has(n));
   removedNames = next;
@@ -649,32 +496,21 @@ export function isRemovedProject(name: string): boolean {
   return removedNames.has(name);
 }
 
-/** The project's GitHub page — the backup the app leaves in place when a project is removed.
- *  Only this device's own remote for it: null when this device never synced it.
- *  WHY no guessed address any more (final review F32): the fallback built a link from the account
- *  and the project's derived repository name, which 404s for a project whose backup was never
- *  created — a button that opens a "not found" page. A missing link is the honest answer; the
- *  device that synced it still shows one. Only ever a link: the app never calls GitHub to delete. */
+/** The project's GitHub page: this device's own remote, or null. Never guess an address (it
+ *  404s for a project never backed up). Only a link; the app never deletes on GitHub. */
 function githubPageFor(name: string): string | null {
   const own = manager?.remoteFor(`project:${name}`);
   if (own && /^https:\/\/github\.com\//.test(own)) return own.replace(/\.git$/, '');
   return null;
 }
 
-/** Remove a synced project = stop syncing it on every device AND take it off every device's
- *  lists (Destin, project-switcher-1 PQ-1: "stop syncing on all devices, remove from list on
- *  all devices"). The stop is the existing permanent tombstone; the removed marker rides the
- *  same Personal push. Every device KEEPS its copy of the folder and its files, and the
- *  GitHub backup is never touched — the confirm and Backup & Sync say so, with a link. */
+/** Remove = stop syncing on every device AND take it off every device's lists. Folders, files
+ *  and the GitHub backup are all kept. */
 export async function syncSpacesRemoveProject(name: string) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
-  // WHY this order (final review F7): the stop used to be written first and the removed marker
-  // second, so a marker that failed — a disk error, or a name the marker writer rejects — left the
-  // stop already on its way to every device while this one kept the project attached and listed.
-  // A name the registry would refuse is turned away before anything is written; and once the stop
-  // is written, it is ALWAYS pushed and this device detached, whatever happens to the marker. The
-  // worst case is then exactly "Stop syncing" (a state the app already has), said plainly, and
-  // Remove again finishes the job. Nothing here deletes a file or touches GitHub.
+  // Refuse a bad name before writing anything. Once the stop is written it is ALWAYS pushed
+  // and detached, even if the marker fails: worst case equals "Stop syncing", and Remove
+  // again finishes.
   if (validateSyncName(name) !== null) return { ok: false as const, error: "This project's name can't be used by sync, so it couldn't be removed. Nothing was changed." };
   await setProjectStopped(roots.personalRoot, name, repoNameFor(name));
   let marked = true;
@@ -692,10 +528,8 @@ export async function syncSpacesRemoveProject(name: string) {
   return { ok: true as const };
 }
 
-/** Stop syncing = tombstone the registry record, push it, then detach the live
- *  space locally while KEEPING the folder. The activeSpaces() gate
- *  keeps it detached on every future boot; the tombstone stops peers from
- *  re-materializing and detaches their live space via runDiscovery's toStop. */
+/** Stop syncing: tombstone the registry record, push it, detach the live space, KEEP the
+ *  folder. Peers detach theirs through discovery. */
 export async function syncSpacesStopProject(name: string) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   if (validateSyncName(name) !== null) return { ok: false as const, error: "This project's name can't be used by sync, so it couldn't be stopped. Nothing was changed." };
@@ -713,21 +547,16 @@ export async function syncSpacesStopProject(name: string) {
 export async function syncSpacesEnable(enabled: boolean) {
   if (!manager) throw new Error('Sync is still starting up — try again in a moment');
   manager.setEnabled(enabled);
-  // Chain this toggle onto the previous one (see `transition` comment above).
-  // The .catch() keeps a failed earlier transition from poisoning every later
-  // toggle — its error was already reported to the caller who triggered it.
+  // Chained (see `transition`); the .catch keeps one failure from poisoning later toggles.
   const run = transition.catch(() => { /* previous transition already surfaced its error */ }).then(async () => {
     if (enabled && !engine) await startEngine(logFn);
     if (!enabled && engine) {
-      // Null BEFORE stopping so any still-in-flight start (the app-boot one
-      // isn't chained through `transition`) sees the supersession immediately
-      // and cleans up its own instance instead of watching a dead engine.
+      // Null BEFORE stopping so an in-flight boot start sees it was superseded.
       const current = engine;
       engine = null;
       teardownHub(); // stop cross-device signalling too — the engine is going away
       await current.stop();
-      // Turning sync off emitted nothing, so status-driven UI (the Settings gear's
-      // red dot, project dots) kept showing the last error (2026-09-16 review F6).
+      // Refetch status, or stale error dots stay after sync is off.
       broadcast({ type: 'projects-changed', spaceId: 'projects' });
     }
   });
@@ -737,12 +566,8 @@ export async function syncSpacesEnable(enabled: boolean) {
 }
 
 export async function syncSpacesSyncNow(spaceId?: string) {
-  // spaceId narrows to one space (the Project View hero's "Sync now" button);
-  // no arg keeps the SyncPanel's existing sync-everything behavior.
-  // Resolves when the requested syncs have FINISHED (engine.syncSpace never
-  // throws). It used to resolve at once, so the panel's "Syncing…" state
-  // cleared before git even started and "Try again" looked dead (2026-09-16).
-  // The outcome itself still arrives as a synced/error event.
+  // spaceId narrows to one space. Resolves when the syncs FINISH, so "Syncing…" lasts that
+  // long; outcomes arrive as events.
   const eng = engine;
   const r = roots;
   if (eng && r) {
@@ -753,11 +578,8 @@ export async function syncSpacesSyncNow(spaceId?: string) {
   return { ok: true };
 }
 
-// Bounded variant of syncSpacesSyncNow for the takeover handoff barrier
-// (2026-07-18 investigation §3.2): the holder's flush and the requester's
-// pre-materialize pull must not return before the final turn reached the space,
-// but a handoff must never hard-block on a slow network either — on timeout we
-// resolve anyway and the push keeps running in the background.
+// Bounded syncNow for the takeover handoff: wait for the final turn to reach the space, but
+// never hard-block on a slow network (the push continues in the background).
 export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: number): Promise<void> {
   if (!roots?.spaces().some((s) => s.id === spaceId)) return; // no arg would mean "sync everything"
   await Promise.race([
@@ -766,8 +588,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
   ]);
 }
 
-// Register a project so peers can discover it. repoName is derived purely from
-// the id, so ensureProjectEntry writes the same file on every device (§8).
+// repoName derives purely from the id, so every device writes the same file.
 function registerProject(name: string, root: string): void {
   if (!roots) return;
   ensureProjectEntry(roots.personalRoot, {
@@ -776,9 +597,8 @@ function registerProject(name: string, root: string): void {
   });
 }
 
-// Runs on every engine start, so projects made before sync (or while it was off) enter the registry
-// (create-if-absent). WHY each is isolated: a folder name the registry refuses (`notes:2026` is legal on
-// macOS/Linux) would otherwise abort startEngine before discovery and SyncHub.
+// Runs on every engine start, so projects made while sync was off get registered. Each is
+// isolated: one refused folder name (`notes:2026`) must not abort startEngine.
 function backfillRegistry(): void {
   if (!roots) return;
   for (const p of roots.listProjects()) {
@@ -787,11 +607,9 @@ function backfillRegistry(): void {
   }
 }
 
-/** WHY: a project's name IS its sync identity, lowercased (repoNameForSpace).
- *  Refuse, before anything is created, a name that would silently join another
- *  project's online copy: one the user stopped syncing (stopping is permanent,
- *  and the old files would pour into the new folder), or one that differs from
- *  an existing project only by capital letters (the two would mix files). */
+/** A project's lowercased name IS its sync identity. Refuse, before creating anything, a name
+ *  that would join another online copy: a stopped one (old files would pour in) or one
+ *  differing only by capitals. */
 async function projectNameConflict(name: string): Promise<string | null> {
   if (!roots) return null;
   const lower = name.toLowerCase();
@@ -807,7 +625,7 @@ async function projectNameConflict(name: string): Promise<string | null> {
 export async function syncSpacesCreateProject(name: string) {
   const conflict = await projectNameConflict(name);
   if (conflict) return { ok: false as const, error: conflict };
-  // WHY re-check: the conflict check awaits; sync can be switched off meanwhile, nulling roots.
+  // Re-check: sync can be switched off during the await.
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   const result = roots.createProject(name);
   if (result.ok) registerProject(name, result.path);
@@ -818,21 +636,17 @@ export async function syncSpacesCreateProject(name: string) {
       const transport = makeTransport();
       await transport.init(space);
       await transport.setRemote(space, await manager!.ensureRemote(space));
-      // No initial syncSpace here: a freshly created folder is empty — the
-      // first file change (debounce) or the 2-minute poll drives the first sync.
+      // No initial sync: the folder is empty.
     } catch (err: any) {
-      // The project exists either way; each later sync retries the online copy and reports its own failure.
+      // The project exists either way; later syncs retry and report.
       logFn(`sync-spaces: could not attach "${name}": ${String(err?.message ?? err)}`);
     }
   }
   return result;
 }
 
-/** Spec §3 import flows: move an existing folder into ~/YouCoded/Projects/ and
- *  make it a synced space. liveCwds comes from the caller (ipc-handlers /
- *  remote-server own the SessionManager) so this module stays free of a
- *  session-manager import. Unlike createProject, an imported folder HAS
- *  content — kick an immediate syncSpace instead of waiting for the poll. */
+/** Move an existing folder into ~/YouCoded/Projects/ and sync it. liveCwds comes from the
+ *  caller so this module needs no SessionManager. */
 export async function syncSpacesImportProject(sourcePath: string, name: string, liveCwds: string[]) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   const conflict = await projectNameConflict(name);

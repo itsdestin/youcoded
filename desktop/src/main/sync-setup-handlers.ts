@@ -1,14 +1,6 @@
 /**
- * sync-setup-handlers.ts — Guided backend setup for the Sync wizard.
- *
- * Six focused IPC handlers that detect prerequisites, install tools,
- * run OAuth flows, and create repos. No generic shell exec — each handler
- * runs exactly one predetermined command with input validation and timeouts.
- *
- * These power the SyncSetupWizard UI so non-technical users can connect
- * Google Drive, GitHub, or iCloud without touching a terminal.
- *
- * Used by: ipc-handlers.ts, remote-server.ts
+ * IPC handlers behind the Sync setup wizard (detect, install, sign in, create repo). No generic shell exec:
+ * each runs one predetermined command with input validation and a timeout.
  */
 
 import { execFile } from 'child_process';
@@ -151,19 +143,15 @@ export async function checkSyncPrereqs(backend: 'drive' | 'github' | 'icloud'): 
 }
 
 /**
- * Install rclone via the platform's package manager.
- * Desktop only: a phone is refused below.
+ * Install rclone. Refused on a phone.
  */
 export async function installRclone(): Promise<{ success: boolean; error?: string }> {
-  // WHY (backup fixes 2026-11-18, item 2): the phone fell into the Linux branch below and ran `curl | sudo bash`,
-  // which cannot work there. Google Drive backup is not available on a phone at all, so refuse before anything runs.
+  // Google Drive backup does not exist on a phone; refuse before anything runs.
   if (isRunningOnPhone()) return { success: false, error: "Google Drive backup isn't available on this phone." };
   let cmd: string;
   let args: string[];
 
-  // WHY: winget can be absent on Windows Server / LTSC / policy-restricted
-  // machines. Probe upfront so the user sees a clear "install App Installer"
-  // message instead of a cryptic spawn ENOENT inside the safeExec call below.
+  // winget can be absent (Server/LTSC/policy): probe first for a clear message.
   if (process.platform === 'win32') {
     const { detectWinget } = await import('./prerequisite-installer');
     const wingetCheck = await detectWinget();
@@ -200,8 +188,7 @@ export async function installRclone(): Promise<{ success: boolean; error?: strin
 }
 
 /**
- * Check if any rclone remote of type "drive" exists.
- * Lighter than full check-prereqs — use after auth to confirm it worked.
+ * Whether any rclone "drive" remote exists. Lighter than checkSyncPrereqs.
  */
 export async function checkGdriveRemote(): Promise<{
   configured: boolean;
@@ -221,10 +208,7 @@ export async function checkGdriveRemote(): Promise<{
 }
 
 /**
- * Run rclone's interactive Google Drive OAuth flow.
- * This opens the default browser for the user to sign in to Google.
- * rclone starts a temporary localhost server to capture the OAuth token.
- * The promise resolves when the user completes sign-in (or times out).
+ * rclone's Google Drive OAuth flow (opens the browser; resolves on sign-in or timeout).
  */
 export async function authGdrive(existingRemote?: string): Promise<{
   success: boolean;
@@ -241,20 +225,15 @@ export async function authGdrive(existingRemote?: string): Promise<{
     ? listResult.stdout.split('\n').map(r => r.trim().replace(/:$/, '')).filter(Boolean)
     : [];
 
-  // WHY (backup fixes 2026-11-18, item 4): "Sign in again" on an expired Drive backup used to take the "add another
-  // account" path below — `gdrive` already exists, so it made `gdrive2`, a second backup entry, while the broken
-  // entry kept pointing at `gdrive` and kept failing. When the wizard says which connection it is repairing, that
-  // one connection is signed in again in place: same name, same entry, nothing new.
-  // `rclone config update <name>` (no settings given) re-runs the browser sign-in for that connection and swaps in
-  // the new token only when it finishes — checked against a throwaway rclone configuration: the name, the other
-  // settings and the old token are untouched while it waits, so a cancelled sign-in leaves the connection as it was.
-  // (`config reconnect` was tried and is not used: with rclone 1.75 it stops at a yes/no question when no terminal is attached.)
+  // Repairing an existing connection: sign it in again in place, or "Sign in again" would add a second account.
+  // `config update` swaps the token only when sign-in finishes, so cancelling changes nothing.
+  // Not `config reconnect`: without a terminal it stops at a yes/no prompt.
   if (existingRemote !== undefined) {
     const exists = existingRemotes.includes(existingRemote);
     const args = exists ? ['config', 'update', existingRemote] : ['config', 'create', existingRemote, 'drive'];
     const result = await safeExec('rclone', args, { timeout: AUTH_TIMEOUT });
     if (result.code !== 0) {
-      // A connection made fresh just now and never signed in is useless — put things back as they were.
+      // A connection just created and never signed in is removed.
       if (!exists) await safeExec('rclone', ['config', 'delete', existingRemote]);
       return { success: false, remoteName: existingRemote, error: result.stderr || 'Google sign-in failed or timed out' };
     }
@@ -295,7 +274,7 @@ export async function authGithub(): Promise<{
   username: string | null;
   error?: string;
 }> {
-  // gh auth login --web opens the browser for device auth
+  // --web opens the browser for device auth
   const result = await safeExec('gh', [
     'auth', 'login',
     '--hostname', 'github.com',
@@ -346,8 +325,7 @@ export async function createGithubRepo(repoName: string): Promise<{
   if (result.code !== 0) {
     // Check for "already exists" error — that's OK, use it
     if (result.stderr.includes('already exists')) {
-      // WHY (security hardening 2026-10-30): only adopt an existing repo if it is PRIVATE;
-      // otherwise synced conversations would be pushed somewhere anyone can read.
+      // Adopt an existing repo only if PRIVATE: synced conversations must never go somewhere public.
       const vis = await safeExec('gh', ['api', `repos/${username}/${repoName}`, '--jq', '.private']);
       if (vis.code !== 0 || vis.stdout.trim() !== 'true') {
         return { success: false, repoUrl: null, error: `The GitHub repository "${repoName}" already exists and is not private, so YouCoded will not sync into it. Make it private on GitHub (or delete it) and try again.` };

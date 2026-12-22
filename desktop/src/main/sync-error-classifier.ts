@@ -1,10 +1,4 @@
-/**
- * sync-error-classifier.ts — Pure function that maps rclone/git/iCloud
- * stderr to a typed SyncWarning. UNKNOWN is the default; specific codes
- * only returned on high-confidence substring match.
- *
- * Used by: sync-service.ts (on any push returning errors > 0).
- */
+/** Pure mapping of rclone/git/iCloud stderr to a SyncWarning. A specific code only on a confident substring match, else UNKNOWN. */
 
 import type { SyncWarning, BackendType, BackendInstance } from './sync-state';
 
@@ -17,18 +11,11 @@ interface Pattern {
   fixAction: (instance: BackendInstance) => SyncWarning['fixAction'];
 }
 
-// Sentinel that rclone()/gitExec() prepend to stderr when Node killed the
-// child process due to its own `timeout:` option. The exec error in that case
-// has empty `e.stderr` (the child was SIGTERM'd before flushing), so without
-// a sentinel the classifier would fall through to UNKNOWN.
+// Prepended to stderr when Node's own `timeout:` killed the child: its stderr is then empty.
 export const TIMEOUT_SENTINEL = '[timeout-killed]';
 
-// Universal patterns checked first regardless of backend type — these match
-// transport-layer failures (timeouts, missing binaries, local disk full) that
-// any backend can hit. Order matters: more specific patterns must come first.
-// WHY exactly "Try again" (Destin, small-fixes-1#SF-1, 2026-10-12: "just "try again". as we just
-// did everywhere else"): these labels become Backup & sync's buttons, and every retry button in
-// the app reads the same two words — no "now", no variants (the earlier "Try again now" was one).
+// Checked first for every backend. Order matters: more specific patterns first.
+// These labels become Backup & sync's buttons: every retry button reads exactly "Try again".
 const UNIVERSAL_PATTERNS: Pattern[] = [
   {
     code: 'TIMEOUT',
@@ -44,9 +31,7 @@ const UNIVERSAL_PATTERNS: Pattern[] = [
     }),
   },
   {
-    // Local disk full — happens during PULL (writing remote data to local disk)
-    // or during git operations (clone/checkout into local repo). Drive pushes
-    // hit `storageQuotaExceeded` instead, which is the Drive-side variant.
+    // This device's disk (a full Drive is QUOTA_EXCEEDED).
     code: 'LOCAL_DISK_FULL',
     level: 'danger',
     match: (s) =>
@@ -64,8 +49,7 @@ const UNIVERSAL_PATTERNS: Pattern[] = [
   },
 ];
 
-// Rclone-first patterns. Order matters — first match wins.
-// Defensive: patterns are long substrings, not loose regex, to avoid misclassification.
+// Order matters: first match wins. Long substrings, to avoid misclassification.
 const RCLONE_PATTERNS: Pattern[] = [
   {
     code: 'CONFIG_MISSING',
@@ -128,9 +112,7 @@ const RCLONE_PATTERNS: Pattern[] = [
     }),
   },
   {
-    // Google API rate limiting. Surfaces as 403 with a specific reason string
-    // — distinct from QUOTA_EXCEEDED (storage full) and PERMISSION_DENIED (ACL).
-    // 429 is rare here (Google uses 403 with reason) but we match it defensively.
+    // API rate limit (a 403 with a reason string), not storage full or ACL.
     code: 'RATE_LIMITED',
     level: 'warn',
     match: (s) =>
@@ -148,11 +130,7 @@ const RCLONE_PATTERNS: Pattern[] = [
     }),
   },
   {
-    // Permission errors. Distinct from auth (sign-in works) — the account is
-    // signed in but lacks rights to write at the destination path. Most common
-    // cause: a folder under Backup/personal/ is shared with restricted edit
-    // rights, or the destination was moved to a Shared Drive without granting
-    // the connected account "Content manager" access.
+    // Signed in but not allowed to write at the destination.
     code: 'PERMISSION_DENIED',
     level: 'danger',
     match: (s) =>
@@ -170,9 +148,7 @@ const RCLONE_PATTERNS: Pattern[] = [
   },
 ];
 
-// GitHub-specific patterns. Stderr comes from `git push`/`git pull` invoked
-// via gitExec(). Order matters — auth/missing-repo are most actionable, so
-// they're matched before the catch-all push-rejected case.
+// Order matters: auth and missing repo before the catch-all rejected push.
 const GITHUB_PATTERNS: Pattern[] = [
   {
     code: 'GITHUB_AUTH',
@@ -195,12 +171,7 @@ const GITHUB_PATTERNS: Pattern[] = [
   {
     code: 'GITHUB_REPO_NOT_FOUND',
     level: 'danger',
-    // The two `Repository not found` patterns are real GitHub 404s. We
-    // intentionally do NOT match `Could not read from remote repository.` —
-    // that line appears as a secondary message in transport failures (SSH
-    // connection timeouts, etc.) which should fall through to GITHUB_NETWORK
-    // or UNKNOWN. The auth case is caught earlier by GITHUB_AUTH on its own
-    // markers.
+    // Deliberately not `Could not read from remote repository.`: transport failures print it too.
     match: (s) =>
       s.includes('Repository not found') ||
       s.includes('remote: Repository not found'),
@@ -265,8 +236,7 @@ const GITHUB_PATTERNS: Pattern[] = [
   },
 ];
 
-// Wrapper-layer detection: spawn ENOENT fires before any stderr is produced.
-// The caller passes the raw Error.code as a hint string (e.g., "ENOENT").
+// Spawn ENOENT happens before rclone writes any stderr.
 const RCLONE_MISSING: Pattern = {
   code: 'RCLONE_MISSING',
   level: 'danger',
@@ -299,22 +269,13 @@ function backendLabel(t: BackendType): string {
   return t === 'drive' ? 'Google Drive' : t === 'github' ? 'GitHub' : 'iCloud';
 }
 
-/**
- * Truncate stderr to 500 chars to bound log/file size.
- * Used both in the SyncWarning.stderr field and in backup.log extras.
- */
+/** Bound log and file size. */
 export function truncateStderr(stderr: string): string {
   if (stderr.length <= 500) return stderr;
   return stderr.slice(0, 500) + '… (truncated)';
 }
 
-/**
- * Build the stderr string surfaced to the classifier from a child_process
- * exec rejection. When Node kills the child via its `timeout:` option the
- * child has no chance to write stderr — the rejection just has `killed: true`
- * and `signal: 'SIGTERM'`. We synthesize a sentinel string so the classifier
- * can recognize the case instead of falling through to UNKNOWN.
- */
+/** Stderr from a failed exec. A timeout kill leaves none, so a sentinel is added for the classifier. */
 export function extractStderr(e: any, timeoutMs: number): string {
   if (e?.killed && e?.signal) {
     return `${TIMEOUT_SENTINEL} child killed by ${e.signal} after ${timeoutMs}ms\n${e.stderr || ''}`;
@@ -322,17 +283,13 @@ export function extractStderr(e: any, timeoutMs: number): string {
   return e?.stderr || e?.message || '';
 }
 
-/**
- * Classify a push failure into a SyncWarning. Pure function — no I/O.
- * `stderr` may be empty; if it is, we fall through to UNKNOWN.
- */
+/** Classify a push failure. Pure. */
 export function classifyPushError(
   stderr: string,
   backendType: BackendType,
   instance: BackendInstance,
 ): SyncWarning {
-  // Universal patterns first (timeouts and local disk full apply to any backend),
-  // then backend-specific. iCloud has no specific patterns yet.
+  // iCloud has no specific patterns.
   const backendSpecific =
     backendType === 'drive' ? [RCLONE_MISSING, ...RCLONE_PATTERNS] :
     backendType === 'github' ? GITHUB_PATTERNS :
@@ -353,31 +310,16 @@ export function classifyPushError(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Git failure primitives (2026-07-30 corruption self-heal spec).
-// WHY these live here: pure, no-import string classifiers beside the existing
-// stderr→SyncWarning patterns, unit-tested without a GitTransport. The
-// transport (git-transport.ts) consumes them to invert its failure default —
-// benign is an explicit allowlist, never the silent fallthrough that let a
-// crash-corrupted repo report "synced" for three days (2026-07-27 incident).
-// ---------------------------------------------------------------------------
+// --- Git failure primitives, consumed by git-transport.ts ---
+// Failure is the default there: benign cases are an explicit allowlist, so a corrupted repo cannot report "synced".
 
-/** Machine-readable marker for a corrupt hidden sync repo — same mechanism as
- *  GITHUB_AUTH_ERROR_CODE: the engine copies it onto the 'error' event, and it
- *  is what triggers the transport's repair() path. Never string-match prose. */
+/** Marker for a corrupt hidden sync repo; triggers repair(). Never string-match prose. */
 export const REPO_CORRUPT_ERROR_CODE = 'repo-corrupt';
 
-/** Machine-readable marker for a FAILED repair attempt (e.g. Tier 2 with no
- *  network/auth) — sibling of REPO_CORRUPT_ERROR_CODE, exported so the engine
- *  and every consumer (renderer CTA, tests) share one literal instead of
- *  drifting copies of the string. Never string-match prose. */
+/** Marker for a FAILED repair attempt; shared by engine and renderer. */
 export const REPO_REPAIR_FAILED_ERROR_CODE = 'repo-repair-failed';
 
-// Crash signatures: what git prints when loose objects / refs / the index were
-// truncated by power loss. Sources: the 2026-07-27 Z13 forensics (zero-byte
-// objects → "object file … is empty", "bad object", "Unknown object type",
-// "unable to read") plus git's other integrity fatals. Deliberately NOT a
-// generic /corrupt/ match — "corrupt" appears in unrelated advice text.
+// What git prints after power loss truncates objects, refs or the index. Not a generic /corrupt/: advice text uses the word.
 const CORRUPTION_PATTERNS: RegExp[] = [
   /object file .* is empty/i,
   /bad object/i,
@@ -391,37 +333,20 @@ const CORRUPTION_PATTERNS: RegExp[] = [
   /missing (blob|tree|commit|object)/i,
 ];
 
-/** The first stderr line evidencing repo corruption, or null. The line (not a
- *  boolean) so error messages can carry the real detail per
- *  docs/error-message-standards.md. */
+/** The first stderr line evidencing corruption (the line, so errors can show the real detail), or null. */
 export function matchGitCorruption(stderr: string): string | null {
   if (!stderr) return null;
   for (const line of stderr.split('\n')) {
-    // The git SERVER writes `remote:`-prefixed lines verbatim into our
-    // stderr on fetch/push — they describe the REMOTE repo's state, not this
-    // device's local one. Classifying them as local corruption would call
-    // repair() on a perfectly healthy local repo (Tier 1 resets local `main`
-    // to origin/main, discarding readable local history) over a problem that
-    // isn't local at all.
+    // `remote:` lines describe the SERVER repo; repairing a healthy local repo for them would discard local history.
     if (/^remote:/i.test(line)) continue;
-    // Git's cwd-resolution fatal ("the process's own working directory is
-    // gone") happens to contain "unable to read" too, but it means the space
-    // root was deleted or an external drive was unmounted mid-cycle — not
-    // object/ref damage. Misclassifying it as corruption is worse than a
-    // false alarm: repair()'s Tier 2 fallback recreates <root>/.youcoded via
-    // a recursive mkdir, silently rebuilding the missing mount point as a
-    // plain local directory and repopulating it from the remote at the WRONG
-    // path.
+    // Space root deleted or drive unmounted, not damage: repair() would recreate the path and repopulate the WRONG place.
     if (/unable to read current working directory/i.test(line)) continue;
     if (CORRUPTION_PATTERNS.some(p => p.test(line))) return line.trim();
   }
   return null;
 }
 
-// The silent-offline allowlist (spec §13 of the sync design: offline must
-// never block or alarm). "couldn't find remote ref" is here because a freshly
-// provisioned EMPTY remote fails `fetch origin main` with it — the normal
-// first-device state, healed by the first push.
+// Silent-offline allowlist: offline never alarms. "couldn't find remote ref" is a new EMPTY remote before its first push.
 const NETWORK_PATTERNS: RegExp[] = [
   /could not resolve host/i,
   /unable to access/i,
@@ -433,13 +358,12 @@ const NETWORK_PATTERNS: RegExp[] = [
   /operation timed out/i,
 ];
 
-/** True when stderr looks like a network/offline failure (or an empty remote
- *  awaiting its first push) — the cases the transport keeps silent by design. */
+/** Network/offline, or an empty remote: kept silent by design. */
 export function isNetworkFailureStderr(stderr: string): boolean {
   return NETWORK_PATTERNS.some(p => p.test(stderr || ''));
 }
 
-/** Last `max` chars of stderr — git puts the fatal line at the END. */
+/** Last `max` chars of stderr: git puts the fatal line at the END. */
 export function stderrTail(stderr: string, max = 300): string {
   const s = (stderr || '').trim();
   return s.length <= max ? s : s.slice(s.length - max);

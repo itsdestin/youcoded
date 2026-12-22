@@ -1,29 +1,11 @@
 // desktop/src/main/sync-spaces/project-registry.ts
-// The per-project registry that powers cross-device project discovery, rename,
-// and stop (spec 2026-07-12 §4/§4a). One JSON file per project, synced INSIDE
-// the always-present Personal space so every device sees the same list.
+// Per-project registry for cross-device discovery, rename and stop: one JSON file per project
+// under Personal/ProjectSync (never under `.youcoded/`, which does not sync).
 //
-// Layout mirrors the Conversation Store (Personal/Conversations/<provider>/<id>.json):
-// a VISIBLE per-file folder under Personal. Following that convention sidesteps
-// the reserved `.youcoded/` basename (the transport's hidden git dir AND a
-// DEFAULT_IGNORES entry — anything under it silently never syncs).
-//
-// Records are MUTABLE (displayName renames + a `stopped` tombstone), so this IS
-// a convergent record set and mirrors the Conversation Store's machinery:
-// per-file, fail-soft parse, locked read-modify-write, and fold-on-read that
-// resolves the transport's conflict copies. The MERGE is project-specific (§4a):
-//   - state: MONOTONIC join — `stopped` dominates. NOT last-writer-wins, so a
-//     stale "active + renamed" write from a device that hasn't pulled the stop
-//     can never un-stop it. (Consequence: no Resume — spec §15.)
-//   - displayName: last-writer-wins by updatedAt (content-tiebroken).
-//   - description: last-writer-wins by its OWN clock (descriptionUpdatedAt),
-//     NOT updatedAt — a shared clock would let a description write on one
-//     device silently revert a rename made on another (§4a addendum).
-// FOLD-ON-READ IS LOAD-BEARING: the transport's remote-wins conflict policy can
-// leave the WRONG winner as the canonical file, so a stopped project could
-// otherwise read active and resurrect. We fold in memory ONLY (no writeback);
-// copy files are left in place (rare, inert — they always lose or re-fold
-// identically; a future cleanup can prune them).
+// Merge: state is monotonic (`stopped` dominates, so a stale device can't un-stop; no Resume);
+// displayName is last-writer-wins by updatedAt; description by its OWN clock.
+// FOLD-ON-READ IS LOAD-BEARING: remote-wins can leave the loser canonical, resurrecting a
+// stopped project. In memory only; copy files stay.
 import fs from 'fs';
 import path from 'path';
 import { mapLimit } from '../map-limit';
@@ -44,9 +26,7 @@ export interface ProjectRegistryEntry {
   displayName: string; // synced, user-visible label; defaults to name
   state: ProjectState; // 'stopped' is a tombstone
   updatedAt: number;   // ms epoch — last-writer-wins for displayName
-  // User-written description. Its OWN clock, deliberately NOT updatedAt: the
-  // merge below picks the newer entry WHOLESALE, so a shared clock would make a
-  // description write on one device silently revert a rename made on another.
+  // Its OWN clock: with a shared one, a description write would silently revert a rename.
   description: string | null;
   descriptionUpdatedAt: number; // ms epoch — last-writer-wins for description
 }
@@ -55,10 +35,7 @@ function registryDir(personalRoot: string): string {
   return path.join(personalRoot, 'ProjectSync');
 }
 
-// `name` becomes a filename and this store sits near sync/remote surfaces. Reuse
-// the EXACT create/import validator (guards.validateSyncName) so this check can
-// never drift looser than the names we actually allow — it covers Windows
-// reserved names + the 100-char cap the earlier local regex missed (review #7).
+// `name` becomes a filename: reuse the create/import validator so it can't drift looser.
 const isSafeName = (s: string): boolean => validateSyncName(s) === null;
 
 function parseEntry(json: string): ProjectRegistryEntry | null {
@@ -75,9 +52,7 @@ function parseEntry(json: string): ProjectRegistryEntry | null {
     displayName: typeof raw.displayName === 'string' && raw.displayName ? raw.displayName : raw.name,
     state: raw.state === 'stopped' ? 'stopped' : 'active',
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,
-    // Tolerant, NOT schema-gated: a record written by an older build simply has
-    // no description. Bumping the schema instead would make THIS build reject
-    // every record an older build wrote, and vice versa.
+    // Not schema-gated: bumping the schema would make builds reject each other's records.
     description: typeof raw.description === 'string' && raw.description.trim()
       ? raw.description.trim().slice(0, PROJECT_DESCRIPTION_MAX)
       : null,
@@ -87,27 +62,14 @@ function parseEntry(json: string): ProjectRegistryEntry | null {
   };
 }
 
-// PURE. Field-wise merge (§4a). Commutative + associative (a lattice join over
-// state × (updatedAt, displayName) × (descriptionUpdatedAt, description)), so a
-// plain reduce over any copy order converges. UNLIKE the Conversation Store's
-// title rule, every field here is a clean join, so no special fold accumulator
-// is needed.
-//
-// THE TRAP that makes associativity true rather than merely claimed: `laterOf`
-// breaks an EQUAL-clock tie on `JSON.stringify(x) >= JSON.stringify(y)`, so
-// whatever you hand it becomes the tiebreak key. Each dimension must therefore
-// be passed a wrapper containing ONLY that dimension's own value + clock. Hand
-// it the whole entry and the tiebreak reads displayName/state/updatedAt first —
-// fields chosen by DIFFERENT rules, so the key mutates as the fold accumulates
-// and the answer starts depending on `fs.readdirSync` order (measured: 2,116 of
-// 32,768 triples diverged before this wrapper was added). Guard:
-// sync-spaces-project-registry.test.ts → "converges on the same record for
-// every fold order". Same shape as `notePick` in conversations/store-core.ts.
+// PURE, commutative + associative, so any copy order converges. TRAP: `laterOf` breaks an
+// equal-clock tie on JSON.stringify of what it is given, so give each dimension a wrapper with
+// ONLY its own value. A whole entry makes the result depend on readdir order. Pinned by
+// sync-spaces-project-registry.test.ts → "converges on the same record for every fold order".
 export function mergeProjectEntries(a: ProjectRegistryEntry, b: ProjectRegistryEntry): ProjectRegistryEntry {
   const state: ProjectState = a.state === 'stopped' || b.state === 'stopped' ? 'stopped' : 'active';
   const newer = laterOf(a, b, a.updatedAt, b.updatedAt); // displayName LWW, content-tiebroken
-  // SEPARATE join for the description — see the trap note above. Wrapped to
-  // {v, at} so an equal-clock tie can ONLY be broken by the description itself.
+  // {v, at}: see the trap above.
   const descPick = laterOf(
     { v: a.description, at: a.descriptionUpdatedAt },
     { v: b.description, at: b.descriptionUpdatedAt },
@@ -129,21 +91,9 @@ function foldProjectEntries(entries: ProjectRegistryEntry[]): ProjectRegistryEnt
   return entries.reduce((acc, e) => mergeProjectEntries(acc, e));
 }
 
-// Decide which canonical group a registry file belongs to.
-//
-// CRITICAL (review #1): the conflict-copy detector (store-core's CONFLICT_RE)
-// was written for the Conversation Store, whose base names are UUIDs and can
-// NEVER contain " (from …)". Here the base name IS the user's folder name, and
-// validateSyncName permits spaces + parentheses — so a real project named e.g.
-// "Recipes (from Grandma)" would be misread as a conflict copy of "Recipes" and
-// SKIPPED on every read (silently defeating stop/rename/discovery for it).
-//
-// Fix: a file is its OWN canonical whenever the filename equals `${content-name}.json`,
-// and that takes PRECEDENCE over the regex. Only a file whose name does NOT match
-// its own content is considered a possible transport copy, and only when the
-// copy's content carries the canonical name. The greedy CONFLICT_RE stops at the
-// LAST " (from …)", so a genuine copy of a paren-named project still folds
-// correctly. Returns null for a hand-mangled file that matches neither.
+// Which record a file belongs to. A folder name may itself contain " (from …)" (e.g. "Recipes
+// (from Grandma)"), so a file named for its own content is canonical, BEFORE the
+// conflict-copy regex. null for a file matching neither.
 function canonicalBaseFor(fileName: string, entry: ProjectRegistryEntry): string | null {
   if (`${entry.name}.json` === fileName) return fileName; // its own canonical — wins
   if (isConflictCopyName(fileName)) {
@@ -153,17 +103,12 @@ function canonicalBaseFor(fileName: string, entry: ProjectRegistryEntry): string
   return null;
 }
 
-/** Read + fold every registry record. FAIL-SOFT: corrupt/partial/unknown-schema
- *  files are skipped, never thrown (dev instance + built app share the tree).
- *  Conflict copies are folded into their canonical in memory (fold-on-read is
- *  load-bearing — see file header). Copy files are left on disk (inert). */
+/** Read + fold every record, skipping corrupt files (conflict copies fold in memory). */
 export async function readProjectRegistry(personalRoot: string): Promise<ProjectRegistryEntry[]> {
   const dir = registryDir(personalRoot);
   let names: string[];
   try { names = await fs.promises.readdir(dir); } catch { return []; }
-  // WHY async + bounded (2026-10-22 freeze hunt): this runs on every syncspaces:status poll and a
-  // stalled disk froze the main thread on its lstat/readFile per record. Records are tiny, so a
-  // small pool is plenty; results stay in directory order so the fold below is unchanged.
+  // Async + bounded: polled with status, and a stalled disk froze the main thread. Order kept.
   const parsed = await mapLimit(names.filter((n) => n.endsWith('.json')), 8, async (n) => {
     const full = path.join(dir, n);
     let e: ProjectRegistryEntry | null = null;
@@ -174,8 +119,8 @@ export async function readProjectRegistry(personalRoot: string): Promise<Project
   const groups = new Map<string, ProjectRegistryEntry[]>();
   for (const { n, e } of parsed) {
     if (!e) continue;
-    const base = canonicalBaseFor(n, e); // review #1: content-name wins over the copy regex
-    if (!base) continue;                 // filename matches neither its own content nor a valid copy
+    const base = canonicalBaseFor(n, e);
+    if (!base) continue;
     const arr = groups.get(base) ?? [];
     arr.push(e);
     groups.set(base, arr);
@@ -189,9 +134,7 @@ function writeAtomic(file: string, entry: ProjectRegistryEntry): void {
   atomicWriteSync(file, JSON.stringify(entry, null, 2) + '\n');
 }
 
-/** Create-if-absent an active record (displayName = name). Idempotent: a boot
- *  backfill leaves an existing record — including a synced rename or stop —
- *  untouched, so it neither churns the Personal watcher nor clobbers peer edits. */
+/** Create-if-absent. Leaves an existing record (a synced rename or stop) untouched. */
 export function ensureProjectEntry(personalRoot: string, input: { name: string; repoName: string }): void {
   if (!isSafeName(input.name)) throw new Error(`project-registry: invalid name '${input.name}'`);
   const dir = registryDir(personalRoot);
@@ -206,14 +149,8 @@ export function ensureProjectEntry(personalRoot: string, input: { name: string; 
   });
 }
 
-// Locked read-modify-write on the CANONICAL file. Correctness note: writers do
-// NOT need to fold conflict copies — read-time fold + stopped-dominance already
-// guarantee correct reads, and even if a writer preserves a stale `active`, the
-// stopped copy still dominates on the next read. The lock (mutateFileUnderLock)
-// exists for the SAME-DEVICE race (dev instance + built app writing this file
-// concurrently) where there is no git conflict copy to fold — an unlocked
-// read-modify-write there would lose the other writer's field. The callback may
-// return null to SKIP the write (no-op — avoids watcher churn + a redundant push).
+// Locked read-modify-write on the canonical file: guards dev instance + built app on this
+// device (writers need not fold copies). Callback returns null to skip the write.
 async function mutateCanonical(
   personalRoot: string, name: string,
   fn: (cur: ProjectRegistryEntry | null) => ProjectRegistryEntry | null,
@@ -230,9 +167,8 @@ async function mutateCanonical(
   if (!committed) throw new Error(`project-registry: could not write ${name} (lock timeout)`);
 }
 
-/** Rename: set displayName + bump updatedAt, PRESERVE state AND description.
- *  Spreading `cur` is load-bearing: rebuilding from explicit fields is exactly
- *  how an older build silently drops a field a newer build wrote. */
+/** Rename, preserving state and description. Spread `cur`, or a field a newer build wrote is
+ *  dropped. */
 export function setProjectDisplayName(
   personalRoot: string, name: string, repoName: string, displayName: string,
 ): Promise<void> {
@@ -262,9 +198,7 @@ export function setProjectStopped(
   });
 }
 
-/** Describe: set description + bump ONLY descriptionUpdatedAt, PRESERVE
- *  displayName, its clock, and state. Trims + caps; empty becomes null so
- *  "cleared" and "never set" are the same state everywhere. */
+/** Bumps ONLY descriptionUpdatedAt. Empty becomes null. */
 export function setProjectDescription(
   personalRoot: string, name: string, repoName: string, description: string,
 ): Promise<void> {
@@ -283,25 +217,16 @@ export function setProjectDescription(
   });
 }
 
-// ── Removed projects (project switcher, redesign backlog row 10) ─────────────────────────────
-// Destin (project-switcher-1, PQ-1): removing a synced project = "stop syncing on all devices,
-// remove from list on all devices". The stop is the existing `stopped` tombstone above. The
-// "off every list" half is a SEPARATE marker, one file per project in ProjectSync/Removed/, for
-// three reasons:
-//  - Older builds must stay safe. They read only `*.json` files directly in ProjectSync/ and
-//    skip folders, so they never see this marker — they see a plain stopped project (still
-//    listed as "Sync stopped", files kept). A new `state` value would instead read as `active`
-//    on an older build (parseEntry maps anything but 'stopped' to active) and RESTART syncing.
-//  - It is monotonic like the stop: a marker file is only ever added, so two devices removing
-//    the same project at once can only produce a conflict copy that says the same thing.
-//  - It touches nothing on disk but this marker: every device keeps its copy of the folder,
-//    and the GitHub repository is never contacted.
+// ── Removed projects ───────────────────────────────────────────────────────────
+// "Remove" = the `stopped` tombstone plus a marker in ProjectSync/Removed/, one file per
+// project, only ever added. A separate marker, not a new `state`: older builds skip the folder,
+// but would read an unknown state as `active` and RESTART syncing. Folders and the GitHub
+// repo are kept.
 function removedDir(personalRoot: string): string {
   return path.join(registryDir(personalRoot), 'Removed');
 }
 
-/** Mark a project removed from every device's lists. Idempotent. Async: the main process
- *  never blocks on a click's path (performance rule 1). */
+/** Mark a project removed from every device's lists. Idempotent. */
 export async function markProjectRemoved(personalRoot: string, name: string): Promise<void> {
   if (!isSafeName(name)) throw new Error(`project-registry: invalid name '${name}'`);
   const dir = removedDir(personalRoot);
@@ -311,9 +236,7 @@ export async function markProjectRemoved(personalRoot: string, name: string): Pr
   await atomicWrite(file, JSON.stringify({ schemaVersion: PROJECT_REGISTRY_SCHEMA, name, removedAt: Date.now() }, null, 2) + '\n');
 }
 
-/** Every project name marked removed (conflict copies included — they carry the same name).
- *  Async on purpose: it is read on list paths, and the main process never blocks there
- *  (performance rule 1). Fail-soft: a missing folder or a bad file is just "not removed". */
+/** Every project name marked removed. Fail-soft: a bad file is just "not removed". */
 export async function readRemovedProjects(personalRoot: string): Promise<Set<string>> {
   const out = new Set<string>();
   let names: string[];

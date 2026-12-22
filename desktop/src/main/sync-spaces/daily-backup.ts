@@ -1,6 +1,5 @@
-// Spec §11: once per day, copy ALL synced spaces to each configured Drive /
-// iCloud backend into a dated folder, then prune by age. SyncService backs up
-// memory, settings and skills separately, into Backup/<date>/.
+// Once a day, copy ALL synced spaces to each Drive / iCloud backend into a dated folder, then
+// prune by age. SyncService backs up memory, settings and skills separately.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -23,7 +22,7 @@ export function isBackupDue(markerContent: string | null, now: Date): boolean {
 export function foldersToPrune(names: string[], now: Date, keepDays: number): string[] {
   const cutoff = now.getTime() - keepDays * 24 * 60 * 60 * 1000;
   const dated = names.filter(n => /^\d{4}-\d{2}-\d{2}$/.test(n));
-  // WHY: the newest snapshot is the last known-good copy — kept past any age.
+  // The newest snapshot is the last known-good copy: kept past any age.
   const newest = dated.reduce((a, b) => (a > b ? a : b), '');
   return dated.filter(n => n !== newest && new Date(`${n}T00:00:00Z`).getTime() < cutoff);
 }
@@ -32,9 +31,9 @@ async function rootExists(root: string): Promise<boolean> {
   try { return (await fs.promises.stat(root)).isDirectory(); } catch { return false; }
 }
 
-/** rclone's `--exclude` arguments for one space: what sync never sends, plus, for the Personal space, the folders that stay on this computer
- *  (anchored with a leading "/" so only the space's own top folders match). WHY: those chats do not leave the computer through sync, and this
- *  copies the synced spaces to a cloud drive (Destin, Antigravity after-walkthrough 2026-12-18). */
+/** rclone `--exclude` args for one space: what sync never sends, plus, for Personal, the
+ *  folders that stay on this computer (those chats must not reach a cloud drive). Leading "/"
+ *  so only the space's own top folders match. */
 export function backupExcludes(space: SyncSpace): string[] {
   const kept = space.kind === 'personal' ? PERSONAL_KEPT_HERE.map((d) => `/${d}`) : [];
   return [...DEFAULT_IGNORES, ...kept].flatMap(p => ['--exclude', p.endsWith('/') ? `${p}**` : p]);
@@ -47,7 +46,7 @@ export interface BackupTarget {
   base: string;
 }
 
-/** What a run did, for a caller that must report it honestly ("Back up now"). */
+/** What a run did, so "Back up now" can report honestly. */
 export interface BackupRunResult {
   /** True when every destination received every space (a skipped, missing folder is not a failure). */
   ok: boolean;
@@ -57,23 +56,18 @@ export interface BackupRunResult {
 
 export class DailyBackup {
   private markerPath: string;
-  // Today's finished work: `copy|<type>|<base>|<space id>` and `prune|<type>|<base>`.
-  // WHY in memory: a failed copy retries next hour without redoing the copies
-  // that worked; a restart mid-day only costs a re-copy. The marker file still
-  // closes the day, and only once every copy landed.
+  // Today's finished work: `copy|<type>|<base>|<space id>` and `prune|<type>|<base>`, so a
+  // retry skips what worked. The marker file closes the day only once every copy landed.
   private done = new Set<string>();
   private doneDate = '';
-  // WHY one "active run" (backup fixes 2026-11-18, D-11): the hourly timer had no re-entry guard, so a first
-  // big upload (over an hour) was started a second time on top of itself, and "Back up now" would have been a
-  // third. Every run — timer or manual — is chained here: the timer skips its tick while anything is running;
-  // a manual run waits its turn and then runs, so two copies of the same spaces never overlap.
+  // Every run is chained here so two copies of the same spaces never overlap (a first upload
+  // can exceed an hour): the timer skips its tick, a manual run waits its turn.
   private active: Promise<void> | null = null;
   // Manual runs waiting or running, by destination set: a second tap on the same button joins the first.
   private manualRuns = new Map<string, Promise<BackupRunResult>>();
 
-  // Destinations being copied to right now (`<type>|<base>`), for the "a backup copy is running" signal. WHY here: this
-  // job runs outside the settings push's lock, so nothing else knows a conversations copy is under way (backup fixes
-  // 2026-11-18, B-1).
+  // Destinations being copied to now (`<type>|<base>`): this job is outside the settings
+  // push's lock, so nothing else knows a copy is under way.
   private copying = new Map<string, number>();
 
   /** Destinations (`<type>|<base>`) a copy is running to at this moment. */
@@ -84,8 +78,7 @@ export class DailyBackup {
   }
 
   private track<T>(p: Promise<T>): Promise<T> {
-    // The clean-up rides the SAME promise the caller awaits, so by the time a caller resumes, the run is
-    // already off the books (a follow-up call is never refused for a run that has just ended).
+    // Clean-up rides the SAME promise the caller awaits, so a follow-up call is never refused.
     let tail: Promise<void>;
     const guarded = p.finally(() => { if (this.active === tail) this.active = null; });
     tail = guarded.then(() => {}, () => {});
@@ -100,14 +93,9 @@ export class DailyBackup {
   }
 
   /**
-   * Copy every space to the given destinations NOW, whatever today's marker says ("Back up now" /
-   * "Upload now"). WHY (backup fixes 2026-11-18): the button only ran the settings-and-skills half, so
-   * conversations and project files were left for the next day's timer while the screen said "finished".
-   *
-   * It never writes the day's marker: the caller may have named only one destination, and a one-destination
-   * run must not close the day for the others. What it copies is remembered, so the next hourly check only
-   * finishes the rest and writes the marker. Destinations are used as given — a paused one the person asked
-   * for by name is included (the timer's own list leaves paused ones out).
+   * Copy every space to the given destinations NOW, ignoring today's marker ("Back up now").
+   * Never writes the marker: one named destination must not close the day for the others.
+   * Destinations are used as given, so a paused one asked for by name is included.
    */
   runNow(spaces: SyncSpace[], targets: BackupTarget[], log: (msg: string) => void): Promise<BackupRunResult> {
     const key = targets.map((t) => `${t.type}|${t.base}`).join(';');
@@ -137,8 +125,7 @@ export class DailyBackup {
       log(`spaces-backup incomplete for ${dated}; failed copies retry next hour`);
       return;
     }
-    // Guarded so runIfDue honors its "never throws" contract — a missing or
-    // read-only ~/.claude must not become an unhandled rejection in the timer.
+    // Guarded: a missing or read-only ~/.claude must not become an unhandled rejection.
     try { await fs.promises.writeFile(this.markerPath, dated); }
     catch (e: any) { log(`spaces-backup: could not write marker: ${String(e?.message ?? e)}`); }
     log(`spaces-backup completed for ${dated} (${spaces.length} spaces, ${targets.length} targets)`);
@@ -167,9 +154,8 @@ export class DailyBackup {
     for (const space of spaces) {
       const key = `copy|${where}|${space.id}`;
       if (!force && this.done.has(key)) continue;
-      // WHY (backup fixes 2026-11-18, D-7): one space whose folder is gone (a project deleted on this
-      // device) failed the copy every hour, so the destination never pruned and the day never closed.
-      // A folder that is not there has nothing to back up: say so in the log and carry on.
+      // A missing folder (project deleted here) must not fail the run: that would block
+      // pruning and never close the day.
       if (!(await rootExists(space.root))) { log(`spaces-backup: skipping ${space.id} — its folder is missing (${space.root})`); continue; }
       try { await this.copySpace(space, target, dated); this.done.add(key); }
       catch (e: any) {
@@ -179,9 +165,8 @@ export class DailyBackup {
       }
     }
     if (!landed) return;
-    // WHY: pruning used to run after FAILED copies too — a month of failures
-    // (an expired Drive sign-in) would delete every snapshot and add none.
-    // Prune a destination only once today's snapshot fully landed there.
+    // Prune a destination only once today's snapshot fully landed there: otherwise a month of
+    // failures (expired Drive sign-in) deletes every snapshot and adds none.
     if (force || !this.done.has(`prune|${where}`)) {
       try { await this.prune(target, now, log); this.done.add(`prune|${where}`); } catch { /* best-effort; retried next run */ } // benign: pruning old copies is housekeeping; the next run retries and the copy itself already succeeded
     }
@@ -195,19 +180,15 @@ export class DailyBackup {
       await execFileAsync('rclone', ['copy', '--update', space.root, dest, ...excludes], { timeout: RCLONE_TIMEOUT });
     } else {
       const dest = path.join(target.base, 'Backup', 'spaces', dated, space.id.replace(':', '-'));
-      // Why async fs: this runs in the Electron main process — a synchronous
-      // deep copy would freeze UI/IPC/PTY for the duration of a large space
-      // copy. The Drive path is already async via rclone.
+      // Async fs: a sync deep copy would freeze the Electron main process.
       await fs.promises.mkdir(dest, { recursive: true });
       await fs.promises.cp(space.root, dest, {
         recursive: true,
         // Kept so the newer-wins check below compares edit times, not copy times.
         preserveTimestamps: true,
-        // Backups scrub exactly what sync scrubs (DEFAULT_IGNORES) — secrets
-        // like *.pem / id_rsa* must not land in iCloud any more than in a repo.
+        // Scrubs exactly what sync scrubs, so secrets never reach iCloud either.
         filter: async (src, dst) => {
-          // WHY: folder-only patterns ('build/') must not drop a plain file of
-          // that name, so look at what src is before matching.
+          // Folder-only patterns ('build/') must not drop a plain file of that name.
           let srcStat: fs.Stats | null = null;
           try { srcStat = await fs.promises.stat(src); } catch { /* benign: unreadable entry is treated as a folder, as before */ }
           const rel = path.relative(space.root, src);
@@ -234,7 +215,7 @@ export class DailyBackup {
     } else {
       const dir = path.join(target.base, 'Backup', 'spaces');
       let names: string[] = [];
-      // Async fs for the same main-process reason as the copy above.
+      // Async fs, as for the copy above.
       try { names = await fs.promises.readdir(dir); } catch { return; }
       for (const name of foldersToPrune(names, now, 30)) {
         await fs.promises.rm(path.join(dir, name), { recursive: true, force: true });
