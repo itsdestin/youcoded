@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useSyncExternalStore } from 'react';
 import { useChatStore } from '../state/chat-context';
 import type { AttentionState, SessionChatState } from '../state/chat-types';
+import { sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
 // Attention states where the turn is over (no Stop button). An exclusion list on purpose: a
 // new state fails OPEN, keeping the only way to stop a turn on a phone (no ESC key). 'stuck'
@@ -34,7 +35,7 @@ export function useStreamingGate(sessionId: string): boolean {
 /** A summary the app runs itself (built-in or Antigravity chat): it takes minutes and refuses messages, so
  *  Stop shows. Claude Code's own compacting is a turn and is covered by isTurnBusy. */
 export function isStoppableCompaction(session: Pick<SessionChatState, 'compactionPending'>, provider: string | undefined): boolean {
-  return (provider === 'antigravity' || provider === 'native') && !!session.compactionPending;
+  return sendsThroughNativeChannel(provider) && !!session.compactionPending;
 }
 
 export function useStoppableCompaction(sessionId: string, provider: string | undefined): boolean {
