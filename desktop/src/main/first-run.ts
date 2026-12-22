@@ -681,6 +681,8 @@ export class FirstRunManager extends EventEmitter {
     try {
       await auth.signIn({ timeoutMs: CHATGPT_FIRST_RUN_TIMEOUT_MS });
     } catch (err) {
+      // signIn() throws with no keychain, or port 1455 taken by another program. IPC handlers swallow throws,
+      // so without this the button would silently do nothing.
       if (round !== this.authRound) return;
       this.activeSignIn = null;
       const detail = err instanceof Error ? err.message : String(err);
