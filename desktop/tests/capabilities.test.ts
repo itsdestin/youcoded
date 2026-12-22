@@ -63,5 +63,5 @@ describe('every copy of the values agrees', () => {
     expect(claude.capabilities).toEqual(DESKTOP_WINDOW_CAPABILITIES);
   });
 
-  // Android clean rebuild (2026-10-14): the phone's backend reports desktop's own values; no Kotlin copy to compare.
+  // The phone's backend reports desktop's values: no Kotlin copy to compare.
 });

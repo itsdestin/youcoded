@@ -1,23 +1,8 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 
-/**
- * The buddy's consent gate lives in the MAIN process, not in the settings screen
- * (design §5 of docs/archive/design/2026-09-04-linux-buddy-helper/).
- *
- * What it protects, in plain terms: on a KDE Wayland desktop the buddy cannot
- * move himself — a small script inside the window manager has to do it. The
- * product promise is "say no to that script and you get no buddy at all". A
- * check in the settings screen cannot keep that promise, because the settings
- * screen is not the only thing that turns the buddy on: the app also brings him
- * back at launch from a saved preference, and that path never asked. So the
- * refusal has to happen where the buddy is actually created.
- *
- * The other half is just as important and is why half these cases exist: a user
- * who never needed the script — Windows, macOS, Linux on X11, or a Linux Wayland
- * desktop where the app is quietly running through XWayland and CAN move its own
- * windows — must never be refused a buddy that already works for them. A
- * regression there is worse than the bug being fixed.
- */
+/** The buddy consent gate lives in MAIN, not the settings screen: launch also turns the buddy on from a
+ *  saved preference. On KDE Wayland a window-manager script must move him, and refusing it means no buddy.
+ *  Users who never needed it (Windows, macOS, X11, XWayland) must never be refused. */
 
 // Same electron mock the ipc-handlers suite uses, and for the same reason:
 // importing ipc-handlers transitively loads main.ts, which touches Electron at
@@ -57,9 +42,7 @@ vi.mock('../src/main/kwin-helper', () => ({
 
 type Gate = typeof import('../src/main/buddy-helper-status');
 
-// The first import of ipc-handlers.ts pulls in most of main: it ran past the
-// suite's 30 s hook budget inside a full run on 2026-09-23 (32 cores, load
-// average 77 from parallel suites). A one-time cost, so it gets its own budget.
+// The first import of ipc-handlers pulls in most of main, so it gets its own budget.
 const IPC_HANDLERS_FIRST_IMPORT_BUDGET_MS = 120_000;
 
 /** A fresh module registry, so the cached status starts empty in each test. */
@@ -92,10 +75,8 @@ describe('BUDDY_SHOW consent gate — when the buddy is refused', () => {
   });
 
   it('refuses when the status lookup failed, so the answer about the helper is unknown', () => {
-    // The shape the real status call produces when KDE does not answer over
-    // DBus: we know a helper IS needed here, and we do NOT know that one is
-    // running. That has to refuse — treating "do not know" as "yes" is exactly
-    // the hole that let an early click switch the buddy on with no ask.
+    // KDE not answering over DBus means a helper is needed and not known to run: refuse, never treat "unknown"
+    // as yes.
     const refusal = gate.buddyShowRefusal({
       needed: true, supported: false, installed: false,
       reason: 'KWin did not answer over DBus, so this desktop could not be checked.',
@@ -150,20 +131,14 @@ describe('BUDDY_SHOW consent gate — when the buddy is NOT refused', () => {
   });
 
   it('allows the buddy when a helper is somehow installed on a desktop that does not need one', () => {
-    // A user who added the script on Wayland and then logged into X11. The
-    // script is inert there (it only ever touches windows carrying our own
-    // naming pattern, which X11 never writes), and refusing would take away a
-    // buddy that works.
+    // A script added on Wayland, then an X11 login: it is inert there, so no refusal.
     expect(gate.buddyShowRefusal({ needed: false, supported: false, installed: true })).toBeNull();
   });
 
   it('allows the buddy when there is no answer at all', async () => {
     gate = await freshGate();
-    // Design §4's failing-safe rule, stated as a test so it is a decision and
-    // not an accident: if the very first lookup throws before deciding
-    // anything, prefer "no helper needed here". That error costs a Wayland user
-    // exactly today's behaviour — a buddy that cannot be dragged — while the
-    // opposite error TAKES AWAY a working buddy from everyone else.
+    // Fail safe: if the first lookup throws, assume no helper is needed. The other error would take a working
+    // buddy away from everyone else.
     helperStatusMock.mockRejectedValueOnce(new Error('profile directory unreadable'));
     const status = await gate.refreshBuddyHelperStatus();
     expect(status).toMatchObject({ needed: false });
@@ -193,13 +168,8 @@ describe('the cached status the drag path reads', () => {
   });
 });
 
-// The unit tests above prove the RULE. The proof that main.ts actually applies it
-// (a correct gate nothing calls is the same bug with extra steps) is ast-grep
-// since Plan B (2026-09-16), in scripts/ast-grep/rules/:
-// buddy-show-consults-refusal-gate (asks the gate, re-reads the status),
-// buddy-show-refuses-before-creating (refusal returned before buddyManager.show()),
-// buddy-drag-reads-cached-helper-status (the per-frame question reads the cache),
-// buddy-work-area-only-where-needed and buddy-work-area-reresolved-on-display-change.
+// That main.ts applies the gate is pinned by ast-grep: buddy-show-consults-refusal-gate,
+// buddy-show-refuses-before-creating, buddy-drag-reads-cached-helper-status and buddy-work-area-*.
 
 describe('losing the helper under a live buddy', () => {
   let gate: Gate;
@@ -209,15 +179,9 @@ describe('losing the helper under a live buddy', () => {
   });
 
   it('puts the buddy away when the helper stops being live', async () => {
-    // WHY this is not covered by the Remove button. buddy-window-manager.ts
-    // records that the caption channel MUST NOT flip true→false while buddy
-    // windows exist: after the flip, moves take the setPosition branch — a
-    // silent no-op on Wayland — and rectOf returns getBounds(), frozen at the
-    // constructor position, so the chat and bar open in the screen corner while
-    // the mascot sits still and undraggable. Removal was claimed as the
-    // guarantee, but design §4 added the on-show re-check precisely so that
-    // switching the KWin script off in KDE's own System Settings mid-session is
-    // NOTICED — and noticing without acting produced exactly that buddy.
+    // Losing the helper must hide the buddy: the caption channel must not flip true→false while buddy windows
+    // exist (moves become silent no-ops on Wayland and the windows open in the corner, undraggable). The
+    // on-show re-check notices the script being switched off mid-session.
     const hide = vi.fn();
     gate.setBuddyHelperLostHandler(hide);
     try {

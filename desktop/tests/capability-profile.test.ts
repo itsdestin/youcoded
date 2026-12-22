@@ -68,22 +68,9 @@ describe('effectiveContextForModel', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// M3 item 5 — capability-gated injection.
-//
-// Two new fields decide how much the model may be handed mid-session: whether
-// the Skill tool's catalog (which rides the tool schema on EVERY turn) is
-// affordable at all, and how many tokens a single injection may occupy.
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// Task 6b — nativeImageToolResults is a PROVIDER-TYPE fact (can this wire
-// carry an image inside a tool_result block?), not a model fact. Only the
-// direct-Anthropic provider can; every other provider type — including a
-// KNOWN local model, whose registry entry has no such field to override it
-// with — gets the wire-adapter split instead. Covers every ProfileProviderType
-// so a new provider type added later must be triaged here, not silently
-// default to whatever object spread happens to produce.
-// ---------------------------------------------------------------------------
+// ── Capability-gated injection: skill catalog and injection budget ──
+// nativeImageToolResults is a provider-type fact (only direct Anthropic carries an image inside tool_result).
+// Every ProfileProviderType is covered so a new one must be triaged here.
 describe('nativeImageToolResults', () => {
   it('is true only for the direct Anthropic provider', () => {
     expect(resolveProfile({ providerType: 'anthropic', modelId: 'claude-opus-5', contextLength: 200_000 }).nativeImageToolResults).toBe(true);
@@ -100,12 +87,8 @@ describe('nativeImageToolResults', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Task 6 — canDelegate gates whether the model-invoked Task tool is attached
-// at all (spec decision 4: a weak/unverified orchestrator serial-collapses
-// delegated work rather than parallelizing it, so the gate is on the TOOL,
-// never on NativeSessionHost.createChild directly).
-// ---------------------------------------------------------------------------
+// canDelegate gates whether the Task tool is attached at all (weak orchestrators serialise delegated work),
+// never NativeSessionHost.createChild.
 describe('canDelegate', () => {
   it('frontier/cloud providers default to true', () => {
     expect(CLOUD_DEFAULT.canDelegate).toBe(true);
@@ -148,15 +131,13 @@ describe('capability profile — injection sizing (M3 item 5)', () => {
   });
 
   it('a mid local window gets the catalog but a tighter injection budget', () => {
-    // WHY 80k, not 64k (2026-11-12): 64k became the engine's DEFAULT, and an unknown model left on the
-    // default is treated as small (capability-profile.ts localFallback). "Mid" now means a window the
-    // user raised above the default.
+    // 80k: 64k is the engine default, and an unknown model left on it counts as small (localFallback).
     const p = resolveProfile(local('some-35b', 80_000));
     expect(p.exposeSkillCatalog).toBe(true);
     expect(p.injectionBudgetTokens).toBeLessThan(10_000);
     expect(resolveProfile(local('some-35b', 65_536)).exposeSkillCatalog).toBe(false);   // on the default: small
   });
-  // Final review F2 (2026-11-12): the 64k default must not demote someone who chose their own size.
+  // The 64k default must not demote someone who chose their own size.
   it('an unknown local model is small on the untouched 64k default and up to 32k, but not on a size the user chose above 32k', () => {
     expect(resolveProfile(local('mystery', 65_536)).promptVariant).toBe('local-small');   // the default
     expect(resolveProfile(local('mystery', 32_768)).promptVariant).toBe('local-small');
@@ -201,11 +182,7 @@ describe('capability profile — injection sizing (M3 item 5)', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Capability vs room. Destin ran Qwen 3.5 2B with `-c 128000`, and it got the
-// full Skill catalog and spent its turn reciting all twelve skills. Window size
-// answers "can it afford the catalog?", not "should it be choosing skills?".
-// ---------------------------------------------------------------------------
+// ── Capability vs room: a big window answers "can it afford the catalog?", not "should it choose skills?" ──
 describe('capability gating — a big window does not make a small model capable', () => {
   it('a 2B model with a 128k window does NOT get the skill catalog', () => {
     const p = resolveProfile(local('Qwen3.5-2B-Q8_0', 128_000));
@@ -240,16 +217,8 @@ describe('capability gating — a big window does not make a small model capable
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fix pass 1 / Finding 2 — nothing previously pinned an exact
-// mcpToolBudgetTokens value, so the whole ladder (and the local-clamp branch)
-// could silently drift. mcp-gating.test.ts only ever asserts on WHICH servers
-// survive, never on the raw budget number, so a tier constant could change
-// (e.g. 750 -> 200) without any test noticing as long as the surviving-server
-// math still worked out for that suite's fixtures. These assert the exact
-// integers from every tier plus the frontier/null shortcut and the
-// registry-ceiling clamp Finding 1 fixed.
-// ---------------------------------------------------------------------------
+// Exact mcpToolBudgetTokens per tier, the frontier/null shortcut and the registry-ceiling clamp: other
+// suites assert only which servers survive, so a tier constant could drift unseen.
 describe('mcpToolBudgetTokens ladder', () => {
   it('an unmeasured/null window gets the smallest tier', () => {
     expect(resolveProfile(local('mystery', null)).mcpToolBudgetTokens).toBe(750);
@@ -283,13 +252,7 @@ describe('mcpToolBudgetTokens ladder', () => {
   });
 
   it('the registry ceiling clamps the window for EVERY provider, not only local-engine', () => {
-    // Before the fix, mcpBudgetSizing only ran effectiveContextForModel for
-    // providerType === 'local-engine'. An openai-compatible endpoint (the
-    // Ollama/LM Studio shape) launched with a large declared window whose
-    // model id happens to match a small registry entry skipped the clamp
-    // entirely and landed on the 20,000 tier here, while injectionBudgetTokens
-    // (which already clamps every non-frontier provider) correctly sized it
-    // down — 20,000 tokens of tool schema on a model whose real window is 8k.
+    // Every non-frontier provider is clamped to the registry ceiling, not only local-engine.
     const reg: KnownModelEntry[] = [{ match: 'tiny-model', label: 'Tiny', maxContextWindow: 8192, supportsTools: true }];
     const p = resolveProfile({ providerType: 'openai-compatible', modelId: 'tiny-model-q4', contextLength: 131_072 }, reg);
     expect(p.mcpToolBudgetTokens).toBe(750);                 // clamped to the 8192 ceiling -> smallest tier
@@ -297,14 +260,8 @@ describe('mcpToolBudgetTokens ladder', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// supportsVision precedence — OpenRouter is a transport, so a discovered
-// per-model fact (from the catalog's architecture.input_modalities) must be
-// able to answer where the registry has none. Precedence, most to least
-// authoritative: (1) KNOWN_MODELS registry opinion, (2) DiscoveredModel's own
-// supportsVision (the catalog value, when defined), (3) VISION_PROVIDERS
-// fallback (today's provider-type-only behavior).
-// ---------------------------------------------------------------------------
+// supportsVision precedence: KNOWN_MODELS registry, then the discovered catalog value, then the
+// VISION_PROVIDERS default.
 describe('supportsVision — three-level precedence (registry > discovered > provider default)', () => {
   it('a discovered true from the catalog wins over the provider default (openrouter has no default)', () => {
     const d: DiscoveredModel = { providerType: 'openrouter', modelId: 'some/vision-model', contextLength: 128_000, supportsVision: true };
@@ -312,11 +269,8 @@ describe('supportsVision — three-level precedence (registry > discovered > pro
   });
 
   it('a discovered false from the catalog wins over the provider default', () => {
-    // Regression guard for a test that used to assert this same claim with an
-    // openrouter binding — whose VISION_PROVIDERS default is ALREADY false, so
-    // that version passed even with the whole discovered-value feature deleted.
-    // anthropic IS in VISION_PROVIDERS (default true), so only a real "discovered
-    // false overrides it" path can make this one pass.
+    // anthropic defaults to true, so only a discovered false overriding it passes (an openrouter binding would
+    // pass without the feature).
     const d: DiscoveredModel = { providerType: 'anthropic', modelId: 'some/model', contextLength: 128_000, supportsVision: false };
     expect(resolveProfile(d).supportsVision).toBe(false);
   });
@@ -346,32 +300,12 @@ describe('supportsVision — three-level precedence (registry > discovered > pro
   });
 });
 
-// ---------------------------------------------------------------------------
-// Task 13 — maxConcurrentSpecialists: the per-parent specialist concurrency
-// ceiling moves from the flat HOSTED_MAX_CONCURRENT_SPECIALISTS constant onto
-// the profile. Hosted/cloud stays the flat spec constant (CLOUD_DEFAULT); a
-// local session's ceiling is derived from the ENGINE's own measured slot
-// count (DiscoveredModel.totalSlots, read from the same /props call that
-// already supplies contextLength — see engine-dependencies.md § "Parallel
-// slots"), clamped to [1, 4]. An UNKNOWN local model (Layer 3) gets the
-// conservative floor unconditionally — same posture as canDelegate, which is
-// already false for it, so the Task tool is never even attached.
-// ---------------------------------------------------------------------------
+// ── maxConcurrentSpecialists: hosted takes the flat spec constant; local takes the engine's measured slot
+// count clamped to [1, 4]; an unknown local model gets the floor. ──
 describe('maxConcurrentSpecialists — local concurrency from the engine, hosted from the profile', () => {
   it('hosted/cloud providers get the flat spec constant', () => {
-    // Final-review fix (Finding 5): `expect(CLOUD_DEFAULT.maxConcurrentSpecialists)
-    // .toBe(HOSTED_MAX_CONCURRENT_SPECIALISTS)` alone can never fail from a
-    // regression in the VALUE this feature is supposed to produce —
-    // capability-profile.ts sets CLOUD_DEFAULT.maxConcurrentSpecialists to
-    // exactly that same imported binding (line ~122), so the comparison is
-    // between a symbol and itself; it would keep passing even if
-    // HOSTED_MAX_CONCURRENT_SPECIALISTS's own value drifted to something
-    // nonsensical (0, -1, 9999), since both sides would still agree. Pin the
-    // actual spec number (limits.ts's own comment: "spec §5 Global
-    // Constraints", currently 4) so a change to the constant itself is a
-    // failure, not a silent pass. The symbol-equality check below is kept
-    // TOO — it still catches the OTHER real regression, a hardcoded literal
-    // replacing the import in capability-profile.ts.
+    // The literal 4 catches the constant drifting; comparing with the symbol alone is self-comparison, kept too
+    // to catch a hardcoded literal replacing the import.
     expect(HOSTED_MAX_CONCURRENT_SPECIALISTS).toBe(4);
     expect(CLOUD_DEFAULT.maxConcurrentSpecialists).toBe(HOSTED_MAX_CONCURRENT_SPECIALISTS);
     for (const providerType of ['anthropic', 'openai', 'google', 'openrouter', 'chatgpt'] as const) {
@@ -413,13 +347,8 @@ describe('maxConcurrentSpecialists — local concurrency from the engine, hosted
   });
 });
 
-// ---------------------------------------------------------------------------
-// announcePrefill (Destin, 2026-08-16) — the "Reading your prompt — N tokens"
-// heartbeat is for models running on the user's OWN hardware, where llama.cpp
-// prefill is a minutes-long silence that looks like a hang. It shipped on every
-// provider, so cloud/OpenRouter turns got it in place of the ordinary spinner.
-// A PROVIDER-TYPE fact: no registry entry may override it either way.
-// ---------------------------------------------------------------------------
+// ── announcePrefill: "Reading your prompt" is for models on the user's own hardware only; no registry
+// entry may override it. ──
 describe('announcePrefill — the prompt-reading notice is local-only', () => {
   it('is false for every hosted provider', () => {
     for (const providerType of ['anthropic', 'openai', 'google', 'openrouter', 'chatgpt'] as const) {
@@ -441,14 +370,11 @@ describe('announcePrefill — the prompt-reading notice is local-only', () => {
   });
 });
 
-// Sign in with ChatGPT — design §4.8 / review R3-1. The user's own ChatGPT plan
-// serves GPT-5.x models, and before this the harness had never heard of the
-// 'chatgpt' provider kind: a plan model fell through to the "unmeasured local
-// model" path and silently behaved like a small local model.
+// The user's ChatGPT plan serves GPT-5.x: the 'chatgpt' provider must not fall through to the small
+// local-model path.
 describe("Sign in with ChatGPT — the harness knows the 'chatgpt' provider", () => {
   it('a plan GPT-5.6 with no measured window gets frontier sizing, the GPT prompt and vision', () => {
-    // contextLength: null is the real production shape — the plan's manifest
-    // may not report a window, and null must mean "not measured", never "small".
+    // contextLength: null is the real shape and means "not measured", never "small".
     const p = resolveProfile({ providerType: 'chatgpt', modelId: 'gpt-5.6', contextLength: null });
     expect(p.exposeSkillCatalog).toBe(true);
     // 20,000 is CLOUD_DEFAULT.injectionBudgetTokens — the frontier tier every
@@ -466,8 +392,7 @@ describe("Sign in with ChatGPT — the harness knows the 'chatgpt' provider", ()
   it('is identical to the direct OpenAI-key profile for the same GPT model — same models, same wire', () => {
     for (const modelId of ['gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4-mini']) {
       for (const contextLength of [null, 272_000]) {
-        // WHY outputCap is set aside: the plan's endpoint refuses any output cap (chatgpt-model.ts),
-        // so it carries none; a direct key gets its policy cap. providerType just echoes the input.
+        // outputCap set aside: the plan's endpoint refuses any cap, a direct key has a policy cap.
         const { outputCap: _keyCap, ...viaKey } = resolveProfile({ providerType: 'openai', modelId, contextLength });
         expect(resolveProfile({ providerType: 'chatgpt', modelId, contextLength }), `${modelId} @ ${contextLength}`)
           .toEqual({ ...viaKey, providerType: 'chatgpt' });
@@ -476,34 +401,21 @@ describe("Sign in with ChatGPT — the harness knows the 'chatgpt' provider", ()
   });
 
   it('matches the OpenRouter profile for the same GPT model except where OpenRouter is only a transport', () => {
-    // Design §4.8's comparison point: "a 2k injection budget where OpenRouter's
-    // GPT-5.6 gets 20k". Sizing must now be equal. Two DELIBERATE differences
-    // remain, both because OpenRouter serves any model and so cannot assume
-    // anything about this one: (1) OpenRouter gets the generic prompt overlay,
-    // the plan gets the GPT one; (2) OpenRouter's vision answer has to come
-    // from its catalog (the discovered per-model fact), the plan's is known
-    // by construction. With that fact supplied, only the prompt differs.
+    // Sizing is equal; the deliberate differences are the prompt overlay (generic for OpenRouter, GPT for the
+    // plan) and vision, which OpenRouter learns from its catalog.
     const viaPlan = resolveProfile({ providerType: 'chatgpt', modelId: 'gpt-5.6', contextLength: null });
     const viaOpenRouter = resolveProfile({ providerType: 'openrouter', modelId: 'openai/gpt-5.6', contextLength: null, supportsVision: true });
     expect(viaPlan.injectionBudgetTokens).toBe(viaOpenRouter.injectionBudgetTokens);
-    // WHY imageLimits differs: it is a provider-TYPE fact and the plan rides
-    // OpenAI's wire (30,000-patch budget), while OpenRouter keeps the default.
-    // …and the output cap: OpenRouter's is its own policy (32k), the plan sends none.
+    // imageLimits and outputCap are provider-type facts: the plan uses OpenAI's wire and sends no cap.
     const { outputCap: _orCap, ...openRouterRest } = viaOpenRouter;
     expect(viaPlan).toEqual({ ...openRouterRest, promptVariant: 'gpt', imageLimits: IMAGE_LIMITS_OPENAI, providerType: 'chatgpt' });
-    // And without the catalog fact, OpenRouter alone falls to "no vision" — the
-    // plan does not, because it is not a transport.
+    // Without the catalog fact OpenRouter has no vision; the plan is not a transport and keeps it.
     expect(resolveProfile({ providerType: 'openrouter', modelId: 'openai/gpt-5.6', contextLength: null }).supportsVision).toBe(false);
     expect(viaPlan.supportsVision).toBe(true);
   });
 
   it('every provider kind the app knows resolves a profile without a cast (the two unions agree)', () => {
-    // A Record keyed on the SHARED union: tsc refuses this literal if a
-    // ProviderType is missing from it, and refuses the resolveProfile call if
-    // that ProviderType is missing from ProfileProviderType. So this test
-    // fails to COMPILE — not just to run — the day someone adds a provider to
-    // shared/provider-types.ts and forgets the harness. The type-level guard
-    // in capability-profile.ts says the same thing; this is its runnable twin.
+    // A Record keyed on the shared union: adding a ProviderType without the harness fails to COMPILE.
     const every: Record<ProviderType, true> = {
       'local-engine': true, 'openai-compatible': true, 'openrouter': true,
       'anthropic': true, 'openai': true, 'google': true, 'chatgpt': true,
