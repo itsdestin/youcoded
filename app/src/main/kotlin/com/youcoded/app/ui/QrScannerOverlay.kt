@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.youcoded.app.ui.theme.CascadiaMono
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -261,7 +263,36 @@ fun QrScannerOverlay(
                     fontFamily = CascadiaMono,
                     color = Color(0xFF999999),
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    // Once refused twice Android never asks again, so say both ways on.
+                    "Or close this and use Enter manually.",
+                    fontSize = 12.sp,
+                    fontFamily = CascadiaMono,
+                    color = Color(0xFF999999),
+                )
                 Spacer(Modifier.height(16.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF333333))
+                        .clickable {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Open phone settings",
+                        fontSize = 13.sp,
+                        fontFamily = CascadiaMono,
+                        color = Color(0xFFE0E0E0),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
