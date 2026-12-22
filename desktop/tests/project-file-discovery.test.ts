@@ -118,6 +118,25 @@ describe('discoverProjectFiles', () => {
 });
 
 describe('discoverProjectFiles cost', () => {
+  it('counts without reading file dates, and never hands that dateless walk to a list', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-count-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'a.md'), 'x');
+      fs.writeFileSync(path.join(tmp, 'b.md'), 'x');
+      const stat = vi.spyOn(fs.promises, 'stat');
+      expect((await discoverProjectFiles(tmp, { countOnly: true })).files).toHaveLength(2);
+      expect(stat).not.toHaveBeenCalled();
+      const listed = await discoverProjectFiles(tmp);
+      expect(listed.files.every((f) => f.lastModified !== '')).toBe(true);
+      // The list walk is good enough for a count, so it is reused.
+      expect(await discoverProjectFiles(tmp, { countOnly: true })).toBe(listed);
+    } finally {
+      vi.restoreAllMocks();
+      fs.rmSync(tmp, { recursive: true, force: true });
+      invalidateDiscoveryCache(tmp);
+    }
+  });
+
   it('walks once for callers that ask at the same time, and stats a folder together in listing order', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-once-'));
     let inFlight = 0;

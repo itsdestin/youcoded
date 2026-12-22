@@ -68,12 +68,15 @@ export function discoveredFileRecord(relPath: string, lastModified: string): Art
   };
 }
 
-export function discoverProjectFiles(projectRoot: string): Promise<DiscoveryResult> {
+// countOnly skips the file dates (most of the cost). Such a walk is never cached, since a list needs the dates; a
+// cached list walk does serve a count.
+export function discoverProjectFiles(projectRoot: string, opts?: { countOnly?: boolean }): Promise<DiscoveryResult> {
   const key = canonicalize(projectRoot, null);
   const now = Date.now();
   const hit = cache.get(key);
   if (hit && now - hit.ts < CACHE_TTL_MS) return hit.result;
-  const result = walkProject(projectRoot, now);
+  if (opts?.countOnly) return walkProject(projectRoot, now, false);
+  const result = walkProject(projectRoot, now, true);
   cache.set(key, { ts: now, result });
   return result;
 }
@@ -83,7 +86,7 @@ async function modifiedAt(file: string): Promise<string> {
   try { return (await fs.promises.stat(file)).mtime.toISOString(); } catch { return ''; }
 }
 
-async function walkProject(projectRoot: string, started: number): Promise<DiscoveryResult> {
+async function walkProject(projectRoot: string, started: number, withDates: boolean): Promise<DiscoveryResult> {
   const files: ArtifactRecord[] = [];
   let dirs = 0;
   let truncated = false;
@@ -102,7 +105,7 @@ async function walkProject(projectRoot: string, started: number): Promise<Discov
     }
 
     // This folder's dates, read together; records are still added in listing order below.
-    const wanted = entries.filter((e) => e.isFile() && !isNoiseFile(e.name)).slice(0, MAX_FILES - files.length);
+    const wanted = withDates ? entries.filter((e) => e.isFile() && !isNoiseFile(e.name)).slice(0, MAX_FILES - files.length) : [];
     const dates = await mapLimit(wanted, STATS_AT_ONCE, (e) => modifiedAt(path.join(dir, e.name)));
     const modified = new Map(wanted.map((e, i) => [e.name, dates[i]]));
 
