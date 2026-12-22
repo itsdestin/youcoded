@@ -33,6 +33,16 @@ const SCOPE_LABEL: Record<ContextScope, string> = {
   memory: 'Memory',
 };
 
+// The host answers with its own codes and the system's error text; say what they mean.
+function fileError(raw: string | undefined, doing: 'read' | 'save'): string {
+  // Gone from the list of instruction files, or gone from disk.
+  if (raw && /not-a-context-file|ENOENT/.test(raw)) {
+    return doing === 'save' ? 'This file was moved or deleted. Copy your text before closing.' : 'This file was moved or deleted.';
+  }
+  if (raw && /EACCES|EPERM|EROFS/.test(raw)) return `This computer didn’t allow YouCoded to ${doing} this file.`;
+  return raw || `Could not ${doing} this file.`;
+}
+
 export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOverlayProps) {
   // content = the on-disk text; draft = the editable copy. Save is disabled while equal.
   const [content, setContent] = useState<string | null>(null);
@@ -77,12 +87,12 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
           setDraft(text);
         } else {
           setContent(null);
-          setLoadError(res?.error || 'Could not read this file.');
+          setLoadError(fileError(res?.error, 'read'));
         }
       } catch (e: any) {
         if (cancelled) return;
         setContent(null);
-        setLoadError(e?.message || 'Could not read this file.');
+        setLoadError(fileError(e?.message, 'read'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -101,7 +111,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
       // Read first: the assistant edits these files too, and a blind write would drop its changes.
       if (!opts?.force) {
         const now = await api.readContextFile(project.path, file.absolutePath);
-        if (!now?.ok) { setSaveError(now?.error || 'Could not save this file.'); return false; }
+        if (!now?.ok) { setSaveError(fileError(now?.error, 'save')); return false; }
         const disk: string = now.content ?? '';
         if (disk !== content && disk !== draft) { setConflict({ disk }); return false; }
       }
@@ -112,9 +122,9 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         return true;
       }
       // Keep the overlay open with the draft intact.
-      setSaveError(res?.error || 'Could not save this file.');
+      setSaveError(fileError(res?.error, 'save'));
     } catch (e: any) {
-      setSaveError(e?.message || 'Could not save this file.');
+      setSaveError(fileError(e?.message, 'save'));
     } finally {
       setSaving(false);
       setConfirming(false);
