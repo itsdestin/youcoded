@@ -58,6 +58,8 @@ export function bridgeMethods(wire: BridgeWire) {
       // Welcome back: conversation ids open at the last shutdown. Only the computer's own window shows that screen.
       reopenList: (): Promise<ReopenEntry[]> => call('session:reopen-list'),
       forgetReopen: (ids: string[]): Promise<{ ok: boolean }> => call('session:forget-reopen', { ids }),
+      // Longer than the usual 30s for a phone or browser: a long chat takes a while to read and send.
+      exportDocument: (request: Req<'session:export-document'>) => call('session:export-document', request, { timeoutMs: 120_000 }),
     },
     tags: {
       list: () => call('tags:list'),

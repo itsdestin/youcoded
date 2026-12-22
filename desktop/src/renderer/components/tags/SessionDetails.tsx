@@ -9,6 +9,7 @@ import { ChipAction, TagWord, mix } from './TagChip';
 import { NewTagFields, TagFields } from './TagCloud';
 import { PinIcon } from './PinIcon';
 import { Tooltip } from '../ui';
+import { SaveChatCard, type SaveChatTarget } from './SaveChatCard';
 
 type Props = {
   /** Renamed on click; omit where the surface already shows it. */
@@ -21,6 +22,8 @@ type Props = {
   onToggleTag: (id: string, next: boolean) => void;
   pin: { pinned: boolean; onPin: (next: boolean) => void };
   complete: { done: boolean; onComplete: (next: boolean) => void };
+  /** The chat behind these details, for "Save as document". */
+  chat?: SaveChatTarget & { title?: string };
 };
 
 export function SessionDetails(p: Props) {
@@ -29,6 +32,7 @@ export function SessionDetails(p: Props) {
       <SessionHeaderCard name={p.name} onRename={p.onRename} note={p.note} onNote={p.onNote} />
       <SessionTagsCard {...p} />
       <SessionListsCard pin={p.pin} complete={p.complete} />
+      {p.chat && <SaveChatCard key={p.chat.sessionId} chat={p.chat} title={p.chat.title ?? p.name ?? 'Chat'} />}
     </div>
   );
 }

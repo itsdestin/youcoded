@@ -862,6 +862,9 @@ session.create#2 | invoke session:create {"sessionId":"s","id":"i","toEnd":true,
 session.destroy#0 | invoke session:destroy {"sessionId":"<undefined>"} | = | = | =
 session.destroy#1 | invoke session:destroy {"sessionId":"s0"} | = | = | =
 session.destroy#2 | invoke session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+session.exportDocument#0 | invoke session:export-document  | = | = | =
+session.exportDocument#1 | invoke session:export-document "s0" | = | = | =
+session.exportDocument#2 | invoke session:export-document {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 session.forgetReopen#0 | invoke session:forget-reopen {"ids":"<undefined>"} | = | = | =
 session.forgetReopen#1 | invoke session:forget-reopen {"ids":"s0"} | = | = | =
 session.forgetReopen#2 | invoke session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

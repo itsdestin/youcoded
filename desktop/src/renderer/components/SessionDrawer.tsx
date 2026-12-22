@@ -986,6 +986,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 ) : (
                   <SessionDetails
                     name={activePreview.title || COPY.untitled}
+                    chat={{ sessionId: activePreview.id, provider: previewOk?.provider, projectSlug: previewOk?.projectSlug }}
                     appliedIds={new Set(previewMeta.tags)}
                     onToggleTag={previewMeta.toggleTag}
                     registry={previewTagRegistry}

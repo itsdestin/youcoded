@@ -5,6 +5,9 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // The copy button on a finished reply: under the pointer on a computer, always there (faint) on a phone.
+  { ...chat('chat#reply-copy', 'view'), session: 'wb-1', open: [{ do: 'hover', target: { role: 'button', label: 'Copy reply' } }] },
+  { ...chat('chat#reply-copy-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 } },
   // Read aloud part-way through (readAloudDemo).
   { ...chat('chat#read-aloud', 'view'), session: 'wb-1', params: { readAloudDemo: '1' } },
   // Other Read aloud states (tts-mock.ts).
@@ -143,6 +146,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/tags#note-typing', 'dialog'), open: ['+ Add a note', { do: 'type', target: { role: 'textbox', label: 'Note' }, text: 'Pick this up after the release' }] },
   { ...chat('chat/tags#tag-edit', 'dialog'), open: ['Edit work'] },
   { ...chat('chat/tags#new-tag', 'dialog'), open: ['+ New tag'] },
+  { ...chat('chat/tags#save-failed', 'dialog', 'error-state'), params: { fail: 'session.exportDocument' }, open: ['Save'] },
+  { ...chat('chat/tags#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
   chat('chat/status-bar', 'dialog'),
   chat('chat/status-bar/themes', 'dialog'),
   chat('chat/context', 'dialog'),

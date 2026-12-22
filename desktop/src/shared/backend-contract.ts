@@ -22,7 +22,7 @@ import type {
 import type { SessionInfo, TranscriptEvent } from './types';
 import type { MarketplaceChannelTypes, SkillsBridge, MarketplaceBridge, FirstRunBridge } from './marketplace-channel-types';
 import type { SyncChannelTypes } from './sync-channel-types';
-import type { SessionChannelTypes } from './session-channel-types';
+import type { SessionChannelTypes, ChatExportRequest, ChatExportResult } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
 import type { ModelsChannelTypes } from './models-channel-types';
@@ -300,6 +300,8 @@ export const IPC = {
   CROSS_WINDOW_CURSOR: 'session:cross-window-cursor',
   // The most recent PAGE_TURNS turns of history, or the page before a cursor. A screen fills through SESSION_OPEN.
   TRANSCRIPT_PAGE: 'transcript:page',
+  // "Save as document": the whole chat as a Markdown file.
+  SESSION_EXPORT_DOCUMENT: 'session:export-document',
   // Appearance sync across peer windows: main applies it to the OTHER renderers without re-broadcasting.
   APPEARANCE_BROADCAST: 'appearance:broadcast',
   APPEARANCE_SYNC: 'appearance:sync',
@@ -942,6 +944,7 @@ interface SessionBridge {
   // Conversation ids open at the last shutdown. Desktop-only (Android answers []/{ok:true}); the renderer skips it off-desktop.
   reopenList(): Promise<ReopenEntry[]>;
   forgetReopen(ids: string[]): Promise<{ ok: boolean }>;
+  exportDocument(request: ChatExportRequest): Promise<ChatExportResult>;
 }
 
 /** window.claude.on — the push subscriptions both bridges must implement.

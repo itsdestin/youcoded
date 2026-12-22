@@ -1403,6 +1403,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         <Dialog screen="chat/resume/organize" open onClose={() => { setOrganizeId(null); setCloneOrganizeId(null); }} title="Session details" size="panel">
           <SessionDetails
             name={organizeTarget.name || 'Untitled'}
+            chat={{ sessionId: organizeTarget.sessionId, provider: organizeTarget.provider, projectSlug: organizeTarget.projectSlug }}
             onRename={() => setRenameSession(organizeTarget)}
             appliedIds={new Set(organizeTarget.tags ?? [])}
             onToggleTag={(tagId, next) => toggleTag(organizeTarget.sessionId, tagId, next)}

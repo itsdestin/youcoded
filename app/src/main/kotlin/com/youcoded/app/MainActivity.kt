@@ -98,6 +98,21 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     private val hostFilePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         pendingHostPick?.invoke(uris); pendingHostPick = null
     }
+    // "Save as document" (HostJsBridge "android:save-text-file"): the system's own save box, so no storage permission.
+    private var pendingSave: Pair<String, (Boolean, String?) -> Unit>? = null
+    private val documentSaver = registerForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val (text, done) = pendingSave ?: return@registerForActivityResult
+        pendingSave = null
+        if (uri == null) { done(false, null); return@registerForActivityResult }
+        // Off the main thread: the chosen place may be a cloud drive.
+        kotlin.concurrent.thread {
+            val error = runCatching {
+                val out = contentResolver.openOutputStream(uri, "wt") ?: error("that place would not open")
+                out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            }.exceptionOrNull()
+            done(error == null, error?.let { it.message ?: it.javaClass.simpleName })
+        }
+    }
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         pendingFiles?.onReceiveValue(uris.toTypedArray()); pendingFiles = null
     }
@@ -337,6 +352,13 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         pendingHostPick?.invoke(emptyList())
         pendingHostPick = done
         hostFilePicker.launch("*/*")
+    }
+
+    override fun saveTextFile(name: String, text: String, done: (Boolean, String?) -> Unit) {
+        if (isFinishing || isDestroyed) { done(false, null); return }
+        pendingSave?.second?.invoke(false, null)
+        pendingSave = text to done
+        documentSaver.launch(name)
     }
 
     override fun setBackStackEmpty(empty: Boolean) { backCallback.isEnabled = !empty }

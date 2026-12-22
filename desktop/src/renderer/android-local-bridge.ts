@@ -80,6 +80,12 @@ const hostReceiver = {
 /** Fired when a "needs you" alert was tapped. */
 export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';
 
+/** The phone's own "save as" box for a text the page built; false when the person cancels. */
+export async function saveTextOnPhone(name: string, text: string): Promise<boolean> {
+  const r = await invokeAndroidHost('android:save-text-file', { name, text });
+  return r?.saved === true;
+}
+
 /** The tapped alert's session (once), or null. */
 export async function takePendingSession(): Promise<string | null> {
   const r = await invokeAndroidHost('android:take-pending-session');

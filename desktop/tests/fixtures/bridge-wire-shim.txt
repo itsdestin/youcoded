@@ -798,6 +798,9 @@ session.create#2 | session:create {"sessionId":"s","id":"i","toEnd":true,"raw":t
 session.destroy#0 | session:destroy {} wait 30000 | = | = | reject unsupported
 session.destroy#1 | session:destroy {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 session.destroy#2 | session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.exportDocument#0 | session:export-document "<undefined>" wait 120000 | = | = | reject unsupported
+session.exportDocument#1 | session:export-document "s0" wait 120000 | = | = | reject unsupported
+session.exportDocument#2 | session:export-document {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 120000 | = | = | reject unsupported
 session.forgetReopen#0 | session:forget-reopen {} wait 30000 | = | = | reject unsupported
 session.forgetReopen#1 | session:forget-reopen {"ids":"s0"} wait 30000 | = | = | reject unsupported
 session.forgetReopen#2 | session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
