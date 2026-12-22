@@ -12,7 +12,7 @@ import { withAnnouncedName } from './session-list-sync';
 
 export type ViewMode = 'chat' | 'terminal';
 /** What another device took over, and what Resume needs to bring it back. */
-export interface MovedInfo { device?: string; claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string }
+interface MovedInfo { device?: string; claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string }
 
 /** A raw model id as a status-bar alias. 'unknown', never a guess: the chip says so instead of naming a model. */
 export function matchModelAlias(model?: string | null): ModelAlias | 'unknown' {
