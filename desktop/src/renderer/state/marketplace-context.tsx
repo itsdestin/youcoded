@@ -24,6 +24,7 @@ import { isNewerVersion } from '../../shared/version-compare';
 import { isBundledPlugin } from '../../shared/bundled-plugins';
 import { isHiddenMaker, useHiddenMakers } from './hidden-makers';
 import { themeFingerprint, themeFilesChanged } from '../../shared/theme-fingerprint';
+import { hasUpdate } from '../../shared/update-available';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -481,10 +482,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return result;
   }, []);
 
-  // Update available = the hand-bumped version differs OR the repo commit differs (half the
-  // catalog never bumps versions). No recorded commit, or none in the catalog (index.json
-  // fallback), adds nothing. Themes use the "theme:<slug>" key. An entry with no version is
-  // recorded as '1.0.0', so it can be flagged spuriously.
+  // Plugins follow hasUpdate (shared); themes compare version and file list, under "theme:<slug>".
   const updateAvailable = useMemo<Record<string, boolean>>(() => {
     const result: Record<string, boolean> = {};
     for (const entry of skillEntries) {
@@ -492,11 +490,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       if (!pkg) continue; // not installed via marketplace
       // Built-in plugins only move with an app update: no badge the button could not honour.
       if (isBundledPlugin(entry.id)) continue;
-      const listedCommit = entry.catalog?.sourceCommit;
-      const commitMoved = !!pkg.commit && !!listedCommit && pkg.commit !== listedCommit;
-      if (isNewerVersion(pkg.version, entry.version) || commitMoved) {
-        result[entry.id] = true;
-      }
+      if (hasUpdate(entry, pkg)) result[entry.id] = true;
     }
     for (const theme of themeEntries) {
       const pkg = packages[`theme:${theme.slug}`];
