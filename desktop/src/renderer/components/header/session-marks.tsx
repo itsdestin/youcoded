@@ -158,6 +158,8 @@ export function SessionName({ name }: { name: string }) {
 
 export interface SessionEntry {
   id: string;
+  /** Its process crashed: the tab is only a notice, so it cannot move to another window. */
+  ended?: boolean;
   name: string;
   cwd: string;
   permissionMode: string;

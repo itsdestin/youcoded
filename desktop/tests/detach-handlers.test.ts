@@ -130,6 +130,16 @@ describe('detach: dragging a conversation into a window of its own', () => {
     expect(registry.getOwner('s1')).toBe(2);
   });
 
+  // A crashed chat keeps its tab, but the computer no longer has it: moving it must not flash up a window or close this one.
+  it('leaves every window as it was when the conversation has ended', () => {
+    const src = fakeWindow(1); fakeWindow(2);
+    call(IPC.SESSION_DETACH_START, { sessionId: 'crashed', screenX: 0, screenY: 0 }, 1);
+    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 'crashed' }, 1);
+    call(IPC.SESSION_DRAG_DROPPED, { sessionId: 'crashed', targetWindowId: 2, insertIndex: 0 }, 1);
+    expect(created).toEqual([]);
+    expect(src.closed).toBe(false);
+  });
+
   it('keeps the source window open when it still holds another conversation', () => {
     const src = fakeWindow(1); fakeWindow(2);
     registry.assignSession('s1', 1); registry.assignSession('s2', 1);

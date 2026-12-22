@@ -187,7 +187,11 @@ export function sessionRegistryReducer(state: SessionRegistryState, action: Sess
     case 'release': return changed(state, { ...drop(state, action.id, true), sessions: unlist(state.sessions, action.id) });
     case 'takenOver': return changed(state, drop(state, action.id));
     // `started` too: a chat that died on its startup screen must not stay under the Initializing cover.
-    case 'ended': return changed(state, { ended: include(state.ended, [action.id]), started: include(state.started, [action.id]), views: put(state.views, action.id, 'chat') });
+    case 'ended': return changed(state, {
+      // Marked on the row too: the header's menu and drag read it there.
+      sessions: state.sessions.map((s) => (s.id === action.id ? { ...s, ended: true } : s)),
+      ended: include(state.ended, [action.id]), started: include(state.started, [action.id]), views: put(state.views, action.id, 'chat'),
+    });
     case 'reset': return emptyRegistry;
   }
 }

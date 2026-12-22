@@ -105,6 +105,8 @@ function makeOps(deps: DetachDeps) {
     // A malformed optional draft must never be silently discarded by a move.
     const safeDraft = draft === undefined ? undefined : validateHandoffDraft(draft);
     if (draft !== undefined && !safeDraft) return;
+    // A crashed chat cannot move: opening a window for it would only flash one up.
+    if (!sessionManager.getSession(sessionId)) return;
     const { x, y } = screen.getCursorScreenPoint();
     const newWin = createAppWindow({ x: x - 60, y: y - 40, width: 900, height: 700 });
     const moved = transferOwnership(sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true, safeDraft ?? undefined);
@@ -114,6 +116,7 @@ function makeOps(deps: DetachDeps) {
 
   // Cursor left the source window while dragging.
   const detachStart = (evt: Evt, payload: { sessionId: string; screenX: number; screenY: number }): void => {
+    if (!sessionManager.getSession(payload.sessionId)) return;
     const newWin = createAppWindow({ x: payload.screenX - 60, y: payload.screenY - 40, width: 900, height: 700 });
     const moved = transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
     closeIfRefused(moved, newWin);
@@ -179,6 +182,8 @@ function makeOps(deps: DetachDeps) {
 
   // Drop landed on another window's SessionStrip — move ownership there.
   const dragDropped = (evt: Evt, payload: { sessionId: string; targetWindowId: number; insertIndex: number }): void => {
+    // Without this a crashed tab dragged away closes its own window: it owns no live chat.
+    if (!sessionManager.getSession(payload.sessionId)) { stopCursorTicker(); return; }
     transferOwnership(payload.sessionId, evt.sender.id, payload.targetWindowId, /*freshWindow*/ false);
     maybeAutoCloseEmpty(evt.sender.id);
     stopCursorTicker();
