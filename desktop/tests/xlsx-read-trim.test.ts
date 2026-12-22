@@ -57,5 +57,6 @@ describe('readWorkbook', () => {
     expect(trimSheetXml(sheet('<row/><row/>'), 1)).toBeNull(); // unnumbered
     expect(trimSheetXml(sheet('<row r="1"/><row r="2"><c s="1" r="A2"/></row>'), 1)).toBeNull(); // attribute order
     expect(trimSheetXml(sheet('<row r="1"/><!-- x --><row r="2"/>'), 1)).toBeNull();
+    expect(trimSheetXml(sheet('<row r="1"/><row r="2"><c><v>1</v></c></row>'), 1)).toBeNull(); // cells without a position
   });
 });

@@ -28,6 +28,7 @@ export function trimSheetXml(xml: string, maxRows: number): string | null {
     const row = m && m.index < close ? m : null;
     if (droppedAt >= 0) {
       const seg = xml.slice(droppedAt, row ? row.index : close);
+      if (/<c[/>]/.test(seg)) return null; // cells without a position: their column cannot be read here
       const cell = seg.lastIndexOf('<c ');
       if (cell >= 0) {
         const ref = /^<c r="([A-Z]{1,3})\d/.exec(seg.slice(cell, cell + 16));
