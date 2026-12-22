@@ -4,7 +4,7 @@
 //
 // This is the Phase 2 subset of `decide` (design 5.4). The rules it keeps are 1 (order: an entry that had seen another is later, otherwise
 // they are concurrent) and 14 (name, flags, segment: the latest entry of that kind, concurrent ones the lower id). Phase 5 extends this file
-// with the host-change rules (takeover, relation, void and the roster); the shape `ChatControl` is what the chat list reads, and stays.
+// with the host-change rules (takeover, relation and the roster); the shape `ChatControl` is what the chat list reads, and stays.
 import { foldAt } from './clock';
 import type { SignedEntry } from '../crypto/roster';
 import { MAX_SEEN } from '../crypto/roster';
@@ -97,7 +97,7 @@ function latest(c: Closed, candidates: number[], byTime = false): number | null 
 }
 
 /**
- * `ignore` (Phase 5, decide.ts): ids of entries that are held but must not count (void, or parked until their signer is known). They stay in the
+ * `ignore` (Phase 5, decide.ts): ids of entries that are held but must not count (parked until their signer is known). They stay in the
  * causal order, so an entry that saw one is still ordered after it; they just never win a name, flag, summary or segment.
  */
 export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: ReadonlySet<string>): ChatControl {

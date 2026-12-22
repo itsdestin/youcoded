@@ -439,3 +439,22 @@ describe('roster state is a function of the SET of entries (convergence by const
     expect(v.facts.get(hex(ghost.id))!.void).toBe(true);
   });
 });
+
+// WHY (2026-12-22): two lifetime counters stopped ordinary people, with no attacker: a device could ever add only 4 others (every re-pair of a phone used
+// one up) and could ever remove only 8 (the ninth removal silently did nothing). The only lifetime limit is the number of device keys a set ever names.
+describe('a device can add and remove as often as a person needs', () => {
+  it('the first device re-pairs a phone many times: every add and every removal takes effect, up to the set\'s lifetime key limit', () => {
+    const me = generateIdentity();
+    const log: SignedEntry[] = [makeGenesisEntry(me, 'Desktop', 'linux', 1)];
+    const v = new RosterVerifier();
+    v.add(log[0]);
+    const push = (e: SignedEntry): void => { v.add(e); log.push(e); };
+    for (let i = 1; i < MAX_KNOWN_KEYS; i++) {
+      const phone = generateIdentity();
+      push(makeAddEntry(me, info(phone), seenForNextEntry(log, me.deviceId), i * 10));
+      expect(v.active().length, `add ${i}`).toBe(2);
+      push(makeRemoveEntry(me, phone.deviceId, seenForNextEntry(log, me.deviceId), i * 10 + 1));
+      expect(v.active().length, `removal ${i}`).toBe(1);
+    }
+  });
+});

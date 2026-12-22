@@ -56,6 +56,8 @@ export interface DirectOptions {
   identity: DeviceIdentity;
   /** Every set secret this device holds, by generation label. */
   secrets: () => Map<number, Buffer>;
+  /** Which of them is current (DeviceCore.currentLabel). WHY asked and not guessed: a label is derived from a hash, so the highest number is not the newest. */
+  currentLabel: () => number | null;
   /** The signing key of a CURRENT member; undefined for an unknown or removed device. */
   signKeyFor: (deviceId: Buffer) => Buffer | undefined;
   /** Where to listen: private-range addresses (privateInterfaceAddresses()), fixed or recomputed on refreshInterfaces(). */
@@ -370,10 +372,10 @@ export class DirectCarrier implements Carrier {
     sock.on('data', onData);
     sock.on('close', finish);
   }
-  /** The newest set secret only: it alone opens the direct door and keys the announcements (a removed device never receives it). */
+  /** The current set secret only: it alone opens the direct door and keys the announcements (a removed device never receives it). */
   private newestSecret(): Buffer[] {
-    const s = this.#o.secrets(); const labels = [...s.keys()];
-    return labels.length ? [s.get(Math.max(...labels)) as Buffer] : [];
+    const label = this.#o.currentLabel(); const secret = label === null ? undefined : this.#o.secrets().get(label);
+    return secret ? [secret] : [];
   }
 
   /** Offer an address to try. Called by discovery. Does nothing for an address we are connected to, dialling, or recently failed on. */

@@ -17,7 +17,7 @@ describe('the chat list never hides what a device holds', () => {
   it('a parked takeover (its signer was never introduced) leaves the chat listed as `checking`, with its lines counted', async () => {
     const claim = parse(makeEntry(A, CHAT, { kind: 'claim', host: A.deviceId, ranHere: A.deviceId, head: { segment: 0, lines: 6, hash: 'ab'.repeat(32) } }, [], 1));
     const takeover = parse(makeEntry(X, CHAT, { kind: 'takeover', parent: [claim.idHex], to: X.deviceId, segment: 0, atLines: 6, atHash: 'ab'.repeat(32), reason: 'host-offline' }, [Buffer.from(claim.idHex, 'hex')], 2));
-    const roster: DecideRoster = { devices: () => [hex(A.deviceId)], isKnown: (d) => d === hex(A.deviceId), isRemoved: () => false, removalsOf: () => [] };
+    const roster: DecideRoster = { devices: () => [hex(A.deviceId)], isKnown: (d) => d === hex(A.deviceId), isRemoved: () => false };
     const dec = decide(CHAT, [claim, takeover], roster);
     expect(dec.parked).toEqual([takeover.idHex]);                              // held, never applied
     expect(Object.values(dec.versions).filter((v) => v.tail).length).toBe(0);  // and it has no version row of its own
@@ -41,7 +41,7 @@ describe('the chat list never hides what a device holds', () => {
 
   it('a chat known only from control entries (nothing copied here yet) is listed too, with no lines', async () => {
     const claim = parse(makeEntry(A, CHAT, { kind: 'claim', host: A.deviceId, ranHere: A.deviceId, head: { segment: 0, lines: 6, hash: 'ab'.repeat(32) } }, [], 1));
-    const roster: DecideRoster = { devices: () => [hex(A.deviceId)], isKnown: () => true, isRemoved: () => false, removalsOf: () => [] };
+    const roster: DecideRoster = { devices: () => [hex(A.deviceId)], isKnown: () => true, isRemoved: () => false };
     const dec = decide(CHAT, [claim], roster);
     const rows = await listChats({
       control: { decision: async () => dec, chats: async () => [CHAT] },
@@ -53,7 +53,7 @@ describe('the chat list never hides what a device holds', () => {
 
   it('of two copies the one announced as longer is the main row on every device, whatever each device holds so far', async () => {
     const claim = parse(makeEntry(A, CHAT, { kind: 'claim', host: A.deviceId, ranHere: A.deviceId, head: { segment: 0, lines: 6, hash: 'ab'.repeat(32) } }, [], 1));
-    const roster: DecideRoster = { devices: () => [hex(A.deviceId)], isKnown: () => true, isRemoved: () => false, removalsOf: () => [] };
+    const roster: DecideRoster = { devices: () => [hex(A.deviceId)], isKnown: () => true, isRemoved: () => false };
     const dec = decide(CHAT, [claim], roster);
     const w1 = Buffer.alloc(16, 1); const w2 = Buffer.alloc(16, 2);
     // this device holds 4 lines of copy 1 (announced 4) and 3 lines of copy 2, which a peer announces as 20: copy 2 is the longer one even though fewer lines are held here

@@ -93,7 +93,7 @@ describe('direct path: frames with no relay', () => {
 describe('direct path: who may connect (security MUST 7, threat model W-2/W-3/R-2)', () => {
   it('a machine that holds no secret is refused: it gets zero bytes back and never becomes a peer', async () => {
     const w = await mk(['A', 'B'], { connect: true });
-    const stranger = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, newSetSecret()]]), signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true });
+    const stranger = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, newSetSecret()]]), currentLabel: () => 1, signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true });
     await stranger.start();
     stranger.dial('127.0.0.1', w.devs.A.direct.port);
     // settle: the attempt fails; nothing may ever connect
@@ -119,7 +119,7 @@ describe('direct path: who may connect (security MUST 7, threat model W-2/W-3/R-
   it('CONTROL (the test can fail): with the roster check switched off the same outsider IS answered, so the two tests above prove the check', async () => {
     const w = await mk(['A', 'B']);
     const outsider = generateIdentity();
-    const lax = new DirectCarrier({ identity: w.devs.A.id, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => (d.equals(outsider.deviceId) ? outsider.signKey : undefined) /* the roster check switched off: accepts the outsider */, bindHosts: ['127.0.0.1'], allowLoopback: true });
+    const lax = new DirectCarrier({ identity: w.devs.A.id, secrets: () => new Map([[1, secret]]), currentLabel: () => 1, signKeyFor: (d) => (d.equals(outsider.deviceId) ? outsider.signKey : undefined) /* the roster check switched off: accepts the outsider */, bindHosts: ['127.0.0.1'], allowLoopback: true });
     await lax.start();
     const ini = new Initiator({ identity: outsider, signKeyFor: () => outsider.signKey }, secret, Date.now());
     const heard: Buffer[] = [];
@@ -158,9 +158,9 @@ describe('direct path: who may connect (security MUST 7, threat model W-2/W-3/R-
 
 describe('direct path: only private addresses, only when switched on (threat model W-5)', () => {
   it('a public, wildcard or VPN address never gets a listener', async () => {
-    const c = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: ['0.0.0.0', '8.8.8.8', '100.64.1.1', '127.0.0.1'] });
+    const c = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), currentLabel: () => 1, signKeyFor: () => undefined, bindHosts: ['0.0.0.0', '8.8.8.8', '100.64.1.1', '127.0.0.1'] });
     const logs: string[] = [];
-    const c2 = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: ['0.0.0.0', '8.8.8.8', '100.64.1.1'], allowLoopback: true, log: (e) => logs.push(e) });
+    const c2 = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), currentLabel: () => 1, signKeyFor: () => undefined, bindHosts: ['0.0.0.0', '8.8.8.8', '100.64.1.1'], allowLoopback: true, log: (e) => logs.push(e) });
     await c.start(); await c2.start();
     expect(c.port).toBe(0); // loopback is refused too unless a TEST says so
     expect(c2.port).toBe(0);
@@ -168,7 +168,7 @@ describe('direct path: only private addresses, only when switched on (threat mod
     await c.stop(); await c2.stop();
   });
   it('nothing starts unless the mesh is on, in test mode, AND YOUCODED_MESH_DIRECT=1', async () => {
-    const opts = { identity: generateIdentity(), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true };
+    const opts = { identity: generateIdentity(), secrets: () => new Map([[1, secret]]), currentLabel: () => 1, signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true };
     for (const [sw, env] of [[{ on: false, testMode: false }, {}], [{ on: true, testMode: false }, { YOUCODED_MESH_DIRECT: '1' }], [{ on: true, testMode: true }, {}], [{ on: true, testMode: true }, { YOUCODED_MESH_DIRECT: '0' }], [{ on: false, testMode: true }, { YOUCODED_MESH_DIRECT: '1' }]] as const) {
       expect(directAllowed(sw, env)).toBe(false);
       expect(await startDirect({ switch: sw, env, carrier: opts })).toBeNull();
@@ -423,7 +423,7 @@ describe('direct path: discovery', () => {
     const discs = names.map((n) => { const d = new UdpDiscovery({ socket: mkSock, interfaces: () => ['127.0.0.1'], everyMs: 50, allowLoopback: true }); return { n, d }; });
     // (stranger: a different secret, announcing on the same bus)
     const strangerSock = mkSock();
-    const stranger = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, newSetSecret()]]), signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true, discovery: new UdpDiscovery({ socket: () => strangerSock, interfaces: () => ['127.0.0.1'], everyMs: 50, allowLoopback: true }) });
+    const stranger = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, newSetSecret()]]), currentLabel: () => 1, signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true, discovery: new UdpDiscovery({ socket: () => strangerSock, interfaces: () => ['127.0.0.1'], everyMs: 50, allowLoopback: true }) });
     await stranger.start();
     for (const { n, d } of discs) {
       const dev = w.devs[n];
@@ -436,7 +436,7 @@ describe('direct path: discovery', () => {
   });
   it('a fixed address list (the rig/config input) connects without any announcement', async () => {
     const w = await mk(['A', 'B']);
-    const a = new DirectCarrier({ identity: w.devs.A.id, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => w.devs.A.roster.signKeyFor(d), bindHosts: ['127.0.0.1'], allowLoopback: true, discovery: new ManualPeers([{ host: '127.0.0.1', port: w.devs.B.direct.port }], 50) });
+    const a = new DirectCarrier({ identity: w.devs.A.id, secrets: () => new Map([[1, secret]]), currentLabel: () => 1, signKeyFor: (d) => w.devs.A.roster.signKeyFor(d), bindHosts: ['127.0.0.1'], allowLoopback: true, discovery: new ManualPeers([{ host: '127.0.0.1', port: w.devs.B.direct.port }], 50) });
     await a.start();
     await vi.waitFor(() => expect(a.hasPeer(w.devs.B.hex)).toBe(true));
     await a.stop();
@@ -502,8 +502,8 @@ describe('direct path: hostile callers, dropped connections and removed devices'
     const older = newSetSecret(); const newer = newSetSecret();
     const keys = (d: Buffer): Buffer | undefined => (d.equals(a.deviceId) ? a.signKey : d.equals(b.deviceId) ? b.signKey : undefined);
     const mine = new Map([[1, older]]);
-    const A = new DirectCarrier({ identity: a, secrets: () => new Map([[1, older], [2, newer]]), signKeyFor: keys, bindHosts: ['127.0.0.1'], allowLoopback: true, limits: { dialRetryMs: 1 } });
-    const B = new DirectCarrier({ identity: b, secrets: () => mine, signKeyFor: keys, bindHosts: ['127.0.0.1'], allowLoopback: true, limits: { dialRetryMs: 1 } });
+    const A = new DirectCarrier({ identity: a, secrets: () => new Map([[1, older], [2, newer]]), currentLabel: () => 2, signKeyFor: keys, bindHosts: ['127.0.0.1'], allowLoopback: true, limits: { dialRetryMs: 1 } });
+    const B = new DirectCarrier({ identity: b, secrets: () => mine, currentLabel: () => (mine.has(2) ? 2 : 1), signKeyFor: keys, bindHosts: ['127.0.0.1'], allowLoopback: true, limits: { dialRetryMs: 1 } });
     await A.start(); await B.start();
     B.dial('127.0.0.1', A.port);
     // settle: refused, nothing connects
@@ -559,7 +559,7 @@ describe('direct path: the wifi changes (review N1)', () => {
   it('N1: when the usable addresses change, the listener moves to the new ones (and leaves the old) with no restart', async () => {
     let hosts = ['127.0.0.1'];
     const a = generateIdentity();
-    const c = new DirectCarrier({ identity: a, secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: () => hosts, allowLoopback: true, limits: { recheckMs: 50 } });
+    const c = new DirectCarrier({ identity: a, secrets: () => new Map([[1, secret]]), currentLabel: () => 1, signKeyFor: () => undefined, bindHosts: () => hosts, allowLoopback: true, limits: { recheckMs: 50 } });
     const port = await c.start();
     const tryConnect = (host: string): Promise<boolean> => new Promise((r) => { const s = net.connect({ host, port }); s.on('connect', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
     expect(await tryConnect('127.0.0.1')).toBe(true);
@@ -569,7 +569,7 @@ describe('direct path: the wifi changes (review N1)', () => {
     expect(await tryConnect('127.0.0.1')).toBe(false);
     await c.stop();
   });
-  const carrierOn = (hosts: () => string[]) => new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: hosts, allowLoopback: true, limits: { recheckMs: 50 } });
+  const carrierOn = (hosts: () => string[]) => new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), currentLabel: () => 1, signKeyFor: () => undefined, bindHosts: hosts, allowLoopback: true, limits: { recheckMs: 50 } });
   const reachable = (host: string, port: number): Promise<boolean> => new Promise((r) => { const s = net.connect({ host, port }); s.on('connect', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
   it.runIf(process.platform === 'linux')('N1 (review): an address that could not be bound is tried again, with a pause, until it works', async () => {
     let hosts = ['127.0.0.1'];
@@ -601,5 +601,14 @@ describe('direct path: the wifi changes (review N1)', () => {
     await c.stop(); await r;
     expect(await reachable('127.0.0.2', port)).toBe(false);
     expect(await reachable('127.0.0.1', port)).toBe(false);
+  });
+});
+
+// WHY: a device can still hold older secrets, and their labels are numbers derived from hashes. Picking the highest number could pick an old one, and then
+// two devices of one set could not open a same-wifi link at all.
+describe('the same-wifi door uses the current secret', () => {
+  it('a device that holds an older secret with a higher label still connects', async () => {
+    const w = await world(['A', 'B'], { oldSecrets: (n) => (n === 'A' ? [[9999, newSetSecret()]] : []) });
+    try { await w.connectAll(); expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(true); } finally { await w.stop(); }
   });
 });

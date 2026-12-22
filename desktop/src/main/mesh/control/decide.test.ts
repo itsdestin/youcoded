@@ -7,7 +7,7 @@ import { RosterVerifier, makeAddEntry, makeGenesisEntry, makeRemoveEntry, encode
 import { ControlRefused, makeEntry, openEntry, readStored, type NewEntry } from './entries';
 import { decide, type Decision } from './decide';
 import { noticesFor } from './notices';
-import { rosterView, makeHeld } from './roster-view';
+import { rosterView } from './roster-view';
 import type { ParsedEntry } from './fold';
 
 const CHAT = 'synthetic:chat';
@@ -18,13 +18,13 @@ const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 const H = (s: string): string => sha('hash:' + s);
 
 /** A roster of the given devices (first one is the genesis), and the entries so tests can remove devices. */
-function roster(devs: DeviceIdentity[], removals: Array<{ by: DeviceIdentity; target: DeviceIdentity; held: Record<string, { lastEntry: string | null; backed?: string[] }> }> = []) {
+function roster(devs: DeviceIdentity[], removals: Array<{ by: DeviceIdentity; target: DeviceIdentity }> = []) {
   const v = new RosterVerifier(); const list: SignedEntry[] = [];
   const push = (e: SignedEntry): void => { v.add(e); list.push(e); };
   push(makeGenesisEntry(devs[0], 'a', 'test', 1));
   for (const d of devs.slice(1)) push(makeAddEntry(devs[0], { name: 'x', platform: 'test', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(list, devs[0].deviceId), 2));
-  for (const r of removals) push(makeRemoveEntry(r.by, r.target.deviceId, seenForNextEntry(list, r.by.deviceId), 3, makeHeld(r.held)));
-  return { verifier: v, view: rosterView(v, list) };
+  for (const r of removals) push(makeRemoveEntry(r.by, r.target.deviceId, seenForNextEntry(list, r.by.deviceId), 3, {}));
+  return { verifier: v, view: rosterView(v) };
 }
 
 /** Builds entries for a chat, each citing exactly what its author is told it had seen (so tests make concurrent entries on purpose). */
@@ -219,30 +219,33 @@ describe('order, duplication, the roster', () => {
     const late = decide(CHAT, l.all, roster([A, B, C, D]).view);
     expect(late.parked).toEqual([]); expect(late.control.title).toBe('from D');
   });
-  it('an entry by a removed device is void unless inside the cut-off', () => {
-    const l = new Log(); const c = l.mk(A, claim(A)); const keep = l.mk(B, { kind: 'renamed', title: 'kept' }, [c]); const lost = l.mk(B, { kind: 'renamed', title: 'beyond' }, [keep]);
-    const r = roster([A, B, C], [{ by: A, target: B, held: { [CHAT]: { lastEntry: keep.idHex } } }]);
-    const d = decide(CHAT, l.all, r.view);
-    expect(d.void).toEqual([lost.idHex]); expect(d.control.title).toBe('kept');
+  // WHY (2026-12-22): an ordinary removal writes no list of what the removed device had handed over, so "void unless listed" voided everything it ever
+  // wrote: its chats lost their titles and owner, and a device paired later saw empty chats. What a member device holds counts; what a removed device
+  // writes AFTERWARDS is stopped where it arrives (service.ts accepts entries only from current devices).
+  it('what a removed device handed over before its removal still counts: titles, its claim, and it is not pending', () => {
+    const l = new Log(); const c = l.mk(B, claim(B)); l.mk(B, { kind: 'renamed', title: 'Tax plan' }, [c]);
+    const d = decide(CHAT, l.all, roster([A, B, C], [{ by: A, target: B }]).view);
+    expect(d.control.title).toBe('Tax plan');
+    expect(mainOf(d)).toMatchObject({ hostEntry: c.idHex, host: null, hostRemoved: id(B), pending: false });
+    expect(d.takeover).toBe('none');
   });
-  it('a remaining device that holds the later entry can witness it back in (a witness extends the cut-off)', () => {
-    const l = new Log(); const c = l.mk(A, claim(A)); const keep = l.mk(B, { kind: 'renamed', title: 'kept' }, [c]); const later = l.mk(B, { kind: 'renamed', title: 'later' }, [keep]);
-    const base = roster([A, B, C], [{ by: A, target: B, held: { [CHAT]: { lastEntry: keep.idHex } } }]);
-    const rv = base.view; const rem = rv.removalsOf(id(B))[0];
-    const withWitness = { ...rv, removalsOf: (d: string) => rv.removalsOf(d).map((x) => (x.id === rem.id ? { ...x, witnesses: [{ device: id(C), held: { [CHAT]: { lastEntry: later.idHex, backed: [] } } }] } : x)) };
-    expect(decide(CHAT, l.all, withWitness).control.title).toBe('later');
-  });
-  it('a host entry signed by a removed device that no remaining device vouches for is UNBACKED: not a candidate', () => {
-    const l = new Log(); const c = l.mk(B, claim(B));
-    const unvouched = roster([A, B, C], [{ by: A, target: B, held: { [CHAT]: { lastEntry: c.idHex, backed: [] } } }]);
-    expect(decide(CHAT, l.all, unvouched.view)).toMatchObject({ unbacked: [c.idHex] });
-    expect(mainOf(decide(CHAT, l.all, unvouched.view)).hostEntry).toBeNull();
-    const vouched = roster([A, B, C], [{ by: A, target: B, held: { [CHAT]: { lastEntry: c.idHex, backed: [c.idHex] } } }]);
-    expect(decide(CHAT, l.all, vouched.view).unbacked).toEqual([]);
+  it('a split where one side was written by a device since removed never stays pending: both stand until a relation says otherwise', () => {
+    const l = new Log(); const c = l.mk(A, claim(A));
+    const t1 = l.mk(B, takeover(B, [c], 4), [c]); const t2 = l.mk(C, takeover(C, [c], 6), [c]);
+    const before = decide(CHAT, l.all, roster([A, B, C]).view);
+    expect(before.takeover).toBe('pending');
+    const gone = roster([A, B, C], [{ by: A, target: B }]).view;
+    const d = decide(CHAT, l.all, gone);
+    expect(d.takeover).toBe('settled');
+    expect(Object.values(d.versions).filter((v) => !v.tail).map((v) => v.hostEntry).sort()).toEqual([t1.idHex, t2.idHex].sort());
+    // a relation written later (the longer side's host compared the lines) still merges them
+    l.mk(C, relation(t1, t2, true), [t1, t2]);
+    const merged = decide(CHAT, l.all, gone);
+    expect(Object.values(merged.versions).filter((v) => !v.tail).map((v) => v.hostEntry)).toEqual([t2.idHex]);
   });
   it('mutual removal is the roster\'s answer (first-admitted stays); decide just follows it', () => {
     const l = new Log(); l.mk(A, claim(A));
-    const r = roster([A, B, C], [{ by: A, target: B, held: {} }, { by: B, target: A, held: {} }]);
+    const r = roster([A, B, C], [{ by: A, target: B }, { by: B, target: A }]);
     const d = decide(CHAT, l.all, r.view);
     expect(d.members[id(A)]).toBe('member'); expect(d.members[id(B)]).toBe('removed');
   });
