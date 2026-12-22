@@ -5,6 +5,15 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // The message box's "@" file list and the card a very long paste becomes.
+  chat('chat/at-files', 'view'),
+  { ...chat('chat/at-files/typed', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/none', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/typed#phone', 'view', 'narrow'), mark: 'chat/at-files', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted', 'view'), session: 'wb-1' },
+  { ...chat('chat/pasted#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted-open', 'dialog'), session: 'wb-1' },
+  { ...chat('chat/pasted-open#phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // Read aloud part-way through (readAloudDemo).
   { ...chat('chat#read-aloud', 'view'), session: 'wb-1', params: { readAloudDemo: '1' } },
   // Other Read aloud states (tts-mock.ts).
@@ -43,6 +52,9 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'] },
   { ...chat('chat#wf-run', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat/workflow', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' } },
+  // Typeset formulas (fixtures/bubbles/maths.jsonl): inline, display, in a table, a wide one and a broken one.
+  { ...chat('chat#maths', 'view'), session: 'wb-2', params: { seed: 'bubbles-maths' }, waitMs: 1500 },
+  { ...chat('chat#maths-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-maths' }, viewport: { width: 390, height: 844 }, waitMs: 1500 },
   { ...chat('chat#wf-approve', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc' } }, // opens by itself: a click would fold it
   { ...chat('chat#wf-run-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', platform: 'android' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat#session-messages-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-session-messages-cc' }, open: ['Sent 3 messages to other sessions'] },
@@ -177,6 +189,12 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/session-context#antigravity-global', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
   { ...chat('chat/session-context#antigravity-global-lower', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 4 }] },
   { ...chat('chat/session-context#antigravity-project', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
+  // The every-project file (`?yours=`) and the `.claude` folder lists.
+  ...(['none', 'unreadable', 'short'] as const).map((k) => ({ ...chat(`chat/session-context#yours-${k}`, 'dialog'), session: 'wb-2', params: { yours: k }, open: [{ do: 'click' as const, target: { role: 'tab', label: 'Global context' } }] })),
+  { ...chat('chat/session-context#yours-none-phone', 'dialog', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { yours: 'none' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
+  { ...chat('chat/session-context#folders', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 3 }] },
+  { ...chat('chat/session-context#folders-project', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
+  { ...chat('chat/session-context#folders-phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
   chat('chat/quit-sessions', 'dialog'),
   { ...chat('chat/quit-sessions#update', 'dialog'), params: { quitReason: 'update' } },
   // localStorage is unwritten in a fresh photo tab, so every warning is unacknowledged.

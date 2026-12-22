@@ -1626,7 +1626,7 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
 
   it('re-showing the setup wizard marks setup complete first, so it cannot strand an established install', () => {
     const main = read('src', 'main', 'launch-chores.ts'); // createLateFirstRun, used by both boot files
-    const i = main.indexOf("forceStep('AUTHENTICATE')");
+    const i = main.indexOf("forceStep('AUTHENTICATE'");
     expect(i, 'the wizard is no longer re-shown - update this guard').toBeGreaterThan(0);
     // Completion must be marked before forceStep('AUTHENTICATE') writes the state isFirstRun() reads, or closing without
     // signing in re-runs the installers on a working install with no way out.

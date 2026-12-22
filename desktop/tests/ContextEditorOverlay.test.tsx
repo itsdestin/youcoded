@@ -20,7 +20,7 @@ it('omits the project-file metadata row but retains its plain edit explanation',
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('Project instructions.');
   expect(dialog.textContent).not.toContain('4.1 KB');
-  const explanation = screen.getByText(/Editing this changes how Claude behaves/).closest('div')!;
+  const explanation = screen.getByText(/Editing this changes how your assistant behaves/).closest('div')!;
   expect(explanation.className).not.toContain('bg-inset');
 });
 it('keeps the global-file metadata and warning untouched', () => {

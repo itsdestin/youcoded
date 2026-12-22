@@ -10,7 +10,10 @@ import type { ModelManager } from '../models/model-manager';
 import type { DownloadProgress } from '../../shared/model-manager-types';
 import { IPC } from '../../shared/backend-contract';
 import { firstRunStateDir, markSetupCompleted } from '../first-run';
-import { clearSetupDownload, computeSetupDownloadStatus, pickSuggestedModel, readSetupDownload } from '../first-run-local';
+import {
+  clearSetupDownload, computeSetupDownloadStatus, ensureSetupRunner, isStaleSetupDownload, pickSuggestedModel,
+  readSetupDownload, setupRunnerError,
+} from '../first-run-local';
 import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -35,10 +38,15 @@ let native: NativeBinding | null = null;
 let wizard: ManagerBinding | null = null;
 /** Progress of the setup download, per model file, for the band's rate and minutes-left. */
 const setupLive = new Map<string, { latest: DownloadProgress; first: { at: number; bytes: number } }>();
+/** When this launch bound setup: a download recorded before it is not one still starting. */
+let launchedAt = Date.now();
 
 /** Called once by registerIpcHandlers with what it builds (providers, engine, models, deps). */
 export function bindFirstRunNative(next: NativeBinding): void {
   native = next;
+  launchedAt = Date.now();
+  // Quitting or losing the network during setup can leave the model here and no runner: try again now.
+  if (readSetupDownload(firstRunStateDir())) void ensureSetupRunner(next.nativeDeps.engine);
   // The band reads this after setup, so the listener is registered on every launch.
   next.modelManager.on('download-progress', (p: DownloadProgress) => {
     const key = `${p.repo}::${p.quant}`;
@@ -117,6 +125,13 @@ export const firstRunChannels: MainChannelDef[] = [
       manager()?.skip();
     },
   }),
+  defineChannel({
+    name: IPC.FIRST_RUN_CONTINUE_WITHOUT_GIT, kind: 'handle', desktopOnly: true,
+    handler: async () => {
+      try { await manager()?.continueWithoutGit(); }
+      catch (e) { log('ERROR', 'FirstRun', 'Continue without Git failed', { error: String(e) }); }
+    },
+  }),
   // The wizard's suggestion for this computer's memory, from the curated list.
   defineChannel({
     name: IPC.FIRST_RUN_LOCAL_SETUP, kind: 'handle', desktopOnly: true,
@@ -144,23 +159,25 @@ export const firstRunChannels: MainChannelDef[] = [
     name: IPC.FIRST_RUN_LOCAL_DOWNLOAD, kind: 'handle', desktopOnly: true,
     handler: async () => {
       try {
-        const { providerRegistry, claudeAccount, engineManager } = nativeDeps();
+        const { providerRegistry, claudeAccount, engineManager, nativeDeps: { engine } } = nativeDeps();
         const dir = firstRunStateDir();
         const record = readSetupDownload(dir);
         if (!record) return null;
         const [providers, claude, installed] = await Promise.all([
           providerRegistry.list().catch(() => []),
           claudeAccount.status().catch(() => ({ state: 'unknown' as const })),
-          engineManager.installedModels().catch(() => []),
+          engineManager.installedModels().catch(() => null),
         ]);
         const otherUsable = providers.some((p) => p.ready && p.id !== 'local') || claude.state === 'signed-in';
+        const live = setupLive.get(`${record.repo}::${record.quant}`) ?? null;
+        const stale = isStaleSetupDownload({ record, live: live?.latest ?? null, installed, launchedAt });
         const status = computeSetupDownloadStatus({
-          record, otherUsable, installed, now: Date.now(),
-          live: setupLive.get(`${record.repo}::${record.quant}`) ?? null,
+          record, otherUsable, live, installed: installed ?? [], now: Date.now(),
+          runner: { installed: engine.installed(), error: setupRunnerError() },
         });
-        // Finished, or no longer the only way to answer: the band never returns for it.
-        if (otherUsable || status?.state === 'done') clearSetupDownload(dir);
-        return status?.state === 'done' ? null : status;
+        // Finished, gone, or no longer the only way to answer: the band never returns for it.
+        if (stale || otherUsable || status?.state === 'done') clearSetupDownload(dir);
+        return stale || status?.state === 'done' ? null : status;
       } catch {
         return null; // a band that cannot be read is a band not shown
       }
@@ -169,12 +186,16 @@ export const firstRunChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.FIRST_RUN_RESUME_LOCAL_DOWNLOAD, kind: 'handle', desktopOnly: true,
     handler: async () => {
-      const { engineManager, modelManager } = nativeDeps();
+      const { engineManager, modelManager, nativeDeps: { engine } } = nativeDeps();
       const record = readSetupDownload(firstRunStateDir());
       if (!record) return;
+      // Not awaited: the band shows its progress, and its failure.
+      void ensureSetupRunner(engine);
       const row = (await engineManager.installedModels())
-        .find((m) => m.repo === record.repo && m.quant === record.quant && m.status === 'unfinished');
-      if (row) await modelManager.resume(row.id);
+        .find((m) => m.repo === record.repo && m.quant === record.quant);
+      if (row?.status === 'complete') return;
+      if (row?.status !== 'unfinished') throw new Error('There is nothing to resume. Download the model again from Settings, Assistant settings.');
+      await modelManager.resume(row.id);
     },
   }),
 ];
