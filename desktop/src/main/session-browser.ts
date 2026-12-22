@@ -544,11 +544,14 @@ async function scanPastSessions(
       // Same resolution as the materialize sweep. Another device's originalPath does not exist here:
       // resuming into it falls back to $HOME and a blank session.
       const resolveLocal = buildLocalProjectResolver();
-      // Each provider has its own folder and slug rule; nothing defaults to Claude's.
-      const transcriptAt = (rec: (typeof records)[number], cwd: string) =>
-        rec.provider === 'antigravity' ? agyJsonlPath(cwd, rec.id)
-          : rec.provider === 'native' ? nativeJsonlPath(cwd, rec.id)
-            : path.join(PROJECTS_DIR, ccProjectSlug(cwd), `${rec.id}.jsonl`);
+      // Native and Antigravity each have their own folder and slug rule.
+      const transcriptAt = (rec: (typeof records)[number], cwd: string): string => {
+        switch (rec.provider) {
+          case 'antigravity': return agyJsonlPath(cwd, rec.id);
+          case 'native': return nativeJsonlPath(cwd, rec.id);
+          default: return path.join(PROJECTS_DIR, ccProjectSlug(cwd), `${rec.id}.jsonl`); // Claude Code's records
+        }
+      };
       // WHY: an awaited access() per record was a third of a warm scan. Most transcripts were listed above, so those
       // answer from memory; the rest are asked many at a time.
       const listed = new Set(seenPaths);
