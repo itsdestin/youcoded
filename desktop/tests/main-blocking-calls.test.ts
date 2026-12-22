@@ -114,7 +114,7 @@ const PROTECTED: Protection[] = [
     kinds: { buildPreviewHTML: 'function' },
     why: 'regenerating a theme preview after a wallpaper edit must not freeze the app' },
   { was: 'no-sync-fs-in-per-session-polls', file: 'status-feed.ts', noBlocking: ['buildStatusData'], kinds: { buildStatusData: 'function' } },
-  { was: 'no-sync-fs-in-per-session-polls', file: 'ipc-handlers.ts',
+  { was: 'no-sync-fs-in-per-session-polls', file: 'claude-topic-watch.ts',
     noBlocking: ['readTopicFile', 'startPolling', 'attachTopicWatch'],
     kinds: { readTopicFile: 'function', startPolling: 'function', attachTopicWatch: 'function' },
     why: 'per-session timers (status every 10 s, topic every 2 s) for every open session' },

@@ -31,6 +31,7 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { readTranscriptPage } from './transcript-page';
 import { createStatusFeed } from './status-feed';
+import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // Native runtime (platform roadmap Phase 1 Plan A) — the first-party harness
 // stack: provider CRUD + key management, model catalog, and the live-session
@@ -153,7 +154,6 @@ import { noteTranscriptEvent, noteSessionStarted, noteSessionEnded,
   buildLocalProjectResolver, emitConversationMetaChanged,
   pinHandoffDestination, publishStoppedHandoff, syncPublishedHandoff,
   importConfirmedHandoff, resolveHandoffProject, resolveSavedHandoffProject, HANDOFF_SYNC_TIMEOUT_MS,
-  mutateNamingRecord,
   resolveSessionName,
   setManualSessionName,
 } from './conversations/service';
@@ -1632,141 +1632,10 @@ export function registerIpcHandlers(
     windowRegistry?.emit('changed');
   }
 
-  // Async (2026-09-16 C5): the polling fallback below read this synchronously
-  // every 2 s for every session that fell into it — which was every session,
-  // because the topic file rarely exists when the session starts.
-  async function readTopicFile(claudeSessionId: string): Promise<string | null> {
-    try {
-      const content = (await fs.promises.readFile(path.join(topicDir, `topic-${claudeSessionId}`), 'utf8')).trim();
-      return content || null;
-    } catch {
-      return null;
-    }
-  }
-
-  const pendingWatchers = new Set<string>();
-
-  /**
-   * Apply a topic the Auto-Title hook wrote. The hook asks the conversation's
-   * OWN model, in-session, so this is the free naming lane for Claude Code —
-   * but it is still automatic naming, so it goes through the same ownership
-   * gate and the same persist-then-paint order as everything else.
-   */
-  async function applyTopic(desktopId: string, claudeId: string, topic: string): Promise<void> {
-    try {
-      const applied = await applyAutomaticTitle(desktopId, claudeId, 'claude', topic);
-      // Recorded even when REFUSED (the user owns the name). This map's job is
-      // "have I already dealt with this exact topic string" — not "did I paint
-      // it". The polling fallback re-reads every 2s, so a refused topic left
-      // unrecorded meant an ownership read plus a conflict-directory scan every
-      // two seconds, per manually-named session, for the life of the session.
-      lastTopics.set(desktopId, topic);
-      if (!applied) return;
-      // A topic that landed is also a completed review: advance the cursor so
-      // the next ask is the next SCHEDULED one. (applyAutomaticTitle already
-      // recorded the name itself.)
-      await mutateNamingRecord('claude', claudeId, (cur) => ({
-        ...cur, reviewed: Math.max(cur.reviewed, cur.replies),
-      }));
-    } catch { /* best-effort: the next topic write retries */ }
-  }
-
-  function startWatching(desktopId: string, claudeId: string) {
-    if (topicWatchers.has(desktopId) || pendingWatchers.has(desktopId)) return;
-    pendingWatchers.add(desktopId);
-
-    // Read initial value
-    void readTopicFile(claudeId).then((initial) => {
-      // Torn down (a /clear remap or exit) while the read was in flight: the
-      // topic belongs to a session id this desktop id no longer maps to.
-      if (!topicWatchers.has(desktopId)) return;
-      if (initial && initial !== 'New Session') {
-        // lastTopics is set only if the title was actually APPLIED. A topic
-        // refused because the user owns the name must stay un-recorded, or a
-        // later Use-automatic-name would find it "unchanged" and never repaint.
-        void applyTopic(desktopId, claudeId, initial);
-      }
-    });
-
-    attachTopicWatch(desktopId, claudeId);
-  }
-
-  /** Prefer fs.watch for efficiency; fall back to polling if watch fails
-   *  (e.g., on network filesystems or platforms with limited inotify), or when
-   *  the file does not exist yet — the poll upgrades back to a watch once it does. */
-  function attachTopicWatch(desktopId: string, claudeId: string) {
-    const topicFilePath = path.join(topicDir, `topic-${claudeId}`);
-    try {
-      const watcher: fs.FSWatcher = fs.watch(topicFilePath, { persistent: false }, (eventType) => {
-        // WHY the rename branch (review, 2026-09-16): the hook's daily prune
-        // deletes topic files older than 30 days and recreates them on a new
-        // inode; Linux reports that as 'rename' and the old watch goes dead
-        // without an 'error'. Fall back to the poll, which re-attaches a watch
-        // the moment the file reads again.
-        if (eventType === 'rename') {
-          watcher.close();
-          if (topicWatchers.get(desktopId) === watcher) { topicWatchers.delete(desktopId); startPolling(desktopId, claudeId); }
-          return;
-        }
-        void readTopicFile(claudeId).then((topic) => {
-          if (topicWatchers.get(desktopId) !== watcher) return; // torn down or replaced mid-read
-          if (topic && topic !== 'New Session' && topic !== lastTopics.get(desktopId)) {
-            void applyTopic(desktopId, claudeId, topic);
-          }
-        });
-      });
-      watcher.on('error', () => {
-        // File may not exist yet — fall back to polling
-        watcher.close();
-        if (topicWatchers.get(desktopId) === watcher) topicWatchers.delete(desktopId);
-        startPolling(desktopId, claudeId);
-      });
-      topicWatchers.set(desktopId, watcher);
-      pendingWatchers.delete(desktopId);
-    } catch {
-      // fs.watch not available or file doesn't exist yet — poll instead
-      pendingWatchers.delete(desktopId);
-      startPolling(desktopId, claudeId);
-    }
-  }
-
-  function startPolling(desktopId: string, claudeId: string) {
-    if (topicWatchers.has(desktopId)) return;
-    const interval = setInterval(() => {
-      void readTopicFile(claudeId).then((topic) => {
-        if (topicWatchers.get(desktopId) !== interval) return; // torn down or replaced mid-read
-        if (topic && topic !== 'New Session' && topic !== lastTopics.get(desktopId)) {
-          void applyTopic(desktopId, claudeId, topic);
-        }
-        // WHY upgrade (2026-09-16 C5): the poll used to run for the session's
-        // whole life once it started, because nothing re-tried fs.watch after
-        // the file appeared. Once a read succeeds the file exists, so hand the
-        // session back to the watcher; if that attach fails it falls back here.
-        if (topic !== null && topicWatchers.get(desktopId) === interval) {
-          clearInterval(interval);
-          topicWatchers.delete(desktopId);
-          attachTopicWatch(desktopId, claudeId);
-        }
-      });
-    }, 2000);
-    topicWatchers.set(desktopId, interval);
-  }
-
-  // Tear down the topic + transcript watchers for a desktop session. Shared
-  // by the remap path (CC rotated its session id on /clear) and the
-  // session-exit cleanup — the close()-vs-clearInterval discriminator is
-  // subtle enough that two drifting copies would be a bug factory.
+  const topics = createClaudeTopicWatch({ topicDir, topicWatchers, lastTopics, applyAutomaticTitle });
+  // The topic and transcript watchers of one chat end together: a /clear remap or an exit.
   function teardownSessionWatchers(desktopId: string): void {
-    const watcher = topicWatchers.get(desktopId);
-    if (watcher) {
-      if (typeof (watcher as fs.FSWatcher).close === 'function') {
-        (watcher as fs.FSWatcher).close();
-      } else {
-        clearInterval(watcher as NodeJS.Timeout);
-      }
-      topicWatchers.delete(desktopId);
-      lastTopics.delete(desktopId);
-    }
+    topics.stop(desktopId);
     transcriptWatcher.stopWatching(desktopId);
   }
 
@@ -1858,7 +1727,7 @@ export function registerIpcHandlers(
       // A no-op if `desktopId` isn't tracked yet — this fires for every
       // mapping change, tracked or not.
       welcomeBackStore?.remap(desktopId, claudeId);
-      startWatching(desktopId, claudeId);
+      topics.start(desktopId, claudeId);
 
       // Start watching the transcript file for this session
       const sessionInfo = sessionManager.getSession(desktopId);
