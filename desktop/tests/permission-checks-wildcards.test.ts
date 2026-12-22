@@ -124,6 +124,27 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
 });
 
 describe.runIf(process.platform === 'win32')('PowerShell wildcards', () => {
+  // Its own commands look up a wildcard or `~` even inside quotes; other programs get the text as typed.
+  it.each([
+    ["cat 'C:\\Users\\bob\\.cl*\\*.json'", /^secret-/], ['Get-Content "C:\\Users\\bob\\.ss?\\id_rsa"', /^secret-/], ["cp '~/.docker/config.json' out", /^secret-/], ["gc '.e*'", /^secret-/], ["type 'server.pe?'", /^secret-/],
+    ['Import-Csv "~/.aw*/credentials"', /^secret-/], ['cat \u201c.e*\u201d', /^secret-/], ['cat \u2018.e*\u2019', /^secret-/], ["ls; gc '.en?'", /^secret-/], ["& gc '.en?'", /^secret-/], ["1 | % { gc '.en?' }", /^secret-/], ["1 | % {gc '.en?'}", /^secret-/], ["$x = gc '.en?'", /^secret-/],
+    ["Copy-Item x '~/.youcode?/permissions.json'", /^protected-config/], ["del '~/.youcode?/permissions.json'", /^protected-config/], ["Set-Content '~/.claude/settin*.json' x", /^protected-config/],
+    ["Remove-Item -Recurse '~'", /^removal/], ["Remove-Item -Recurse -Force '~/*'", /^removal/],
+    // A comma makes a list, a colon gives an option its value, and curly quotes are quotes.
+    ['Get-Content .env,package.json', /^secret-/], ['Get-Content "package.json",".en?"', /^secret-/], ['Get-Content "a.txt","C:\\Users\\bob\\.ssh\\id_rsa"', /^secret-/], ['Remove-Item -Recurse -Force "dist","~"', /^removal/],
+    ['Set-Content "x","~/.youcoded/permissions.json" y', /^protected-config/], ['Get-Content -Path:"C:\\Users\\bob\\.ssh\\id_rsa"', /^secret-/], ['Get-Content \u201c.env\u201d', /^secret-/], ['Get-Content "C:\\Users\\bob\\.claude\\*.json"', /^secret-/],
+    ['Set-Content -Encoding utf8 "~/.claude/settin*.json" x', /^protected-config/], ['Select-String -Pattern x -Path ".en?"', /^secret-/], ['Select-String x ".en?"', /^secret-/],
+    // A backslash in double quotes is a folder sign, with or without a wildcard.
+    ['Get-Content "C:\\Users\\bob\\.ssh\\id_rsa"', /^secret-/], ['cat "$HOME\\.ssh\\id_rsa"', /^secret-/], ['Get-Content "C:\\x\\" ; cat "C:\\x\\.env"', /^secret-/], ['git diff --no-index a "C:\\x\\.env"', /^secret-/],
+  ] as const)('inside quotes: %s', (command, floor) => { expect(stop(command)).toMatch(floor); });
+  it.each([
+    "Get-Content 'src\\*.ts'", 'Copy-Item "src\\*" out', "Remove-Item 'dist\\*' -Recurse", 'Get-ChildItem "*.md" -Recurse', "Select-String 'a.*b' src\\*.ts", 'Select-String -Pattern "^export .*" -Path "src\\*.ts"', "Set-Content notes.txt 'fix *all* of [it]?'",
+    'Write-Output "done? *yes*"', "Get-Content '*.json' -Raw", "New-Item 'src\\new.ts'", "cd '~/projects'", "git commit -m 'fix .e* and ~'", 'rg ".e*" src', "Get-Content 'package.json' | ConvertFrom-Json", "Test-Path '~/Documents'",
+    'Get-Content "C:\\work\\app\\package.json"', 'Set-Content "src\\a.ts" "line\\nbreak"', 'cd "C:\\Program Files\\App\\"', 'node "scripts\\build.js" --out "dist\\"', 'Remove-Item "dist\\old.js"',
+    'Get-Content "*.json"', 'Get-Content "src\\*.json"', 'Copy-Item "src\\*.json" backup -Force', 'docker-compose logs "*"', 'ssh-keygen -t ed25519 -f key -N "" -C "*"', 'cross-env NODE_ENV=test jest "src\\.*"', 'golangci-lint run ".\\*"',
+    'Write-Host "**********"', 'Write-Host ".*"', 'Select-String ".*" notes.txt', 'Format-List "*"', 'Select-Object -Property "*"', 'Get-ChildItem -Exclude ".*"', 'Set-Content .gitignore ".env*"', 'Set-Content .gitignore "*.env"',
+    'Remove-Item "dist","out" -Recurse', 'Get-Content a.ts,b.ts', 'cd "~/.config/youcoded"; cat provider-health.json; ls -lat | sed -n 20,60p', '$ignore = ".env",".git"', 'Invoke-RestMethod "https://api.github.com/search?q=*"',
+  ])('everyday, inside quotes: %s', (command) => { expect(stop(command)).toBeUndefined(); });
   it.each(['Get-Content *.json -Raw', 'Copy-Item src\\*.json backup -Force'])('everyday: %s', (command) => { expect(stop(command)).toBeUndefined(); });
   it.each(['Copy-Item x ~\\.youcode?\\permissions.json', 'del ~/.youcode?/permissions.json'])('%s', (command) => { expect(stop(command)).toMatch(/^protected-config/); });
   // `*` also fits hidden names there. One simple command with a plain `*.json` is everyday (below); all of these still ask.
