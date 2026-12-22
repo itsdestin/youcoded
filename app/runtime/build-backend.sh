@@ -26,11 +26,15 @@ TSC="$OUT/tsc"
 rm -rf "$TSC"
 (cd "$DESKTOP" && npx tsc -p . --outDir "$TSC" >/dev/null)
 cp "$DESKTOP/src/main/pty-worker.js" "$TSC/main/pty-worker.js"
+# tsc emits every renderer source; only what the backend require()s is kept.
+node "$DESKTOP/scripts/prune-renderer-tsc.mjs" "$TSC" >/dev/null
 
 rm -rf "$STAGE"; mkdir -p "$STAGE/dist/renderer/data" "$STAGE/scripts"
 cp "$DESKTOP/package.json" "$STAGE/"
 cp -r "$TSC/main" "$TSC/shared" "$STAGE/dist/"
-# A few renderer modules are shared with the backend (the marketplace client, types).
+# The harness evaluator is developer tooling; nothing the phone runs imports it.
+rm -rf "$STAGE/dist/main/harness/eval"
+# A few renderer modules are shared with the backend.
 cp -r "$TSC/renderer/." "$STAGE/dist/renderer/"
 cp "$DESKTOP/src/renderer/data/skill-registry.json" "$STAGE/dist/renderer/data/"
 cp -r "$DESKTOP/hook-scripts" "$STAGE/"

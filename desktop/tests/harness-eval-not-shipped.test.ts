@@ -80,6 +80,11 @@ describe('the harness evaluator does not ship', () => {
     ).toContain('!dist/main/harness/eval/**');
   });
 
+  it('the phone backend leaves it out too', () => {
+    const script = readFileSync(join(DESKTOP, '..', 'app', 'runtime', 'build-backend.sh'), 'utf8');
+    expect(script).toContain('rm -rf "$STAGE/dist/main/harness/eval"');
+  });
+
   it('nothing under src/ outside harness/eval imports from it', () => {
     const files = walk(SRC).filter((f) => !isInsideEval(f));
     assertScopeIsPopulated(files, 300);

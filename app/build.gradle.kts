@@ -280,6 +280,7 @@ val buildBackend = tasks.register<Exec>("buildBackend") {
     inputs.dir(File(repoRoot, "desktop/src/renderer"))
     inputs.file(File(repoRoot, "desktop/package.json"))
     inputs.file(File(repoRoot, "desktop/scripts/install-hooks.js"))
+    inputs.file(File(repoRoot, "desktop/scripts/prune-renderer-tsc.mjs"))
     inputs.file(File(repoRoot, "desktop/tsconfig.json"))
     inputs.file(File(repoRoot, "desktop/package-lock.json"))
     outputs.dir(assetsOut)
