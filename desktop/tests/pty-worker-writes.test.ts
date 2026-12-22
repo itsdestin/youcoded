@@ -220,6 +220,21 @@ describe('the language of a Mac terminal', () => {
   });
 });
 
+// A terminal paste without bracketed-paste mode arrives as lines joined by \r. Claude's chat sends use \n.
+describe('a pasted block of lines that ends in Enter', () => {
+  const block = 'echo one line of a pasted block of commands\r'.repeat(3);
+
+  it.each(['linux', 'win32'])('is written straight through, Enter included (%s)', async (platform) => {
+    const { deliver, writes } = loadWorker(undefined, {}, platform);
+    deliver({ type: 'input', data: block });
+    deliver({ type: 'input', data: 'a' });
+    await drain();
+    expect(writes.join('')).toBe(block + 'a');
+    if (platform === 'linux') expect(writes).toEqual([block, 'a']);
+    else for (const w of writes) expect(Buffer.byteLength(w, 'utf8')).toBeLessThanOrEqual(56);
+  });
+});
+
 describe('pty-worker writes', () => {
   let deliver: (msg: any) => void;
   let writes: string[];

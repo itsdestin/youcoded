@@ -371,6 +371,15 @@ async function handleInput(text) {
     return;
   }
 
+  // A \r inside the body is a raw terminal paste (chat sends join lines with \n): the program echoes it as
+  // separate lines, so the wait below would time out and drop the last Enter. Write it through.
+  if (body.includes('\r')) {
+    trace('RAW_PASTE', `len=${text.length}`);
+    if (process.platform === 'win32') await writeChunked(text); // ConPTY truncates long writes
+    else ptyProcess.write(text);
+    return;
+  }
+
   // Echo-driven submit: `\r` goes alone once the body's tail echoes back. On timeout NEVER write
   // a blind `\r`: a permission or question menu likely has focus and Enter would answer it.
   // The renderer's useSubmitConfirmation retry recovers a lost one.
