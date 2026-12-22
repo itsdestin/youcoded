@@ -26,8 +26,13 @@ const q = (v: string) => JSON.stringify(v);
 const PROBE_L3 = `
 import * as fs from 'fs';
 import { execFileSync } from 'child_process';
-// The needle comes from a TEST-OWNED file, never env or argv: in the control, a `delete`d env var would have
-// L3 search for "undefined" and report everything CLEAN.
+// The needle arrives from a TEST-OWNED file, never from the environment or from
+// argv. WHY that matters: the first draft had L2 read the canary out of its own
+// inherited environment and pass it down, so in the negative control — where the
+// old code's \`delete\` genuinely does clean the child's copy — L2 searched for
+// the string "undefined" and every channel reported CLEAN. The detector looked
+// perfect and measured nothing. Sourcing the needle out-of-band is what makes
+// the control able to fail.
 const [, , needleFile, orchPid, workerPid, keyFilePath] = process.argv;
 const canary = fs.readFileSync(needleFile, 'utf8').trim();
 
