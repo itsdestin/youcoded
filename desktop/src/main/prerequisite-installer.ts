@@ -414,8 +414,22 @@ export function resolveCommand(cmd: string): string {
   return cmd;
 }
 
-// Follows redirects. Exported so tests can drive it with a fake connection.
-export function downloadFile(url: string, dest: string): Promise<void> {
+/** A dropped or stalled connection, or a server's passing 5xx, is tried again; a refusal or a full disk is not. */
+export async function downloadFile(url: string, dest: string, retryDelaysMs: readonly number[] = [1000, 3000]): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await downloadOnce(url, dest); }
+    catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      const final = /^HTTP [1-4]|Too many redirects/.test(e.message) || ['ENOSPC', 'EACCES', 'EPERM', 'EROFS'].includes(e.code ?? '');
+      if (final || attempt >= retryDelaysMs.length) throw err;
+      log('WARN', 'prereq', 'Download failed, trying again', { url, attempt: attempt + 1, error: e.message });
+      await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+    }
+  }
+}
+
+// Follows redirects.
+function downloadOnce(url: string, dest: string): Promise<void> {
   // Give up if the connection goes quiet this long.
   const STALL_MS = 60_000;
   const MAX_REDIRECTS = 5;

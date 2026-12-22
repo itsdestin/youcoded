@@ -235,6 +235,7 @@ export class FirstRunManager extends EventEmitter {
       if (!disk.sufficient) {
         this.updateState({
           lastError: `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`,
+          stopReason: 'disk',
         });
         this.noteSetupFailure('disk');
         this.running = false;
@@ -396,6 +397,7 @@ export class FirstRunManager extends EventEmitter {
         });
         this.updateState({
           lastError: `Failed to install ${label}: ${result.error}`,
+          stopReason: await this.offlineReason(),
         });
         log('ERROR', 'first-run', `${label} installation failed`, {
           error: result.error,
@@ -442,7 +444,7 @@ export class FirstRunManager extends EventEmitter {
         this.updatePrereq('node', { status: 'failed', error: nodeResult.error });
         this.updatePrereq('claude', { status: 'skipped' });
         this.updatePrereq('auth', { status: 'waiting' });
-        this.updateState({ authMode: 'none', lastError: `Failed to install Node.js, which Claude Code needs: ${nodeResult.error}` });
+        this.updateState({ authMode: 'none', lastError: `Failed to install Node.js, which Claude Code needs: ${nodeResult.error}`, stopReason: await this.offlineReason() });
         log('ERROR', 'first-run', 'Node.js install failed', { error: nodeResult.error });
         return { url: null };
       }
@@ -463,9 +465,10 @@ export class FirstRunManager extends EventEmitter {
       let installed: Awaited<ReturnType<typeof installClaude>>;
       try { installed = await installClaude(); } finally { stopProgress(); this.state.claudeInstall = undefined; }
       if (!installed.success) {
+        if (round !== this.authRound) return this.abandonInstall();
         this.updatePrereq('claude', { status: 'failed', error: installed.error });
         this.updatePrereq('auth', { status: 'waiting' });
-        this.updateState({ authMode: 'none', lastError: `Failed to install Claude Code: ${installed.error}` });
+        this.updateState({ authMode: 'none', lastError: `Failed to install Claude Code: ${installed.error}`, stopReason: await this.offlineReason() });
         log('ERROR', 'first-run', 'Claude Code install failed', { error: installed.error });
         return { url: null };
       }
@@ -532,6 +535,18 @@ export class FirstRunManager extends EventEmitter {
     return { url };
   }
 
+
+  private async offlineReason(): Promise<'offline' | undefined> {
+    return (await this.checkInternet().catch(() => true)) ? undefined : 'offline';
+  }
+
+  /** An install that failed after Cancel: put its rows away quietly. */
+  private abandonInstall(): { url: null } {
+    for (const p of this.state.prerequisites) {
+      if (p.status === 'installing' && (p.name === 'claude' || p.name === 'node')) this.updatePrereq(p.name, { status: 'skipped' });
+    }
+    return { url: null };
+  }
 
   private claudeLoginEnded(): void {
     this.authRound++; // stops the status checks
@@ -842,6 +857,7 @@ export class FirstRunManager extends EventEmitter {
   private updateState(updates: Partial<FirstRunState>): void {
     // `lastErrorOffline` describes the current lastError only: any other write to lastError retires it.
     if ('lastError' in updates && !('lastErrorOffline' in updates)) updates = { ...updates, lastErrorOffline: undefined };
+    if ('lastError' in updates && !('stopReason' in updates)) updates = { ...updates, stopReason: undefined };
     Object.assign(this.state, updates);
     this.saveState();
     this.emitState();
