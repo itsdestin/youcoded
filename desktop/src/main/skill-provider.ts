@@ -5,7 +5,7 @@ import os from 'os';
 import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
-import { pluginInstallDir, YOUCODED_PLUGINS_DIR } from './claude-code-registry';
+import { pluginInstallDir } from './claude-code-registry';
 import { folderHash, readGitHead } from './plugin-files';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
 import { reconcileHooks } from './hook-reconciler';
@@ -25,7 +25,7 @@ const CLAUDE_PLUGINS_ROOT = path.join(os.homedir(), '.claude', 'plugins');
 function resolvePluginDir(id: string): string | null {
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
   if (fs.existsSync(topLevel)) return topLevel;
-  const marketplace = path.join(YOUCODED_PLUGINS_DIR, id);
+  const marketplace = pluginInstallDir(id);
   if (fs.existsSync(marketplace)) return marketplace;
   return null;
 }
@@ -293,7 +293,7 @@ export class LocalSkillProvider {
         // The commit actually checked out; the marketplace's update comparison is silent without it.
         ...(result.status === 'installed' && result.commit ? { commit: result.commit } : {}),
         ...(marketplaceEntry.catalog?.sourceTree ? { tree: marketplaceEntry.catalog.sourceTree } : {}),
-        filesHash: folderHash(pluginInstallDir(id)) || undefined,
+        filesHash: (await folderHash(pluginInstallDir(id))) || undefined,
         components: [{
           type: 'plugin',
           // New install location under our Claude Code marketplace root —
@@ -394,7 +394,7 @@ export class LocalSkillProvider {
       // WHY stamps only when files were rewritten: otherwise a no-op clears the Update badge.
       this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit,
         result.status === 'installed' || keptCopy !== undefined || gitUpgradeCommit !== undefined || marketplaceEntry.sourceType === 'local'
-          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: folderHash(installDir) || undefined }
+          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: (await folderHash(installDir)) || undefined }
           : {});
       this.installedCache = null;
       this.onCacheInvalidated();
@@ -717,7 +717,7 @@ export class LocalSkillProvider {
     }
 
     // Clear what a kill mid-upgrade left behind. After the dev guard, so a dev launch never changes the real ~/.claude.
-    sweepStaleUpgradeDirs();
+    await sweepStaleUpgradeDirs();
 
     let index = await this.fetchIndex();
     // Once per process, and only the index cache: a built-in id can stay missing for good, and clearing everything
@@ -833,7 +833,7 @@ export class LocalSkillProvider {
 
       // The pin's plugin.json may (rarely) carry no version; only record one we actually read.
       const landed = readPluginVersion(installDir) ?? available;
-      if (landed) this.configStore.updatePackageVersion(id, landed, undefined, { filesHash: folderHash(installDir) || undefined });
+      if (landed) this.configStore.updatePackageVersion(id, landed, undefined, { filesHash: (await folderHash(installDir)) || undefined });
       this.installedCache = null;
       this.onCacheInvalidated();
       out.push({ id, action: 'upgraded', from: installed ?? undefined, to: available ?? undefined });

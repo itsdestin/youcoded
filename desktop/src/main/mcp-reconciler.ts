@@ -6,6 +6,7 @@ import path from 'path';
 import os from 'os';
 import { isDeepStrictEqual } from 'util';
 import { listInstalledPluginDirs } from './claude-code-registry';
+import { pluginPathAliases } from './plugin-home';
 import { NativeHome } from './native-home';
 import { getSecretStorage } from './providers/secret-storage';
 import { SecretsStore } from './providers/secrets-store';
@@ -356,7 +357,9 @@ export function removePluginMcpServers(pluginDir: string): Promise<string[]> {
     let removed: string[] = [];
     await mutateClaudeJson((claudeJson) => {
       if (!isPlainObject(claudeJson.mcpServers)) return false;
-      removed = removeManifestEntries(claudeJson.mcpServers, { entries, pluginRoot: pluginDir });
+      // Entries written before the plugins moved carry the old address.
+      removed = pluginPathAliases(pluginDir).flatMap((pluginRoot) =>
+        removeManifestEntries(claudeJson.mcpServers as Record<string, unknown>, { entries, pluginRoot }));
       return removed.length > 0;
     });
     return removed;
