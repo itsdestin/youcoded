@@ -12,6 +12,7 @@ import type { OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { CommandProvider } from './command-provider';
 import { startPluginOffSwitch } from './plugin-blocklist';
 import { log } from './logger';
+import { getPageSharingService } from './pages/sharing/sharing-service';
 import { perfMark } from './perf-marks';
 import { runInstallHooksChore, runSettingsChores, startLaunchSettingsRetry } from './launch-settings-chores';
 import { reconcileMcp } from './mcp-reconciler';
@@ -62,7 +63,9 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
     () => skillProvider.getInstalled(),
     () => sessionManager.listSessions()[0]?.cwd ?? null,
   );
-  skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
+  // WHY also pages: a plugin that carries pages was installed or updated, so the pages that came from it are looked
+  // at once more (page-update flags only; nothing is added or deleted).
+  skillProvider.addCacheInvalidationListener(() => { commandProvider.invalidateCache(); void getPageSharingService()?.pluginsChanged(); });
   return commandProvider;
 }
 

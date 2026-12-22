@@ -47,6 +47,29 @@ function happyRoute(method: string, path: string): { status: number; json?: any 
   return { status: 500 };
 }
 
+describe('forkPublish base branch', () => {
+  it('reads the base from, and opens the PR against, the branch it is told (a repo whose default is master)', async () => {
+    const { client, calls } = fakeClient((method, path) => {
+      if (method === 'GET' && path.includes('/git/ref/heads/')) return { status: 200, json: { object: { sha: 'abc' } } };
+      if (path.endsWith('/pulls')) return { status: 201, json: { html_url: 'https://github.com/o/r/pull/9', number: 9 } };
+      return { status: 201, json: {} };
+    });
+    await forkPublish(baseArgs(client, { upstreamRepo: 'itsdestin/wecoded-marketplace', baseBranch: 'master' }));
+    expect(calls.find((c) => c.method === 'GET' && c.path.includes('/git/ref/heads/'))!.path).toBe('/repos/itsdestin/wecoded-marketplace/git/ref/heads/master');
+    expect(calls.find((c) => c.path.endsWith('/pulls'))!.body.base).toBe('master');
+  });
+
+  it('keeps main when no base branch is given (themes)', async () => {
+    const { client, calls } = fakeClient((method, path) => {
+      if (method === 'GET' && path.includes('/git/ref/heads/')) return { status: 200, json: { object: { sha: 'abc' } } };
+      if (path.endsWith('/pulls')) return { status: 201, json: { html_url: 'https://github.com/o/r/pull/9', number: 9 } };
+      return { status: 201, json: {} };
+    });
+    await forkPublish(baseArgs(client));
+    expect(calls.find((c) => c.path.endsWith('/pulls'))!.body.base).toBe('main');
+  });
+});
+
 describe('forkPublish', () => {
   it('happy path: fork → branch from upstream head → upload → PR, body built with the authed login', async () => {
     const { client, calls } = fakeClient(happyRoute);
@@ -144,5 +167,24 @@ describe('extractPRNumber', () => {
   it('parses /pull/<n> and degrades to 0 on junk', () => {
     expect(extractPRNumber('https://github.com/a/b/pull/123')).toBe(123);
     expect(extractPRNumber('nonsense')).toBe(0);
+  });
+});
+
+// Review 1 finding 15: nothing pinned which base branch each caller passes. The two repos differ
+// (wecoded-marketplace's default is `master`, wecoded-themes' is `main`), and a wrong one fails only at publish time.
+describe('forkPublish callers pass the right base branch (review 1 #15)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const src = (f: string) => readFileSync(fileURLToPath(new URL(`../src/main/${f}`, import.meta.url)), 'utf8');
+  const call = (text: string) => text.slice(text.indexOf('forkPublish({'), text.indexOf('forkPublish({') + 400);
+  it('the skill publisher (wecoded-marketplace) passes master', () => {
+    expect(call(src('skill-provider.ts'))).toMatch(/baseBranch:\s*'master'/);
+  });
+  it('the page registry (wecoded-marketplace) passes master', () => {
+    expect(src('pages/sharing/carrier-registry.ts')).toMatch(/REGISTRY_BASE_BRANCH\s*=\s*'master'/);
+    expect(src('pages/sharing/carrier-registry.ts')).toMatch(/baseBranch:\s*REGISTRY_BASE_BRANCH/);
+  });
+  it('the theme publisher (wecoded-themes) relies on the default main, so it passes no other branch', () => {
+    expect(call(src('theme-marketplace-provider.ts'))).not.toMatch(/baseBranch/);
   });
 });

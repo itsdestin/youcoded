@@ -94,6 +94,12 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'pages.list', 'pages.get', 'pages.setPinned', 'pages.setData', 'pages.onChanged',
   // Pages connections.
   'pages.approve', 'pages.removeConnection', 'pages.refresh', 'pages.savedKeys', 'pages.deleteSavedKey',
+  // "Open this website?" and Page settings' site list.
+  'pages.openWebsite', 'pages.forgetOpenSite',
+  // Delete page, and the page's assistant (practice versions).
+  'pages.deletePage', 'pages.assistantChats', 'pages.versions', 'pages.restoreVersion',
+  // A page's files, over a practice home.
+  'pages.files', 'pages.chooseFolder', 'pages.setFolder', 'pages.forgetFile', 'pages.listFolder',
   // Office: files and versions without the add-on or a disk.
   'office.status', 'office.create', 'office.pick', 'office.open', 'office.invoke', 'office.close',
   'office.versions', 'office.restore', 'office.saveCopy',

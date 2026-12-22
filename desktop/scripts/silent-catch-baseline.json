@@ -588,7 +588,9 @@
   },
   "main/ipc-handlers.ts": {
     "startSession": 2,
-    "registerIpcHandlers": 4
+    "registerIpcHandlers": 4,
+    "warmLocalModel": 1,
+    "applyTopic": 1
   },
   "main/kwin-helper.ts": {
     "readSettings": 1,
@@ -778,7 +780,6 @@
     "removeConnection": 1,
     "deleteSavedKey": 1,
     "plaid": 1,
-    "credentialFor": 1,
     "pruneAgainst": 1,
     "broadcastNow": 1,
     "stop": 2

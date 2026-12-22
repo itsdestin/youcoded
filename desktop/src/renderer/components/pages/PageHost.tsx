@@ -1,40 +1,66 @@
-// PageHost: the page view (list beside the framed page). The frame has the same sandbox as
-// HTML previews (`allow-scripts allow-popups allow-forms`, never `allow-same-origin`), so a
-// page cannot script the app. Its srcDoc is fixed at load; theme and data changes are posted
-// in, so a page keeps its state. A pinned button opens a page "focused": same band, no list.
+// PageHost: the page view (list beside the framed page). The frame is sandboxed (`allow-scripts
+// allow-forms`, never `allow-same-origin`), so a page cannot script the app. No `allow-popups`:
+// a page's links and window.open come to the host, which opens an allowed site or asks first. Its
+// document is fixed at load; theme and data changes are posted in, so a page keeps its state. A
+// pinned button opens a page "focused": same band, no list.
 import WallpaperBackdrop from '../WallpaperBackdrop';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useDismissTop, useEscClose } from '../../hooks/use-esc-close';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { onePaneLayout } from '../../device';
-import { isWorkbenchDocument, workbenchScreenFrame } from '../../workbench-mode';
+import { isWorkbenchDocument, isWorkbenchMode, workbenchPageChat, workbenchScreenFrame } from '../../workbench-mode';
+import { ChatIcon } from '../Icons';
+import { PageChatPane } from './PageChatPane';
+import type { PermissionMode } from '../../../shared/types';
+import type { NativePermissionMode } from '../../../shared/permission-types';
+import { usePageAssistant } from './use-page-assistant';
 import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
-import type { PageDocument, PageFetchRequest, PageFetchResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PagesBridge, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
+import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PagesBridge, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
+import { AutomationsView, openAutomationsAt, type AutomationsPhoto } from '../automations/AutomationsView';
+/** The photo-only states of the automation popup (`?autoView=`, screens/pages.ts). */
+const AUTOMATION_PHOTOS: AutomationsPhoto[] = ['runs', 'subscription', 'add-menu', 'new', 'lower', 'lower-open', 'add-folder', 'add-command', 'add-site', 'describe', 'describe-result', 'cap', 'limit', 'delete', 'commands'];
+import { useAutomations, useAutomationsWaiting } from '../automations/use-automations';
+import { handlePageAutomationMessage, postPageAutomations } from './page-automations-host';
+import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 import { HOME_TAB, officeDocFor, previewOfficeComments, previewOfficeTabs, revealInline, selectTab, useOfficeTabs } from '../office/office-store';
 import { OfficeAlerts } from '../office/OfficeAlerts';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
 import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
-import { usePages, setPagePinned, refreshPages } from './use-pages';
-import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
+import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
+import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
+import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
+import { getCapabilities } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
+import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE } from '../wall/use-wall-frame';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
 import { answerPageChats } from './page-chats';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
+// WHY: sharing designs (workbench-only switch; each renders null otherwise).
+import { PageShareButton } from './sharing/PageSharing';
+import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
+// WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
+import { useDrawnTray } from './sharing/share-drawing-tray';
+import { writeComposerDraft } from '../composer-draft-recovery';
+import { AddPageButton } from './sharing/PageAdd';
+import { PageSettingsDialog } from './PageSettings';
+import { PageOpenWebsite } from './PageOpenWebsite';
+import { PageFileChooser, type FileChooserMode } from './PageFileChooser';
+import { CogIcon } from '../project-view/icons';
 import { usePaneGlass } from './use-pane-glass';
 import {
   PAGE_DATA_MESSAGE, PAGE_DATA_SET_MESSAGE, PAGE_ESC_MESSAGE, PAGE_FETCH_MESSAGE, PAGE_FETCH_RESULT_MESSAGE,
   PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
-  PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE,
-  PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
+  PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE, PAGE_FILES_MESSAGE, PAGE_FILES_RESULT_MESSAGE,
+  PAGE_OPEN_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 
@@ -86,7 +112,17 @@ interface PageHostProps {
   projectRoot?: string | null;
   /** App opens the new-session window; false = already open. Absent = refused. */
   onStartSession?: (req: PageStartSessionRequest) => boolean;
+  /** Page settings' Edit in chat, the same as the library's (step 1 review). */
+  onEditPage?: (page: PageSummary) => void;
+  /** The app's open chats (id and name), for the page assistant's title, and to notice its chat was closed. */
+  sessions?: ReadonlyArray<{ id: string; name: string }>;
+  /** A chat's permission mode and its cycle, from App (which owns every session's mode), for the page chat's chip. */
+  chatPermission?: (sessionId: string) => { mode: PermissionMode | NativePermissionMode | 'unknown'; cycle: () => void } | null;
 }
+
+/** The practice app's seeded conversation (?seed=bubbles-page-money-cc; a `-cc` seed fills wb-1), which the workbench's page chat shows:
+ *  it has no real session to start. False in the app and the landing demo (isWorkbenchMode folds away). */
+const WORKBENCH_PAGE_CHAT = 'wb-1';
 
 type Load =
   | { state: 'idle' }
@@ -94,7 +130,15 @@ type Load =
   | { state: 'ready'; page: PageDocument; doc: string }
   | { state: 'failed'; failure: PageLoadFailure };
 
-export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession }: PageHostProps) {
+/** The page's assistant, floating over a page's bottom right (step 3 design, round 3: Destin picked
+ *  floating on a computer too). Its text is compact (page-chat.css), so it is narrower than the buddy's
+ *  larger chat (440px). */
+const PAGE_CHAT_FLOAT_WIDTH = 340;
+
+/** How long a page's further "Open this website?" asks are ignored after a Cancel. */
+const OPEN_QUIET_MS = 30_000;
+
+export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission }: PageHostProps) {
   const dispatch = useArtifactDispatch();
   const open = useArtifactSelector((s) => s.pageViewOpen);
   const pageId = useArtifactSelector((s) => s.openPageId);
@@ -134,15 +178,92 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   useScreenOpen('office/presentation', () => { void previewOfficeTabs(2); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
   useScreenOpen('office/document-comments', () => { previewOfficeComments('document'); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
   useScreenOpen('office/spreadsheet-comments', () => { previewOfficeComments('spreadsheet'); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
+  // Page settings from the band, and the "Open this website?" ask (pages-finish
+  // step 1). Both are about the page on screen.
+  const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
+  const [openAsk, setOpenAskState] = useState<string | null>(null);
+  // WHY a ref too (design review 1, finding 13): "one ask at a time" must hold
+  // between two messages in the same tick, before React has drawn the first.
+  const openAskRef = useRef<string | null>(null);
+  const setOpenAsk = (url: string | null) => { openAskRef.current = url; setOpenAskState(url); };
+  // After a Cancel a page's asks are ignored for a while, so a page cannot raise
+  // the question again the moment the person says no.
+  const quietUntilRef = useRef(new Map<string, number>());
+  // The ask in the photo-only build: the analytics practice page (allowed to reach
+  // YouCoded's service, not GitHub) wanting to open a GitHub address whose end
+  // carries more than a plain link would.
+  // YouCoded's own file chooser (pages-finish step 2), shown to a page used from a
+  // phone's browser; in the photo-only build, on the Budget practice page.
+  const [chooser, setChooser] = useState<FileChooserMode | null>(null);
+  // The page's call the chooser answers: who to tell, and (for Save as) what to write.
+  const chooserCallRef = useRef<{ answer: (r: PageFilesResult) => void; data?: string; encoding?: PageFileEncoding } | null>(null);
+  useScreenOpen('pages/page/file-chooser', () => {
+    const params = new URLSearchParams(isWorkbenchMode() ? location.search : '');
+    // Pictures belong to the Photo board practice page, spreadsheets to Budget.
+    const photos = (params.get('pagesChooserAt') ?? '').startsWith('Pictures');
+    dispatch({ type: 'PAGE_OPENED', pageId: photos ? 'page-photo-board' : 'page-budget' });
+    const types = photos ? ['.jpg', '.png'] : ['.xlsx', '.csv'];
+    setChooser(params.get('pagesChooser') === 'save' ? { kind: 'save', ask: 'ask-1', suggestedName: 'Budget 2026 (October).xlsx', types } : { kind: 'open', ask: 'ask-1', types });
+  });
+  useScreenOpen('pages/page/open-website', () => {
+    dispatch({ type: 'PAGE_OPENED', pageId: 'page-analytics' });
+    setOpenAsk('https://github.com/itsdestin/youcoded/releases/tag/v1.3.2?from=analytics&today=412&month=2186');
+  });
+  // Automations (pages-finish step 4, design stage): the list, a job, its runs, a new one.
+  // At phone width it opens focused, as a pinned button would: the page list would leave it no room.
+  const automationsFocus = () => typeof window !== 'undefined' && window.innerWidth < 640;
+  useScreenOpen('automations', () => dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID, focus: automationsFocus() }));
+  useScreenOpen('automations/first-run', () => dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID }));
+  // One popup screen; its states (`#runs`, `#new`…) pass `autoView` (screens/pages.ts).
+  useScreenOpen('automations/details', () => {
+    const v = new URLSearchParams(location.search).get('autoView');
+    openAutomationsAt(AUTOMATION_PHOTOS.includes(v as AutomationsPhoto) ? (v as AutomationsPhoto) : 'details');
+    dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID, focus: automationsFocus() });
+  });
   useScreenOpen('office/versions', () => { void previewOfficeTabs(0, true); dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID, focus: true }); });
   const summary = pages.find((p) => p.id === pageId) ?? null;
   // Office lists and pins like a page, but its body is OfficeView, not a framed document.
   const isOffice = pageId === OFFICE_PAGE_ID;
+  // Automations is built in the same way (pages-finish step 4, Q-home): its body is AutomationsView.
+  const isAutomations = pageId === AUTOMATIONS_PAGE_ID;
+  const isBuiltinBody = isOffice || isAutomations;
   const officeKept = useOfficeTabs().docs.length > 0;
   const ownPages = pages.filter((p) => p.home.kind !== 'builtin');
   const pinnedCount = pinnedTotal ?? pages.filter((p) => p.pinned).length; // hidden Office pins count too
   // Reload the frame when page.html was rewritten, not when the page saved its own data.
   const htmlStamp = summary?.htmlStamp ?? 0;
+
+  // A page asked to open an address (its link, window.open or youcoded.open).
+  // shared/page-open-rule.ts decides; a screen that cannot open addresses on
+  // this computer (a phone's own browser) always asks, because only a press on
+  // the question lets it open the address itself.
+  const requestOpenRef = useRef<(raw: unknown) => void>(() => {});
+  requestOpenRef.current = (raw) => {
+    if (!summary || !pageId) return;
+    // WHY read here (same test as start-session below): the frame's own activation cannot be read, but a press
+    // inside it activates this window and leaves the frame focused. A timer in the page has neither.
+    const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+    const pressed = !!ua?.isActive && document.activeElement === frameRef.current;
+    const decision = decidePageOpen(raw, summary.connections ?? [], summary.openSites ?? [], pressed);
+    if (decision.action === 'refuse') return;
+    if (decision.action === 'open' && getCapabilities().openExternal) {
+      void pagesBridge()?.openWebsite?.(pageId, decision.url, false, true).then((r) => publishPages(r.pages)).catch(() => {}); // benign: the site still opens; only remembering it failed, so it asks again next time
+      return;
+    }
+    if (openAskRef.current !== null || (quietUntilRef.current.get(pageId) ?? 0) > Date.now()) return;
+    setOpenAsk(decision.url);
+  };
+  // Opening once the person said yes. A phone's own browser opens the address
+  // itself, inside this click (a browser only lets a click open a window), and
+  // main only records "Don't ask again".
+  const confirmOpen = async (url: string, remember: boolean): Promise<string | null> => {
+    const here = getCapabilities().openExternal;
+    if (!here) window.open(url, '_blank', 'noopener,noreferrer');
+    const r = await pagesBridge()?.openWebsite?.(pageId ?? '', url, remember, here);
+    if (!r) return here ? 'Opening addresses is not available here.' : null;
+    publishPages(r.pages);
+    return r.ok ? null : r.message;
+  };
 
   // A change in the list's approvals means disk moved, so re-read the document. The gate
   // itself reads the loaded document, not this.
@@ -162,6 +283,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   // Session-local; not persisted.
   const [railCollapsed, setRailCollapsed] = useState(false);
+  // The page's assistant (pages-finish step 3 design): closed until its round button opens it; the
+  // workbench can open it on load for a picture (workbenchPageChat).
+  const [chatOpen, setChatOpen] = useState(() => workbenchPageChat().openOnLoad);
   // Only a confirmed first run (not loading or error) replaces the list. Office does not count.
   const emptyPages = pageId === null && load.state === 'idle' && loaded && !failed && ownPages.length === 0;
   const asideShown = open && !pageFocus && (!emptyPages || pages.some((p) => p.home.kind === 'builtin'));
@@ -171,9 +295,35 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const frameRef = useRef<HTMLIFrameElement>(null);
   // What the frame holds, to tell an outside change from the echo of its own save.
   const frameDataRef = useRef<string>('null');
+  // WHY a ref beside the value: the message handler below must read the newest list without being rebuilt
+  // (rebuilding it flushes the page's waiting save).
+  const automationJobs = useAutomations().jobs;
+  const automationJobsRef = useRef(automationJobs);
+  automationJobsRef.current = automationJobs;
+  // Put back, as one step:
+  //   before — what the page still has waiting to save is written, so the version kept as "what you had" is whole,
+  //            and from then on the old page's saves are refused;
+  //   after  — the page is loaded afresh from what was put back, whichever of its files changed.
+  // Without this the page's half-second-late save landed on top of the version just put back.
+  const putBackPageRef = useRef<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const beforePutBack = useCallback(async () => {
+    putBackPageRef.current = pageId;
+    if (pageId !== null) await savePageNow(pageId);
+  }, [pageId]);
+  const afterPutBack = useCallback((changed: boolean) => {
+    putBackPageRef.current = null;
+    if (changed) setReloadTick((n) => n + 1);
+  }, []);
   // Refs so the message handler need not re-register (which would flush a pending save).
   const loadedPageRef = useRef<PageDocument | null>(null);
   loadedPageRef.current = load.state === 'ready' ? load.page : null;
+  // The camera profile of one of the loaded page's device lines (step 1b), read from the
+  // document the gate read. Stable for the life of the host, like the bridge.
+  const videoProfileOf = useRef((connection: string) => {
+    const c = loadedPageRef.current?.connections?.find((x) => x.id === connection);
+    return c?.kind === 'device' ? c.videoProfile : undefined;
+  }).current;
   const onStartSessionRef = useRef(onStartSession);
   onStartSessionRef.current = onStartSession;
   // See-through pane. The document build reads paneIsGlass() at that moment: a dependency
@@ -186,7 +336,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   useEffect(() => {
     if (!open) return;
     void refreshPages();
-    if (pageId === null || pageId === OFFICE_PAGE_ID) { setLoad({ state: 'idle' }); return; }
+    if (pageId === null || pageId === OFFICE_PAGE_ID || pageId === AUTOMATIONS_PAGE_ID) { setLoad({ state: 'idle' }); return; }
     let cancelled = false;
     setLoad({ state: 'loading' });
     const bridge = pagesBridge();
@@ -208,7 +358,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       if (!cancelled) setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'The page could not be read.' } });
     });
     return () => { cancelled = true; };
-  }, [open, pageId, htmlStamp, connSig]);
+  }, [open, pageId, htmlStamp, connSig, reloadTick]);
 
   // Messages from the page. Only THIS frame is heard (every sandboxed frame has origin
   // 'null', so check e.source). Saves are queued in page-saves. Fetches go to pages.fetch,
@@ -217,6 +367,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     if (load.state !== 'ready' || pageId === null) return;
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frameRef.current?.contentWindow) return;
+      if (e.data && handlePageAutomationMessage(e.data as { type?: unknown }, e.source as Window, pageId, automationJobsRef.current)) return;
       const d = e.data as { type?: unknown; data?: unknown; id?: unknown; url?: unknown; method?: unknown; headers?: unknown; body?: unknown; as?: unknown; socket?: unknown; request?: unknown; top?: unknown; bottom?: unknown } | null;
       if (!d) return;
       // The page reports which edges hide more; the fade is written straight to the element.
@@ -226,6 +377,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         return;
       }
       if (d.type === PAGE_ESC_MESSAGE) { dismissTop(); return; }
+      if (d.type === PAGE_OPEN_MESSAGE) { requestOpenRef.current(d.url); return; }
       if (d.type === PAGE_SESSION_START_MESSAGE) {
         // Checked HERE, not trusted from the bootstrap (page code can post this itself): needs an
         // approved `session` line and a sane message.
@@ -297,6 +449,52 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         }, () => answer({ ok: false, reason: 'The program could not be run.' }));
         return;
       }
+      if (d.type === PAGE_FILES_MESSAGE) {
+        // A page's files (pages-finish step 2). Needs an approved files line on the loaded page
+        // and a screen that reaches the computer's files; main checks the line, level and access
+        // again. A computer window gets main's own Open / Save window; a phone gets an `ask`,
+        // answered through YouCoded's own chooser below.
+        if (typeof d.id !== 'string') return;
+        const id = d.id;
+        const source = e.source as Window;
+        const request = (d as { request?: unknown }).request as PageFilesRequest | undefined;
+        const op = request && typeof request === 'object' && typeof request.op === 'string' ? request.op : 'read';
+        const answer = (result: PageFilesResult) => {
+          try { source.postMessage({ type: PAGE_FILES_RESULT_MESSAGE, id, result }, '*'); } catch { /* benign: the frame went away */ }
+        };
+        const page = loadedPageRef.current;
+        if (!request || !page?.connections?.some((c) => c.kind === 'files' && c.approved)) {
+          answer({ ok: false, op, code: 'NOT_ALLOWED', message: 'This page has not been allowed to use your files.' }); return;
+        }
+        const bridge = pagesBridge();
+        if (!getCapabilities().pageFiles || !bridge?.files) {
+          answer({ ok: false, op, code: 'UNSUPPORTED', message: 'Files are not available on the Android app yet. Use this page in YouCoded on your computer.' }); return;
+        }
+        // Only the host's own ops reach main: a page cannot answer an ask for itself.
+        if (op === 'choose' || op === 'cancel' || op === 'close') { answer({ ok: false, op, code: 'BAD_REQUEST', message: 'The page asked for something the app does not do.' }); return; }
+        // An Open or Save window only from a real press in THIS page (the bootstrap checks too, but
+        // page code can post on its own): no windows on a timer (code review 1, finding 4).
+        if (op === 'pick' || op === 'saveAs') {
+          const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+          if (!ua?.isActive || document.activeElement !== frameRef.current) {
+            answer({ ok: false, op, code: 'NOT_ALLOWED', message: 'Open and Save windows open only when you press something on the page.' }); return;
+          }
+        }
+        bridge.files(pageId, request).then((r) => {
+          if (r.ok && r.ask) {
+            // Keep Save as's contents here, so they cross to the computer once, with the choice.
+            const sa = request.op === 'saveAs' ? request : null;
+            chooserCallRef.current?.answer({ ok: false, op: 'pick', code: 'CANCELLED', message: 'Another file window opened.' });
+            chooserCallRef.current = { answer, ...(sa ? { data: sa.data, encoding: sa.encoding } : {}) };
+            setChooser(r.ask.kind === 'save'
+              ? { kind: 'save', ask: r.ask.id, suggestedName: r.ask.suggestedName ?? 'Untitled', types: r.ask.types }
+              : { kind: 'open', ask: r.ask.id, types: r.ask.types });
+            return;
+          }
+          answer(r);
+        }, () => answer({ ok: false, op, code: 'FAILED', message: 'The file could not be used.' }));
+        return;
+      }
       if (d.type === PAGE_PLAID_MESSAGE) {
         // Passed through as-is; main keeps only the shapes it knows (plaid.ts).
         if (typeof d.id !== 'string') return;
@@ -343,6 +541,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       if (d.type !== PAGE_DATA_SET_MESSAGE) return;
       let json = '';
       try { json = JSON.stringify(d.data ?? null); } catch { return; }
+      // Put back is running: this save comes from the page being replaced, and is dropped.
+      if (putBackPageRef.current === pageId) return;
       frameDataRef.current = json;
       queuePageSave(pageId, loadedPageRef.current?.name ?? pageId, d.data ?? null, json);
     };
@@ -371,6 +571,14 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     return () => { cancelled = true; };
   }, [pages, load.state, pageId, supersededSaves]);
 
+  // The page's own automation buttons (page-automations-host.ts): the page is told the state of the
+  // automations linked to it whenever one starts, waits or ends, so its button can show it.
+  useEffect(() => {
+    if (load.state !== 'ready' || pageId === null) return;
+    postPageAutomations(frameRef.current?.contentWindow, automationJobs, pageId);
+  }, [automationJobs, load.state, pageId]);
+
+  // Live theme: watch the host document and post the fresh tokens in.
   useEffect(() => {
     if (load.state !== 'ready') return;
     return watchThemeCss((css, see) => {
@@ -385,6 +593,49 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const saveProblems = usePageSaveProblems();
   const saveProblem = saveProblems.find((p) => p.pageId === pageId) ?? saveProblems[0];
   const awaitingApproval = needsApproval(loadedPage ?? summary);
+
+  // The page's assistant (pages-finish step 3): its own chat, started or reopened when its button is pressed.
+  const assistantPage = open && summary && summary.home.kind !== 'builtin' ? summary : null;
+  const assistant = usePageAssistant(assistantPage);
+  const chatSessionId = isWorkbenchMode() ? WORKBENCH_PAGE_CHAT : assistant.sessionId;
+  const chatSessionName = sessions?.find((s) => s.id === chatSessionId)?.name ?? 'New chat';
+  // Edit in chat (Page settings, the library): the page opens with its assistant open.
+  const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
+  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
+  const { forget: forgetAssistant } = assistant;
+  // Keep my changes (pages sharing slice 5): "Update and keep my changes" opens this page's chat with the assistant's opening message
+  // WAITING in the message box (never sent for the person), and Keep this version / Put back wait above the box.
+  // WHY a draft and a remount: the box reads its draft once when it appears; writing it first and re-creating the pane is the one
+  // way to hand it a message without sending anything for the person.
+  const [keepBump, setKeepBump] = useState(0);
+  const [keepPending, setKeepPending] = useKeepPending(open && summary ? summary.id : null, keepBump);
+  const drawnTray = useDrawnTray();
+  const [keepMessage, setKeepMessage] = useState<string | null>(null);
+  const [draftTick, setDraftTick] = useState(0);
+  const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  useEffect(() => {
+    if (!keepMessage || !chatSessionId) return;
+    writeComposerDraft(`composer:${chatSessionId}`, { text: keepMessage, attachments: [] });
+    setKeepMessage(null); setDraftTick((n) => n + 1);
+  }, [keepMessage, chatSessionId]);
+  const bannerShown = usePageBannerShown(summary?.id ?? null);
+  // WHY the room: the banner sits across the top of the page's pane; one line on a computer, more on a phone where its words wrap.
+  const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;
+  // WHY a ref and only [chatOpen, page] as triggers: `open` changes with the chat's status, and re-running on that
+  // would retry a failed start by itself, over and over; a failure waits for Try again.
+  const openAssistantRef = useRef(assistant.open);
+  openAssistantRef.current = assistant.open;
+  const assistantPageId = assistantPage?.id ?? null;
+  useEffect(() => { if (chatOpen && assistantPageId && !isWorkbenchMode()) void openAssistantRef.current(); }, [chatOpen, assistantPageId]);
+  // The chat was closed in the main window (its tab) or ended: let it go, so the next open finds the page's
+  // chats again. WHY "seen, then gone": a new chat reaches this list a moment after it starts.
+  const seenChat = useRef<string | null>(null);
+  useEffect(() => {
+    const id = assistant.sessionId;
+    if (!id || !sessions) return;
+    if (sessions.some((s) => s.id === id)) { seenChat.current = id; return; }
+    if (seenChat.current === id) { seenChat.current = null; forgetAssistant(id); setChatOpen(false); }
+  }, [sessions, assistant.sessionId, forgetAssistant]);
   // Closing a page stops its approved program.
   const runsPrograms = open && load.state === 'ready' && !awaitingApproval && !!loadedPage?.connections?.some((c) => c.kind === 'program' && c.approved);
   const programFrame = load.state === 'ready' ? load.doc : null;
@@ -393,8 +644,33 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     const stopFor = pageId;
     return () => { void pagesBridge()?.stopPrograms?.(stopFor)?.catch?.(() => { /* the program ends with its window anyway */ }); };
   }, [runsPrograms, pageId, programFrame]);
-  // Live sockets last only as long as this frame.
-  usePageSockets(frameRef, pageId, open && load.state === 'ready' && !awaitingApproval, load.state === 'ready' ? load.doc : null, pagesBridge);
+  // Files a page picked are let go when its frame goes away (closed, switched, rebuilt), so a
+  // handle never outlives the page that was given it (files design review 1, finding 7).
+  // A chooser left open belongs to the page that asked: switching pages closes it, so it never
+  // shows another page's name over an ask main would refuse (code review 1, finding 11).
+  useEffect(() => () => {
+    const call = chooserCallRef.current;
+    if (!call) return;
+    chooserCallRef.current = null;
+    setChooser(null);
+    call.answer({ ok: false, op: 'cancel', code: 'CANCELLED', message: 'The page was closed.' });
+  }, [pageId]);
+  const usesFiles = open && load.state === 'ready' && !awaitingApproval && !!loadedPage?.connections?.some((c) => c.kind === 'files' && c.approved);
+  useEffect(() => {
+    if (!usesFiles || pageId === null || !getCapabilities().pageFiles) return;
+    const closeFor = pageId;
+    return () => { void pagesBridge()?.files?.(closeFor, { op: 'close' })?.catch?.(() => { /* benign: the handles go with the window anyway */ }); };
+  }, [usesFiles, pageId, programFrame]);
+  // The page's live sockets live only as long as ITS frame: not while the view is
+  // closed, awaiting approval or loading, and a new document is a new frame.
+  usePageSockets(frameRef, pageId, open && load.state === 'ready' && !awaitingApproval, load.state === 'ready' ? load.doc : null, pagesBridge, videoProfileOf);
+  // WHY here and not at load time: the walled-off address (pages sharing task 19) is asked for only when the frame is about to be
+  // drawn. A page waiting for a yes (awaitingApproval) draws no frame, and an address nobody fetches is dropped by main after five minutes.
+  // On a host without the wall (a phone's browser, the Android app) this answers 'srcdoc' and the frame is drawn exactly as before.
+  // WHY not tied to `open`: the frame is also kept (hidden) while Office has documents open, and it must keep its address then, not be re-framed.
+  const wallFrame = useWallFrame('page', load.state === 'ready' && !awaitingApproval ? load.doc : null);
+  /** The band's refresh button is how a person asks the page for fresh
+   *  information; the page hears it through `youcoded.onRefresh` (§5). */
   const askPageToRefresh = () => {
     frameRef.current?.contentWindow?.postMessage({ type: PAGE_REFRESH_MESSAGE }, '*');
   };
@@ -417,6 +693,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     list.push(p);
     byProject.set(p.home.name, list);
   }
+
+  // The assistant shows over a page that is open and approved. On a phone it is a sheet over the page
+  // (no room beside it); on a computer, wherever the layout round puts it.
+  const chatAvailable = open && !!summary && summary.home.kind !== 'builtin' && load.state === 'ready' && !awaitingApproval;
+  const showChat = chatAvailable && chatOpen;
 
   return (
     // z-40: below the Settings drawer's click-outside backdrop, so Settings can be closed.
@@ -451,6 +732,18 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* Freshness is the app's, not the page's: the app made the request. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
           {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
+          {/* WHY (approved: "Sharing happens in a three-step popup opened from a Share button on the page"): not on a built-in page, which is not the person's to share. */}
+          {summary && !awaitingApproval && summary.home.kind !== 'builtin' && <PageShareButton pageId={summary.id} name={summary.name} />}
+          {/* The page's Settings window (pages-finish deck 2, Q-settingswindow:
+              "opened from its card and its top band"). Not on a built-in page. */}
+          {summary && summary.home.kind !== 'builtin' && (
+            <Tooltip text="Page settings" placement="bottom">
+              <Button size="icon-sm" variant="ghost" aria-label={`Settings for ${summary.name}`} className="w-6 h-6 shrink-0"
+                data-page-band-settings onClick={() => setPageSettingsOpen(true)} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+                <span className="text-fg-muted"><CogIcon size={14} /></span>
+              </Button>
+            </Tooltip>
+          )}
         </>}
       />}
 
@@ -516,10 +809,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
             ))}
           </div>
           <div className="p-3 flex flex-col gap-2">
-            {ownPages.length > 0 && <Button variant="primary" onClick={onCreatePage} className="w-full justify-center rounded-full">
-              <PlusGlyph />
-              Create a page
-            </Button>}
+            {/* The welcome card owns the primary action when the library is empty (G-4). */}
+            {/* WHY "Add a page" (approved): the same words and the same popup as the library's button. */}
+            {ownPages.length > 0 && <AddPageButton onCreate={onCreatePage}
+              render={(open) => <Button variant="primary" onClick={open} className="w-full justify-center rounded-full"><PlusGlyph />Add a page</Button>} />}
             <Button variant="secondary" onClick={managePages} className="w-full justify-center rounded-full">
               <PagesIcon className="w-3.5 h-3.5" />
               Manage pages
@@ -538,9 +831,12 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               <OfficeView projectRoot={projectRoot} visible={open && isOffice} />
             </div>
           )}
+          {open && isAutomations && (
+            <div className="absolute inset-0"><AutomationsView visible={open && isAutomations} /></div>
+          )}
           {open && <>
           {saveProblem && <PageSaveNotice problem={saveProblem} />}
-          {load.state === 'idle' && loaded && !failed && !isOffice && !listOnTop && <ScreenMark name="pages" />}
+          {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
           {load.state === 'idle' && !loaded && <LoadingState what="pages" />}
           {load.state === 'idle' && loaded && failed && <ErrorState message="The list of pages could not be read." onRetry={() => void refreshPages()} />}
@@ -549,7 +845,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               <PagesEmptyCard onMake={onCreatePage} />
             </div>
           )}
-          {load.state === 'idle' && loaded && !failed && !isOffice && ownPages.length > 0 && (
+          {load.state === 'idle' && loaded && !failed && !isBuiltinBody && ownPages.length > 0 && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 select-none">
               <div className="text-sm font-medium text-fg-2">No page selected</div>
               <div className="text-xs text-fg-muted">Pick one from the list, or create a page.</div>
@@ -565,19 +861,93 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'ready' && awaitingApproval && (
             <PageApproval page={load.page} onNotNow={() => dispatch({ type: pageFocus ? 'PAGE_VIEW_CLOSED' : 'PAGE_CLOSED' })} />
           )}
-          {load.state === 'ready' && !awaitingApproval && (
+          {/* Asking main for the page's own address: the same "Opening" line the page shows while it is read. */}
+          {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'opening' && <LoadingState what={title} verb="Opening" />}
+          {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'failed' && (
+            <div className="p-6 max-w-xl mx-auto">
+              <ErrorState message={wallFrame.message} onRetry={wallFrame.retry} />
+            </div>
+          )}
+          {/* WHY (task 20 fallback): someone else's page is never drawn without the wall; the standard notice says so, with Try again (capabilities can arrive after the first draw). */}
+          {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'srcdoc' && foreignPageNeedsWall(summary?.foreign) && (
+            <div className="p-6 max-w-xl mx-auto">
+              <ErrorState message={WALL_FAILED_MESSAGE} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />
+            </div>
+          )}
+          {load.state === 'ready' && !awaitingApproval && ((wallFrame.mode === 'srcdoc' && !foreignPageNeedsWall(summary?.foreign)) || wallFrame.mode === 'ready') && (
             <iframe
               ref={frameRef}
-              srcDoc={load.doc}
-              sandbox="allow-scripts allow-popups allow-forms"
+              // WHY one or the other: on the computer the page loads from its own walled-off address; elsewhere it is the in-page
+              // frame it has always been. Never both, and never a silent fall back from one to the other.
+              {...(wallFrame.mode === 'ready' ? { src: wallFrame.url } : { srcDoc: load.doc })}
+              // WHY the name: main's frame guard (page-frame-guard.ts) learns which frames are
+              // pages by it, and refuses to let one navigate itself away (design §4).
+              name={PAGE_FRAME_NAME}
+              sandbox="allow-scripts allow-forms"
+              style={bannerInset ? { top: bannerInset, height: `calc(100% - ${bannerInset}px)` } : undefined}
               className={`scroll-mask-frame absolute inset-0 w-full h-full border-0 ${seeThrough ? '' : 'bg-canvas'}`}
               title={title}
             />
+          )}
+          {/* The floating chat (round 3): a compact card over the page's bottom right, and while it is hidden a round
+              chat button in the same corner. On a phone it spans the width less a margin, so the page stays visible above. */}
+          {/* WHY the floating chat is a Pages panel (round 4, Destin: "we need a conversation/chat window that feels
+              native to these screens"): the same screen-pane surface as the page list, so every theme frames it the
+              way it frames that list. Round 5: floating, not docked beside the page (Destin picked it). */}
+          {/* WHY (pages sharing, approved update banner): the notice for a page that has a newer version; the frame above gives up its room. */}
+          {load.state === 'ready' && !awaitingApproval && summary && <PageUpdateBanner pageId={summary.id} name={summary.name} onKeepChanges={onKeepChanges} />}
+          {showChat && summary && (
+            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
+              status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
+              chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
+              onNewChat={assistant.startNew} onRetry={assistant.open}
+              onHide={() => setChatOpen(false)}
+              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : drawnTray ?? undefined}
+              beforePutBack={beforePutBack} afterPutBack={afterPutBack}
+              permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
+              className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}
+              style={narrow ? { left: 12, height: '62%' } : { width: PAGE_CHAT_FLOAT_WIDTH, height: 'min(75%, 560px)' }} />
+          )}
+          {chatAvailable && !chatOpen && summary && (
+            // WHY the place on a wrapper: the button's own classes are its primitive's (icon-lg); where it sits and
+            // its lift over the page (page-chat.css) are the wrapper's.
+            <div className="page-chat-fab absolute right-4 bottom-4 z-10 rounded-full">
+              <Tooltip text="Chat about this page" placement="top">
+                <Button variant="primary" size="icon-lg" aria-label={`Chat about ${summary.name}`} onClick={() => setChatOpen(true)}>
+                  <ChatIcon className="w-5 h-5" />
+                </Button>
+              </Tooltip>
+            </div>
           )}
           </>}
         </div>
       </div>
     </div>
+    <PageSettingsDialog page={pageSettingsOpen ? summary : null} onClose={() => setPageSettingsOpen(false)} // Connect closes settings; a different page id (Open in Automations) also opens that page.
+      onConnect={(id) => { setPageSettingsOpen(false); if (id !== pageId) dispatch({ type: 'PAGE_OPENED', pageId: id }); }}
+      onEdit={onEditPage ? (p) => { setPageSettingsOpen(false); onEditPage(p); } : undefined} />
+    <PageFileChooser page={chooser ? summary : null} mode={chooser}
+      onChoose={(c) => {
+        const call = chooserCallRef.current;
+        const ask = chooser?.ask;
+        chooserCallRef.current = null;
+        setChooser(null);
+        if (!call || !ask || pageId === null) return;
+        const b = pagesBridge();
+        if (!b?.files) { call.answer({ ok: false, op: 'choose', code: 'UNSUPPORTED', message: 'This window cannot use files.' }); return; }
+        b.files(pageId, { op: 'choose', ask, folder: c.folder, file: c.file, ...(call.data !== undefined ? { data: call.data, encoding: call.encoding } : {}) })
+          .then(call.answer, () => call.answer({ ok: false, op: 'choose', code: 'FAILED', message: 'The file could not be used.' }));
+      }}
+      onClose={() => {
+        const call = chooserCallRef.current;
+        const ask = chooser?.ask;
+        chooserCallRef.current = null;
+        setChooser(null);
+        if (ask && pageId !== null) void pagesBridge()?.files?.(pageId, { op: 'cancel', ask })?.catch?.(() => {}); // benign: cancelling an ask whose page is already closing
+        call?.answer({ ok: false, op: 'cancel', code: 'CANCELLED', message: 'Nothing was chosen.' });
+      }} />
+    <PageOpenWebsite page={openAsk ? summary : null} url={openAsk} onConfirm={confirmOpen}
+      onClose={(cancelled) => { if (cancelled && pageId) quietUntilRef.current.set(pageId, Date.now() + OPEN_QUIET_MS); setOpenAsk(null); }} />
     </>
   );
 }
@@ -614,6 +984,10 @@ function RailGroup({ label, children }: { label: string; children: React.ReactNo
 
 function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; current: boolean; pinFull: boolean; onOpen: () => void }) {
   const cannotPin = !page.pinned && pinFull;
+  // Pages-finish step 4 (Q-blocked note: "a visual indication that something behind that button
+  // … is waiting"): a dot on the page whose automation waits, and on Automations itself.
+  const waiting = useAutomationsWaiting();
+  const waits = page.id === AUTOMATIONS_PAGE_ID ? waiting.total > 0 : waiting.pages.has(page.id);
   return (
     <div
       role="button"
@@ -627,6 +1001,9 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
     >
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
+      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
+      {/* WHY: an update for this page is seen without opening it (stays after "Later"). */}
+      <RailUpdateDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">
         <Button
           size="icon-sm"

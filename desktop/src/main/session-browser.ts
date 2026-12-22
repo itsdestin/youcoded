@@ -4,7 +4,7 @@ import os from 'os';
 import { PastSession, SessionFlagName } from '../shared/types';
 import { isPlaceholderModelId } from '../shared/model-ids';
 // nativeStoreSlug is the FROZEN rule for native rows, deliberately NOT ccProjectSlug.
-import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX } from './slug-encoding';
+import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX, isAutomationSlug } from './slug-encoding';
 import { AGY_LANE_DIR, type AgyStoreEntry } from './agy/store';
 import type { NativeSessionListEntry } from './harness/session-store';
 import { r1CwdForDir } from './transcript-cwd';
@@ -389,7 +389,8 @@ export async function listPastSessions(
         } catch { return null; }
       })
     );
-    slugs = statResults.filter((s): s is string => s !== null);
+    // WHY isAutomationSlug: a Claude automation's saved session lives here too, and must never be listed as a chat.
+    slugs = statResults.filter((s): s is string => s !== null && !isAutomationSlug(s));
   } catch (err) {
     // A missing projects dir is NORMAL (new device, iPhone): not logged, and the store union below
     // still lists synced conversations.

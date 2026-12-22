@@ -11,6 +11,8 @@ import {
 } from '../../../shared/capabilities';
 import { createNamingPreview } from './naming-preview';
 import { createBrowserMock } from './browser-mock';
+import { createAutomationsMock } from './automations-mock';
+import { createPageShareMock } from './page-share-mock';
 import { mockMediaInfo, mockMediaRead } from './fixtures/media/media-mock';
 import { createContext } from './mock/context';
 import { createVoiceNamespaces } from './mock/voice';
@@ -97,6 +99,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
+    // The built-in Automations page's fake (automations-mock.ts).
+    automations: createAutomationsMock(activeScenario),
+    // Pages sharing: every pageshare:* channel answers with sample states (page-share-mock.ts).
+    pageShare: createPageShareMock(),
     office: createOfficeMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
     // Mirrors main/media/wiring.ts's shapes. Open / View in folder / Save as answer {ok:true}.
@@ -126,11 +132,13 @@ export function createMockShim(store: MockStore): Window['claude'] {
   const bridge: Record<string, unknown> = {
     // The workbench answers `capabilities` as the host it is filming would (remote, Android, or desktop);
     // the conservative defaults describe an old host.
-    capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true }
+    capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true, pageFiles: true }
       : getPlatform() === 'android'
         // `?pages=0`: the iPhone's first App Store version, without Pages.
         ? { ...ANDROID_LOCAL_CAPABILITIES, ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pages') === '0' ? { pages: false } : {}) }
-        : { ...DESKTOP_WINDOW_CAPABILITIES },
+        // WHY wall: false: the workbench is an ordinary browser tab with no `ycwall:` address, so its pages and
+        // previews keep their in-page frames.
+        : { ...DESKTOP_WINDOW_CAPABILITIES, wall: false },
     protocolVersion: PROTOCOL_VERSION,
     devLabel: 'Session Naming · Workbench',
     sessionNaming: createNamingPreview((id, title) => {

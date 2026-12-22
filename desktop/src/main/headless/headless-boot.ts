@@ -11,6 +11,7 @@ import { ClaudeControlBridge } from '../claude-control-bridge';
 import { HookRelay, hookPipeName } from '../hook-relay';
 import { WindowRegistry } from '../window-registry';
 import { registerIpcHandlers } from '../ipc-handlers';
+import { getAutomationsService } from '../automations/automations-service';
 import { RemoteServer } from '../remote-server';
 import { createRuntime, type NativeRuntime } from '../create-runtime';
 import { RemoteConfig } from '../remote-config';
@@ -240,6 +241,8 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
 
   return {
     stop: async () => {
+      // WHY first: an automation run ended by this shutdown was cut off, not failed, so it stays resumable.
+      try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet */ }
       keepAwakeStop?.(); // WHY: a hold open at shutdown must not outlive the backend
       remoteServer.stop();
       void ipcWiring.cleanup?.();
