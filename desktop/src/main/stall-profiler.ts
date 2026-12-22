@@ -252,8 +252,7 @@ export class StallProfiler {
   }
 }
 
-export function startStallProfiler(opts: StallProfilerOptions, env: NodeJS.ProcessEnv = process.env): StallProfiler | null {
-  if (stallProfilerDisabled(env)) return null;
-  const p = new StallProfiler(opts);
-  return p.start() ? p : null;
+/** Not started: the recorder starts it after launch (Profiler.start blocks the main thread). */
+export function createStallProfiler(opts: StallProfilerOptions, env: NodeJS.ProcessEnv = process.env): StallProfiler | null {
+  return stallProfilerDisabled(env) ? null : new StallProfiler(opts);
 }
