@@ -32,6 +32,13 @@ describe('Connect GitHub failures', () => {
 
   it('does not guess a cause for anything else', async () => {
     startFailing('something new');
-    expect(await screen.findByText("GitHub didn't accept the request.")).toBeTruthy();
+    expect(await screen.findByText("Couldn't connect to GitHub.")).toBeTruthy();
+  });
+
+  it('does not say GitHub refused when GitHub was never asked', async () => {
+    (window as any).claude = { github: { status: async () => { throw new Error('request timed out'); }, onConnectDone: () => () => {}, connectCancel: () => {} } };
+    render(<ConnectGithubModal onClose={() => {}} />);
+    expect(await screen.findByText("Couldn't connect to GitHub.")).toBeTruthy();
+    expect(screen.queryByText(/didn't accept/)).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import { Button, CARD_LEVEL_1, Dialog, ErrorState, FieldError } from './ui';
 
 type Stage = 'checking' | 'gh-missing' | 'code' | 'done' | 'error';
 
-type ConnectError = 'expired' | 'denied' | 'network' | 'refused' | 'cancelled' | 'login-failed';
+type ConnectError = 'expired' | 'denied' | 'network' | 'refused' | 'cancelled' | 'login-failed' | 'unknown';
 const ERROR_COPY: Record<ConnectError, string> = {
   expired: 'That code expired — try again.',
   denied: 'Access was denied in the browser.',
@@ -17,6 +17,7 @@ const ERROR_COPY: Record<ConnectError, string> = {
   refused: "GitHub didn't accept the request.",
   cancelled: 'Connection was cancelled — try again.',
   'login-failed': 'Signed in to GitHub but saving the credential failed — try again.',
+  unknown: "Couldn't connect to GitHub.",
 };
 
 interface Props {
@@ -77,7 +78,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
       if (cancelledRef.current) return;
       // The desktop wraps a rejected call's message; unwrap it before matching the reason.
       const reason = stripInvokeWrapper(String(err?.message ?? err)) as ConnectError;
-      setErrorReason(reason in ERROR_COPY ? reason : 'refused');
+      setErrorReason(reason in ERROR_COPY ? reason : 'unknown');
       setStage('error');
     }
   }, [gh]);
@@ -94,7 +95,8 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
       void startCode();
     } catch (err: any) {
       if (cancelledRef.current) return;
-      setErrorReason('refused');
+      // GitHub was never asked here: the app's own status call failed.
+      setErrorReason('unknown');
       setStage('error');
     }
   }, [gh, succeed, startCode]);
@@ -106,8 +108,8 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
     const unsub = gh?.onConnectDone?.((p: { ok: boolean; login?: string; error?: string }) => {
       if (cancelledRef.current) return;
       if (p.ok) { succeed(p.login); return; }
-      const reason = (p.error ?? 'refused') as ConnectError;
-      setErrorReason(reason in ERROR_COPY ? reason : 'refused');
+      const reason = (p.error ?? 'unknown') as ConnectError;
+      setErrorReason(reason in ERROR_COPY ? reason : 'unknown');
       setStage('error');
     });
     return () => {
