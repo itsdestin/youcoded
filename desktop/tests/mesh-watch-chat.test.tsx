@@ -218,7 +218,8 @@ describe('the strip above the message box', () => {
       strip();
       await press(); await confirm();
       await waitFor(() => expect(resumeRequests).toHaveLength(1));
-      expect(asked).toEqual(['ab12']);
+      // once to take the chat over, and once more after the window started it, to ask whether it came up
+      expect(asked).toEqual(['ab12', 'ab12']);
       expect(resumeRequests[0]).toMatchObject({ claudeSessionId: 'resumed-id', projectSlug: '-home-me-proj', projectPath: '/home/me/proj', provider: 'claude', model: 'opus[1m]', replaceSessionId: SID });
     });
     it('a device with no working sign-in is told so and offered signing in; the chat is not taken over', async () => {
