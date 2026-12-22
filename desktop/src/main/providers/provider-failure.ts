@@ -128,6 +128,8 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   // Codes an earlier layer already decided. The pre-send "cannot fit" refusal shares one card with the engine's.
   if (e.failureKind === 'too-long') return { kind: 'too-long', code: 'context-too-long' };
   if (typeof e.errorCode === 'string') return { kind: 'account', code: e.errorCode };
+  // The watchdog already waited twice: 'unknown' so the retry ladder leaves it, with its own code for the card.
+  if (e.name === 'StreamStallError') return { kind: 'unknown', code: 'no-answer' };
 
   const status: number | undefined = e.statusCode ?? e.status;
   const body = parseBody(e);

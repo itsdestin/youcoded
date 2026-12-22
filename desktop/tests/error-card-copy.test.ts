@@ -22,6 +22,13 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(retryWaitLine('local-unreachable', 'openai-compatible', 8)).toBe("The local model server isn't answering — trying again in 8s…");
   });
 
+  it('a silent provider gets one plain line, Switch model and Try again, no bug report', () => {
+    const c = errorCardCopy('unknown', 'no-answer', "The model didn't begin responding within 255 seconds.", 'openrouter')!;
+    expect(c.line).toBe("OpenRouter didn't answer. The app tried twice.");
+    expect(c.details).toContain('255 seconds');
+    expect(c.actions).toEqual(['switch-model', 'try-again']);
+  });
+
   it('account: never Try again; the button that fixes it plus Switch model (Q-2)', () => {
     expect(errorCardCopy('account', 'key-rejected', 'invalid x-api-key', 'anthropic')).toMatchObject({ line: "Anthropic didn't accept your API key.", actions: ['open-settings'] });
     expect(errorCardCopy('account', 'spend-limit', 'cap reached', 'anthropic')).toMatchObject({ actions: ['switch-model', 'billing'] });

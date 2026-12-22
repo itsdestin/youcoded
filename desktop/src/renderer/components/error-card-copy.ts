@@ -56,6 +56,7 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
   const yours = who === 'The provider' ? 'Your provider' : `Your ${who}`;
   const words = message.trim();
   const plain = (line: string, actions: ErrorCardAction[]): ErrorCardCopy => ({ line, details: words && words !== line ? words : null, actions });
+  if (code === 'no-answer') return plain(`${who} didn't answer. The app tried twice.`, ['switch-model', 'try-again']);
   switch (kind) {
     case 'temporary': {
       if (code === 'load-busy') return plain("The local engine wasn't ready. The app tried again.", ['switch-model', 'try-again']);
