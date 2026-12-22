@@ -1,14 +1,9 @@
 // @vitest-environment jsdom
-// first-time-warnings.test.ts
-// The data half of the first-time warnings (spec: docs/active/specs/
-// 2026-09-10-first-run-guide-design.md §1 item 7, §4, §5): which models count
-// as "small", and the once-only acknowledgement flag.
+// The data half of the first-time warnings (docs/active/specs/2026-09-10-first-run-guide-design.md §1, §4,
+// §5): which models count as "small", and the once-only acknowledgement flag.
 //
-// jsdom here ships NO localStorage (the same gap buddy-boot.test.ts
-// documents), so a real Map-backed one is supplied rather than mocking the
-// thing under test. The docblock on line 1 is needed because the module pulls
-// in PermissionsSection (for the verbatim always-asks list), whose imports
-// expect a DOM.
+// jsdom here has no localStorage, so a Map-backed one is supplied. Line 1's docblock is needed because the
+// module imports PermissionsSection, whose imports expect a DOM.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
