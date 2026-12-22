@@ -267,7 +267,7 @@ function ReachRow({ page, c, onConnect }: { page: PageSummary; c: NonNullable<Pa
                   {/* WHY Tooltip, not title: the app draws its own hover hints (no-native-title-hints guard). */}
                   <Tooltip text={f.name} placement="bottom"><span className="min-w-0 flex-1 truncate">{f.name}</span></Tooltip>
                   <Tooltip text="Forget this file" placement="bottom">
-                    <Button size="icon-sm" variant="ghost" aria-label={`Forget ${f.name}`} className="hover:text-destructive-fg" onClick={() => { void forgetFile(f.id); }}>
+                    <Button size="icon-sm" variant="ghost-remove" aria-label={`Forget ${f.name}`} onClick={() => { void forgetFile(f.id); }}>
                       <TrashIcon size={14} />
                     </Button>
                   </Tooltip>
@@ -314,7 +314,7 @@ function SiteRow({ page, site }: { page: PageSummary; site: string }) {
         <span className="text-fg">{main}</span>
       </span>
       <Tooltip text="Ask before opening" placement="bottom">
-        <Button size="icon-sm" variant="ghost" aria-label={`Ask before opening ${site}`} className="hover:text-destructive-fg" onClick={() => { void forget(); }}>
+        <Button size="icon-sm" variant="ghost-remove" aria-label={`Ask before opening ${site}`} onClick={() => { void forget(); }}>
           <TrashIcon size={14} />
         </Button>
       </Tooltip>

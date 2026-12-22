@@ -1002,7 +1002,7 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
     >
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
-      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
+      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-700" role="img" aria-label="Waiting for you" data-rail-waiting />}
       {/* WHY: an update for this page is seen without opening it (stays after "Later"). */}
       <RailUpdateDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">

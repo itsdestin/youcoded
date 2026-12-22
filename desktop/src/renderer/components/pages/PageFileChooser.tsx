@@ -152,7 +152,7 @@ function ChooserBody({ page, mode, onChoose, onClose }: { page: PageSummary; mod
     <Menu open={placesOpen} onOpenChange={setPlacesOpen} label="Places on your computer"
       trigger={(
         <Button size="sm" variant="secondary" aria-label={`${root ?? 'Home'} — places on your computer`} aria-expanded={placesOpen}
-          className="shrink-0 gap-1.5 px-2" onClick={() => setPlacesOpen(!placesOpen)}>
+          className="shrink-0" onClick={() => setPlacesOpen(!placesOpen)}>
           <FolderIcon size={14} /><span className={rest.length === 0 ? 'text-fg font-medium' : ''}>{root ?? 'Home'}</span><ChevronDown className="w-3 h-3" />
         </Button>
       )}>
