@@ -57,13 +57,24 @@ async function writeChat(folder: string, chat: Chat): Promise<{ file: string; ex
   for (let n = 1; n <= 10_000; n++) {
     const file = `${sub}/${base}${n === 1 ? '' : ` (${n})`}.md`;
     const full = path.join(folder, file);
+    let handle: fs.promises.FileHandle;
     try {
-      await fs.promises.writeFile(full, body, { flag: 'wx' });
-      return { file, existed: false };
+      handle = await fs.promises.open(full, 'wx');
     } catch (e: any) {
       if (e?.code !== 'EEXIST') throw new ImportError('disk', String(e?.message ?? e));
       if (await startsWith(full, marker)) return { file, existed: true };
+      continue;
     }
+    try {
+      await handle.writeFile(body);
+    } catch (e: any) {
+      // Ours, and only half there: left in place, the next run would count it as imported.
+      await handle.close();
+      await fs.promises.rm(full, { force: true });
+      throw new ImportError('disk', String(e?.message ?? e));
+    }
+    await handle.close();
+    return { file, existed: false };
   }
   throw new ImportError('disk', 'too many files with the same name');
 }

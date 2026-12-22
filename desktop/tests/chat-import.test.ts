@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Importing ChatGPT and Claude exports. The fixtures are made up from the two formats as documented by others;
 // no real export has been read by these tests.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -11,7 +11,7 @@ import { jsonArrayItems } from '../src/main/chat-import/json-array';
 import { conversationEntries, listZip } from '../src/main/chat-import/zip-reader';
 import { parseChat } from '../src/main/chat-import/parse-export';
 import { chatMarkdown, fileName, tidy } from '../src/main/chat-import/markdown';
-import { startImport, cancelImport, importProgress, type ImportWorker } from '../src/main/chat-import/service';
+import { startImport, cancelImport, importProgress, importFolder, type ImportWorker } from '../src/main/chat-import/service';
 import type { ImportJob } from '../src/main/chat-import/worker';
 
 let tmp: string;
@@ -299,5 +299,36 @@ describe('markdown', () => {
   it('closes a code block the message left open, and leaves code alone', () => {
     expect(tidy('```js\n![x](y)')).toBe('```js\n![x](y)\n```');
     expect(chatMarkdown(parseChat(claude('u1'))!)).toContain('# Bread');
+  });
+});
+
+describe('where the chats go', () => {
+  it('a half-written file is removed, so the next run writes it whole instead of calling it done', async () => {
+    const zip = await zipOf({ 'conversations.json': JSON.stringify([gpt('c1')]) });
+    const open = fs.promises.open.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'open').mockImplementation(async (file: any, flags?: any, mode?: any) => {
+      const handle = await open(file, flags, mode);
+      if (flags === 'wx' && String(file).endsWith('.md')) {
+        handle.writeFile = async () => {
+          await handle.write('<!-- half');
+          throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+        };
+      }
+      return handle;
+    });
+    expect(await run(zip)).toMatchObject({ ok: false, error: 'disk' });
+    spy.mockRestore();
+    expect(await chatFiles('ChatGPT')).toEqual([]);
+    expect(await run(zip)).toMatchObject({ ok: true, imported: 1 });
+  });
+
+  it('once the folder has been moved into synced projects, later imports go there', async () => {
+    const roots = { youcodedRoot: tmp, projectsRoot: path.join(tmp, 'Projects') };
+    expect(await importFolder(roots)).toBe(path.join(tmp, 'Imported chats'));
+    const synced = path.join(roots.projectsRoot, 'Imported chats');
+    await fs.promises.mkdir(synced, { recursive: true });
+    expect(await importFolder(roots)).toBe(path.join(tmp, 'Imported chats')); // someone else's folder of that name
+    await fs.promises.writeFile(path.join(synced, RECORD_NAME), '{}');
+    expect(await importFolder(roots)).toBe(synced);
   });
 });

@@ -26,7 +26,7 @@ const SENTENCE: Record<Exclude<ChatImportError, 'failed'>, string> = {
   damaged: 'That file is damaged or didn’t finish downloading. Download the export again.',
   'too-big': 'That export is too large to import.',
   encrypted: 'That .zip is locked with a password. Choose the one you downloaded, unchanged.',
-  disk: 'YouCoded couldn’t save the files. Check the free space on this computer, then try again.',
+  disk: 'YouCoded couldn’t save the files. Check the free space on this computer and that your YouCoded folder can be changed, then try again.',
 };
 
 const NAME = { chatgpt: 'ChatGPT', claude: 'Claude' } as const;
@@ -99,11 +99,6 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
     void window.claude.chatImport.cancel();
   };
 
-  const close = () => {
-    if (working) void window.claude.chatImport.cancel();
-    onClose();
-  };
-
   const openFolder = async (folder: string) => {
     // Listed again in case the person removed it from their projects since an earlier import.
     try { await window.claude.folders.add(folder); }
@@ -111,7 +106,14 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
     onDone(folder);
   };
 
-  const closeButton = <Button variant="secondary" onClick={onClose}>Close</Button>;
+  // Once chats are in, leaving shows the new project, as every other way of adding one does.
+  const added = step.kind === 'done' || (step.kind === 'stopped' && step.imported > 0);
+  const close = () => {
+    if (added) { void openFolder(step.folder); return; }
+    if (working) void window.claude.chatImport.cancel();
+    onClose();
+  };
+
   const fresh = step.kind === 'counted' ? step.counts.found - step.counts.already : 0;
 
   return (
@@ -128,7 +130,7 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
       >
         {step.kind === 'start' && (
           <OneJobCard actions={<>
-            <Button onClick={() => void pick()}>{step.error ? 'Choose another file' : 'Choose the .zip file'}</Button>
+            <Button onClick={() => void pick()}>{step.error && step.error !== 'disk' ? 'Choose another file' : 'Choose the .zip file'}</Button>
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
           </>}>
             <OneJobText>
@@ -158,7 +160,7 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
         {step.kind === 'counted' && (
           <OneJobCard actions={<>
             {fresh > 0 && <Button onClick={() => void run(step.path, false)}>Import {chats(fresh)}</Button>}
-            {fresh === 0 && step.counts.already > 0 && <Button onClick={() => void openFolder(step.folder)}>Open folder</Button>}
+            {fresh === 0 && step.counts.already > 0 && <Button onClick={() => void openFolder(step.folder)}>View chats</Button>}
             {fresh === 0 && step.counts.already === 0 && <Button onClick={() => void pick()}>Choose another file</Button>}
             <Button variant="secondary" onClick={onClose}>{fresh > 0 ? 'Cancel' : 'Close'}</Button>
           </>}>
@@ -173,7 +175,7 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
         )}
 
         {step.kind === 'done' && (
-          <OneJobCard actions={<><Button onClick={() => void openFolder(step.folder)}>Open folder</Button>{closeButton}</>}>
+          <OneJobCard actions={<Button onClick={() => void openFolder(step.folder)}>View chats</Button>}>
             <OneJobText>
               <p className="text-fg">Imported {chats(step.imported)}.</p>
               <Leftovers counts={step.counts} />
@@ -183,10 +185,9 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
         )}
 
         {step.kind === 'stopped' && (
-          <OneJobCard actions={<>
-            {step.imported > 0 && <Button onClick={() => void openFolder(step.folder)}>Open folder</Button>}
-            {closeButton}
-          </>}>
+          <OneJobCard actions={step.imported > 0
+            ? <Button onClick={() => void openFolder(step.folder)}>View chats</Button>
+            : <Button variant="secondary" onClick={onClose}>Close</Button>}>
             <OneJobText>
               <p className="text-fg">Stopped after {chats(step.imported)}.</p>
               <p>Import the same file again to add the rest.</p>

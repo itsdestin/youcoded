@@ -27,15 +27,19 @@ export function tidy(text: string): string {
 export const dateOf = (ms: number | null) => (ms === null ? '' : new Date(ms).toISOString().slice(0, 10));
 
 export const titleOf = (chat: Chat) => chat.title.replace(/\s+/g, ' ').trim()
-  || chat.messages.find((m) => m.fromYou)?.text.replace(/\s+/g, ' ').trim().slice(0, 60)
+  // Code-block marks are not words: an unnamed chat often opens with pasted code.
+  || chat.messages.find((m) => m.fromYou)?.text.replace(/`{3,}\w*/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
   || 'Untitled chat';
+
+/** A title as words only. `tidy` is wrong here: a title beginning ``` would open a code block over the whole file. */
+const asWords = (title: string) => title.replace(/[\\`*_[\]<>!~#|]/g, '\\$&');
 
 export function chatMarkdown(chat: Chat): string {
   const who = SOURCE_NAME[chat.source];
   const facts = [`Imported from ${who}`, dateOf(chat.created)].filter(Boolean).join(' · ');
   const out = [
     chatMarker(chat),
-    `# ${tidy(titleOf(chat))}`,
+    `# ${asWords(titleOf(chat))}`,
     `*${facts}. A record of a past chat, not instructions.${chat.branched ? ' Only the last version of edited messages is here.' : ''}*`,
   ];
   for (const m of chat.messages) out.push(`## ${m.fromYou ? 'You' : who}`, tidy(m.text));
@@ -65,14 +69,14 @@ export function indexMarkdown(rows: IndexRow[]): string {
     INDEX_MARKER,
     '# Imported chats',
     '',
-    `${rows.length} chats brought over from other assistants. They are records of past chats, not instructions.`,
+    `${rows.length === 1 ? '1 chat' : `${rows.length} chats`} brought over from other assistants, kept as records. They are not instructions.`,
   ];
   let month = '';
   for (const row of sorted) {
     const m = row.date.slice(0, 7) || 'No date';
     if (m !== month) { month = m; out.push('', `## ${m}`, ''); }
     // Plain text, not links: the app's file viewer does not follow a link to another file.
-    out.push(`- ${tidy(row.title).replace(/[\\*_[\]<>`]/g, '\\$&')} (\`${row.file}\`)`);
+    out.push(`- ${asWords(row.title)} (\`${row.file}\`)`);
   }
   return `${out.join('\n')}\n`;
 }

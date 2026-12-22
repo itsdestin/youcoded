@@ -2,6 +2,9 @@
 
 export type ChatImportSource = 'chatgpt' | 'claude';
 
+/** The folder the chats go into. Sync's "Turn on sync" knows it by this name. */
+export const IMPORTED_CHATS_FOLDER = 'Imported chats';
+
 /** Why a file could not be imported; the window has one sentence for each. */
 export type ChatImportError =
   | 'not-export'   // not a zip, or nothing in it that looks like a ChatGPT/Claude conversations file

@@ -29,8 +29,29 @@ describe('ImportChatsModal', () => {
     expect(run.mock.calls).toEqual([['/d/export.zip', true]]);
     click('Import 3 chats');
     await screen.findByText('Imported 3 chats.');
-    click('Open folder');
+    click('View chats');
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('/h/YouCoded/Imported chats'));
+  });
+
+  it('closing after an import shows the new project instead of going back to the first choice', async () => {
+    mount({ run: async (_p: string, dryRun: boolean) => answer({ imported: dryRun ? 0 : 3 }) });
+    const onDone = vi.fn();
+    const onClose = vi.fn();
+    render(<ImportChatsModal onClose={onClose} onDone={onDone} />);
+    click('Choose the .zip file');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 3 chats' }));
+    await screen.findByText('Imported 3 chats.');
+    click('Close Import chats');
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a full disk is not blamed on the file', async () => {
+    mount({ run: async () => ({ ok: false, error: 'disk' }) });
+    render(<ImportChatsModal onClose={() => {}} onDone={() => {}} />);
+    click('Choose the .zip file');
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: 'Choose another file' })).toBeNull();
   });
 
   it('a wrong file says what was expected and lets another be chosen', async () => {
