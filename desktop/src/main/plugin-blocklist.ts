@@ -8,6 +8,7 @@ import { pluginInstallDir, registerPluginInstall, unregisterPluginInstall } from
 import { reconcileHooks, removePluginHooks } from './hook-reconciler';
 import { reconcileMcp, removePluginMcpServers } from './mcp-reconciler';
 import { log } from './logger';
+import { unlinkOldAddress } from './plugin-home';
 import type { SkillConfigStore } from './skill-config-store';
 
 interface BlockedPlugin { id: string; reason?: string }
@@ -196,6 +197,7 @@ export class PluginOffSwitch {
     const present = await isDir(dir);
     if (present) await detachPluginExtras(dir);
     await unregisterPluginInstall(id);
+    unlinkOldAddress(id);
     if (!present) return false;
     const held = turnedOffDir(id);
     await fsp.mkdir(path.dirname(held), { recursive: true });

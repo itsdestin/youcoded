@@ -101,6 +101,24 @@ describe('GitTransport specifics', () => {
     });
   });
 
+  // Windows reports a file in a folder's place as "no such file", which must not read as "nothing to keep".
+  it('a file in the way keeps its text where the system calls that ENOENT', async () => {
+    const h = await makeHarness();
+    const real = fs.promises.lstat.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (p: string) => {
+      try { return await real(p); } catch (e: any) { if (e.code === 'ENOTDIR') e.code = 'ENOENT'; throw e; }
+    }) as typeof fs.promises.lstat);
+    try {
+      const a = await h.makeDeviceSpace(); const b = await h.makeDeviceSpace();
+      const put = (s: SyncSpace, name: string, text: string) => { fs.mkdirSync(path.dirname(path.join(s.root, name)), { recursive: true }); fs.writeFileSync(path.join(s.root, name), text); };
+      put(a, 'other.md', 'other\n'); await h.transport.push(a, 'base'); await h.transport.pull(b);
+      fs.appendFileSync(path.join(b.root, '.youcoded', 'sync.git', 'info', 'exclude'), '/z\n'); put(b, 'z', 'only here\n');
+      put(a, 'z/in.md', 'from A\n'); await h.transport.push(a, 'folder');
+      await expect(h.transport.pull(b)).rejects.toThrow('ENOTDIR');
+      expect(fs.readFileSync(path.join(b.root, 'z'), 'utf8')).toBe('only here\n');
+    } finally { spy.mockRestore(); await h.cleanup(); }
+  });
+
   // WHY: the phone's git has an empty template folder, so `git init` makes no info/ and sync died with ENOENT.
   it('init works when git creates no info/ folder (the phone)', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-noinfo-'));
