@@ -2016,6 +2016,8 @@ export function installShim(): void {
     },
     // Literal 'project:*' strings are required by the IPC parity test.
     project: shared.project,
+    // Refused on a phone: the file and the folder are the computer's.
+    chatImport: shared.chatImport,
     // The server reads named fields, never positional arguments.
     chatsearch: shared.chatsearch,
     // Voice typing, the PHONE's half. Written unconditionally at this indentation because the contract scan

@@ -2,9 +2,11 @@
 //   Start something new        → syncSpaces.createProject(name)
 //   Use existing → keep        → folders.add(path)
 //   Use existing → move+sync   → ImportProjectModal (consent + move)
+//   Import chats               → ImportChatsModal (computer only)
 // New or existing is asked first; the sync decision is its own step with its consequence.
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ImportProjectModal from '../ImportProjectModal';
+import ImportChatsModal from '../ImportChatsModal';
 // "this computer" reads wrong on a phone, hence deviceNoun.
 import { deviceNoun, getCapabilities } from '../../platform';
 import { plainMessage } from '../../utils/ipc-error';
@@ -14,15 +16,18 @@ interface Props {
   onClose: () => void;
   /** Called with the project path after ANY successful add path. */
   onAdded: (path: string) => void;
+  /** Open straight on the chat import (the screen's own name, for pictures of it). */
+  startAt?: 'import-chats';
 }
 
 type Step =
   | { kind: 'choose' }
   | { kind: 'existing'; path: string; baseName: string }
-  | { kind: 'move'; path: string; baseName: string };
+  | { kind: 'move'; path: string; baseName: string }
+  | { kind: 'import-chats' };
 
-export default function AddProjectModal({ onClose, onAdded }: Props) {
-  const [step, setStep] = useState<Step>({ kind: 'choose' });
+export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
+  const [step, setStep] = useState<Step>({ kind: startAt ?? 'choose' });
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +117,10 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     );
   }
 
+  if (step.kind === 'import-chats') {
+    return <ImportChatsModal onClose={() => setStep({ kind: 'choose' })} onDone={onAdded} />;
+  }
+
   // The second step is a page inside the popup ("Back" is its arrow). ✕ and Esc replace Cancel
   // and stay disabled while busy.
   const existing = step.kind === 'existing' ? step : null;
@@ -163,6 +172,18 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
                 <div className="text-sm-tight font-semibold text-fg">Use a folder already on this {deviceNoun()}</div>
                 <div className="mt-0.5 text-xs text-fg-dim">Pick any folder — you'll choose whether it syncs next.</div>
               </button>
+            )}
+
+            {getCapabilities().openInOs ? (
+              <button onClick={() => { setError(null); setStep({ kind: 'import-chats' }); }} disabled={busy} className={CHOICE}>
+                <div className="text-sm-tight font-semibold text-fg">Import chats from ChatGPT or Claude</div>
+                <div className="mt-0.5 text-xs text-fg-dim">Bring your past chats in as files you can read and ask about.</div>
+              </button>
+            ) : (
+              <div className={`${CARD_LEVEL_1} p-3`}>
+                <div className="text-sm-tight font-semibold text-fg">Import chats from ChatGPT or Claude</div>
+                <div className="mt-0.5 text-xs text-fg-dim">This is done in YouCoded on your computer.</div>
+              </div>
             )}
           </>
         ) : (

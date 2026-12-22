@@ -14,7 +14,7 @@ import { pickLiveWindow } from '../live-window';
 let getMainWindow: () => BrowserWindow | null = () => null;
 export function bindShell(deps: { getMainWindow: () => BrowserWindow | null }): void { getMainWindow = deps.getMainWindow; }
 // The asking window, not getMainWindow(): window 1 may be closed, which makes the dialog throw.
-const parent = (ctx?: MainChannelCtx) => pickLiveWindow(ctx?.sender, getMainWindow()) as BrowserWindow;
+export const parent = (ctx?: MainChannelCtx) => pickLiveWindow(ctx?.sender, getMainWindow()) as BrowserWindow;
 
 const CLIPBOARD_MAX_AGE_MS = 60 * 60 * 1000;
 const clipboardTmpDir = path.join(os.tmpdir(), 'claude-desktop-attachments');

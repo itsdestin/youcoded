@@ -515,6 +515,13 @@ export function bridgeMethods(wire: BridgeWire) {
       duplicate: (p: string) => call('office:duplicate', { path: p }),
       forgetRecent: (p: string) => call('office:forget-recent', { path: p }),
     },
+    chatImport: {
+      pick: () => call('chat-import:pick'),
+      // A long history takes minutes; only the computer's own window reaches this.
+      run: (filePath: string, dryRun: boolean) => call('chat-import:run', { filePath, dryRun }),
+      progress: () => call('chat-import:progress'),
+      cancel: () => call('chat-import:cancel'),
+    },
     // A made file is looked up by its media id; the backend resolves the path.
     media: {
       answer: (req: { askId: string; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number }) => wire.call('media:answer', req),

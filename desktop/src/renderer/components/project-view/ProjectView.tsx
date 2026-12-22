@@ -270,6 +270,7 @@ export function ProjectView(props: ProjectViewProps) {
   const [syncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
   // "Add a project" popup.
   const [addOpen, setAddOpen] = useState(false);
+  const [addAt, setAddAt] = useState<'import-chats' | undefined>(undefined);
   // Turn-on-sync popup for the active project.
   const [turnOnSyncFor, setTurnOnSyncFor] = useState<{ path: string; name: string } | null>(null);
 
@@ -282,7 +283,8 @@ export function ProjectView(props: ProjectViewProps) {
   useScreenOpen('projects/conversations', () => setTab('conversations'));
   useScreenOpen('projects/context', () => setTab('context'));
   useScreenOpen('projects/switcher', () => setSwitcherOpen(true));
-  useScreenOpen('projects/add', () => { setSwitcherOpen(false); setAddOpen(true); });
+  useScreenOpen('projects/add', () => { setSwitcherOpen(false); setAddAt(undefined); setAddOpen(true); });
+  useScreenOpen('projects/import-chats', () => { setSwitcherOpen(false); setAddAt('import-chats'); setAddOpen(true); });
     // One screen name per Remove-confirm wording (a missing folder needs `?projects=many`).
   // project, a project whose folder is missing (that one needs `?projects=many`).
   useScreenOpen('projects/remove', (sub) => {
@@ -519,6 +521,7 @@ export function ProjectView(props: ProjectViewProps) {
   // Opens AddProjectModal, closing the switcher so overlays do not stack.
   const handleAddProject = () => {
     setSwitcherOpen(false);
+    setAddAt(undefined);
     setAddOpen(true);
   };
 
@@ -923,7 +926,7 @@ export function ProjectView(props: ProjectViewProps) {
 
       {/* Add-project flow. */}
       {addOpen && (
-        <AddProjectModal onClose={() => setAddOpen(false)} onAdded={(p) => void handleAdded(p)} />
+        <AddProjectModal startAt={addAt} onClose={() => setAddOpen(false)} onAdded={(p) => void handleAdded(p)} />
       )}
       {/* Turn-on-sync for the active project. */}
       {turnOnSyncFor && (

@@ -1232,6 +1232,7 @@ contextBridge.exposeInMainWorld('claude', {
     commentsChanged: (token: string) => ipcRenderer.send(IPC.OFFICE_COMMENTS_CHANGED, { token }),
   },
   project: shared.project,
+  chatImport: shared.chatImport,
   chatsearch: shared.chatsearch,
   // `satisfies` (erased at build) keeps this shape in step with remote-shim.ts.
 } satisfies PreloadBridge);
