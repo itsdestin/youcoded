@@ -148,8 +148,8 @@ describe('setting row adoption', () => {
    * These are not oversights — each is a surface with a different job:
    */
   const TOGGLES_OUTSIDE_A_ROW: Record<string, { count: number; why: string }> = {
-    'App.tsx': { count: 1, why: 'welcome screen new-session form — a form, not a settings list' },
-    'SessionStrip.tsx': { count: 2, why: 'new-session form in the session dropdown, same as App.tsx' },
+    'NewSessionForm.tsx': { count: 1, why: "the new-chat forms' Skip permissions row — a form, not a settings list" },
+    'SessionStrip.tsx': { count: 1, why: "the session menu's \"Launch in new window\" row, part of the new-chat form" },
     'SettingsPanel.tsx': {
       count: 1,
       why: "Sound's category switch — "
