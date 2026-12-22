@@ -95,10 +95,10 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
   useEscClose(true, onClose);
   // Reused by Try again (see handleStartBackup).
   const createdRepo = useRef<{ name: string; url: string } | null>(null);
-  // iCloud has no auth step, so a reconnect lands on 'prereqs'.
+  // iCloud has no auth step, so a reconnect lands on 'prereqs'. So does Drive: its helper tool may be what is missing.
   const [step, setStep] = useState<WizardStep>(() => {
     if (preselectedBackendId && preselectedBackendType) {
-      return preselectedBackendType === 'icloud' ? 'prereqs' : 'auth';
+      return preselectedBackendType === 'github' ? 'auth' : 'prereqs';
     }
     return initialType ? 'prereqs' : 'type';
   });
@@ -484,6 +484,7 @@ function PrereqCheckStep({
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const [installDetails, setInstallDetails] = useState<string | undefined>();
+  const [checkError, setCheckError] = useState<string | null>(null);
   const claude = (window as any).claude;
   const bodyRef = useScrollFade<HTMLDivElement>();
   // A new function every render: held in a ref, or each status push would rerun the check and wipe an install error.
@@ -493,6 +494,7 @@ function PrereqCheckStep({
   const runCheck = useCallback(async () => {
     setChecking(true);
     setInstallError(null);
+    setCheckError(null);
     try {
       const result = await claude.sync.setup.checkPrereqs(backendType);
       setPrereqs(result);
@@ -506,7 +508,10 @@ function PrereqCheckStep({
           onAllReadyRef.current(result);
         }
       }
-    } catch {}
+    } catch (e: unknown) {
+      // Never an empty page: a Drive reconnect goes through here too.
+      setCheckError(plainMessage(e));
+    }
     setChecking(false);
   }, [backendType, claude]);
 
@@ -579,6 +584,10 @@ function PrereqCheckStep({
 
         {icloudMissing && !checking && (
           <IcloudMissingHelp onRecheck={runCheck} />
+        )}
+
+        {checkError && (
+          <ErrorState mode="recoverable" message="Couldn't check what's already set up." details={checkError} onRetry={() => void runCheck()} />
         )}
 
         {installError && (

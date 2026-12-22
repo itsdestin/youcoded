@@ -79,6 +79,33 @@ describe('Back in the backup wizard', () => {
   });
 });
 
+describe('reconnecting Drive', () => {
+  const reconnect = { preselectedBackendId: 'b1', preselectedBackendType: 'drive' as const, existingBackends: [{ type: 'drive' as const, config: {} }] };
+
+  it('offers to install the missing tool instead of going straight to a sign-in that cannot work', async () => {
+    claude({ rcloneInstalled: false, gdriveConfigured: false, gdriveRemoteName: null });
+    render(wizard(reconnect));
+    await settle();
+    screen.getByRole('button', { name: 'Install now' });
+  });
+
+  it('a check that fails says so and can be run again, instead of leaving an empty page', async () => {
+    const checkPrereqs = claude(signedInDrive);
+    checkPrereqs.mockRejectedValueOnce(new Error('the request timed out'));
+    render(wizard(reconnect));
+    await settle();
+    await press('Try again');
+    expect(title()).toBe('Reconnect Google Drive');
+  });
+
+  it('goes to sign-in once the tool is there, even though an account is still saved', async () => {
+    claude(signedInDrive);
+    render(wizard(reconnect));
+    await settle();
+    expect(title()).toBe('Reconnect Google Drive');
+  });
+});
+
 describe('the setup check', () => {
   it('is not run again by a re-render, so an install error stays on screen', async () => {
     const checkPrereqs = claude(
