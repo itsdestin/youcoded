@@ -10,7 +10,7 @@ import type { TagRecord } from '../../../shared/tags';
 
 /* Status dot colors. WHY data-status on the dot: float chrome swaps each colour
    for one tuned to the wallpaper behind it (styles/float-chrome.css). */
-export const DOT_BG: Record<SessionStatusColor, string> = {
+const DOT_BG: Record<SessionStatusColor, string> = {
   green: 'bg-green-400',
   red: 'bg-red-400',
   // Amber is the "needs attention" convention; bg-amber-400 (#fbbf24) reads as
