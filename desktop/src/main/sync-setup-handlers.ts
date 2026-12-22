@@ -186,7 +186,7 @@ async function driveRemoteSignedIn(name: string): Promise<boolean> {
 }
 
 /**
- * Whether any rclone "drive" remote exists.
+ * Whether any signed-in rclone "drive" remote exists.
  */
 export async function checkGdriveRemote(): Promise<{
   configured: boolean;
@@ -197,10 +197,7 @@ export async function checkGdriveRemote(): Promise<{
 
   const remotes = listResult.stdout.split('\n').map(r => r.trim().replace(/:$/, '')).filter(Boolean);
   for (const remote of remotes) {
-    const typeResult = await safeExec('rclone', ['config', 'show', remote]);
-    if (typeResult.code === 0 && typeResult.stdout.includes('type = drive')) {
-      return { configured: true, remoteName: remote };
-    }
+    if (await driveRemoteSignedIn(remote)) return { configured: true, remoteName: remote };
   }
   return { configured: false, remoteName: null };
 }
@@ -251,11 +248,14 @@ export async function authGdrive(existingRemote?: string): Promise<{
   });
 
   if (result.code !== 0) {
+    // rclone writes the section BEFORE sign-in; left behind it reads as a connected account.
+    await safeExec('rclone', ['config', 'delete', remoteName]);
     return { success: false, remoteName, error: result.stderr || 'Google sign-in failed or timed out' };
   }
 
   // Check the connection just made, by name: with a second account, "any Drive connection" is the first one.
   if (!(await driveRemoteSignedIn(remoteName))) {
+    await safeExec('rclone', ['config', 'delete', remoteName]);
     return { success: false, remoteName, error: 'Sign-in seemed to work but the connection was not saved' };
   }
 

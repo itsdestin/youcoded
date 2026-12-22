@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { authGdrive, installRclone } from '../src/main/sync-setup-handlers';
+import { authGdrive, checkGdriveRemote, installRclone } from '../src/main/sync-setup-handlers';
 import { setRunningOnPhone } from '../src/main/backup-platform';
 
 let dir: string;
@@ -59,6 +59,21 @@ describe.skipIf(process.platform === 'win32')('authGdrive', () => {
     const r = await authGdrive();
     expect(r).toMatchObject({ success: true, remoteName: 'gdrive2' });
     expect(lines()).toContain('config create gdrive2 drive');
+  });
+
+  it('a failed or abandoned new sign-in leaves nothing behind', async () => {
+    process.env.STUB_FAIL = '1';
+    const r = await authGdrive();
+    expect(r.success).toBe(false);
+    expect(remotes()).toEqual(['gdrive']);
+  });
+
+  it('a half-made connection with no token (app quit mid-sign-in) does not count as connected', async () => {
+    fs.writeFileSync(path.join(dir, 'remotes'), 'gdrive\nwork\n');
+    fs.writeFileSync(path.join(dir, 'remotes.tokens'), 'work\n');
+    expect(await checkGdriveRemote()).toEqual({ configured: true, remoteName: 'work' });
+    fs.writeFileSync(path.join(dir, 'remotes.tokens'), '');
+    expect(await checkGdriveRemote()).toEqual({ configured: false, remoteName: null });
   });
 
   it('re-authorises the SAME connection when told which one — never creates gdrive2', async () => {
