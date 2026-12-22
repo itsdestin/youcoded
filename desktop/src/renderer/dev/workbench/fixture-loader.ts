@@ -44,6 +44,8 @@ export interface LoadOptions {
   providerError?: string | null;
   /** Photo-only practice state: the same native session with captured ancestors. */
   includeContextChain?: boolean;
+  /** `?yours=` (withYours below). */
+  yours?: string | null;
 }
 
 // Fixed, not Date.now(): fixtures must replay identically.
@@ -181,12 +183,7 @@ export function loadFixture(
         const action: ChatAction = {
           type: 'SESSION_CONTEXT',
           sessionId,
-          context: opts.includeContextChain && name === 'native' && parsed.context
-            ? { ...parsed.context, projectInstructionFiles: [
-                { path: '/workspace/AGENTS.md', truncated: true, note: 'Outlined to fit' },
-                { path: '/workspace/repo/CLAUDE.md', truncated: false },
-              ] }
-            : parsed.context ?? null,
+          context: name === 'native' && parsed.context ? nativeVariant(parsed.context, opts) : parsed.context ?? null,
         };
         state = chatReducer(state, action);
         actions.push(action);
@@ -464,4 +461,18 @@ export function loadFixture(
       error: `parse error in ${name}: ${(err as Error).message}`,
     };
   }
+}
+
+/** The YouCoded-engine chat's context under the switches: `?contextChain=1` (several rules files), and
+ *  `?yours=none|unreadable|short` (the every-project file missing, unreadable or shortened). */
+function nativeVariant(context: any, opts: { includeContextChain?: boolean; yours?: string | null }) {
+  if (opts.includeContextChain) {
+    return { ...context, projectInstructionFiles: [
+      { path: '/workspace/AGENTS.md', truncated: true, note: 'Outlined to fit' },
+      { path: '/workspace/repo/CLAUDE.md', truncated: false },
+    ] };
+  }
+  if (!opts.yours) return context;
+  const file = context.userInstructions;
+  return { ...context, userInstructions: opts.yours === 'none' ? null : { ...file, truncated: opts.yours === 'short', unreadable: opts.yours === 'unreadable' } };
 }
