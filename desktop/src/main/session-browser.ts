@@ -10,6 +10,8 @@ import type { NativeSessionListEntry } from './harness/session-store';
 import { r1CwdForDir } from './transcript-cwd';
 import { perfMark } from './perf-marks';
 import { createScanCache, type ScanCache } from './scan-cache';
+import { mapLimit } from './map-limit';
+import { shareInFlight } from './share-in-flight';
 
 // Numbers each Resume scan so overlapping scans' perf marks can be paired.
 let browseScanSeq = 0;
@@ -194,11 +196,14 @@ async function walkForward(dir: string, rest: string): Promise<string | null> {
 }
 
 /** Topic files are pruned and never sync, so fall back to the conversation index. */
-async function readTopic(sessionId: string, indexTopics: Record<string, string>): Promise<string> {
+async function readTopic(sessionId: string, indexTopics: Record<string, string>, topicFiles: Set<string> | null): Promise<string> {
   try {
-    const content = (await fs.promises.readFile(path.join(TOPICS_DIR, `topic-${sessionId}`), 'utf8')).trim();
-    // 'Untitled' is a placeholder too: as a name it would block both fallbacks.
-    if (content && content !== 'New Session' && content !== 'Untitled') return content;
+    // Most chats have no topic file: the folder listing says so without a failed read each.
+    if (!topicFiles || topicFiles.has(`topic-${sessionId}`)) {
+      const content = (await fs.promises.readFile(path.join(TOPICS_DIR, `topic-${sessionId}`), 'utf8')).trim();
+      // 'Untitled' is a placeholder too: as a name it would block both fallbacks.
+      if (content && content !== 'New Session' && content !== 'Untitled') return content;
+    }
   } catch { /* topic file pruned or never written — fall through to the index */ }
   const indexed = indexTopics[sessionId];
   if (indexed && indexed !== 'New Session' && indexed !== 'Untitled') return indexed;
@@ -368,13 +373,27 @@ export function __clearTranscriptMetaCacheForTests() {
  * Past sessions, most recent first, excluding live ones. `nativeEntries` comes from NativeSessionHost
  * (the source of truth for native sessions) and gets the same store overlay as CC rows.
  */
-export async function listPastSessions(
+export function listPastSessions(
   activeSessionIds?: Set<string>,
   nativeEntries?: (NativeSessionListEntry & { provider: 'native' })[],
   // Injectable only for tests.
   projectsDir: string = PROJECTS_DIR,
   // From AgyStore.list(), so they list even with no store record yet.
   agyEntries?: AgyStoreEntry[],
+): Promise<PastSession[]> {
+  const run = () => scanPastSessions(activeSessionIds, nativeEntries, projectsDir, agyEntries);
+  if (activeSessionIds || nativeEntries || agyEntries || projectsDir !== PROJECTS_DIR) return run();
+  // WHY: opening Projects asks twice at the same moment (chat counts, then one project's chats). One scan answers
+  // both, so callers must not change the rows.
+  return shareWholeScan('', run);
+}
+const shareWholeScan = shareInFlight<PastSession[]>();
+
+async function scanPastSessions(
+  activeSessionIds: Set<string> | undefined,
+  nativeEntries: (NativeSessionListEntry & { provider: 'native' })[] | undefined,
+  projectsDir: string,
+  agyEntries: AgyStoreEntry[] | undefined,
 ): Promise<PastSession[]> {
   // Perf marks split the transcript scan from the store pass.
   const scanId = ++browseScanSeq;
@@ -399,6 +418,11 @@ export async function listPastSessions(
   }
 
   const indexMeta = await readIndexMeta();
+  // null = the folder could not be listed for some other reason, so each file is tried as before.
+  const topicFiles = await fs.promises.readdir(TOPICS_DIR).then(
+    (names) => new Set(names),
+    (err) => ((err as NodeJS.ErrnoException)?.code === 'ENOENT' ? new Set<string>() : null),
+  );
 
   const allSessions: PastSession[] = [];
   // For pruning the meta cache.
@@ -424,7 +448,7 @@ export async function listPastSessions(
       try {
         const stat = await withRetry(() => fs.promises.stat(path.join(slugDir, file)));
         if (stat.size < 500) return null;
-        const topicName = await readTopic(sessionId, indexMeta.topics);
+        const topicName = await readTopic(sessionId, indexMeta.topics, topicFiles);
 
         // Content timestamp beats mtime, which sync restores clobber.
         const full = path.join(slugDir, file);
@@ -521,14 +545,36 @@ export async function listPastSessions(
       // Same resolution as the materialize sweep. Another device's originalPath does not exist here:
       // resuming into it falls back to $HOME and a blank session.
       const resolveLocal = buildLocalProjectResolver();
-      for (const rec of records) {
+      // Native and Antigravity each have their own folder and slug rule.
+      const transcriptAt = (rec: (typeof records)[number], cwd: string): string => {
+        switch (rec.provider) {
+          case 'antigravity': return agyJsonlPath(cwd, rec.id);
+          case 'native': return nativeJsonlPath(cwd, rec.id);
+          default: return path.join(PROJECTS_DIR, ccProjectSlug(cwd), `${rec.id}.jsonl`); // Claude Code's records
+        }
+      };
+      // WHY: an awaited access() per record was a third of a warm scan. Most transcripts were listed above, so those
+      // answer from memory; the rest are asked many at a time.
+      const listed = new Set(seenPaths);
+      for (const e of nativeEntries ?? []) listed.add(path.join(NATIVE_SESSIONS_DIR, e.slug, `${e.sessionId}.jsonl`));
+      for (const e of agyEntries ?? []) listed.add(e.path);
+      const isHere = (p: string) => (listed.has(p) ? true : exists(p));
+      const places = await mapLimit(records, 32, async (rec) => {
         // Live sessions excluded: resume would start a second writer.
-        if (activeSessionIds?.has(rec.id)) continue;
-        // Each provider has its own folder and slug rule; nothing defaults to Claude's.
+        if (activeSessionIds?.has(rec.id)) return null;
+        // Antigravity chats are never copied, so without the file it can never open. Ask the file:
+        // Project View calls this without the local list.
+        if (rec.provider === 'antigravity' && !deduped.has(rec.id) && !await isHere(transcriptAt(rec, rec.originalPath))) return null;
+        const localPath = await resolveLocal(rec);
+        return { localPath, transcriptHere: localPath ? await isHere(transcriptAt(rec, localPath)) : false };
+      });
+      for (const [i, rec] of records.entries()) {
+        const place = places[i];
+        if (!place) continue;
+        const { localPath, transcriptHere } = place;
         const isNative = rec.provider === 'native';
         const isAgy = rec.provider === 'antigravity';
         const laneSlug = (cwd: string) => (isNative || isAgy ? nativeStoreSlug(cwd) : ccProjectSlug(cwd));
-        const laneExists = (cwd: string) => exists(isAgy ? agyJsonlPath(cwd, rec.id) : isNative ? nativeJsonlPath(cwd, rec.id) : path.join(PROJECTS_DIR, ccProjectSlug(cwd), `${rec.id}.jsonl`));
         const legacy = deduped.get(rec.id);
         const { flags, tags, note } = extractStoreMeta(rec);
         if (legacy) {
@@ -545,26 +591,12 @@ export async function listPastSessions(
           if (rec.lastUsedModel) legacy.lastUsedModel = rec.lastUsedModel;
           // Prefer the store's project resolution (exact name) over the slug walk, only when that
           // folder holds this transcript.
-          const storeLocal = await resolveLocal(rec);
-          if (isNative || isAgy) {
-            if (storeLocal && await laneExists(storeLocal)) {
-              legacy.projectPath = storeLocal;
-              legacy.projectSlug = nativeStoreSlug(storeLocal);
-            }
-          } else if (storeLocal && await laneExists(storeLocal)) {
-            legacy.projectPath = storeLocal;
-            legacy.projectSlug = ccProjectSlug(storeLocal);
+          if (localPath && transcriptHere) {
+            legacy.projectPath = localPath;
+            legacy.projectSlug = laneSlug(localPath);
           }
-        } else if (isAgy && !await laneExists(rec.originalPath)) {
-          // Antigravity chats are never copied, so without the file it can never open. Ask the file:
-          // Project View calls this without the local list.
-          continue;
         } else {
           // Store-only: resume needs both the folder and the transcript here.
-          const localPath = await resolveLocal(rec);
-          const transcriptHere = localPath
-            ? await laneExists(localPath)
-            : false;
           result.push({
             sessionId: rec.id,
             name: rec.title || 'Untitled',
@@ -585,6 +617,7 @@ export async function listPastSessions(
         }
       }
     }
+  // benign: the store is optional here.
   } catch { /* store unavailable — the legacy list stands alone */ }
 
   result.sort((a, b) => b.lastModified - a.lastModified);

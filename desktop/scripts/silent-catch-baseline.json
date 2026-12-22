@@ -22,8 +22,7 @@
     "dropTmp": 1
   },
   "main/artifacts/project-file-discovery.ts": {
-    "walk": 1,
-    "discoverProjectFiles": 1
+    "walk": 1
   },
   "main/artifacts/project-manager.ts": {
     "applyGitTreatment": 1
@@ -647,8 +646,7 @@
   },
   "main/native-home.ts": {
     "parseSessionLines": 1,
-    "listSessionFiles": 1,
-    "listSessionFilesAsync": 1
+    "listSessionFiles": 1
   },
   "main/office/editor-settings.ts": {
     "saveEditorSettings": 1
@@ -944,8 +942,7 @@
     "r1CwdForSlug": 1,
     "walkSlugParts": 1,
     "readTopic": 1,
-    "readSessionTranscriptMeta": 1,
-    "listPastSessions": 1
+    "readSessionTranscriptMeta": 1
   },
   "main/session-discovery.ts": {
     "run": 2
