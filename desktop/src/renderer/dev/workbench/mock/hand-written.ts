@@ -37,6 +37,8 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'search.list', 'search.test', 'search.setKey', 'search.removeKey',
   // Settings → Performance (`?gpus=2` shows it) — real channels, a fixture machine here.
   'performance.get', 'performance.set',
+  // Settings → Notifications (`?alerts=unsupported|failed`).
+  'alerts.get', 'alerts.set', 'alerts.test',
   'native.killShell', 'on.shellEvent', 'on.agySideUpdate',
   // The password card, reviewable with no sudo or socket.
   'native.submitAdminPassword',

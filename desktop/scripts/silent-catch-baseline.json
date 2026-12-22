@@ -1235,8 +1235,7 @@
     "ClaudeConnectionNotice": 1
   },
   "renderer/components/SoundSettings.tsx": {
-    "SoundCategorySection": 1,
-    "SoundButton": 2
+    "SoundCategorySection": 1
   },
   "renderer/components/SyncAdditionalBackups.tsx": {
     "useBackupActions": 1

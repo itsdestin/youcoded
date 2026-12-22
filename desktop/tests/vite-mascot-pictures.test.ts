@@ -31,6 +31,17 @@ describe('the buddy pictures in the build', () => {
     expect(pictureIds.size).toBe(2);   // one picture per theme (day, night), whatever the number of poses
   });
 
+  // 16-bit colour made these pictures ten times larger (the extra bits are noise that does not compress).
+  // Fix the drawing tool (scripts/brand/glass-buddy.py in the workspace repo) or re-save the picture, not this test.
+  it('keeps every embedded picture in ordinary 8-bit colour', () => {
+    for (const file of files) {
+      const svg = readFileSync(`${ASSETS}/${file}`, 'utf8');
+      const head = /data:image\/png;base64,([A-Za-z0-9+/]{44})/.exec(svg)![1];
+      // Byte 24 of a PNG is its bit depth (8-byte signature, then the IHDR length, name, width and height).
+      expect(Buffer.from(head, 'base64')[24], file).toBe(8);
+    }
+  });
+
   it('leaves every other file alone', () => {
     expect(plugin.load(`${ASSETS}/youcoded-wallpaper.jpg`)).toBeNull();
     expect(plugin.load(`${ASSETS}/youcoded-mascot-rig.svg`)).toBeNull();   // only the ?raw text import is rewritten
