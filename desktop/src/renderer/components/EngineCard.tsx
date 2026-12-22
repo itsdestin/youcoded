@@ -25,6 +25,9 @@ interface EngineStatusView {
   lastReply?: { promptPerSecond?: number; generatePerSecond?: number } | null;
   backendOptions?: BackendOption[];
   speed?: EngineSpeedSettings;
+  /** An install is running, started here or elsewhere (before Settings was reopened, or by setup). */
+  installing?: boolean;
+  installProgress?: Progress | null;
   /** A saved setting has not reached the engine yet. */
   configApplyPending?: boolean;
   /** The pending setting is waiting for a reply to finish. */
@@ -98,6 +101,13 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   const [terminalError, setTerminalError] = useState<string | null>(null);
   // The context object doubles as the report dialog's open flag.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
+
+  // An install this card did not start reads the same as its own.
+  const working = busy || !!status?.installing;
+  const step = progress ?? status?.installProgress ?? null;
+  const install = () => run(() => window.claude.engine.install());
+  // Its failure arrives only as a progress line: there is no call of ours to reject.
+  const shownError = error ?? (!busy && progress?.kind === 'error' ? { message: progress.message, retry: () => void install() } : null);
 
   const run = async (fn: () => Promise<any>) => {
     setBusy(true); setError(null);
@@ -328,10 +338,10 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           <Button
             size="sm"
             className="shrink-0"
-            disabled={busy}
-            onClick={() => run(() => window.claude.engine.install())}
+            disabled={working}
+            onClick={() => void install()}
           >
-            {busy ? 'Installing…' : 'Install'}
+            {working ? 'Installing…' : 'Install'}
           </Button>
         )}
         {/* install() always fetches the pinned build, so it also upgrades. */}
@@ -339,10 +349,10 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           <Button
             size="sm"
             className="shrink-0"
-            disabled={busy}
-            onClick={() => run(() => window.claude.engine.install())}
+            disabled={working}
+            onClick={() => void install()}
           >
-            {busy ? 'Updating…' : 'Update'}
+            {working ? 'Updating…' : 'Update'}
           </Button>
         )}
       </div>
@@ -359,16 +369,16 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           {engineProblem}
         </Callout>
       )}
-      {busy && progress?.kind === 'download' && (
+      {working && step?.kind === 'download' && (
         <p className="mt-2 text-3xs text-fg-dim">
-          Downloading… {mb(progress.receivedBytes)}{progress.totalBytes ? ` of ${mb(progress.totalBytes)}` : ''}
+          Downloading… {mb(step.receivedBytes)}{step.totalBytes ? ` of ${mb(step.totalBytes)}` : ''}
         </p>
       )}
-      {busy && (progress?.kind === 'verify' || progress?.kind === 'unpack') && (
-        <p className="mt-2 text-3xs text-fg-dim">{progress.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
+      {working && (step?.kind === 'verify' || step?.kind === 'unpack') && (
+        <p className="mt-2 text-3xs text-fg-dim">{step.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
       )}
-      {error && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={error.message} onRetry={error.retry} />}
-      {updateAvailable && !busy && (
+      {shownError && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={shownError.message} onRetry={shownError.retry} />}
+      {updateAvailable && !working && (
         <p className="mt-2 text-3xs text-fg-dim">
           A newer engine ({status.pinnedVersion}) is available. Newer engines can run
           newer models — update if a model you downloaded won't load.

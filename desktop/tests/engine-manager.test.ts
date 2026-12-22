@@ -1935,6 +1935,28 @@ describe('launch auto-update', () => {
       expect(readEngineConfig(home).backend).toBeNull();
     });
 
+    it('a running install is visible in status(), and a second press joins it', async () => {
+      const mgr = new EngineManager(home, userData, 9999);
+      let fail!: (e: Error) => void;
+      const acqInstall = vi.spyOn((mgr as unknown as Internals).acquisition, 'install').mockImplementation(async (_a, onP) => {
+        onP({ kind: 'download', receivedBytes: 5, totalBytes: 10 });
+        return new Promise((_r, reject) => { fail = reject; });
+      });
+      const seen: Array<boolean | undefined> = [];
+      mgr.on('status-changed', () => seen.push(mgr.status().installing));
+      const first = mgr.install();
+      await vi.waitFor(() => expect(acqInstall).toHaveBeenCalled());
+      expect(mgr.status()).toMatchObject({ installing: true, installProgress: { kind: 'download', receivedBytes: 5 } });
+      const second = mgr.install();
+      fail(new Error('terminated'));
+      await expect(first).rejects.toThrow('terminated');
+      await expect(second).rejects.toThrow('terminated');
+      expect(acqInstall).toHaveBeenCalledTimes(1);
+      expect(mgr.status().installing).toBe(false);
+      expect(seen[0]).toBe(true);
+      expect(seen.at(-1)).toBe(false);
+    });
+
     // The "would not start" mark must not survive into the next press.
     it.skipIf(process.platform === 'darwin')('after a build that would not start, a later failed download still makes no CPU attempt', async () => {
       const mgr = new EngineManager(home, userData, 9999);
