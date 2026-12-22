@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-// Local models reopened mid-download, and a download refused before its first byte.
+// Local models reopened mid-download, a download refused before its first byte, and the small form and search dead ends.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { LocalModelBrowser } from '../src/renderer/components/LocalModelBrowser';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
+import { ModelSettingsDialog } from '../src/renderer/components/LocalModelSettingsDialog';
+import { LocalAppConnect } from '../src/renderer/components/first-run/LocalAppConnect';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -51,5 +54,49 @@ describe('a download the server refuses before any data', () => {
     expect(download).toHaveBeenCalledTimes(1);
     act(() => c.push({ ...progress, downloadId: '01B', receivedBytes: 0, state: 'downloading' }));
     expect(screen.queryByText('Hugging Face responded with HTTP 403.')).toBeNull();
+  });
+});
+
+describe('search and listing dead ends', () => {
+  it('a failed search claims no cause and can be tried again', async () => {
+    const search = vi.fn().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([{ repo: 'o/Empty-GGUF', downloads: 3 }]);
+    claude([], { search, quants: vi.fn().mockResolvedValue([]) });
+    render(<LocalModelBrowser />);
+    await waitFor(() => expect(screen.getByLabelText('Search models')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Search models'), { target: { value: 'empty' } });
+    await waitFor(() => expect(screen.getByText("Couldn't search Hugging Face.")).toBeTruthy());
+    fireEvent.click(screen.getByText('Try again'));
+    await waitFor(() => expect(screen.getByText('o/Empty-GGUF')).toBeTruthy());
+    // a repo whose file names cannot be read says so instead of opening blank
+    fireEvent.click(screen.getByText('o/Empty-GGUF'));
+    await waitFor(() => expect(screen.getByText("YouCoded can't download any file on this page.")).toBeTruthy());
+  });
+});
+
+describe('typed settings are not lost', () => {
+  it('Escape in a model\'s settings saves what was typed', async () => {
+    const setSettings = vi.fn().mockResolvedValue(null);
+    claude([], {
+      settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }),
+      setSettings,
+    });
+    const onClose = vi.fn();
+    render(<EscCloseProvider><ModelSettingsDialog open modelId="m" name="M" onClose={onClose} /></EscCloseProvider>);
+    await waitFor(() => expect(screen.getByLabelText('Context length for this model')).toBeTruthy());
+    const box = screen.getByLabelText('Context length for this model');
+    fireEvent.change(box, { target: { value: '8192' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
+    expect(onClose).toHaveBeenCalled();
+    expect(setSettings).toHaveBeenCalledWith('m', { contextLength: 8192 });
+  });
+
+  it('Enter in the local app address box connects', async () => {
+    const connectLocalApp = vi.fn().mockResolvedValue({ ok: true });
+    (globalThis as any).window.claude = { firstRun: { connectLocalApp }, models: { detectEndpoints: vi.fn().mockResolvedValue([]) } };
+    render(<LocalAppConnect onBack={() => {}} />);
+    const box = screen.getByLabelText(/address/i);
+    fireEvent.change(box, { target: { value: 'http://localhost:8080/v1' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+    expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:8080/v1', 'http://localhost:8080/v1');
   });
 });
