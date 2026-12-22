@@ -888,6 +888,28 @@ describe('InputBar — voice prompting (T9)', () => {
     expect(textarea.value).toBe('Reply to Sam: tell him yes.');
   });
 
+  it('switching chats ends dictation: the other chat keeps its own words and this one keeps what was heard', async () => {
+    const box = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const view = render(box('voice-b'));
+    const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "B's unsent words" } });
+    view.rerender(box('voice-a'));
+    fireEvent.change(textarea, { target: { value: 'Draft A' } });
+    await waitFor(() => screen.getByRole('button', { name: 'Speak your message' }));
+    await startListening();
+    emit({ type: 'partial', committed: 'spoken', tail: 'words' });
+    expect(textarea.value).toBe('Draft A spoken words');
+
+    view.rerender(box('voice-b'));
+    expect(voiceBridge.cancel).toHaveBeenCalledTimes(1);
+    emit({ type: 'partial', committed: 'spoken words and more', tail: '' });
+    emit({ type: 'final', text: 'spoken words and more' });
+    expect(textarea.value).toBe("B's unsent words");
+
+    view.rerender(box('voice-a'));
+    expect(textarea.value).toBe('Draft A spoken words');
+  });
+
   it('typing while the mic is open ends dictation and keeps every word already in the box', async () => {
     // Type by appending to what is rendered (solid text AND grey tail). A whole-value replacement is a change
     // no keystroke produces, and passes whether the grey words are kept or dropped.

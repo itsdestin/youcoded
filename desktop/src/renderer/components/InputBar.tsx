@@ -255,6 +255,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       draftsRef.current.delete(prev);
       clearRecoveryDraft(`composer:${prev}`);
     }
+    // WHY: one box serves every chat, so dictation ends with the chat it was started in (the heard words are saved above).
+    // Unconditional: cancel also calls off a mic that is still opening, and does nothing when idle.
+    void voiceCancelRef.current();
+    setVoiceTail('');
+    voiceBaseRef.current = '';
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
     skipDraftSaveRef.current = true;
     const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
