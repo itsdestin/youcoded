@@ -60,7 +60,7 @@ import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult, type SideStatus } from './side-files/sync';
-import { defaultProjectFolder, findChatFile, splitChatId } from './transcript-place';
+import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from './transcript-place';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
@@ -1644,7 +1644,49 @@ export class MeshService {
     this.#providerNoted.add(chat);
     this.bg('record the provider an assistant chat runs on', this.#providers.set(chat, prov).catch((e) => { this.#providerNoted.delete(chat); throw e; }));
   }
+  /** The copy of the chat this device writes (its takeover child, else its own), or, when it wrote none, the longest it holds. */
+  private async ownCopy(chat: string): Promise<{ local: Buffer; lines: number } | null> {
+    const rep = this.#rep; const store = this.#repStore; if (!rep || !store) return null;
+    const child = await this.hostedChild(chat); let best: { local: Buffer; lines: number; mine: boolean } | null = null;
+    for (const w of child ? [child] : rep.versions()) {
+      const d = rep.describe(w); if (!d || d.chatId !== chat) continue;
+      let local: Buffer; try { local = await rep.localId(w); } catch { continue; /* benign: not set up here yet: it holds nothing to read */ }
+      const lines = (await store.head(local)).lines; const mine = d.writer.equals(this.id.deviceId);
+      if (lines && (!best || (mine && !best.mine) || (mine === best.mine && lines > best.lines))) best = { local, lines, mine };
+    }
+    return best;
+  }
+  /** WHY: the runtime's own clean-up deletes old chat files (Claude Code's `cleanupPeriodDays`); the store still holds every line. Before the app is asked to resume a chat that runs here, its
+   *  file is written back where it was, and the work beside it is copied back from the Mesh's own copy (side-files/sync.ts `placeHere`). */
+  private async restoreSweptFiles(chat: string): Promise<void> {
+    const rep = this.#rep; const store = this.#repStore; const roots = this.o.chatRoots; const parts = splitChatId(chat);
+    if (!rep || !store || !roots?.length || !parts || moveHost()?.hasSession(chat)) return;
+    const dec = await this.hostChange.decision(chat); const mv = dec.versions[dec.main];
+    if (!mv || mv.deleted || mv.host !== toHex(this.id.deviceId)) return;
+    const fs = this.o.chatFs ?? realFs;
+    const known = this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null;
+    if (!(known && (await fs.exists(known))) && !(await findChatFile(fs, roots, chat))) {
+      const own = await this.ownCopy(chat); const root = roots.find((r) => r.runtime === parts.runtime);
+      const folder = own ? defaultProjectFolder(parts.runtime, (await store.summary(own.local)).cwd) : null;
+      const dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
+      if (!own || !dest) return;
+      const { local, lines: total } = own;
+      await placeTranscript(fs, dest, async (write) => {
+        for (let from = 0; from < total; from += 2000) {
+          const got = await (store as import('./store').ChatStore).read(local, 0, from, Math.min(total, from + 2000));
+          if (got === 'evicted') throw new Error('the chat lines are not on this device (evicted)');
+          await write(Buffer.concat(got));
+        }
+      });
+      this.o.log('swept-chat-restored', {});
+      await this.#feed?.rebind(chat);
+    }
+    await this.#side?.placeHere(chat);
+  }
   private startChatHereUnchecked(chat: string): Promise<boolean> {
+    return this.restoreSweptFiles(chat).catch((cause) => reportFailure({ what: 'put back a chat file the clean-up deleted, before resuming it', cause, where: 'mesh.service' })).then(() => this.ensureSessionHere(chat));
+  }
+  private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
       factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
@@ -2642,7 +2684,7 @@ export class MeshService {
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
       phone: /android|ios|iphone|ipad/i.test(this.o.platform), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only), running: (chat) => moveHost()?.hasSession(chat) ?? false,
       fileFor: async (chat) => this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, roots, chat)),
-      folderFor: async (chat) => { const p = splitChatId(chat); return p ? defaultProjectFolder(p.runtime, (await this.#hostChange?.decision(chat))?.control.summary?.projectName ?? null) : null; },
+      folderFor: async (chat) => { const p = splitChatId(chat); const copy = p ? await this.ownCopy(chat) : null; return p && copy && this.#repStore ? defaultProjectFolder(p.runtime, (await this.#repStore.summary(copy.local)).cwd) : null; },
     });
     this.#side = side;
     this.bg('start fetching the work that is beside chats (tried at the next start)', side.start());

@@ -13,7 +13,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { unpackEach, readRange, type Entry } from './bundle';
-import { SAFE_NAME, SAFE_SLUG, validKey, isRewritable } from './list';
+import { SAFE_NAME, SAFE_SLUG, validKey, isRewritable, exists } from './list';
 import { keepAside } from './aside';
 import { versionOf, type Lineage } from './lineage';
 import { isHelperHeader } from './helper-header';
@@ -29,6 +29,8 @@ export interface Placing {
   theirsWins: boolean; oursWins: boolean;
   /** Is this device's own program for the chat running right now? */
   running(): boolean;
+  /** The runtime's own copy of a file, when placing into the Mesh's folder: a sent tail is joined to it, so what is already on this computer is never sent again. */
+  base?(key: string): string | undefined;
   /** Test seam: between keeping our copy aside and replacing it. */
   beforeReplace?: () => void;
 }
@@ -37,7 +39,7 @@ export interface Placing {
 async function helperFolder(w: Where, child: string, made: Map<string, string>): Promise<string> {
   const known = made.get(child); if (known) return known;
   for (const d of await fsp.readdir(w.root, { withFileTypes: true }).catch(() => [] as fs.Dirent[] /* benign: none yet */)) {
-    if (d.isDirectory() && fs.existsSync(path.join(w.root, d.name, `${child}.jsonl`))) return path.join(w.root, d.name);
+    if (d.isDirectory() && (await exists(path.join(w.root, d.name, `${child}.jsonl`)))) return path.join(w.root, d.name);
   }
   return path.join(w.root, w.folder);
 }
@@ -45,10 +47,10 @@ async function helperFolder(w: Where, child: string, made: Map<string, string>):
 /** A side file's place: where this device already has it (some are under another project folder than the chat's file), else beside the chat's file. */
 async function sidePlace(w: Where, rest: string[]): Promise<string> {
   const usual = path.join(w.root, w.folder, w.id, ...rest);
-  if (fs.existsSync(usual)) return usual;
+  if (await exists(usual)) return usual;
   for (const d of await fsp.readdir(w.root, { withFileTypes: true }).catch(() => [] as fs.Dirent[] /* benign: none yet */)) {
     const other = path.join(w.root, d.name, w.id, ...rest);
-    if (d.isDirectory() && fs.existsSync(other)) return other;
+    if (d.isDirectory() && (await exists(other))) return other;
   }
   return usual;
 }
@@ -153,16 +155,21 @@ async function rewritten(to: string, temp: string, have: fs.Stats | null, e: Ent
 async function one(w: Where, e: Entry, o: Placing, made: Map<string, string>): Promise<'placed' | 'same' | 'aside' | 'failed' | 'busy'> {
   const head = async (): Promise<Buffer> => {
     const parts: Buffer[] = []; let size = 0; let done = false;
-    if (e.from > 0) return Buffer.alloc(0);       // (a tail has no header; a helper's folder is then the one it is already in)
-    await e.data((b) => { if (done || size > 64 * 1024) return; const nl = b.indexOf(0x0a); parts.push(Buffer.from(nl < 0 ? b : b.subarray(0, nl))); size += b.length; done = nl >= 0; });
+    const take = (b: Buffer): void => { if (done || size > 64 * 1024) return; const nl = b.indexOf(0x0a); parts.push(Buffer.from(nl < 0 ? b : b.subarray(0, nl))); size += b.length; done = nl >= 0; };
+    if (e.from > 0) {       // (a tail has no header: it is in the copy the tail continues, or the helper's folder is the one it is already in)
+      const under = o.base?.(e.key); if (!under) return Buffer.alloc(0);
+      const fh = await fsp.open(under, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)); try { await readRange(fh, 0, Math.min(e.from, 64 * 1024), take); } finally { await fh.close(); }
+    } else await e.data(take);
     return Buffer.concat(parts);
   };
   const child = /^helper\/([^.]+)\.jsonl$/.exec(e.key)?.[1];
-  const to = child && e.from > 0 && validKey(w.runtime, e.key) && w.runtime === 'native' ? { file: path.join(await helperFolder(w, child, made), `${child}.jsonl`), base: w.root } : await placeOf(w, e.key, head, made);
+  const to = child && e.from > 0 && !o.base?.(e.key) && validKey(w.runtime, e.key) && w.runtime === 'native' ? { file: path.join(await helperFolder(w, child, made), `${child}.jsonl`), base: w.root } : await placeOf(w, e.key, head, made);
   if (!to || !(await realFolders(to.base, path.dirname(to.file)))) return 'failed';
   const have = await statOrNull(to.file);
   if (have && !have.isFile()) return 'failed';
-  if (e.from > (have?.size ?? 0)) return 'failed';
+  // the file the sent tail continues: ours, or (into the Mesh's folder) the runtime's copy
+  const under = e.from <= (have?.size ?? 0) ? to.file : o.base?.(e.key);
+  if (!under) return 'failed';
   const theirs = await e.sha();
   const rewrite = isRewritable(e.key);
   if (rewrite && e.from !== 0) return 'failed';
@@ -181,7 +188,7 @@ async function one(w: Where, e: Entry, o: Placing, made: Map<string, string>): P
       size += b.length;
     };
     try {
-      if (e.from > 0) { const src = await fsp.open(to.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)); try { await readRange(src, 0, e.from, write); } finally { await src.close(); } }
+      if (e.from > 0) { const src = await fsp.open(under, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)); try { await readRange(src, 0, e.from, write); } finally { await src.close(); } }
       await e.data(write);
       await out.sync();
     } finally { await out.close(); }

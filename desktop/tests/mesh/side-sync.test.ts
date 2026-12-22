@@ -31,6 +31,8 @@ describe('when side files are asked for', () => {
   it('a computer takes a recent chat after a reply and only the new part after the next, to-do lists included', async () => {
     const w = world(); const B = w.device(B_HEX, w.b);
     await B.sweep();
+    expect(fs.existsSync(side(w.b, 'subagents/agent-a1.jsonl'))).toBe(false);   // kept in the Mesh's own folder until the chat is opened
+    await B.placeHere(CC_CHAT);
     expect(fs.readFileSync(side(w.b, 'subagents/agent-a1.jsonl'), 'utf8')).toBe('{"a":1}\n');
     expect(fs.existsSync(task(w.b))).toBe(true);
     expect((await B.status(CC_CHAT)).state).toBe('here');
@@ -38,7 +40,7 @@ describe('when side files are asked for', () => {
     await B.sweep();                                   // nothing new was said: nothing is asked
     expect(w.l.bytes).toBe(before);
     fs.appendFileSync(side(w.a, 'subagents/agent-a1.jsonl'), '{"a":2}\n'); w.chats[0].stamp = '2';
-    await B.sweep();
+    await B.sweep(); await B.placeHere(CC_CHAT);
     expect(fs.readFileSync(side(w.b, 'subagents/agent-a1.jsonl'), 'utf8')).toBe('{"a":1}\n{"a":2}\n');
     expect((await B.fetchSideFiles(CC_CHAT, A_HEX)).ok).toBe(true);
     expect(fs.readFileSync(task(w.b), 'utf8')).toContain('pending');
@@ -63,11 +65,11 @@ describe('when side files are asked for', () => {
     expect(fs.existsSync(side(plain, 'subagents/agent-a1.jsonl'))).toBe(false);
     expect(await Q.keepsOldChats()).toBe(false);
     await Q.setKeepOldChats(true);
-    await Q.sweep();
+    await Q.sweep(); await Q.placeHere(CC_CHAT);
     expect(fs.existsSync(side(plain, 'subagents/agent-a1.jsonl'))).toBe(true);
     const hosty = home(); const S = w.device(B_HEX, hosty, { superHost: () => B_HEX });
     expect(await S.keepsOldChats()).toBe(true);
-    await S.sweep();
+    await S.sweep(); await S.placeHere(CC_CHAT);
     expect(fs.existsSync(side(hosty, 'subagents/agent-a1.jsonl'))).toBe(true);
   }, 60_000);
 
@@ -111,6 +113,7 @@ describe('when side files are asked for', () => {
     const C_HEX = Buffer.alloc(16, 3).toString('hex');
     w.device(A_HEX, na); const S = w.device(B_HEX, kept, { superHost: () => B_HEX });
     await S.sweep();                                   // the helper records come too
+    await S.placeHere(NATIVE_CHAT);
     expect(fs.existsSync(path.join(kept.sessions, PROJECT, 'parent-1.delegations.json'))).toBe(true);
     w.l.off.add(A_HEX);
     const C = w.device(C_HEX, late);

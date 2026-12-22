@@ -50,10 +50,10 @@ describe('files rewritten as a whole', () => {
   it('in the background too: a computer that keeps the files follows every rewrite', async () => {
     const w = world(); const a = home(); claudeChat(a); const b = home();
     w.device(A_HEX, a); const B = w.device(B_HEX, b);
-    await B.s.sweep();
+    await B.s.sweep(); await B.s.placeHere(CC_CHAT);
     expect(read(task(b))).toContain('pending');
     put(a.claude, `tasks/${CC_ID}/1.json`, '{"status":"done"}'); w.ranOn(A_HEX);
-    await B.s.sweep();
+    await B.s.sweep(); await B.s.placeHere(CC_CHAT);
     expect(read(task(b))).toContain('done');
   }, 60_000);
 
@@ -74,7 +74,7 @@ describe('files rewritten as a whole', () => {
     // and B, which did nothing since, follows from A without treating its own copy as changed
     w.ranOn(A_HEX); step(a, 'A again');
     w.chats[0].host = C_HEX; w.l.off.add(C_HEX);                       // B takes it from a device that did not run it last: only an untouched copy may change
-    await B.s.sweep();
+    await B.s.sweep(); await B.s.placeHere(NATIVE_CHAT);
     expect(JSON.parse(read(ledger(b))).note).toBe('A again');
   }, 90_000);
 
@@ -87,7 +87,7 @@ describe('files rewritten as a whole', () => {
     await B.s.opened(CC_CHAT);                                          // B ran it last: B's stays
     await B.s.sweep();
     expect(read(task(b))).toContain('changed on B');
-    await A.s.sweep();                                                  // A follows the device that ran it last
+    await A.s.sweep(); await A.s.placeHere(CC_CHAT);                    // A follows the device that ran it last
     expect(read(task(a))).toContain('changed on B');
     expect(aside(A.dir)).toContain('{"status":"changed on A"}');
   }, 60_000);

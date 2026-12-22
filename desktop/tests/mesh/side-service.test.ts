@@ -24,14 +24,15 @@ describe('side files between two real services', () => {
     await A.svc.chatFeedPoke();
     await W.until(async () => (await B.svc.chats()).some((r) => r.chatId === CHAT && r.lines === 3), 'B holds the chat', 10_000);
     const there = path.join(B.claudeDir, '-synthetic-project', ID, 'subagents', 'agent-a1.jsonl');
-    const done = B.svc.sideSweep(); await W.until(() => fs.existsSync(there), 'the helper file arrived', 60_000); await done;
-    expect(fs.readFileSync(there, 'utf8')).toBe('{"a":1}\n');
+    let swept = false; void B.svc.sideSweep().then(() => { swept = true; }); await W.until(() => swept, 'the background pass finished', 600_000);
+    expect(fs.existsSync(there), 'kept in the Mesh\'s own folder, not yet in Claude\'s').toBe(false);
     expect(await B.svc.sideStatus(CHAT)).toMatchObject({ state: 'here' });
     expect(await B.svc.keepsOldChats()).toBe(false);
     const step = B.svc.fetchSideFiles(CHAT, A.svc.status().deviceId);
     let result: Awaited<typeof step> | null = null; void step.then((r) => { result = r; });
     await W.until(() => result !== null, 'the move step answered', 60_000);
     expect(result).toMatchObject({ ok: true });
+    expect(fs.readFileSync(there, 'utf8')).toBe('{"a":1}\n');
     await W.stop('A');
     const off = B.svc.fetchSideFiles(CHAT, A.svc.status().deviceId);
     let answer: Awaited<typeof off> | null = null; void off.then((r) => { answer = r; });

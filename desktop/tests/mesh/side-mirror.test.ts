@@ -1,0 +1,96 @@
+// Side files of a chat this computer does not run are kept in the Mesh's own folder, where the runtime's clean-up does not reach; they are copied into the runtime's folders when the chat
+// is opened, moved or continued here. A file the clean-up deleted is copied back or fetched again, and a deletion never travels. Made-up homes, in-memory lane.
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SideFiles, type SideChat, type SideFilesOptions } from '../../src/main/mesh/side-files/sync';
+import { CC_CHAT, CC_ID, NATIVE_CHAT, PROJECT, claudeChat, home, nativeChat, put, type Home } from './side-kit';
+import { A_HEX, B_HEX, lane } from './side-lane';
+import { tmp } from './helpers';
+
+const C_HEX = Buffer.alloc(16, 3).toString('hex');
+const open: SideFiles[] = [];
+afterEach(async () => { await Promise.all(open.splice(0).map((s) => s.stop())); });
+
+function world(chat = CC_CHAT) {
+  const l = lane();
+  const chats: SideChat[] = [{ chat, host: A_HEX, stamp: '1', lastUsedMs: Date.now() }];
+  const device = (hex: string, h: Home, o: Partial<SideFilesOptions> = {}): { s: SideFiles; dir: string } => {
+    const dir = tmp('side-mirror-');
+    const s = new SideFiles({
+      roots: h.roots, self: hex, link: l.link(hex), isMember: () => true, online: (d) => !l.off.has(d), nameOf: () => 'Desktop', running: () => false,
+      phone: false, superHost: () => null, chats: async () => chats, fileFor: async () => null, folderFor: async () => PROJECT, pauseMs: 0, client: { askWaitMs: 100, askTries: 3, pieceWaitMs: 100, pieceTries: 2 }, dir, ...o,
+    });
+    open.push(s); l.ends.set(hex, (f) => s.onFrame(f)); return { s, dir };
+  };
+  return { l, chats, device };
+}
+/** Every file under a folder. */
+const all = (dir: string): string[] => (fs.existsSync(dir) ? (fs.readdirSync(dir, { recursive: true }) as string[]).filter((n) => fs.statSync(path.join(dir, n)).isFile()).sort() : []);
+const claude = (h: Home): string[] => [...all(path.join(h.projects, PROJECT, CC_ID)), ...all(path.join(h.claude, 'tasks')), ...all(path.join(h.claude, 'plans'))];
+const result = (h: Home): string => path.join(h.projects, PROJECT, CC_ID, 'tool-results', 'toolu_01.txt');
+
+describe('side files of a chat that does not run here', () => {
+  it('stay out of the runtime\'s folders until the chat is opened, then all appear there, without being sent again', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home();
+    w.device(A_HEX, a); const B = w.device(B_HEX, b);
+    await B.s.sweep();
+    expect(claude(b)).toEqual([]);
+    expect(all(path.join(B.dir, 'files')).length).toBeGreaterThan(5);
+    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    const sent = w.l.bytes; w.l.off.add(A_HEX);
+    await B.s.opened(CC_CHAT);                                          // the other computer is off: they are already here
+    expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
+    expect(claude(b).length).toBeGreaterThan(5);
+    expect(w.l.bytes).toBe(sent);
+  }, 60_000);
+
+  it('a file the clean-up deleted is copied back at the next open; one gone from everywhere here is said to be missing and fetched again with no new reply', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home();
+    w.device(A_HEX, a); const B = w.device(B_HEX, b);
+    await B.s.sweep(); await B.s.opened(CC_CHAT);
+    fs.rmSync(path.join(b.projects, PROJECT, CC_ID), { recursive: true });
+    expect((await B.s.status(CC_CHAT)).state).toBe('here');              // still on this computer
+    w.l.off.add(A_HEX);
+    await B.s.opened(CC_CHAT);
+    expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
+    fs.rmSync(path.join(b.projects, PROJECT, CC_ID), { recursive: true });
+    fs.rmSync(path.join(B.dir, 'files'), { recursive: true });
+    expect(await B.s.status(CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX });
+    w.l.off.delete(A_HEX);
+    await B.s.sweep();                                                   // nothing new was said
+    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    await B.s.opened(CC_CHAT);
+    expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
+  }, 60_000);
+
+  it('a clean-up on the device that runs the chat takes nothing away from any other', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home(); const c = home();
+    const A = w.device(A_HEX, a); const B = w.device(B_HEX, b); const C = w.device(C_HEX, c);
+    await B.s.sweep(); await B.s.opened(CC_CHAT);
+    fs.rmSync(path.join(a.projects, PROJECT, CC_ID), { recursive: true }); fs.rmSync(path.join(a.claude, 'tasks'), { recursive: true });
+    w.chats[0].stamp = '2';
+    await B.s.sweep(); await B.s.opened(CC_CHAT);
+    expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
+    expect(fs.readFileSync(path.join(b.claude, 'tasks', CC_ID, '1.json'), 'utf8')).toContain('pending');
+    // and a device that kept them hands them to one that never had them
+    w.l.off.add(A_HEX);
+    expect((await C.s.fetchSideFiles(CC_CHAT, B_HEX)).ok).toBe(true);
+    expect(fs.readFileSync(result(c), 'utf8')).toBe('long result');
+    void A;
+  }, 90_000);
+
+  it('a YouCoded chat\'s helpers are kept and placed the same way', async () => {
+    const w = world(NATIVE_CHAT); const a = home(); nativeChat(a); const b = home();
+    w.device(A_HEX, a); const B = w.device(B_HEX, b);
+    await B.s.sweep();
+    expect(all(b.sessions)).toEqual([]);
+    w.l.off.add(A_HEX);
+    await B.s.opened(NATIVE_CHAT);
+    expect(fs.existsSync(path.join(b.sessions, PROJECT, 'grandchild.jsonl'))).toBe(true);
+    expect(fs.existsSync(path.join(b.sessions, '-synthetic-project-sub', 'child-2.jsonl'))).toBe(true);
+    const ledger = JSON.parse(fs.readFileSync(path.join(b.sessions, PROJECT, 'parent-1.delegations.json'), 'utf8')) as { delegations: Array<{ reportPath: string }> };
+    expect(ledger.delegations[0].reportPath).toBe(path.join(b.sessions, PROJECT, 'specialist-reports', 'child-1.report.md'));
+    void put;
+  }, 60_000);
+});

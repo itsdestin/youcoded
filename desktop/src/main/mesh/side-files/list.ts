@@ -18,6 +18,8 @@ export type SideList = Map<string, SideFile>;
 export const SAFE_NAME = /^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/;
 const DEPTH = 6;
 export const MAX_FILES = 50_000;
+/** WHY not existsSync: the app has one thread, and these look through every project folder. */
+export const exists = (f: string): Promise<boolean> => fsp.access(f).then(() => true, () => false /* benign: not there */);
 const SIDECARS = ['delegations.json', 'plans.json', 'shells.json'];
 
 export function validKey(runtime: RuntimeKind, key: string): boolean {
@@ -101,7 +103,7 @@ export async function listSide(i: ListInput): Promise<SideList> {
       // WHY every project folder: a chat's side folder is sometimes under a different one than its file
       for (const f of folders) await walk(out, path.join(f, id), 'side', 1);
       for (const e of await entries(path.join(claude, 'tasks', id))) if (e.isFile()) await add(out, p.runtime, `task/${e.name}`, path.join(claude, 'tasks', id, e.name));
-      if (!chatFile) for (const f of folders) if (fs.existsSync(path.join(f, `${id}.jsonl`))) { chatFile = path.join(f, `${id}.jsonl`); break; }
+      if (!chatFile) for (const f of folders) if (await exists(path.join(f, `${id}.jsonl`))) { chatFile = path.join(f, `${id}.jsonl`); break; }
     }
     const plans = new Set(chatFile ? await plansNamedIn(chatFile) : []);
     // a device that kept the files without the chat's own file still hands the plans on
@@ -111,7 +113,8 @@ export async function listSide(i: ListInput): Promise<SideList> {
   }
   // YouCoded's own chats: the notes file of each conversation names its helpers and where each one worked
   let parent: { id: string; folder: string } | null = null;
-  for (const id of ids) { const folder = folders.find((f) => fs.existsSync(path.join(f, `${id}.jsonl`)) || fs.existsSync(path.join(f, `${id}.delegations.json`))); if (folder) { parent = { id, folder }; break; } }
+  const names = (id: string): string[] => [`${id}.jsonl`, ...SIDECARS.map((s) => `${id}.${s}`)];
+  search: for (const id of ids) for (const folder of folders) for (const n of names(id)) if (await exists(path.join(folder, n))) { parent = { id, folder }; break search; }
   for (const key of i.known ?? []) {
     if (!validKey(p.runtime, key)) continue;
     const [area, name] = key.split('/');
