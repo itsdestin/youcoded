@@ -1,5 +1,5 @@
 // A reopened chat comes back in the permission mode it last had (Destin, 2026-12-21: "yes always reopen with same permissions settings").
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -189,6 +189,10 @@ describe('the preview gives the same answer as the launch (review F6, F7)', () =
 });
 
 describe('this device\'s own record of a chat\'s mode (review F4: Claude Code writes none when it is killed)', () => {
+  // WHY a home of its own: the record is one file under the home folder, which other test files running at the same time also write
+  const before = process.env.HOME;
+  beforeAll(() => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-mode-home-')); process.env.HOME = d; });
+  afterAll(() => { fs.rmSync(process.env.HOME!, { recursive: true, force: true }); process.env.HOME = before; });
   const from = (id: string, transcriptPath?: string) => resumeModeSources({ ui: null, native: false, id, folder: undefined, transcriptPath, logOnly: false }, false);
   it('works with the Mesh off, and a stricter mode just before a hard close beats the older transcript', async () => {
     const t = file([{ type: 'user', timestamp: '2026-01-01T00:00:00Z', permissionMode: 'bypassPermissions' }]);

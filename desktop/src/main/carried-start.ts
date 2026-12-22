@@ -29,7 +29,7 @@ export interface ResumeModeSources {
  * WHY a margin (2026-12-21): the two times can come from two devices' clocks (the log entry is signed by whichever device wrote it; the transcript may have been written on another, and the Mesh's clock can lift a
  * later entry past real time). Times closer than this are not treated as ordered. Honest clocks synced over the internet differ by seconds, so two minutes is far more than they need.
  */
-export const CLOCK_MARGIN_MS = 2 * 60_000;
+const CLOCK_MARGIN_MS = 2 * 60_000;
 
 /** The control log's value and this device's own record of the chat's mode, as one: the later, or the stricter when the times are too close to order. */
 export function newerRecord(native: boolean, log: RecordedMode | null, own: RecordedMode | null): RecordedMode | null {
