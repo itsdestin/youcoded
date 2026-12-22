@@ -702,6 +702,19 @@ describe('ModelManager — a download that is running now', () => {
     expect((await mm.installedModels())[0]?.download).toBeUndefined();
   });
 
+  it('a download refused before its first byte stays listed as unfinished', async () => {
+    const userData = path.join(root, 'userData');
+    const refused = (async () => new Response(null, { status: 403 })) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, userData, 9999), userData, { fetchImpl: refused, totalVramBytes: null, freeDiskBytes: 1e12 });
+    const events: DownloadProgress[] = [];
+    mm.on('download-progress', (p: DownloadProgress) => events.push(p));
+    await mm.download('o/M-GGUF', quant);
+    await vi.waitFor(() => expect(events.at(-1)?.state).toBe('error'));
+    const rows = await mm.installedModels();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ repo: 'o/M-GGUF', quant: 'Q4_K_M', status: 'unfinished' });
+  });
+
   it('cancelFor stops the download and waits, so a delete leaves nothing behind', async () => {
     const { mm, engine } = mk();
     const events: DownloadProgress[] = [];

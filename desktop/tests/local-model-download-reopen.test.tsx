@@ -39,21 +39,31 @@ describe('Local models reopened while a download is checking or quiet', () => {
 });
 
 describe('a download the server refuses before any data', () => {
-  it('says why on the model card and offers Try again', async () => {
-    const download = vi.fn().mockResolvedValue({ downloadId: '01A' });
+  // The rows are what main really returns: its manifest is written before the first byte, so a refused
+  // download is an unfinished row (pinned by tests/model-manager.test.ts).
+  it('says why once, on its Installed row, and the reason does not come back after deleting it', async () => {
+    const row = {
+      id: 'M-Q4_K_M', sizeBytes: 0, quant: 'Q4_K_M', quantDescription: null, parts: 1, status: 'unfinished',
+      partsPresent: 0, totalSizeBytes: 5e9, repo: 'o/M-GGUF',
+    };
+    let rows: unknown[] = [];
     const c = claude([], {
+      installed: vi.fn(async () => rows),
       curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
       quants: vi.fn().mockResolvedValue([{ quant: 'Q4_K_M', description: '', files: ['M-Q4_K_M.gguf'], totalSizeBytes: 5e9, sha256ByFile: {}, fit: { fit: 'ok', label: 'ok', breakdown: { modelBytes: 5e9, contextBytes: 1, contextLength: 1 } } }]),
-      download,
+      delete: vi.fn(async () => { rows = []; }),
     });
     render(<LocalModelBrowser />);
     await waitFor(() => expect(screen.getByText('Download')).toBeTruthy());
-    act(() => c.push({ ...progress, receivedBytes: 0, state: 'error', message: 'Hugging Face responded with HTTP 403.' }));
-    expect(screen.getByText('Hugging Face responded with HTTP 403.')).toBeTruthy();
-    await act(async () => { fireEvent.click(screen.getByText('Try again')); });
-    expect(download).toHaveBeenCalledTimes(1);
-    act(() => c.push({ ...progress, downloadId: '01B', receivedBytes: 0, state: 'downloading' }));
+    rows = [row];
+    await act(async () => { c.push({ ...progress, receivedBytes: 0, state: 'error', message: 'Hugging Face responded with HTTP 403.' }); });
+    expect(screen.getAllByText('Hugging Face responded with HTTP 403.')).toHaveLength(1);
+    expect(screen.getByText('Resume')).toBeTruthy();
+    fireEvent.click(screen.getByText('Delete'));
+    await act(async () => { fireEvent.click(screen.getByText('Delete download')); });
+    expect(screen.queryByText('Resume')).toBeNull();
     expect(screen.queryByText('Hugging Face responded with HTTP 403.')).toBeNull();
+    expect(screen.getByText('Download')).toBeTruthy();
   });
 });
 

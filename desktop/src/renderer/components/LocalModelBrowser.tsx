@@ -7,7 +7,7 @@ import { matchesQuery } from '../../shared/text-match';
 import { useGemmaTermsGate } from './GemmaTermsConfirm';
 import { quantOptionKey } from '../../shared/model-manager-types';
 
-import { SizeAndFit, activeDownload, downloadFailure, DownloadProgressRow, type QuantWithFit, LocalBrandMark } from './local-model-fit';
+import { SizeAndFit, activeDownload, DownloadProgressRow, type QuantWithFit, LocalBrandMark } from './local-model-fit';
 import { LocalModelRow } from './LocalModelRow';
 
 // The quants shown first; the rest sit behind "Show all N".
@@ -200,7 +200,6 @@ function ModelBrowser({
                   preferredQuant={m.quantDefault}
                   autoResolve            /* curated: resolve size/fit up front */
                   downloads={downloads}
-                  installed={installed}
                   quantOptsByKeyRef={quantOptsByKeyRef}
                   expanded={expandedRepo === m.hfRepo}
                   onToggle={() => toggle(m.hfRepo)}
@@ -225,7 +224,6 @@ function ModelBrowser({
                   sub={`${h.downloads.toLocaleString()} downloads`}
                   autoResolve={false}    /* HF: resolve only when expanded (caps fan-out) */
                   downloads={downloads}
-                  installed={installed}
                   quantOptsByKeyRef={quantOptsByKeyRef}
                   expanded={expandedRepo === h.repo}
                   onToggle={() => toggle(h.repo)}
@@ -243,7 +241,7 @@ function ModelBrowser({
 
 // One model repo, collapsed or expanded. Exported so a test can pin its structure.
 export function RepoCard({
-  repo, label, sub, preferredQuant, autoResolve, downloads, installed, quantOptsByKeyRef, expanded, onToggle,
+  repo, label, sub, preferredQuant, autoResolve, downloads, quantOptsByKeyRef, expanded, onToggle,
 }: {
   repo: string;
   label: string;
@@ -251,8 +249,6 @@ export function RepoCard({
   preferredQuant?: string;
   autoResolve: boolean;
   downloads: Record<string, DownloadProgress>;
-  /** A row in the Installed list shows its own failure, so the card does not repeat it. */
-  installed?: InstalledLocalModel[] | null;
   quantOptsByKeyRef: React.MutableRefObject<Record<string, QuantWithFit>>;
   expanded: boolean;
   onToggle: () => void;
@@ -260,7 +256,8 @@ export function RepoCard({
   const [quants, setQuants] = useState<QuantWithFit[] | null>(null);
   const [loadState, setLoadState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [showAll, setShowAll] = useState(false);
-  // download() throws (disk guard, already downloading): show it, or the click is silent.
+  // download() throws (disk guard, already downloading): show it, or the click is silent. A download that
+  // fails later has an Installed row, which carries the reason.
   const [dlError, setDlError] = useState<string | null>(null);
 
   const loadQuants = useCallback(async () => {
@@ -295,9 +292,6 @@ export function RepoCard({
     try { await window.claude.models.download(repo, chosen); }
     catch (e) { setDlError(plainMessage(e, 'Could not start the download.')); }
   };
-
-  const rowFor = (q: string) => installed?.some((m) => m.repo === repo && m.quant === q);
-  const failure = dlError ?? (chosen && !rowFor(chosen.quant) ? downloadFailure(downloads, repo, chosen) : null);
 
   const recommended = (quants ?? []).filter((x) => isRecommendedQuant(x.quant));
   const rest = (quants ?? []).filter((x) => !isRecommendedQuant(x.quant));
@@ -338,7 +332,7 @@ export function RepoCard({
           </svg>
         </div>
         {/* Hidden while its failure shows: that notice carries Try again. */}
-        {chosen && !dl && !failure && (
+        {chosen && !dl && !dlError && (
           <Button size="sm" onClick={() => void startDefault()} className="shrink-0">
             Download
           </Button>
@@ -346,7 +340,7 @@ export function RepoCard({
       </div>
       {gemmaGate.dialog}
       {dl && <DownloadProgressRow dl={dl} />}
-      {!dl && failure && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={failure} onRetry={() => void startDefault()} />}
+      {dlError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={dlError} onRetry={() => void startDefault()} />}
 
       {expanded && (
         <div className="mt-2 pl-5">
@@ -364,7 +358,7 @@ export function RepoCard({
           {quants !== null && loadState !== 'loading' && (
             <div className="space-y-1.5">
               {visible.map((qq) => (
-                <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} hasRow={rowFor(qq.quant)} />
+                <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} />
               ))}
               {!showAll && hiddenCount > 0 && (
                 <Button variant="secondary" size="sm" onClick={() => setShowAll(true)}>
@@ -379,11 +373,10 @@ export function RepoCard({
   );
 }
 
-function QuantDownloadRow({ repo, q, downloads, hasRow }: { repo: string; q: QuantWithFit; downloads: Record<string, DownloadProgress>; hasRow?: boolean }) {
+function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFit; downloads: Record<string, DownloadProgress> }) {
   const dl = activeDownload(downloads, repo, q);
   // Same as the repo card: download() throws must reach the user.
   const [dlError, setDlError] = useState<string | null>(null);
-  const failure = dlError ?? (hasRow ? null : downloadFailure(downloads, repo, q));
 
   const gemmaGate = useGemmaTermsGate(repo);
   const startDownload = () => gemmaGate.ask(() => void startDownloadNow());
@@ -404,7 +397,7 @@ function QuantDownloadRow({ repo, q, downloads, hasRow }: { repo: string; q: Qua
           <p className="text-3xs text-fg-muted">{q.description}</p>
           <SizeAndFit q={q} />
         </div>
-        {!dl && !failure && (
+        {!dl && !dlError && (
           <Button size="sm" onClick={() => void startDownload()} className="shrink-0">
             Download
           </Button>
@@ -412,7 +405,7 @@ function QuantDownloadRow({ repo, q, downloads, hasRow }: { repo: string; q: Qua
       </div>
       {gemmaGate.dialog}
       {dl && <DownloadProgressRow dl={dl} />}
-      {!dl && failure && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={failure} onRetry={() => void startDownload()} />}
+      {dlError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={dlError} onRetry={() => void startDownload()} />}
     </div>
   );
 }
