@@ -14,7 +14,7 @@ import { startedHere } from '../state/screen-place'; // a chat started here coun
 
 // Error codes where a fresh download may succeed; for the rest the browser link is the way out.
 // verify-failed: main deleted the bad file. install-cancelled: retry raises the password prompt.
-const RETRIABLE_ERROR_CODES = new Set(['network-failed', 'disk-full', 'file-missing', 'verify-failed', 'install-cancelled']);
+const RETRIABLE_ERROR_CODES = new Set(['network-failed', 'check-unreachable', 'disk-full', 'file-missing', 'verify-failed', 'install-cancelled']);
 function isRetriableErrorCode(code: string): boolean {
   return RETRIABLE_ERROR_CODES.has(code);
 }
@@ -33,6 +33,7 @@ function downloadErrorCode(e: unknown): string {
 // Codes with their own message; the rest say 'Launch failed'.
 function updateErrorMessage(code: string): string {
   if (code === 'signature-invalid') return "This update couldn't be verified, so it wasn't installed. Your current version still works.";
+  if (code === 'check-unreachable') return "Couldn't reach GitHub to check this update. The download is saved.";
   // A sentence for the notice box; the button beside it says only "Try again".
   if (code === 'verify-failed') return "The download was damaged, so it wasn't installed.";
   // Not "damaged": a real signed release, just older than one already run here.

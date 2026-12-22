@@ -326,7 +326,8 @@ describe('update service downloads', () => {
     mocks.httpStatus = 500;
     const s = await load();
     await s.fetchLatestRelease();
-    await expect(s.download()).rejects.toMatchObject({ code: 'verify-failed' });
+    // Not 'verify-failed': that reads as a damaged download.
+    await expect(s.download()).rejects.toMatchObject({ code: 'check-unreachable' });
     expect(fs.existsSync(path.join(cacheDir, asset('2.0.0')))).toBe(true); // the download itself may be fine
   });
 
@@ -856,7 +857,7 @@ describe('update service installing', () => {
     it('a Restart that cannot confirm the release fails visibly instead of quitting', async () => {
       setup('win32'); const s = await load(); await ready(s);
       mocks.httpStatus = 500;
-      await expect(s.planRestart()).rejects.toMatchObject({ code: 'network-failed' });
+      await expect(s.planRestart()).rejects.toMatchObject({ code: 'check-unreachable' });
     });
   });
 
@@ -898,7 +899,7 @@ describe('update service installing', () => {
     it('confirmInstallReady fails visibly when the release cannot be confirmed', async () => {
       setup('win32'); const s = await load(); await ready(s);
       mocks.httpStatus = 500;
-      await expect(s.confirmInstallReady()).rejects.toMatchObject({ code: 'network-failed' });
+      await expect(s.confirmInstallReady()).rejects.toMatchObject({ code: 'check-unreachable' });
     });
     it('confirmInstallReady fails visibly when the file no longer matches its signed hash', async () => {
       setup('win32'); const s = await load(); await ready(s);
@@ -1056,7 +1057,7 @@ describe('launch keeps the installer when the signed-file fetch fails', () => {
 
   it('keeps the file on a transient fetch failure (HTTP 500)', async () => {
     const { result, kept } = await run(500);
-    expect(result).toMatchObject({ success: false, error: 'verify-failed' });
+    expect(result).toMatchObject({ success: false, error: 'check-unreachable' });
     expect(kept).toBe(true);
   });
 

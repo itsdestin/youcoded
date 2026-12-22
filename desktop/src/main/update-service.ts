@@ -265,7 +265,8 @@ function createUpdateService() {
     }
     // The quit-time re-hash reuses the brake's bytes, and a staged copy's name differs from the asset's.
     const signed = opts.signed ?? await fetchSigned(target);
-    if (!signed.ok) return { code: 'verify-failed', transient: true, pulled: signed.pulled }; // a transient fetch failure is retriable
+    // Its own code: 'verify-failed' would tell the person a good download was damaged.
+    if (!signed.ok) return { code: 'check-unreachable', transient: true, pulled: signed.pulled };
     const { manifestBytes, signatureBytes } = signed;
     const fileName = opts.fileName ?? path.basename(filePath);
     try {
@@ -685,7 +686,7 @@ function createUpdateService() {
     if (cached) {
       const res = await verifyAgainstRelease(cached.filePath, target);
       if (res.code === null) { filePath = cached.filePath; verified = res; }
-      else if (res.transient) throw new UpdateInstallError('verify-failed', 'could not fetch the signed release file'); // keep the file; retry at the next check
+      else if (res.transient) throw new UpdateInstallError('check-unreachable', 'could not fetch the signed release file'); // keep the file; retry at the next check
       else await fs.promises.rm(cached.filePath, { force: true }).catch(() => {});
     }
 
@@ -1030,7 +1031,7 @@ function createUpdateService() {
     if (!kind) return; // the interactive installer verifies for itself
     const verdict = await runBrake(p);
     if (verdict === 'pulled') throw new UpdateInstallError('signature-invalid', 'this release was withdrawn');
-    if (verdict !== 'ok') throw new UpdateInstallError('network-failed', 'could not confirm this release is still current');
+    if (verdict !== 'ok') throw new UpdateInstallError('check-unreachable', 'could not confirm this release is still current');
     if (!(await buildPlan(p, kind, false))) throw new UpdateInstallError('spawn-failed', 'the update could not be prepared for installing');
   }
 
@@ -1074,7 +1075,7 @@ function createUpdateService() {
     if (pending !== p) return { kind: 'none' };
     const verdict = await runBrake(p);
     if (verdict === 'pulled') return { kind: 'none' };
-    if (verdict === 'unconfirmed') throw new UpdateInstallError('network-failed', 'could not confirm this release is still current');
+    if (verdict === 'unconfirmed') throw new UpdateInstallError('check-unreachable', 'could not confirm this release is still current');
     if (facts?.installRefused) return { kind: 'interactive' };
     if (process.platform === 'linux' && facts?.needsPassword) return { kind: 'linux-package' };
     const exitKind = exitInstallKind(p);

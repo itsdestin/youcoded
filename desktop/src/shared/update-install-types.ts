@@ -12,6 +12,7 @@ export type UpdateInstallErrorCode =
   | 'install-timeout'       // Still running after ten minutes: outcome unknown, not safe to retry
   | 'remote-unsupported'    // attempted from a remote-browser session
   | 'network-failed'        // download failed mid-stream
+  | 'check-unreachable'     // GitHub could not be asked about the release; the download is kept
   | 'disk-full'             // ENOSPC during write
   | 'url-rejected'          // failed HTTPS / domain allowlist check
   | 'busy'                  // another download or installer launch is already active
