@@ -299,23 +299,28 @@ function parseAiffToAudioBuffer(ctx: AudioContext, arrayBuffer: ArrayBuffer): Au
   return buffer;
 }
 
-/** Play a custom file: decodeAudioData (AIFF via the parser above), HTMLAudioElement fallback. */
-async function playCustomFile(filePath: string, volume: number) {
-  const fileUrl = fileUrlFromPath(filePath);
-  try {
+/** The decoded file, read once per run. */
+async function decodeCustomFile(filePath: string): Promise<AudioBuffer> {
+  let buffer = audioBufferCache.get(filePath);
+  if (!buffer) {
     const ctx = sharedContext();
+    const response = await fetch(fileUrlFromPath(filePath));
+    if (!response.ok) throw new Error(`fetch failed: ${response.status}`);
+    const arrayBuffer = await response.arrayBuffer();
+    buffer = isAiffPath(filePath)
+      ? parseAiffToAudioBuffer(ctx, arrayBuffer)
+      : await ctx.decodeAudioData(arrayBuffer);
+    audioBufferCache.set(filePath, buffer);
+  }
+  return buffer;
+}
 
-    let buffer = audioBufferCache.get(filePath);
-    if (!buffer) {
-      const response = await fetch(fileUrl);
-      if (!response.ok) throw new Error(`fetch failed: ${response.status}`);
-      const arrayBuffer = await response.arrayBuffer();
-      buffer = isAiffPath(filePath)
-        ? parseAiffToAudioBuffer(ctx, arrayBuffer)
-        : await ctx.decodeAudioData(arrayBuffer);
-      audioBufferCache.set(filePath, buffer);
-    }
-
+/** Play a custom file: decodeAudioData (AIFF via the parser above), HTMLAudioElement fallback, then the
+ *  default preset, so a moved or deleted file never means a missed prompt. */
+async function playCustomFile(filePath: string, volume: number) {
+  try {
+    const buffer = await decodeCustomFile(filePath);
+    const ctx = sharedContext();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const gain = ctx.createGain();
@@ -332,12 +337,27 @@ async function playCustomFile(filePath: string, volume: number) {
   } catch (e) {
     console.warn('[sound] custom file playback failed, trying HTMLAudioElement fallback', filePath, e);
     try {
-      const audio = new Audio(fileUrl);
+      const audio = new Audio(fileUrlFromPath(filePath));
       audio.volume = volume;
       await audio.play();
     } catch (e2) {
       console.warn('[sound] HTMLAudioElement fallback also failed', filePath, e2);
+      STOCK_PRESETS[0].play(volume);
     }
+  }
+}
+
+/** Whether either way of playing can read the file; asked by Sound settings. */
+export async function canPlayCustomSound(filePath: string): Promise<boolean> {
+  try {
+    await decodeCustomFile(filePath);
+    return true;
+  } catch {
+    return new Promise((resolve) => {
+      const audio = new Audio(fileUrlFromPath(filePath));
+      audio.onloadedmetadata = () => resolve(true);
+      audio.onerror = () => resolve(false);
+    });
   }
 }
 

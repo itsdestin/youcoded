@@ -1,5 +1,5 @@
 // Settings → Sound: the row, its popup, and the list of notification sounds per category.
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { getCapabilities } from '../platform';
 import { useScreenOpen } from '../shoot-mode';
 import { Toggle } from './settings-toggle';
@@ -8,16 +8,17 @@ import {
   SOUND_MUTED_KEY, SOUND_VOLUME_KEY,
   STOCK_PRESETS, CUSTOM_SOUND_ID,
   getSelectedPresetId, setSelectedPresetId, playPreview,
-  getCustomSoundPath, setCustomSoundPath, getCustomSoundDisplayName,
+  getCustomSoundPath, setCustomSoundPath, getCustomSoundDisplayName, canPlayCustomSound,
   isCategoryEnabled, setCategoryEnabled,
   type SoundCategory,
 } from '../utils/sounds';
 
 /** Stock sounds plus a custom file. Selecting a sound plays it, so there is no play button. */
-function PresetSelector({ selectedId, onSelect, customName }: {
+function PresetSelector({ selectedId, onSelect, customName, customBroken }: {
   selectedId: string;
   onSelect: (id: string) => void;
   customName: string | null; // display name of the custom sound file, if set
+  customBroken: boolean;
 }) {
   // Ids in visual order, so arrow keys walk what the user sees.
   const optionIds = customName
@@ -52,7 +53,7 @@ function PresetSelector({ selectedId, onSelect, customName }: {
           title={customName}
           // The only unbounded title: a user's filename.
           truncateTitle
-          description="Custom sound"
+          description={customBroken ? 'Couldn’t play this file' : 'Custom sound'}
           selected={selectedId === CUSTOM_SOUND_ID}
           onSelect={() => onSelect(CUSTOM_SOUND_ID)}
           radioTabIndex={selectedId === CUSTOM_SOUND_ID ? 0 : -1}
@@ -72,6 +73,14 @@ export function SoundCategorySection({ category, label, description, dotColor }:
   const [enabled, setEnabled] = useState(() => isCategoryEnabled(category));
   const [presetId, setPresetId] = useState(() => getSelectedPresetId(category));
   const [customPath, setCustomPath] = useState(() => getCustomSoundPath(category));
+  // The path found unreadable (moved or deleted since it was chosen).
+  const [brokenPath, setBrokenPath] = useState<string | null>(null);
+  useEffect(() => {
+    if (!customPath) return;
+    let live = true;
+    void canPlayCustomSound(customPath).then((ok) => { if (live) setBrokenPath(ok ? null : customPath); });
+    return () => { live = false; };
+  }, [customPath]);
 
   const handleToggle = useCallback(() => {
     setEnabled((prev) => {
@@ -132,6 +141,7 @@ export function SoundCategorySection({ category, label, description, dotColor }:
             selectedId={presetId}
             onSelect={handleSelect}
             customName={customName}
+            customBroken={!!customPath && brokenPath === customPath}
           />
           {/* Gated on openInOs: the phone has no file dialog. */}
           {getCapabilities().openInOs && <div className="flex items-center gap-2 mt-2">
