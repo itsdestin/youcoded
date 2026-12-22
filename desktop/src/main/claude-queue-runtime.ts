@@ -31,6 +31,8 @@ interface Options {
  turnUserUuid?(sessionId: string): string | null | undefined;
  settleStopMs?: number;
  clearConfirmMs?: number;
+ /** Test knob: how long a Stop waits to learn that the message it caught never went in (default 12 s). */
+ takeBackMs?: number;
  clearSettleMs?: number;
  publish(sessionId: string, body: SessionLiveBody): void;
  noteSend(sessionId: string, sendId: string): void;
@@ -49,6 +51,8 @@ const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
 const CLEAR_CONFIRM_MS = 10000;
 /** Recent confirmed sends whose transcript identity is republished with every queue snapshot. */
 const BOUND_SENDS = 16;
+/** A delivery lease lasts 10 s; its outcome is known by then or not at all. */
+const TAKE_BACK_MS = 12000;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
 interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; transitioning?: boolean;
  /** When Stop was last pressed in this chat. A /clear soon after it waits for Claude Code to finish handling the interrupt. */
@@ -73,6 +77,8 @@ export class ClaudeQueueRuntime {
  /** `sendNow`: the note says why Send now could not send yet; it is re-read on every publish (see publish). */
  private readonly issues = new Map<string,{ message: string; queueItemId?: string; sendNow?: true }>();
  private readonly composerBusy = new Set<string>();
+ /** Sends a Stop took back, per chat: every screen drops their bubble. */
+ private readonly withdrawn = new Map<string, string[]>();
  /** One pending Stop check per chat: a new Stop restarts it, closing the chat cancels it. */
  private readonly settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
  private readonly republishTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -179,6 +185,50 @@ export class ClaudeQueueRuntime {
   this.noted.set(id, reason);
   log('WARN', 'ClaudeQueue', msg, { sessionId: id, ...(detail === undefined ? {} : { error: detail instanceof Error ? detail.message : String(detail) }) });
  }
+ /** Is this message on screen as a sent bubble (not a row in the strip)? (IMMEDIATE_HIDE_MS still applies on top.) */
+ private asBubble(id: string, i: QueueJournal['items'][number]): boolean {
+  // A send waiting on text in the terminal's box shows at once, with its note, rather than as a bubble that looks sent.
+  return !!i.immediate && !this.composerBusy.has(id) && (i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id)));
+ }
+ /** stopQueue, bounded: the Escape has already gone, so only the words coming back are waited for. */
+ private async stopWithin(id: string, b: Binding): Promise<{ status: 'done'; restore?: { text: string; attachments: string[] } }> {
+  const limit = this.options.takeBackMs ?? TAKE_BACK_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const restore = await Promise.race([
+   this.stopQueue(id, b, Date.now() + limit).catch(error => { this.note(id, 'Stop could not update the queue', error); return undefined; }),
+   // +2 s: stopQueue's own deadline ends first, so words it already took out of the queue are never dropped on the floor.
+   new Promise<undefined>(r => { timer = setTimeout(() => r(undefined), limit + 2000); timer.unref?.(); }),
+  ]).finally(() => clearTimeout(timer));
+  return restore ? { status: 'done', restore } : { status: 'done' };
+ }
+ /**
+  * Stop, for the queue. The message just sent (still a bubble) is taken back once Claude Code's own side proves it never
+  * went in, and its words are returned for the Stop-presser's message box. An unproven outcome stays "Unconfirmed".
+  * WHY (two-computer run, 2026-12-21): it used to go back in line and be sent a moment after the person stopped it.
+  */
+ private async stopQueue(id: string, b: Binding, deadline: number): Promise<{ text: string; attachments: string[] } | undefined> {
+  await b.ready;
+  const s = await this.get(); const revoke = s.transport.revoke(id).catch(() => {});
+  const root = b.queueId;
+  if (!root) { await revoke; return undefined; }
+  const caught = s.queue.snapshot(root).items.filter(i => this.asBubble(id, i) && Date.now() - i.timestamp < IMMEDIATE_HIDE_MS);
+  // WHY no await between revoke() and stop(): the stop must reach the journal before the revocation's own outcome does.
+  await s.queue.stop(root, b.incarnation, caught.map(i => i.queueItemId));
+  // WHY: with nothing to take back the reply never waits for cleanup.
+  if (!caught.length) return undefined;
+  await revoke;
+  // A receipt means it went in: nothing to take back, so stop waiting for it.
+  const open = () => s.queue.snapshot(root).items.some(i => !i.attempt?.receipt && caught.some(c => c.queueItemId === i.queueItemId));
+  while (open() && Date.now() < deadline && this.bindings.get(id) === b) await new Promise(r => setTimeout(r, 50));
+  // WHY: once the reply stops waiting, a later proof must leave the message as a row; removing it then would lose the words.
+  await s.queue.keep(root, caught.map(i => i.queueItemId));
+  const r = s.queue.snapshot(root);
+  const back = caught.filter(c => r.tombstones.some(t => t.queueItemId === c.queueItemId && t.reason === 'removed'));
+  if (!back.length) return undefined;
+  this.withdrawn.set(id, [...(this.withdrawn.get(id) ?? []), ...back.map(i => i.sendId)].slice(-BOUND_SENDS));
+  this.publish(id, r);
+  return { text: back.map(i => i.originalText).join('\n'), attachments: back.flatMap(i => [...i.attachments]) };
+ }
  private publish(id: string, r: QueueJournal): void {
   const now = Date.now();
   // A problem belongs to one message; once that message has left the queue, its note goes too.
@@ -193,8 +243,7 @@ export class ClaudeQueueRuntime {
   // WHY the IMMEDIATE_HIDE_MS cap (2026-10-22): the chat now draws an idle send's bubble at once, so a hidden item that
   // stalls would look sent while nothing happens. After the cap it shows in the strip, which takes its bubble's place.
   const hidden = (i: QueueJournal['items'][number]) => {
-   // A send waiting on text in the terminal's box shows at once, with its note, rather than as a bubble that looks sent.
-   if (!i.immediate || this.composerBusy.has(id) || !(i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id)))) return false;
+   if (!this.asBubble(id, i)) return false;
    const left = i.timestamp + IMMEDIATE_HIDE_MS - now;
    if (left <= 0) return false;
    nextReveal = Math.min(nextReveal, left); return true;
@@ -214,6 +263,7 @@ export class ClaudeQueueRuntime {
    // text the queue gave Claude Code, and confirm the sender's instant bubble by identity rather than by wording.
    // WHY (run 19: the last gap of the lost late message): an item handed to Claude is hidden from `queue` above until its transcript line arrives, so the move could see an empty queue in that gap; these two numbers count every item still unconfirmed.
    pending: { waiting: r.items.filter(i => i.status === 'waiting').length, delivered: r.items.filter(i => i.status !== 'waiting').length },
+   ...(this.withdrawn.get(id) ? { withdrawn: this.withdrawn.get(id) } : {}),
    bound: r.tombstones.filter(t => t.reason === 'confirmed' && t.transcriptUuid).slice(-BOUND_SENDS).map(t => ({ sendId: t.sendId, uuid: t.transcriptUuid! })) });
   const pending = this.republishTimers.get(id); if (pending) { clearTimeout(pending); this.republishTimers.delete(id); }
   if (nextReveal !== Infinity) {
@@ -269,8 +319,7 @@ export class ClaudeQueueRuntime {
    // WHY: remember the interrupt so a /clear typed right after it waits for Claude Code to finish handling it (see 'clear').
    // Whatever the helper's last turn report said: it can lag the Stop (live re-test: it said "no turn" with the reply still streaming).
    if (b) { b.stoppedAt = Date.now(); log('INFO', 'ClaudeQueue', 'Stop noted', { sessionId: id }); this.settleStop(id); }
-   if(b)void b.ready.then(async()=>{const s=await this.get();const revoke=s.transport.revoke(id).catch(()=>{});if(b.queueId)await s.queue.stop(b.queueId,b.incarnation);await revoke;}).catch(()=>{});
-   return {status:'done'};
+   return b ? await this.stopWithin(id, b) : {status:'done'};
   }
   if (!b) return {status:'unavailable'};
   if (this.closed || !this.options.bridge.isReady(id)) { this.note(id, 'Claude Code helper not answering'); return { status: 'unknown', message: 'The queue connection is no longer ready. Check the conversation before sending again.', retryable: !this.closed }; }
@@ -446,7 +495,7 @@ export class ClaudeQueueRuntime {
  async forget(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;
   // Per-session notes and timers end with the session, so a reopened conversation never inherits a stale "waiting" note.
-  this.issues.delete(id); this.composerBusy.delete(id); this.noted.delete(id);
+  this.issues.delete(id); this.composerBusy.delete(id); this.withdrawn.delete(id); this.noted.delete(id);
   const timer = this.republishTimers.get(id); if (timer) { clearTimeout(timer); this.republishTimers.delete(id); }
   const settle = this.settleTimers.get(id); if (settle) { clearTimeout(settle); this.settleTimers.delete(id); }
   try {

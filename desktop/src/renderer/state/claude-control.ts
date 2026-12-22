@@ -4,6 +4,7 @@ import { screenInputBlock } from './pty-input-gate';
 import { raiseNotice } from './raise-notice';
 import { STOP_REFUSED, STOP_UNSURE, commandRefused, commandUnsure } from '../utils/notice-words';
 import { onWatchRefused, isWatchedChat } from './watch-state';
+import { putWordsBack } from './submit-outgoing';
 
 /**
  * Says, in that chat's strip, how a control action ended when it did not finish cleanly. `raw` is the computer's own text: it goes
@@ -81,7 +82,10 @@ export function stopClaudeTurn(sessionId: string): void {
   // WHY: real CLI 2.1.303 tests show turn.abort can background a running tool and later resume work.
   // Escape cancels it. This is the chosen transport, never a replay after an ambiguous mods abort.
   if(typeof window.claude.session.queue?.action==='function'){
-    void window.claude.session.queue.action(sessionId,{kind:'stop'}).then(r=>{if(r.status==='unavailable')window.claude.session.sendInput(sessionId,'\x1b');else if(r.status!=='done')reportControlTrouble(sessionId,'Stop',r.status==='rejected'?'refused':'unsure','message'in r?r.message:r.status);}).catch((error)=>reportControlTrouble(sessionId,'Stop','unsure',error));
+    void window.claude.session.queue.action(sessionId,{kind:'stop'}).then(r=>{
+      // WHY: a Stop that caught the message before Claude Code got it hands the words back (added to any draft, never over it).
+      if(r.status==='done'&&r.restore)putWordsBack({sessionId,text:r.restore.text,paths:r.restore.attachments});
+      if(r.status==='unavailable')window.claude.session.sendInput(sessionId,'\x1b');else if(r.status!=='done')reportControlTrouble(sessionId,'Stop',r.status==='rejected'?'refused':'unsure','message'in r?r.message:r.status);}).catch((error)=>reportControlTrouble(sessionId,'Stop','unsure',error));
     return;
   }
   window.claude.session.sendInput(sessionId, '\x1b');

@@ -10,12 +10,12 @@ import type { QueueInputBlock } from '../src/main/session-screens';
 const roots: string[] = [];
 function deferred() { let resolve!: () => void; const promise=new Promise<void>(r=>{resolve=r;});return {promise,resolve}; }
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 5 }); });
-async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean; boxDraft?: () => string | null; clearConfirmMs?: number; clearSettleMs?: number; settleStopMs?: number; stoppedBeforeReply?: (id: string, uuid: string) => void } = {}) {
+async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean; boxDraft?: () => string | null; clearConfirmMs?: number; clearSettleMs?: number; settleStopMs?: number; takeBackMs?: number; stoppedBeforeReply?: (id: string, uuid: string) => void } = {}) {
  const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
  const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn(), isReady: ():boolean => true, executeQueueClear: vi.fn(async () => ({ status: 'accepted', requestId: 'clear', claudeSessionId: 'new-conversation' })) });
  const manager = { getSession: () => ({ id: 's', cwd: root, provider: 'claude' }), sendInput: vi.fn((_id: string, _text: string) => true), queueWorkerCommand: vi.fn(async (_id: string, command: {type:string}) => ({ status: command.type==='queue-acquire'?'owned':['queue-release','queue-abandon'].includes(command.type)?'released':'revoked' })) };
  const publish = vi.fn(); const noteSend = vi.fn(); let safe = false;
- const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), ...(opts.settleStopMs ? { settleStopMs: opts.settleStopMs } : {}), ...(opts.stoppedBeforeReply ? { stoppedBeforeReply: opts.stoppedBeforeReply } : {}), ...(opts.clearConfirmMs ? { clearConfirmMs: opts.clearConfirmMs } : {}), ...(opts.clearSettleMs ? { clearSettleMs: opts.clearSettleMs } : {}), publish, noteSend });
+ const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), ...(opts.takeBackMs ? { takeBackMs: opts.takeBackMs } : {}), ...(opts.settleStopMs ? { settleStopMs: opts.settleStopMs } : {}), ...(opts.stoppedBeforeReply ? { stoppedBeforeReply: opts.stoppedBeforeReply } : {}), ...(opts.clearConfirmMs ? { clearConfirmMs: opts.clearConfirmMs } : {}), ...(opts.clearSettleMs ? { clearSettleMs: opts.clearSettleMs } : {}), publish, noteSend });
  bridge.emit('native-ready', 's', 'inc'); bridge.emit('state', 's', { claudeSessionId: 'conversation', turnId: null });
  await vi.waitFor(async () => expect((await runtime.action('s', { kind: 'identity' })).status).toBe('identity'));
  return { root, bridge, manager, runtime, publish, noteSend, safe: () => { safe = true; } };
@@ -359,6 +359,46 @@ describe('instance-owned Claude queue runtime', () => {
   expect(journal).toMatchObject({alias:{conversationId:'conversation'},clear:{phase:'rebound'},paused:true});
   expect(journal.items).toEqual([expect.objectContaining({sendId:'after',status:'waiting'})]); expect(journal.items[0].pauseBypass).toBeUndefined();
   expect(await f.runtime.action('s',{kind:'send-now',itemId:queued.itemId})).toMatchObject({status:'done'});
+  await f.runtime.close();
+ });
+ // WHY (two-computer run, 2026-12-21): a message stopped 0.3 s after Send was put back in line and sent a moment later.
+ const sendThenStop = async (answer: 'proven-unsent' | 'unknown') => {
+  const f = await fixture({ takeBackMs: 300 }); f.safe(); const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
+  await f.runtime.action('s', { kind: 'enqueue', queueId: identity.identity.queueId, payload: { sendEpoch: identity.identity.sendEpoch, sendId: 'quick', originalText: 'stop me', attachments: [], displayContent: 'stop me' } });
+  const transport = f.bridge.attachQueueTransport.mock.lastCall![0] as ClaudeQueueTransport; await transport.poll('s', 'inc');
+  const pending = transport.offer('s', 'inc', { boundaryId: 'idle', boundarySeq: 1, conversationId: 'conversation', turnId: null, kind: 'idle', expiresAt: Date.now() + 10000 });
+  const lease = (await transport.poll('s', 'inc')).lease!; const ids = { attemptId: lease.attemptId, wireHash: lease.wireHash };
+  await transport.event('s', 'inc', { kind: 'staged', ...ids });
+  const stopping = f.runtime.action('s', { kind: 'stop' });
+  expect((await transport.poll('s', 'inc')).kind).toBe('revoke');
+  await transport.event('s', 'inc', answer === 'unknown' ? { kind: 'unknown', ...ids } : { kind: 'revoked', beforeAdmission: true, composerSafe: true, ...ids });
+  await pending;
+  return { f, reply: await stopping, last: () => f.publish.mock.lastCall?.[1] as { queue: { status: string }[]; withdrawn?: string[]; pending: { waiting: number; delivered: number } } };
+ };
+ it('Stop takes back the message it caught before Claude Code got it, and never sends it again', async () => {
+  const { f, reply, last } = await sendThenStop('proven-unsent');
+  expect(reply).toEqual({ status: 'done', restore: { text: 'stop me', attachments: [] } });
+  expect(last()).toMatchObject({ queue: [], withdrawn: ['quick'], pending: { waiting: 0, delivered: 0 } });
+  await f.runtime.close();
+ });
+ it('Stop takes nothing back when whether the message went in is unknown', async () => {
+  const { f, reply, last } = await sendThenStop('unknown');
+  expect(reply).toEqual({ status: 'done' });
+  expect(last().queue).toEqual([expect.objectContaining({ status: 'uncertain' })]); expect(last().withdrawn).toBeUndefined();
+  await f.runtime.close();
+ });
+ it('Stop before the message is staged leaves no unconfirmed row behind', async () => {
+  const f = await fixture(); f.safe(); const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
+  const gate = deferred();
+  f.manager.queueWorkerCommand.mockImplementation(async (_id: string, c: { type: string }) => { if (c.type === 'queue-acquire') { await gate.promise; return { status: 'owned' }; } return { status: c.type === 'queue-revoke' ? 'revoked' : 'released' }; });
+  await f.runtime.action('s', { kind: 'enqueue', queueId: identity.identity.queueId, payload: { sendEpoch: identity.identity.sendEpoch, sendId: 'early', originalText: 'early', attachments: [], displayContent: 'early' } });
+  const transport = f.bridge.attachQueueTransport.mock.lastCall![0] as ClaudeQueueTransport;
+  const pending = transport.offer('s', 'inc', { boundaryId: 'idle', boundarySeq: 1, conversationId: 'conversation', turnId: null, kind: 'idle', expiresAt: Date.now() + 10000 });
+  await vi.waitFor(() => expect(f.manager.queueWorkerCommand).toHaveBeenCalled());
+  const reply = await f.runtime.action('s', { kind: 'stop' });
+  gate.resolve(); await pending;
+  expect(reply).toEqual({ status: 'done', restore: { text: 'early', attachments: [] } });
+  expect(f.publish.mock.lastCall?.[1]).toMatchObject({ queue: [], pending: { waiting: 0, delivered: 0 } });
   await f.runtime.close();
  });
  it('pauses retained messages around Clear and uses one authorized command, preserving the current-only Stop byte', async () => {

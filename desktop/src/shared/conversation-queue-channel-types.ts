@@ -17,7 +17,7 @@ export type ConversationQueueReply =
   | { status: 'queued'; identity: ConversationQueueIdentity; itemId: string; sendId: string }
   | { status: 'reserved'; item: QueueItem }
   | { status: 'lookup'; identity: ConversationQueueIdentity; found: boolean }
-  | { status: 'done'; /** Dismiss: the words to put back in the dismissing screen's empty message box. */ restore?: { text: string; attachments: string[] } }
+  | { status: 'done'; /** Dismiss, or a Stop that caught a message before it went in: the words to put back in that screen's message box. */ restore?: { text: string; attachments: string[] } }
   /** `retryable`: the queue is only not ready YET (the helper catching up, the conversation being linked); a send may ask again shortly. */
   | { status: 'rejected' | 'unknown'; message: string; retryable?: boolean; /** The chat is being moved to another device (its name when known): nothing was queued and the text stays in the box. */ heldFor?: string; /** Watching another device's chat: the message was not taken by it (`reason` is the host's or the link's own word); the text stays in the box. */ notSent?: { reason: string; keepText: true } };
 export interface ConversationQueueBridge { action(sessionId: string, action: ConversationQueueAction): Promise<ConversationQueueReply> }

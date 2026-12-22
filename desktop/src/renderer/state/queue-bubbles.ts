@@ -7,7 +7,7 @@ import type { TimelineEntry } from './chat-types';
  *   already arrived as its own entry (the words differed), the now-duplicate bubble goes.
  * Returns the same array when nothing changes.
  */
-export function reconcileQueueBubbles(timeline: TimelineEntry[], queue: readonly { sendId?: string }[], bound: readonly { sendId: string; uuid: string }[] | undefined): { timeline: TimelineEntry[]; movedToStrip: boolean } {
+export function reconcileQueueBubbles(timeline: TimelineEntry[], queue: readonly { sendId?: string }[], bound: readonly { sendId: string; uuid: string }[] | undefined, withdrawn?: readonly string[]): { timeline: TimelineEntry[]; movedToStrip: boolean } {
   if (!timeline.some((e) => e.kind === 'user' && e.pending === true && e.sendTransport === 'queue')) return { timeline, movedToStrip: false };
   let movedToStrip = false;
   const listed = new Set(queue.map((q) => q.sendId).filter((id): id is string => !!id));
@@ -16,6 +16,9 @@ export function reconcileQueueBubbles(timeline: TimelineEntry[], queue: readonly
   for (let i = 0; i < timeline.length; i++) {
     const e = timeline[i];
     if (e.kind !== 'user' || e.pending !== true || e.sendTransport !== 'queue' || !e.sendId) { out?.push(e); continue; }
+    // WHY: a Stop took this send back before Claude Code got it (its words are back in a message box), so no bubble stays
+    // and no turn started.
+    if (withdrawn?.includes(e.sendId)) { movedToStrip = true; out ??= timeline.slice(0, i); continue; }
     const uuid = uuidOf.get(e.sendId);
     const toStrip = listed.has(e.sendId);
     if (toStrip || (!!uuid && timeline.some((x) => x.kind === 'user' && x.uuid === uuid))) { movedToStrip ||= toStrip; out ??= timeline.slice(0, i); continue; }

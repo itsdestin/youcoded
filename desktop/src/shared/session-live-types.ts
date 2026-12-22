@@ -23,7 +23,7 @@ export type SessionLiveBody =
   /** History may be open while optional tool connections are not ready for a turn. */
   | { kind: 'native-startup'; state: NativeStartupState }
   /** The queue as it is NOW (a snapshot, so a screen that missed events is right after the next one). Native sessions only. */
-  | { kind: 'queue'; queue: QueuedItem[]; queueIdentity?: { queueId: string; sendEpoch: string }; paused?: boolean; /** Recent sends and the transcript line each became (Claude Code queue). */ bound?: { sendId: string; uuid: string }[]; /** Claude Code queue only: how many messages still wait for their turn, and how many were handed to Claude but have no transcript line yet (an accepted one is hidden from `queue` until its line arrives). A move must wait for both. */ pending?: { waiting: number; delivered: number } }
+  | { kind: 'queue'; queue: QueuedItem[]; queueIdentity?: { queueId: string; sendEpoch: string }; paused?: boolean; /** Recent sends and the transcript line each became (Claude Code queue). */ bound?: { sendId: string; uuid: string }[]; /** Claude Code queue only: sends a Stop took back before Claude Code got them; their bubbles go. */ withdrawn?: string[]; /** Claude Code queue only: how many messages still wait for their turn, and how many were handed to Claude but have no transcript line yet (an accepted one is hidden from `queue` until its line arrives). A move must wait for both. */ pending?: { waiting: number; delivered: number } }
   /** The session's model changed: the raw model id or alias the chip is drawn from. */
   | { kind: 'model'; model: string }
   /** The thin "Model switched to Opus" divider. `id` is deterministic, so a replay cannot draw it twice. */
