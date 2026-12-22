@@ -3,18 +3,8 @@ import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
-// A write to a closed stdout/stderr throws EPIPE, and with no listener that is
-// an uncaught exception that kills the whole main process — the app dies with
-// "A JavaScript error occurred in the main process" over a LOG LINE.
-//
-// This is not hypothetical: it crashed a dev instance on 2026-07-20 when the
-// launching shell's pipe closed while RemoteServer was warning about unbridged
-// remote channels. Any detached launch, piped log, or parent exiting first
-// reproduces it in production.
-//
-// Registered at import time, before anything can log. Swallowing is correct
-// here: if the pipe is gone there is nowhere to report, and the file logger in
-// ./logger is the durable path anyway.
+// A write to a closed stdout/stderr throws EPIPE, which with no listener kills the main process over a log line.
+// Registered at import, before anything can log; the file logger is the durable record.
 for (const stream of [process.stdout, process.stderr]) {
   stream.on('error', (err: NodeJS.ErrnoException) => {
     if (err?.code === 'EPIPE') return;
@@ -72,35 +62,21 @@ import { createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
 import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
 import { bindFirstRunManager } from './ipc/first-run';
-// Sign in with ChatGPT (backend design 2026-09-05 §1): the account object is
-// built HERE, inside createWindow, and handed to the IPC layer and both
-// first-run managers. It needs its own SecretsStore over the same encrypted
-// file ipc-handlers' store uses (precedent: mcp-reconciler.ts) — one file, one
-// lock, two readers.
+// The ChatGPT account object is built in createWindow and shared with the IPC layer and both first-run paths.
 import type { ChatGptAuth } from './providers/chatgpt-auth';
 import { getSecretStorage } from './providers/secret-storage';
-// Cross-device sync spaces (spec 2026-07-03) — folder-based sync engine.
+// Cross-device sync spaces.
 import { stopSyncSpaces, setSyncSpacesWindowBroadcaster } from './sync-spaces/service';
-// Plan 2b Task 8: conversation-lease lifecycle. The lease client coordinates
-// which device "holds" a conversation so two devices don't append to the same
-// transcript. Constructed in the main process (needs userData-scoped device id).
+// The conversation lease: which device may append to a conversation.
 import type { LeaseClient } from './conversations/lease-client';
-// Plan 2b Task 9: the requester-side takeover flow (ask-hand-off, poll, pull,
-// acquire). Built here where deviceId + hubLeaseRequest + materializeOne +
-// syncSpacesSyncNow are all reachable, then passed to registerIpcHandlers.
-// Conversation Store (Phase 2a): records + transcript sync ride the personal
-// space. Imported statically like the sync-spaces stop so the non-async quit
-// handler can call stopConversationStore() directly.
+// Imported statically so the non-async quit path can call stopConversationStore() directly.
 import { stopConversationStore } from './conversations/service';
 import { stopChatsearchIndex } from './chatsearch-index/index-service';
 import { stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { stopProjectWatchers } from './artifacts/project-watcher';
-// Welcome back (design 2026-09-24 §1): the per-install "sessions open at last
-// shutdown" list. Its own file (userData, never synced) — see T1's WHY there.
+// "Welcome back": the per-install list of chats open at last shutdown (userData, never synced).
 import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-store';
-// Welcome back (design §4, plan T3): the in-app quit warning's request/answer
-// state machine. Extracted so it can be unit-tested without a BrowserWindow —
-// see close-request-manager.ts's header WHY.
+// The quit warning's request and answer state machine.
 import { createCloseRequestManager, createUpdatePromptTracker, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
 import { randomUUID } from 'crypto';
 import { startVoice, shutdownVoiceHandlers } from './voice/voice-handlers';
@@ -117,68 +93,36 @@ import { perfMark, getPerfMarks } from './perf-marks';
 import { startHitchRecorder, traceIpc, hitchLogDisabled, type HitchRecorder, type IpcTrace } from './hitch-recorder';
 import { flushDebouncedJsonWrites } from './debounced-json-writer';
 
-// Perf lab instrumentation: perfMark() is a no-op unless YOUCODED_PERF_LOG is
-// set, so these calls cost nothing in a normal launch. The names below are a
-// wire contract with youcoded-dev/scripts/perf-lab, which parses them verbatim
-// and derives each boot chore's duration from the gap between consecutive
-// marks — so keep them in execution order and don't rename one in isolation.
-//
-// WHY "imports-done" and not "module-start": tsconfig sets "module": "commonjs",
-// so TypeScript emits all 46 import declarations above as require() calls at the
-// top of the file, in source order. Every transitive main-process dependency has
-// therefore already been loaded and evaluated by the time this line runs — this
-// mark is the END of the import phase, not the start of the module.
+// perfMark() is a no-op unless YOUCODED_PERF_LOG is set. The names are parsed by the workspace's scripts/perf-lab,
+// which times each step as the gap between marks: keep them in execution order and do not rename one alone.
+// "imports-done": tsc emits CommonJS, so every import above has already run by this line.
 perfMark('main:imports-done');
 
-// Hitch recorder (hitch-recorder.ts): the IPC trace must wrap ipcMain BEFORE any handler
-// registers, so it is installed here at module level; the recorder itself starts in whenReady.
-// Both are no-ops under YOUCODED_HITCH_LOG=0.
+// The IPC trace must wrap ipcMain BEFORE any handler registers; the recorder starts in whenReady.
 let hitchRecorder: HitchRecorder | null = null;
 const hitchIpcTrace: IpcTrace | undefined = hitchLogDisabled() ? undefined : (() => { try { return traceIpc(ipcMain); } catch { return undefined; } })();
 
-// Last-resort safety net for async work nobody awaited. The main process runs
-// a lot of fire-and-forget I/O (watchers, poll timers, disk caches, loadURL);
-// under Node's default --unhandled-rejections=throw a single stray rejection
-// takes the whole app down, losing every open session. Logging and continuing
-// is strictly better: the app stays up and the real reason lands in the log
-// instead of a silent exit. These are NOT a license to drop .catch() at call
-// sites — a rejection reaching here is a bug worth fixing at its source.
-// Registering this listener is also what DISABLES Node's default conversion of
-// an unhandled rejection into a fatal uncaughtException — so this one handler
-// is the whole fix. No uncaughtException handler is added on purpose: a genuine
-// synchronous throw can leave state corrupt, and swallowing it is worse.
+// A stray rejection would otherwise take the app and every open session down. Logged, not fatal; still fix it at the
+// source. No uncaughtException handler on purpose: a synchronous throw can leave state corrupt.
 process.on('unhandledRejection', (reason) => {
   log('ERROR', 'main', 'unhandled promise rejection', {
     reason: reason instanceof Error ? (reason.stack ?? reason.message) : String(reason),
   });
 });
 
-// Crash + hang capture. Must run before app.whenReady(): Crashpad has to be
-// live before the child processes it watches are spawned. Dumps stay on the
-// machine — see crash-diagnostics.ts.
+// Before app.whenReady(): Crashpad must be live before the processes it watches. Dumps stay on this machine.
 installCrashDiagnostics();
 
-// macOS and Linux Electron apps may inherit a minimal PATH that's missing
-// common tool locations (Homebrew, nvm, Volta, pipx, cargo). macOS Finder/Dock
-// only provides /usr/bin:/bin:/usr/sbin:/sbin. Linux Snap/Flatpak/some DEs may
-// also strip user paths. Prepend common locations on both platforms.
+// Menu launchers give a minimal PATH (macOS Finder, Linux Snap/Flatpak and some desktops), so add the usual places.
 if (process.platform === 'win32') {
-  // Windows IS affected too (the old comment here claimed otherwise). The Claude
-  // Code native installer drops claude.exe in %USERPROFILE%\.local\bin and does
-  // NOT always register that dir on the user PATH — verified 2026-05-30: a real
-  // first-run install printed "Native installation exists but
-  // C:\Users\...\.local\bin is not in your PATH". which.sync('claude') only
-  // resolves what's on process.env.PATH, so without this, both prereq detection
-  // AND session launch fail (pty-worker forks inherit this process's PATH).
-  // Prepend the dir so YouCoded finds Claude with zero user PATH edits.
+  // Windows too: Claude Code's native installer puts claude.exe in .local\bin without always adding it to PATH, and
+  // both detection and session launch read this process's PATH.
   const localBin = path.join(os.homedir(), '.local', 'bin');
   const parts = (process.env.PATH ?? '').split(path.delimiter);
   if (!parts.includes(localBin)) {
     process.env.PATH = `${localBin}${path.delimiter}${process.env.PATH ?? ''}`;
   }
-  // WHY (2026-10-02): setup now unpacks Git and Node.js into the user's own
-  // folder instead of installing them system-wide, so no registry PATH names
-  // them. Put them back on PATH every launch, or sessions lose them.
+  // Setup unpacks Git and Node into the user's folder, so no system PATH names them.
   applyWindowsUserToolsToEnv();
 } else if (process.platform === 'darwin' || process.platform === 'linux') {
   const home = os.homedir();
@@ -191,17 +135,12 @@ if (process.platform === 'win32') {
   ];
   if (process.platform === 'darwin') {
     extraPaths.unshift('/opt/homebrew/bin');  // Homebrew (Apple Silicon)
-    // User-local Node installed by first-run installer (tarball extract,
-    // no sudo). Must be on PATH at startup so node/npm/claude resolve on
-    // subsequent launches without re-running the installer.
+    // Node installed by first-run without sudo, found again on later launches.
     extraPaths.unshift(
       `${home}/Library/Application Support/YouCoded/node/bin`,
     );
   } else {
-    // WHY (2026-10-02): first-run installs Node on Linux into ~/.youcoded/node
-    // (prerequisite-installer.ts userLocalNodeDir). Only macOS had its folder
-    // here, so after the first relaunch from a menu launcher — which never
-    // reads .bashrc — Claude Code and Terminal sessions could not find node.
+    // Linux first-run installs Node here, and a menu launcher never reads .bashrc.
     extraPaths.unshift(`${home}/.youcoded/node/bin`);
   }
   // WHY: the GitHub CLI is installed into the YouCoded tools folder. Menu
@@ -212,16 +151,7 @@ if (process.platform === 'win32') {
 
 
 let mainWindow: BrowserWindow | null = null;
-// Module-level ref so createAppWindow's 'closed' handler can reach the buddy
-// manager (defined later inside the ready-handler closure). Assigned once
-// during setup; `createAppWindow` uses it to hide the buddy when the last main
-// window closes.
-//
-// WHY a concrete class, not an interface (2026-09-16): the `BuddyManager`
-// interface existed so a second, one-window "overlay" implementation could be
-// swapped in on Linux Wayland. That implementation was never reachable
-// (`chooseBuddyStrategy` returned `windows` on every path) and was deleted;
-// the three-window manager is the only one, on every platform.
+// Module level so createAppWindow's 'closed' handler can reach the buddy, which is built later.
 let buddyManagerRef: BuddyWindowManager | null = null;
 let cleanupIpcHandlers: (() => Promise<void>) | null = null;
 // WHY: a window can close after registering IPC; cancel only that webContents' pending attempts.
@@ -229,14 +159,9 @@ let cancelWindowHandoffs: (webContentsId: number) => void = () => {};
 // Sign in with ChatGPT: module scope only so runShutdown can dispose it (stops
 // the usage poll, closes a lingering sign-in listener). Assigned in createWindow.
 let chatgptAuth: ChatGptAuth | null = null;
-// Welcome back (design §1): constructed in app.whenReady() (below), before
-// createWindow() — module scope so registerIpcHandlers (called INSIDE
-// createWindow) and runShutdown's flush (below) can both reach it.
+// Module level: registerIpcHandlers and the quit flush both reach it.
 let welcomeBackStore: WelcomeBackStore | undefined;
-// Welcome back (design §4): the in-app quit warning's pending-request
-// tracker. Module scope, constructed eagerly (unlike welcomeBackStore, it
-// touches no disk) so createAppWindow's close handler can close over it
-// however early a window is created.
+// Module level and built eagerly (no disk), so any window's close handler can use it.
 const closeRequests = createCloseRequestManager({
   genId: () => randomUUID(),
 });
@@ -250,24 +175,16 @@ const sessionManager = new SessionManager({ claudeControls: new ClaudeControlBri
 // Multi-window session ownership and singleton leader tracking: see window-registry.ts.
 const windowRegistry = new WindowRegistry();
 
-// Ownership handoffs that arrived before their target window could listen.
-// See pending-acquire.ts for the full WHY — short version: `webContents.send`
-// into a not-yet-mounted renderer is dropped, never queued, so a tear-off's
-// handoff has to be pulled by the renderer rather than pushed at it.
+// `send` to a window whose page has not mounted is dropped, so a tear-off's handoff is pulled (pending-acquire.ts).
 const pendingAcquire = new PendingAcquireQueue<SessionOwnershipAcquired>();
 
-// IDs in the registry are webContents.id values, NOT BrowserWindow.id values.
-// BrowserWindow.fromId(webContentsId) silently returns null, so previously
-// every peer-window send fell through to the mainWindow fallback (window 1
-// received events meant for window 2/3/etc). Always look up via webContents.
+// Registry ids are webContents ids, not BrowserWindow ids: BrowserWindow.fromId answers null for them.
 function windowFromWcId(wid: number): BrowserWindow | null {
   const wc = webContents.fromId(wid);
   return wc ? BrowserWindow.fromWebContents(wc) : null;
 }
 
-// Broadcast the current window directory to every renderer whenever windows
-// or ownership change. The directory drives the "Sessions in other windows"
-// group in the switcher.
+// The window directory drives "Sessions in other windows"; it is re-broadcast on any window or ownership change.
 let currentLeaderId = -1;
 function broadcastWindowState() {
   const dir = windowRegistry.getDirectory((id) => sessionManager.getSession(id));
@@ -292,10 +209,7 @@ const hookRelay = new HookRelay(pipeName);
 const remoteConfig = new RemoteConfig();
 const skillProvider = new LocalSkillProvider();
 const commandProvider = startCoreServices(sessionManager, hookRelay, skillProvider);
-// WHY (2026-10-01 one-core R5-2): the remote snapshot provider that used to be passed here (a copy of every window's chat
-// state, requestMergedChatSnapshot) is gone: a phone fills each session from the computer's record through `session:open`.
-// WHY (2026-09-29 one-core R1): built once in createWindow, read by RemoteServer through an accessor
-// (module order: see remote-server.ts).
+// Built once in createWindow; RemoteServer reads it through an accessor (module order, see remote-server.ts).
 let nativeRuntime: NativeRuntime | null = null;
 const platform = createElectronPlatform();
 const remoteServer = new RemoteServer(sessionManager, hookRelay, remoteConfig, skillProvider, {
@@ -304,13 +218,11 @@ const remoteServer = new RemoteServer(sessionManager, hookRelay, remoteConfig, s
   // run-dev.sh --phone-build made a fresh copy (see choosePhonePageSource).
   serveBuiltPage: app.isPackaged || process.env.YOUCODED_REMOTE_BUILT === '1',
   getFocusSessionId: () => windowRegistry.getFocusSessionId(),
-  // Phones join the window registry as members with negative ids (one-core R5-1, seam S6).
+  // Phones join the window registry as members with negative ids.
   audience: windowRegistry,
 });
 
-// WHY push and not poll: a bind failure happens once, seconds after launch, and a panel
-// that is not open cannot poll for it. The indicator has to learn about it when it opens
-// (getStatus) and while it is open (this).
+// Pushed because a bind failure happens once, early: a panel open now needs telling.
 remoteServer.onStatusChange((status) => {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(IPC.REMOTE_STATUS, status);
@@ -319,33 +231,19 @@ remoteServer.onStatusChange((status) => {
 
 setSyncSpacesWindowBroadcaster(sendSyncEventToWindows); // module load: no sync event can precede it
 
-// Dev-profile isolation: any non-empty YOUCODED_PROFILE marks this as a dev
-// instance. userData is named after the profile so concurrent dev instances
-// (e.g. YOUCODED_PROFILE=dev2) don't share state with each other or with the
-// built app. The install-hooks gate below uses the same "profile set" test —
-// positive match instead of a strict string compare so typos or variants
-// (dev2, feature-x, etc.) can't accidentally re-enable hook installation.
-// Must be called before app.whenReady().
+// A set YOUCODED_PROFILE (any value, so a typo cannot install hooks) marks a dev instance with its own userData.
+// Must run before app.whenReady().
 const DEV_PROFILE = process.env.YOUCODED_PROFILE;
-// Captured BEFORE the override below, so this is the BUILT app's userData dir even
-// in a dev instance — Electron derives it from the app name, so nothing here has to
-// hardcode 'youcoded' (a productName added to package.json would change it).
-// It holds the machine identity backing the device registry: a dev profile READS
-// this dir rather than minting its own id. See device-identity.ts.
+// Read BEFORE the override below: the built app's folder holds the machine identity, which a dev profile reads
+// rather than minting its own (device-identity.ts).
 const BUILT_APP_USER_DATA = app.getPath('userData');
 if (DEV_PROFILE) {
   app.setPath('userData', path.join(app.getPath('appData'), `youcoded-${DEV_PROFILE}`));
   app.setName(DEV_PROFILE === 'dev' ? 'YouCoded Dev' : `YouCoded Dev (${DEV_PROFILE})`);
 }
 
-// Windows AUMID alignment: electron-builder's NSIS installer stamps the Start
-// Menu shortcut with an AppUserModelID derived from `appId`; matching it keeps the
-// running app on the same taskbar button as a pin. Consequence (tested on Windows 11,
-// 2026-10-04): with matching IDs the taskbar button wears the SHORTCUT's icon and
-// BrowserWindow.setIcon() reaches only Alt+Tab and the title bar — the theme icon
-// reaches the button through windows-taskbar-icon.ts instead. (An earlier version of
-// this comment said matching made setIcon work on the taskbar; it does not.)
-// Must be called before any BrowserWindow is created.
+// Match the installer's AppUserModelID so the running app shares the pinned taskbar button; that button then wears
+// the shortcut's icon, so theme icons reach it through windows-taskbar-icon.ts. Before any window.
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.youcoded.desktop');
 }
@@ -355,23 +253,14 @@ protocol.registerSchemesAsPrivileged([
   // WHY: supportFetchAPI alone does not allow cross-origin fetch from the
   // renderer. Inline mascot rigs need the scheme in Chromium's CORS allowlist.
   { scheme: 'theme-asset', privileges: { bypassCSP: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
-  // Office (design §3): a standard secure origin per document (workers, fetch, storage); no bypassCSP or service workers.
-  // WHY no corsEnabled/stream (spike had both): a Task 6 dev run without them opened docx/xlsx/pptx and a pictured docx, loaded fonts,
-  // saved typing, and a pptx's video clip played and seeked from asc/docmedia — the editor only fetches its own origin (no CORS).
+  // Office: a standard secure origin per document. No bypassCSP, service workers, CORS or stream: the editor only
+  // fetches its own origin.
   { scheme: 'office', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
-// The permission-overrides cache lives in app-signals.ts (2026-10-14): ipc-handlers.ts must not
-// import this file, which starts the Electron app at module scope.
 
-/**
- * First-run local models (2026-09-14): a finished local download hands setup on. Called by BOTH
- * first-run paths (a fresh install, and the late sign-in screen); `getManager` because the late one
- * creates its manager after this is wired.
- * WHY only the listener is left (2026-09-30 one-core R3-3): the setup channels themselves (local
- * setup's suggestion, connecting a model app already running) are table entries now
- * (main/ipc/first-run.ts); a progress subscription is not a channel, so it stays here.
- */
+// A finished local model download hands setup on. Both first-run paths call this; the late one makes its manager
+// afterwards, hence getManager.
 function wireSetupDownloadHandoff(getManager: () => FirstRunManager | null, deps: FirstRunNativeDeps): void {
   deps.models.on('download-progress', (p) => {
     void getManager()?.handleSetupDownloadProgress(p, deps).catch((e) => {
@@ -383,9 +272,7 @@ function wireSetupDownloadHandoff(getManager: () => FirstRunManager | null, deps
 function registerFirstRunIpc(
   mainWindow: BrowserWindow,
   firstRunManager: FirstRunManager,
-  // Sign in with ChatGPT (backend design 2026-09-05 §5): the wizard's "Sign in
-  // with ChatGPT" button routes through here to the SAME account object the
-  // Settings card uses, so a sign-in finished in the wizard is signed in everywhere.
+  // The wizard's ChatGPT button uses the same account object as Settings.
   chatgptAuth: ChatGptAuth,
 ) {
   // Push state updates to renderer
@@ -397,15 +284,12 @@ function registerFirstRunIpc(
     } catch {}
   });
 
-  // launch-wizard just signals completion — the renderer transitions to normal
-  // mode where the user clicks "New Session." No session auto-creation avoids
-  // timing issues between the first-run UI transition and session event handling.
+  // Only signals completion; creating a session here would race the first-run screen's transition.
   firstRunManager.on('launch-wizard', () => {
     log('INFO', 'FirstRun', 'First-run complete, transitioning to normal app');
   });
 
-  // WHY (2026-09-30 one-core R3-3): the request handlers (state, retry, start-auth, submit-api-key,
-  // cancel-auth, skip) are table entries (main/ipc/first-run.ts); this hands them the manager.
+  // The first-run channels are table entries; this hands them the manager.
   bindFirstRunManager({
     getManager: () => firstRunManager,
     getState: () => { try { return firstRunManager.getState(); } catch { return { currentStep: 'COMPLETE' }; } },
@@ -434,34 +318,25 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
     endWindowSessions: (id) => applyCloseAnswer({ close: true, reopen: true }, windowRegistry.sessionsForWindow(id), endSessions),
   });
 
-  // Register with the ownership registry so per-session events can route here
-  // and (main windows only) the switcher in other windows sees this window in
-  // its directory. Buddy windows register as kind 'buddy' so they stay out of
-  // the switcher's "Sessions in other windows" group — the floater is not
-  // "another window" from the user's point of view — but subscriptions still
-  // work (subscribe() rejects unknown ids).
+  // Buddy windows register as 'buddy': not listed as "another window", but still able to subscribe.
   const wid = win.webContents.id;
   windowRegistry.registerWindow(wid, Date.now(), opts?.buddy ? 'buddy' : 'main');
   // Batch 2 (§2): the remote snapshot's focus follows the LAST focused main window
   // (the registry ignores buddies) — while someone is on the phone nothing is focused.
   win.on('focus', () => windowRegistry.noteFocused(wid));
   win.on('closed', () => {
-    // WHY first, while the registry still knows this window: ends the chats the person agreed to end, only now that the
-    // window is really gone (card #34: a close that a page guard vetoed used to end them anyway).
+    // First, while the registry still knows the window: chats are ended only once it is really gone (a page guard can
+    // veto a close).
     closeGate.onClosed();
     cancelWindowHandoffs(wid);
     // Drop attention reports contributed by this window so stale session
     // states from a closed window don't persist in the aggregated summary.
     attention.forgetWindow(wid);
     pendingAcquire.forget(wid);
-    nativeRuntime?.fills.forget(`w${wid}`); // a closed window is owed nothing (one-core R5-2)
+    nativeRuntime?.fills.forget(`w${wid}`); // a closed window is owed nothing
     windowRegistry.unregisterWindow(wid);
-    // Spec §7.6: "Buddy closes with main." If this was the last main window
-    // (i.e., all remaining open windows are buddy windows), tear down the
-    // buddy so Electron's window-all-closed handler can fire and the app
-    // can quit cleanly on Win/Linux. Without this, closing the main window
-    // leaves a floating mascot orphaned with no settings UI to reach — the
-    // user has to force-quit via Task Manager, which the user just hit.
+    // The buddy closes with the last main window, or window-all-closed never fires and the mascot is left floating
+    // with no way to quit.
     if (!opts?.buddy && buddyManagerRef) {
       const mgr = buddyManagerRef;
       const remainingMain = BrowserWindow.getAllWindows().some((w) => {
@@ -477,23 +352,8 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
     }
   });
 
-  // Confirm-on-close if this window still owns active sessions. Without the
-  // prompt, closing a window silently kills every session it owns — which is
-  // easy to do by accident and impossible to undo. A guard flag prevents the
-  // prompt from re-firing after the user confirms.
-  //
-  // Welcome back (design §4, plan T3): this used to be a native
-  // dialog.showMessageBox. Destin's review-2 call (S-dialog) replaced it with
-  // an in-app prompt so it can also ask "bring these back next launch?" — a
-  // native dialog can't render the app's own switch. Main now ASKS the
-  // renderer (window:close-request) and awaits its answer
-  // (window:answer-close) instead of blocking on the OS dialog itself.
-  // The screen reloading or crashing takes an open quit prompt with it, and
-  // with no timeout nothing else would ever settle that request — every later
-  // X press would reuse it and the window could not be closed. Forget it, so
-  // the next press asks again.
-  // Main-frame, cross-document only: an embedded page (a preview iframe) or an
-  // in-page hash change must not take down a prompt someone is reading.
+  // Closing a window that owns sessions asks first, in the app's own prompt. A reload or crash takes an open prompt
+  // with it, so forget it or the window can never be closed. Main-frame, cross-document loads only.
   const forgetPage = () => {
     // WHY: page-specific work dies on reload, but session ownership must survive.
     closeRequests.dropFor(wid);
@@ -512,12 +372,7 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
   // The close: the last window's unsaved files, then the sessions prompt (window-close-gate.ts).
   const closeGate = createCloseGate({
     buddy: !!opts?.buddy,
-    // Whole-app quit wins over a pending prompt (design §4 step 5):
-    // settlePendingCloseRequests() (called at the top of shutdownApp(), which
-    // both before-quit and SIGTERM/SIGINT pass through) already resolved any
-    // request THIS window had pending, and runShutdown()'s destroyAll() is
-    // about to tear down every session anyway — a close event reaching here
-    // once shuttingDown is set must ask nothing and let the window close.
+    // A quit already settled any pending prompt and will end every session, so ask nothing.
     shuttingDown: () => !!shuttingDown,
     refuseForUnsaved: () => refuseCloseForUnsaved(win),
     syncJournals: () => (getOfficeSessions()?.hasFor(win.webContents.id) ? syncJournals(win.webContents) : null), // Office edits to the recovery journal first (≤1.5 s, Task 8 fix round 1)
@@ -536,8 +391,7 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
         sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]);
       });
     },
-    // The gate passes the sessions owned when the person confirmed AND still owned now: one
-    // dragged away meanwhile (review T3) or started later is never ended.
+    // Only sessions owned at confirmation AND still owned: one dragged away meanwhile is never ended.
     apply: (answer, ids) => applyCloseAnswer(answer, ids, endSessions),
     isDestroyed: () => win.isDestroyed(),
     close: () => win.close(),
@@ -545,7 +399,7 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
   });
   // A page's beforeunload veto cancelled the close. Observed only: preventDefault would override it.
   win.webContents.on('will-prevent-unload', () => closeGate.onUnloadPrevented());
-  // A Windows logoff/shutdown closes our windows; that quit must never also install an update (#183 D4).
+  // A Windows logoff closes our windows; that quit must never also install an update.
   (win as unknown as { on(e: string, l: () => void): void }).on('session-end', () => { systemShutdown = true; });
   win.on('close', (ev) => { void closeGate.onClose(ev); });
 
@@ -554,18 +408,9 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
 
 function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   mainWindow = createAppWindow({ maximize: true });
-  // Perf lab: the renderer bundle has finished loading (not yet mounted).
-  // Registered HERE, not in createAppWindow: createAppWindow also builds the
-  // three detached/tear-off windows (and the buddy floaters), and the rig's log
-  // parse is last-occurrence-wins — so a window detached hours later would
-  // overwrite this mark and drag blankWindowMs with it. createWindow runs once, from
-  // the app.whenReady() block. createAppWindow is synchronous and returns before
-  // its loadURL/loadFile promise can settle, so this listener is still attached
-  // in the same tick as the load call and cannot miss the event.
-  mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); /* WHY: background update downloads wait 60 s after this so they never compete with startup (#183 T2) */ });
-  // Installer launch check only (scripts/smoke-test.js): report whether the
-  // main window actually rendered. Registered here for the same reason as the
-  // perf mark above — the main window, not a detached or buddy window.
+  // Here, not in createAppWindow: that also builds tear-off and buddy windows, and the last mark wins.
+  mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); /* update downloads wait 60 s after this, so they never compete with startup */ });
+  // Installer launch check: did the main window render?
   if (isSmokeTest()) reportWhenRendered(mainWindow.webContents);
 
   conversationLeases = createConversationLeases(app.getPath('userData'), BUILT_APP_USER_DATA);
@@ -596,9 +441,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     registerFirstRunIpc(mainWindow, firstRunManager, chatgptAuth);
     wireSetupDownloadHandoff(() => firstRunManager, ipcWiring.firstRunDeps);
   } else {
-    // Not a first-run — but verify Claude Code can actually run.
-    // If auth is missing, re-trigger first-run at the auth step so the user
-    // isn't dropped into an app that can't create sessions.
+    // Set up before, but Claude may be unable to sign in: reopen first-run at that step.
     const late = createLateFirstRun({
       side: 'Main',
       chatgptAuth,
@@ -614,22 +457,12 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
         });
       },
     });
-    // The other first-run channels find the late manager through getManager, and the ChatGPT arm stays
-    // gated on the kill switch (an ungated arm would open a browser tab and bind port 1455 with the
-    // feature turned off — review T4 F3).
+    // The ChatGPT arm stays behind its kill switch, or it opens a browser tab and port 1455 with the feature off.
     bindFirstRunManager({ getManager: late.getManager, getState: late.getState, chatgptAuth: chatgptEnabled ? chatgptAuth : null });
   }
 
-  // Adversarial review 2026-09-27, finding #2: `shouldAutoApproveDocComment`
-  // must recognize THIS session's own doc-comments MCP server by an
-  // unpredictable, per-session id, never a fixed, guessable, checked-into-a-
-  // repo-able string. `session-manager.ts`'s `doc-comments-mcp-attached`
-  // event (a PRIVATE event, never forwarded to the renderer — see its own
-  // emit-site comment) carries the id generated at deploy time; this map
-  // answers "which id is legitimate for this session" when a PermissionRequest
-  // for it arrives below. Cleared on session-exit so a reused session id
-  // (there is none today, but nothing here should assume it) can't inherit a
-  // stale entry.
+  // Each session's doc-comments MCP server has an unpredictable id, so a repo cannot ship a server that passes for it.
+  // The id arrives on a main-process-only event; cleared on exit.
   const docCommentsServerIdsBySession = new Map<string, string>();
   sessionManager.on('doc-comments-mcp-attached', (sessionId: string, _cwd: string, _token: string, serverId: string) => {
     docCommentsServerIdsBySession.set(sessionId, serverId);
@@ -639,8 +472,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   });
   trackOutsideComments(sessionManager, hookRelay);
 
-  // The windows' leg of a Claude Code hook event: the window that owns the session, else the main window; an event that ENDS an ask also reaches the
-  // watching buddy chat (hook-window-route.ts). WHY here and not in publish (one-core R5-2): publish delivers the phones' leg and the record.
+  // The windows' leg of a hook event (hook-window-route.ts); publish delivers the phones' leg and the record.
   const sendHookToOwner = (skip: boolean) => (sessionId: string, channel: string, args: unknown[], hold?: (windowId: number, deliver: () => void) => boolean) => {
     if (skip) return; // an auto-approved ask never reached any window
     const ownerId = windowRegistry.getOwner(sessionId);
@@ -658,55 +490,20 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   hookRelay.on('hook-event', (event) => {
     // Auto-approved asks are answered here and never shown in a window; a phone has always been told about them anyway.
     let autoApproved = false;
-    // In bypass mode (--dangerously-skip-permissions), Claude Code handles most
-    // permissions natively. But a few things still fire PermissionRequest:
-    //   - Protected path writes (.git/, .bashrc, .claude/ except commands/agents/skills/worktrees)
-    //   - Compound commands with cd + output redirection (path resolution bypass protection)
-    //   - Compound commands with cd + git (bare repository attack protection)
-    //   - AskUserQuestion (needs actual user input)
-    //
-    // Title hooks are always auto-approved. Other categories are auto-approved
-    // only if the user has enabled the corresponding override in Advanced settings.
-    // AskUserQuestion always goes to the chat UI (needs real user input).
+    // Bypass mode still asks for protected paths, some compound commands and AskUserQuestion. Title hooks are always
+    // approved, the rest only per the Advanced settings overrides; AskUserQuestion always reaches the chat.
     if (event.type === 'PermissionRequest') {
       const toolName = event.payload?.tool_name as string;
       const toolInput = event.payload?.tool_input as Record<string, unknown> | undefined;
       const requestId = event.payload?._requestId as string;
-      // Claude Code's OWN live permission mode ('default'|'acceptEdits'|
-      // 'bypassPermissions'|'plan'|'dontAsk'|'auto') — part of every hook
-      // payload's common base shape (confirmed against the installed CLI
-      // binary's embedded schema, cc-dependencies.md), so it was already
-      // riding in `event.payload` with nothing reading it until now. Optional
-      // by the CLI's own schema — absent reads as `undefined`, which
-      // shouldAutoApproveDocComment treats as "don't know, don't approve."
+      // Claude Code's live permission mode, from the hook payload. Absent means unknown: do not approve.
       const permissionMode = event.payload?.permission_mode as string | undefined;
-      // This session's own doc-comments MCP server id (finding #2) —
-      // `undefined` for a session that never got one (a non-Claude-Code
-      // provider, or a failed deploy), which `shouldAutoApproveDocComment`
-      // treats as "can't verify, never approve."
+      // Undefined means unverifiable, so never approve.
       const docCommentsServerId = docCommentsServerIdsBySession.get(event.sessionId);
 
-      // The whole decision lives in permission-auto-approve.ts (pure, tested).
-      // It NEVER allows AskUserQuestion or ExitPlanMode: both need the user's
-      // own answer, and Claude Code ignores a hook "allow" for them — an
-      // auto-allow there only removed the card while Claude Code's own menu
-      // stayed live with the send gate open (review 2026-09-23).
-      //
-      // doc-comments build design §5.2a (decided option 1): a doc-comment
-      // mutation tool (claude-code-doc-comments-mcp.ts, T9a/T9b) targeting a
-      // plain-text/markdown/code file is auto-approved UNCONDITIONALLY — not
-      // gated behind `permissionOverrides` the way the categories below are,
-      // because that case is meant to never prompt in any mode. A Word/Excel
-      // target is auto-approved only when `permissionMode` is one Claude Code
-      // itself already treats as a frictionless file-edit mode (acceptEdits/
-      // bypassPermissions); `plan`, `default`, an unrecognized mode, or a
-      // missing `permissionMode` all fall through to the ordinary ask below
-      // (see permission-auto-approve.ts's own header for the full reasoning).
-      // Card #207: a comment tool aimed at a file outside the project asks
-      // with the outside-file card (or is approved by this chat's earlier
-      // "Allow for this chat"); an in-project comment read is approved here
-      // now that it is no longer pre-allowed. 'ask' must beat the rules
-      // below, which would otherwise wave a plain-file comment change through.
+      // The rules are in permission-auto-approve.ts. Never allow AskUserQuestion or ExitPlanMode: Claude Code ignores a
+      // hook "allow" for them, so the card would vanish with its menu still live. A comment tool's 'ask' must beat the
+      // rules below, which would wave a plain-file change through.
       const commentAsk = judgeCommentAsk(event);
       if (requestId && commentAsk !== 'ask' && (commentAsk === 'approve' || shouldAutoApproveDocComment(toolName, toolInput, permissionMode, docCommentsServerId) || shouldAutoApprove(toolName, toolInput, getPermissionOverrides()))) {
         hookRelay.respond(requestId, { decision: { behavior: 'allow' } });
@@ -714,24 +511,17 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
       }
     }
 
-    // WHY publish (one-core R5-2): a Claude Code ask used to reach the windows here and the phones through RemoteServer's own
-    // listener, so the record (which a fill is answered from) only heard it while remote access was on. One publish numbers it,
-    // records it and delivers it to the phones that watch this session; the windows' leg stays exactly the route this
-    // listener always used (see sendHookToOwner).
+    // One publish numbers the ask, records it and delivers it to watching phones, whether or not remote access is on.
     ipcWiring.publish(event.sessionId, IPC.HOOK_EVENT, event, { windows: sendHookToOwner(autoApproved) });
   });
 
-  // Tell the renderer a held ask ended without a user decision, and WHY:
-  // 'app-timeout' (the app's own 2h hold answered with a deny) or
-  // 'hook-closed' (the far end went away; Claude Code's own menu may still be
-  // on screen, so the card keeps waiting). See hook-relay.ts.
+  // A held ask ended with no decision: 'app-timeout' (the app denied after 2 h) or 'hook-closed' (Claude Code's menu
+  // may still be up, so the card keeps waiting).
   hookRelay.on('permission-expired', (sessionId: string, requestId: string, reason?: string) => {
     const evt = {
       type: 'PermissionExpired',
       sessionId,
-      // _reason rides INSIDE the payload — no channel shape change, and an
-      // older remote client simply ignores it (and resolves the card, the
-      // safe default in chat-reducer.ts).
+      // Inside the payload, so the channel shape is unchanged and an older client just resolves the card.
       payload: { _requestId: requestId, _reason: reason },
       timestamp: Date.now(),
     };
@@ -742,16 +532,12 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   return ipcWiring.outboxBroadcast; // for startOutboxDrain (chatsearch): its flag/note/tag pushes
 }
 
-// WHY (2026-10-01 one-core R3-8): the window, detach and drag channels (window:answer-close, window:open-detached,
-// session:detach-*, session:drag-*, detach:claim-pending, ...) are table entries (main/ipc/window.ts, detach.ts). They lean on
-// this file's window plumbing (creating a window, the ownership registry, the pending-claim queue, the close-request
-// queue), so those stay here and are handed over once.
+// The window, detach and drag channels are table entries that act on this file's windows and queues.
 function bindWindowPlumbing() {
   // Welcome back (design §4, plan T3): the renderer's answer to a window:close-request push. closeRequests routes the
   // answer to the right pending entry by requestId, so one hand-over serves every window.
   bindWindow({ answerClose: (answer) => closeRequests.answer(answer.requestId, { close: answer.close, reopen: answer.reopen }) });
-  // Restart to update (#183 T3): sessions counted across every window; the question goes to the main window under
-  // its OWN request key, so it never shares a slot with a window's close prompt.
+  // The restart question has its own request key, never sharing a slot with a window's close prompt.
   bindUpdateRestart(createRestartToUpdate({
     service: () => getUpdateService(),
     allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
@@ -768,13 +554,8 @@ function bindWindowPlumbing() {
   bindDetach({ windowRegistry, sessionManager, pendingAcquire, fills: nativeRuntime?.fills, createAppWindow, windowFromWcId });
 }
 
-// Apply GPU preference. Reads ~/.claude/youcoded-performance.json synchronously.
-// Default (file missing OR preferPowerSaving=false) → request the discrete GPU.
-// preferPowerSaving=true → request the integrated GPU.
-// These are hints to Chromium; the OS may still override (Windows Settings →
-// Graphics, NVIDIA Control Panel). The "Restart to apply" notice in
-// SettingsPanel uses appliedAtLaunch — set here — to know whether the running
-// process matches the on-disk config.
+// GPU preference, read synchronously before ready. A hint only; the OS may override. appliedAtLaunch tells Settings
+// whether a restart is needed.
 {
   const perf = loadConfigSync();
   if (perf.preferPowerSaving) {
@@ -785,40 +566,23 @@ function bindWindowPlumbing() {
   setAppliedAtLaunch(perf.preferPowerSaving);
 }
 
-// Dev-only debugging aid: YOUCODED_DEVTOOLS_PORT=9223 opens Chromium's
-// remote-debugging port so scripts/cdp-eval.mjs can inspect live renderers
-// (localhost-only; never enabled in packaged builds — the double gate below).
-// Added 2026-07-23 while diagnosing the dead buddy overlay on Wayland.
+// Dev only (both gates): Chromium's remote-debugging port for scripts/cdp-eval.mjs, localhost only.
 if (!app.isPackaged && process.env.YOUCODED_DEVTOOLS_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env.YOUCODED_DEVTOOLS_PORT);
 }
 
-// Dev-only: YOUCODED_SOFTWARE_DRAWING=1 makes a dev instance draw everything on the processor, as the app does after the
-// graphics chip resets or on hardware with no usable graphics. WHY (2026-12-12, card #351): the owner's laptop fell back to
-// processor drawing and became unusable; this reproduces that state on demand in a test copy. Same double gate as above.
+// Dev only: draw on the processor, as after a graphics reset, to reproduce it in a test copy.
 if (!app.isPackaged && process.env.YOUCODED_SOFTWARE_DRAWING === '1') {
   app.disableHardwareAcceleration();
 }
 
-// NOTE — do NOT add `--disable-features=EvictionThrottlesDraw` here for a
-// transparent window (2026-07-23 lesson from the since-deleted buddy overlay,
-// full matrix in the workspace's
-// docs/archive/investigations/2026-07-23-buddy-overlay-wayland-presentation.md):
-// a delayed-content probe on the X11 backend froze without that switch and
-// was "fixed" by it — but the probe was silently running XWayland, and on
-// the app's REAL backend (native Wayland) the switch has the exact opposite
-// effect: it FREEZES the transparent overlay's presentation on its first
-// blank commit. Native Wayland needs no feature switch at all (verified on
-// 41.10.3 and 43.2.0). Ground-truth the ozone backend before trusting any
-// transparency probe on this machine.
+// Do NOT add --disable-features=EvictionThrottlesDraw for a transparent window: on native Wayland it freezes the
+// window on its first blank frame. A probe silently on XWayland shows the opposite.
 
-// `void`, not a .catch(): a bootstrap failure has no meaningful local recovery,
-// and the unhandledRejection listener registered at the top of this file logs
-// it and keeps the app alive rather than exiting silently.
+// The unhandledRejection listener above logs a bootstrap failure and keeps the app alive.
 void app.whenReady().then(async () => {
   perfMark('main:when-ready');
-  // WHY: tell every window when drawing moves off (or back onto) the graphics chip mid-run — a reset that ends in
-  // processor drawing — so the Reduce visual effects offer can appear then too (drawing-status.ts, card #351).
+  // Drawing can fall back to the processor mid-run; every window is told so it can offer to reduce effects.
   watchDrawingStatus((withoutGpu) => {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send(IPC.PERFORMANCE_DRAWING_CHANGED, { withoutGpu });
@@ -836,7 +600,7 @@ void app.whenReady().then(async () => {
   });
   // A sleep or lock makes the event-loop monitor's numbers span hours: tell the recorder to discard them.
   const slept = () => hitchRecorder?.noteSleep();
-  powerMonitor.on('shutdown', () => { systemShutdown = true; }); // an OS shutdown must never also install an update (#183 D4)
+  powerMonitor.on('shutdown', () => { systemShutdown = true; }); // an OS shutdown must never also install an update
   powerMonitor.on('suspend', slept); powerMonitor.on('resume', slept); powerMonitor.on('lock-screen', slept); powerMonitor.on('unlock-screen', slept);
   await rotateLog();
   perfMark('main:chore:rotate-log:done');
@@ -844,21 +608,13 @@ void app.whenReady().then(async () => {
   // After rotateLog so the line survives the trim, not before it.
   reportPreviousCrashes();
 
-  // Fire-and-forget: never await. Respects the opt-out in About → Privacy
-  // internally and fails silently on any network issue. Keeps sending one per
-  // UTC day while the app stays open (see startDailyHeartbeat).
+  // Never awaited; respects the opt-out; one ping per UTC day while the app stays open.
   startDailyHeartbeat();
 
-  // Cache the GPU device list once. Used by the Performance section in
-  // SettingsPanel to decide whether to render (hidden on single-GPU systems)
-  // and to surface a "Detected GPUs: ..." line under the toggle. Async
-  // because getGPUInfo can take 1-2s on first call; the IPC handler returns
-  // multiGpuDetected:false until this resolves.
+  // Read once (1-2 s the first time): Settings shows the GPU choice only with more than one.
   app.getGPUInfo('complete').then((info: unknown) => {
     const list: string[] = [];
-    // Electron's GPUInfo shape uses `gpuDevice` (singular array). Names live
-    // in auxAttributes.glRenderer for the active device, but device-level
-    // names are not always populated — fall back to a vendor/device-id hint.
+    // Device names are not always filled in, so fall back to vendor and device ids.
     if (info && typeof info === 'object') {
       const gpuDevice = (info as { gpuDevice?: Array<Record<string, unknown>> }).gpuDevice;
       const aux = (info as { auxAttributes?: Record<string, unknown> }).auxAttributes;
@@ -889,12 +645,7 @@ void app.whenReady().then(async () => {
     log('ERROR', 'Main', 'First-run detection failed, skipping', { error: String(e) });
     isFirstRun = false;
   }
-  // Perf lab: everything between rotate-log and here — kicking off
-  // startDailyHeartbeat() (whose readState + deviceIdHash run synchronously on
-  // this stack, before its first await), the app.getGPUInfo('complete') call, and
-  // first-run detection's up-to-two readFileSync + JSON.parse — used to be billed
-  // to the install-hooks chore, because the rig measures each chore as
-  // mark[n] − mark[n−1]. This mark makes that prelude work show up as itself.
+  // Its own mark, or this work is timed as part of the next step.
   perfMark('main:chore:prelude:done');
 
   await runLaunchChores({
@@ -915,17 +666,8 @@ void app.whenReady().then(async () => {
   startAnnouncements('Main');
   perfMark('main:chore:announcements:done');
 
-  // The withdrawn protection overrides switch themselves off, once (Assistant
-  // settings, contract R17). Runs HERE — before the remote server and before the
-  // IPC handlers register — so nothing can answer a defaults request, or push
-  // those overrides into the live permission cache, until it has happened.
-  //
-  // WHY `app.isPackaged` (design review 1, R1-8): run-dev.sh isolates ports and
-  // userData but NOT `~/.claude`, so an unguarded migration would perform this
-  // real, one-way, marker-stamping rewrite of the developer's own live settings
-  // the first time any dev build launched — and then never again on their real
-  // install. Verified against a COPY of a defaults file instead; there is
-  // deliberately no environment opt-in (design review 3, R3-1).
+  // Switches the withdrawn protection overrides off once, BEFORE anything can read or push defaults.
+  // Packaged only: a dev instance shares ~/.claude and would rewrite the developer's real settings, one way.
   if (app.isPackaged) {
     try {
       const { migratePermissionOverrides } = require('./migrate-permission-overrides');
@@ -941,22 +683,16 @@ void app.whenReady().then(async () => {
   } catch (e) {
     log('ERROR', 'Main', 'Failed to start remote server', { error: String(e) });
   }
-  // WHY (2026-10-22 phone reliability): Tailscale reconnects after the laptop wakes; look for it
-  // then instead of leaving a phone unable to connect until the next 20 s retry or an app restart.
+  // Look for Tailscale as soon as the laptop wakes.
   powerMonitor.on('resume', () => remoteServer.startAfterWake());
   perfMark('main:chore:remote-server:done');
 
-  // WHY (2026-10-01 one-core R3-8): favorites:* and game:* are table entries (main/ipc/game.ts); prefs-service.ts owns the file.
 
-  // get-home-path is a table entry (main/ipc/files.ts) since one-core R3-7.
 
   // Remove the default menu bar (File, Edit, View, Window, Help)
   Menu.setApplicationMenu(null);
 
-  // Perf lab: the five game/favorites/home-path
-  // ipcMain.handle registrations above and Menu.setApplicationMenu(null) all sat
-  // inside the theme-protocol chore's measured window (each chore is measured as
-  // mark[n] − mark[n−1]). This mark separates them from registerThemeProtocol().
+  // Separates the work above from the theme-protocol step's timing.
   perfMark('main:chore:ipc-prefs:done');
 
   registerThemeProtocol();
@@ -966,24 +702,12 @@ void app.whenReady().then(async () => {
   perfMark('main:chore:office-protocol:done');
 
   const marketplaceAuthStore = startAccountServices(app.getPath('userData'), skillProvider, windowRegistry, remoteServer);
-  // Voice typing (design 2026-09-05). WITHOUT THIS LINE the six `voice:*`
-  // channels exist in preload.ts and nothing answers them, so tapping the
-  // microphone would hang forever — the feature would ship dead. It takes only
-  // the userData path: everything else it needs (the downloaded speech engine,
-  // the window that opened the mic) it resolves for itself.
+  // Without this the voice:* channels have no handler and the microphone hangs.
   startVoice(app.getPath('userData'));
-  // Named "accounts", not "auth-store": this window covers five registrations —
-  // createAuthStore, registerMarketplaceApiHandlers, the account channel table entries,
-  // registerSocialHandlers and registerArcadeHandlers — not just the store.
+  // Covers the auth store and the marketplace, account, social and arcade handlers.
   perfMark('main:chore:accounts:done');
 
-  // Welcome back (design §1): construct the store and begin the startup
-  // union-and-reset (this run's `open` folds into `offer`) before the window
-  // exists, so the answer is ready well before the renderer can ask for it.
-  // NOT awaited — `startup()`'s own `ready` promise is what every handler
-  // awaits (design §1, review 1 D5), so createWindow() below still runs
-  // synchronously with no dependency on this having finished
-  // (performance rule 1: the main process never blocks on a click or a boot step).
+  // Started before the window exists and NOT awaited (handlers await its `ready`), so boot is never blocked.
   welcomeBackStore = createWelcomeBackStore(path.join(app.getPath('userData'), 'welcome-back.json'), fs.promises);
   void welcomeBackStore.startup();
 
@@ -1025,35 +749,9 @@ void app.whenReady().then(async () => {
 // The Browser: a conversation that ends closes its tabs (assistant-browser/browser-main.ts).
 wireBrowserSessionCleanup(sessionManager);
 
-// Every teardown step the app owns, in one place, run at most once.
-//
-// WHY THIS EXISTS AS A FUNCTION (2026-08-05): this body used to live inline in
-// the `window-all-closed` handler, which was the app's ONLY quit-related
-// listener — verified by a repo-wide search for `app.on('before-quit'|
-// 'will-quit'|'quit')` and `process.on('SIGTERM'|'SIGINT')`, which returned
-// exactly one hit, this one. Every quit route that does NOT go through
-// window-all-closed therefore ran none of it:
-//   - macOS Cmd+Q and dock-quit call app.quit() directly, which fires
-//     before-quit/will-quit/quit but NOT window-all-closed.
-//   - An OS shutdown/logout SIGTERM bypasses Electron's quit events entirely,
-//     on every platform.
-// What leaked on those routes: llama-server (holding its fixed port for the
-// next launch to wrongly adopt), the hook relay's named pipe, the sync-spaces
-// watchers and timers, the presence WebSocket — and, since the native-MCP
-// work, every stdio MCP server's spawned subprocess, which is the one a user
-// would actually notice still running after quitting.
-//
-// The idempotence guard is not defensive coding: before-quit fires again on the
-// second pass below, and window-all-closed can fire alongside it, so this WILL
-// be called more than once on a normal quit.
-// Welcome back (design §4 step 5): whole-app quit wins over any close prompt
-// still awaiting an answer. Called synchronously at the very top of
-// shutdownApp() — before any await — so it runs in the same tick `shuttingDown`
-// becomes non-null, for BOTH routes that reach shutdownApp (before-quit, and
-// SIGTERM/SIGINT which skip before-quit entirely). Settling resolves each
-// pending request as "keep tracked" (no untrack) and pushes
-// window:close-request-cancelled so the renderer drops its dialog instead of
-// describing a window that runShutdown() is about to tear down anyway.
+// Every teardown step, run at most once, for every quit route: Cmd+Q and dock quit skip window-all-closed, and an OS
+// shutdown's SIGTERM skips Electron's quit events. It is called more than once on a normal quit.
+// A quit beats any close prompt still waiting: settle them as "keep tracked" synchronously, before any await.
 function settlePendingCloseRequests(): void {
   closeRequests.settleAll((windowId, requestId) => {
     const win = windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : windowFromWcId(windowId); // the update prompt is shown in the main window
@@ -1072,22 +770,15 @@ function shutdownApp(): Promise<void> {
 }
 
 async function runShutdown(): Promise<void> {
-  // Restart to update, reopen:false: untrack NOW, once the unsaved-files gate has passed (a held Restart never
-  // gets here, so its chats stay tracked) and before the flush below writes it (#183 rev 4 F6).
+  // Untrack only once the unsaved-files gate has passed, and before the flush below writes it.
   for (const sid of takeUntrackForTeardown()) welcomeBackStore?.untrack(sid);
-  // The install's prepare step (brake + re-hash) runs in parallel with the rest of teardown (#183 T3).
+  // The install's prepare step runs alongside the rest of teardown.
   const action = currentExitAction();
   const updatePrepared = action === 'install' || action === 'install-relaunch'
     ? shutdownStep('update-install', () => peekUpdateService()?.prepareExit(action, () => systemShutdown))
     : Promise.resolve();
-  // Welcome back (design §1): flush the in-flight write BEFORE any other
-  // teardown starts. runShutdown is the ONE function every exit route passes
-  // through — including SIGTERM/SIGINT, which skip before-quit entirely — so
-  // this is the only place that can guarantee a first-message track() or a
-  // last-second untrack() actually reaches disk before the process ends.
-  // Bounded to 1s (design §1): a wedged disk write must never hang quit, and
-  // an unflushed write just means that one session's offer is a run stale,
-  // not lost (the desktop-lifecycle `open` entry it came from is harmless).
+  // Flush the open-chats list first; this is the one function every exit route runs. Capped at 1 s: a wedged disk must
+  // not hang quit, and a lost write only makes one offer stale.
   await Promise.race([
     // WHY remoteServer: the paired-phone list now saves in the background; quit waits for it like the other stores.
     Promise.all([welcomeBackStore?.flush(), hitchRecorder?.stop(), flushDebouncedJsonWrites(), remoteServer.flushPairedDevices()]),
@@ -1096,65 +787,43 @@ async function runShutdown(): Promise<void> {
   // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals. Awaited last.
   const officeQuit = shutdownStep('Office', quitOfficeSessions);
   const browserStopped = shutdownStep('browser', stopBrowserSupport);
-  // Capture the engine-stop promise: cleanup() starts llama-server teardown and we
-  // must let it finish before app.quit(), else the engine outlives the app and keeps
-  // the fixed port bound for the next instance to wrongly adopt (2026-07-20 fix).
+  // Awaited before app.quit(), or the model engine outlives the app and holds its port.
   const engineStopped = shutdownStep('runtime', () => cleanupIpcHandlers?.());
   // Sign in with ChatGPT: stop the usage poll and close any lingering sign-in
   // listener on 1455. Best-effort like the other teardowns here.
   const chatgptDisposed = shutdownStep('ChatGPT', () => chatgptAuth?.dispose());
   const socialStopped = shutdownStep('social', destroySocialHandlers);
-  // Kill the speech engine's own program. WHY IT IS HERE and not in its own
-  // `app.on('before-quit')`: this function IS the before-quit path (see the
-  // header above — the app deliberately has exactly one teardown route, so that
-  // an OS shutdown or a Cmd+Q cleans up the same things a window close does).
-  // A second before-quit listener would run on only two of the three routes and
-  // leave a 1.14 GB speech process behind on the third.
+  // Here, not in a second before-quit listener, which would miss the signal route and leave the speech engine running.
   try { shutdownVoiceHandlers(); } catch {}
   const sessionsStopped = shutdownStep('sessions', () => sessionManager.destroyAll());
   const hooksStopped = shutdownStep('hooks', () => hookRelay.stop());
   const remoteStopped = shutdownStep('remote', () => remoteServer.stop());
-  // Stop the cross-device sync-spaces engine (clears its backup timer + watchers).
-  // .catch, not try/catch: it's an async fn, so a failure arrives as a rejected
-  // promise — the old `void` call left that rejection unhandled at quit.
-  // WHY captured (2026-09-24): stopSyncSpaces() now also flushes the sync state
-  // file's pending write (SpaceManager writes asynchronously). Joining the capped
-  // race below means turning sync off and quitting at once can't be lost.
+  // Also flushes the sync state file's pending write, so "sync off, then quit" is not lost.
   const syncStopped = stopSyncSpaces().catch(() => {});
   // Stop the Conversation Store (Phase 2a) — unsubscribes the sync-spaces
   // listener, clears the periodic reconciler + pending debounce timers. Sync fn.
   try { stopConversationStore(); } catch {}
   try { stopChatsearchIndex(); } catch {}
   try { stopOutboxDrain(); } catch {}
-  // Close the project file-watchers. Needed since they gained a grace period
-  // (project-watcher.ts): a watcher is now deliberately alive after its last
-  // window is gone, and its fs handles are ref'd. Sync fn.
+  // Watchers have a grace period, so they can be alive with no window left.
   try { stopProjectWatchers(); } catch {}
-  // Plan 2b Task 8: tear down the lease client so its per-session renew timers
-  // don't linger past a hard quit (destroy clears all held timers). Sync fn.
+  // Clears the lease renew timers.
   try { leaseClient?.destroy(); } catch {}
   // Stop sync service — clears timer, releases locks, removes .app-sync-active marker
   try { setSyncService(null); } catch {}
-  // WHY: wait for every started cleanup even if a different service failed.
-  // Six seconds covers Office's five-second drain and the engine's stop deadline;
-  // a wedged helper must not keep quit pending forever.
+  // Wait for every cleanup even if one failed, up to 6 s (Office drains for five).
   await Promise.race([
     Promise.allSettled([updatePrepared, engineStopped, chatgptDisposed, syncStopped, officeQuit, browserStopped, socialStopped, sessionsStopped, hooksStopped, remoteStopped]),
     new Promise<void>((r) => setTimeout(r, 6_000)),
   ]);
 }
 
-// Route 1: last window closed. Delegate to app.quit() rather than tearing down
-// here, so there is exactly ONE teardown path (before-quit, below) instead of
-// two that can drift apart.
+// One teardown path: route through before-quit.
 app.on('window-all-closed', () => {
   app.quit();
 });
 
-// Route 2: app.quit() from anywhere — macOS Cmd+Q, dock quit, the menu, or
-// window-all-closed above. before-quit is cancellable, which is what lets an
-// async teardown finish before the process goes away; `quit`/`will-quit` are
-// not reliably awaitable.
+// before-quit is cancellable, so the async teardown can finish first; will-quit and quit cannot be awaited.
 app.on('before-quit', (e) => {
   // Second pass: shutdownApp() already ran (or is running) and re-issued the quit below — let it
   // proceed (watchdog armed), unless a window has unsaved text edits (app-restart.ts, fix round 11).
@@ -1162,7 +831,7 @@ app.on('before-quit', (e) => {
     if (!quitAfterTeardown({ teardownComplete: () => shutdownComplete })) e.preventDefault();
     return;
   }
-  peekUpdateService()?.refreshBrake(); // a quit begins: have a fresh "release not pulled" answer ready (#183 rev 4 F8)
+  peekUpdateService()?.refreshBrake(); // a quit begins: have a fresh "release not pulled" answer ready
   e.preventDefault(); // Unsaved files first: their list shows before any teardown (unsaved-quit.ts).
   void gatedQuit({ // app-restart.ts: also carries a pending restart through the gate (fix round 6, I-B)
     gate: () => !refuseQuitForUnsaved(),
@@ -1173,10 +842,7 @@ app.on('before-quit', (e) => {
 registerInstallExit((relaunch, appRelaunch) => peekUpdateService()?.runExitInstall(relaunch, appRelaunch, systemShutdown));
 app.on('will-quit', () => onWillQuit(() => relaunchApp())); // a restart relaunches only now (app-restart.ts)
 
-// Route 3: OS shutdown, logout, `kill`, or Ctrl+C in a dev terminal. These
-// never reach Electron's quit events at all, so they need their own hook.
-// app.exit() (not app.quit()) because teardown has already run by then and
-// re-entering the quit sequence would only add another wait.
+// OS shutdown, logout, kill and Ctrl+C never reach Electron's quit events. app.exit(): teardown already ran.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
     void shutdownApp().finally(() => app.exit(0));
