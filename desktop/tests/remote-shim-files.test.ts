@@ -204,6 +204,39 @@ describe('remote-shim — downloads', () => {
     });
   });
 
+  // WHY (2026-12-22): a browser opened straight on the computer's address has no saved target. Attach used to ask the computer
+  // for ITS picker there, was refused, and did nothing. It must open the browser's own picker, and wait for a slow answer.
+  describe('window.claude.dialog.openFile in a plain browser tab', () => {
+    async function pressAttach() {
+      const ws = await loadShim(null);
+      let input: HTMLInputElement | undefined;
+      vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) { input = this; });
+      const pending = (window as any).claude.dialog.openFile();
+      expect(input?.type).toBe('file');
+      return { ws, input: input!, pending };
+    }
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('opens the browser picker and uploads a file that is reported long after the page regains focus', async () => {
+      const { ws, input, pending } = await pressAttach();
+      window.dispatchEvent(new Event('focus'));
+      vi.advanceTimersByTime(400); // this suite runs on fake timers
+      Object.defineProperty(input, 'files', { value: [new File([new Uint8Array([1])], 'notes.pdf')] });
+      input.dispatchEvent(new Event('change'));
+      await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+      const req = ws.frames().find((f) => f.type === 'file:upload');
+      ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/uploads/notes.pdf' } });
+      await expect(pending).resolves.toEqual(['/tmp/uploads/notes.pdf']);
+      expect(ws.frames().some((f) => f.type === 'dialog:open-file')).toBe(false);
+    });
+
+    it('answers with nothing when the person cancels', async () => {
+      const { input, pending } = await pressAttach();
+      input.dispatchEvent(new Event('cancel'));
+      await expect(pending).resolves.toEqual([]);
+    });
+  });
+
   // Card #134 — a picture pasted on a phone is uploaded through the same 'file:upload' route as the Attach button.
   describe('window.claude.dialog.saveClipboardImage over remote', () => {
     it('uploads the pasted picture to the computer and returns the computer-side path', async () => {
