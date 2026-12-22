@@ -159,6 +159,11 @@ describe('the Resume screen asks what will happen', () => {
     expect(await previewResumeSkip(ui({ mode: 'bypass', talkOnly: true }), 's', '/not/here')).toBe(false);
     expect(await previewResumeSkip(ui({ mode: 'bypass', note: true }), 's', os.tmpdir())).toBe(true);
   });
+  // two-computer run 19r: a chat whose project is not here opens only through "Continue without project files", which never skips
+  it('never says Skip is on for a chat whose project is not on this device', async () => {
+    const refused = { ...(ui({ mode: 'bypass' }) as object), startPlanFor: async () => ({ refuse: true }) };
+    expect(await previewResumeSkip(refused as never, 's', '/not/here')).toBe(false);
+  });
 });
 
 describe('the preview gives the same answer as the launch (review F6, F7)', () => {

@@ -52,7 +52,8 @@ export async function previewResumeSkip(ui: MeshDevicesUi | null, id: string, pr
   const local = (await ui?.localFolder(projectPath)) ?? projectPath;
   const here = await fs.promises.stat(local).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
   const plan = await ui?.startPlanFor('claude-code', id, here);
-  if (plan && 'talkOnly' in plan && plan.talkOnly) return false;   // chat-only never skips (session-manager.ts)
+  // chat-only never skips (session-manager.ts). `refuse` too: the project is not here, so the only way in is "Continue without project files".
+  if (plan && ('refuse' in plan || plan.talkOnly)) return false;
   // WHY read ONCE and applied twice (review F7): equal answers mean the chat decides; different ones mean the caller's default does.
   const carried = await lastChatMode(false, resumeModeSources({ ui, native: false, id, folder: local, logOnly: !!(plan && 'note' in plan && plan.note) }, true));
   if (!carried) return null;
