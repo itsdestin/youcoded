@@ -69,7 +69,9 @@ function renameErrorCopy(code: unknown): string {
     // fix a bad stored path, so this needs its own message (error-message
     // standards: accurate, not a guess that sends the user down a dead end).
     case 'no-path': return 'This file’s saved location is invalid, so it can’t be renamed.';
-    default: return 'Couldn’t rename the file. Try a different name.';
+    case 'protected-path': return 'This file is protected, so it can’t be renamed here.';
+    case 'permission-denied': return 'This computer didn’t allow the rename. The file or folder may be read-only.';
+    default: return 'Couldn’t rename the file.';
   }
 }
 
@@ -415,6 +417,12 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       setRenameError(null);
       return;
     }
+    // A file with no record changes id when renamed, which would strand unsaved typing.
+    if ((active as any).discovered && editRef.current?.dirty) {
+      setRenameError('Save or cancel your changes first.');
+      renameActiveRef.current = true;
+      return;
+    }
     let res: any;
     try { res = await window.claude.artifacts.rename(projectRoot, active.id, next); }
     catch (e) { // WHY: "not available here" (phone/remote; the shim says so itself) is not a failed rename: close quietly. Any other rejection is.
@@ -422,6 +430,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     if (res?.ok) {
       setRenaming(false);
       setRenameError(null);
+      // No record holds a file opened from a chat link: move the one on screen to its new path.
+      if ((active as any).discovered && res.newPath) {
+        dispatch({ type: 'SESSION_ARTIFACT_UPSERTED', sessionId, artifact: { ...active, id: res.newPath, path: res.newPath }, replaces: active.id });
+      }
       // Re-list from the (now-updated) sidecar so the header + list show the new name.
       const r = await window.claude.artifacts.listSession(sessionId, projectRoot);
       if (r?.ok && Array.isArray(r.artifacts)) {

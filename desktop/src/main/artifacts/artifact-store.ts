@@ -1,12 +1,12 @@
 import { promises as fs, constants as fsConstants } from 'fs';
-import { join, dirname, extname, basename, relative, isAbsolute } from 'path';
+import { join, dirname, extname, basename, relative, isAbsolute, resolve, sep } from 'path';
 import { ProjectSidecar, ArtifactRecord } from '../../shared/artifacts/types';
 import { newArtifactId, newVersionId } from '../../shared/artifacts/ulid';
 import { SIDECAR_SCHEMA_VERSION } from '../../shared/artifacts/types';
 import { casWrite, CAS_REPLACE_ANY, renameReplacing, type CasExpectation } from './cas-write';
 import { migrateRelativeExternals } from '../../shared/artifacts/migrate-relative-externals';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
-import { isAbsoluteRecorded, judgeRelativeRecord } from './write-authorization';
+import { authorizeArtifactWrite, isAbsoluteRecorded, judgeRelativeRecord } from './write-authorization';
 import { readFolders } from '../saved-folders';
 import { pruneVersions } from '../../shared/artifacts/version-retention';
 
@@ -578,6 +578,47 @@ export interface RenameResult {
   newPath?: string;
 }
 
+/** Never clobbers. Null = renamed. */
+async function renameOnDisk(oldAbs: string, newAbs: string): Promise<RenameResult | null> {
+  try {
+    await fs.access(newAbs);
+    // On a disk that ignores capitals (Mac, Windows), "notes" → "Notes" finds the file itself.
+    const stats = (p: string) => fs.lstat(p, { bigint: true });
+    const itself = newAbs.toLowerCase() === oldAbs.toLowerCase()
+      && await Promise.all([stats(oldAbs), stats(newAbs)]).then(([a, b]) => a.ino !== 0n && a.ino === b.ino && a.dev === b.dev);
+    if (!itself) return { ok: false, error: 'name-taken' };
+  } catch { /* ENOENT — the name is free */ }
+
+  try {
+    await renameReplacing(oldAbs, newAbs);
+    return null;
+  } catch (e: any) {
+    if (e?.code === 'ENOENT') return { ok: false, error: 'file-missing' };
+    const denied = e?.code === 'EACCES' || e?.code === 'EPERM' || e?.code === 'EROFS';
+    return { ok: false, error: denied ? 'permission-denied' : 'rename-failed' };
+  }
+}
+
+/** A file with no record (opened from a chat link) has its relative path as its id. It is renamed
+ *  behind the same write checks as a save, and gets no record. */
+async function renameUnrecorded(projectRoot: string, relPath: string, baseName: string): Promise<RenameResult> {
+  const root = resolve(projectRoot);
+  const oldAbs = resolve(root, relPath);
+  const inside = relative(root, oldAbs);
+  const notFound = { ok: false, error: 'artifact-not-found' };
+  if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return notFound;
+  if (!await fs.stat(oldAbs).then((s) => s.isFile(), () => false)) return notFound;
+  const newAbs = join(dirname(oldAbs), baseName + extname(oldAbs));
+  const newPath = relative(root, newAbs).replace(/\\/g, '/');
+  if (newAbs === oldAbs) return { ok: true, newPath };
+  // No `confirmed`: a settings or dotenv file is refused under either name.
+  for (const fullPath of [oldAbs, newAbs]) {
+    const auth = await authorizeArtifactWrite({ projectRoot, fullPath, mustStayInRoot: true });
+    if (!auth.ok) return auth.error === 'artifact-not-found' ? notFound : { ok: false, error: 'protected-path' };
+  }
+  return await renameOnDisk(oldAbs, newAbs) ?? { ok: true, newPath };
+}
+
 // Renames the file and updates its record. newBaseName has no extension (the old one is kept). The file is renamed
 // once; only the sidecar write retries.
 export async function renameArtifact(
@@ -591,9 +632,9 @@ export async function renameArtifact(
   }
 
   const first = await readSidecar(projectRoot);
-  if (first === null || 'corrupted' in first) return { ok: false, error: 'sidecar-missing' };
-  const a0 = first.artifacts.find((a) => a.id === artifactId);
-  if (!a0) return { ok: false, error: 'artifact-not-found' };
+  if (first !== null && 'corrupted' in first) return { ok: false, error: 'sidecar-missing' };
+  const a0 = first?.artifacts.find((a) => a.id === artifactId);
+  if (!a0) return renameUnrecorded(projectRoot, artifactId, clean);
 
   const oldAbs = a0.kind === 'internal' ? join(projectRoot, a0.path) : (a0.absolutePath ?? '');
   // A relative external path would resolve against the PROCESS cwd and rename some other file.
@@ -605,17 +646,8 @@ export async function renameArtifact(
   const newAbs = join(dir, newFilename);
   if (newAbs === oldAbs) return { ok: true, newPath: a0.path }; // no-op (same name)
 
-  // Never clobber.
-  try {
-    await fs.access(newAbs);
-    return { ok: false, error: 'name-taken' };
-  } catch { /* ENOENT — the name is free */ }
-
-  try {
-    await renameReplacing(oldAbs, newAbs);
-  } catch (e: any) {
-    return { ok: false, error: e?.code === 'ENOENT' ? 'file-missing' : 'rename-failed' };
-  }
+  const refused = await renameOnDisk(oldAbs, newAbs);
+  if (refused) return refused;
 
   const relDir = a0.kind === 'internal' ? dirname(a0.path) : '';
   const newRelPath = a0.kind === 'internal'
