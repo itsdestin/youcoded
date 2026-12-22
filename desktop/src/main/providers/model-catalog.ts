@@ -8,11 +8,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
-import type { CatalogModel, ModelBinding, ProviderModelInfo, ProviderStatus, ServiceEntry } from '../../shared/provider-types';
+import { isDirectProvider, isLocalEndpoint, type DirectProviderType, type CatalogModel, type ModelBinding, type ProviderModelInfo, type ProviderStatus, type ServiceEntry } from '../../shared/provider-types';
 import { DEFAULT_CONTEXT_PREFERENCES, type ContextMode, type ContextPreferences } from '../../shared/context-preferences';
 import { cloudContextLength } from './cloud-context';
 import { normalizeEndpoint } from '../../shared/endpoint-address';
-import { isLocalEndpoint } from '../../shared/provider-types';
 import { factsFromOpenRouter, factsFromModelsDev, factsForLocalModel } from '../harness/reasoning/facts';
 import type { ReasoningFacts } from '../../shared/reasoning-types';
 
@@ -28,9 +27,6 @@ const MODELSDEV_URL = 'https://models.dev/api.json';
 type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; json: () => Promise<any> }>;
 interface CacheShape { fetchedAt: number; openrouter: any | null; modelsdev: any | null; }
 
-// models.dev provider keys for our direct-key ProviderTypes.
-const MODELSDEV_KEY: Record<string, string> = { anthropic: 'anthropic', openai: 'openai', google: 'google' };
-
 const EMPTY_CACHE: CacheShape = { fetchedAt: 0, openrouter: null, modelsdev: null };
 
 /** Plain-object check — upstream rows can be null / strings / arrays; every
@@ -42,7 +38,7 @@ function isObj(x: unknown): x is Record<string, any> {
 /** Whether any of these providers can use the internet catalogs (OpenRouter / models.dev). */
 function needsNetwork(providers: ProviderStatus[]): boolean {
   return providers.some((p) => p.enabled && (
-    p.type === 'openrouter' || !!MODELSDEV_KEY[p.type]
+    p.type === 'openrouter' || isDirectProvider(p.type)
     // A custom endpoint elsewhere can be matched by address (models.dev). One on THIS computer
     // (Ollama, LM Studio) never is, so a purely local user still pays nothing — see the WHY in get().
     || (p.type === 'openai-compatible' && !!p.baseUrl && !isLocalEndpoint(p.baseUrl))));
@@ -275,7 +271,7 @@ export class ModelCatalog {
 
 
   /** models.dev api.json rows for one provider key → CatalogModel. */
-  private modelsdevModels(payload: any, key: string, providerId: string, kind: 'anthropic' | 'openai' | 'google' | 'openai-compatible'): CatalogModel[] {
+  private modelsdevModels(payload: any, key: string, providerId: string, kind: DirectProviderType | 'openai-compatible'): CatalogModel[] {
     const models = isObj(payload) && isObj(payload[key]) && isObj(payload[key].models)
       ? payload[key].models : null;
     if (!models) return [];
@@ -405,8 +401,8 @@ export class ModelCatalog {
       if (!p.enabled) continue; // disabled providers contribute nothing
       if (p.type === 'openrouter') {
         out.push(...this.openrouterModels(cache.openrouter, p.id));
-      } else if (MODELSDEV_KEY[p.type]) {
-        out.push(...this.modelsdevModels(cache.modelsdev, MODELSDEV_KEY[p.type], p.id, p.type as 'anthropic' | 'openai' | 'google'));
+      } else if (isDirectProvider(p.type)) {
+        out.push(...this.modelsdevModels(cache.modelsdev, p.type, p.id, p.type));
       } else if (p.type === 'local-engine' && this.localModels) {
         // Plan B: rows come from the engine manager (GET /models when the
         // engine runs, cache scan when stopped). Failure degrades to "no
@@ -529,7 +525,7 @@ export class ModelCatalog {
       let rows: CatalogModel[] = [];
       let source: ProviderModelInfo['source'] = 'catalog';
       if (p.type === 'openrouter') { if (cache) rows = this.openrouterModels(cache.openrouter, p.id); }
-      else if (MODELSDEV_KEY[p.type]) { if (cache) rows = this.modelsdevModels(cache.modelsdev, MODELSDEV_KEY[p.type], p.id, p.type as 'anthropic' | 'openai' | 'google'); }
+      else if (isDirectProvider(p.type)) { if (cache) rows = this.modelsdevModels(cache.modelsdev, p.type, p.id, p.type); }
       else if (p.type === 'openai-compatible') {
         const key = cache ? this.modelsdevKeyForAddress(cache.modelsdev, p.baseUrl) : null;
         if (key && cache) rows = this.modelsdevModels(cache.modelsdev, key, p.id, 'openai-compatible');

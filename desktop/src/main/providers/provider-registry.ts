@@ -14,7 +14,7 @@ import { localTimingsExtractor, compatibleCacheExtractor } from '../harness/pric
 import { reasoningFieldFor, renameReasoningContentField } from '../harness/reasoning-history';
 import { withPrefillProgress, type PrefillProgress } from './prefill-progress';
 import type { LanguageModel } from 'ai';
-import type { ProviderConfig, ProviderStatus, ModelBinding } from '../../shared/provider-types';
+import { checksKey, type DirectProviderType, type ProviderConfig, type ProviderStatus, type ModelBinding } from '../../shared/provider-types';
 import type { LocalEngineHook } from '../engine/engine-manager';
 import { slotField } from '../engine/slot-pins';
 import { NativeHome } from '../native-home';
@@ -25,6 +25,15 @@ import { chatGptMiddleware } from './chatgpt-model';
 import { promptCacheMiddleware, type PromptCacheProvider } from './prompt-cache';
 import { anthropicBodyFixup } from '../harness/reasoning/wire';
 import { openRouterTurnFetch, type OpenRouterHealth } from './openrouter-health';
+
+// Each company's cheapest authenticated call, for Test.
+const DIRECT_PROBES: Record<DirectProviderType, (key: string) => [url: string, headers?: Record<string, string>]> = {
+  // Anthropic takes x-api-key, not a bearer header, and requires a version header.
+  anthropic: (key) => ['https://api.anthropic.com/v1/models', { 'x-api-key': key, 'anthropic-version': '2023-06-01' }],
+  openai: (key) => ['https://api.openai.com/v1/models', { Authorization: `Bearer ${key}` }],
+  // Google takes the key as a query parameter.
+  google: (key) => [`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`],
+};
 
 const FILE = 'providers.json';
 const BUILT_INS: ProviderConfig[] = [
@@ -156,9 +165,7 @@ export class ProviderRegistry {
       // WORDS, not lock the user out (§3.1).
       // Every key type with a checkable key remembers its last check (custom-providers): a refused
       // OpenAI key used to read "Connected" again after Settings was reopened.
-      const remembers = p.type === 'openrouter' || p.type === 'anthropic' || p.type === 'openai'
-        || p.type === 'google' || p.type === 'openai-compatible';
-      const health = remembers && hasKey ? this.health?.get(p.secretRef) : undefined;
+      const health = checksKey(p.type) && hasKey ? this.health?.get(p.secretRef) : undefined;
       return { ...p, builtIn, hasKey, ready, ...(health ? { health } : {}) };
     });
   }
@@ -680,37 +687,14 @@ export class ProviderRegistry {
           });
           break;
         }
-        case 'anthropic': {
-          const key = await this.keyFor(p);
-          if (!key) return needsKey;
-          usedKey = key;
-          res = await fetch('https://api.anthropic.com/v1/models', {
-            // Anthropic uses x-api-key (not a bearer header) and requires a
-            // version header on every request.
-            headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-            signal,
-          });
-          break;
-        }
-        case 'openai': {
-          const key = await this.keyFor(p);
-          if (!key) return needsKey;
-          usedKey = key;
-          res = await fetch('https://api.openai.com/v1/models', {
-            headers: { Authorization: `Bearer ${key}` },
-            signal,
-          });
-          break;
-        }
+        case 'anthropic':
+        case 'openai':
         case 'google': {
           const key = await this.keyFor(p);
           if (!key) return needsKey;
           usedKey = key;
-          // Google's API takes the key as a query param, not a header.
-          res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
-            { signal }
-          );
+          const [url, headers] = DIRECT_PROBES[p.type](key);
+          res = await fetch(url, { headers, signal });
           break;
         }
         case 'chatgpt': {

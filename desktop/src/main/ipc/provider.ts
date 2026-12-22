@@ -17,7 +17,7 @@ import { IPC } from '../../shared/backend-contract';
 import { detectEndpoints } from '../models/endpoint-detectors';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import type { NativeRuntime } from '../create-runtime';
-import type { CatalogModel, ProviderStatus } from '../../shared/provider-types';
+import { checksKey, type CatalogModel, type ProviderStatus } from '../../shared/provider-types';
 import { agyCatalogRows, type AgyCatalogRow } from '../agy/catalog-rows';
 
 /** Antigravity's rows (see agy/catalog-rows.ts). An agy that cannot answer adds the stand-in row and never breaks the catalog.
@@ -27,8 +27,6 @@ async function agyRows(runtime: Pick<NativeRuntime, 'agy'>, shown: boolean): Pro
   return agyCatalogRows(data, runtime.agy.status(), probing);
 }
 
-/** Types whose cards show a model count (ChatGPT and the local engine have their own cards). */
-const COUNTED = new Set(['openrouter', 'anthropic', 'openai', 'google', 'openai-compatible']);
 /** At most one background warm per this long. WHY (branch review 2026-10-21): a failed fetch is not memoized, so
  *  while offline every Providers-screen open would otherwise start two 15 s upstream requests (and an endpoint ask)
  *  again. A user who wants it now has "Check for new models". */
@@ -46,9 +44,9 @@ export async function providerListWithCounts(rt: Pick<NativeRuntime, 'providerRe
   const list = await rt.providerRegistry.list();
   try {
     const counts = rt.modelCatalog.cachedCounts(list);
-    if (list.some((p) => p.enabled && COUNTED.has(p.type) && !counts.has(p.id)) && Date.now() - lastWarmAt >= WARM_SPACING_MS) {
+    if (list.some((p) => p.enabled && checksKey(p.type) && !counts.has(p.id)) && Date.now() - lastWarmAt >= WARM_SPACING_MS) {
       lastWarmAt = Date.now();
-      void rt.modelCatalog.get(list.filter((p) => COUNTED.has(p.type))).catch(() => { /* get() never throws */ });
+      void rt.modelCatalog.get(list.filter((p) => checksKey(p.type))).catch(() => { /* get() never throws */ });
     }
     return list.map((p) => { const c = counts.get(p.id); return c ? { ...p, models: c } : p; });
   } catch { return list; }

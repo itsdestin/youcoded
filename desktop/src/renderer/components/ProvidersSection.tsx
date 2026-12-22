@@ -4,7 +4,7 @@ import { deviceNoun } from '../platform';
 import React from 'react';
 import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Chip, CloseButton, ErrorState, FieldError, FoldRow, TextInput, Toggle, TypeableSelect } from './ui';
 import type { SelectOption } from './ui/Select';
-import { isLocalEndpoint, type ProviderStatus, type ProviderConfig, type ServiceEntry } from '../../shared/provider-types';
+import { DIRECT_PROVIDERS, isDirectProvider, isLocalEndpoint, type DirectProviderType, type ProviderStatus, type ProviderConfig, type ServiceEntry } from '../../shared/provider-types';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
 
 
@@ -432,15 +432,10 @@ function ProviderRow({ provider, onChanged, initialNote }: {
 // The service a form row stands for. Direct-key providers keep their own type;
 // every listed service and "Other address…" is an OpenAI-compatible endpoint.
 type Choice =
-  | { kind: 'direct'; type: 'anthropic' | 'openai' | 'google'; label: string }
+  | { kind: 'direct'; type: DirectProviderType; label: string }
   | { kind: 'service'; service: ServiceEntry }
   | { kind: 'other' };
 
-const DIRECT: { type: 'anthropic' | 'openai' | 'google'; label: string; host: string }[] = [
-  { type: 'anthropic', label: 'Anthropic', host: 'api.anthropic.com' },
-  { type: 'openai', label: 'OpenAI', host: 'api.openai.com' },
-  { type: 'google', label: 'Google', host: 'generativelanguage.googleapis.com' },
-];
 const OTHER_VALUE = 'other';
 const OTHER_LABEL = 'Other address…';
 
@@ -512,7 +507,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const options = useMemo<SelectOption[]>(() => [
     // review-2#R2-1 ("the switcher itself should have the parenthetical next to each
     // name"): every listed provider carries its address in its own row.
-    ...DIRECT.map((d) => ({ value: `direct:${d.type}`, label: `${d.label} (${d.host})` })),
+    ...DIRECT_PROVIDERS.map((d) => ({ value: `direct:${d.type}`, label: `${d.label} (${d.host})` })),
     ...services.map((s) => ({ value: `service:${s.id}`, label: `${s.label} (${hostOf(s.baseUrl)})` })),
     { value: OTHER_VALUE, label: OTHER_LABEL },
   ], [services]);
@@ -520,7 +515,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const choiceFor = useCallback((value: string): Choice | null => {
     if (value === OTHER_VALUE) return { kind: 'other' };
     if (value.startsWith('direct:')) {
-      const d = DIRECT.find((x) => `direct:${x.type}` === value);
+      const d = DIRECT_PROVIDERS.find((x) => `direct:${x.type}` === value);
       return d ? { kind: 'direct', type: d.type, label: d.label } : null;
     }
     const s = services.find((x) => `service:${x.id}` === value);
@@ -531,7 +526,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
   // its address matches, or "Other address…".
   const initialValue = (): string => {
     if (!initial) return '';
-    if (initial.type === 'anthropic' || initial.type === 'openai' || initial.type === 'google') return `direct:${initial.type}`;
+    if (isDirectProvider(initial.type)) return `direct:${initial.type}`;
     return OTHER_VALUE;
   };
   const [value, setValue] = useState(initialValue);

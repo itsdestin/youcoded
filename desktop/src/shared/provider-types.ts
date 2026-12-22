@@ -11,6 +11,37 @@ export type ProviderType =
   // shared/chatgpt-types.ts carries the account state.
   | 'chatgpt';
 
+interface ProviderFacts {
+  /** A saved key can be checked: the last answer is remembered and the card counts its models. */
+  checksKey: boolean;
+  /** The company's name where a person picks whose key they have. */
+  keyLabel?: string;
+  /** A direct-key provider: the company's address. Its models.dev list and `keyLabel` go by this type. */
+  host?: string;
+}
+
+/** One row per provider type, so a new type cannot skip a question. Order is the order direct providers are offered. */
+export const PROVIDERS = {
+  'local-engine': { checksKey: false },
+  'openai-compatible': { checksKey: true },
+  openrouter: { checksKey: true, keyLabel: 'OpenRouter' },
+  anthropic: { checksKey: true, keyLabel: 'Anthropic', host: 'api.anthropic.com' },
+  openai: { checksKey: true, keyLabel: 'OpenAI', host: 'api.openai.com' },
+  google: { checksKey: true, keyLabel: 'Google', host: 'generativelanguage.googleapis.com' },
+  chatgpt: { checksKey: false },
+} as const satisfies Record<ProviderType, ProviderFacts>;
+
+export type DirectProviderType = {
+  [K in ProviderType]: (typeof PROVIDERS)[K] extends { host: string } ? K : never
+}[ProviderType];
+
+// WHY `?.`: providers.json is a file on disk, so a row's type can be a word this build does not know.
+export const checksKey = (type: ProviderType): boolean => PROVIDERS[type]?.checksKey === true;
+export const isDirectProvider = (type: ProviderType | string | undefined): type is DirectProviderType =>
+  'host' in (PROVIDERS[type as ProviderType] ?? {});
+export const DIRECT_PROVIDERS = (Object.keys(PROVIDERS) as ProviderType[]).filter(isDirectProvider)
+  .map((type) => ({ type, label: PROVIDERS[type].keyLabel, host: PROVIDERS[type].host }));
+
 /** OpenRouter's add-credit page. One constant because the Settings card's My
  *  Account button and the chat's "Add credit" button must land in the same
  *  place — there is no purchase API, so adding credit is always this link. */

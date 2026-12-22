@@ -16,6 +16,7 @@ import {
   FirstRunStep,
   INITIAL_PREREQUISITES,
 } from '../shared/first-run-types';
+import { PROVIDERS, isDirectProvider } from '../shared/provider-types';
 import {
   detectNode,
   detectGit,
@@ -42,11 +43,6 @@ const OFFLINE_SIGN_IN_MESSAGE = 'No internet connection. Connect, then try again
 // first-run:submit-api-key channel row names it); re-exported so existing imports keep working.
 import type { NativeKeyService } from '../shared/first-run-types';
 export type { NativeKeyService };
-const NATIVE_KEY_LABEL: Record<Exclude<NativeKeyService, 'openrouter'>, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  google: 'Google',
-};
 
 /**
  * What the native ways into setup reach (first-run local models, 2026-09-14): a
@@ -645,7 +641,7 @@ export class FirstRunManager extends EventEmitter {
   async handleNativeApiKey(key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
     this.updateState({ authMode: 'apikey', lastError: undefined });
     this.noteSetupChoice('key');
-    if (!['anthropic', 'openai', 'google', 'openrouter'].includes(service)) {
+    if (service !== 'openrouter' && !isDirectProvider(service)) {
       this.updateState({ lastError: 'That kind of key is not supported here.' });
       this.noteSetupFailure('keyunsupported');
       return;
@@ -654,7 +650,7 @@ export class FirstRunManager extends EventEmitter {
       let id = 'openrouter';
       if (service !== 'openrouter') {
         const existing = (await deps.providers.list()).find((p) => p.type === service);
-        id = existing?.id ?? await deps.providers.upsert({ type: service, label: NATIVE_KEY_LABEL[service], enabled: true });
+        id = existing?.id ?? await deps.providers.upsert({ type: service, label: PROVIDERS[service].keyLabel, enabled: true });
       }
       if (service === 'openrouter') {
         // Check the key BEFORE saving it (connection-trust §3.2): a key

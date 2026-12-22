@@ -24,11 +24,11 @@
 // - ChatGPT sign-in sends no cap at all (chatgpt-model.ts: the endpoint refuses one).
 import { DEFAULT_MAX_OUTPUT_TOKENS } from '../../shared/harness-manifest';
 import type { ProfileProviderType } from '../harness/capability-profile';
+import { isDirectProvider } from '../../shared/provider-types';
 
 const OPENROUTER_UNKNOWN_MODEL_CAP = 32_000;
 const LOCAL_CUSTOM_CEILING = 32_000;
 const OWN_KEY_CEILING = 128_000;
-const OWN_KEY_TYPES = new Set<ProfileProviderType>(['anthropic', 'openai', 'google']);
 
 /** The per-step output cap for this provider type and (when published) model
  *  maximum; undefined for ChatGPT sign-in, whose endpoint refuses any cap.
@@ -37,7 +37,7 @@ const OWN_KEY_TYPES = new Set<ProfileProviderType>(['anthropic', 'openai', 'goog
 export function outputCapFor(type: ProfileProviderType | null | undefined, publishedMax: number | null | undefined, window?: number | null): number | undefined {
   if (type === 'chatgpt') return undefined;
   const known = typeof publishedMax === 'number' && publishedMax > 0 ? publishedMax : null;
-  if (type && OWN_KEY_TYPES.has(type)) return known ? Math.min(known, OWN_KEY_CEILING) : DEFAULT_MAX_OUTPUT_TOKENS;
+  if (isDirectProvider(type ?? undefined)) return known ? Math.min(known, OWN_KEY_CEILING) : DEFAULT_MAX_OUTPUT_TOKENS;
   if (type === 'openrouter') return known ? Math.min(known, OWN_KEY_CEILING) : OPENROUTER_UNKNOWN_MODEL_CAP;
   // local-engine, openai-compatible, unknown
   const wanted = known ? Math.min(known, LOCAL_CUSTOM_CEILING) : LOCAL_CUSTOM_CEILING;
