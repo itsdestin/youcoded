@@ -11,6 +11,7 @@ import {
 import { discoveredFileRecord } from './project-file-discovery';
 import { authorizeArtifactRead } from './write-authorization';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
+import { mapLimit } from '../map-limit';
 
 const MAX_PAGE_SIZE = 1000;
 /** Unbounded stats cost hundreds of MB on huge folders. */
@@ -34,19 +35,6 @@ function scopeOf(root: string, rel: string, sort: FolderSort): string {
 function isImportTemp(name: string): boolean {
   const lower = name.toLowerCase();
   return lower.startsWith('.youcoded-import-') && lower.endsWith('.part');
-}
-
-async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
 }
 
 /** Throws the fs error. */
