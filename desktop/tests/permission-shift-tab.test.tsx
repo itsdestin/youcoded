@@ -4,7 +4,13 @@ import { it, expect, vi, afterEach } from 'vitest';
 import { renderHook, cleanup, act } from '@testing-library/react';
 import { usePermissionCycling } from '../src/renderer/hooks/usePermissionCycling';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
-import { ChatProvider } from '../src/renderer/state/chat-context';
+import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
+
+// The first-time Skip permissions warning, held open so a card can arrive while it waits.
+const held: Array<() => void> = [];
+vi.mock('../src/renderer/components/FirstTimeWarning', () => ({
+  useFirstTimeGate: () => ({ gate: (fn: () => void) => { held.push(fn); }, dialog: null }),
+}));
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -45,4 +51,49 @@ it('still works under a small floating card that covers nothing, but not from in
   press(window);
   expect(cycleClaudeNow).toHaveBeenCalledTimes(1);
   card.remove();
+});
+
+// Claude Code's menu is live behind the card, and Shift+Tab is one of its answers ("Yes, and switch to accept edits").
+function withChat(registry: any) {
+  const showBlockedSend = vi.fn();
+  const cycleClaudeNow = vi.fn(() => false);
+  const hook = renderHook(() => ({
+    dispatch: useChatDispatch(),
+    cycle: usePermissionCycling({ sessionId: 's', registry, showBlockedSend, cycleNativeNow: vi.fn(), cycleClaudeNow }),
+  }), { wrapper: ({ children }) => <EscCloseProvider><ChatProvider>{children}</ChatProvider></EscCloseProvider> });
+  const ask = () => act(() => {
+    hook.result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's' });
+    hook.result.current.dispatch({ type: 'PERMISSION_REQUEST', sessionId: 's', toolName: 'Write', input: {}, requestId: 'r1' });
+  });
+  return { hook, ask, showBlockedSend, cycleClaudeNow };
+}
+
+it('never answers a waiting approval card, from the key or from the chip', () => {
+  const sendInput = vi.fn();
+  (window as any).claude = { session: { sendInput } };
+  const registry = claudeChat();
+  const { hook, ask, showBlockedSend, cycleClaudeNow } = withChat(registry);
+  ask();
+  act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })); });
+  act(() => { hook.result.current.cycle.cyclePermission(); });
+  expect(sendInput).not.toHaveBeenCalled();
+  expect(cycleClaudeNow).not.toHaveBeenCalled();
+  expect(registry.dispatch).not.toHaveBeenCalled();
+  expect(showBlockedSend).toHaveBeenCalledTimes(2);
+});
+
+it('checks again when the Skip permissions warning is confirmed after a card arrived', () => {
+  const sendInput = vi.fn();
+  (window as any).claude = { session: { sendInput } };
+  held.length = 0;
+  const plan = { ...state, permissionModes: new Map([['s', 'plan']]) };
+  const registry = { get: () => plan, find: () => ({ provider: 'claude', skipPermissions: true }), has: () => true, dispatch: vi.fn() } as any;
+  const { hook, ask, showBlockedSend } = withChat(registry);
+  act(() => { hook.result.current.cycle.cyclePermission(); });
+  expect(held).toHaveLength(1);
+  ask();
+  act(() => { held[0](); });
+  expect(sendInput).not.toHaveBeenCalled();
+  expect(registry.dispatch).not.toHaveBeenCalled();
+  expect(showBlockedSend).toHaveBeenCalledTimes(1);
 });
