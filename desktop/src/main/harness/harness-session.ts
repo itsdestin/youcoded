@@ -41,7 +41,7 @@ import type { PermissionDecision, PermissionRule } from '../../shared/permission
 import { adminRuleFor } from '../../shared/admin-approval';
 import { applyAdminApproval } from './admin-approval';
 import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shapes';
-import { folderRulesFor, isFileEditTool } from '../../shared/edit-grants';
+import { folderRulesFor, isFileEditTool, permissionToolName } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
 import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
@@ -65,8 +65,9 @@ const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
  *  reading changes nothing. Write and Edit stay gated. */
 const READ_ONLY_PATH_TOOLS = new Set(['Read', 'Grep', 'Glob']);
 /** Calls in one step that may run together: they change nothing and raise no card by default, so order cannot matter.
- *  Results are still recorded in the model's order. WebFetch is out: two fetches of a new site would show two cards. */
-const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch']);
+ *  Results are still recorded in the model's order. A WebFetch joins only when it needs no card (fetchNeedsNoCard):
+ *  two fetches of a new site would otherwise show two. */
+const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']);
 /** So 30 Greps do not start 30 processes. */
 const MAX_CONCURRENT_LOOKUPS = 8;
 /** Key-order-independent, so reordered keys count as one repeat. */
@@ -98,6 +99,7 @@ export function rememberedRulesFor(
   cwd?: string,
   opts: { chains?: boolean } = {},
 ): PermissionRule[] {
+  toolName = permissionToolName(toolName);
   if (toolName === 'Bash' && typeof subject === 'string') {
     // Not trimmed: the exact rule must equal what the engine compares.
     const options = bashGrantOptions(subject, opts);
@@ -1658,11 +1660,13 @@ export class HarnessSession extends EventEmitter {
             for (let j = i; j < step.toolCalls.length && j - i < MAX_CONCURRENT_LOOKUPS && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
               const sig = `${step.toolCalls[j].toolName}:${stableJson(step.toolCalls[j].input)}`;
               if (seen.has(sig)) break;
+              if (step.toolCalls[j].toolName === 'WebFetch' && !(await this.fetchNeedsNoCard(step.toolCalls[j]))) break;
+              if (this.interrupted || this.abort.signal.aborted) break;   // Stop pressed during that look
               seen.add(sig);
               started.set(j, startTool(step.toolCalls[j]));
             }
           }
-          if ((call.toolName === 'Write' || call.toolName === 'Edit') &&
+          if (isFileEditTool(call.toolName) &&
               !this.interrupted && !this.abort.signal.aborted) {
             const newlyRelevant = this.pendingPathTriggers([call]);
             if (newlyRelevant.length) {
@@ -1996,6 +2000,25 @@ export class HarnessSession extends EventEmitter {
     };
   }
 
+  private isApprovedSite(site: string | undefined): boolean {
+    return site !== undefined && (this.approvedSites.has(site) || (this.opts.parentApprovedSites?.().has(site) ?? false));
+  }
+
+  /** Whether this WebFetch will run without asking the person, judged before runOneTool so it may start beside the
+   *  calls around it. Any doubt answers no, which runs it in turn; runOneTool still makes the real decision. */
+  private async fetchNeedsNoCard(call: ToolCall): Promise<boolean> {
+    const tool = this.toolByName.get(call.toolName);
+    const parsed = tool && parseToolArgs(tool, call.input);
+    if (!tool || !parsed?.success || !this.opts.decide) return false;
+    const site = tool.permissionSubject(parsed.data);
+    try {
+      const d = await this.opts.decide(call.toolName, site);
+      return d.action === 'allow' || (d.action === 'ask' && !d.denyListed && this.isApprovedSite(site));
+    } catch {
+      return false; // benign: the call's own permission check runs next and reports the failure
+    }
+  }
+
   /** Run one tool call through the EXACT permission sequence (spec §2.1/§2.4):
    *  validate → doom-loop → guards → decide → (ask) → execute. Permission
    *  callbacks throw a tagged failure for the driver to finalize the group;
@@ -2104,7 +2127,7 @@ export class HarnessSession extends EventEmitter {
           // WHY: this grant removes only the outside-folder toll. The normal
           // permission decision still runs, and credential denies ran above.
           externalAsk = !(this.externalEditsAllowed && !this.opts.isSpecialistChild
-            && (call.toolName === 'Write' || call.toolName === 'Edit'));
+            && isFileEditTool(call.toolName));
         }
       }
     }
@@ -2140,13 +2163,12 @@ export class HarnessSession extends EventEmitter {
     // Ask first, websites: a site already approved in this chat (here, or by the parent
     // chat for a helper) turns the first-visit ask into an allow. Only an ASK is
     // softened: a deny rule the person set for the site still denies.
-    const siteApproved = call.toolName === 'WebFetch' && typeof subject === 'string'
-      && (this.approvedSites.has(subject) || (this.opts.parentApprovedSites?.().has(subject) ?? false));
+    const siteApproved = call.toolName === 'WebFetch' && this.isApprovedSite(subject);
     const configuredBase: PermissionDecision = siteApproved && decidedBase.action === 'ask' && !decidedBase.denyListed
       ? { action: 'allow', denyListed: false } : decidedBase;
     let skipUpfrontAdminPassword = isAdmin && (this.adminCommandsAllowed || configuredBase.passwordlessAdminAllowed === true);
     const configured = isAdmin ? applyAdminApproval(configuredBase, subject!, skipUpfrontAdminPassword, judged?.work) : configuredBase;
-    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(call.toolName, subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
+    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(permissionToolName(call.toolName), subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
     if (floorStop) log('INFO', 'HarnessSession', 'a floor below the permission rules forced an ask', { sessionId: this.opts.sessionId, floor: floorStop });
     // denyListed: true so Full auto shows its stop band (worded per floorStop —
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.
@@ -2166,7 +2188,7 @@ export class HarnessSession extends EventEmitter {
     // Q-2: the person already said "for this conversation" to file edits. Only an ordinary ask is softened: a deny, a
     // deny-list stop and every forced ask (outside the project, secrets floor, saved-permissions floor) still happen.
     const editsPreApproved = decision.action === 'ask' && !decision.denyListed && !forcedAsk && this.editsAllowedForChat
-      && !this.opts.isSpecialistChild && (call.toolName === 'Write' || call.toolName === 'Edit');
+      && !this.opts.isSpecialistChild && isFileEditTool(call.toolName);
     // Set below when the person's Always allow saves a one-website download rule (see 4b).
     let ask_savedDownloadHost: string | undefined;
     if (decision.action === 'ask' && !editsPreApproved) {
@@ -2191,9 +2213,9 @@ export class HarnessSession extends EventEmitter {
       // WHY: only the specific outside-file ask can authorize this memory-only
       // exception. Child sessions never inherit it, even when sharing a parent.
       if (externalAsk && !this.opts.isSpecialistChild && d.allowExternalEditsForSession === true
-        && (call.toolName === 'Write' || call.toolName === 'Edit')) this.externalEditsAllowed = true;
+        && isFileEditTool(call.toolName)) this.externalEditsAllowed = true;
       if (d.allowEditsForChat === true && !externalAsk && !floorStop && !this.opts.isSpecialistChild
-        && (call.toolName === 'Write' || call.toolName === 'Edit')) this.editsAllowedForChat = true;
+        && isFileEditTool(call.toolName)) this.editsAllowedForChat = true;
       // The comment-tool counterpart: main assistant only.
       if (externalAsk && commentsReach.kind === 'outside' && !this.opts.isSpecialistChild
         && d.allowOutsideCommentsForSession === true) this.outsideCommentsAllowed = true;
