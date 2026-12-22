@@ -62,6 +62,7 @@ export default function ConnectToDesktopButton() {
   useEffect(() => {
     if (!open) return;
     setConnectError(null);
+    setPasswordError(null);
     setTailscaleOverride(false); setTailscaleOn(null); // a reopen must not flash the last answer
     let live = true;
     const check = () => {
@@ -81,6 +82,7 @@ export default function ConnectToDesktopButton() {
   const doConnect = useCallback(async (device: PairedDevice) => {
     setConnecting(true);
     setConnectError(null);
+    setPasswordError(null);
     try {
       const { connectToHost } = await import('../remote-shim');
       await connectToHost(device.host, device.port, device.password);
@@ -107,7 +109,7 @@ export default function ConnectToDesktopButton() {
   }, []);
 
   const handleSaveDevice = useCallback(async () => {
-    if (!formHost.trim()) return;
+    if (!formHost.trim() || !formPassword) return;
     const device: PairedDevice = {
       name: formName.trim() || 'Desktop',
       host: formHost.trim(),
@@ -335,6 +337,7 @@ export default function ConnectToDesktopButton() {
                       <div>
                         <label className="text-xs font-medium text-fg-muted block mb-1">Password</label>
                         <TextInput
+                          ref={passwordRef}
                           size="sm"
                           type="password"
                           value={formPassword}
@@ -343,12 +346,13 @@ export default function ConnectToDesktopButton() {
                           aria-label="Remote access password"
                           className="w-full"
                         />
+                        {passwordError && <FieldError as="p" size="2xs">{passwordError}</FieldError>}
                       </div>
                       <div className="flex gap-2">
-                        <Button variant="secondary" onClick={() => setShowConnectForm(false)}>
+                        <Button variant="secondary" onClick={() => { setShowConnectForm(false); setPasswordError(null); }}>
                           Cancel
                         </Button>
-                        <Button onClick={handleSaveDevice} disabled={!formHost.trim()} className="flex-1">
+                        <Button onClick={handleSaveDevice} disabled={!formHost.trim() || !formPassword} className="flex-1">
                           Save &amp; Connect
                         </Button>
                       </div>
