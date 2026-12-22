@@ -93,7 +93,7 @@ describe('page -> recorder announcements', () => {
 describe('where the page must say it (pinned by source scan)', () => {
   const src = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
   it('every user-driven path in the session strip names its cause', () => {
-    const s = src('../src/renderer/components/SessionStrip.tsx');
+    const s = src('../src/renderer/components/SessionStrip.tsx') + src('../src/renderer/components/header/use-pill-drag.ts');
     expect(s).toMatch(/onSelectSession\(sessionId, 'pill', e\)/);          // press on a pill
     expect(s).toMatch(/onSelectSession\(id, 'pill', ev\)/);                // click on a pill
     expect(s).toMatch(/onSelectSession\(s\.id, 'menu', e\)/);              // All Sessions menu row (click and Enter/Space)

@@ -191,3 +191,9 @@ export interface SessionEntry {
   // Last message from either side (SessionInfo.lastMessageAt): the idle pill's "Idle · 10m".
   lastMessageAt?: number;
 }
+
+/** Every open window and the chats in it, as the menu and the pill's "Move to" list them. */
+export interface WindowDirectory {
+  leaderWindowId: number;
+  windows: { window: { id: number; label: string; createdAt: number }; sessions: SessionEntry[] }[];
+}
