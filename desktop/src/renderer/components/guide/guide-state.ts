@@ -1,16 +1,5 @@
-// src/renderer/components/guide/guide-state.ts
-//
-// The first-run guide's memory: whether the tour is owed, whether tips are
-// armed, which tips have been read. Renderer localStorage, like every other UI
-// preference in this app (theme, drawer width, buddy on/off) — there is no
-// renderer settings store to put it in.
-//
-// WHY the tour is keyed on a flag the WIZARD sets, not on "setup is complete":
-// every existing install already has setup complete, so keying on that would
-// pop the tour over everyone's work on the first launch after this ships.
-// Destin's rollout answer (2026-09-10 deck, Q-11): fresh installs only. The
-// only way to get the pending flag is to finish the wizard after this shipped.
-// Design: docs/archive/specs/2026-09-10-first-run-guide-design.md §4.
+// The first-run guide's memory (localStorage): tour owed, tips armed, tips read. Keyed on a
+// flag the setup WIZARD sets, not "setup complete", so existing installs never get the tour.
 
 import { inPhoneApp } from '../../device';
 
@@ -26,10 +15,10 @@ function write(key: string, value: string | null): void {
   try {
     if (typeof localStorage === 'undefined') return;
     if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
-  } catch { /* a blocked store only costs the memory, never the screen */ }
+  } catch { /* a blocked store costs only the memory */ }
 }
 
-/** The wizard just handed off to the app on THIS install: owe the tour and arm tips. */
+/** The wizard just finished on this install. */
 export function armGuideForFreshInstall(): void {
   // WHY not on a phone (Destin, 2026-12-13: "entirely hide the buddy welcome tour thing and buddy tips on
   // android/iphone"): the phone app opens on its own first-session screen, and the tour's stops are the computer's.
