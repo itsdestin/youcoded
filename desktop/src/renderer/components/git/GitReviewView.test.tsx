@@ -492,3 +492,18 @@ describe('GitReviewView when the file changes on disk', () => {
     await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(2));
   });
 });
+
+describe('GitReviewView commit on a computer where git has no name and email', () => {
+  it('says what is missing instead of only that it failed, and keeps git\'s words', async () => {
+    const git = mountWith({ stagedCount: 1 });
+    git.commit.mockResolvedValue({ ok: false, error: 'Author identity unknown\n\n*** Please tell me who you are.\n\nfatal: unable to auto-detect email address' });
+    await waitFor(() => screen.getByText('Uncommitted changes'));
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'msg' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Commit 1 staged file' }));
+    expect(await screen.findByText('Git doesn’t have your name and email yet. Ask the assistant to set them up, then try again.')).toBeInTheDocument();
+    expect(screen.queryByText('The commit couldn’t be made.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getByText(/Please tell me who you are/)).toBeInTheDocument();
+  });
+});

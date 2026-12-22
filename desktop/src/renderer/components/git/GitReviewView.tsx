@@ -44,6 +44,11 @@ const OP_FAILED: Record<OpKind, string> = {
   exclude: 'This file couldn’t be taken out of the commit.',
   commit: 'The commit couldn’t be made.',
 };
+// A computer git was never set up on: every commit fails, and Try again alone cannot help.
+const NO_GIT_IDENTITY = /Please tell me who you are|Author identity unknown|unable to auto-detect email address|empty ident name/;
+const opSentence = (kind: OpKind, detail: string) => (kind === 'commit' && NO_GIT_IDENTITY.test(detail)
+  ? 'Git doesn’t have your name and email yet. Ask the assistant to set them up, then try again.'
+  : OP_FAILED[kind]);
 
 export function GitReviewView({
   projectRoot, relPath, fileName, artifactId, onBack, onRequestDiscard,
@@ -361,7 +366,7 @@ export function GitReviewView({
           {opError ? (
             <div className="mb-1">
               <GitFailure
-                sentence={OP_FAILED[opError.kind]}
+                sentence={opSentence(opError.kind, opError.detail)}
                 detail={opError.detail}
                 onRetry={opError.kind === 'commit' ? () => void commitNow() : toggleInclude}
               />
