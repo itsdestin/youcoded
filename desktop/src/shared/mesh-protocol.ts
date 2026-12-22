@@ -150,7 +150,9 @@ export const ROSTER_MAX_PER_SIGNER = 256;
 // beyond it and the relay refuses it ("too-many-devices"). It must stay well under the 64-device cap of a generation statement.
 /** Distinct device keys a set may ever name (members, removed devices and ghosts together). Caps how many signers can exist at all. */
 export const MAX_KNOWN_KEYS = 24;
-/** Roster entries one device may sign within any rolling hour, by the relay's clock. */
+/** `add` entries one device may sign (held at the app on arrival, effective in the roster; counted by the relay). Charged to the verified signer. */
+export const MAX_ADMISSIONS_PER_SIGNER = 4;
+/** ...and within any rolling hour, by the relay's clock. */
 export const ROSTER_MAX_PER_SIGNER_HOUR = 30;
 /** Largest `seen` list in a statement (the app's MAX_SEEN). */
 export const ROSTER_MAX_SEEN = 64;

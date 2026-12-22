@@ -41,7 +41,7 @@ import { CborValue, asArray, asBytes, asMap, asText, asUint, decode, encode, onl
 import { MeshCryptoError, guard } from './errors';
 import { foldAt, plausibleAt } from '../control/clock';
 import { deviceIdFor, requireAgreeKey, setIdFor, signWith, verifySig, type DeviceIdentity } from './identity';
-import { MAX_KNOWN_KEYS, MAX_SET_DEVICES, ROSTER_MAX_PER_SIGNER } from './limits';
+import { MAX_ADMISSIONS_PER_SIGNER, MAX_KNOWN_KEYS, MAX_SET_DEVICES, ROSTER_MAX_PER_SIGNER } from './limits';
 
 // WHY 8192 (was 4096): a log has to be verifiable in one welcome message even when long; ancestry
 // bookkeeping is n*n/8 bytes (8 MiB at the cap), still small.
@@ -249,7 +249,7 @@ export interface VerifiedRoster {
 // what a person produces (a handful of renames over years) and 16 devices x 512 stays under the 8192 hard cap.
 // (Third review, finding 6: 512 became 256 so that MAX_KNOWN_KEYS signers can never fill the log; the relay uses the same number.)
 export const MAX_ENTRIES_PER_DEVICE = ROSTER_MAX_PER_SIGNER;
-export { MAX_KNOWN_KEYS, MAX_SET_DEVICES };
+export { MAX_ADMISSIONS_PER_SIGNER, MAX_KNOWN_KEYS, MAX_SET_DEVICES };
 // WHY RESERVE (finding 4, "8192-entry dead end"): when the log is nearly full, adds and renames are refused but a REMOVE is still
 // accepted, so a device that somehow fills the log can still be removed.
 export const ROSTER_REMOVE_RESERVE = 64;
@@ -276,10 +276,10 @@ export const DEFAULT_ADOPTED_RULE: AdoptedRule = 'stay';
  *    2. when it is reached it drops only THAT signer's own excess, never another signer's entry;
  *    3. what is dropped is chosen from the set alone (canonical order), so no device's answer depends on arrival order.
  *  So a hostile member that floods can only lose its own entries; no honest device's entry is ever displaced by it. The caps: entries per
- *  signer (MAX_ENTRIES_PER_DEVICE), removals per signer taken into the ranking (one per target), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
+ *  signer (MAX_ENTRIES_PER_DEVICE), `add`s per signer (MAX_ADMISSIONS_PER_SIGNER), removals per signer taken into the ranking
+ *  (MAX_REMOVALS_PER_SIGNER, one per target), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
  *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/round3.test.ts. */
-// WHY no limit on how many devices one signer may add or remove (2026-12-22): there used to be 4 adds and 8 removals for the life of a device, which
-// ordinary re-pairing used up, silently. What bounds the work and the size of the set is MAX_KNOWN_KEYS (keys ever named) and MAX_SET_DEVICES.
+export const MAX_REMOVALS_PER_SIGNER = 8;
 const GATED = new Set(['add', 'remove', 'rename', 'keeper', 'super-host']);
 
 interface Computed {
@@ -310,6 +310,7 @@ export class RosterVerifier implements VerifiedRoster {
   readonly #depth = new Map<string, number>();
   readonly #keyOf = new Map<string, Buffer>();
   readonly #perDevice = new Map<string, number>();
+  readonly #addsBy = new Map<string, number>();
   /** device (hex) -> ids (hex) of every held `add` that names its key: the entry that introduces a signer must be among its own ancestors. */
   readonly #introAdds = new Map<string, Set<string>>();
   /** Work done by the last evaluation (tests and the cost invariant): whole-set passes and removals taken into the ranking. */
@@ -429,11 +430,14 @@ export class RosterVerifier implements VerifiedRoster {
     if (i > 0 && !this.introducedAmong(signerHex, e.seen)) throw new MeshCryptoError('bad-roster', 'signer not introduced among its ancestors');
     // Shapes only (the rules that need the whole set run in compute()).
     let newKey: Buffer | undefined;
+    let isAdmission = false;
     if (e.kind === 'add') {
       const info = readAdd(e.body);
       newKey = info.signKey;
-      // WHY here: refused on arrival, from this entry and what is held, so the log never grows past the lifetime key limit.
+      // WHY here (cap invariant): both limits are charged to the verified signer of THIS entry and drop only this signer's own excess.
       if (i > 0 && !ctEqual(deviceIdFor(newKey), e.device)) {
+        isAdmission = true;
+        if ((this.#addsBy.get(signerHex) ?? 0) >= MAX_ADMISSIONS_PER_SIGNER) throw new MeshCryptoError('bad-roster', 'admission quota');
         if (!this.#keyOf.has(toHex(deviceIdFor(newKey))) && this.#keyOf.size >= MAX_KNOWN_KEYS) throw new MeshCryptoError('bad-roster', 'too many device keys');
       }
     } else if (e.kind === 'rename') {
@@ -457,6 +461,7 @@ export class RosterVerifier implements VerifiedRoster {
         const set = this.#introAdds.get(id) ?? new Set<string>();
         set.add(idHex);
         this.#introAdds.set(id, set);
+        if (isAdmission) this.#addsBy.set(signerHex, (this.#addsBy.get(signerHex) ?? 0) + 1);
       }
       this.#calc = null;
     };
@@ -514,8 +519,8 @@ export class RosterVerifier implements VerifiedRoster {
     // WHY the selection below (third review, serious 1): the old code took "the first 96 removals by signer seniority", so a senior hostile device
     // signing 96 junk removals pushed every honest removal out of consideration. Now: (a) a removal that can have no effect at all (its signer was never
     // introduced, or it names a device nobody introduced) is not a candidate, found by a plain pass with no removal in force; (b) each signer's own
-    // candidates are one per distinct target, first in canonical order, so repeating a removal adds nothing; (c) what is
-    // left is bounded by (devices that can sign) x (devices known), which also bounds the work per arriving entry.
+    // candidates are limited to MAX_REMOVALS_PER_SIGNER distinct targets, first in canonical order, so a signer can only crowd out ITS OWN excess; (c) what is
+    // left is bounded by (devices that can sign) x 8, which also bounds the work per arriving entry.
     const targetOfPos = (p: number): string => toHex(asBytes(asMap(order[p].body, 'remove body').target, 'target', 16));
     const baseFold = this.fold(order, rows, pos, inClosure, new Set(), senior, true);
     const targetsBy = new Map<string, Set<string>>();
@@ -528,7 +533,7 @@ export class RosterVerifier implements VerifiedRoster {
       const tg = targetOfPos(p);
       const set = targetsBy.get(who) ?? new Set<string>();
       targetsBy.set(who, set);
-      if (set.has(tg)) continue;
+      if (set.has(tg) || set.size >= MAX_REMOVALS_PER_SIGNER) continue;
       set.add(tg);
       removals.push(p);
     }
@@ -609,6 +614,7 @@ export class RosterVerifier implements VerifiedRoster {
     const targetOf = (p: number): string => toHex(asBytes(asMap(order[p].body, 'remove body').target, 'target', 16));
     let setId: Buffer = this.#setId as Buffer;
     const introducer = new Map<string, string>(); // device -> the signer of the effective add that admitted it
+    const admissions = new Map<string, number>(); // signer -> effective admissions so far (canonical order)
     // WHY (third review, serious 2): under the 'cascade' rule a device's removal also stands for every device it admitted (transitively): they are
     // out with it, and what they signed concurrently with that removal is void like what the removed device itself signed. Under 'stay' (default) nothing here changes.
     const killersFor = (signer: string): number[] => {
@@ -657,11 +663,13 @@ export class RosterVerifier implements VerifiedRoster {
           const info = readAdd(e.body);
           const id = toHex(deviceIdFor(info.signKey));
           if (p > 0 && admitted.has(id)) { isVoid = true; why = 'duplicate-add'; } // a key can never be overwritten
-          // WHY (third review, serious 2): at most MAX_SET_DEVICES active devices (one constant, app and relay), decided in canonical order so every
-          // device agrees. A hostile member can therefore never make the set too big for a new secret to be sealed and read.
+          // WHY (third review, serious 2): at most MAX_SET_DEVICES active devices (one constant, app and relay) and at most MAX_ADMISSIONS_PER_SIGNER
+          // admissions per signer, both decided in canonical order so every device agrees. A hostile member can therefore never make the set
+          // too big for a new secret to be sealed and read (the old "more than 64 ghosts stops key renewal for everyone").
+          else if (p > 0 && (admissions.get(signer) ?? 0) >= MAX_ADMISSIONS_PER_SIGNER) { isVoid = true; why = 'admission-quota'; }
           else if (p > 0 && !lenient && devices.size - removed.size >= MAX_SET_DEVICES) { isVoid = true; why = 'set-full'; }
           else {
-            if (p > 0) introducer.set(id, signer);
+            if (p > 0) { admissions.set(signer, (admissions.get(signer) ?? 0) + 1); introducer.set(id, signer); }
             admitted.set(id, p);
             devices.set(id, { ...info, deviceId: deviceIdFor(info.signKey) });
             if (p === 0) { setId = setIdFor(info.signKey); confirmed.add(id); }

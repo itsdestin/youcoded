@@ -66,7 +66,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const first = ids[names[0]];
   const setId = setIdFor(first.signKey);
   const entries = [makeGenesisEntry(first, names[0], 'linux', 1)];
-  // WHY device i is admitted by device floor((i-1)/4): several devices take part in admitting, as in a real set
+  // WHY (review 7): one signer may admit at most 4 devices (MAX_ADMISSIONS_PER_SIGNER), so device i is admitted by device floor((i-1)/4): sets of up to 16 devices (the set limit) can be built
   names.slice(1).forEach((n, k) => { const sg = ids[names[Math.floor(k / 4)]]; entries.push(makeAddEntry(sg, { name: n, platform: 'linux', signKey: ids[n].signKey, agreeKey: ids[n].agreeKey }, seenForNextEntry(entries, sg.deviceId), 2)); });
   // WHY every device folder sits inside ONE folder made for this world: tests keep backups of a device BESIDE its folder (`join(dirs.A, '..', 'bk-...')`). The folders used to sit straight in the shared temp
   // folder, so two test files (or two copies of one) running at the same time wrote their backups to the SAME path, and one restored the other's backup: a device that then found an announcement
