@@ -10,7 +10,7 @@ import { BASIC_VOICES_BY_LANG, type BasicLang } from '../../shared/tts-types';
 // Files every sherpa-onnx voice archive carries (the speakers, the tokens and the espeak-ng speech data folder).
 export const TTS_VOICES_FILE = 'voices.bin';
 export const TTS_TOKENS_FILE = 'tokens.txt';
-export const TTS_DATA_DIR = 'espeak-ng-data';
+const TTS_DATA_DIR = 'espeak-ng-data';
 
 /** How many pieces of sound the voice may make beyond the last one the page finished playing (the worker's bound; the service mirrors it to know when the voice is waiting on the page). */
 export const TTS_AHEAD = 3;

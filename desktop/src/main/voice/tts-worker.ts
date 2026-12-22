@@ -111,7 +111,7 @@ export class TtsWorkerCore {
 
 /** Load sherpa-onnx's OfflineTts from the downloaded runtime and the KittenTTS model (the YouCoded basic voice). `requireModule` is injectable for tests.
  *  The model is loaded lazily on the first reading, kept warm until ten idle minutes (tts-service.ts) and then freed by ending the whole process. */
-export function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown, lang: BasicLang = 'en'): Promise<TtsEngine> {
+export async function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown, lang: BasicLang = 'en'): Promise<TtsEngine> {
   const addon = addonPath(userDataPath);
   const req = requireModule ?? createRequire(addon);
   let sherpa: { OfflineTts: new (config: unknown) => { sampleRate: number; generate(r: { text: string; sid: number; speed: number; enableExternalBuffer?: boolean }): { samples: Float32Array } } };
@@ -122,7 +122,8 @@ export function createTtsEngine(userDataPath: string, requireModule?: (p: string
   // THREADS: see KITTEN_THREADS above (measured).
   const dir = modelDirFor(userDataPath, lang);
   // WHY looked for: the pronunciation data comes with the English voice, or alone when only another language was downloaded (tts-pin.ts).
-  const dataDir = speechDataDirs(userDataPath).find((d) => fs.existsSync(path.join(d, 'phontab'))) ?? speechDataDirs(userDataPath)[0];
+  const dirs = speechDataDirs(userDataPath);
+  const dataDir = await fs.promises.access(path.join(dirs[0], 'phontab')).then(() => dirs[0], () => dirs[1]);
   const kitten = { model: path.join(dir, lang === 'en' ? BASIC_MODEL_FILE : PACK_MODEL_FILE), voices: path.join(dir, TTS_VOICES_FILE), tokens: path.join(dir, TTS_TOKENS_FILE), dataDir };
   let tts: InstanceType<typeof sherpa.OfflineTts>;
   try { tts = new sherpa.OfflineTts({ model: { kitten, numThreads: KITTEN_THREADS, provider: 'cpu', debug: false }, maxNumSentences: 1 }); }

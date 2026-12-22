@@ -282,7 +282,11 @@ export class VoiceAssets {
         await this.unpack(archiveFile, partial); // off the main thread (performance rule 1)
       }
       await set.finish?.run(path.join(partial, set.innerDir));
-      const left = set.finish ? set.files.filter((f) => fs.existsSync(path.join(partial, set.innerDir, ...f.rel.split('/')))) : set.files;
+      const left: VoiceFileSet['files'] = [];
+      for (const f of set.files) {
+        const there = await fsp.access(path.join(partial, set.innerDir, ...f.rel.split('/'))).then(() => true, () => false);
+        if (there || !set.finish) left.push(f); // without a last step nothing may be missing, so requireLayout below must still see it
+      }
       const required = [...left.map((f) => `${set.innerDir}/${f.rel}`), ...[...(set.archive?.requiredRelPaths ?? []), ...(set.finish?.makes ?? [])].map((r) => `${set.innerDir}/${r}`)];
       requireLayout(partial, required, set.label);
       writeMarkerAndRename(partial, set.rootDir, required, set.id);

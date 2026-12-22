@@ -44,7 +44,7 @@ export function clampSpeed(v: unknown): number {
 }
 
 /** The YouCoded basic voice's choices: KittenTTS nano v0.8's eight speakers, in the model's own order (sherpa-onnx speaker ids 0..7). The id is the number as text. */
-export const BASIC_VOICES: ReadonlyArray<{ id: string; label: string }> = [
+const BASIC_VOICES: ReadonlyArray<{ id: string; label: string }> = [
   { id: '0', label: 'Jasper (man)' }, { id: '1', label: 'Bella (woman)' }, { id: '2', label: 'Bruno (man)' }, { id: '3', label: 'Luna (woman)' },
   { id: '4', label: 'Hugo (man)' }, { id: '5', label: 'Rosie (woman)' }, { id: '6', label: 'Leo (man)' }, { id: '7', label: 'Kiki (woman)' },
 ];

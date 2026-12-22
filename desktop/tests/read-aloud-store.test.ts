@@ -424,7 +424,7 @@ describe('talking speed', () => {
   });
 });
 
-describe('a message in another language (owner, 2026-12-22: automatic)', () => {
+describe('a message in another language (picked automatically)', () => {
   const ES = 'He revisado tu presupuesto y encontré tres gastos que puedes recortar este mes. ¿Quieres que te prepare una lista?';
   const langs = (es: any) => status({ basicLangs: { en: { state: 'ready' }, es } });
   const sent = (t: ReturnType<typeof setup>) => (t.bridge.speak as any).mock.calls[0][0];
@@ -459,7 +459,7 @@ describe('a message in another language (owner, 2026-12-22: automatic)', () => {
     expect(sent(t).sentences.at(-1)).toBe('Code skipped.');
     expect(t.bridge.download).not.toHaveBeenCalled();
   });
-  it('a download that ends after another message asked for another language starts nothing in its place (review, 2026-12-22)', async () => {
+  it('a download that ends after another message asked for another language starts nothing in its place', async () => {
     const t = setup(status({ basicLangs: { en: { state: 'ready' }, es: { state: 'needs-download', sizeMb: 20 }, fr: { state: 'needs-download', sizeMb: 20 } } }));
     const ends: Array<() => void> = [];
     (t.bridge.download as any).mockImplementation(() => new Promise((r) => ends.push(() => r({ ok: true }))));
