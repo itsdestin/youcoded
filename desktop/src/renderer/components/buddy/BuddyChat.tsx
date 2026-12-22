@@ -11,6 +11,9 @@ import { useChromeMeasurements } from '../../hooks/useChromeMeasurements';
 import { AgyNoticeDeclined, createWithAgyNotice, type StartAnswer } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { BuddyWelcome } from './BuddyWelcome';
+import { BuddyResumeList } from './BuddyResumeList';
+import { OverlayPanel, Scrim } from '../overlays/Overlay';
+import { useEscClose } from '../../hooks/use-esc-close';
 import { useBuddyFeed } from './useBuddyFeed';
 import { useMessageTimes, useSessionSummaries } from '../../hooks/useSessionSummaries';
 import { usePresenceReport } from '../../hooks/usePresenceReport';
@@ -110,7 +113,13 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     return undefined;
   }, [select]);
   const closeSession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
-  const openResume = useCallback(() => { void window.claude.buddy?.openMain?.(); }, []);
+  // Past chats open over this chat, as on the buddy's empty screen: raising the main window showed no list.
+  const [resuming, setResuming] = useState(false);
+  const openResume = useCallback(() => setResuming(true), []);
+  const closeResume = useCallback(() => setResuming(false), []);
+  useEscClose(resuming, closeResume);
+  // Each open of the buddy starts on the chat.
+  useEffect(() => { setResuming(false); }, [opened]);
 
   // Escape closes the window unless something inside used it.
   useEffect(() => {
@@ -189,6 +198,14 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           <InputBar sessionId={viewedSession} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
+        {resuming && (
+          <>
+            <Scrim layer={2} onClick={closeResume} />
+            <OverlayPanel layer={2} className="fixed left-2.5 right-2.5 top-11 flex flex-col min-h-0 p-3 max-h-[calc(100vh-3.5rem)]">
+              <BuddyResumeList onResumed={(sid) => { select(sid); closeResume(); }} onCancel={closeResume} />
+            </OverlayPanel>
+          </>
+        )}
       </div>
       </CompactSurfaceContext.Provider>
     </ArtifactProvider>
