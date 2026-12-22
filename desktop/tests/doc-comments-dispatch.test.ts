@@ -11,19 +11,9 @@ import os from 'os';
 import path from 'path';
 import {
   nativeFormatFor,
-  refuseNativeMutation,
   listNativeComments,
-  addNativeDocxComment,
-  replyToNativeDocxComment,
-  resolveNativeDocxComment,
-  reopenNativeDocxComment,
-  moveNativeDocxComment,
-  addNativeXlsxComment,
-  replyToNativeXlsxComment,
-  resolveNativeXlsxComment,
-  reopenNativeXlsxComment,
-  moveNativeXlsxComment,
   OUTSIDE_FILE_APPROVED,
+  nativeComments,
 } from '../src/main/doc-comments/doc-comments-dispatch';
 
 const FIXTURES_DIR = path.join(__dirname, 'fixtures', 'doc-comments');
@@ -71,13 +61,6 @@ describe('nativeFormatFor', () => {
   });
 });
 
-describe('refuseNativeMutation', () => {
-  it('lets a .docx target, a .xlsx target, and everything else proceed — every native write path is real', () => {
-    expect(refuseNativeMutation('reports/q3.xlsx')).toBeNull();
-    expect(refuseNativeMutation('docs/plan.docx')).toBeNull();
-    expect(refuseNativeMutation('notes/todo.md')).toBeNull();
-  });
-});
 
 describe('listNativeComments — reading a real .docx inside a project', () => {
   it('reads the fixture’s own comments through the containment-checked source path', async () => {
@@ -116,7 +99,7 @@ describe('listNativeComments — reading a real .xlsx inside a project', () => {
     await fs.promises.mkdir(path.join(root, 'reports'), { recursive: true });
     const target = path.join(root, 'reports', 'q3-sales-by-rep.xlsx');
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'q3-sales-by-rep.xlsx'), target);
-    const added = await addNativeXlsxComment({
+    const added = await nativeComments.add('xlsx', {
       path: 'reports/q3-sales-by-rep.xlsx',
       projectRoot: root,
       selector: { kind: 'cell', selector: { type: 'CellSelector', cell: 'C3', sheet: 'Q3' } },
@@ -141,10 +124,10 @@ describe('a Word/Excel file outside any project, approved on the outside-file ca
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'launch-brief.docx'), loose);
     // A window or the remote socket can only send plain data, never the symbol.
     expect(await listNativeComments('docx', { path: loose, outsideApproval: 'outside-file-approved' as never })).toEqual({ ok: false, error: 'path-not-tracked' });
-    expect(await addNativeDocxComment({ path: loose, outsideApproval: String(OUTSIDE_FILE_APPROVED) as never, selector: textSelector, text: 'x', author: 'assistant' }))
+    expect(await nativeComments.add('docx', { path: loose, outsideApproval: String(OUTSIDE_FILE_APPROVED) as never, selector: textSelector, text: 'x', author: 'assistant' }))
       .toEqual({ ok: false, error: 'path-not-tracked' });
 
-    const added = await addNativeDocxComment({ path: loose, outsideApproval: OUTSIDE_FILE_APPROVED, selector: textSelector, text: 'approved note', author: 'assistant' });
+    const added = await nativeComments.add('docx', { path: loose, outsideApproval: OUTSIDE_FILE_APPROVED, selector: textSelector, text: 'approved note', author: 'assistant' });
     expect(added.ok).toBe(true);
     const listed = await listNativeComments('docx', { path: loose, outsideApproval: OUTSIDE_FILE_APPROVED });
     expect(listed.ok && listed.comments.some((c) => c.text === 'approved note')).toBe(true);
@@ -154,7 +137,7 @@ describe('a Word/Excel file outside any project, approved on the outside-file ca
     const loose = path.join(root, 'outside.xlsx');
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'q3-sales-by-rep.xlsx'), loose);
     const cell = { kind: 'cell' as const, selector: { type: 'CellSelector' as const, cell: 'A1', sheet: 'Q3' } };
-    const added = await addNativeXlsxComment({ path: loose, outsideApproval: OUTSIDE_FILE_APPROVED, selector: cell as never, text: 'approved cell note', author: 'assistant' });
+    const added = await nativeComments.add('xlsx', { path: loose, outsideApproval: OUTSIDE_FILE_APPROVED, selector: cell as never, text: 'approved cell note', author: 'assistant' });
     expect(added.ok).toBe(true);
     const listed = await listNativeComments('xlsx', { path: loose, outsideApproval: OUTSIDE_FILE_APPROVED });
     expect(listed.ok && listed.comments.some((c) => c.text === 'approved cell note')).toBe(true);
@@ -199,7 +182,7 @@ describe('addNativeDocxComment / replyToNativeDocxComment / etc. — gated the s
     await fs.promises.mkdir(path.join(root, 'docs'), { recursive: true });
     const target = path.join(root, 'docs', 'launch-brief.docx');
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'launch-brief.docx'), target);
-    const result = await addNativeDocxComment({
+    const result = await nativeComments.add('docx', {
       path: 'docs/launch-brief.docx',
       projectRoot: root,
       selector: { kind: 'text', selector: { type: 'TextQuoteSelector', exact: 'Marketing emails go out', prefix: '', suffix: '', occurrence: 0 } },
@@ -210,7 +193,7 @@ describe('addNativeDocxComment / replyToNativeDocxComment / etc. — gated the s
   });
 
   it('refuses a ../../etc/passwd-shaped path the same way listNativeComments does', async () => {
-    const result = await addNativeDocxComment({
+    const result = await nativeComments.add('docx', {
       path: '../../../../etc/passwd',
       projectRoot: root,
       selector: { kind: 'text', selector: { type: 'TextQuoteSelector', exact: 'x', prefix: '', suffix: '', occurrence: 0 } },
@@ -223,7 +206,7 @@ describe('addNativeDocxComment / replyToNativeDocxComment / etc. — gated the s
   it('refuses an untracked absolute .docx path with no projectRoot, same as listNativeComments', async () => {
     const loose = path.join(root, 'untracked.docx');
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'launch-brief.docx'), loose);
-    const result = await replyToNativeDocxComment({ path: loose, id: 'w-0', text: 'x', author: 'user' });
+    const result = await nativeComments.reply('docx', { path: loose, id: 'w-0', text: 'x', author: 'user' });
     expect(result).toEqual({ ok: false, error: 'path-not-tracked' });
   });
 
@@ -232,13 +215,13 @@ describe('addNativeDocxComment / replyToNativeDocxComment / etc. — gated the s
     const target = path.join(root, 'docs', 'launch-brief.docx');
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'launch-brief.docx'), target);
 
-    const resolved = await resolveNativeDocxComment({ path: 'docs/launch-brief.docx', projectRoot: root, id: 'w-1', by: 'user' });
+    const resolved = await nativeComments.resolve('docx', { path: 'docs/launch-brief.docx', projectRoot: root, id: 'w-1', by: 'user' });
     expect(resolved).toEqual({ ok: true });
 
-    const reopened = await reopenNativeDocxComment({ path: 'docs/launch-brief.docx', projectRoot: root, id: 'w-1', by: 'user' });
+    const reopened = await nativeComments.reopen('docx', { path: 'docs/launch-brief.docx', projectRoot: root, id: 'w-1', by: 'user' });
     expect(reopened).toEqual({ ok: true });
 
-    const moved = await moveNativeDocxComment({
+    const moved = await nativeComments.move('docx', {
       path: 'docs/launch-brief.docx',
       projectRoot: root,
       id: 'w-1',
@@ -256,7 +239,7 @@ describe('addNativeXlsxComment / replyToNativeXlsxComment / etc. — gated the s
     await fs.promises.mkdir(path.join(root, 'reports'), { recursive: true });
     const target = path.join(root, 'reports', 'q3-sales-by-rep.xlsx');
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'q3-sales-by-rep.xlsx'), target);
-    const result = await addNativeXlsxComment({
+    const result = await nativeComments.add('xlsx', {
       path: 'reports/q3-sales-by-rep.xlsx',
       projectRoot: root,
       selector: { kind: 'cell', selector: { type: 'CellSelector', cell: 'A1', sheet: 'Q3' } },
@@ -267,7 +250,7 @@ describe('addNativeXlsxComment / replyToNativeXlsxComment / etc. — gated the s
   });
 
   it('refuses a ../../etc/passwd-shaped path the same way listNativeComments does', async () => {
-    const result = await addNativeXlsxComment({
+    const result = await nativeComments.add('xlsx', {
       path: '../../../../etc/passwd',
       projectRoot: root,
       selector: { kind: 'cell', selector: { type: 'CellSelector', cell: 'A1', sheet: 'Q3' } },
@@ -280,7 +263,7 @@ describe('addNativeXlsxComment / replyToNativeXlsxComment / etc. — gated the s
   it('refuses an untracked absolute .xlsx path with no projectRoot, same as listNativeComments', async () => {
     const loose = path.join(root, 'untracked.xlsx');
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'q3-sales-by-rep.xlsx'), loose);
-    const result = await replyToNativeXlsxComment({ path: loose, id: 'x-1-B2', text: 'x', author: 'user' });
+    const result = await nativeComments.reply('xlsx', { path: loose, id: 'x-1-B2', text: 'x', author: 'user' });
     expect(result).toEqual({ ok: false, error: 'path-not-tracked' });
   });
 
@@ -292,7 +275,7 @@ describe('addNativeXlsxComment / replyToNativeXlsxComment / etc. — gated the s
     // §4.1's threaded-comments-only redesign: this fixture carries only
     // genuine legacy Notes, so a real THREAD to mutate has to be added
     // first — mirrors how a real session would reach this state.
-    const added = await addNativeXlsxComment({
+    const added = await nativeComments.add('xlsx', {
       path: 'reports/q3-sales-by-rep.xlsx',
       projectRoot: root,
       selector: { kind: 'cell', selector: { type: 'CellSelector', cell: 'C3', sheet: 'Q3' } },
@@ -305,18 +288,18 @@ describe('addNativeXlsxComment / replyToNativeXlsxComment / etc. — gated the s
 
     // Review leftover (a): reply is now enriched with the persisted
     // CommentReply, mirroring docx's own already-enriched reply response.
-    const replied = await replyToNativeXlsxComment({ path: 'reports/q3-sales-by-rep.xlsx', projectRoot: root, id, text: 'Thanks!', author: 'user' });
+    const replied = await nativeComments.reply('xlsx', { path: 'reports/q3-sales-by-rep.xlsx', projectRoot: root, id, text: 'Thanks!', author: 'user' });
     expect(replied).toEqual({ ok: true, reply: { id: expect.stringMatching(/^xt-.*-r1$/), author: 'user', text: 'Thanks!', createdAt: expect.any(Number) } });
 
-    const resolved = await resolveNativeXlsxComment({ path: 'reports/q3-sales-by-rep.xlsx', projectRoot: root, id, by: 'user' });
+    const resolved = await nativeComments.resolve('xlsx', { path: 'reports/q3-sales-by-rep.xlsx', projectRoot: root, id, by: 'user' });
     expect(resolved).toEqual({ ok: true });
 
-    const reopened = await reopenNativeXlsxComment({ path: 'reports/q3-sales-by-rep.xlsx', projectRoot: root, id, by: 'user' });
+    const reopened = await nativeComments.reopen('xlsx', { path: 'reports/q3-sales-by-rep.xlsx', projectRoot: root, id, by: 'user' });
     expect(reopened).toEqual({ ok: true });
 
     // Review F3 (Medium) partial fix: move now returns the FRESH, hint-
     // accurate id (embedding the new cell) rather than a bare {ok:true}.
-    const moved = await moveNativeXlsxComment({
+    const moved = await nativeComments.move('xlsx', {
       path: 'reports/q3-sales-by-rep.xlsx',
       projectRoot: root,
       id,

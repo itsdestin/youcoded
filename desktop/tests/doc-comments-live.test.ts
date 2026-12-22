@@ -7,8 +7,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
-  listNativeComments, addNativeDocxComment, replyToNativeDocxComment, resolveNativeDocxComment,
-  addNativeXlsxComment, deleteNativeDocxReply, editNativeDocxComment,
+  listNativeComments,
+  nativeComments,
 } from '../src/main/doc-comments/doc-comments-dispatch';
 import { readDocxComments } from '../src/main/doc-comments/docx-comments';
 import { setLiveCommentsRouter, EditorNotReady, type Ask, type LiveComment, type LiveOp, type LiveCommentsRouter } from '../src/main/doc-comments/live-comments';
@@ -76,7 +76,7 @@ describe('comments on a Word file open in Office', () => {
     setLiveCommentsRouter(routerFor('/somewhere/else.docx', fakeEditor()));
     const before = await readDocxComments(await fs.promises.readFile(file), 'docs/brief.docx');
     const quote = before.ok && before.comments[0].selector.kind === 'text' ? before.comments[0].selector.selector.exact : '';
-    const r = await addNativeDocxComment({ path: 'docs/brief.docx', projectRoot: root, selector: textSelector(quote), text: 'On disk', author: 'assistant' });
+    const r = await nativeComments.add('docx', { path: 'docs/brief.docx', projectRoot: root, selector: textSelector(quote), text: 'On disk', author: 'assistant' });
     expect(r.ok).toBe(true);
     const after = await readDocxComments(await fs.promises.readFile(file), 'docs/brief.docx');
     expect(after.ok && after.comments.some((c) => c.text === 'On disk')).toBe(true);
@@ -87,7 +87,7 @@ describe('comments on a Word file open in Office', () => {
     const bytes = await fs.promises.readFile(file);
     const editor = fakeEditor();
     setLiveCommentsRouter(routerFor(file, editor));
-    const r = await addNativeDocxComment({ path: 'docs/brief.docx', projectRoot: root, selector: textSelector('launch'), text: 'Live', author: 'assistant' });
+    const r = await nativeComments.add('docx', { path: 'docs/brief.docx', projectRoot: root, selector: textSelector('launch'), text: 'Live', author: 'assistant' });
     expect(r).toEqual({ ok: true, id: 'oo-e1', text: 'Live' });
     expect(editor.ops).toContainEqual({ kind: 'add', text: 'Live', author: 'Assistant', quote: 'launch', occurrence: 0 });
     expect((await fs.promises.readFile(file)).equals(bytes)).toBe(true);
@@ -121,20 +121,20 @@ describe('comments on a Word file open in Office', () => {
     const quote = first.selector.kind === 'text' ? first.selector.selector.exact : '';
     const editor = fakeEditor([{ id: 'e7', text: first.text, author: first.author.slice('person:'.length), time: 5, solved: false, quote, replies: [] }]);
     setLiveCommentsRouter(routerFor(file, editor));
-    const r = await replyToNativeDocxComment({ path: 'docs/brief.docx', projectRoot: root, id: first.id, text: 'Agreed', author: 'assistant' });
+    const r = await nativeComments.reply('docx', { path: 'docs/brief.docx', projectRoot: root, id: first.id, text: 'Agreed', author: 'assistant' });
     expect(r).toMatchObject({ ok: true, reply: { id: `${first.id}-r1`, text: 'Agreed', author: 'assistant' } });
     expect(editor.comments[0].replies).toEqual([{ text: 'Agreed', author: 'Assistant', time: 2 }]);
-    expect(await resolveNativeDocxComment({ path: 'docs/brief.docx', projectRoot: root, id: 'w-99999', by: 'assistant' })).toEqual({ ok: false, error: 'comment-not-found' });
+    expect(await nativeComments.resolve('docx', { path: 'docs/brief.docx', projectRoot: root, id: 'w-99999', by: 'assistant' })).toEqual({ ok: false, error: 'comment-not-found' });
   });
 
   it('open: the reading view\'s edit and reply delete reach the editor too', async () => {
     const file = await copyFixture('launch-brief.docx', 'docs/brief.docx');
     const editor = fakeEditor([{ id: 'e1', text: 'old', author: 'You', time: 1, solved: false, quote: 'q', replies: [{ text: 'r', author: 'Assistant', time: 2 }] }]);
     setLiveCommentsRouter(routerFor(file, editor));
-    expect(await editNativeDocxComment({ path: 'docs/brief.docx', projectRoot: root, id: 'oo-e1', text: 'new' })).toEqual({ ok: true, text: 'new' });
-    expect(await deleteNativeDocxReply({ path: 'docs/brief.docx', projectRoot: root, id: 'oo-e1', replyId: 'oo-e1-r1' })).toEqual({ ok: true });
+    expect(await nativeComments.edit('docx', { path: 'docs/brief.docx', projectRoot: root, id: 'oo-e1', text: 'new' })).toEqual({ ok: true, text: 'new' });
+    expect(await nativeComments.deleteReply('docx', { path: 'docs/brief.docx', projectRoot: root, id: 'oo-e1', replyId: 'oo-e1-r1' })).toEqual({ ok: true });
     expect(editor.comments[0]).toMatchObject({ text: 'new', replies: [] });
-    expect(await deleteNativeDocxReply({ path: 'docs/brief.docx', projectRoot: root, id: 'oo-e1', replyId: 'oo-e1-r4' })).toEqual({ ok: false, error: 'reply-not-found' });
+    expect(await nativeComments.deleteReply('docx', { path: 'docs/brief.docx', projectRoot: root, id: 'oo-e1', replyId: 'oo-e1-r4' })).toEqual({ ok: false, error: 'reply-not-found' });
   });
 
   it('open but its editor cannot answer yet: the change is kept and the caller told so; a read reads the file', async () => {
@@ -142,7 +142,7 @@ describe('comments on a Word file open in Office', () => {
     const editor = fakeEditor();
     const router = routerFor(file, editor, { ready: false });
     setLiveCommentsRouter(router);
-    const r = await addNativeDocxComment({ path: 'docs/brief.docx', projectRoot: root, selector: textSelector('launch'), text: 'Later', author: 'assistant' });
+    const r = await nativeComments.add('docx', { path: 'docs/brief.docx', projectRoot: root, selector: textSelector('launch'), text: 'Later', author: 'assistant' });
     expect(r).toEqual({ ok: true, queued: true });
     expect(editor.ops).toEqual([]);
     const listed = await listNativeComments('docx', { path: 'docs/brief.docx', projectRoot: root });
@@ -160,7 +160,7 @@ describe('comments on an Excel file open in Office', () => {
     setLiveCommentsRouter(routerFor(file, editor));
     const listedBefore = await listNativeComments('xlsx', { path: 'reports/q3.xlsx', projectRoot: root });
     expect(listedBefore.ok).toBe(true);
-    const r = await addNativeXlsxComment({ path: 'reports/q3.xlsx', projectRoot: root, selector: { kind: 'cell', selector: { type: 'CellSelector', cell: 'b4' } }, text: 'Check', author: 'user' });
+    const r = await nativeComments.add('xlsx', { path: 'reports/q3.xlsx', projectRoot: root, selector: { kind: 'cell', selector: { type: 'CellSelector', cell: 'b4' } }, text: 'Check', author: 'user' });
     expect(r.ok && 'id' in r && r.id).toMatch(/^xt-\d+-B4-AAAA-1$/);
     expect(editor.ops.find((o) => o.kind === 'add')).toMatchObject({ kind: 'add', cell: 'b4', author: 'You' });
     const listed = await listNativeComments('xlsx', { path: 'reports/q3.xlsx', projectRoot: root });

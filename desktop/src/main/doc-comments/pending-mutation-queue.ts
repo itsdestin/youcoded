@@ -64,18 +64,8 @@ import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { refuseUnknownProjectRoot } from './doc-comments-gate';
 import {
   listNativeComments,
-  addNativeDocxComment,
-  replyToNativeDocxComment,
-  resolveNativeDocxComment,
-  reopenNativeDocxComment,
-  moveNativeDocxComment,
-  addNativeXlsxComment,
-  replyToNativeXlsxComment,
-  resolveNativeXlsxComment,
-  reopenNativeXlsxComment,
-  moveNativeXlsxComment,
+  nativeComments,
   OUTSIDE_FILE_APPROVED,
-  type NativeFormat,
   type OutsideApproval,
 } from './doc-comments-dispatch';
 import { resolveSourceFilePath } from './doc-comments-store';
@@ -188,7 +178,7 @@ async function targetScope(reqPath: string, trustedProjectRoot: string, sessionI
 }
 
 async function applyRequest(req: PendingMutationRequest, trustedProjectRoot: string, sessionId: string): Promise<PendingMutationResult> {
-  const format: NativeFormat = req.format;
+  const format = req.format;
   const base = await targetScope(req.path, trustedProjectRoot, sessionId);
   if ('refused' in base) return { ok: false, error: base.refused };
   if (req.kind === 'list') {
@@ -197,59 +187,38 @@ async function applyRequest(req: PendingMutationRequest, trustedProjectRoot: str
   }
   if (req.kind === 'add') {
     const args = { ...base, selector: req.selector!, text: req.text ?? '', author: req.author ?? 'assistant' };
-    const result = format === 'docx' ? await addNativeDocxComment(args) : await addNativeXlsxComment(args);
+    const result = await nativeComments.add(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     return result.ok ? { ok: true, id: (result as { id: string }).id } : { ok: false, error: result.error };
   }
   if (req.kind === 'reply') {
     const args = { ...base, id: req.commentId!, text: req.text ?? '', author: req.author ?? 'assistant' };
-    const result = format === 'docx' ? await replyToNativeDocxComment(args) : await replyToNativeXlsxComment(args);
+    const result = await nativeComments.reply(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     if (!result.ok) return { ok: false, error: result.error };
-    // Design commit 6c612cb9 (§1.5/§1.6/§7): a reply's ordinal id can't be
-    // pre-computed client-side, so the persisted CommentReply is meant to
-    // ride the response once docx-comments.ts's/xlsx-comments.ts's own reply
-    // function is enriched to return it (T3's own row owns that upstream
-    // change, not this one). `result` doesn't declare a `reply` field today
-    // (it still returns a bare `{ok:true}`) — this narrow, well-scoped cast
-    // is how this queue forwards it the moment it DOES appear, without
-    // needing a second edit here when that upstream change lands, and is a
-    // no-op today (`reply` reads `undefined`, so this returns plain
-    // `{ok:true}` exactly as before).
-    const reply = (result as { ok: true; reply?: CommentReply }).reply;
+    // A reply's ordinal id cannot be predicted by the caller, so the reply rides the answer.
+    const reply = (result as { reply?: CommentReply }).reply;
     return reply !== undefined ? { ok: true, reply } : { ok: true };
   }
   if (req.kind === 'resolve') {
     const args = { ...base, id: req.commentId!, by: req.author ?? 'assistant' };
-    const result = format === 'docx' ? await resolveNativeDocxComment(args) : await resolveNativeXlsxComment(args);
+    const result = await nativeComments.resolve(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
   if (req.kind === 'reopen') {
     const args = { ...base, id: req.commentId!, by: req.author ?? 'assistant' };
-    const result = format === 'docx' ? await reopenNativeDocxComment(args) : await reopenNativeXlsxComment(args);
+    const result = await nativeComments.reopen(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
   if (req.kind === 'move') {
     const args = { ...base, id: req.commentId!, newSelector: req.newSelector! };
-    const result = format === 'docx' ? await moveNativeDocxComment(args) : await moveNativeXlsxComment(args);
+    const result = await nativeComments.move(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     if (!result.ok) return { ok: false, error: result.error };
-    // Code review 2026-09-27, desktop F1: an xlsx move's OWN id changes (its
-    // old id's embedded-cell hint goes stale the instant the comment moves —
-    // xlsx-comments.ts's own WHY on `moveNativeXlsxComment`'s return type),
-    // and this queue is one of only two real callers of that function
-    // (the other is MoveCommentTool.execute, fixed alongside this). Before
-    // this fix, the fresh id was computed and then silently dropped right
-    // here, so a follow-up Reply/Resolve on the same comment always paid for
-    // the full-workbook fallback scan the fix existed to avoid — the
-    // optimization was dead at both of its call sites. `moveNativeDocxComment`
-    // never sets `id` (a docx comment's id doesn't embed position, so it
-    // never changes), so the narrow cast below reads `undefined` there and
-    // this returns plain `{ok:true}` exactly as before — same no-op-when-
-    // absent shape as the adjacent 'reply' branch's own `result.reply` cast.
-    const id = (result as { ok: true; id?: string }).id;
+    // An Excel move changes the id: pass it on so a follow-up call need not scan the whole workbook.
+    const id = (result as { id?: string }).id;
     return id !== undefined ? { ok: true, id } : { ok: true };
   }
   // Adversarial review 2026-09-27, finding #3: an unrecognized or malformed

@@ -28,16 +28,7 @@ import {
 import {
   nativeFormatFor,
   listNativeComments,
-  addNativeDocxComment,
-  replyToNativeDocxComment,
-  resolveNativeDocxComment,
-  reopenNativeDocxComment,
-  moveNativeDocxComment,
-  addNativeXlsxComment,
-  replyToNativeXlsxComment,
-  resolveNativeXlsxComment,
-  reopenNativeXlsxComment,
-  moveNativeXlsxComment,
+  nativeComments,
   OUTSIDE_FILE_APPROVED,
   type OutsideApproval,
 } from '../../doc-comments/doc-comments-dispatch';
@@ -284,11 +275,8 @@ export const ReplyToCommentTool = defineTool({
     const gateErr = await gateProjectRoot(ctx);
     if (gateErr) return { text: `ReplyToComment failed: ${gateErr}`, isError: true };
     const format = targetFormat(args.path);
-    const result = format === 'docx'
-      ? await replyToNativeDocxComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, text: args.text, author: 'assistant' })
-      : format === 'xlsx'
-        ? await replyToNativeXlsxComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, text: args.text, author: 'assistant' })
-        : await replyToComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, text: args.text, author: 'assistant' });
+    const change = { path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, text: args.text, author: 'assistant' as const };
+    const result = format ? await nativeComments.reply(format, change) : await replyToComment(change);
     if (!result.ok) return { text: `ReplyToComment failed: ${describeError(result)}`, isError: true };
     if ('queued' in result) return { text: queuedText(args.path) };
     return { text: `Reply added to comment ${args.commentId} on ${args.path}.` };
@@ -309,11 +297,8 @@ export const ResolveCommentTool = defineTool({
     const gateErr = await gateProjectRoot(ctx);
     if (gateErr) return { text: `ResolveComment failed: ${gateErr}`, isError: true };
     const format = targetFormat(args.path);
-    const result = format === 'docx'
-      ? await resolveNativeDocxComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, by: 'assistant' })
-      : format === 'xlsx'
-        ? await resolveNativeXlsxComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, by: 'assistant' })
-        : await resolveComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, by: 'assistant' });
+    const change = { path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, by: 'assistant' as const };
+    const result = format ? await nativeComments.resolve(format, change) : await resolveComment(change);
     if (!result.ok) return { text: `ResolveComment failed: ${describeError(result)}`, isError: true };
     if ('queued' in result) return { text: queuedText(args.path) };
     return { text: `Comment ${args.commentId} on ${args.path} marked resolved.` };
@@ -334,11 +319,8 @@ export const ReopenCommentTool = defineTool({
     const gateErr = await gateProjectRoot(ctx);
     if (gateErr) return { text: `ReopenComment failed: ${gateErr}`, isError: true };
     const format = targetFormat(args.path);
-    const result = format === 'docx'
-      ? await reopenNativeDocxComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, by: 'assistant' })
-      : format === 'xlsx'
-        ? await reopenNativeXlsxComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, by: 'assistant' })
-        : await reopenComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, by: 'assistant' });
+    const change = { path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, by: 'assistant' as const };
+    const result = format ? await nativeComments.reopen(format, change) : await reopenComment(change);
     if (!result.ok) return { text: `ReopenComment failed: ${describeError(result)}`, isError: true };
     if ('queued' in result) return { text: queuedText(args.path) };
     return { text: `Comment ${args.commentId} on ${args.path} reopened.` };
@@ -363,11 +345,8 @@ export const AddCommentTool = defineTool({
     if (gateErr) return { text: `AddComment failed: ${gateErr}`, isError: true };
     const format = targetFormat(args.path);
     const selector = args.selector as CommentSelector;
-    const result = format === 'docx'
-      ? await addNativeDocxComment({ path: args.path, ...scopeFor(args.path, ctx), selector, text: args.text, author: 'assistant' })
-      : format === 'xlsx'
-        ? await addNativeXlsxComment({ path: args.path, ...scopeFor(args.path, ctx), selector, text: args.text, author: 'assistant' })
-        : await addComment({ path: args.path, ...scopeFor(args.path, ctx), selector, text: args.text, author: 'assistant' });
+    const change = { path: args.path, ...scopeFor(args.path, ctx), selector, text: args.text, author: 'assistant' as const };
+    const result = format ? await nativeComments.add(format, change) : await addComment(change);
     if (!result.ok) return { text: `AddComment failed: ${describeError(result)}`, isError: true };
     if ('queued' in result) return { text: queuedText(args.path) };
     return { text: `Comment added to ${args.path} (id: ${result.id}).` };
@@ -390,26 +369,11 @@ export const MoveCommentTool = defineTool({
     if (gateErr) return { text: `MoveComment failed: ${gateErr}`, isError: true };
     const format = targetFormat(args.path);
     const newSelector = args.newSelector as CommentSelector;
-    const result = format === 'docx'
-      ? await moveNativeDocxComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, newSelector })
-      : format === 'xlsx'
-        ? await moveNativeXlsxComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, newSelector })
-        : await moveComment({ path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, newSelector });
+    const change = { path: args.path, ...scopeFor(args.path, ctx), id: args.commentId, newSelector };
+    const result = format ? await nativeComments.move(format, change) : await moveComment(change);
     if (!result.ok) return { text: `MoveComment failed: ${describeError(result)}`, isError: true };
     if ('queued' in result) return { text: queuedText(args.path) };
-    // Code review 2026-09-27, desktop F1: an xlsx move mints a FRESH id (its
-    // old id's embedded-cell hint goes stale the instant the comment moves —
-    // xlsx-comments.ts's own WHY on `moveNativeXlsxComment`), and this tool is
-    // the other of the two real callers that must forward it (the
-    // pending-mutation queue's own 'move' branch is fixed alongside this).
-    // Before this fix the success text always echoed `args.commentId` — the
-    // now-stale OLD id — so a follow-up ReplyToComment/ResolveComment call
-    // reusing that id always paid for the full-workbook fallback scan the
-    // fresh-id fix existed to avoid. `moveNativeDocxComment` and the plain-
-    // text/markdown sidecar `moveComment` never return `id` (their ids don't
-    // change on move), so `newId` is `undefined` there and the text stays
-    // exactly as before — only an xlsx move, whose id DID change, gets the
-    // new id stated so a follow-up call can use it.
+    // Only an Excel move changes the id (it embeds the cell); state it so follow-up calls use it.
     const newId = (result as { ok: true; id?: string }).id;
     return {
       text: newId !== undefined
