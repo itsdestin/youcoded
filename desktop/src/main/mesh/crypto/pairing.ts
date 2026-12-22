@@ -814,6 +814,8 @@ export class NewDevice {
     let approval: Buffer | undefined;
     const me = verified.devices.get(toHex(this.#id.deviceId));
     if (!me || !ctEqual(me.signKey, this.#id.signKey) || !ctEqual(me.agreeKey, this.#id.agreeKey)) return this.failWith('roster does not contain me');
+    // WHY: `devices` lists removed devices too. A welcome from one, or one that would leave this device removed, is not a set to join.
+    if (verified.removed.has(toHex(eId)) || verified.removed.has(toHex(this.#id.deviceId))) return this.failWith('welcome shows a removed device');
     if (this.#merge) {
       // WHY (a third set cannot be spliced in): what this person agreed to is the OFFER. The welcome's roster must hold exactly the offered devices (plus this one), or the
       // pairing is refused and nothing is stored.
