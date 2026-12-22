@@ -2,7 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayPanel, TOOLTIP_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
-import { placeBubble } from './anchor-position';
+import { useScrollFade } from '../../hooks/useScrollFade';
+import { EDGE, placeBubble } from './anchor-position';
 
 /**
  * Anchored info bubble (change 28, §1.7).
@@ -77,6 +78,12 @@ export function AnchorTip({
   const [pos, setPos] = useState({ left: 0, top: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useScrollFade<HTMLDivElement>();
+  // Set when the window is too short for the whole bubble: it then scrolls, so it has to take the pointer.
+  const [scrolls, setScrolls] = useState(false);
+  const leaveTimer = useRef<number | null>(null);
+  const stay = () => { if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current); leaveTimer.current = null; };
+  useEffect(() => stay, []);
 
   /**
    * Where the bubble actually goes. Two passes by construction: the first render
@@ -91,12 +98,18 @@ export function AnchorTip({
   const measure = () => {
     const el = triggerRef.current;
     if (!el) return;
-    const { left, top } = placeBubble(el, panelRef.current, {
+    const placed = placeBubble(el, panelRef.current, {
       placement,
       align,
       gapBelow: GAP_BELOW,
       gapAbove: GAP_ABOVE,
     });
+    // Inside a popup the bounds are the popup's, so a tall bubble could still run off the window: lift it back on.
+    const height = panelRef.current?.offsetHeight ?? 0;
+    const { left } = placed;
+    const top = height ? Math.max(EDGE, Math.min(placed.top, window.innerHeight - EDGE - height)) : placed.top;
+    const body = panelRef.current?.querySelector('[data-tip-body]');
+    setScrolls(!!body && body.scrollHeight > body.clientHeight + 1);
     setPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
   };
 
@@ -116,7 +129,7 @@ export function AnchorTip({
    * hand-rolling. Going through the stack also means the tip responds to
    * Android's hardware-back button, which the raw listener never did.
    */
-  useEscClose(open && trigger === 'click', () => setOpen(false));
+  useEscClose(open && (trigger === 'click' || scrolls), () => setOpen(false));
 
   // Outside-press dismissal. This used to be click-mode only, on the reasoning
   // that a hover tip closes itself when the mouse moves away. A finger has no
@@ -183,8 +196,13 @@ export function AnchorTip({
   const hoverProps =
     trigger === 'hover'
       ? {
-          onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') setOpen(true); },
-          onPointerLeave: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') setOpen(false); },
+          onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') { stay(); setOpen(true); } },
+          onPointerLeave: (e: React.PointerEvent) => {
+            if (e.pointerType !== 'mouse') return;
+            // A scrolling bubble gets a moment for the mouse to reach it.
+            if (scrolls) leaveTimer.current = window.setTimeout(() => setOpen(false), 300);
+            else setOpen(false);
+          },
           onPointerDown: (e: React.PointerEvent) => { if (e.pointerType !== 'mouse') setOpen((v) => !v); },
           onFocus: () => setOpen(true),
           onBlur: () => setOpen(false),
@@ -227,8 +245,8 @@ export function AnchorTip({
             ref={panelRef}
             layer={4}
             role={trigger === 'hover' ? 'tooltip' : 'dialog'}
-            className={`fixed p-3 text-left max-w-[calc(100vw-1.5rem)] ${widthClass} ${
-              trigger === 'hover' ? 'pointer-events-none' : ''
+            className={`fixed flex flex-col p-3 text-left max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1.5rem)] ${widthClass} ${
+              trigger === 'hover' && !scrolls ? 'pointer-events-none' : ''
             }`}
             // Plain left/top, no transform: `measure()` above has already done
             // the centring arithmetic, because a bubble positioned by transform
@@ -236,9 +254,13 @@ export function AnchorTip({
             // TOOLTIP_Z so a bubble opened inside a z-9000 menu clears it (Overlay.tsx).
             style={{ left: pos.left, top: pos.top, zIndex: TOOLTIP_Z }}
             onClick={(e) => e.stopPropagation()}
+            // Keeps focus on the trigger (a hover bubble closes on blur) and keeps it open under the mouse.
+            onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
+            onPointerEnter={stay}
+            onPointerLeave={(e: React.PointerEvent) => { if (trigger === 'hover' && e.pointerType === 'mouse') setOpen(false); }}
           >
-            {title && <p className="text-xs font-semibold text-fg mb-1.5">{title}</p>}
-            <div className="text-2xs text-fg-2 leading-snug space-y-2">{children}</div>
+            {title && <p className="text-xs font-semibold text-fg mb-1.5 shrink-0">{title}</p>}
+            <div ref={scrollRef} data-tip-body className="scroll-mask min-h-0 overflow-y-auto scrollbar-none text-2xs text-fg-2 leading-snug space-y-2">{children}</div>
           </OverlayPanel>,
           document.body,
         )}
