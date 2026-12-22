@@ -30,7 +30,7 @@
     {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.mkdirSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
     {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.writeFileSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
     {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.chmodSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
-    {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.renameSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
+    {"file": "atomic-write.ts", "fn": "renameOverTargetSync", "call": "fs.renameSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
     {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.rmSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
     {"file": "store-file.ts", "fn": "readStoreFile", "call": "fs.readFileSync", "count": 1, "reason": "the one synchronous settings read; tiny files, replaces the per-store reads"},
     {"file": "store-file.ts", "fn": "keepDamagedCopy", "call": "fs.readFileSync", "count": 1, "reason": "only when a settings file is damaged: copies it aside once"},
