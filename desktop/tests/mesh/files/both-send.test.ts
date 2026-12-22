@@ -20,7 +20,7 @@ describe('two devices sending at the same time', () => {
     let stop = false;
     // (deliveries are started, not awaited: a receiver stuck behind its own sends must show up as a failed expectation, not hang the test)
     const driver = (async () => { while (!stop) { w.tick++; void w.deliverConcurrent(); await sleep(2); } })();
-    const finished = await Promise.race([Promise.all(pumps).then(() => true), sleep(4000).then(() => false)]);
+    const finished = await Promise.race([Promise.all(pumps).then(() => true), sleep(120_000).then(() => false)]);   // WHY so long: it only has to catch a stall that never ends; a busy machine once needed more than the old 4 s
     stop = true; await driver;
     expect(finished).toBe(true);
     // the settling rounds step one device at a time, so they use the ordinary link (a send that waits for a later delivery would wait on the test itself)
@@ -29,5 +29,5 @@ describe('two devices sending at the same time', () => {
     expect(settled).not.toBeNull();
     expect(w.read('B', 'a.txt')).toBe('from A');
     expect(w.read('A', 'b.txt')).toBe('from B');
-  }, 20000);
+  }, 300_000);   // WHY: real file and git work; a hang guard, not a speed limit
 });

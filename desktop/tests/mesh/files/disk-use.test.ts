@@ -35,6 +35,9 @@ async function makeOldLayout(root: string): Promise<void> {
   await mr.run(['repack', '-a', '-d', '-q']);
 }
 
+// WHY: these do real git work; the suite's 30 s default was crossed by a busy machine. A hang guard, not a speed limit (the longer tests name their own).
+vi.setConfig({ testTimeout: 300_000 });
+
 describe('a synced project costs about twice its size, not three times', () => {
   it('after the first copy and after several rounds of small edits, on both devices', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
