@@ -9,7 +9,7 @@ import { BrandWordmark } from './components/brand/BrandLockup';
 import BrailleSpinner from './components/BrailleSpinner';
 import type { RemoteConnectionState, SavedKeySignInEvent, SignInFailure } from './remote-shim';
 import { DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
-import { savedPasswordRefusedNotice } from './saved-computer-notices';
+import { savedPasswordRefusedNotice, signInFailureText } from './saved-computer-notices';
 
 /** The shell of every pre-app screen: sign-in screens wear setup's brand look. */
 function GateShell({ children, loading = false }: { children: React.ReactNode; loading?: boolean }) {
@@ -79,14 +79,6 @@ const KEY_REFUSALS = new Set(['revoked', 'expired', 'unknown', 'invalid-credenti
 
 type Trouble = Exclude<SignInFailure['kind'], 'refused'>;
 
-/** Each message says only what the failure proves. */
-function troubleText(kind: Trouble): string {
-  switch (kind) {
-    case 'unreachable': return "Can't reach your computer.";
-    default: return 'Your computer closed the connection before sign-in finished.';
-  }
-}
-
 /** Minimal login screen for remote browser access. */
 function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promise<void>; notice?: Notice | null }) {
   const [password, setPassword] = useState('');
@@ -113,21 +105,7 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
       await onLogin(password);
     } catch (err: any) {
       const failure: SignInFailure | undefined = err?.signInFailure;
-      // Not "Invalid password" for everything: a phone with no signal is not a wrong password.
-      setError(
-        failure?.kind === 'refused'
-          ? failure.reason === 'no-password-configured'
-            ? 'This computer has no remote access password yet. Set one on the computer itself, in Settings → Remote access.'
-            : failure.reason === 'invalid-credentials'
-              ? 'Invalid password'
-              // The computer pauses tries after repeated wrong ones.
-              : failure.reason === 'too-many-attempts'
-                ? 'Too many wrong passwords. Wait a few minutes and try again.'
-                : 'Your computer refused this sign-in.'
-          : failure
-            ? troubleText(failure.kind)
-            : "Couldn't sign in."
-      );
+      setError(failure ? signInFailureText(failure) : "Couldn't sign in.");
       setLoading(false);
     }
   };
@@ -150,7 +128,9 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
         <GateCard
           heading="No password set yet"
           line="On the computer itself, open Settings → Remote access and set a password. Then reload this page."
-        />
+        >
+          <GateButton main type="button" onClick={() => window.location.reload()}>Reload this tab</GateButton>
+        </GateCard>
       </GateShell>
     );
   }
@@ -209,7 +189,7 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
   otherLabel?: string;
 }) {
   if (!trouble) return <GateConnecting label={computerName ? `Connecting to ${computerName}…` : 'Connecting to your computer…'} />;
-  const heading = attempting ? 'Trying to connect…' : computerName ? `Can't reach ${computerName}` : troubleText(trouble).replace(/\.$/, '');
+  const heading = attempting ? 'Trying to connect…' : computerName ? `Can't reach ${computerName}` : signInFailureText({ kind: trouble }).replace(/\.$/, '');
   return (
     <GateShell>
       <GateCard heading={heading} line="It keeps trying by itself every few seconds." role="status">
@@ -379,8 +359,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
       const started = s.startSavedKeySignIn((e) => {
         setAttempting(false);
         setSavedKey(e.type === 'refused' ? 'none' : e.kind);
-        // Timed out at page load: say why before asking for the password.
-        if (e.type === 'refused' && e.reason === 'expired') setNotice(DEVICE_EXPIRED_NOTICE);
+        // Refused at page load: say why before asking for the password.
+        if (e.type === 'refused') setNotice(e.reason === 'expired' ? DEVICE_EXPIRED_NOTICE : KEY_REFUSALS.has(e.reason) ? KEY_REFUSED_NOTICE : null);
       });
       setSavedKey(started ? 'connecting' : 'none');
     }).catch((err) => {
