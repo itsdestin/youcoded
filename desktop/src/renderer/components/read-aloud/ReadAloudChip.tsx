@@ -1,13 +1,11 @@
-// Read aloud: the Reading chip across a reply's top outline, and the photo helper (card 267).
-// The chip's look is settled with Destin (refinement only, never a redesign — see the notes by CHIP_H). It began as a practice
-// preview driven by a timer; the real store (store.ts) now drives it, and the `?readAloud=1` practice switch is gone.
+// Read aloud: the Reading chip across a reply's top outline, and the photo helper.
+// The chip's look is settled: refine only, never redesign.
 import React from 'react';
 import { Tooltip } from '../ui';
 import { readAloud } from './instance';
 import { useReadAloud } from './store';
 import { isWorkbenchMode } from '../../workbench-mode';
 
-// ── the real store (card 267 task 9) ────────────────────────────────────────────────────────
 // ── glyphs in the app's icon style, drawn small for the pill ──────────────────────────────────────────────────────────
 const G = ({ children, size }: { children: React.ReactNode; size: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
@@ -26,25 +24,16 @@ function ChipButton({ title, onClick, children, size }: { title: string; onClick
   );
 }
 
-// The Reading chip sits ACROSS the reply's top outline, like a label on a box: the yellow line runs into its sides,
-// and the chip is the reply's own surface (Destin, 2026-12-08: picked "Chip in the reply's own colour" over a yellow-
-// filled one; "still think we can tighten/polish this a bit").
-// WHY the chip is drawn BESIDE the bubble (AssistantTurnBubble's ReadAloudShellOn), not inside it: on wallpaper
-// themes the theme engine strips the blur from any .bg-inset inside a reply (a nested blur is wasted work), so a chip
-// inside showed the wallpaper sharp through a tint while the reply around it showed it blurred — the "out of place"
-// look. Outside the bubble it takes the very same glass rule the reply does.
-
-// Settled with Destin, refinement by refinement (never a redesign — 2026-12-08: "i've already said it stays in the top
-// right. this is refinement, not rebuilding"): the chip sits across the reply's top outline at the right; the outline
-// runs through its upper third (picked "b" of three depths, 2026-12-08); and it is 20px tall with 16px buttons (picked
-// "Shorter" of three heights, 2026-12-12, after "tighter pill spacing vertically").
+// The chip sits ACROSS the reply's top outline at the right, in the reply's own surface; the outline runs
+// through its upper third; 20px tall with 16px buttons.
+// Drawn BESIDE the bubble (AssistantTurnBubble's ReadAloudShellOn), not inside it: wallpaper themes strip
+// blur from .bg-inset inside a reply, so a chip inside would show the wallpaper sharp while the reply blurs it.
 const CHIP_H = 20;
 const BTN = 16;
 
 /** The chip, for the reply being read. Drawn BESIDE the bubble (see above), positioned over its top-right. */
 export function ReadAloudChip({ bubbleKey }: { bubbleKey: string }) {
-  // WHY the split: every assistant bubble draws this; the gate watches one true/false, so it redraws only when THIS bubble starts or stops being
-  // read. The inner chip (which needs the playing flag) exists only for the one bubble being read.
+  // Every assistant bubble draws this: the gate watches one boolean, so only the bubble being read redraws.
   return useIsReading(bubbleKey) ? <ReadAloudChipBody /> : null;
 }
 function ReadAloudChipBody() {
@@ -61,8 +50,7 @@ function ReadAloudChipBody() {
 
 /** True while this bubble is being read — the bubble rings itself in the accent colour. */
 export function useIsReading(bubbleKey: string): boolean {
-  // WHY a primitive snapshot (performance rule: slice subscriptions): the store's state object is replaced on every change (download percent,
-  // play/pause), but `readingKey() === bubbleKey` is a boolean, so React skips the redraw unless that answer changes.
+  // A primitive snapshot (slice subscriptions): the state object is replaced on every change.
   const store = readAloud();
   return React.useSyncExternalStore(store.subscribe, () => store.readingKey() === bubbleKey, () => false);
 }
@@ -72,7 +60,7 @@ export function useIsReading(bubbleKey: string): boolean {
  *  without that address. */
 export function ReadAloudDemo({ sessionId }: { sessionId: string }) {
   React.useEffect(() => {
-    // WHY the workbench check (card 267 task 11): this is a photo helper. In the real app an address that happened to carry the switch must not start a pretend reading.
+    // Workbench only: in the real app an address carrying the switch must not start a pretend reading.
     if (!isWorkbenchMode()) return;
     const demo = new URLSearchParams(location.search).get('readAloudDemo');
     if (!demo || ['cloud', 'openrouter', 'removed', 'device', 'novoice', 'phone', 'browser', 'basic-offer'].includes(demo)) return; // these only set the settings card's state (tts-mock.ts)

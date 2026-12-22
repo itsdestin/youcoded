@@ -1,6 +1,5 @@
-// Mounted once in the chat (card 267 task 9): the first-time card, the download progress, a failure notice, and "stop when the chat changes".
-// The card is the voice-typing download card's own frame and words (components/VoiceButton.tsx), placed under the message being read as in
-// the approved picture (pictures/design5-media-read-aloud-first-time.png).
+// Mounted once in the chat: the first-time card, download progress, a failure notice, and "stop when the
+// chat changes". The card reuses the voice-typing download card's frame and words (VoiceButton.tsx).
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayPanel } from '../overlays/Overlay';
@@ -33,9 +32,8 @@ const voiceName = (id: string) => (BASIC_VOICES_BY_LANG[basicLangOf(id)].find((v
 export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visible: boolean }) {
   const store = readAloud();
   const s = useReadAloud(store);
-  // WHY: every chat stays mounted with its own host, but there is one reading, one voice and one card for the whole window. A reading belongs to the chat it
-  // was started in: when that chat is hidden or closed, the reading (and its first-time or failure card) goes with it, so a voice never talks about
-  // something that is not on screen, and a hidden chat never draws a card over the one you are looking at.
+  // Every chat stays mounted with its own host, but there is one reading and one card per window. When the chat
+  // that started it is hidden or closed, the reading and its card go with it.
   React.useEffect(() => {
     if (!visible) store.onChatHidden(sessionId);
     return () => store.onChatHidden(sessionId);
@@ -49,10 +47,10 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
     <OverlayPanel layer={4} role="dialog" aria-label="Read aloud" className="fixed p-3 text-left w-72" style={{ left: pos.x, top: pos.y, maxWidth: 'calc(100vw - 1.5rem)' /* WHY style: the design lint ratchet counts arbitrary class values */ }}>
       {s.phase === 'offer' && !s.downloadFailed && (
         <>
-          {/* WHY its own words when another language asked: the person already has a voice, so the card must say why it wants a second one. */}
+          {/* Its own words when another language asked: the person already has a voice, so say why a second. */}
           <p className="text-xs font-semibold text-fg mb-1.5">{s.offer?.instead ? `Get the ${BASIC_LANG_NAMES[s.offer.lang]} voice?` : 'Read messages aloud'}</p>
           <p className="text-2xs text-fg-2 leading-snug">{s.offer?.instead ? `This message looks like ${BASIC_LANG_NAMES[s.offer.lang]}. The voice runs on this computer, so your messages never leave it.` : 'Right-click a message and it is read out loud. The voice runs on this computer, so your messages never leave it.'}</p>
-          {/* WHY the size: the basic voice is about 64 MB; the number is pinned to the real archive (tests/tts-assets.test.ts). */}
+          {/* The size is pinned to the real archive (tests/tts-assets.test.ts). */}
           <p className="text-2xs text-fg-muted mt-2">One-time download, about {s.offer?.sizeMb ?? BASIC_VOICE_DOWNLOAD_MB} MB.</p>
           <div className="flex justify-end gap-2 mt-3">
             <Button variant="secondary" size="sm" onClick={() => store.dismissOffer()}>Not now</Button>

@@ -1,12 +1,8 @@
-// A video in the chat (card #267 task 7, design §8; approved picture design4-media-video-card-making-then-small).
-//
-// While it is made: ONE box line, "Making your video · About 2 minutes left. You can keep chatting.", with Stop at the right and the progress bar under it.
-// Finished: the SMALL card, the first frame at the left, name over "0:08 · maker · $0.80" beside it, and the same two icon buttons as pictures (Open, View in folder)
-// at the right. It never plays in the chat; Open hands it to the computer's video player.
-// Not finished: a notice in the design's own style, then the "may have been charged" line with Clear when money may have moved (maybe-charged row).
-//
-// WHERE the state comes from: the host's `media-jobs` fact (media-jobs-store.ts) while a job is live, `media:info` after (it is what survives a restart). A card
-// subscribes to ITS job only, so a progress update redraws this card and nothing else (performance rule 3).
+// A video in the chat. Making: one line with time left, Stop and a progress bar. Finished: a small card with
+// the first frame, "0:08 · maker · $0.80", Open and View in folder (it never plays in the chat). Unfinished: a
+// notice, then the "may have been charged" line when money may have moved.
+// State comes from the `media-jobs` fact while live, `media:info` after (it survives a restart). A card
+// subscribes to ITS job only (performance rule 3).
 import { memo, useState } from 'react';
 import type { MediaJobFact, MediaJobReason, MediaJobState } from '../../../shared/media-types';
 import { Button, Callout } from '../ui';
@@ -26,18 +22,18 @@ import { MaybeChargedLine } from './MaybeChargedLine';
 const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
 );
-// Drawn in the app's own icon style because Icons.tsx has no video mark (same glyph as the approved mockup).
+// Icons.tsx has no video mark.
 const VideoGlyph = ({ size }: { size?: number }) => <G size={size}><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" /><rect x="2" y="6" width="14" height="12" rx="2" /></G>;
 
 const BOX = 'mt-2 w-145 max-w-full rounded-lg border border-edge bg-well overflow-hidden';
 
-/** m:ss, as the approved card shows it ("0:08"). */
+/** m:ss. */
 export function clock(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** The time left in words. null = say nothing about time (the service has not said how far along it is). MOCKUP wording, except "About N minutes left", which the picture shows. */
+/** The time left in words; null = the service has not said how far along it is. */
 export function timeLeft(etaSec: number | undefined): string | null {
   if (etaSec === undefined) return null;
   if (etaSec < 45) return 'Less than a minute left';
@@ -58,7 +54,7 @@ function Making({ sessionId, mediaId, job }: { sessionId: string; mediaId: strin
         {narrow ? (
           <span className="flex-1 min-w-0 flex flex-col">
             <span className="text-xs font-medium text-fg-2 truncate">Making your video</span>
-            {/* WHY wraps, not truncated: on a phone the time left is the useful part of this line */}
+            {/* Wraps: on a phone the time left is the useful part. */}
             <span className="text-2xs text-fg-muted">{detail}</span>
           </span>
         ) : (
@@ -67,10 +63,10 @@ function Making({ sessionId, mediaId, job }: { sessionId: string; mediaId: strin
             <span className="text-xs text-fg-muted truncate flex-1 min-w-0">· {detail}</span>
           </>
         )}
-        {/* Stop is on every screen that can see the job: it only stops the app watching, so a phone may press it too. */}
+        {/* Stop only stops the app watching, so a phone may press it too. */}
         <Button variant="secondary" size="sm" disabled={stopping} onClick={() => { setStopping(true); void stopVideo(sessionId, mediaId).then((ok) => { if (!ok) setStopping(false); }); }}>Stop</Button>
       </div>
-      {/* WHY no bar until the service gives a progress: a bar that sits at 0 or wanders is a made-up promise. */}
+      {/* No bar until the service reports progress: a wandering bar is a made-up promise. */}
       {job?.progress !== undefined && <div className="px-3 pb-2"><ProgressBar percent={job.progress * 100} aria-label="Video progress" /></div>}
     </div>
   );
@@ -83,7 +79,7 @@ const FAILED_SAYS: Partial<Record<MediaJobReason, string>> = {
   cancelled: 'The service stopped making the video.',
   expired: 'The service did not finish the video in time and dropped it.',
 };
-// MOCKUP wording for the endings with no verdict from the service.
+// Endings with no verdict from the service.
 const NO_VERDICT: Partial<Record<MediaJobReason, string>> = {
   stopped: 'You stopped this video.',
   'timed-out': 'The video did not arrive after a long wait.',
@@ -101,14 +97,14 @@ function Finished({ sessionId, mediaId }: { sessionId: string; mediaId: string }
   if (info.jobState === 'failed' || info.jobState === 'unconfirmed') {
     return <EndedNotice sessionId={sessionId} e={{ state: info.jobState, reason: info.jobReason, detail: info.jobDetail, chargeId: info.chargeId, service: info.service ? SERVICE_NAMES[info.service] : undefined }} />;
   }
-  // WHY no company word, as on pictures: "<maker> · <price>"; the length leads, as approved ("0:08 · Veo 4 · $0.80").
+  // No company word, as on pictures.
   const meta = [info.durationSec !== undefined ? clock(info.durationSec) : undefined, info.maker ? shortMakerName(info.maker) : undefined,
     info.costUsd === undefined ? 'price unknown' : formatUsd(info.costUsd)].filter(Boolean).join(' · ');
   if (!load.media.src && load.media.missing !== 'too-large') return <div className={`${BOX} px-3 py-2 text-xs text-fg-muted`}>This video isn’t on this computer</div>;
   return (
     <div className={BOX}>
       <div className="flex items-center gap-3 p-2">
-        {/* The first frame. WHY a paused <video> on a blob: it shows frame one with no extra file, and never plays here (it opens in the video player). Fixed size, so nothing moves when it loads. */}
+        {/* A paused <video> on a blob shows frame one with no extra file. Fixed size, so nothing moves. */}
         <div className={`${narrow ? 'w-20 h-12' : 'w-28 h-16'} shrink-0 rounded-md overflow-hidden bg-inset flex items-center justify-center text-fg-dim`}>
           {src ? <video src={`${src}#t=0.1`} preload="metadata" muted playsInline tabIndex={-1} aria-label={info.name} className="w-full h-full object-cover pointer-events-none" /> : <VideoGlyph size={20} />}
         </div>

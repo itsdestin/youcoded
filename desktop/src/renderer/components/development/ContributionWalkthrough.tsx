@@ -1,13 +1,9 @@
 import { FoldRow } from '../ui';
 
 export function ContributionWalkthrough() {
-  // WHY the shared FoldRow (submit-ticket-3): a fold opens INSIDE its own box (guide
-  // "A folded box opens inside itself"); this hand-built one opened its steps below the row.
+  // The shared FoldRow: a fold opens inside its own box.
   return <FoldRow title="How contributing works">
-    {/* WHY it scrolls (UX review U7): expanding the five steps overflowed the dialog,
-        cutting step 4 in half and pushing the only button off the bottom — the design
-        guide's own rule is that a scrolling surface must be reviewed at a height where
-        it actually overflows, and this one never was. */}
+    {/* Scrolls: the expanded steps would otherwise overflow the dialog and push its button off. */}
     <div id="contribution-walkthrough" className="space-y-3 pl-1 pr-2 text-sm text-fg-2 max-h-[46vh] scroll-mask relative overflow-y-auto overflow-x-hidden scrollbar-none">
       <p>You don’t need to know how to code. Start with an idea, like clearer wording or an easier-to-use screen.</p>
       <ol className="list-decimal ml-5 space-y-3">
