@@ -918,7 +918,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 onChange={(e) => { setRenameDraft(e.target.value); if (renameError) setRenameError(null); }}
                 onBlur={() => commitRename(false)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commitRename(true); } }}
-                className="bg-canvas text-fg text-sm-tight font-semibold px-2 py-1 w-[150px] outline-none"
+                className="bg-canvas text-fg text-sm-tight font-semibold px-2 py-1 w-37.5 outline-none"
               />
               <span className="text-xs text-fg-muted font-mono px-2">{extOf(fileName)}</span>
             </span>
