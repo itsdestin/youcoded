@@ -3,6 +3,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { isPastedTextPath } from '../shared/pasted-text';
 
 /** The temp folder a phone's uploads are written to (and the one folder, outside every project, a phone may preview). */
 const UPLOAD_DIR_NAME = 'claude-desktop-uploads';
@@ -27,6 +28,8 @@ export async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
 }
 
 const UPLOAD_MAX_AGE_MS = 3600_000;
+/** A pasted-text upload is the person's own words, maybe still waiting in an unsent draft. */
+const PASTED_MAX_AGE_MS = 30 * 24 * 3600_000;
 
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */
 export function sanitizeUploadName(raw: unknown): string {
@@ -57,7 +60,7 @@ export async function sweepOldUploads(dir = uploadDir(), maxAgeMs = UPLOAD_MAX_A
     try {
       const full = path.join(dir, name);
       const st = await fs.promises.lstat(full);
-      if (st.isFile() && now - st.mtimeMs > maxAgeMs) { await fs.promises.unlink(full); removed++; }
+      if (st.isFile() && now - st.mtimeMs > (isPastedTextPath(name) ? PASTED_MAX_AGE_MS : maxAgeMs)) { await fs.promises.unlink(full); removed++; }
     } catch { /* already gone, or not ours to remove */ }
   }
   return removed;

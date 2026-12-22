@@ -13,6 +13,7 @@ import type { resolveConversations, readConversation } from '../main/chatsearch-
 import type { getPagesService } from '../main/pages/pages-service';
 import type { ensureProjectCoalesced } from '../main/artifacts/project-manager';
 import type { readFileHead } from '../main/fs-read-head';
+import type { findFiles } from '../main/artifacts/find-files';
 import type { ChatsearchReadRequest } from './chatsearch-refs';
 import type { PageFetchRequest, PageProgramResult, PlaidResult, PageSocketCall, PageSocketOpenResult, PageSocketCallResult, PageVideoStartRequest, PageVideoCall, PageVideoStartResult } from './pages-types';
 
@@ -110,4 +111,6 @@ export interface FilesChannelTypes {
   'fs:read-head': { request: { filePath: string; maxBytes?: number }; response: Answer<typeof readFileHead> };
   /** Phone only: the attach button hands a file to the computer, which answers where it landed. */
   'file:upload': { request: { name?: string; data: string }; response: { path: string } | { error: string } };
+  'fs:find-files': { request: { folder: string; query: string }; response: Answer<typeof findFiles> };
+  'fs:save-pasted-text': { request: { text: string }; response: string | null };
 }

@@ -1,4 +1,4 @@
-// files.ts — three single file channels: fs:read-head, file:upload and get-home-path.
+// files.ts — single file channels: fs:read-head, file:upload, fs:find-files and fs:save-pasted-text.
 //
 // fs:read-head: cap and deny list live in main/fs-read-head.ts + shared/read-head.ts.
 // file:upload: a phone's attachment, written to the computer's own temp folder, never a project.
@@ -11,6 +11,8 @@ import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadN
 import { ensurePrivateTempDir } from '../private-temp-dir';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { refuseHeadOutsideKnownFolders } from './file-gates';
+import { findFiles } from '../artifacts/find-files';
+import { savePastedText } from '../pasted-text';
 
 export const filesChannels: MainChannelDef[] = [
   defineChannel({
@@ -43,5 +45,15 @@ export const filesChannels: MainChannelDef[] = [
         return { error: 'Upload failed' };
       }
     },
+  }),
+  // The message box's "@" list and long-paste card. The computer's windows only: a phone lists the folder through
+  // artifacts:list-all-files (which it may already call) and saves a paste through file:upload.
+  defineChannel({
+    name: IPC.FS_FIND_FILES, kind: 'handle', desktopOnly: true,
+    handler: ({ folder, query }) => findFiles(folder, query),
+  }),
+  defineChannel({
+    name: IPC.FS_SAVE_PASTED_TEXT, kind: 'handle', desktopOnly: true,
+    handler: ({ text }) => savePastedText(text),
   }),
 ];
