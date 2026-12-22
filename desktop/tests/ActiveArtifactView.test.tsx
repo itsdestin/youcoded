@@ -377,6 +377,17 @@ describe('edit and save guards', () => {
       view.utils.unmount();
     });
 
+    it('a change on disk after "Load the whole file" re-reads all of it, not the first part', async () => {
+      const onDiskRead = vi.fn();
+      const view = mountView({ content: 'PREFIX', contentInfo: { sizeBytes: 9_000_000, truncated: true }, onDiskRead });
+      get.mockResolvedValue({ ok: true, content: 'WHOLE', binary: false, truncated: false, sizeBytes: 9_000_000, mtimeMs: 3 });
+      await act(async () => { fireEvent.click(view.utils.getByRole('button', { name: /Load the whole file/i })); });
+      get.mockClear();
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: 'a1', kind: 'modify' }); });
+      expect(get).toHaveBeenCalledWith('/proj', 'a1', { full: true });
+      view.utils.unmount();
+    });
+
     // A blocked save must never be a silent no-op — the button would appear dead.
     it('refuses an over-cap save and says why instead of doing nothing', async () => {
       const { ref, utils } = mountView({

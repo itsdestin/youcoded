@@ -343,6 +343,13 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   }, [projectRoot, artifact.id, artifact.path, base]);
   // A ref, so the watcher subscribes once per file instead of on every keystroke, and still
   // sees the current dirty state when a disk reply arrives.
+  // "Load the whole file" is remembered for this file: every later read asks for all of it, or a
+  // change on disk would cut it back to the first part.
+  const wholeFileRef = useRef<string | null>(null);
+  const fileKey = `${projectRoot}\0${artifact.id}`;
+  const readDisk = useCallback((): Promise<any> => (wholeFileRef.current === fileKey
+    ? window.claude.artifacts.get(projectRoot, artifact.id, { full: true })
+    : window.claude.artifacts.get(projectRoot, artifact.id)), [fileKey, projectRoot, artifact.id]);
   const watchRef = useRef({ dirty, draft, content, onContentChange, onDiskRead });
   const [fileChanges, setFileChanges] = useState(0);
   watchRef.current = { dirty, draft, content, onContentChange, onDiskRead };
@@ -356,7 +363,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       // These render from their own bytes. artifacts:get would set an image's content to ''
       // and make it look like an editable text file.
       if (rendersFromBytesOnly(artifact.path)) return;
-      window.claude.artifacts.get(projectRoot, artifact.id).then((res: any) => {
+      readDisk().then((res: any) => {
         if (!scope.active || !res || !res.ok || res.orphan) return;
         // Read state on DELIVERY: typing may have started. Advancing the base text/token
         // would erase that draft; metadata still travels (truncation blocks saving).
@@ -391,7 +398,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     }
     // Re-read on entering edit mode: fresh text plus the concurrency token for the save.
     const scope = readScope.current;
-    window.claude.artifacts.get(projectRoot, artifact.id).then((res: any) => {
+    readDisk().then((res: any) => {
       if (!scope.active || !res || !res.ok || res.orphan) return;
       if (typeof res.mtimeMs === 'number') {
         mtimeRef.current = res.mtimeMs;
@@ -436,7 +443,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     // → save; unreadable → refuse and say so. "Keep mine" skips this on purpose.
     if (!opts?.force && mtimeRef.current === null) {
       let disk: any = null;
-      try { disk = await window.claude.artifacts.get(projectRoot, artifact.id); } catch { disk = null; }
+      try { disk = await readDisk(); } catch { disk = null; }
       if (!(disk && disk.ok && disk.orphan)) {
         if (!disk || !disk.ok || typeof disk.mtimeMs !== 'number') {
           setSaveError("YouCoded couldn't check whether this file changed since you opened it, so nothing was saved. Try saving again.");
@@ -481,7 +488,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       // Disk moved under the token: show the conflict instead of overwriting.
       // A failed re-read lands in the message below, not a rejection (Keep mine never catches).
       let disk: any = null;
-      try { disk = await window.claude.artifacts.get(projectRoot, artifact.id); } catch { disk = null; } // benign: null falls through to the visible 'could not be re-read' message
+      try { disk = await readDisk(); } catch { disk = null; } // benign: null falls through to the visible 'could not be re-read' message
       if (disk && disk.ok && !disk.orphan) {
         if (typeof disk.mtimeMs === 'number') mtimeRef.current = disk.mtimeMs;
         setConflict({ disk: disk.content ?? '' });
@@ -501,7 +508,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (office || editing || content === null || conflict || next === content) return;
     if (!canEditArtifact(contentInfo, content, tier) || tier === 'needs-confirm') return;
     let disk: any = null;
-    try { disk = await window.claude.artifacts.get(projectRoot, artifact.id); } catch { disk = null; }
+    try { disk = await readDisk(); } catch { disk = null; }
     if (!disk || !disk.ok || disk.orphan || typeof disk.mtimeMs !== 'number') {
       setSaveError("YouCoded couldn't check this file before saving, so the checkbox wasn't saved. Try again.");
       return;
@@ -529,7 +536,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (res && res.error === 'conflict') {
       // If this re-read fails, still show the message below.
       let again: any = null;
-      try { again = await window.claude.artifacts.get(projectRoot, artifact.id); } catch { again = null; } // benign: the message below is still shown
+      try { again = await readDisk(); } catch { again = null; } // benign: the message below is still shown
       if (again && again.ok && !again.orphan) { if (onDiskRead) onDiskRead(again); else onContentChange(again.content ?? ''); }
       setSaveError('This file changed while you had it open, so the checkbox wasn\'t saved. It now shows the latest version.');
       return;
@@ -565,7 +572,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (onDiskRead) {
       // Explicit reads obey the same scope as watcher deliveries.
       const scope = readScope.current;
-      window.claude.artifacts.get(projectRoot, artifact.id)
+      readDisk()
         .then((res: any) => { if (scope.active) onDiskRead(res); })
         .catch(() => { /* keep the disk string already in hand */ });
     } else {
@@ -577,6 +584,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // FULL_READ_MAX_BYTES. Must stay above the early returns below (rules of hooks).
   const loadFull = useCallback(() => {
     const scope = readScope.current;
+    wholeFileRef.current = fileKey;
     // Only the current file's read speaks; an orphan answer is not a failure.
     Promise.resolve(window.claude.artifacts.get(projectRoot, artifact.id, { full: true }))
       .then((res: any) => {
@@ -584,7 +592,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         if (res && res.ok === false && !res.orphan) { announceFailed('load the whole file', res.error); return; }
         if (onDiskRead) onDiskRead(res);
       }, (e: unknown) => { if (scope.active) announceFailed('load the whole file', e); });
-  }, [projectRoot, artifact.id, onDiskRead]);
+  }, [projectRoot, artifact.id, onDiskRead, fileKey]);
 
   // Expose edit control to the host header (SessionDrawer).
   useImperativeHandle(ref, () => ({
