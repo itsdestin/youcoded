@@ -29,7 +29,7 @@ import { useRemeasureOnFontOrWidth } from '../hooks/use-remeasure-on-font-or-wid
 import { useNativeStartup } from '../hooks/use-native-startup';
 import { getNativeStartup } from '../state/native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
-import { useVoiceInput } from '../hooks/useVoiceInput';
+import { useComposerVoice } from './composer/use-composer-voice';
 import { useComposerRecording } from '../recording/useComposerRecording';
 import { RecordingStrip } from '../recording/RecordingStrip';
 import { usePopupOpen } from '../hooks/use-esc-close';
@@ -196,118 +196,17 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const attachmentsRef = useRef(attachments); // Stable listeners read the current files.
   attachmentsRef.current = attachments;
 
-  // Voice prompting (deck 2026-09-05). The draft stays the one source of truth:
-  // `text` holds what was typed plus the words the engine has SETTLED on;
-  // `voiceTail` is the engine's newest few words, still liable to change, drawn
-  // grey in the mirror layer and appended to the textarea value so both layers
-  // measure the same height (Q-2: "the newest few in grey until they settle").
-  // `voiceBaseRef` is the draft as it stood when the mic opened — every partial
-  // replaces everything after it, so a rewritten word never leaves a stale copy.
-  const [voiceTail, setVoiceTail] = useState('');
-  const voiceBaseRef = useRef('');
   const textRef = useRef('');
-  const voice = useVoiceInput({
-    onPartial: (committed, tail) => {
-      setText(voiceBaseRef.current + committed);
-      setVoiceTail(tail ? (committed ? ' ' : '') + tail : '');
-    },
-    onFinal: (final) => {
-      setVoiceTail('');
-      // Q-4: the text waits in the box with the caret at the end — nothing is
-      // sent until the user presses Send.
-      const next = voiceBaseRef.current + final + (final ? ' ' : '');
-      setText(next);
-      requestAnimationFrame(() => {
-        const el = inputRef.current;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(next.length, next.length);
-      });
-    },
-  });
-  const startVoice = useCallback(() => {
-    // The textarea is the truth here, not React state: a keystroke from a
-    // fraction of a second ago may not have reached state yet. (There is no
-    // space to take back — a space bar held for the walkie-talkie never types
-    // one in the first place. See the gesture note below.)
-    const cur = inputRef.current?.value ?? textRef.current;
-    // Dictation continues the draft: a typed half-sentence keeps its place and
-    // the spoken words follow after one space.
-    voiceBaseRef.current = cur.trim() ? cur.replace(/\s*$/, ' ') : '';
-    setText(voiceBaseRef.current);
-    void voice.start();
-  }, [voice.start]); // eslint-disable-line react-hooks/exhaustive-deps -- reads the draft through the textarea on purpose
-  // Q-3 note (Destin): "press and hold the spacebar in a bare input box for
-  // walkie-talkie mode" — since widened to any box, with or without text.
-  //
-  // WHY: defer one space until release/another key; a mature hold starts dictation.
-  // Track the hold ourselves: Linux Electron does not reliably mark event.repeat.
-  // Commit before the next character so fast typing cannot reorder its space.
-  const SPACE_HOLD_MS = 350;
-  const spaceHoldTimer = useRef<number | null>(null);
-  const spaceHeld = useRef(false);
-  /** Type the space a pending hold swallowed, at the caret. */
-  const commitPendingSpace = useCallback(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    const at = el.selectionStart ?? el.value.length;
-    const to = el.selectionEnd ?? at;
-    // WHY: insert the space and place the caret before the browser inserts
-    // the next character; a deferred frame can overwrite newer input's caret.
-    el.setRangeText(' ', at, to, 'end');
-    setText(el.value);
-  }, []);
-  /** Call off the countdown; answers whether one was actually running. */
-  const cancelSpaceHold = useCallback(() => {
-    if (spaceHoldTimer.current === null) return false;
-    window.clearTimeout(spaceHoldTimer.current);
-    spaceHoldTimer.current = null;
-    return true;
-  }, []);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const {
+    voice, voiceTail, setVoiceTail, voiceBaseRef, startVoice, voiceListening, voiceListeningRef, voiceStopRef, voicePhaseRef, voiceCancelRef,
+    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp,
+  } = useComposerVoice({ setText, textRef, inputRef });
+  // Where the listening feedback lives (see VoiceStyle).
+  const voiceStyle = useContext(VoiceStyleContext);
   // Recordings (card 267 task 10): the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
   const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
   const recording = rec.phase !== 'idle';
-  const voiceCanStart = voice.supported && voice.readiness?.state === 'ready' && voice.phase === 'idle';
-  // Round-2 alternatives for WHERE the listening feedback lives (see VoiceStyle).
-  const voiceStyle = useContext(VoiceStyleContext);
-  const voiceListening = voice.phase === 'listening';
-  // Read by the window-level key handler further down, which is installed once
-  // and must not be torn down and rebuilt every time the mic's phase changes.
-  const voiceListeningRef = useRef(false);
-  voiceListeningRef.current = voiceListening;
-  const voiceStopRef = useRef(voice.stop);
-  voiceStopRef.current = voice.stop;
-  // Read by `send`, which cannot depend on them without rebuilding on every
-  // partial — the same reason voiceListeningRef exists.
-  const voicePhaseRef = useRef(voice.phase);
-  voicePhaseRef.current = voice.phase;
-  const voiceCancelRef = useRef(voice.cancel);
-  voiceCancelRef.current = voice.cancel;
-
-  // Let go of the walkie-talkie, whatever the reason.
-  //
-  // WHY this is not simply "on key-up": the hold has TWO stages, and both can
-  // leak. For the first quarter second nothing is listening yet — only a timer
-  // is counting down — and if the user alt-tabs in that window the timer still
-  // fires, the microphone opens with the app in the background, and no key-up
-  // ever arrives to close it. After that quarter second the microphone IS open,
-  // and the same alt-tab would leave it open until the two-second silence stop
-  // drops whatever the room said into the message box. So losing the box (or
-  // the window, or the whole tab) cancels the countdown AND closes the mic.
-  const releaseSpaceHold = useCallback(() => {
-    if (spaceHoldTimer.current !== null) { window.clearTimeout(spaceHoldTimer.current); spaceHoldTimer.current = null; }
-    if (spaceHeld.current) { spaceHeld.current = false; void voice.stop(); }
-  }, [voice.stop]); // eslint-disable-line react-hooks/exhaustive-deps -- voice.stop is the only member read
-  useEffect(() => {
-    const onVisibility = () => { if (document.visibilityState === 'hidden') releaseSpaceHold(); };
-    window.addEventListener('blur', releaseSpaceHold);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.removeEventListener('blur', releaseSpaceHold);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [releaseSpaceHold]);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   // The message box's scroll fade (2026-10-15, the one-fade pass; guide: "grows to three
   // lines, then scrolls under a fade") is CSS on the text's wrapper below, not on the textarea:
@@ -620,7 +519,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         // a system setting that can be longer, or switched off entirely. On such
         // a machine a walkie-talkie dictation would have been cut off silently,
         // three-quarters of a second in. Found reviewing T9, 2026-09-05.
-        if (spaceHeld.current || spaceHoldTimer.current !== null) return;
+        if (holdingSpace()) return;
         if (lastPointerWasTouch.current) return;
         if (document.activeElement === el) el.blur();
       }, 750);
@@ -1414,34 +1313,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   }
                 }
               }
-              // Hold Space anywhere in the box = walkie-talkie (see spaceHoldTimer).
-              if (e.key === ' ' && !minimal) {
-                // Already talking: the space bar belongs to the microphone.
-                if (spaceHeld.current) { e.preventDefault(); return; }
-                // A hold is already counting down, so this is the keyboard
-                // repeating itself — swallowed WITHOUT asking the event whether
-                // it is a repeat, which is the question that made this a gamble.
-                if (spaceHoldTimer.current !== null) { e.preventDefault(); return; }
-                if (voiceCanStart) {
-                  // Type nothing yet. Either the hold matures and this was never
-                  // meant to be a space, or it does not and the space goes in
-                  // below — in the right place, exactly once.
-                  e.preventDefault();
-                  spaceHoldTimer.current = window.setTimeout(() => {
-                    spaceHoldTimer.current = null;
-                    spaceHeld.current = true;
-                    startVoice();
-                  }, SPACE_HOLD_MS);
-                  return;
-                }
-              }
-              // Any other key while a hold is counting down means the user was
-              // typing, not reaching for the microphone. The swallowed space goes
-              // in BEFORE this key does.
-              if (spaceHoldTimer.current !== null && e.key !== ' ') {
-                cancelSpaceHold();
-                commitPendingSpace();
-              }
+              // Hold Space anywhere in the box = walkie-talkie.
+              if (e.key === ' ' && !minimal && onSpaceKeyDown(e)) return;
+              onOtherKeyDown(e);
               // Enter sends, Shift+Enter inserts newline
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -1484,14 +1358,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                 }
               }
             }}
-            onKeyUp={(e) => {
-              if (e.key !== ' ') return;
-              // Let go before the hold matured: that was a space, not a walkie-
-              // talkie. This is the only place a held space ever becomes text.
-              const wasPending = cancelSpaceHold();
-              releaseSpaceHold();
-              if (wasPending) commitPendingSpace();
-            }}
+            onKeyUp={onSpaceKeyUp}
             // The box losing focus mid-hold ends the hold too — see
             // releaseSpaceHold. (The idle-unfocus timer below cannot trip this:
             // a held key repeats, and every repeat resets that timer.)
