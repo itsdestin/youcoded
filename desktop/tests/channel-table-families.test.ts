@@ -414,7 +414,7 @@ describe('skills: install and uninstall keep working from a phone, and a bundled
 describe('first-run: the wizard channels reach whichever manager main.ts bound', () => {
   const ctx: any = { door: 'desktop', runtime: null, broadcast: () => {} };
   const run = (name: string, payload?: unknown) => CHANNEL_TABLE.find((d) => d.name === name)!.handler(payload, ctx);
-  const manager = () => ({ retry: vi.fn(async () => {}), handleOAuthLogin: vi.fn(async () => {}), handleChatGptLogin: vi.fn(async () => {}), handleApiKeySubmit: vi.fn(async () => {}), cancelAuth: vi.fn(async () => {}), getState: vi.fn(() => ({ currentStep: 'AUTHENTICATE' })) });
+  const manager = () => ({ retry: vi.fn(async () => {}), handleOAuthLogin: vi.fn(async () => {}), handleChatGptLogin: vi.fn(async () => {}), cancelAuth: vi.fn(async () => {}), getState: vi.fn(() => ({ currentStep: 'AUTHENTICATE' })) });
   it('with no manager bound, state says COMPLETE and connect-local-app says setup is not running', async () => {
     bindFirstRunManager({ getManager: () => null, getState: () => ({ currentStep: 'COMPLETE' }), chatgptAuth: null });
     expect(await run('first-run:state')).toEqual({ currentStep: 'COMPLETE' });

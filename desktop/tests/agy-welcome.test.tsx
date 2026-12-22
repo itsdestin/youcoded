@@ -23,7 +23,7 @@ const online = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('../src/main/network-check', () => ({ checkInternet: online }));
 vi.mock('../src/main/prerequisite-installer', () => ({
   detectNode: vi.fn(), detectGit: vi.fn(), detectClaude: vi.fn(), detectAuth: vi.fn(), installNode: vi.fn(), installGit: vi.fn(), installClaude: vi.fn(),
-  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), submitApiKey: vi.fn(), checkDiskSpace: vi.fn(),
+  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), checkDiskSpace: vi.fn(),
 }));
 
 import { FirstRunManager, setupIsUsable, type AntigravitySignInAuth } from '../src/main/first-run';
