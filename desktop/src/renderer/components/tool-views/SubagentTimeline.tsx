@@ -184,14 +184,9 @@ function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { 
   );
 }
 
-// WHY (perf, Task 10): memoised so a click that toggles ONE row's `expanded`
-// doesn't re-render every other row in a dense (20+ tool call) subagent — the
-// bug the surrounding contentVisibility:auto trick doesn't cover (that only
-// cheapens PAINT of off-screen rows; the React re-render still ran). `id` +
-// `toggle` replace a pre-bound `onToggle` closure specifically so default
-// memo comparison sees stable props: `toggle` never changes identity
-// (useCallback, empty deps) and `id` is a primitive, so an untouched row's
-// props are unchanged and React skips it entirely.
+// Memoised so toggling ONE row's `expanded` doesn't re-render every row of a dense subagent (contentVisibility:auto
+// only cheapens paint). `id` + `toggle` instead of a bound `onToggle` keep props stable: `toggle` never changes
+// identity and `id` is a primitive.
 const SubagentToolRow = memo(function SubagentToolRow({
   segment, expanded, id, toggle, separatorAbove, sessionId, specialistName, suppressAsk,
 }: {

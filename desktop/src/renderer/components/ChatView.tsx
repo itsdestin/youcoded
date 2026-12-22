@@ -90,13 +90,9 @@ interface Props {
   onSwitchProviders?: () => void;
   /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */
   accountLinks?: boolean;
-  // Task 12 (docked strip, replaces Task 11's UserMessage-bubble affordances):
-  // App owns the native:queue-remove invoke, the QUEUED_MESSAGE_REMOVED
-  // dispatch, the toast state, and the input-bar ref the Edit flow refills —
-  // none of which ChatView/QueuedMessagesStrip have access to, so these are
-  // threaded straight through to the strip. sessionId is explicit (not
-  // closed over) because App wires ONE pair of handlers shared across every
-  // session's ChatView instance.
+  // App owns the native:queue-remove invoke, the QUEUED_MESSAGE_REMOVED dispatch, the toast and the input-bar ref
+  // the Edit flow refills, so they are threaded straight to the strip. sessionId is explicit because App wires ONE
+  // pair of handlers shared by every session's ChatView.
   onCancelQueued?: (sessionId: string, queueId: string) => void;
   onEditQueued?: (sessionId: string, queueId: string, text: string) => void;
   onSendQueuedNow?: (sessionId: string, queueId: string) => void;
@@ -796,14 +792,10 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         contentVisibility: sessionActive ? 'visible' : 'hidden',
       }}
     >
-      {/* framed-shell: horizontal flex row holding the chat pane + optional
-          Session Drawer. The frame-edge strips are filled with --panel so the
-          chat area reads as inset inside header/status-bar chrome (Task 6.2).
-          Floating themes suppress the edge fill via [data-theme-layout] on <html>.
-          projectRoot/projectId/projectName are stubbed with empty strings — these
-          are only needed by the drawer's artifacts.save IPC call and will be
-          resolved in a later task when session metadata is threaded to ChatView. */}
-      {/* drawer-open modifier collapses chat pane on narrow screens (Task 6.3) */}
+      {/* framed-shell: the chat pane + optional Session Drawer in a row. The --panel frame-edge strips make the chat
+          read as inset inside the chrome; floating themes suppress the fill via [data-theme-layout] on <html>.
+          projectRoot/projectId/projectName are stubbed empty: only the drawer's artifacts.save needs them. */}
+      {/* The drawer-open modifier collapses the chat pane on narrow screens. */}
       <div className={`framed-shell${rightPaneOpen ? ' drawer-open' : ''}${(drawerExpanded && !gameOpen) || (gameOpen && sidePaneExpanded) ? ' drawer-expanded' : ''}`}>
         <div className="frame-edge" />
         <div className="chat-pane">
@@ -820,15 +812,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               Start a conversation with {assistantName(provider)}
             </div>
           )}
-          {/* Chat-history find bar — sibling of (not inside) the scroll/content
-              container so its own text isn't matched. Its own ROW above the
-              messages, like a browser's (P-14, Destin 2026-08-27): the old
-              floating card (right-3, just under the header) sat on top of the
-              first right-aligned user message and hid the end of it. In flow
-              here, .chat-pane (a flex column, globals.css) lets the scroll
-              container below take the remaining height, so the messages shift
-              down while the bar is open and back when it closes. `.find-row`'s
-              top margin clears the overlaid header (globals.css). */}
+          {/* Chat-history find bar: a sibling of the scroll container so its own text isn't matched, in its own ROW
+              above the messages so it never covers one. .chat-pane (a flex column) lets the scroller take the rest;
+              `.find-row`'s top margin clears the overlaid header. */}
           {findOpen && (
             <ChatFindBar
               state={state}
@@ -845,19 +831,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               onClose={() => setFindOpen(false)}
             />
           )}
-          {/* flex-1 min-h-0 (was h-full): with the find row in flow above it,
-              h-full would overflow the pane by the row's height and clip the
-              last message under the input bar. chat-scroll--below-find-row
-              drops the header-clearing padding-top while the row is open —
-              the content no longer starts under the header, it starts under
-              the row.
-              NO .scroll-mask here — a deliberate exception to the one scroll fade (listed in
-              tests/scroll-mask.test.ts): a mask makes the scroller a backdrop root,
-              and every frosted bubble inside would stop blurring the wallpaper. In the Minimalist
-              (float) layout the transcript's edge fade is ChatEdgeFade, a masked copy of the
-              wallpaper laid OVER this scroller (pinned by float-chrome-pops.test.ts); the framed
-              layouts cut messages at the frame's edge and have no fade yet — an open question for
-              Destin, not decided here. */}
+          {/* flex-1 min-h-0, not h-full: with the find row above, h-full would clip the last message under the input
+              bar. chat-scroll--below-find-row drops the header-clearing padding while the row is open.
+              NO .scroll-mask here, a deliberate exception (tests/scroll-mask.test.ts): a mask makes the scroller a
+              backdrop root and frosted bubbles would stop blurring the wallpaper. In the float layout the edge fade
+              is ChatEdgeFade, laid OVER this scroller; framed layouts have no fade. */}
           <div ref={scrollContainerRef} className={`chat-scroll flex-1 min-h-0 overflow-y-auto${findOpen ? ' chat-scroll--below-find-row' : ''}`}>
            {/* The arrival class is on the CONTENT wrapper, not the scroller:
                animating transform on the scroll container would make it a
@@ -1005,11 +983,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     onOpenProviderSettings={onOpenProviderSettings}
                     onSwitchProviders={onSwitchProviders}
                     accountLinks={accountLinks}
-                    // Stalled card only. Retry re-runs the PARKED STEP — it is
-                    // deliberately NOT sendNativeMessage, which sends a new user
-                    // message and would fork the conversation mid-turn.
-                    // An ENDED turn's Try again (error-card.questions#Q-1) runs the
-                    // model again on the history as it stands — never a new message.
+                    // Stalled card only. Retry re-runs the PARKED STEP, deliberately not sendNativeMessage, which
+                    // would fork the conversation mid-turn. An ENDED turn's Try again runs the model again on the
+                    // history as it stands, never a new message.
                     onRetry={state.attentionState === 'stalled'
                       ? () => window.claude.native.retry(sessionId)
                       : state.attentionState === 'error' && provider === 'native'
@@ -1024,8 +1000,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                   />
                 );
               }
-              // error-card.questions#Q-6: the newest turn stopped at its step limit
-              // and nothing is running → Keep going continues the same task.
+              // The newest turn stopped at its step limit and nothing is running: Keep going continues the task.
               const lastEntry = state.timeline[state.timeline.length - 1];
               const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
               if (provider === 'native' && !state.isThinking && canKeepGoing(lastTurn?.stopReason)) {
@@ -1045,18 +1020,10 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         )}
            </div>
           </div>
-          {/* Task 12: docked strip for queued messages — a sibling of
-              .chat-scroll (NOT inside it), so it neither scrolls with the
-              timeline nor lives in the outer absolute ChatView container
-              (where jump-to-bottom floats). .chat-pane is `position: relative`, so this
-              anchors to ITS bottom edge via the same --bottom-chrome-height
-              offset those two floating elements use to clear the real
-              InputBar (which lives outside ChatView — see App.tsx's
-              chrome-wrapper--bottom). DOM choice documented per the task
-              brief: ChatView's scroll container's PARENT. Review fix: ref
-              feeds the --queued-strip-height measurement effect above (that
-              var is published on chatRootRef, NOT .chat-pane — see the WHY
-              comment there for why .chat-pane doesn't work for this). */}
+          {/* Docked strip for queued messages: a sibling of .chat-scroll, NOT inside it, so it neither scrolls with
+              the timeline nor sits where jump-to-bottom floats. .chat-pane is `position: relative`, so it anchors to
+              its bottom via --bottom-chrome-height. The ref feeds the --queued-strip-height measurement above
+              (published on chatRootRef, see the WHY there). */}
           <QueuedMessagesStrip
             ref={queuedStripRef}
             queuedMessages={state.queuedMessages}

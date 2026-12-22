@@ -768,13 +768,13 @@ export class FirstRunManager extends EventEmitter {
 
   private advanceTo(step: FirstRunStep): void {
     this.state.currentStep = step;
-    // Setup staircase (analytics deck U-2): sent once per fresh install, ever.
+    // Setup staircase: sent once per fresh install, ever.
     if (step === 'COMPLETE') {
       noteMilestone('setup_done');
       // Also written here so one damaged state file cannot re-run setup on a working install.
       void markSetupCompleted();
     }
-    // Card #374: reached the sign-in choices (everything before it installed or was skipped).
+    // Reached the sign-in choices (everything before it installed or was skipped).
     if (step === 'AUTHENTICATE') noteMilestone('setup_signin');
     this.saveState();
     this.emitState();

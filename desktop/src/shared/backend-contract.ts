@@ -1097,7 +1097,7 @@ interface ClaudeApi {
     // unchosen install is whether this build is itself a pre-release.
     getBetaChannel: () => Promise<UpdateBetaChannelState>;
     setBetaChannel: (enabled: boolean) => Promise<UpdateBetaChannelState>;
-    // "Install updates automatically" (#183). `supported:false` where there is no in-app updater.
+    // "Install updates automatically". `supported:false` where there is no in-app updater.
     getAutoInstall: () => Promise<UpdateAutoInstallState>;
     setAutoInstall: (enabled: boolean) => Promise<UpdateAutoInstallState>;
     // Restart to update (#183 T3): asks about open chats, installs at exit, reopens. Desktop only.

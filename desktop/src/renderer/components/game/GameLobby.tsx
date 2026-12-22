@@ -93,7 +93,7 @@ function ErrorScreen({ connection }: { connection: GameConnection }) {
         moreActions={more}
         busy={retrying}
         onRetry={handleRetry}
-        // The machine detail under Details, inside the box (popup-cards-8#Q-1: Details sits inside the error box, everywhere).
+        // The machine detail under Details, inside the error box.
         details={detail ?? undefined}
       />
     </div>
@@ -224,8 +224,8 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
   );
 }
 
-/** Challenge only when the friend has a live presence entry. FILLED on purpose (owner-decided), overriding "one
- *  filled button per view". */
+/** Challenge only when the friend has a live presence entry. FILLED on purpose, overriding "one filled button per
+ *  view". */
 function ChallengeButton({ onClick }: { onClick: () => void }) {
   return <Button size="sm" onClick={onClick} className="shrink-0">Challenge</Button>;
 }

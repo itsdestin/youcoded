@@ -54,10 +54,8 @@ export function WidgetConfigPopup({ open, onClose, visible, toggle, relevance }:
           "No flex-1" workaround is gone too: that was needed because its body
           was a bare scrolling div with no min-height:0, which Dialog's body
           supplies. */}
-      {/* WHY no line under the title, and an "Always on" section instead (final-fixes#PR-7d,
-          Destin: "remove subheader under status bar widgets, add a new "always on" section with
-          model, permission, tag/not, etc lines with on but greyed toggles that can't be
-          disabled"; popup-cards-1#PC-2 kept other popups' lines but not this one). */}
+      {/* No line under the title; an "Always on" section (model, permission, tag/note…) with greyed, locked-on
+          toggles instead. */}
       <Dialog screen="chat/status-bar" open onClose={onClose} title="Status bar widgets" size="panel">
         {/* Labelled cards with each description's first sentence as a visible hint; switches on the right, like
             Settings. */}

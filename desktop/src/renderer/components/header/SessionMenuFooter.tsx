@@ -64,16 +64,10 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
             />
           </div>
         )}
-        {/* Skip-permissions sessions get the FILLED danger variant (spec §11,
-            change 62 — Destin's call). Known and accepted consequence: this now
-            looks identical to "Remove project". Filled red in this app means
-            "stop and read this", not strictly "this destroys something"; the
-            outline variant is the confirm-y tier. Don't downgrade this to
-            danger-outline for consistency — that was considered and rejected.
-            Was raw bg-[#DD4444]/[#E55555] + text-white; the token pair carries
-            an engine-derived label color so a pale community red can't go
-            white-on-pink. The non-dangerous branch also gains a real hover
-            (it was hover:bg-accent over bg-accent — inert; change 75). */}
+        {/* Skip-permissions sessions get the FILLED danger variant, so this looks identical to "Remove project":
+            filled red means "stop and read this", not strictly "destroys something". Don't downgrade to
+            danger-outline (the confirm-y tier) for consistency. The token pair carries an engine-derived label
+            colour so a pale community red can't go white-on-pink. */}
         <Button
           variant={willSkip ? 'danger' : 'primary'}
           size="lg"

@@ -358,14 +358,9 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           ) : (
             // Browse mode: sticky category chip row + two flat sections
             <>
-              {/* Sticky filter chip row — category filters + favorites-only toggle.
-                  P-9 #1 (2026-08-27): every pill is the shared <FilterChip> — the
-                  same control as the Marketplace's Vibe/Meta chips (text-sm,
-                  px-3 py-1). The old hand-rolled chips were 12px, the only
-                  filter pills in the app that small. Favorites-only now sits
-                  right after the last category (no ml-auto) and lights up like
-                  any other applied filter — its ★ is what marks it as different,
-                  not a third "on" colour. The row is a few px taller; expected. */}
+              {/* Sticky filter chip row: category filters + favorites-only toggle. Every pill is the shared
+                  <FilterChip>, as in the Marketplace; favorites-only sits after the last category and lights like any
+                  applied filter (its ★ marks it). */}
               <div className="sticky top-0 z-10 bg-panel px-2 py-1.5 border-b border-edge-dim flex flex-wrap gap-1.5">
                 {categoryChips.map((c) => (
                   <FilterChip

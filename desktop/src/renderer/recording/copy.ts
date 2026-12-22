@@ -1,6 +1,7 @@
-// How a recording is told to the model and recognised in the chat (card 267 task 10, design §10). Pure.
+// How a recording is told to the model and recognised in the chat. Pure.
 //
-// §10: "Audio-capable models get the WAV; others (Claude Code included) get the built-in speech-to-text's written copy; the recording stays in the message."
+// Audio-capable models get the WAV; others (Claude Code included) get the built-in speech-to-text's written copy;
+// the recording stays in the message.
 
 /** The files the recorder makes (main/media/recording-store.ts). WHY the name and the folder are both checked: a chat message can carry any path, and only a
  *  file the app itself named, in the folder the app keeps recordings in, is drawn as a sound. */

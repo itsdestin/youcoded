@@ -258,7 +258,7 @@ export function registerIpcHandlers(
     onAttention: (id, state) => { onMainAttention?.(id, state); }, // Host readings fill the same tray/badge cache even with no window.
     onQueueInputReady: id => claudeQueues?.wake(id),
     onInputBlocked: (id, blocked) => { sessionManager.setInputBlocked(id, blocked); }, // WHY: main reads the terminal itself now (master's window reported this over a channel)
-    // The held-message card names the sender by your title (deck cc-workflows-messaging A-7).
+    // The held-message card names the sender by your title.
     peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
   claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'));
@@ -943,7 +943,7 @@ export function registerIpcHandlers(
 
   // (lastModelSeen — last model id written per CLAUDE session id — lives in session-state.ts.)
 
-  // A running workflow's progress (deck cc-workflows-messaging A-4): a live fact, so the computer and a phone draw the same steps.
+  // A running workflow's progress: a live fact, so the computer and a phone draw the same steps.
   transcriptWatcher.on('workflow-progress', (sessionId: string, toolUseId: string, progress: import('../shared/workflow-plan').WorkflowProgress) => {
     liveFacts.workflow(sessionId, toolUseId, progress);
   });

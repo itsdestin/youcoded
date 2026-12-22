@@ -1,5 +1,5 @@
-// The band above the message box while a recording is made (card 267 task 10): the same band voice typing uses, worded "Recording", with Cancel beside Stop;
-// after Stop it says it is saving.
+// The band above the message box while a recording is made: the same band voice typing uses, worded "Recording",
+// with Cancel beside Stop; after Stop it says it is saving.
 import { useEffect } from 'react';
 import { StatusStrip } from '../components/ui/StatusStrip';
 import { Button } from '../components/ui/Button';

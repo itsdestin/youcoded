@@ -195,8 +195,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
       <div className="px-3 pt-2.5 pb-2 space-y-1.5">
         <div className="flex items-baseline gap-2 min-w-0">
           <div className="min-w-0 flex-1 text-2xs text-fg-muted leading-snug">
-            {/* The name is the link to the card — dotted underline says "out-link"
-                (Destin, round 7); no separate Show-in-chat button. */}
+            {/* The name is the link to the card (dotted underline says out-link); no separate Show-in-chat button. */}
             {/* A helper whose card is not loaded has nowhere to jump to, so its name is plain text, not a dead link. */}
             {h.parked ? <span className="text-sm font-semibold text-fg">{run.title}</span> : (
             <Tooltip text="Show this helper's card in the conversation">
@@ -228,14 +227,12 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
         </div>
         {run.description && <div className="text-xs text-fg-2">{run.description}</div>}
         <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} canResume={canResume} waiting={h.waiting} />
-        {/* The chat card's own Briefing / Activity / Report sections, verbatim
-            (Destin, round 9: one representation of a helper's work). Ask
-            buttons inside Activity are suppressed — the band below has them. */}
+        {/* The chat card's own Briefing / Activity / Report sections (one representation of a helper's work). Ask
+            buttons inside Activity are suppressed: the band below has them. */}
         <AgentSections tool={tool} sessionId={sessionId} suppressAsk accordion />
       </div>
 
-      {/* At the card's foot, after Briefing and Activity (specialist-ask-choice#SA-1;
-          the top placement was not chosen). */}
+      {/* At the card's foot, after Briefing and Activity. */}
       {asks.length > 0 && <div className="px-3 pb-3 space-y-2">{asks}</div>}
     </div>
   );

@@ -376,7 +376,7 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
     // A quit already settled any pending prompt and will end every session, so ask nothing.
     shuttingDown: () => !!shuttingDown,
     refuseForUnsaved: () => refuseCloseForUnsaved(win),
-    syncJournals: () => (getOfficeSessions()?.hasFor(win.webContents.id) ? syncJournals(win.webContents) : null), // Office edits to the recovery journal first (≤1.5 s, Task 8 fix round 1)
+    syncJournals: () => (getOfficeSessions()?.hasFor(win.webContents.id) ? syncJournals(win.webContents) : null), // Office edits to the recovery journal first (≤1.5 s)
     sessionIds: () => windowRegistry.sessionsForWindow(wid),
     ask: async (count) => {
       if (!canDeliverToRenderer(win.webContents)) {
@@ -435,7 +435,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   const ipcWiring = registerIpcHandlers(ipcMain, sessionManager, mainWindow, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     conversationLeases.wiring, nativeRuntime, welcomeBackStore);
   cleanupIpcHandlers = ipcWiring.cleanup;
-  watchUnsavedEdits(); // unsaved files refuse a quit before teardown (unsaved-quit.ts, fix rounds 9–10)
+  watchUnsavedEdits(); // unsaved files refuse a quit before teardown (unsaved-quit.ts)
   cancelWindowHandoffs = (id) => ipcWiring.handoffAttempts?.cancelOwner(`window:${id}`);
   const hasUsableProvider = ipcWiring.hasUsableProvider;
 
@@ -833,7 +833,7 @@ app.on('before-quit', (e) => {
   }
   peekUpdateService()?.refreshBrake(); // a quit begins: have a fresh "release not pulled" answer ready
   e.preventDefault(); // Unsaved files first: their list shows before any teardown (unsaved-quit.ts).
-  void gatedQuit({ // app-restart.ts: also carries a pending restart through the gate (fix round 6, I-B)
+  void gatedQuit({ // app-restart.ts: also carries a pending restart through the gate
     gate: () => !refuseQuitForUnsaved(),
     shutdown: () => shutdownApp(),
     quitInstallAllowed: () => !systemShutdown && !!peekUpdateService()?.quitInstallEligible(),

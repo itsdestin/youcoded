@@ -307,7 +307,7 @@ export function ProjectView(props: ProjectViewProps) {
     let cancelled = false;
     // The loaded flag is NOT reset per open: the last list stays until replaced, or it flickers.
     setIndexFailed(false);
-    // Phase 1: the fast list, so a project is selected without waiting on disk scans.
+    // First the fast list, so a project is selected without waiting on disk scans.
     window.claude.artifacts.listProjectsIndex().then((res: any) => {
       if (cancelled) return;
       // A refused read must show, not leave "Select a project".
@@ -318,7 +318,7 @@ export function ProjectView(props: ProjectViewProps) {
       // one browsed.
       setActiveProject(matchProjectByPath(res.projects, activeCwdRef.current)
         ?? (res.projects.length > 0 ? res.projects[0] : null));
-      // Phase 2: file and conversation counts merge in when ready.
+      // Then file and conversation counts merge in when ready.
       (window.claude as any).artifacts.listProjectsIndex({ withCounts: true }).then((res2: any) => {
         if (cancelled || !res2?.ok) return;
         setProjects(res2.projects);

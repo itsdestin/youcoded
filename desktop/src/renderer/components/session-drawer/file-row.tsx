@@ -16,11 +16,8 @@ interface ListItemProps {
   // WHY: the row's word/timestamp describe what THIS session did to the file,
   // not the record's whole history — see statusInfo/lastModifiedInSession.
   sessionId: string;
-  // Task 12: id-taking instead of a bound closure — the SAME function on
-  // every row (see `rowActions`/onSelectId/onRemoveId in SessionDrawer)
-  // so this component's React.memo wrapper can bail out on unaffected rows.
-  // A skipped render still calls the CURRENT behaviour: the handler reads it
-  // through a ref, not through this prop's closure.
+  // Id-taking, not a bound closure: the SAME function on every row (see SessionDrawer's rowActions) so React.memo
+  // can skip unaffected rows. A skipped row still calls the current behaviour, read through a ref.
   onSelectId: (id: string) => void;
   onRemoveId: (id: string) => void;
 }
@@ -76,16 +73,9 @@ function ArtifactListItemImpl({ artifact, projectRoot, isActive, isDeleted, sess
   );
 }
 
-// Task 12 ("Side drawer rows memoised"): default shallow compare is safe
-// because every prop is DATA — projectRoot (stable), artifact (same object
-// across a `listedArtifacts` recompute: filter/slice/sort never clone
-// elements — see the useMemo above), isActive/isDeleted (primitives,
-// `===` per row), sessionId (this drawer's own session, constant while it
-// draws one session's list) — or the ONE stable onSelectId/onRemoveId pair
-// every row shares. Before this, `onSelect`/`onRemove` were fresh closures
-// built inside the `.map()` on every SessionDrawer render (a keystroke in
-// the search box included), so every row redrew regardless of whether ITS
-// data had changed.
+// Default shallow compare is safe: every prop is DATA (projectRoot, artifact — filter/slice/sort never clone —,
+// isActive/isDeleted, sessionId) or the one stable onSelectId/onRemoveId pair. Fresh per-row closures would
+// redraw every row on each SessionDrawer render, a search keystroke included.
 export const ArtifactListItem = React.memo(ArtifactListItemImpl);
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -150,5 +140,5 @@ export function extOf(fileName: string): string {
 // 8.4 MB. Measuring the string would state the wrong size with total confidence.
 export function formatSize(content: string, sizeBytes?: number): string {
   const bytes = sizeBytes ?? new Blob([content]).size;
-  return formatBytes(bytes); // 1000-based (card #143, Destin 2026-11-12)
+  return formatBytes(bytes); // 1000-based
 }

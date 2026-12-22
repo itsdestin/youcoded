@@ -20,7 +20,7 @@ export const NotifyUserTool = defineTool({
   async execute(args) { return { text: notifyReply(args.label) }; },
 });
 
-/** Attach it only for the main assistant on a model that does not run on this computer (deck e2-R-1, e2-R-4). Run on every step like the
+/** Attach it only for the main assistant on a model that does not run on this computer. Run on every step like the
  *  Browser's: a model switch can go either way. */
 export function syncNotifyTool(toolByName: Map<string, NativeTool>, wanted: boolean): void {
   if (!wanted) toolByName.delete(NOTIFY_USER_TOOL);

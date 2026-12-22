@@ -20,7 +20,7 @@ export function isNotifyUserToolName(name: string): boolean {
 /** The session list's status pill holds about three words; anything longer is cut with an ellipsis rather than stretching the row. */
 const NOTIFY_LABEL_MAX = 24;
 
-/** Fixed words for the red kind (deck e1-Q-4: "Red, labelled Needs your answer"), so red always reads the same. */
+/** Fixed words for the red kind, so red always reads the same. */
 export const NEEDS_ANSWER_LABEL = 'Needs your answer';
 
 /** `needsAnswer` = the assistant said it cannot go on. Whether the light is really RED is the app's decision: only once everything stopped. */

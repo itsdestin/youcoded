@@ -128,11 +128,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // this memoized card does not re-render on every session update).
   const taskTargetId = tool.toolName === 'Task' ? asString(tool.input.task_id) : '';
   const taskTarget = useSpecialistRunByChild(sessionId, taskTargetId || undefined);
-  // Task 10: same lookup TaskConsentBlock uses, so the Always-allow gate
-  // below and the consent envelope above never disagree about whether this
-  // hire is a built-in. Hooks can't be called conditionally, so this runs
-  // for every card — `agent` is '' for anything that isn't an untargeted
-  // Task hire, and useSpecialistDefinition('') returns undefined for free.
+  // The same lookup as TaskConsentBlock, so the Always-allow gate and the consent envelope never disagree about a
+  // built-in. Hooks can't be conditional, so it runs for every card: `agent` is '' unless it is an untargeted Task
+  // hire, and useSpecialistDefinition('') returns undefined for free.
   const hireAgent = tool.toolName === 'Task' && !taskTargetId ? asString(tool.input.agent) : '';
   // cwd is gated like agentId: passing it for every card forces a per-project specialists.list() disk read off
   // the first tool card of any kind, and every card then re-renders on that cache entry (the roster hook is
@@ -142,8 +140,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // the helper or command it acts on — look up that one name (a narrow selector; every
   // other card has no target and subscribes to nothing).
   const targetLabel = useBackgroundTarget(sessionId, managementTargetId(tool.toolName, tool.input));
-  // A message to another of your sessions: your title for it and what became of it (deck cc-workflows-messaging A-7, A-8).
-  // Subscribes to nothing on any other card.
+  // A message to another of your sessions: your title for it and what became of it. Subscribes to nothing on any
+  // other card.
   const peer = usePeerMessage(sessionId, tool);
   const display: { label: string; detail: React.ReactNode } = ask ? { label: ask.label, detail: ask.detail ?? '' }
     // WHY the plain wording: a server can give its tool the name of one of the app's own, whose wording would then say something else
@@ -394,7 +392,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             // card's copy moves. A file-defined helper gets the sentence that
             // matches the subject tools/task.ts will actually build for it.
             alwaysAllowNote={tool.toolName === 'Task' && !tool.input?.task_id && hireDefinition
-              // Owner-reviewed wording.
+              // Reviewed wording.
               ? (hireDefinition.grantScope === 'user'
                   ? "Always allow covers this helper in every project. If its file changes, you'll be asked again."
                   : hireDefinition.grantScope === 'project'
@@ -410,10 +408,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         );
       })()}
 
-      {/* The admin password card: this command's sudo is waiting for the
-          computer password (design 2026-09-25, status flip 2026-09-26 —
-          the card now reads 'awaiting-approval', same as a permission ask,
-          so it can't be mistaken for a still-running command). */}
+      {/* The admin password card: this command's sudo is waiting for the computer password. The card reads
+          'awaiting-approval', like a permission ask, so it can't be mistaken for a running command. */}
       {tool.status === 'awaiting-approval' && tool.passwordAsk && (
         <AdminPasswordPrompt
           ask={tool.passwordAsk}

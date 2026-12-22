@@ -81,9 +81,8 @@ export function usePreviewPanes(open: boolean, cloneOrganizeId: string | null) {
   const onPreviewScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.target;
     if (!(el instanceof HTMLElement)) return;
-    // Card #190: a conversation too short to scroll has room reserved under the
-    // card instead (SessionPreviewPane fitTopInset), so the card stays put —
-    // sliding it away would only leave that room empty.
+    // A conversation too short to scroll has room reserved under the card instead (SessionPreviewPane fitTopInset),
+    // so the card stays put.
     if (el.hasAttribute('data-top-reserved')) return;
     // Only the conversation on screen counts. A hidden layer jumps itself to
     // its newest message when its read lands, and that is not the reader moving.

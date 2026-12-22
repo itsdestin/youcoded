@@ -20,11 +20,9 @@ import { AdminApprovalChoices, type AdminApprovalScope } from '../permissions/Ad
 import { bareDocCommentsToolName } from '../../../shared/doc-comments-mcp';
 import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond';
 
-// Synthetic updatedPermissions payload for a native "Always allow". The native
-// broker's respond() reads "always" purely from a non-empty updatedPermissions
-// array + behavior:allow (it ignores the array's CONTENTS — the host derives the
-// remembered rule from the tool call itself), so any single-element marker works.
-// CC asks keep sending their real suggestion string. Task 13.
+// Synthetic updatedPermissions payload for a native "Always allow". The native broker's respond() reads "always"
+// purely from a non-empty updatedPermissions array + behavior:allow (it ignores the CONTENTS; the host derives the
+// rule from the tool call), so any single-element marker works. CC asks keep sending their real suggestion string.
 const NATIVE_ALWAYS_ALLOW = 'native:always-allow';
 
 export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom }: {
@@ -93,10 +91,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   noKeyboard?: boolean;
 }) {
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
-  // Native asks carry NO CC permission_suggestions, but Always-allow must still
-  // be offered (Task 8 carry-forward). The broker mints `native-${uuid}` request
-  // ids, so the prefix is the cleanest native discriminator — no extra state to
-  // thread. CC keeps its suggestions-gated behavior unchanged.
+  // Native asks carry no CC permission_suggestions but Always-allow must still be offered. The broker mints
+  // `native-${uuid}` request ids, so the prefix is the discriminator. CC stays suggestions-gated.
   const isNative = requestId.startsWith('native-');
   const hasSuggestions = !!(suggestions?.length);
   // Antigravity: main offers this marker only for an ask it can remember (agy/grants.ts); the choices and the saved rule are native's own.
@@ -292,7 +288,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           <p className="text-2xs text-fg-dim leading-relaxed">
             {/* Owner-set copy, shared by every mode's confirm. The rule also applies to the rest of this session.
                 Gated on denyListed: "may delete files" over an ordinary command would mislead. */}
-            {/* Owner-reviewed wording. */}
+            {/* Reviewed wording. */}
             {canChooseAdmin ? "This runs with full control of your computer, and you won't be asked again within the scope you choose."
               : "This can delete files or change published code, and you won't be asked again in this project."}
           </p>
@@ -338,17 +334,10 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           <p className="text-3xs text-fg-muted leading-relaxed">{chosen.limits}</p>
         )}
         <div className="flex items-center gap-2">
-          {/* "Allow once" IS the plain-allow decision, so it wears the same green
-              as Yes. Previously this slot was Cancel, which dead-ended back on the
-              button row and still left the user owing an answer.
-
-              These permission buttons deliberately do NOT go through ui/Button
-              (spec §11, change 61). Their green/red/blue are STATUS colors, not
-              theme surfaces — desktop/CLAUDE.md keeps those hardcoded — and
-              Destin explicitly kept the red on "Always allow" even though red
-              means "No" one row down: muscle memory on the app's most-clicked
-              control beats colour-semantics tidiness. Only the radius normalizes
-              to the app's one control radius (was rounded-sm). */}
+          {/* "Allow once" IS the plain-allow decision, so it wears the same green as Yes.
+              These permission buttons deliberately do NOT go through ui/Button: green/red/blue are STATUS colors,
+              not theme surfaces, and the red on "Always allow" stays though red means "No" one row down (muscle
+              memory on the most-clicked control). Only the radius is the app's control radius. */}
           <button
             disabled={responding}
             onClick={() => handleRespond({ decision: { behavior: 'allow' } })}
@@ -369,9 +358,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     );
   }
 
-  // Card #267: an ask that spends money. Same frame, question and note as the generic ask below; only the buttons differ
-  // (flush right; the generic ask's own button pills).
-  // Absent `custom.money`, nothing here runs and every other ask is unchanged.
+  // An ask that spends money: same frame, question and note as the generic ask below, only the buttons differ
+  // (flush right). Absent `custom.money`, nothing here runs.
   if (custom?.money) {
     const m = custom.money;
     return (
@@ -451,10 +439,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
       >
         Yes
       </button>
-      {/* Q-2: edits only. Allows edits until this chat ends; nothing is saved to Settings.
-          WHY this label and colour (round-3 deck E-1, "not how we've styled this anywhere else"): it copies the one
-          existing chat-long button, OutsideCommentsAsk's "Allow for this chat" — same words, same blue — instead of
-          the pale one-off green it had. */}
+      {/* Edits only: allows edits until this chat ends, nothing saved to Settings. Same words and blue as the other
+          chat-long button, OutsideCommentsAsk's "Allow for this chat". */}
       {editAsk ? (
         <button
           ref={el => { buttonsRef.current[chatIdx] = el; }}

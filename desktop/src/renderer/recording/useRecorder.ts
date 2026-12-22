@@ -1,4 +1,4 @@
-// The composer's recorder (card 267 task 10, design §10): Attach a recording → talk → Stop → the file is saved in the chat's project folder and attached.
+// The composer's recorder: Attach a recording → talk → Stop → the file is saved in the chat's project folder and attached.
 //
 // WHY it is its own hook and not part of useVoiceInput: voice typing turns speech into words in the box and owns the engine's one session; a recording keeps
 // the sound. They share the microphone code (voice-capture.ts) and, afterwards, the engine (transcribe.ts), nothing else.

@@ -201,7 +201,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   } = useComposerVoice({ setText, textRef, inputRef });
   // Where the listening feedback lives (see VoiceStyle).
   const voiceStyle = useContext(VoiceStyleContext);
-  // Recordings (card 267 task 10): the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
+  // Recordings: the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
   const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
   const recording = rec.phase !== 'idle';
   const formRef = useRef<HTMLFormElement>(null);
@@ -355,8 +355,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       setAttachments([]);
       if (inputRef.current) inputRef.current.style.height = 'auto';
     },
-    // Task 11: read the LIVE DOM value (not the `text` state closure) — mirrors
-    // send()'s currentText read above, same stale-closure rationale.
+    // Read the LIVE DOM value, not the `text` closure (as send()'s currentText does): stale closure.
     hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0,
     // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
     // surprise: touch (raises the keyboard), narrow screen, a dialog on top, an unusable box, or focus in
@@ -1220,15 +1219,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               // Enter sends, Shift+Enter inserts newline
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                // Enter while the mic is open STOPS it and sends nothing: the
-                // words wait in the box and a second Enter sends them, exactly
-                // as if they had been typed (deck V-6, contract R3).
+                // Enter while the mic is open STOPS it and sends nothing; a second Enter sends the words.
                 //
-                // WHY the guard is here and in the window-level handler above,
-                // and NOT inside send(): the Send button submits the form
-                // through send(), and so does the "Send anyway" retry after a
-                // blocked send. A guard inside send() would silently turn both
-                // of those into a stop — a button that says Send and doesn't.
+                // The guard is here and in the window-level handler above, NOT inside send(): the Send button and
+                // "Send anyway" go through send(), and a guard there would silently turn them into a stop.
                 if (voiceListening) { void voice.stop(); return; }
                 // WHY the touch-terminal Enter path bypasses send(): keep the
                 // same freshness fence even when the user changes view.
@@ -1285,17 +1279,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             className="input-bar-textarea scroll-mask-source scrollbar-none relative block w-full bg-transparent text-sm text-transparent placeholder-fg-muted outline-none disabled:opacity-50 resize-none leading-snug p-0 m-0 align-middle break-words"
           />
           </div>
-          {/* Task 10: stop control moved here from ChatView (beside the
-              ThinkingIndicator) per Destin's placement ruling — immediately
-              left of send, same size="icon" scale, shrink-0 so it doesn't
-              squeeze the textarea.
-              `visible` is useStreamingGate(sessionId) — "a turn is in flight
-              and has not ENDED". It is NO LONGER `isThinking &&
-              attentionState === 'ok'` (that stale wording was corrected here
-              on 2026-08-16): the button deliberately stays through the amber
-              stall warning and the red parked card, because those turns are
-              still running and that is precisely when a user with no ESC key
-              needs a way out. See useStreamingGate.ts. */}
+          {/* The stop control sits immediately left of send (same size, shrink-0 so it doesn't squeeze the
+              textarea). `visible` is useStreamingGate(sessionId), "a turn is in flight and has not ENDED": it stays
+              through the amber stall warning and red parked card, when a user with no ESC key needs a way out. */}
           {/* Voice prompting: the mic sits where the eye already goes to
               send. Hidden entirely when the host has no speech engine
               (remote browser, older builds) and in terminal view. */}

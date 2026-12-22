@@ -259,18 +259,9 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
           </div>
         </div>
       ))}
-      {/* Submit + Deny buttons.
-
-          Unlike the permission triad above (which keeps its status colors), this
-          pair DOES go through ui/Button — Destin's call, spec §11.8 B. Two things
-          the migration deliberately drops:
-            - Submit hand-rolled its own disabled look (bg-inset/50 + bg-accent/70)
-              on top of a real `disabled` prop. The primitive's disabled:opacity-50
-              replaces that branch, and the enabled state goes to full accent.
-            - Dismiss had a grey→red hover as a bespoke "this rejects" signal.
-              Dismissing a question isn't destructive — nothing is lost, Claude
-              just doesn't get an answer — so it reads as `ghost`, and position
-              plus label already carry "this is the negative option". */}
+      {/* Submit + Deny. Unlike the permission triad (status colours), this pair goes through ui/Button. Dismissing
+          a question isn't destructive (nothing is lost, Claude just gets no answer), so it reads as `ghost`, with
+          no red hover. */}
       <div className="flex items-center gap-2 pt-1">
         <Button
           disabled={!allAnswered || responding}

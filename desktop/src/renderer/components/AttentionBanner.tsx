@@ -167,11 +167,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
       : state === 'stuck' && provider === 'native'
         ? NATIVE_STUCK_COPY
         : COPY[state];
-  // The 'error' banner's Try again button is UNCHANGED below (same element,
-  // same classes) — Task 11 reserves it and nothing here may alter it.
-  // Stalled gets its own Retry/Stop pair rather than reusing showRetry, so a
-  // future Task-11 wire-up of error's onRetry can't accidentally pick up
-  // stalled's styling (or vice versa) through a shared flag.
+  // Stalled gets its own Retry/Stop pair rather than reusing showRetry, so wiring up error's onRetry can't pick
+  // up stalled's styling (or vice versa) through a shared flag.
   const showRetry = state === 'error' && !!onRetry;
   const showStalledRetry = state === 'stalled' && !!onRetry;
   const showStop = state === 'stalled' && !!onStop;

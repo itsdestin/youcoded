@@ -787,10 +787,8 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   const run = isNative ? tool.specialistRun : undefined;
   const taskId = isNative ? asString(tool.input.task_id) : '';
   const target = useSpecialistRunByChild(sessionId, taskId || undefined);
-  // Task 10: same per-cwd lookup ToolCard/TaskConsentBlock use — a project's
-  // OWN specialists only resolve here if this card's session cwd is passed.
-  // Narrow selector: only this session's cwd, so other sessions' file writes
-  // don't redraw this card.
+  // The same per-cwd lookup as ToolCard/TaskConsentBlock: a project's OWN specialists resolve only with this
+  // session's cwd. Narrow selector, so other sessions' file writes don't redraw this card.
   const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const definition = useSpecialistDefinition(cwd, isNative ? subagent : undefined);
   const title = run?.title;
@@ -1226,7 +1224,7 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
       <CollapsibleBlock maxLines={40}>{script}</CollapsibleBlock>
     </AgentSection>
   );
-  // Waiting for approval (deck W-2 "Full list", C-7): every step and helper the script names, showing at once.
+  // Waiting for approval: every step and helper the script names, showing at once.
   if (tool.status === 'awaiting-approval') {
     return (
       <div className="space-y-2">

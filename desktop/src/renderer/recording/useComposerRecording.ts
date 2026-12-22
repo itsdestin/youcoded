@@ -1,5 +1,5 @@
-// The composer's side of recordings (card 267 task 10): the recorder wired to the attachments row and the toasts, and the written copies added to a message
-// as it is sent. Its own file so InputBar (already at its size limit) only calls it.
+// The composer's side of recordings: the recorder wired to the attachments row and toasts, and the written copies
+// added to a message as it is sent. Its own file so InputBar (at its size limit) only calls it.
 import { useCallback, useRef } from 'react';
 import { useRecorder, type RecordingProblem, type RecorderDeps, type SavedRecording } from './useRecorder';
 import { deliveryFor, writtenCopyBlock } from './copy';

@@ -18,10 +18,8 @@ import { MenuIcon } from './context-menu/menu-icons';
 import { CommentsFloatingActions } from './comments/CommentsFloatingActions';
 import { commentTargetFor } from './comments/comment-target';
 import SessionPreviewPane from './SessionPreviewPane';
-// 6b: COPY was originally added ONLY for the "Referenced
-// conversations" list block below (a cut candidate — see Task 6 brief 6b).
-// The A1/A2/A4 preview header (Resume + tag/note sheet) now uses COPY too, so
-// this import no longer goes away if that block is cut.
+// COPY serves the "Referenced conversations" list below and the preview header (Resume + tag/note sheet), so
+// this import stays if that list is removed.
 import { COPY } from '../../shared/chatsearch-refs';
 import { useArtifactContent, contentPathFor } from './artifact-views/useArtifactContent';
 import { useUnsavedGuard } from './artifact-views/UnsavedChangesDialog';
@@ -158,7 +156,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // A previewed past conversation occupies the content pane INSTEAD of an
   // artifact — mutually exclusive with activeArtifactId (see artifact-tracker.ts).
   const activePreview = useArtifactSelector((s) => s.activeSessionPreviewBySession[sessionId] ?? null);
-  // "Referenced conversations" list (6b, cut candidate — see Task 6 brief).
+  // "Referenced conversations" list.
   const referenced = useArtifactSelector((s) => s.referencedSessionsBySession[sessionId]) ?? [];
 
   // ── Preview header: Resume + tag/note sheet ──
@@ -419,7 +417,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     }
     let res: any;
     try { res = await window.claude.artifacts.rename(projectRoot, active.id, next); }
-    catch (e) { // WHY: "not available here" (phone/remote; the shim says so itself) is not a failed rename: close quietly. Any other rejection is (card #134).
+    catch (e) { // WHY: "not available here" (phone/remote; the shim says so itself) is not a failed rename: close quietly. Any other rejection is.
       if (isUnsupportedHere(e)) { setRenaming(false); setRenameError(null); return; } res = { ok: false, rejected: e }; }
     if (res?.ok) {
       setRenaming(false);
@@ -581,16 +579,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     }
   }, [projectRoot, sessionId, activeArtifactId, dispatch]);
 
-  // Task 12: ArtifactListItem is React.memo'd on data props alone (artifact/
-  // isActive/isDeleted/sessionId — see below), so onSelectId/onRemoveId must
-  // be the SAME function identity across every one of THIS component's own
-  // re-renders (typing in search, toggling a filter, expanding/collapsing) or
-  // every row's shallow-props comparison fails and the whole list redraws on
-  // every keystroke, defeating the memo. `rowActions` holds the latest values
-  // the click logic needs; the two callbacks below read through it instead of
-  // closing over render-scoped state, so a row whose render WAS skipped still
-  // fires the newest select/remove behaviour — the same "latest handlers ref"
-  // idea SkillCard.tsx and ResumeBrowser's RowMemo use.
+  // ArtifactListItem is React.memo'd on data props alone, so onSelectId/onRemoveId must keep one identity across
+  // this component's re-renders (search typing, filters) or every row redraws. `rowActions` holds the latest
+  // values and the two callbacks read through it, so a skipped row still fires the newest behaviour (the latest
+  // handlers ref that SkillCard and ResumeBrowser's RowMemo use).
   const rowActions = useRef({
     renaming, narrowViewport, activeArtifactId, guardUnsaved, dispatch,
     sessionId, setListOpen, cancelRename, handleRemoveRecord,
@@ -671,11 +663,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           </Tooltip>
         )}
       </div>
-      {/* Search + filter. Uses the SHARED SearchFilterPill so this row and the
-          Project View files toolbar are the same control (Destin, 2026-07-23:
-          "if the goal is consistency, we should try to better match"). The
-          click-outside listener stays here — the popover requires one ref around
-          both trigger and popover, which the pill forwards. */}
+      {/* Search + filter use the SHARED SearchFilterPill, the same control as the Project View files toolbar. The
+          click-outside listener stays here: the popover needs one ref around trigger and popover, which the pill
+          forwards. */}
       {/* WHY: the tapered header is the sole decorative divider; search has no second rule. */}
       <div className="px-2 py-1.5 shrink-0">
         <SearchFilterPill
@@ -709,8 +699,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       <div ref={listScrollRef} data-session-files-scroll className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1">
         {/* A pill click that couldn't resolve — shown INSTEAD of letting the
             generic empty state contradict the file the user just clicked. */}
-        {/* break-words on both notes: a long unbroken file name otherwise forces
-            the drawer to scroll sideways on a phone (review 2026-09-11). */}
+        {/* break-words on both notes: a long unbroken file name forces sideways scroll on a phone. */}
         {pillError && (
           // whitespace-pre-line: the more-than-one-folder note lists each location on its own line.
           <div className="mx-2 mt-2 px-2.5 py-2 text-2xs text-fg rounded-md border border-edge bg-well break-words whitespace-pre-line">
@@ -745,10 +734,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                popover — NOT "toggle off above", which went stale when change 38
                moved those toggles off the drawer body and behind the sliders icon. */
             <EmptyState
-              /* BLOCK, not inline: centered + stacked, matching the Resume
-                 browser (Destin, 2026-07-23). Inline laid the message and button
-                 out in a left-aligned row, which also clipped in a narrow drawer.
-                 px-3 keeps the text off the edges at small drawer widths. */
+              /* BLOCK, not inline: centered and stacked like the Resume browser; inline clips in a narrow drawer.
+                 px-3 keeps the text off the edges at small widths. */
               className="px-3"
               message={
                 searchQuery.trim()
@@ -767,11 +754,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
             />
           )
         ) : (
-          // Task 12: onSelectId/onRemoveId are the SAME function on every row
-          // (see rowActions above) — an id-taking prop instead of a fresh
-          // per-row closure, so React.memo's default shallow compare on
-          // ArtifactListItem's props actually holds across a re-render this
-          // list's own state (search, filters…) causes.
+          // onSelectId/onRemoveId are the SAME function on every row (rowActions above): an id-taking prop, not a
+          // per-row closure, so ArtifactListItem's React.memo holds.
           listedArtifacts.map((a) => (
             <ArtifactListItem
               key={a.id}
@@ -789,9 +773,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       {/* Referenced conversations. Title-only rows: anything after the title would truncate it. */}
       {referenced.length > 0 && (
         <div className="mt-3 border-t border-edge pt-2">
-          {/* WHY SectionLabel, not the old uppercase caption (fix batch 1,
-              2026-09-24): design guide small label — normal case, no
-              letter-spacing. Padding on the wrapper: SectionLabel owns only
+          {/* SectionLabel: normal case, no letter-spacing. Padding on the wrapper, since SectionLabel owns only
               margin (design-lint no-restyle). */}
           <div className="px-3 pb-1">
             <SectionLabel>{COPY.referencedHeading}</SectionLabel>
@@ -908,18 +890,11 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           onCancel={() => setDiscardAsk(null)}
         />
       )}
-      {/* top bar. The filename/rename cluster and the file-scoped actions
-          (open-external, copy-path, reveal) only make sense for a real
-          artifact — while a preview is showing, `active` is null (exclusivity
-          rule), so those collapse away. The conversation title takes the same
-          slot the filename does (below), and this is now the ONLY close
-          button for either case — SessionPreviewPane used to draw its own
-          second title/close row in its body; that was the "two X's" bug
-          Destin flagged, so it no longer renders one. Don't add one back. */}
-      {/* WHY data-session-files-header, not border-b (guide "File viewers" known deviation,
-          2026-10-13; decisions "Card levels": never a full-width line in a popup or panel, and
-          "Header divider colour"): the same tapered card-outline line the file list's own header
-          and every shared popup (Dialog.css) draw under their title. */}
+      {/* Top bar. The filename/rename cluster and file actions collapse during a preview (`active` is null). The
+          conversation title takes the filename's slot, and this is the ONLY close button for either case:
+          SessionPreviewPane must not draw its own title/close row. */}
+      {/* data-session-files-header, not border-b: the same tapered card-outline line as the file list's header and
+          every shared popup (no full-width line in a popup or panel). */}
       <div data-session-files-header className="flex items-center gap-1 px-2 py-1.5 shrink-0">
         {narrowViewport && active && !listOpen ? (
           // A phone has no hover hint for a bare list glyph, so the way back is a labelled button.
@@ -931,9 +906,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
         )}
         {active ? (renaming ? (
           <div className="flex items-center gap-2 min-w-0 px-1 relative">
-            {/* WHY border-destructive, not border-red-500 (guide "File viewers" known deviation,
-                2026-10-13; principle 2, colours are theme tokens): the theme's own red, the one the
-                shared error box's border uses (Callout CALLOUT_DANGER_SURFACE). */}
+            {/* border-destructive, not border-red-500: colours are theme tokens (as the shared error box). */}
             <span className={`inline-flex items-center border rounded-md overflow-hidden ${renameError ? 'border-destructive' : 'border-accent'}`}>
               <input
                 ref={renameInputRef}
@@ -980,11 +953,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           </div>
         ) : null}
         <div className="flex-1" />
-        {/* Tag/note sheet and Complete: `☰ list · title · (spacer) · 🏷 tag ·
-            ✓ complete · ⛶ expand · ✕ close`. Resume moved to the card at the
-            foot of the preview (2026-09-16). Both are `activePreview`-only — a
-            real artifact never shows them, and the file-only icons below stay
-            `active &&`-gated exactly as before. */}
+        {/* Tag/note sheet and Complete: `☰ list · title · (spacer) · 🏷 tag · ✓ complete · ⛶ expand · ✕ close`.
+            Resume is in the card at the foot of the preview. Both are `activePreview`-only; the file-only icons
+            below stay `active &&`-gated. */}
         {activePreview && (
           <>
             <div className="relative">
@@ -1002,12 +973,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                     shared so it can't drift between the two surfaces. */}
                 <TagGlyph className="w-4 h-4" />
               </button>
-              {/* Session details as a popup, the same as the status bar's and Resume's
-                  (resume-sheet-4, Destin 2026-10-04). */}
+              {/* Session details as a popup, the same as the status bar's and Resume's. */}
               <Dialog noScreen="Session details again, from a preview header; photographed as chat/resume/organize" open={previewSheetOpen} onClose={() => setPreviewSheetOpen(false)} title="Session details" size="panel">
-                {/* An unreadable note is reported, never opened as an empty editor — a
-                    save writes the whole note, so typing would replace the one nobody
-                    was shown (code review 2026-09-11, F1). */}
+                {/* An unreadable note is reported, never opened as an empty editor: a save writes the whole note,
+                    so typing would replace one nobody was shown. */}
                 {previewMeta.unreadable ? (
                   <ErrorState
                     variant="inline"
@@ -1036,8 +1005,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
             />
           </>
         )}
-        {/* Edit/Save moved to the floating button at the bottom-right of the
-            doc pane (Destin, 2026-07-22) — see the cluster below the content div. */}
+        {/* Edit/Save are the floating button at the bottom-right of the doc pane (below the content div). */}
         {active && canOpenInOs && (
           <OpenElsewhereBtn
             office={officeHeaderAction(absolutePath, dispatch, () => editRef.current?.cancelEdit())}
@@ -1047,8 +1015,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
         {active && isRemoteMode() && <IconBtn name="download" title="Download" onClick={handleDownload} />}
         {active && <IconBtn name={copiedPath ? 'check' : 'copypath'} title={copiedPath ? 'Copied' : 'Copy path'} onClick={handleCopyPath} />}
         {active && canOpenInOs && <IconBtn title="Reveal in folder" glyph={<RevealFolderIc />} onClick={handleReveal} />}
-        {/* Expand is a no-op at phone width — the drawer is already the whole
-            screen — so it is not offered there (tester U6, 2026-09-10). */}
+        {/* Expand is a no-op at phone width (the drawer is the whole screen), so it is not offered. */}
         {!narrowViewport && (
           <IconBtn name={expanded ? 'shrink' : 'expand'} title={expanded ? 'Shrink panel' : 'Expand panel'} active={expanded} onClick={() => dispatch({ type: 'DRAWER_EXPAND_TOGGLED' })} />
         )}
@@ -1186,14 +1153,11 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               {/* Ask Your Assistant at the foot of the comment column (w-60 = the margin's card width, right-2
                   the cards' inset). Shown only while the full column is on screen, not over the collapsed rail. */}
               {active && commentsState.paneVisible && (
-                // Lined up with the cards' measured edges (ActiveArtifactView,
-                // rounds 11/15) — right with or without a scrollbar.
+                // Lined up with the cards' measured edges (ActiveArtifactView), with or without a scrollbar.
                 <div className="absolute z-20 pointer-events-none" style={{ right: commentsState.actionsRight, width: commentsState.actionsWidth, bottom: commentsState.actionsBottom }}>
-                  {/* After sending, leave Comments mode so the chat — and the
-                      message just sent — is in view; in the (auto-)expanded
-                      pane the send happened out of sight and the button
-                      "doesn't seem clickable" (review deck R-5). */}
-                  {/* Card #207: same comment location as the open file's own panel (comment-target.ts). */}
+                  {/* After sending, leave Comments mode so the chat and the sent message are in view; in an expanded
+                      pane the send happens out of sight and the button seems dead. */}
+                  {/* Same comment location as the open file's own panel (comment-target.ts). */}
                   <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.toggleComments()} />
                 </div>
               )}
@@ -1210,8 +1174,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   {/* Comments + Edit sit over the DOCUMENT: in Comments mode they
                       move left past the 256px comment column (right-68 = 16px
                       clearance + 256px), otherwise their usual 16px from the edge. */}
-                  {/* In Comments mode: 16px clear of the comment pane's measured
-                      left edge (rounds 13/15). */}
+                  {/* In Comments mode: 16px clear of the comment pane's measured left edge. */}
                   <div
                     className="absolute bottom-0 flex items-center gap-2"
                     // bottom: the wrapper sits at bottom-9 (36px); in Comments
@@ -1233,12 +1196,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 <div className="flex items-center gap-2 pointer-events-auto">
                   {editState.editing ? (
                     <>
-                      {/* WHY the shared Button for Cancel / Save / Edit (guide "File viewers" known
-                          deviation, 2026-10-13; G-1 "one primitive, one look"): these were
-                          hand-made pills. Save and Edit are the filled `primary` — kept solid on
-                          wallpaper themes by solid-accent, as Ask Your Assistant beside them
-                          (CommentsFloatingActions) is; Cancel is `raised`, the shared button that
-                          sits on content, like Comments. Corners now follow the theme. */}
+                      {/* The shared Button for Cancel / Save / Edit (one primitive, one look). Save and Edit are
+                          `primary`, kept solid on wallpaper themes by solid-accent like Ask Your Assistant
+                          (CommentsFloatingActions); Cancel is `raised`, the button that sits on content. */}
                       {!editState.autosaves && <Button
                         variant="raised"
                         size="lg"
@@ -1274,9 +1234,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   </div>
                 </div>
               )}
-              {/* metadata strip — bottom of the DOC column (not a full-width row up
-                  top), so it shares the document's width and expands/shrinks with
-                  the artifact list (Destin, 2026-07-22). */}
+              {/* Metadata strip at the bottom of the DOC column, so it shares the document's width. */}
               <div className="flex items-center gap-2 px-3.5 py-1 text-2xs text-fg-muted border-t border-edge-dim bg-well shrink-0">
                 {/* WHY: status shown as a word, not a ●◐○ glyph (user-disliked — see dislikes-status-glyphs memory). */}
                 <span>{statusWord}</span>

@@ -39,10 +39,10 @@ import { Tooltip } from './ui';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
 
 // ── The conversation preview panel ──────────────────────────────────────────
-// Owner-approved design: the list keeps its cards and never collapses or hides (the right half stays one line of
-// text until a row is clicked). The sheet is one inset surface with window showing all round it; its header is the
-// list's card drawn again, floating at the top; the action card sits at its foot, stacked, reusing the existing
-// resume block, stays open while reading, and has no folder chip. The whole sheet arrives on a jump.
+// The list keeps its cards and never collapses or hides (the right half stays one line of text until a row is
+// clicked). The sheet is one inset surface with window all round; its header is the list's card, floating at the
+// top; the action card sits at its foot, stacked, reusing the resume block, stays open while reading, with no
+// folder chip. The whole sheet arrives on a jump.
 
 // Filter menu rows and footer (design guide: 28px rows of mark · label · count at text-xs; actions in a footer
 // under a hairline). One recipe for the Projects and Tags menus so they cannot drift.
@@ -1026,38 +1026,14 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       }}
       className="px-4 pb-2"
     >
-      {/* Expandable card. The surface is `bg-inset` + `border-edge-dim`, NOT
-          `.layer-surface`.
-          `.layer-surface` is the FLOATING surface — panel fill + border +
-          `0 8px 32px` shadow + the wallpaper glass treatment — and it must
-          appear exactly ONCE per stack. It is right for a card sitting directly
-          on canvas (SkillCard.tsx:117, MarketplaceCard, FilesTab.tsx:393) and
-          for the overlay itself. Nesting one inside another stacks all four:
-          under `[data-wallpaper]` each `.layer-surface` is
-          `color-mix(--panel, panels-opacity%)`, so a card inside the Resume
-          OverlayPanel lays a second helping of --panel over the first and the
-          cards glow brighter than the panel holding them (reported 2026-07-30).
-          CommandDrawer gets away with `.layer-surface` tiles only because its
-          own container is a plain `bg-panel` utility (CommandDrawer.tsx:195),
-          which the wallpaper rule does not touch.
-          `bg-inset` is what every other item nested in an overlay uses —
-          ModelPicker rows, OpenTasksPopup, ContextPopup — and the
-          protection cascade (`.layer-surface .bg-inset`, globals.css:951) keeps
-          it opaque inside a glass panel.
-          Bare `bg-inset` here rather than change 25's `bg-inset/50` in-panel ROW
-          surface (EngineCard.tsx, LocalModelsSection —
-          24 files): a row is a tint inside a section, a card is an object you
-          click, so it gets the full fill. Worth knowing that the /50 form falls
-          outside the protection cascade above, which matches on `.bg-inset`
-          exactly — so those rows do let a wallpaper through where a bare
-          `bg-inset` would not. That is long-standing and deliberate-looking;
-          it is NOT something to "fix" from this file.
-          `card-interactive` is deliberately absent — its own comment scopes it
-          to cards that ARE a `.layer-surface`, and its hover fill is
-          `var(--inset)`, a no-op on an inset base. Hover moves the border
-          instead, as the selectable cards in Settings do.
-          The card wraps BOTH the trigger and the expanded panel so an open row
-          reads as one object instead of a row with a detached box under it. */}
+      {/* Expandable card: `bg-inset` + `border-edge-dim`, NOT `.layer-surface`. That is the FLOATING surface and
+          must appear ONCE per stack: nested, a second helping of --panel (under [data-wallpaper]) makes cards glow
+          brighter than the panel holding them. `bg-inset` is what other items nested in overlays use, and the
+          protection cascade (`.layer-surface .bg-inset`) keeps it opaque in a glass panel; the `bg-inset/50` ROW
+          surface elsewhere falls outside it (not to be "fixed" from here), but a card gets the full fill.
+          `card-interactive` is deliberately absent: it is for `.layer-surface` cards and its hover is a no-op on an
+          inset base, so hover moves the border. The card wraps the trigger AND the expanded panel so an open row
+          reads as one object. */}
       <div
         // Start building this conversation before the click lands (warmSoon /
         // warmNow). Not on the header clone: its conversation is already shown.
@@ -1157,20 +1133,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               corner icons, not a chip. Complete has no chip: its state is the hide
               icon on the right of this row. */}
           <SessionCardTags session={s} tagsById={registry.byId} className={ICON_GUTTER} />
-          {/* Bottom line: one dotted trail of context on the left — project,
-              model, size — then the timestamp on the right.
-              The model sits INSIDE that trail rather than floating right beside
-              the date: it is another fact ABOUT the conversation, and pinning
-              it to the right edge grouped it with the timestamp instead
-              (reported 2026-07-31 with a screenshot).
-              Built as segments joined by "·" rather than a template string,
-              because two of the three are conditional — grouped mode drops the
-              project (the group header names it) and a conversation with no
-              recorded model drops that — and a literal separator would leave
-              stray dots on either.
-              The timestamp lives here rather than on the title line: the two
-              icon buttons own the card's top-right corner, and a third item
-              crowding in beside them read as part of that control cluster. */}
+          {/* Bottom line: one dotted trail of context (project, model, size) on the left, timestamp on the right.
+              The model sits inside the trail because it is a fact about the conversation, not part of the timestamp.
+              Segments joined by "·" rather than a template string, because two are conditional. The timestamp is
+              not on the title line: the two icon buttons own the top-right corner. */}
           <SessionCardMeta session={s} showProject={!!showPath} />
           {/* Welcome back: said before Resume is pressed, not after. */}
           {wb && !clone && needsModel.has(s.sessionId) && (
@@ -1422,8 +1388,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           >
             <span className="grid">
               <span className="col-start-1 row-start-1">{sortDir === 'desc' ? 'Most recent' : 'Oldest first'}</span>
-              {/* The other label, invisible, so the chip keeps one width when it
-                  flips and the row stops nudging (UX review U19). */}
+              {/* The other label, invisible, so the chip keeps one width when it flips and the row doesn't nudge. */}
               <span className="col-start-1 row-start-1 invisible" aria-hidden="true">{sortDir === 'desc' ? 'Oldest first' : 'Most recent'}</span>
             </span>
             <SortArrow muted={sortDir === 'desc'} up={sortDir === 'asc'} />
@@ -1505,9 +1470,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               {/* Show complete — same toggle pattern as Skip permissions
                   in SessionStrip, but accent-colored to signal "on" rather than "danger". */}
               <div className="flex items-center gap-2">
-                {/* WHY: field caption drops the spaced-caps eyebrow (labels
-                    batch, guide: no spaced capitals). "Show complete" is in
-                    sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
+                {/* Field caption in sentence case, not spaced capitals; "Show complete" uses the same words in its
+                    aria-label, titles and hints. */}
                 <label className="text-xs font-medium text-fg-muted">Show complete</label>
                 {/* Shared Toggle (change 15). role="switch" + aria-checked comes
                     from the primitive, which is strictly better than the
@@ -1519,9 +1483,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 />
               </div>
             </div>
-            {/* Phones get the shared search pill with its docked filter button, which
-                opens the filter panel (deck round 1, S-7). Desktop keeps the box
-                Destin chose over the pill (S-2), with the chips on the next row. */}
+            {/* Phones get the shared search pill with its docked filter button (opens the filter panel); desktop
+                keeps the box, with the chips on the next row. */}
             {narrow ? (
               <SearchFilterPill
                 ref={searchRef}
@@ -1651,15 +1614,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               one press will do. */}
           {wb && (
             <div className="shrink-0 relative px-4 py-3 flex flex-col gap-2">
-              {/* WHY 16px insets + 8% taper: the same divider as this list's approved
-                  header line (ResumeBrowser.css, Resume R-1 2026-09-23). */}
+              {/* 16px insets + 8% taper: the same divider as this list's header line (ResumeBrowser.css). */}
               <div
                 aria-hidden
                 className="absolute inset-x-4 top-0 h-px"
                 style={{ background: 'linear-gradient(to right, transparent, var(--edge-card) 8%, var(--edge-card) 92%, transparent)' }}
               />
-              {/* Stacked, full width, primary over secondary — the app's dialog
-                  footer (review round 2, C-1: "stacked"). */}
+              {/* Stacked, full width, primary over secondary, like the app's dialog footer. */}
               <Button variant="primary" className="w-full py-2.5" onClick={resumeTicked} disabled={tickedRows.length === 0 || resumingMany}>{resumeLabel}</Button>
               {/* U2: Start fresh also retires the last press's status line —
                   it is a fresh choice, not a continuation of the last one. */}
@@ -1685,10 +1646,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                   <EmptyState message="Pick a conversation to read it here before you resume." />
                 </div>
               )}
-              {/* preview-backdrop on the WHOLE sheet, not per pane: the action
-                  card sits below the conversation, and a pane-only surface left
-                  the plain sheet showing around it (Destin, 2026-09-16). The
-                  panes are told not to paint their own (backdrop={false}). */}
+              {/* preview-backdrop on the WHOLE sheet, not per pane (backdrop={false}): the action card sits below
+                  the conversation, and a pane-only surface leaves plain sheet around it. */}
               <div className={`relative flex-1 min-h-0 flex flex-col overflow-hidden rounded-lg border border-edge-dim preview-backdrop${
                 !s || arrival === 'staged' ? ' opacity-0' : arrival === 'run' ? ' switch-arrival' : ''
               }`}>

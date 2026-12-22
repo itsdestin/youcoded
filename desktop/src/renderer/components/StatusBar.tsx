@@ -175,7 +175,7 @@ export const PERMISSION_DISPLAY: Record<PermissionMode | NativePermissionMode | 
   plan:          { label: 'PLAN MODE',           shortLabel: 'PLAN',    color: 'var(--fg-2)',     bg: 'var(--panel)', border: 'var(--edge)' },
   auto:          { label: 'AUTO MODE',           shortLabel: 'AUTO',    color: 'var(--status-auto)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-auto) 35%, transparent)' },
   bypass:        { label: 'BYPASS PERMISSIONS',  shortLabel: 'BYPASS',  color: 'var(--status-bypass)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-bypass) 35%, transparent)' },
-  // Native runtime modes (Task 13).
+  // Native runtime modes.
   ask:           { label: 'ASK FIRST',          shortLabel: 'ASK',     color: 'var(--fg-muted)', bg: 'var(--panel)', border: 'var(--edge-dim)' },
   'auto-edit':   { label: 'AUTO EDIT',          shortLabel: 'EDIT',    color: 'var(--accent)',   bg: 'var(--panel)', border: 'var(--edge)' },
   'full-auto':   { label: 'FULL AUTO',          shortLabel: 'FULL',    color: 'var(--status-auto)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-auto) 35%, transparent)' },
@@ -186,14 +186,10 @@ export const PERMISSION_DISPLAY: Record<PermissionMode | NativePermissionMode | 
   unknown:       { label: 'PERMISSION UNKNOWN',  shortLabel: 'UNKNOWN', color: 'var(--fg-2)', bg: 'var(--panel)', border: 'rgba(221,68,68,0.5)' },
 };
 
-// --- Native (local-model) StatusBar chips (Task 12) ---
-// Native-runtime sessions have no CC statusline writing .usage-cache.json, so
-// their context/tokens/speed chips are derived directly from the per-turn usage
-// stamped on turn-complete (see chat-reducer TRANSCRIPT_TURN_COMPLETE). This is
-// a small PURE function so the derivation is unit-tested in isolation.
-//
-// Live measured progress takes precedence while a turn is running; otherwise
-// chips reflect the latest completed turn (including legacy transcript records).
+// --- Native (local-model) StatusBar chips ---
+// Native sessions have no CC statusline writing .usage-cache.json, so context/tokens/speed come from the per-turn
+// usage stamped on turn-complete (chat-reducer TRANSCRIPT_TURN_COMPLETE); pure so it is unit-tested alone.
+// Live measured progress takes precedence while a turn runs, else the latest completed turn (incl. legacy records).
 
 /** Usage payload shape the selector accepts. Superset-tolerant: only in/out
  *  tokens are required; tokensPerSecond + cache fields are optional so both the
@@ -226,9 +222,8 @@ export interface NativeStatusChips {
   cacheCreationTokens: number | null;
 }
 
-/** Derive the native context/in/out/speed chips from a turn's usage + the
- *  session's REAL context window (resolved in main, Task 4/5). Returns null when
- *  there's no usage yet so CC / idle sessions render nothing extra. */
+/** Derive the native context/in/out/speed chips from a turn's usage + the session's REAL context window (resolved
+ *  in main). Null when there's no usage yet, so CC and idle sessions render nothing extra. */
 export function selectNativeStatusChips(
   usage: NativeUsageInput | undefined | null,
   contextLength: number | undefined | null,
@@ -454,18 +449,16 @@ interface Props {
   openTasksCounts?: { running: number; pending: number };
   /** Fired when the user clicks the Open tasks chip. */
   onOpenOpenTasks?: () => void;
-  /** Native-runtime sessions only (Task 12): the active session's most-recent
-   *  turn-complete usage. null/absent for CC + idle sessions (chips stay hidden). */
+  /** Native sessions only: the latest turn-complete usage. Null/absent for CC and idle sessions (chips hidden). */
   nativeUsage?: NativeUsageInput | null;
-  /** Native-runtime sessions only: the session's REAL context window (resolved in
-   *  main, Task 4/5) carried on the same usage payload. null when unknown → the
-   *  context % chip is omitted but tokens + speed still render. */
+  /** Native sessions only: the REAL context window (resolved in main). Null when unknown: the context % chip is
+   *  omitted but tokens and speed still render. */
   nativeContextLength?: number | null;
   /** Native sessions only: occupancy re-based by a /compact or /clear, which run
    *  outside any turn. Passed straight to `selectNativeStatusChips` — see its
    *  parameter docs for why it wins over the last turn's reading. */
   nativeContextOverride?: number | null;
-  /** Card #342: how a native chat's size is decided, for the Context popup's size switch. */
+  /** How a native chat's size is decided, for the Context popup's size switch. */
   nativeContextSize?: SessionContext['contextSize'];
   /** A built-in chat's thinking choices (the host's session record); drives the "<level> effort" part of the model chip. */
   nativeEffort?: SessionContext['effort'];
@@ -561,7 +554,7 @@ const formatCostUsd = (usd: number) => (usd < 0.01 ? '<$0.01' : `$${usd.toFixed(
 
 const INPUT_NOTE = 'Input is counted per request — a long turn re-sends its history each step, and that is what you are billed for.';
 
-export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App hands this bar a memoised projection + stable handlers (hooks/useStatusBarProps.ts), so unrelated shell state no longer re-renders it
+export default memo(function StatusBar({ // WHY memo: App hands this bar a memoised projection + stable handlers (hooks/useStatusBarProps.ts), so unrelated shell state no longer re-renders it
   statusData, onRunSync, onOpenSync, model, modelProviderType, provider, usagePlan,
   permissionMode, onCyclePermission, permissionPending, fast, effort, modesUnread, onOpenModelPicker,
   sessionId, sessionName, onDispatch,
@@ -621,10 +614,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to open Model Providers' : planWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
   const ss = sessionStats; // shorthand
 
-  // Native-runtime chips (Task 12). Non-null only for native sessions that have
-  // completed at least one turn; CC/idle sessions get null and render nothing
-  // extra. Fed the session's real context window (resolved in main) so the
-  // context % is accurate for the local model, not a hardcoded guess.
+  // Native chips: non-null only once a native session has completed a turn. Fed the session's real context window
+  // (resolved in main) so the context % is accurate for the local model.
   const nativeChips = selectNativeStatusChips(nativeUsage, nativeContextLength, nativeContextOverride);
   // Read the store-owned progress separately from the selected usage prop: that
   // prop falls back to the last completed turn, which must NEVER be added again.
@@ -681,17 +672,15 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       style={compact ? { flexWrap: 'nowrap', columnGap: '0.25rem', paddingLeft: 0, paddingRight: 0 } : undefined}
     >
       <CompactRow on={compact}>
-      {/* Remote chip (compact row only): replaces the header's REMOTE word on a
-          phone (narrow-screens questions Q-3, Destin: "a better styled always-on
-          status bar chip"). First and always shown, so you never lose the fact
-          that this phone is driving a computer. Not a button — nothing to do. */}
+      {/* Remote chip (compact row only): replaces the header's REMOTE word on a phone. First and always shown, so
+          you never lose that this phone is driving a computer. Not a button. */}
       {compact && isRemoteMode() && (
         // Round 3: the computer icon alone ("some of these need to be shortened, like remote");
         // the words are in the hint and read out by screen readers.
         <Tooltip text="This phone is connected to your computer — the assistant runs there">
           {/* A plain pill like its neighbours, with a fixed status-green glow ("connected"). */}
           <span aria-label="Connected to your computer" className="flex items-center rounded-sm bg-panel border border-edge-dim text-fg-2">
-            <span className="flex" style={{ filter: 'drop-shadow(0 0 1.5px rgb(34 197 94 / 0.45))' /* round 6: "reduce that green glow a LOT" */ }}><ComputerIcon /></span>
+            <span className="flex" style={{ filter: 'drop-shadow(0 0 1.5px rgb(34 197 94 / 0.45))' /* keep the green glow faint */ }}><ComputerIcon /></span>
           </span>
         </Tooltip>
       )}
@@ -863,7 +852,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
 
       {/* Specialists (1c) — hidden when the conversation has no helpers. */}
       <SpecialistsChip sessionId={sessionId} compact={compact} runtime={runtime} />
-      {/* A Claude Code workflow's own chip, beside the helpers' (deck cc-workflows-messaging A-5); hidden with none. */}
+      {/* A Claude Code workflow's own chip, beside the helpers'; hidden with none. */}
       <WorkflowChip sessionId={sessionId} />
 
       {/* Background commands and watchers: own chip, hidden when nothing was left running. */}
@@ -918,16 +907,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         );
       })()}
 
-      {/* Native-runtime context chip (Task 12) — derived from the local model's
-          last turn-complete usage. Tokens and speed no longer render here: they
-          feed the shared In:/Out:/Speed: chips further down, which are otherwise
-          dead in native sessions (nothing writes the CC statusline).
-          The CC context chip above renders from `contextPercent`, which is always
-          null for native sessions (they write no .context-* file), so there is no
-          duplicate context chip. Reuses the exact CC chip markup — no restyle.
-
-          Live measurements take precedence; after completion, the latest turn
-          supplies the reading. */}
+      {/* Native context chip, from the local model's last turn-complete usage. Tokens and speed feed the shared
+          In:/Out:/Speed: chips below. The CC chip above uses `contextPercent`, always null for native sessions, so
+          there is no duplicate. Same markup as the CC chip. */}
       {nativeChips && (
         <>
           {/* Context remaining — reuses the CC context chip's visual style. Not a
@@ -988,12 +970,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
               <Tooltip text={"This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled."}>
               <span
                 className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
-                // "available", not "published" (Task 22): the price lookup
-                // returns nothing for ANY model missing from the catalog, and
-                // a catalog that never loaded (dead network, empty cache)
-                // looks identical to a model that genuinely has no rate.
-                // Saying "no price is published" asserts a cause nobody
-                // checked — docs/error-message-standards.md forbids that.
+                // "available", not "published": the price lookup returns nothing for any model missing from the
+                // catalog, and a catalog that never loaded looks the same, so "no price is published" would assert
+                // a cause nobody checked (docs/error-message-standards.md).
               >
                 <span className="text-fg-muted">Cost:</span>
                 {/* Muted, not accent-coloured: this is an ABSENCE of a figure,
@@ -1025,13 +1004,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         const title = ccCost != null
           ? 'Estimated cost of this session, as counted by Claude Code.'
           : `${SCOPE_NOTE} Priced from published rates, prompt-cache discounts included.`
-            // Task 24 — "available", not "published". The price lookup returns
-            // nothing both for a model that genuinely has no rate and for a
-            // catalog that never loaded (dead network, empty cache), and the two
-            // are indistinguishable here, so claiming nothing was PUBLISHED
-            // states a cause nobody checked (docs/error-message-standards.md).
-            // Byte-identical to UsageCard's PARTIAL_NOTE on purpose — the bar and
-            // the card describe the same total, so they must word it the same way.
+            // "available", not "published": the price lookup can't tell "no rate" from a catalog that never loaded.
+            // Byte-identical to UsageCard's PARTIAL_NOTE on purpose: both describe the same total.
             + (partial ? ' Models with no available price are not included in this total.' : '')
             // The count is dropped rather than printed as "0 specialists" if
             // the two numbers ever disagree — a wrong sentence is worse than a
@@ -1283,10 +1257,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       {/* The background restore-pull chip was removed in sync-legacy-demolition —
           there is no pull/restore path feeding it anymore. */}
 
-      {/* "Backing up…" chip — only while a backup copy is really running (the backend says so), and only when the
-          chip is switched on (state/backup-progress.ts; Destin chose to have it, deck U-2). It rides the same
-          'sync-warnings' switch as the pill beside it, so there is no extra Customize row, and it is neutral: nothing
-          is wrong. Same pill markup as the sync pill below. */}
+      {/* "Backing up…" chip: only while a backup copy is really running (the backend says so) and the chip is on
+          (state/backup-progress.ts). Same 'sync-warnings' switch as the sync pill, neutral, same pill markup. */}
       {show('sync-warnings') && showBackupProgressChip(copyingBackendIds, BACKUP_PROGRESS_CHIP_ENABLED || workbenchBackupChip()) && (
         <Tooltip text="A backup is copying your files — click to see it">
         <button
@@ -1383,10 +1355,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           {updateStatus.update_available ? (
             // Normal words on the amber tint (small-fixes-3#SF3-10); sentence case (decisions "Sentence case").
             <span className="text-fg font-medium">
-              {/* #183 Q-chip "keep-pulse": same tint and pulse, words say it is already here.
-                  Wording is Destin's (auto-updates-review#R-1): "Ready - Restart Needed", in
-                  sentence case, after the version in the same shape as the "available" chip
-                  (auto-updates-review-2#R2-1: "no still keep the version"). */}
+              {/* Same tint and pulse, words say the update is already here: "Ready - Restart Needed" in sentence
+                  case, after the version, shaped like the "available" chip. */}
               {updateStatus.downloaded
                 ? <>v{updateStatus.latest} — Ready - restart needed</>
                 : <>v{updateStatus.latest} — Update available</>}
@@ -1451,8 +1421,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         onClose={() => setContextPopupOpen(false)}
         sessionId={sessionId ?? null}
         contextPercent={contextPercent ?? nativeChips?.contextPct ?? agyContextPct}
-        // Card #342: the ring needs both numbers. The used count is derived (approximate, like
-        // the chip) only when Claude Code's own count is missing; Antigravity says its own.
+        // The ring needs both numbers. The used count is derived (approximate, like the chip) only when Claude
+        // Code's own count is missing; Antigravity says its own.
         usedTokens={contextPercent != null ? sessionStats?.contextUsedTokens ?? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? agySide.usage?.used ?? null}
         windowTokens={sessionStats?.contextTokens ?? nativeContextLength ?? agySide.usage?.size ?? null}
         // WHY the runtime, not a native/else-Claude pair: the popup words who sets the size per provider (ContextPopup).
