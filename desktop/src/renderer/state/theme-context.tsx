@@ -108,6 +108,9 @@ export function parseContextDisplay(raw: string | null | undefined): ContextDisp
 
 /** Live preview slug for /theme-builder: switches on write, reverts on delete. */
 const PREVIEW_SLUG = '_preview';
+// Set when another theme is picked while a preview folder exists, so an abandoned build stops taking over each
+// launch. The preview's next change clears it.
+const PREVIEW_DISMISSED_KEY = 'youcoded-preview-dismissed';
 
 interface ThemeContextValue {
   theme: string;
@@ -555,7 +558,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!userThemesLoaded) return;
     if (activeSlug === PREVIEW_SLUG) return; // shouldn't be stored, but guard
-    if (!userThemes.some(t => t.slug === PREVIEW_SLUG)) return;
+    if (!userThemes.some(t => t.slug === PREVIEW_SLUG) || getStored(PREVIEW_DISMISSED_KEY, '') === '1') return;
     setPrePreviewSlug(p => p ?? activeSlug);
     setActiveSlug(PREVIEW_SLUG);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -585,6 +588,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           });
 
           if (slug === PREVIEW_SLUG) {
+            try { localStorage.removeItem(PREVIEW_DISMISSED_KEY); } catch {}
             // Auto-switch to preview theme, remembering previous
             setActiveSlug(prev => {
               // Each takeover: a theme picked since the last preview is the one to return to.
@@ -657,7 +661,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     selectionGeneration.current++;
     setActiveSlug(slug);
     try { localStorage.setItem(STORAGE_KEY, slug); } catch {}
-    if (slug !== PREVIEW_SLUG) persistAppearance({ theme: slug });
+    if (slug !== PREVIEW_SLUG) {
+      if (themesRef.current.some(t => t.slug === PREVIEW_SLUG)) {
+        try { localStorage.setItem(PREVIEW_DISMISSED_KEY, '1'); } catch {}
+      }
+      persistAppearance({ theme: slug });
+    }
   }, []);
 
   const setCycleList = useCallback((list: string[]) => {

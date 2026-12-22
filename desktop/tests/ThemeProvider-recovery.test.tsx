@@ -61,3 +61,19 @@ it('a second preview reverts to the theme you picked in between, not an older on
   await pushReload('_preview');
   expect(view.result.current.theme).toBe('second');
 });
+
+it('an abandoned preview stops taking over once you pick another theme, until it changes again', async () => {
+  installed = ['mine', '_preview'];
+  storage.set('youcoded-theme', 'mine');
+  const first = await mount();
+  expect(first.result.current.theme).toBe('_preview');
+  act(() => first.result.current.setTheme('mine'));
+  first.unmount();
+
+  const second = await mount();
+  expect(second.result.current.theme).toBe('mine');
+  await pushReload('_preview');
+  expect(second.result.current.theme).toBe('_preview');
+  second.unmount();
+  expect((await mount()).result.current.theme).toBe('_preview');
+});
