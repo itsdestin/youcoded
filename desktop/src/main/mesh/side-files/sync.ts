@@ -13,6 +13,7 @@ import { freeBytesNear } from '../files/fetch-place';
 import { splitChatId } from '../transcript-place';
 import { writeFileDurable } from '../fs-durable';
 import type { ChatRoot } from '../chat-feed';
+import { realClock, type Clock } from '../replicator/ctx';
 import { listSide, isRewritable, validKey, SAFE_SLUG, type SideList } from './list';
 import { packBundle, readListing, readRange, type Listed } from './bundle';
 import { fetchBundle, DISK_MARGIN, type BundleFailure } from './transfer';
@@ -38,7 +39,7 @@ export interface SideFilesOptions {
   folderFor(chat: string): Promise<string | null>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
   /** Test seams. */
-  pauseMs?: number; client?: Partial<ClientOptions>; freeBytes?: (near: string) => Promise<number>; now?: () => number;
+  clock?: Clock; pauseMs?: number; client?: Partial<ClientOptions>; freeBytes?: (near: string) => Promise<number>;
 }
 export type SideFailure = BundleFailure | 'no-folder' | 'incomplete';
 export type SideResult = { ok: true; files: number; bytes: number } | { ok: false; reason: SideFailure; missing: { files: number; bytes: number } };
@@ -67,8 +68,9 @@ export class SideFiles {
   #background: AbortController | null = null;
   #waiting = 0;
   #sweeping: Promise<void> | null = null;
-  #timer: ReturnType<typeof setTimeout> | null = null;
-  #soon: ReturnType<typeof setTimeout> | null = null;
+  #timer: { cancel(): void } | null = null;
+  #soon: { cancel(): void } | null = null;
+  #everything = false;
   readonly #changed = new Set<string>();
   readonly #stop = new AbortController();
 
@@ -95,18 +97,18 @@ export class SideFiles {
       const st = await fsp.stat(path.join(incoming, n)).catch(() => null /* benign: gone */);
       if (st && this.#now() - st.mtimeMs > 7 * 86_400_000) await fsp.rm(path.join(incoming, n), { force: true });
     }
-    const again = (): void => { if (this.#stop.signal.aborted) return; this.#timer = setTimeout(() => { void this.sweep().finally(again); }, SWEEP_MS); this.#timer.unref?.(); };
+    const again = (): void => { if (this.#stop.signal.aborted) return; this.#timer = this.#clock.setTimeout(() => { void this.sweep().finally(again); }, SWEEP_MS); };
     again();
   }
-  changed(chat: string): void {
-    this.#changed.add(chat);
+  /** A chat changed; or (no chat) a device came on, so anything may now be had. */
+  changed(chat?: string): void {
+    if (chat) this.#changed.add(chat); else this.#everything = true;
     if (this.#soon || this.#stop.signal.aborted) return;
-    this.#soon = setTimeout(() => { this.#soon = null; const only = [...this.#changed]; this.#changed.clear(); void this.sweep(only); }, SOON_MS);
-    this.#soon.unref?.();
+    this.#soon = this.#clock.setTimeout(() => { this.#soon = null; const only = this.#everything ? undefined : [...this.#changed]; this.#everything = false; this.#changed.clear(); void this.sweep(only); }, SOON_MS);
   }
   async stop(): Promise<void> {
     this.#stop.abort('suspend'); this.#background?.abort('suspend');
-    if (this.#timer) clearTimeout(this.#timer); if (this.#soon) clearTimeout(this.#soon);
+    this.#timer?.cancel(); this.#soon?.cancel();
     await this.#sweeping; await this.#turn;
     await this.#holder.shutdown();
   }
@@ -192,6 +194,8 @@ export class SideFiles {
     // WHY written down before anything is asked: a stop, a crash or a device that is off leaves this behind, and the files are fetched later
     if (p.level === 'all') { note.wanted = from; await this.#save(note); }
     const fail = (reason: SideFailure): SideResult => ({ ok: false, reason, missing: note.missing });
+    // WHY answered at once: a move with the old computer off must never wait out the retries
+    if (!this.#o.online(from)) return fail('offline');
     try {
       const c = seenChat ?? (await this.#o.chats([chat]))[0];
       const incoming = path.join(this.#o.dir, 'in');
@@ -267,7 +271,8 @@ export class SideFiles {
     return folder && SAFE_SLUG(folder) ? { runtime: p.runtime, id: file ? path.basename(file, '.jsonl') : p.id, root: root.dir, folder } : null;
   }
 
-  #now(): number { return (this.#o.now ?? Date.now)(); }
+  get #clock(): Clock { return this.#o.clock ?? realClock; }
+  #now(): number { return this.#clock.now(); }
   #noteFile(chat: string): string { return path.join(this.#o.dir, 'notes', `${hash(chat)}.json`); }
   async #note(chat: string): Promise<Note | null> {
     const have = this.#notes.get(chat); if (have !== undefined) return have;
