@@ -1,4 +1,15 @@
 import React from 'react';
+import { WindowStrip } from './WindowStrip';
+
+const BUTTON: React.CSSProperties = {
+  padding: '6px 16px', borderRadius: 4, border: '1px solid #444', background: '#2a2a3e', color: '#ccc',
+  cursor: 'pointer', fontSize: 12,
+};
+
+// A plain link: the in-app report form needs the providers that may be what crashed.
+const reportUrl = (error: Error) =>
+  `https://github.com/itsdestin/youcoded/issues/new?title=${encodeURIComponent('YouCoded stopped working')}` +
+  `&body=${encodeURIComponent((error.stack ?? error.message).slice(0, 1500))}`;
 
 /**
  * Outermost error boundary — renders without any provider context.
@@ -23,13 +34,13 @@ export class RootErrorBoundary extends React.Component<
       return (
         <div style={{
           display: 'flex', flexDirection: 'column', alignItems: 'center',
-          justifyContent: 'center', height: '100vh', fontFamily: 'system-ui, sans-serif',
+          justifyContent: 'center', height: '100vh', position: 'relative', fontFamily: 'system-ui, sans-serif',
           background: '#1a1a2e', color: '#ccc', padding: 24, textAlign: 'center',
         }}>
           <div style={{ fontSize: 36, marginBottom: 12 }}>:(</div>
           {/* No red words, even before any theme loads. */}
           <div style={{ fontSize: 14, fontWeight: 600, color: '#eee' }}>
-            YouCoded failed to start
+            YouCoded stopped working
           </div>
           <div style={{
             fontSize: 12, color: '#888', marginTop: 8, maxWidth: 400,
@@ -37,16 +48,12 @@ export class RootErrorBoundary extends React.Component<
           }}>
             {this.state.error.message}
           </div>
-          <button
-            onClick={() => this.setState({ error: null })}
-            style={{
-              marginTop: 16, padding: '6px 16px', borderRadius: 4,
-              border: '1px solid #444', background: '#2a2a3e', color: '#ccc',
-              cursor: 'pointer', fontSize: 12,
-            }}
-          >
-            Try again
-          </button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 16 }}>
+            <button style={BUTTON} onClick={() => this.setState({ error: null })}>Try again</button>
+            <button style={BUTTON} onClick={() => location.reload()}>Reload</button>
+            <button style={BUTTON} onClick={() => { void window.claude?.shell?.openExternal(reportUrl(this.state.error!)); }}>Report bug</button>
+          </div>
+          <WindowStrip />
         </div>
       );
     }

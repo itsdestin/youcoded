@@ -4,6 +4,7 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, act } from '@testing-library/react';
 import FirstRunView from '../src/renderer/components/FirstRunView';
+import { RootErrorBoundary } from '../src/renderer/components/RootErrorBoundary';
 
 let close: ReturnType<typeof vi.fn>;
 let openExternal: ReturnType<typeof vi.fn>;
@@ -20,10 +21,24 @@ beforeEach(() => {
 afterEach(() => { cleanup(); delete (window as any).claude; vi.restoreAllMocks(); });
 
 const closeWindow = () => fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+const Broken = (): React.ReactElement => { throw new Error('boom in the app'); };
 
 describe('window controls before and instead of the app header', () => {
   it('setup can be closed', async () => {
     await act(async () => { render(<FirstRunView onComplete={() => {}} />); });
+    closeWindow();
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('the whole-app crash screen says so, and offers reload, a report and the window buttons', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<RootErrorBoundary><Broken /></RootErrorBoundary>);
+    expect(screen.getByText('YouCoded stopped working')).toBeTruthy();
+    expect(screen.getByText('boom in the app')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Report bug' }));
+    expect(openExternal.mock.calls[0][0]).toContain('github.com/itsdestin/youcoded/issues/new');
+    expect(openExternal.mock.calls[0][0]).toContain(encodeURIComponent('boom in the app'));
     closeWindow();
     expect(close).toHaveBeenCalled();
   });
