@@ -17,7 +17,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       // replay re-emits a synthetic 'connected' to ALL windows whenever any one
       // of them re-requests presence-connect (dev HMR / Ctrl+R), so a second
       // window mid-game must NOT get yanked back to the lobby. Game rooms are a
-      // separate PartyKit socket — a presence reconnect doesn't invalidate them.
+      // separate room socket — a presence reconnect doesn't invalidate them.
       // Only 'setup' (and a no-op 'lobby') resets to the lobby screen.
       const inGameFlow = state.screen === 'waiting' || state.screen === 'joining'
         || state.screen === 'playing' || state.screen === 'game-over';

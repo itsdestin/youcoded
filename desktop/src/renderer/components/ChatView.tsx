@@ -236,8 +236,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     const t = setTimeout(() => setJumpMounted(false), JUMP_FADE_MS);
     return () => clearTimeout(t);
   }, [atBottom]);
-  // Task 12 review fix: refs for the --queued-strip-height measurement effect
-  // below (chatRootRef = this component's OUTER root; queuedStripRef = the
+  // Refs for the --queued-strip-height measurement effect below (chatRootRef = this component's OUTER root; queuedStripRef = the
   // strip's own rendered element).
   const chatRootRef = useRef<HTMLDivElement>(null);
   const queuedStripRef = useRef<HTMLDivElement>(null);

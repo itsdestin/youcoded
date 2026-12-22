@@ -34,7 +34,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
   onFailed?: () => void;
 }) {
   // Fix: render (and echo back) the NORMALIZED questions, never the raw input —
-  // see normalizeQuestions above. Memoized so the array identity is stable for
+  // see normalizeQuestions. Memoized so the array identity is stable for
   // the hook deps below.
   const questions = useMemo(() => normalizeQuestions(tool.input), [tool.input]);
   // Antigravity questions are ours end to end like native ones (main/agy/questions.ts), so they answer by position too.

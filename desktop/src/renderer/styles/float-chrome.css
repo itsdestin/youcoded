@@ -13,12 +13,11 @@
    'floating', which lifts the three BARS as cards and leaves their controls flat.
 
    ISOLATION: every rule here is gated on [data-chrome-style='float'] (set on
-   <body> only when a theme selects this style, or by the workbench's
-   ?chrome=float). Existing themes and chrome styles are untouched — guarded by
+   <body> when the theme or Settings → Appearance picks this style, or by the
+   workbench's ?chrome=float). Existing themes and chrome styles are untouched — guarded by
    tests/float-chrome-pops.test.ts ("every rule is gated").
 
-   WHY A SEPARATE FILE: globals.css is at its line-budget ceiling, and this mode
-   is self-contained. The one rule that stays in globals.css is the
+   WHY A SEPARATE FILE: this mode is self-contained. The one rule that stays in globals.css is the
    `.chrome-glass` override, because that element's clip-path lives there.
 
    WHY SO MUCH !important: the theme engine injects its own glass rules at run

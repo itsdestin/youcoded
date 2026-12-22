@@ -145,7 +145,7 @@ export type GameAction =
 export interface GameConnection {
   // createGame was removed 2026-07-09 with the manual room-code UI (Destin:
   // challenges are the only game entry now). Room codes REMAIN the internal
-  // capability token for PartyKit rooms — challengePlayer generates one and
+  // capability token for game rooms — challengePlayer generates one and
   // joinGame consumes the code received with an accepted challenge.
   /** Join a game room by code — the code arrives with an incoming challenge.
    *  `gameId` says WHICH game, so the accepting client connects to the right

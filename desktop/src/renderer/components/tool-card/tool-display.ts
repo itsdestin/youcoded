@@ -73,9 +73,6 @@ function taskDisplay(
  *  ("superpowers:brainstorming" → "brainstorming") so a card reads as a word,
  *  not a technical id. Shared by the single Skill card and StackedSkillsCard. */
 export function skillBareName(input: Record<string, unknown>): string {
-  // Fix: a non-string skill crashed .includes() — optional chaining doesn't
-  // guard objects (they're not nullish). Non-string args rendered as
-  // "[object Object]".
   const skill = asString(input.skill);
   return skill.includes(':') ? skill.split(':').slice(-1)[0] : skill;
 }
@@ -100,6 +97,7 @@ export function mcpToolDisplay(toolName: string, input: Record<string, unknown>)
   return { label: action ? `${server}: ${action}` : server, detail: value ? `· ${truncate(value, 60)}` : '' };
 }
 
+// A tool's input can be any shape: read every field through asString, or a non-string crashes or draws "[object Object]".
 export function friendlyToolDisplay(
   tool: ToolCallState,
   ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string; peer?: { title?: string; delivery?: import('../../../shared/peer-delivery').PeerDeliveryState } },
@@ -167,8 +165,6 @@ export function friendlyToolDisplay(
     // WHY file names only in Read/Write/Edit rows (2026-11-01 phone test): rows showed raw device paths like
     // /data/user/0/com.youcoded.app.dev/files/home/plants.md. The full path is still in the expanded card.
     case 'Read': {
-      // Fix: a non-string file_path crashed basename(); non-number offset/limit
-      // and non-string pages rendered "[object Object]" in the detail line.
       const fp = asString(input.file_path);
       const label = toolActionLabel('Read', active);
       let detail = fp ? `· ${basename(fp)}` : '';
@@ -222,7 +218,6 @@ export function friendlyToolDisplay(
     }
 
     case 'Write': {
-      // Fix: a non-string file_path crashed basename().
       const fp = asString(input.file_path);
       return {
         label: toolActionLabel(mayReplaceFile(input) ? 'write-over' : 'Write', active, failed),
@@ -231,8 +226,6 @@ export function friendlyToolDisplay(
     }
 
     case 'Edit': {
-      // Fix: a non-string file_path crashed basename(); a non-string old_string
-      // crashed .replace().
       const fp = asString(input.file_path);
       let detail = fp ? `· ${basename(fp)}` : '';
       const oldStr = asString(input.old_string);
@@ -246,7 +239,6 @@ export function friendlyToolDisplay(
     }
 
     case 'Grep': {
-      // Fix: a non-string pattern rendered `Searching for "[object Object]"`.
       const pattern = asString(input.pattern);
       const label = toolActionLabel('Grep', active);
       // Fix: validate each field before interpolating — a malformed (non-string)
@@ -266,7 +258,6 @@ export function friendlyToolDisplay(
     }
 
     case 'Glob': {
-      // Fix: a non-string pattern crashed .replace() (objects survive `|| ''`).
       const pattern = asString(input.pattern);
       const simplified = pattern.replace(/^\*\*\//, '');
       const label = toolActionLabel('Glob', active);
@@ -312,21 +303,18 @@ export function friendlyToolDisplay(
       return managementDisplay(tool, active, ctx?.targetLabel, ctx?.peer);
 
     case 'Agent': {
-      // Fix: a non-string description rendered "Agent: [object Object]".
       const desc = asString(input.description);
       // ⟳ only while the helper is still out there — same rule as Bash above.
       const bg = tool.ccBackground
         ? (tool.ccBackground.status === 'running' && input.run_in_background ? ' ⟳' : '')
         : (input.run_in_background ? ' ⟳' : '');
       const label = desc ? `Agent: ${desc}` : 'Running Sub-Agent';
-      // Fix: a malformed (non-string) subagent_type used to render "[object Object]".
       const subagentType = asString(input.subagent_type);
       const detail = subagentType ? `· ${subagentType}` : '';
       return { label: label + bg, detail };
     }
 
     case 'WebSearch': {
-      // Fix: a non-string query rendered "[object Object]" in the detail line.
       const query = asString(input.query);
       return {
         label: toolActionLabel('WebSearch', active),
@@ -335,8 +323,6 @@ export function friendlyToolDisplay(
     }
 
     case 'WebFetch': {
-      // Fix: a non-string url threw inside new URL(), and the catch fallback then
-      // rendered it as "[object Object]".
       const url = asString(input.url);
       let domain = '';
       if (url) {
@@ -353,9 +339,6 @@ export function friendlyToolDisplay(
     }
 
     case 'Skill': {
-      // Fix: a non-string skill crashed .includes() — optional chaining doesn't
-      // guard objects (they're not nullish). Non-string args rendered as
-      // "[object Object]".
       const args = asString(input.args);
       // Past tense matches the post-launch state — by the time the card
       // renders, the skill has already been invoked.
@@ -392,7 +375,6 @@ export function friendlyToolDisplay(
     }
 
     case 'TaskCreate': {
-      // Fix: a non-string subject rendered "New task: [object Object]".
       const subject = asString(input.subject);
       return {
         label: subject ? `New task: ${truncate(subject, 50)}` : 'New task',
@@ -416,8 +398,6 @@ export function friendlyToolDisplay(
         default:
           label = 'Updating task';
       }
-      // Fix: a non-string taskId rendered "#[object Object]" (task ids are
-      // strings throughout — see task-state.ts).
       const taskId = asString(input.taskId);
       return { label, detail: taskId ? `· #${taskId}` : '' };
     }

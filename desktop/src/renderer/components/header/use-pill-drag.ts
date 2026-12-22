@@ -79,17 +79,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   const lastPointerType = useRef<string>('mouse');
   hoveredRef.current = hoveredId;
   const enterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Everything below reads the pack the drag was packed against (frozen at
-  // pointer-down) while a pill is held; `pack` is the live one otherwise.
-  // …and STAYS on the drag's pack after a drop, until the pointer leaves the
-  // strip (2026-09-03). A drop reorders the row, and the live packer, re-run
-  // on the new order, may pick a different second pill to open — measured:
-  // the dot right after the dropped pill bloomed to a 151px name at the very
-  // moment of the drop, and the whole row re-centred 60px under the cursor.
-  // Destin: "it still bugs out a bit when the chip is released." The hold is
-  // released when the cursor leaves the strip, on the next press, or when the
-  // session list changes — never by a timer, so nothing moves under a hand
-  // that has not moved.
+  // The row STAYS on the drag's pack after a drop: the live packer, re-run on the new order, may open a
+  // different pill and re-centre the row under the cursor. Released when the pointer leaves the strip, on
+  // the next press or when the session list changes, never by a timer: nothing moves under a still hand.
   const [postDropHold, setPostDropHold] = useState(false);
   useEffect(() => { setPostDropHold(false); }, [sessions.length]);
   /* ── Pointer-event drag state ──────────────────────────── */

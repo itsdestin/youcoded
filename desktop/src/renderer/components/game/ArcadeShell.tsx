@@ -37,7 +37,7 @@ import { deviceNoun } from '../../platform';
 
 interface Props {
   connection: GameConnection;
-  /** Chess brings its OWN PartyKit client and its own room (§3.1) — it reaches
+  /** Chess brings its OWN room client and its own room (§3.1) — it reaches
    *  the shell through the same GameConnection interface, so this file is the
    *  only place that has to know there is more than one. */
   chessConnection: GameConnection;

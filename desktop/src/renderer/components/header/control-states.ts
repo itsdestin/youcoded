@@ -31,8 +31,7 @@ export const HEADER_ICON_BUTTON =
  *  hears about it; it fades on the pill's own inline transition. Off while a pill
  *  is in hand (`dragging` is STATE, per session-strip-motion.md): the drag's
  *  visuals are the strip's most guarded surface. Same ladder as the rest of the
- *  header: on panel → inset → edge.
- *  Here, not in SessionStrip.tsx, because that file is held at its line budget. */
+ *  header: on panel → inset → edge. */
 export function pillSurfaceClass(chip: boolean, dragging: boolean): string {
   if (chip) return 'border-edge bg-panel';
   return `border-transparent ${dragging ? '' : 'hover:border-edge-dim hover:bg-inset active:bg-edge'}`;

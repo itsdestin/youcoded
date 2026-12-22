@@ -17,7 +17,7 @@ interface ListItemProps {
   // not the record's whole history — see statusInfo/lastModifiedInSession.
   sessionId: string;
   // Task 12: id-taking instead of a bound closure — the SAME function on
-  // every row (see `rowActions`/onSelectId/onRemoveId in SessionDrawer above)
+  // every row (see `rowActions`/onSelectId/onRemoveId in SessionDrawer)
   // so this component's React.memo wrapper can bail out on unaffected rows.
   // A skipped render still calls the CURRENT behaviour: the handler reads it
   // through a ref, not through this prop's closure.

@@ -1,10 +1,8 @@
-// Office hooks for the file panels (SessionDrawer, FilesTab), kept out of those files so
-// they stay inside their line budgets.
+// Office hooks for the file panels (SessionDrawer, FilesTab).
 //
 // Photo-only (`shoot`): the `chat/files/edit/<id>` screen — a file opened in
 // the session drawer and put straight into Edit mode, so the Office slim editor
-// can be reviewed without a click. Lives here, not in SessionDrawer, to keep
-// that file inside its line budget.
+// can be reviewed without a click.
 import React, { type RefObject } from 'react';
 import { PageGlyph } from '../pages/page-icons';
 import { useScreenOpen } from '../../shoot-mode';
@@ -26,7 +24,7 @@ export function useOfficeEditScreen(
   };
   useScreenOpen('chat/files/edit', (id) => { if (id) { open(id); editWhenReady(40); } }, ids);
   // WHY here: SessionDrawer calls officeHeaderAction inside its header JSX, where no hook can
-  // go, and it stays inside its line budget only without a new line. This subscription re-renders
+  // go. This subscription re-renders
   // the drawer once the availability answer arrives, so the Office icon appears then.
   useOfficeAvailable();
 }

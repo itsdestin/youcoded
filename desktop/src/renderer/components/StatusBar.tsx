@@ -1289,8 +1289,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       )}
 
       {/* Output speed — derived: outputTokens / apiDuration. Rule 1 (spec §3):
-          no value, no chip. Deliberately stays LAST-TURN for both runtimes (see
-          the speedTokPerSec comment above) — never fed by nativeTotals.
+          no value, no chip. Session average for Claude Code, last turn for native (see
+          speedTokPerSec) — never fed by nativeTotals.
           WHY the ternary's fallback branch is NOT dead: ss (sessionStats) is
           always null in a native session, so speedTokPerSec there falls back to
           nativeChips and this chip renders with the generic string below — do

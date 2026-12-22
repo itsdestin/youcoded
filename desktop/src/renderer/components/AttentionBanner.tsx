@@ -313,7 +313,7 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
 }) {
   const billing = billingUrl(providerType);
   // The card opens its own bug report, carrying the provider's exact words (as
-  // EngineCard does) — so App, held at its line budget, wires nothing new.
+  // EngineCard does), so App wires nothing.
   const [reporting, setReporting] = React.useState(false);
   const press: Partial<Record<ErrorCardAction, (() => void) | undefined>> = {
     'try-again': handlers.onRetry, 'open-settings': handlers.onOpenProviderSettings, 'switch-model': handlers.onSwitchProviders,
