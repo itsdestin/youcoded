@@ -415,6 +415,7 @@ async function swapIn(id: string, staging: string, installedHash?: string): Prom
   const targetDir = path.join(pluginsRoot(), id);
   const retired = retiredDir(id);
   try {
+    // Sync on purpose: nothing else may run while neither folder is in place.
     if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
     fs.renameSync(staging, targetDir);
   } catch (err: unknown) {
@@ -422,7 +423,7 @@ async function swapIn(id: string, staging: string, installedHash?: string): Prom
     if (!fs.existsSync(targetDir) && fs.existsSync(retired)) {
       try { fs.renameSync(retired, targetDir); } catch { /* the launch recovery retries this */ }
     }
-    fs.rmSync(staging, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });
     return { status: 'failed', error: `upgrade swap failed: ${err instanceof Error ? err.message : String(err)}` };
   }
   // The new version is live: nothing below may report the update as failed.
@@ -430,8 +431,8 @@ async function swapIn(id: string, staging: string, installedHash?: string): Prom
   try {
     if (fs.existsSync(retired)) {
       // With no recorded fingerprint we cannot know it is untouched, so it is kept too.
-      if (!installedHash || folderHash(retired) !== installedHash) keptCopy = keepCopy(retired, id);
-      else fs.rmSync(retired, { recursive: true, force: true });
+      if (!installedHash || (await folderHash(retired)) !== installedHash) keptCopy = await keepCopy(retired, id);
+      else await fs.promises.rm(retired, { recursive: true, force: true });
     }
   } catch { /* benign: harmless leftover, cleared before the next swap or at startup */ }
   return keptCopy ? { status: 'installed', keptCopy } : { status: 'installed' };
@@ -469,14 +470,14 @@ async function upgradeFromGit(entry: MarketplaceEntry, installedHash?: string): 
   if (needsPinButHasNone(entry)) return { status: 'failed', error: UNVERIFIABLE_PLUGIN_ERROR };
   fs.mkdirSync(pluginsRoot(), { recursive: true });
   const staging = stagingDir(id);
-  fs.rmSync(staging, { recursive: true, force: true });
+  await fs.promises.rm(staging, { recursive: true, force: true });
 
   const fetched = sourceType === 'url'
     ? await installFromUrl(id, sourceRef, entry.sourceCommit, staging)
     : await installFromGitSubdir(id, sourceRef, entry.sourceSubdir || '', entry.sourceCommit, staging);
 
   if (fetched.status !== 'installed') {
-    fs.rmSync(staging, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });
     return fetched;
   }
   ensurePluginJson(id, entry, staging);
@@ -529,11 +530,11 @@ async function upgradeFromLocal(id: string, sourceRef: string, sourceMarketplace
   const staging = stagingDir(id);
   try {
     // Never merge into a half-written staging folder.
-    fs.rmSync(staging, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });
     copyDirSync(sourceDir, staging);
     if (pin) await writePinMarker(staging, pin.commit);
   } catch (err: any) {
-    fs.rmSync(staging, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });
     return { status: 'failed', error: `upgrade copy failed: ${err?.message || String(err)}` };
   }
   const refused = trimStaging(staging, parts);
@@ -559,7 +560,7 @@ function processAlive(pid: number): boolean {
  *  arrived is the person's only one, so it goes back; a replaced one is set aside (it may hold edits);
  *  only half-downloaded copies are deleted. Matched by prefix
  *  (no plugin id can start with "."); a running process's swap is left alone. */
-export function sweepStaleUpgradeDirs(): void {
+export async function sweepStaleUpgradeDirs(): Promise<void> {
   let children: fs.Dirent[];
   try {
     children = fs.readdirSync(pluginsRoot(), { withFileTypes: true });
@@ -575,7 +576,7 @@ export function sweepStaleUpgradeDirs(): void {
     try {
       if (kind !== 'old') fs.rmSync(leftover, { recursive: true, force: true });
       else if (!fs.existsSync(path.join(pluginsRoot(), id))) fs.renameSync(leftover, path.join(pluginsRoot(), id));
-      else keepCopy(leftover, id);
+      else await keepCopy(leftover, id);
     } catch (err: any) {
       console.warn(`[plugin-installer] could not clean up ${child.name}: ${err?.message || String(err)}`);
     }
@@ -694,7 +695,7 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
       return { status: 'already_installed', via: 'YouCoded' };
     }
     ownedTargetDir = staging;
-    fs.rmSync(staging, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });
 
     let result: InstallResult;
     switch (sourceType) {
@@ -719,7 +720,7 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
       const refused = trimStaging(staging, entry.parts);
       if (refused) return refused;
       // A folder with no manifest is the remains of a broken install.
-      fs.rmSync(targetDir, { recursive: true, force: true });
+      await fs.promises.rm(targetDir, { recursive: true, force: true });
       fs.renameSync(staging, targetDir);
       ownedTargetDir = targetDir;
       try {

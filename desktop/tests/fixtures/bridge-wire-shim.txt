@@ -527,6 +527,7 @@ native.getContextPreferences | native:get-context-preferences "<undefined>" wait
 native.getPermissionMode#0 | native:get-permission-mode {} wait 30000 | = | = | reject unsupported
 native.getPermissionMode#1 | native:get-permission-mode {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 native.getPermissionMode#2 | native:get-permission-mode {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+native.getSpendPause | native:get-spend-pause "<undefined>" wait 30000 | = | reject boom | reject unsupported
 native.getStepGuard | native:get-step-guard "<undefined>" wait 30000 | = | reject boom | reject unsupported
 native.interrupt#0 | native:interrupt {} | true | true | true
 native.interrupt#1 | native:interrupt {"sessionId":"s0"} | true | true | true
@@ -571,6 +572,9 @@ native.setEffort#2 | native:set-effort {"sessionId":{"sessionId":"s","id":"i","t
 native.setPermissionMode#0 | native:set-permission-mode {} wait 30000 | = | = | reject unsupported
 native.setPermissionMode#1 | native:set-permission-mode {"sessionId":"s0","mode":"s1"} wait 30000 | = | = | reject unsupported
 native.setPermissionMode#2 | native:set-permission-mode {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.setSpendPause#0 | native:set-spend-pause {} wait 30000 | = | reject boom | reject unsupported
+native.setSpendPause#1 | native:set-spend-pause {"value":"s0"} wait 30000 | = | reject boom | reject unsupported
+native.setSpendPause#2 | native:set-spend-pause {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
 native.setStepGuard#0 | native:set-step-guard {} wait 30000 | = | reject boom | reject unsupported
 native.setStepGuard#1 | native:set-step-guard {"value":"s0"} wait 30000 | = | reject boom | reject unsupported
 native.setStepGuard#2 | native:set-step-guard {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
@@ -930,8 +934,9 @@ skills.uninstall#0 | skills:uninstall {} wait 30000 | = | = | reject unsupported
 skills.uninstall#1 | skills:uninstall {"id":"s0"} wait 30000 | = | = | reject unsupported
 skills.uninstall#2 | skills:uninstall {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 skills.update#0 | skills:update {} wait 300000 | = | = | reject unsupported
-skills.update#1 | skills:update {"id":"s0"} wait 300000 | = | = | reject unsupported
-skills.update#2 | skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+skills.update#1 | skills:update {"id":"s0","confirmed":"s1"} wait 300000 | = | = | reject unsupported
+skills.update#2 | skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"confirmed":{"raw":true}} wait 300000 | = | = | reject unsupported
+skills.updates | skills:updates "<undefined>" wait 30000 | = | = | reject unsupported
 social.acceptRequest#0 | social:accept-request {} wait 30000 | = | = | reject unsupported
 social.acceptRequest#1 | social:accept-request {"id":"s0"} wait 30000 | = | = | reject unsupported
 social.acceptRequest#2 | social:accept-request {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -1098,8 +1103,8 @@ theme.marketplace.uninstall#0 | theme-marketplace:uninstall {} wait 30000 | = | 
 theme.marketplace.uninstall#1 | theme-marketplace:uninstall {"slug":"s0"} wait 30000 | = | = | reject unsupported
 theme.marketplace.uninstall#2 | theme-marketplace:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 theme.marketplace.update#0 | theme-marketplace:update {} wait 300000 | = | = | reject unsupported
-theme.marketplace.update#1 | theme-marketplace:update {"slug":"s0"} wait 300000 | = | = | reject unsupported
-theme.marketplace.update#2 | theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+theme.marketplace.update#1 | theme-marketplace:update {"slug":"s0","confirmed":"s1"} wait 300000 | = | = | reject unsupported
+theme.marketplace.update#2 | theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"confirmed":{"raw":true}} wait 300000 | = | = | reject unsupported
 theme.onReload |  | fn | fn | fn
 theme.readFile#0 | theme:read-file {} wait 30000 | = | = | null
 theme.readFile#1 | theme:read-file {"slug":"s0"} wait 30000 | = | = | null

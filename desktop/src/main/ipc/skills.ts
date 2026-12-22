@@ -90,7 +90,7 @@ export const skillsChannels: MainChannelDef[] = [
     name: IPC.SKILLS_UPDATE, kind: 'handle',
     handler: async ({ id, confirmed }) => {
       const { skillProvider, sessionManager } = skillsDeps();
-      const result = await skillProvider.update(id, confirmed === true);
+      const result = await (confirmed === true ? skillProvider.update(id, true) : skillProvider.update(id));
       if (result.ok) sessionManager.broadcastReloadPlugins();
       return result;
     },
