@@ -111,11 +111,21 @@ export class SpaceSyncEngine {
     this.onEvent = opts.onEvent;
     if (this.pollMs > 0) {
       this.pollTimer = setInterval(() => {
-        for (const st of this.states.values()) void this.syncSpace(st.space);
+        this.syncStaggered([...this.states.values()].map(st => st.space), this.pollMs / this.states.size);
       }, this.pollMs);
       // Don't keep the process alive for polling alone.
       (this.pollTimer as any).unref?.();
     }
+  }
+
+  /** Sync several spaces, starting them `gapMs` apart. WHY not together: each cycle starts many git processes and every
+   *  start holds the main thread, so all spaces in one instant froze the app. A space removed meanwhile is skipped. */
+  syncStaggered(spaces: SyncSpace[], gapMs: number): void {
+    spaces.forEach((space, i) => {
+      if (i === 0) { void this.syncSpace(space); return; }
+      const t = setTimeout(() => void this.syncSpace(space), i * gapMs);
+      (t as any).unref?.();
+    });
   }
 
   async addSpace(space: SyncSpace): Promise<void> {

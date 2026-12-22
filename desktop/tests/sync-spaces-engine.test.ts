@@ -263,6 +263,31 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.stop();
   });
 
+  // All spaces at once is ~17 git starts each in one instant, each holding the main thread.
+  it('a poll starts the spaces one after another across the period, not all at once', async () => {
+    const t = fakeTransport();
+    const timers = vi.spyOn(globalThis, 'setInterval');
+    const engine = new SpaceSyncEngine(t, { debounceMs: 600_000, pollMs: 120_000, onEvent: () => {} });
+    const tick = timers.mock.calls.find(c => c[1] === 120_000)![0] as () => void;
+    timers.mockRestore();
+    const ids = ['project:a', 'project:b', 'project:c', 'project:d'];
+    for (const id of ids) {
+      const root = path.join(tmp, id.slice(-1)); fs.mkdirSync(root);
+      await engine.addSpace({ id, kind: 'project', root });
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.pulls).toEqual(['project:a']);
+      for (let n = 2; n <= ids.length; n++) {
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(t.pulls).toEqual(ids.slice(0, n));
+      }
+    } finally { vi.useRealTimers(); }
+    await engine.stop();
+  });
+
   it('poll timer pulls without local changes', async () => {
     const t = fakeTransport();
     const engine = new SpaceSyncEngine(t, { debounceMs: 5000, pollMs: 120, onEvent: () => {} });
