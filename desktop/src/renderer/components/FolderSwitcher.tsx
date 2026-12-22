@@ -61,9 +61,10 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
       if (!Array.isArray(list)) throw new Error('folders.list did not answer a list');
       setFolders(list);
       setLoadFailed(false);
-      // Auto-select the first folder (home) when no value is set
-      if (autoSelect && !value && list.length > 0) {
-        onChange(list[0].path);
+      // Auto-select the first folder (home) when no value is set. Never a missing one: a new chat there is refused.
+      const first = list.find((f: SavedFolder) => f.exists !== false);
+      if (autoSelect && !value && first) {
+        onChange(first.path);
       }
     } catch {
       // Keep any list shown, and say it failed: an empty picker looks like no projects.
@@ -184,6 +185,8 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
         </svg>
         <span className="flex-1 truncate">{displayLabel}</span>
+        {/* Said on the closed field too: the list is usually never opened. */}
+        {currentFolder?.exists === false && <Pill tone="warning">Missing</Pill>}
         <svg className={`w-3 h-3 shrink-0 text-fg-faint transition-transform ${open ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
         </svg>
