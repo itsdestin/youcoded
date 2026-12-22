@@ -16,7 +16,6 @@ import type { RosterStore } from './roster-store';
 import type { Decision, DecisionTools, NoticeRow } from './control';
 import { noticesFor } from './control';
 import { scanCombine, scanPrefix, type LineSource } from './control/combine-chain';
-import type { ConfirmedPairs } from './confirmed-pairs';
 
 interface ChatVersionRow {
   /** Version id, hex. */
@@ -77,7 +76,7 @@ export interface ChatRow {
   mainVersion?: string;
 }
 
-export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title, versions and notices. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]>; /** Every control entry held for the chat (to tell which device wrote which host entry). Omitted: no copy is treated as absorbed. */ entries?(chat: string): Promise<Array<{ idHex: string; entry: { device: Buffer }; body: { kind: string; host?: string; to?: string; head?: { lines: number } } | null }>> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer; /** Pairs this device confirmed by content, kept after bodies are let go. Absent: an evicted copy can never be confirmed (it is listed). */ confirmed?: ConfirmedPairs }
+export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title, versions and notices. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]>; /** Every control entry held for the chat (to tell which device wrote which host entry). Omitted: no copy is treated as absorbed. */ entries?(chat: string): Promise<Array<{ idHex: string; entry: { device: Buffer }; body: { kind: string; host?: string; to?: string; head?: { lines: number } } | null }>> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
@@ -146,7 +145,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
         for (const x of list) {
           if (!absorbedWriters.has(x.v.writer) || !x.held) continue;
           const h = x.held;
-          if (await confirmedAbsorbed(d.store, d.confirmed, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, evicted: h.evicted, claims: claimHeads.get(x.v.writer) ?? [], byContentOnly: writerRemoved(x.v.writer) && !(claimHeads.get(x.v.writer) ?? []).some((c) => c.lines === x.v.lines && c.hash === h.hash) }, standing.map((w) => ({ wire: w.v.version, local: (w.held as { local: Buffer }).local, evicted: (w.held as { evicted: boolean }).evicted })))) hidden.add(x.v.version);
+          if (await confirmedAbsorbed(d.store, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, evicted: h.evicted, claims: claimHeads.get(x.v.writer) ?? [], byContentOnly: writerRemoved(x.v.writer) && !(claimHeads.get(x.v.writer) ?? []).some((c) => c.lines === x.v.lines && c.hash === h.hash) }, standing.map((w) => ({ wire: w.v.version, local: (w.held as { local: Buffer }).local, evicted: (w.held as { evicted: boolean }).evicted })))) hidden.add(x.v.version);
         }
         if (hidden.size > 0) list = list.filter((x) => !hidden.has(x.v.version));
       }
@@ -211,23 +210,14 @@ const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 /**
  * May this device hide the copy `x` (a version a verdict absorbed)? Only when all hold, each from lines THIS device holds (or held when it compared them):
  *  (c) x is the generation the claim was about: its raw head (lines + hash) is a claim's head, so a rewritten or grown file is never covered by an old verdict;
- *  then EITHER a record of an earlier local comparison still stands (see confirmed-pairs.ts: x's head and the winner's chain value at the compared point are unchanged),
- *  OR, with x's bodies here:
+ *  then, from x's lines and a standing copy's lines, compared here:
  *  (a) a standing copy here holds at least as many counted lines as x; and
  *  (b) that copy's combine chain value at x's counted length equals x's own, both computed here from the lines (so every counted line of x is in that copy, in order).
- * A comparison that succeeds is recorded. Anything that cannot be read in full here (evicted, with no standing record) or does not match: not confirmed, the copy is listed.
+ * WHY no saved record of an answer: every device keeps every chat, so the lines can be compared again. Anything that cannot be read in full here or does not match: not confirmed, the copy is listed.
  */
-async function confirmedAbsorbed(store: ChatStore, confirmed: ConfirmedPairs | undefined, chatId: string, x: CheckKey & { wire: string; local: Buffer; evicted: boolean; claims: CheckKey[]; /** a removed device's copy: no verdict is about it, so only the content comparison (a) and (b) decides */ byContentOnly?: boolean }, winners: Array<{ wire: string; local: Buffer; evicted: boolean }>): Promise<boolean> {
+async function confirmedAbsorbed(store: ChatStore, chatId: string, x: CheckKey & { wire: string; local: Buffer; evicted: boolean; claims: CheckKey[]; /** a removed device's copy: no verdict is about it, so only the content comparison (a) and (b) decides */ byContentOnly?: boolean }, winners: Array<{ wire: string; local: Buffer; evicted: boolean }>): Promise<boolean> {
   // (c) the claim was about THIS generation, at exactly its present length (the raw head hash already covers every line, so one comparison does both)
   if (!x.byContentOnly && !x.claims.some((c) => c.lines === x.lines && c.hash === x.hash)) return false;
-  // an earlier local comparison still stands: x's head is as recorded AND the winner still has the same chain value at the compared point (hashAt answers without bodies)
-  for (const r of confirmed?.find(x.wire) ?? []) {
-    if (r.xLines !== x.lines || r.xHash !== x.hash) continue;
-    const w = winners.find((y) => y.wire === r.w); if (!w) continue;
-    let now: string | null = null;
-    try { now = await store.hashAt(w.local, 0, r.wRaw); } catch { now = null; /* benign: the winner's chain value there cannot be read (a damaged or half-evicted index): the record does not stand, the copy is judged from its lines or listed */ }
-    if (now === r.wHash) return true;
-  }
   if (x.evicted) return false;                                   // no bodies and no standing record: cannot confirm
   const m = memo.get(store) ?? (memo.set(store, { scans: new Map(), pairs: new Map() }), memo.get(store) as { scans: Map<string, ScanMemo>; pairs: Map<string, PairMemo> });
   const xKey = hexOf(x.local);
@@ -240,10 +230,6 @@ async function confirmedAbsorbed(store: ChatStore, confirmed: ConfirmedPairs | u
   }
   // a copy with no counted line proves nothing about its raw lines (they are all invisible plumbing): never hidden unless it is empty
   if (sc.counted === 0) return x.lines === 0;
-  const remember = async (w: { wire: string }, rawLines: number, hash: string): Promise<void> => {
-    // WHY a failed save does not change the answer: the comparison was real; the record only spares the next list (and the time after eviction)
-    try { await confirmed?.add({ x: x.wire, xLines: x.lines, xHash: x.hash, w: w.wire, wRaw: rawLines, wHash: hash }); } catch { /* benign: already reported by the record; the pair is simply compared again at the next list */ }
-  };
   for (const w of winners) {
     if (w.local.equals(x.local) || w.evicted) continue;
     const pk = `${xKey}|${hexOf(w.local)}`;
@@ -252,13 +238,13 @@ async function confirmedAbsorbed(store: ChatStore, confirmed: ConfirmedPairs | u
     if (have && have.x.lines === x.lines && have.x.hash === x.hash) {
       if (have.ok && have.prefix) {
         const now = await store.hashAt(w.local, 0, have.prefix.rawLines);
-        if (now === have.prefix.hash) { if (!confirmed?.find(x.wire).some((r) => r.w === w.wire && r.xHash === x.hash && r.xLines === x.lines)) await remember(w, have.prefix.rawLines, have.prefix.hash); return true; }   // (a record that could not be saved earlier is tried again)
+        if (now === have.prefix.hash) return true;
       } else if (!have.ok && have.w && have.w.lines === wh.lines && have.w.hash === wh.hash) continue;
     }
     const got = await scanPrefix(chatId, sourceOf(store, w.local), sc.counted);
     if (got && got.value === sc.hash) {
       const ph = await store.hashAt(w.local, 0, got.rawLines);
-      if (ph !== null) { m.pairs.set(pk, { x: { lines: x.lines, hash: x.hash }, ok: true, prefix: { rawLines: got.rawLines, hash: ph } }); await remember(w, got.rawLines, ph); return true; }
+      if (ph !== null) { m.pairs.set(pk, { x: { lines: x.lines, hash: x.hash }, ok: true, prefix: { rawLines: got.rawLines, hash: ph } }); return true; }
     }
     m.pairs.set(pk, { x: { lines: x.lines, hash: x.hash }, ok: false, w: { lines: wh.lines, hash: wh.hash } });
   }
