@@ -251,7 +251,7 @@ export function grantAdmitsHostile(pattern: string): boolean {
 
 /** Whether a wildcard Bash grant pattern covers a command that runs ANY code
  *  (CODE_RUNNING_CORPUS) — safety rule 4. Cached per pattern like the above. */
-function grantRunsAnyCode(pattern: string): boolean {
+export function grantRunsAnyCode(pattern: string): boolean {
   let verdict = anyCodeVerdicts.get(pattern);
   if (verdict === undefined) {
     verdict = CODE_RUNNING_CORPUS.some((command) => wildcardGrantCovers(pattern, command));

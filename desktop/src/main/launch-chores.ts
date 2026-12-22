@@ -14,6 +14,7 @@ import { CommandProvider } from './command-provider';
 import { startPluginOffSwitch } from './plugin-blocklist';
 import { moveToAppHome } from './claude-code-registry';
 import { log } from './logger';
+import { getPageSharingService } from './pages/sharing/sharing-service';
 import { perfMark } from './perf-marks';
 import { runInstallHooksChore, runSettingsChores, startLaunchSettingsRetry } from './launch-settings-chores';
 import { reconcileMcp } from './mcp-reconciler';
@@ -29,7 +30,7 @@ import { createRequesterTakeover } from './conversations/takeover';
 import { ChatGptAuth } from './providers/chatgpt-auth';
 import { SecretsStore } from './providers/secrets-store';
 import type { Platform } from './platform';
-import { FirstRunManager, markSetupCompleted, setupIsUsable } from './first-run';
+import { FirstRunManager, markSetupCompleted, setupDownloadPending, setupIsUsable } from './first-run';
 import { SyncService } from './sync-service';
 import { setSyncService, getSyncConfig } from './sync-state';
 import { startSyncSpaces, setSyncSpacesRemoteBroadcaster, setSyncSpacesAuthStore, hubLeaseRequest, setSyncSpacesLeaseEventListener, getManagedRoots, syncSpacesSyncNowAwaited } from './sync-spaces/service';
@@ -66,7 +67,9 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
     () => skillProvider.getInstalled(),
     () => sessionManager.listSessions()[0]?.cwd ?? null,
   );
-  skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
+  // WHY also pages: a plugin that carries pages was installed or updated, so the pages that came from it are looked
+  // at once more (page-update flags only; nothing is added or deleted).
+  skillProvider.addCacheInvalidationListener(() => { commandProvider.invalidateCache(); void getPageSharingService()?.pluginsChanged(); });
   return commandProvider;
 }
 
@@ -248,6 +251,7 @@ export function createLateFirstRun(o: {
         const usable = await setupIsUsable({
           isSignedIn: () => o.chatgptAuth.isSignedIn(),
           hasUsableProvider: o.hasUsableProvider,
+          setupDownloadPending,
           antigravitySignedInLastTime: o.antigravitySignedInLastTime,
           // Only a clear "signed in" is taken from the shared reader; anything else asks the longer way.
           detectAuth: async () => (await o.claudeAccount.status()).state === 'signed-in' ? { installed: true } : detectAuth(),
@@ -258,7 +262,7 @@ export function createLateFirstRun(o: {
         // makes the next launch treat a months-old install as new and re-run the installers.
         await markSetupCompleted();
         manager = new FirstRunManager();
-        manager.forceStep('AUTHENTICATE');
+        manager.forceStep('AUTHENTICATE', { reopened: true });
         o.onReopened(manager);
         return manager.getState();
       } catch {

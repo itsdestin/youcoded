@@ -4,7 +4,7 @@ import os from 'os';
 import { PastSession, SessionFlagName } from '../shared/types';
 import { isPlaceholderModelId } from '../shared/model-ids';
 // nativeStoreSlug is the FROZEN rule for native rows, deliberately NOT ccProjectSlug.
-import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX } from './slug-encoding';
+import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX, isAutomationSlug } from './slug-encoding';
 import { AGY_LANE_DIR, type AgyStoreEntry } from './agy/store';
 import type { NativeSessionListEntry } from './harness/session-store';
 import { r1CwdForDir } from './transcript-cwd';
@@ -12,6 +12,7 @@ import { perfMark } from './perf-marks';
 import { createScanCache, type ScanCache } from './scan-cache';
 import { mapLimit } from './map-limit';
 import { shareInFlight } from './share-in-flight';
+import { withoutWebChips } from '../shared/untrusted';
 
 // Numbers each Resume scan so overlapping scans' perf marks can be paired.
 let browseScanSeq = 0;
@@ -305,7 +306,7 @@ export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: bo
             : '';
         // Skip injected wrappers. Deliberately lossy: a real prompt starting with '<' is skipped too.
         if (!text.trim() || text.trim().startsWith('<')) continue;
-        fallbackTitle = cleanTitle(text);
+        fallbackTitle = cleanTitle(withoutWebChips(text));
         if (fallbackTitle) break;
       }
     }
@@ -409,7 +410,8 @@ async function scanPastSessions(
         } catch { return null; }
       })
     );
-    slugs = statResults.filter((s): s is string => s !== null);
+    // WHY isAutomationSlug: a Claude automation's saved session lives here too, and must never be listed as a chat.
+    slugs = statResults.filter((s): s is string => s !== null && !isAutomationSlug(s));
   } catch (err) {
     // A missing projects dir is NORMAL (new device, iPhone): not logged, and the store union below
     // still lists synced conversations.
