@@ -21,10 +21,14 @@ object ShareIntake {
     const val UNREADABLE = "YouCoded could not read what was shared."
     const val BAD_LINK = "That app shared a file in a way YouCoded cannot accept, so it was not attached."
 
-    /** The links a SEND or SEND_MULTIPLE carries: the stream extra, else the clip data some apps use instead. */
-    fun <T> streams(multiple: Boolean, one: T?, many: List<T?>?, clip: List<T?>): List<T> {
+    /**
+     * The links a SEND or SEND_MULTIPLE carries: the stream extra, else the clip data some apps use instead.
+     * WHY not the clip data beside shared words: browsers put the share sheet's preview picture there, and a shared
+     * link would arrive with an unwanted image attached.
+     */
+    fun <T> streams(multiple: Boolean, one: T?, many: List<T?>?, clip: List<T?>, hasText: Boolean): List<T> {
         val extra = if (multiple) many.orEmpty().filterNotNull() else listOfNotNull(one)
-        return extra.ifEmpty { clip.filterNotNull() }.distinct()
+        return extra.ifEmpty { if (hasText) emptyList() else clip.filterNotNull() }.distinct()
     }
 
     /** The words to put in the message box. The subject only stands in when there is nothing else at all. */

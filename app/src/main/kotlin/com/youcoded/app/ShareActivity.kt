@@ -58,6 +58,7 @@ class ShareActivity : ComponentActivity() {
             if (multiple) null else IntentCompat.getParcelableExtra(source, Intent.EXTRA_STREAM, Uri::class.java),
             if (multiple) IntentCompat.getParcelableArrayListExtra(source, Intent.EXTRA_STREAM, Uri::class.java) else null,
             (0 until (clip?.itemCount ?: 0)).map { clip?.getItemAt(it)?.uri },
+            hasText = !source.getCharSequenceExtra(Intent.EXTRA_TEXT).isNullOrBlank(),
         )
         val words = ShareIntake.words(
             source.getCharSequenceExtra(Intent.EXTRA_TEXT), source.getCharSequenceExtra(Intent.EXTRA_SUBJECT), links.isNotEmpty(),

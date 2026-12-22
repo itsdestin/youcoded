@@ -22,10 +22,15 @@ class ShareIntakeTest {
         ShareIntake.collect(links, words, accept = { it.startsWith("content:") }, copy = { copy(it.substringAfter(':')) })
 
     @Test fun `one file, several files, and the clip data fallback`() {
-        assertEquals(listOf("a"), ShareIntake.streams(false, "a", null, listOf("z")))
-        assertEquals(listOf("a", "b"), ShareIntake.streams(true, null, listOf("a", null, "b", "a"), emptyList()))
-        assertEquals(listOf("c"), ShareIntake.streams(false, null, null, listOf(null, "c")))
-        assertEquals(emptyList<String>(), ShareIntake.streams(true, null, null, emptyList()))
+        assertEquals(listOf("a"), ShareIntake.streams(false, "a", null, listOf("z"), false))
+        assertEquals(listOf("a", "b"), ShareIntake.streams(true, null, listOf("a", null, "b", "a"), emptyList(), false))
+        assertEquals(listOf("c"), ShareIntake.streams(false, null, null, listOf(null, "c"), false))
+        assertEquals(emptyList<String>(), ShareIntake.streams(true, null, null, emptyList(), false))
+    }
+
+    @Test fun `a shared link does not bring the share sheet's preview picture along`() {
+        assertEquals(emptyList<String>(), ShareIntake.streams(false, null, null, listOf("content:thumb"), true))
+        assertEquals(listOf("a"), ShareIntake.streams(false, "a", null, listOf("content:thumb"), true))
     }
 
     @Test fun `the subject only stands in when nothing else was shared`() {

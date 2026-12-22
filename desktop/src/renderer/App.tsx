@@ -1855,17 +1855,25 @@ function AppInner() {
     setWelcomeFormOpen(true);
   }, [sessionDefaults, phoneFirstSession]); // eslint-disable-line react-hooks/exhaustive-deps
   // Android's Share menu: the item waits for the list and the connection, then goes in the open chat's message box.
-  // WHY not a shell or taken-over chat: neither has one.
+  // Whatever screen is up, leave it: the person has to see where the item went, or why it is waiting.
+  const leaveForShare = () => { goPhone('chat'); setResumeRequested(false); dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' }); };
   const sharedWaiting = useSharedIntoApp({
     ready: isFirstRun === false && sessionListLoaded && !remoteCatchingUp && !phoneOpeningLastChat,
-    target: sessionId && !isShellSession && !movedGate ? sessionId : null,
+    // WHY not a shell or taken-over chat: neither has a usable message box. currentSession: none is drawn before the chat is listed.
+    target: sessionId && currentSession && !isShellSession && !movedGate ? sessionId : null,
     deliver: (sid, text, paths) => {
-      // Whatever screen is up, the message box it landed in is what should be seen.
-      goPhone('chat'); setResumeRequested(false); dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' });
+      leaveForShare();
       if (currentViewMode !== 'chat') handleToggleView('chat');
-      inputBarRef.current?.addShared(sid, text, paths);
+      // WHY the fallback: an upload to a computer takes a while, and the box may have left the screen meanwhile.
+      if (inputBarRef.current) inputBarRef.current.addShared(sid, text, paths);
+      else addToStoredDraft(sid, { text, attachments: paths });
     },
-    onNoChat: () => { if (!welcomeFormOpen) openWelcomeForm(); },
+    onNoChat: (line) => {
+      leaveForShare();
+      // A command-line or taken-over chat stays on screen, so the new-chat screen and its line are not there to say it.
+      if (sessionId && currentSession) announce(line, { durationMs: 6000 });
+      else if (!welcomeFormOpen) openWelcomeForm();
+    },
   });
   const sharedNote = sharedWaiting && <p className="welcome-hero text-sm text-fg-muted text-center select-none">{sharedWaiting}</p>;
 

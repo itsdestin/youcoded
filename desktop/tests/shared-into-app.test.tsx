@@ -57,6 +57,7 @@ describe('something shared into the app', () => {
     const view = render(<Host ready target={null} />);
     await settle();
     expect(onNoChat).toHaveBeenCalledTimes(1);
+    expect(onNoChat).toHaveBeenCalledWith('Start a chat to add photo.jpg.');
     expect(line).toBe('Start a chat to add photo.jpg.');
     // A reconnect must not throw the person back into the form they closed.
     view.rerender(<Host ready={false} target={null} />);
@@ -76,6 +77,13 @@ describe('something shared into the app', () => {
     expect(notices).toEqual(['clip.mov is larger than 100 MB, so it was not attached.']);
     expect(deliver).not.toHaveBeenCalled();
     expect(onNoChat).not.toHaveBeenCalled();
+  });
+
+  it('names every file left out in one notice, since a second notice would replace the first', async () => {
+    waiting = [{ text: '', files: [], refused: ['a.mov was not attached.', 'b.mov was not attached.'] }];
+    render(<Host ready target="s1" />);
+    await settle();
+    expect(notices).toEqual(['a.mov was not attached. b.mov was not attached.']);
   });
 
   it('does nothing outside the Android app', async () => {

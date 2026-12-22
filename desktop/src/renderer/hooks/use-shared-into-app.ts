@@ -28,8 +28,8 @@ export function useSharedIntoApp(opts: {
   /** The chat whose message box can take it, or null. */
   target: string | null;
   deliver: (sessionId: string, text: string, paths: string[]) => void;
-  /** Once per held item: show the new-chat screen. */
-  onNoChat: () => void;
+  /** Once per held item: show the new-chat screen, or say `line` if another chat stays up. */
+  onNoChat: (line: string) => void;
 }): string | null {
   const { ready, target } = opts;
   const [held, setHeld] = useState<SharedIn | null>(null);
@@ -42,7 +42,8 @@ export function useSharedIntoApp(opts: {
     const pull = () => {
       phone()?.takeShared?.()?.then((got) => {
         if (!got) return;
-        for (const sentence of got.refused ?? []) announce(sentence, { durationMs: 6000, tone: 'error' });
+        // WHY one notice: each new one replaces the last, so only the final file left out would be named.
+        if (got.refused?.length) announce(got.refused.join(' '), { durationMs: 8000, tone: 'error' });
         if (!got.text && !got.files.length) return;
         setHeld((prev) => prev
           ? { text: [prev.text, got.text].filter(Boolean).join('\n\n'), files: [...prev.files, ...got.files] }
@@ -57,7 +58,7 @@ export function useSharedIntoApp(opts: {
   useEffect(() => {
     if (!held || !ready) return;
     if (!target) {
-      if (offered.current !== held) { offered.current = held; latest.current.onNoChat(); }
+      if (offered.current !== held) { offered.current = held; latest.current.onNoChat(sharedLine(held)); }
       return;
     }
     setHeld(null);
