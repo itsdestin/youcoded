@@ -97,7 +97,7 @@ const CONFLICT_GROUPS: readonly RegExp[] = [
   /^(hidden|block|inline-block|inline|flex|inline-flex|grid|inline-grid|contents)$/,
   // Font SIZE only, not text colours.
   /^text-(4xs|3xs|2xs|xs|sm|base|lg|xl)$/,
-  // Per-axis groups, so a caller's px-8 does not drop the size's py-2 (Button.test.tsx).
+  // Per-axis groups, so a caller's px-8 does not drop the size's py-2. Pinned by Button.test.tsx.
   /^px-/,
   /^py-/,
   /^pt-/,

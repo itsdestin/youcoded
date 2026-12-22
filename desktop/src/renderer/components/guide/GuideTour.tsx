@@ -77,8 +77,8 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
 }
 
 /**
- * Escape goes to the LAST overlay registered, and a stop's screen registers after the tour, so
- * it closed the screen under the bubble. Remounting by `key` re-registers on top.
+ * Escape goes to the LAST overlay registered, and a stop's screen registers after the tour:
+ * remounting by `key` puts the tour back on top. A dialog that opens late still takes one first.
  */
 function TourEscape({ onSkip }: { onSkip: (done: boolean, stay?: boolean) => void }) {
   // Not a popup: Enter keeps working in the message box for "do it now" steps.

@@ -386,7 +386,6 @@ export default function FlappyGame({ onEnd, best, onExit, onlineBestUnknown }: S
             focused ? 'border-accent ring-2 ring-accent/40' : 'border-edge',
           ].join(' ')}
         >
-          {/* Sky. */}
           <div
             aria-hidden="true"
             className="absolute inset-0 pointer-events-none"

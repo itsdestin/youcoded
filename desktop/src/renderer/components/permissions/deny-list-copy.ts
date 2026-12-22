@@ -7,7 +7,7 @@ import type { FloorStop } from '../../../shared/types';
 
 type DenyFamily = 'deleting' | 'pushing' | 'undoing' | 'admin' | 'formatting';
 
-// Keyed on the deny-list PATTERN. A family without a row gets the honest generic fallback.
+// Keyed on the deny-list PATTERN. A family without a row gets the honest generic fallback. Pinned by deny-list-copy.test.ts.
 const FAMILY_TESTS: Array<{ family: DenyFamily; match: (pattern: string) => boolean }> = [
   { family: 'deleting', match: (p) => /(^|\* )(rm|rmdir|del) \*/.test(p) },
   { family: 'pushing', match: (p) => p.includes('git push') },

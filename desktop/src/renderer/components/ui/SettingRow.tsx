@@ -36,10 +36,9 @@ const DENSITY: Record<SettingRowVariant, { title: string; desc: string }> = {
  * fade (33 rows inside the largest backdrop-filter region). Keep it a plain string literal
  * matching CARD_LEVEL_1 (cardLevels.ts) by hand: the ast-grep guard
  * setting-row-base-is-stepped-hover only matches a plain string.
+ * items-center, so the chevron sits beside a two-line row.
  */
 const SETTING_ROW_BASE = 'surface-1 w-full flex items-center gap-3 px-3 py-2 bg-inset/50 border border-edge-card rounded-lg text-left transition-colors stepped-hover';
-
-/** items-center, so the chevron sits beside a two-line row. */
 
 export type SettingRowProps = {
   title: React.ReactNode;
