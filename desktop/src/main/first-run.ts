@@ -541,11 +541,16 @@ export class FirstRunManager extends EventEmitter {
       this.noteSetupFailure('keyunsupported');
       return;
     }
+    // The row this attempt added: a rejected key must not stay behind as a provider that looks usable.
+    let added: string | null = null;
+    const dropAdded = async () => {
+      if (added) await deps.providers.remove(added).catch((e) => log('WARN', 'first-run', 'Could not remove the unverified provider', { error: String(e) }));
+    };
     try {
       let id = 'openrouter';
       if (service !== 'openrouter') {
         const existing = (await deps.providers.list()).find((p) => p.type === service);
-        id = existing?.id ?? await deps.providers.upsert({ type: service, label: PROVIDERS[service].keyLabel, enabled: true });
+        id = existing?.id ?? (added = await deps.providers.upsert({ type: service, label: PROVIDERS[service].keyLabel, enabled: true }));
       }
       if (service === 'openrouter') {
         // Check BEFORE saving: a refused key never lands, but one that cannot be checked is saved
@@ -561,6 +566,7 @@ export class FirstRunManager extends EventEmitter {
         await deps.providers.setKey(id, key.trim());
         const check = await deps.providers.testConnection(id);
         if (!check.ok) {
+          await dropAdded();
           this.updateState({ lastError: `Couldn't verify the key: ${check.message}` });
           this.noteSetupFailure('keyunverified');
           return;
@@ -569,6 +575,7 @@ export class FirstRunManager extends EventEmitter {
       log('INFO', 'first-run', 'API key setup succeeded', { service });
       this.finishNativeSetup({ setupProvider: id });
     } catch (err) {
+      await dropAdded();
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'API key setup failed', { service, detail });
       this.updateState({ lastError: `Couldn't save the key: ${detail}` });
