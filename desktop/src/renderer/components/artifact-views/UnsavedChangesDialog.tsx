@@ -58,7 +58,7 @@ function UnsavedChangesDialog({
  * pane, where the corresponding banner is showing).
  */
 export function useUnsavedGuard(
-  handleRef: React.RefObject<ActiveArtifactHandle | null>,
+  handleRef: React.RefObject<Pick<ActiveArtifactHandle, 'autosaves' | 'editing' | 'dirty' | 'saveEdit' | 'cancelEdit'> | null>,
   fileName: string
 ): { guard: (action: () => void) => void; dialog: React.ReactNode } {
   const [pending, setPending] = useState<(() => void) | null>(null);

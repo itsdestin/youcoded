@@ -1,4 +1,5 @@
 import { isPhoneDeniedFile } from './phone-read-deny';
+import { atomicWrite } from './atomic-write';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -171,6 +172,7 @@ export async function readContextFile(projectPath: string, absolutePath: string)
 
 export async function writeContextFile(projectPath: string, absolutePath: string, content: string): Promise<{ ok: boolean; error?: string }> {
   if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
-  try { await fs.promises.writeFile(absolutePath, content, 'utf8'); return { ok: true }; }
+  // Atomic, so a crash mid-write cannot leave half an instruction file; a linked CLAUDE.md stays a link.
+  try { await atomicWrite(absolutePath, content); return { ok: true }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 }

@@ -6,24 +6,25 @@
 // guard directly, so the host registers it here while mounted and outside
 // actors route through guardDirtyEditor().
 //
-// Singleton by design: one window shows one artifact host with edit state at
-// a time (the drawer belongs to the active session; the ProjectView overlay
-// covers it). Last registrant wins; unregister restores the fall-through.
+// The newest registrant wins (an editor covering another is the one being left); when it unregisters, the one
+// underneath takes over again, so closing an overlay does not leave a dirty drawer unguarded.
 type Guard = (action: () => void) => void;
 
-let current: Guard | null = null;
+const guards: Guard[] = [];
 
 export function registerDirtyEditorGuard(guard: Guard): void {
-  current = guard;
+  guards.push(guard);
 }
 
 export function unregisterDirtyEditorGuard(guard: Guard): void {
-  if (current === guard) current = null;
+  const at = guards.lastIndexOf(guard);
+  if (at >= 0) guards.splice(at, 1);
 }
 
 /** Run `action` now, or behind the registered host's Save/Discard/Cancel
  * dialog when that host currently holds a dirty editor. */
 export function guardDirtyEditor(action: () => void): void {
+  const current = guards[guards.length - 1];
   if (current) current(action);
   else action();
 }
