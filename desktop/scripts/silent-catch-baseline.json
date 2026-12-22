@@ -1444,12 +1444,6 @@
   "renderer/dev/workbench/GatePractice.tsx": {
     "GatePractice": 1
   },
-  "renderer/dev/workbench/fixtures/fake-home-assistant.ts": {
-    "fakeHomeAssistantFetch": 1
-  },
-  "renderer/dev/workbench/fixtures/site-pages.ts": {
-    "siteHomeValue": 1
-  },
   "renderer/dev/workbench/install-mock.ts": {
     "presetStatusBarWidgets": 1
   },

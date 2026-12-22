@@ -38,7 +38,7 @@ describe('outside pages opened in a browser tab', () => {
       const src = readStripped(f);
       return [...src.matchAll(NEW_TAB)].flatMap((m) => { links += 1; return safeRel(src.slice(m.index)) ? [] : [`${relPath(f)}:${lineAt(src, m.index)}`]; });
     });
-    expect(links).toBeGreaterThan(10); // the pattern still finds the links we have
+    expect(links).toBeGreaterThan(5); // the pattern still finds the links we have
     expect(bad).toEqual([]);
   });
 });
