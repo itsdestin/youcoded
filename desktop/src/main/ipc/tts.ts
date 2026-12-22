@@ -8,7 +8,7 @@
 import { IPC } from '../../shared/backend-contract';
 import type { TtsSpeakRequest, TtsSpeakResult, TtsStatus } from '../../shared/tts-types';
 import { getMediaSupport } from '../media/service';
-import { listSoundMakers } from '../media/catalog';
+import { listSoundMakers, voiceTakesSpeed } from '../media/catalog';
 import { getTtsService, basicDefaultsToThisComputer } from '../voice/tts-handlers';
 import { defineChannel, type MainChannelDef, type MainChannelCtx } from './channel-def';
 
@@ -52,7 +52,7 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
     cloud: pick
       ? { ready: true, makerLabel: pick.maker.label, service: SERVICE_WORDS[pick.maker.service] ?? pick.maker.service, voice: pick.voice }
       : { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' },
-    makers: listSoundMakers().map((m) => ({ id: m.id, service: SERVICE_WORDS[m.service] ?? m.service, label: m.label, voices: [...m.voices], defaultVoice: m.defaultVoice, hasAccount: !!accounts[m.id] })),
+    makers: listSoundMakers().map((m) => ({ id: m.id, service: SERVICE_WORDS[m.service] ?? m.service, label: m.label, voices: [...m.voices], defaultVoice: m.defaultVoice, hasAccount: !!accounts[m.id], takesSpeed: voiceTakesSpeed(m) })),
   };
 }
 

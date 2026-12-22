@@ -3,7 +3,7 @@
 // a heading per family (YouCoded basic / the device's own voices) that says "About 64 MB to download" and then "Downloading 42%", and rows that show only the voice's name plus one
 // small button (Download until the family is on the computer, then Play/Stop a sample of that voice WITHOUT choosing it). Below the list, a line appears ONLY when there is state to
 // show (a voice that cannot run here and why, a sample or download that failed, a chosen voice that is not downloaded yet); there is no descriptive grey line any more.
-// A Talking speed slider (0.5x to 3x, default 1.75x) sits under both tabs because it applies to every voice.
+// A Talking speed slider (0.5x to 3x, default 1.75x) sits under the voice, and is hidden for a cloud voice whose service has no speed setting (all of today's).
 // Three engines: this device's own voices (labelled by system) and the YouCoded basic voice (KittenTTS: small and quick) in one list, and Cloud (paid) on its own tab. The saved `mode` is
 // device | basic | cloud; a choice saved as 'builtin' (Kokoro, dropped 2026-12-21) reads as 'basic' (shared/tts-types.ts parseTier).
 import React, { useEffect, useRef, useState } from 'react';
@@ -243,6 +243,10 @@ export default function ReadAloudVoice() {
     if (pick) save({ mode: pick });
   };
 
+  // A phone or browser reads with the computer's cloud voice, so there the computer's service decides.
+  const cloudService = owner ? maker : status?.cloud.ready ? status.makers.find((m) => m.service === (status.cloud as { service: string }).service) : null;
+  const speedWorks = tab === 'builtin' || !!cloudService?.takesSpeed;
+
   const play = async () => {
     if (!maker || !voice || sampling) return;
     setSampling(true); setSampleError(null);
@@ -309,7 +313,9 @@ export default function ReadAloudVoice() {
           </div>
         ))}
 
-        {/* Talking speed: outside the tabs because it applies to every voice, built-in and cloud. The thumb moves the on-screen number freely and the value is saved ONCE on release (pref writes take a file lock). Saved through the existing `speed` pref (0.5 to 3, default 1.75). */}
+        {/* Talking speed: under both tabs, but only while the chosen voice can really change speed (owner, 2026-12-22: "otherwise it looks like it does something and silently
+            doesnt work"). The thumb moves the on-screen number freely and the value is saved ONCE on release (pref writes take a file lock). The saved speed is kept while hidden. */}
+        {speedWorks && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs font-medium text-fg">Talking speed</p>
@@ -321,6 +327,7 @@ export default function ReadAloudVoice() {
             <span>3x</span>
           </div>
         </div>
+        )}
       </div>
     </section>
   );

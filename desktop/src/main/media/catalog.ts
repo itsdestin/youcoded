@@ -187,6 +187,9 @@ export function computeGoogleCost(u: GoogleUsage | undefined | null): number | u
 // Additive: pictures above are untouched. Sound/video makers are separate lists because their
 // tool enums, voices and durations differ.
 export interface SoundMaker extends Maker { voices: readonly string[]; defaultVoice: string }
+/** Can this cloud voice be told how fast to talk? WHY one place: it decides both whether the speed is sent and whether Settings shows the slider (owner, 2026-12-22: a
+ *  slider that does nothing must not be there). OpenAI documents `speed` for its older speech models and says it does NOT work with the gpt-4o family; Gemini voices have none. */
+export const voiceTakesSpeed = (m: { service: string; model: string }): boolean => m.service === 'openai' && !m.model.startsWith('gpt-4o');
 export interface VideoMaker extends Maker {
   /** Durations the service accepts; the request is clamped to the nearest allowed one. */
   durations: readonly number[]; defaultDuration: number;

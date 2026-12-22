@@ -4,7 +4,7 @@
 // the cost can be worked out from the real length; the AI label can be written into WAV (RIFF _PMX, design §7).
 // The model shuts down 2027-01-06 per that page; the maker will start failing then (reported to the owner).
 import { MediaProviderError } from '../errors';
-import { computeSpeechCost } from '../catalog';
+import { computeSpeechCost, voiceTakesSpeed } from '../catalog';
 import type { SoundRequest, SoundResult } from '../types';
 import { describeFailure, failureStatus, parseWav, sendOnceBytes, tryJson, unknownError, unreadableReply } from './common';
 
@@ -17,7 +17,7 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
     headers: { Authorization: `Bearer ${req.key}`, 'Content-Type': 'application/json' },
     // WHY speed only for the older models: OpenAI documents `speed` (0.25-4.0) for tts-1 / tts-1-hd and says it does NOT work with the gpt-4o family (the catalog's only OpenAI voice today),
     // so sending it there risks a rejected, possibly billed, request. Nothing is sent unless it differs from normal.
-    body: JSON.stringify({ model: req.model, input: req.text, voice: req.voice, response_format: 'wav', ...(req.speed && req.speed !== 1 && !req.model.startsWith('gpt-4o') ? { speed: req.speed } : {}) }),
+    body: JSON.stringify({ model: req.model, input: req.text, voice: req.voice, response_format: 'wav', ...(req.speed && req.speed !== 1 && voiceTakesSpeed({ service: 'openai', model: req.model }) ? { speed: req.speed } : {}) }),
     signal: req.signal,
   }, req.key);
 

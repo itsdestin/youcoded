@@ -78,6 +78,8 @@ interface TtsMakerOption {
   defaultVoice: string;
   /** false = no saved key for this service, so choosing it would do nothing yet. */
   hasAccount: boolean;
+  /** Does this service let the app choose the talking speed? When not, the slider is hidden while this voice is chosen. */
+  takesSpeed?: boolean;
 }
 
 export interface TtsStatus {

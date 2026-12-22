@@ -25,7 +25,7 @@ Element.prototype.scrollIntoView = () => {};
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import ReadAloudVoice from '../src/renderer/components/assistant-settings/ReadAloudVoice';
 
-type Setup = { mode?: any; owner?: boolean; accounts?: boolean; basic?: any; defaultTier?: 'basic' | 'device'; ua?: string; speed?: number };
+type Setup = { mode?: any; owner?: boolean; accounts?: boolean; basic?: any; defaultTier?: 'basic' | 'device'; ua?: string; speed?: number; takesSpeed?: boolean };
 const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Safari/537.36';
 function install(o: Setup = {}) {
   const owner = o.owner ?? true;
@@ -34,7 +34,7 @@ function install(o: Setup = {}) {
   const accounts = o.accounts ?? true;
   const status = async () => ({ settings: { mode: null }, basic: o.basic === undefined ? { state: 'ready' } : o.basic, defaultTier: o.defaultTier ?? 'basic',
     cloud: { ready: accounts, makerLabel: 'x', service: 'Google', voice: 'Kore' },
-    makers: [{ id: 'gemini-voice', service: 'Google', label: 'Google voice', voices: ['Kore', 'Puck'], defaultVoice: 'Kore', hasAccount: accounts }] });
+    makers: [{ id: 'gemini-voice', service: 'Google', label: 'Google voice', voices: ['Kore', 'Puck'], defaultVoice: 'Kore', hasAccount: accounts, takesSpeed: o.takesSpeed ?? false }] });
   localStorage.clear();
   (window as any).claude = {
     capabilities: { mediaOwner: owner },
@@ -407,8 +407,16 @@ describe('talking speed', () => {
     await screen.findByText('That choice could not be saved.');
     expect(screen.getByText('2x')).toBeTruthy(); // not 1.75x (the value when the screen opened)
   });
-  it('is on the Cloud tab too', async () => {
+  it('is not there for a cloud voice that cannot change speed, and comes back with a built-in voice', async () => {
     install({ mode: 'cloud' });
+    render(<ReadAloudVoice />);
+    await screen.findByLabelText('Service that reads aloud', { selector: 'button' });
+    expect(screen.queryByRole('slider', { name: 'Talking speed' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Built-in voices' }));
+    await screen.findByRole('slider', { name: 'Talking speed' });
+  });
+  it('is there for a cloud voice that can', async () => {
+    install({ mode: 'cloud', takesSpeed: true });
     render(<ReadAloudVoice />);
     await screen.findByRole('slider', { name: 'Talking speed' });
   });
