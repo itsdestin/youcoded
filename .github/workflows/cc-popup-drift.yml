@@ -1,21 +1,8 @@
 name: Claude Code pop-up drift
 
-# Does the app still tell, on the LATEST published Claude Code, when a pop-up
-# holds the keyboard and when the message box is live?
-#
-# WHY: the app refuses a chat send (and holds back its lost-message Enter)
-# whenever something other than Claude Code's message box has the keyboard,
-# read from the SHAPE of the screen (desktop/src/shared/cc-input-focus.ts).
-# New pop-ups need no code change; what can break it is Claude Code redrawing
-# that shape — then every send is refused, or a new mode swallows sends. This
-# re-records ~100 situations (classic and fullscreen renderer, YouCoded's
-# status line) against npm's latest @anthropic-ai/claude-code and scores them
-# with the app's own code (desktop/test-conpty/check-popup-drift.mjs).
-#
-# Needs NO secrets and costs nothing: busy states come from a local stand-in
-# API (fake-anthropic.mjs) and no scenario reaches a real model. A failure
-# only turns this run red and writes the report to the run's summary page; it
-# opens no issue and comments on nothing.
+# Does the app still read, on the latest Claude Code, whether a pop-up or the message box has the
+# keyboard (src/shared/cc-input-focus.ts)? A redrawn screen shape would refuse or swallow sends.
+# No secrets: a local stand-in API (test-conpty/check-popup-drift.mjs).
 on:
   schedule:
     # 09:17 UTC daily, after the startup-dialog check, off the hour on purpose.
@@ -69,10 +56,7 @@ jobs:
           # but the phone must not say sends are lost. Anything else is a crash. Both are "the check could not finish".
           echo "verdict=check-failed" >> "$GITHUB_OUTPUT"; exit 1
 
-  # Ping Destin's phone through the shared alert (.github/actions/drift-alert): when users are affected (new, or a
-  # repeat saying how long it has lasted), once when that clears, and when the check itself broke. Harmless changes
-  # send nothing. WHY its own job: the job above runs an untrusted package and is given no secrets on purpose; this one
-  # runs only that action from the repository. Silent when the NTFY_TOPIC secret is not set.
+  # Its own job: the check runs an untrusted package and gets no secrets. Silent without NTFY_TOPIC.
   alert:
     needs: drift
     if: ${{ always() }}

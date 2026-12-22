@@ -1,9 +1,7 @@
 name: Antigravity install check
 
-# WHY: YouCoded installs Antigravity (Google's `agy` CLI) itself on Windows, macOS and Linux. This runs YouCoded's REAL install code
-# (desktop/src/main/agy/install.ts, AgyManager) against Google's REAL installer on a real computer of each kind, and the reporter
-# plugin's hook command as Antigravity runs it. No sign-in and no credentials: Google's installer needs neither, and the test points
-# HOME (and on Windows USERPROFILE / LOCALAPPDATA) at its own sandbox. desktop/tests/agy-install-real.test.ts says what is checked.
+# Runs the app's real Antigravity install code against Google's real installer on each OS, sandboxed
+# and with no credentials (desktop/tests/agy-install-real.test.ts).
 on:
   push:
     branches: [agy-ci/r4-install, session/agy-provider-mapping]

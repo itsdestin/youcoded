@@ -1,9 +1,7 @@
 name: iOS outside testers
 
-# Hands a TestFlight build to outside testers through Apple's API, so nobody clicks through App Store Connect: tester
-# information, reviewer notes, the "Outside testers" group and its public link, internal testers, and Apple's tester
-# check. The work is in ios/beta/outside-testers.mjs. Run it after ios-testflight.yml has uploaded the build and Apple
-# has processed it (10-30 minutes). Safe to run again: it only changes what is not already so.
+# Gives a processed TestFlight build to outside testers (ios/beta/outside-testers.mjs). Run after
+# ios-testflight.yml; safe to run again.
 on:
   workflow_dispatch:
     inputs:

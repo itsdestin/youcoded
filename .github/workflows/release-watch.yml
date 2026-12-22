@@ -1,10 +1,6 @@
 name: Release watch
 
-# Hourly: did an app release change outside the normal release process? (scripts/release-watch.mjs)
-#
-# WHY: a stolen GitHub login or token could publish a poisoned installer or update. Every real
-# release is made by the release workflow, so a release or file uploaded by anyone else, or a
-# file swapped into an old release, pings Destin's phone within the hour (NTFY_TOPIC secret).
+# Hourly: pings if a release or its files changed outside the release workflow (a stolen token).
 on:
   schedule:
     # Off the hour on purpose (GitHub delays :00 cron under load).

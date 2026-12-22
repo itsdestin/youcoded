@@ -1,13 +1,7 @@
 name: Security watch
 
-# Daily: is anything YouCoded bundles known to be vulnerable? (scripts/security-watch.mjs)
-#
-# WHY: Dependabot only reads package-lock.json and Gradle files. It cannot see the phone app's
-# Alpine programs (Node.js, git, musl, curl...), Electron's built-in Chrome fixes, or the Node /
-# GitHub CLI / Git for Windows versions the desktop installer downloads. This job checks those
-# against public security databases and keeps one GitHub issue per problem (label
-# `security-watch`), closing it automatically once the problem is gone. New High/Critical items
-# also ping Destin's phone when the NTFY_TOPIC secret is set (message carries no details).
+# Daily: checks what Dependabot cannot see (the phone's Alpine programs, Electron's Chrome, the
+# desktop installer's downloads) and keeps one issue per problem (scripts/security-watch.mjs).
 on:
   schedule:
     # 07:23 UTC daily, off the hour on purpose (GitHub delays :00 cron under load).
