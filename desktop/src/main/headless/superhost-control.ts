@@ -2,19 +2,22 @@
 // can talk to the running windowless backend. It exists only for PAIRING without a screen (design 5.10: "pairing without a screen").
 //
 // SAFETY: a Unix socket is reachable only through the file system: the folder is made 0700 and the socket 0600, so only this user (and root) can connect; there is no
-// network port and no token to leak. It answers exactly five things and nothing else: `status` (is this device in a set), `join <code>` (type the code a screen
+// network port and no token to leak. It answers exactly six things and nothing else: `claude` (could a Claude chat run here), `status` (is this device in a set), `join <code>` (type the code a screen
 // device shows), `join-status` (the matching number to compare, and whether it finished), `make-super-host` (turn the role on for THIS box, the same as its button) and `quit`. It cannot remove devices, send, read chats or approve anything: the
 // approval ("Add this device?" with the same matching number) is made on the device that has a screen. One JSON object per line, request lines capped.
 // NOTHING HERE LOGS a code, a number or a reply body.
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
+import { moveHost } from '../mesh/move-bridge';
 import type { MeshService } from '../mesh/service';
 
 /** What pairing needs from a device; the in-process service and the socket client both provide it (superhost-pair.ts). */
 export interface PairTarget {
   /** `alone`: in a set, but a set of only this device (what a fresh box starts as). Pairing joins it to another device's set. */
-  status(): Promise<{ inSet: boolean; alone: boolean; keeper: boolean; deviceId: string }>;
+  status(): Promise<{ inSet: boolean; alone: boolean; keeper: boolean; canPair?: boolean; deviceId: string }>;
+  /** Could a Claude chat run on this device? `refusal` is the same answer a chat move to this device gets (null = yes, or not known). */
+  claude(): Promise<{ refusal: string | null }>;
   join(code: string): Promise<{ ok: boolean; error?: string }>;
   joinStatus(): Promise<{ stage: string; sas?: string; done: boolean; failed?: string }>;
   /** Turn the super-host role on for this device (the same call as the button on the Devices screen). */
@@ -28,7 +31,9 @@ const MAX_LINE = 4096;
 /** Run one command against a service (the server's whole behaviour; also what the tests call directly). */
 export function serviceTarget(svc: MeshService, onQuit: () => void = () => undefined): PairTarget {
   return {
-    status: async () => { const s = svc.status(); return { inSet: s.inSet, alone: s.inSet && svc.isSetOfOne(), keeper: s.keeper, deviceId: s.deviceId }; },
+    status: async () => { const s = svc.status(); return { inSet: s.inSet, alone: s.inSet && svc.isSetOfOne(), keeper: s.keeper, canPair: svc.hasRelayServer(), deviceId: s.deviceId }; },
+    // WHY the move's own question: setup must not invent a second idea of "signed in"
+    claude: async () => ({ refusal: (await moveHost()?.signInRefusal?.('claude-code')) ?? null }),
     join: async (code) => {
       try { await svc.joinWithCode(code); return { ok: true }; }
       // a fixed phrase per cause, never the thrown text (a wrong code must not be echoed back anywhere)
@@ -94,6 +99,7 @@ async function answer(t: PairTarget, line: string): Promise<Record<string, unkno
   if (q.cmd === 'join') return typeof q.code === 'string' && q.code.length <= 64 ? { ...(await t.join(q.code)) } : { ok: false, error: 'bad-request' };
   if (q.cmd === 'join-status') return { ok: true, ...(await t.joinStatus()) };
   if (q.cmd === 'make-super-host') return { ...(await t.makeSuperHost()) };
+  if (q.cmd === 'claude') return { ok: true, ...(await t.claude()) };
   if (q.cmd === 'quit') return { ...(await t.quit()) };
   return { ok: false, error: 'unknown-command' };
 }
@@ -115,6 +121,7 @@ export function socketTarget(sockPath: string): PairTarget {
     join: async (code) => (await call({ cmd: 'join', code })) as unknown as Awaited<ReturnType<PairTarget['join']>>,
     joinStatus: async () => (await call({ cmd: 'join-status' })) as unknown as Awaited<ReturnType<PairTarget['joinStatus']>>,
     makeSuperHost: async () => (await call({ cmd: 'make-super-host' })) as unknown as Awaited<ReturnType<PairTarget['makeSuperHost']>>,
+    claude: async () => (await call({ cmd: 'claude' })) as unknown as Awaited<ReturnType<PairTarget['claude']>>,
     quit: async () => (await call({ cmd: 'quit' })) as unknown as Awaited<ReturnType<PairTarget['quit']>>,
   };
 }

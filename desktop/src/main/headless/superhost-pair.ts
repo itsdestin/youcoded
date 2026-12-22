@@ -23,6 +23,7 @@ export async function pairWithoutScreen(t: PairTarget, io: PairIo, o: { giveUpMs
   // WHY `alone`: a fresh box is already its own set of one, and typing a code joins it to the other device's set; only a box with other devices in its set is "already in a set"
   const first = await t.status();
   if (first.inSet && !first.alone) { io.print('This device is already in a set. Nothing to do.'); return 'already-in-a-set'; }
+  if (first.canPair === false) { io.print("This version of YouCoded can't pair devices yet: it has no relay server set up."); return 'failed'; }
   io.print('On a device with a screen: open Devices, choose Add device, and keep that screen open.');
   let started = false;
   for (let i = 0; i < MAX_CODE_TRIES && !started; i++) {

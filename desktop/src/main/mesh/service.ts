@@ -3470,6 +3470,9 @@ export class MeshService {
     return [...out];
   }
 
+  /** Is a relay server set up at all in this build? Without one no pairing can ever work, and a screen should say that instead of blaming the other device. */
+  hasRelayServer(): boolean { return !!this.o.relayUrl; }
+
   status(): MeshStatus {
     const removed = this.roster.removedIds();
     return {
