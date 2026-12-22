@@ -159,7 +159,7 @@ describe('motion vocabulary', () => {
     // third copy (or a dropped one, collapsing the row pill and the menu row
     // back onto one derivation) would still pass a presence/shape check. Two:
     // one for the row pill, one for the All Sessions menu row.
-    const strip = read('components', 'SessionStrip.tsx');
+    const strip = read('components', 'SessionStrip.tsx') + read('components/header', 'SessionMenuLists.tsx');
     expect(strip.match(/const isBeingDragged = dragId === s\.id && dragActive;/g)?.length).toBe(2);
   });
 
