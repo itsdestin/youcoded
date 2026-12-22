@@ -1136,6 +1136,19 @@ describe('parseTranscriptLine — a turn is summed across all its requests', () 
     const events = parseTranscriptLine(block('f4', 'msg_2', 'text', 'end_turn', req(1, 2, 30, 4)), 's1', tally);
     expect(usageOf(events)).toEqual({ inputTokens: 1_045, outputTokens: 102, cacheReadTokens: 1_030, cacheCreationTokens: 4 });
   });
+
+  it.each(['thinking', 'redacted_thinking'])('a reply whose %s line ends the turn is finished once, by its text line', (kind) => {
+    const tally = emptyTurnUsageTally();
+    const first = parseTranscriptLine(block('g1', 'msg_1', kind, 'end_turn'), 's1', tally);
+    const second = parseTranscriptLine(block('g2', 'msg_1', 'text', 'end_turn'), 's1', tally);
+    expect(first.filter((e) => e.type === 'turn-complete')).toEqual([]);
+    expect(second.filter((e) => e.type === 'turn-complete').map((e) => [e.uuid, e.data.usage!.outputTokens])).toEqual([['g2', 100]]);
+  });
+
+  it.each(['refusal', 'max_tokens'])('a thinking-only line that stopped on %s still finishes the turn', (stopReason) => {
+    const events = parseTranscriptLine(block('h1', 'msg_1', 'thinking', stopReason), 's1', emptyTurnUsageTally());
+    expect(events.map((e) => e.type)).toContain('turn-complete');
+  });
 });
 
 // Queued messages and task notices are recorded outside an ordinary user line; dropping them

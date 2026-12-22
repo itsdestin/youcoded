@@ -352,7 +352,12 @@ export function parseTranscriptLine(
     tally.cacheCreationTokens += create;
   }
 
-  if (message.stop_reason && message.stop_reason !== 'tool_use') {
+  // A finished reply is written as its hidden thinking line and then its text line, both saying 'end_turn': only the
+  // second ends the turn, or the answer lands in a bubble of its own and the reply counts twice.
+  const onlyThinking = message.stop_reason === 'end_turn' && Array.isArray(content) && content.length > 0
+    && content.every((b: any) => b?.type === 'thinking' || b?.type === 'redacted_thinking');
+
+  if (message.stop_reason && message.stop_reason !== 'tool_use' && !onlyThinking) {
     // turn-complete (never on tool_use) reports the whole turn. `hasUsage` reads the tally, not this line:
     // a final line without usage still closes measured requests.
     const hasUsage = tally.inputTokens > 0 || tally.outputTokens > 0
