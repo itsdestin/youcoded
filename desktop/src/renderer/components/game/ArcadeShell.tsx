@@ -45,17 +45,10 @@ interface Props {
   onToggleIncognito?: () => void;
 }
 
-/** The arcade's server data: your bests across every solo game, and one game's
- *  friends board. Both come back through `window.claude.arcade`, which main
- *  serves from the account-gated Worker endpoints.
- *
- *  A failed read never stops the game (§4.2: the leaderboard being down must never
- *  look like the game being down), but it is no longer SILENT either (card #134, error
- *  inventory Marketplace row 21): a signed-in player whose online read failed used to
- *  see "Play a round and your best shows up here" / "Sign in to rank it", which is
- *  false. Signed out (HTTP 401) and "no arcade bridge on this surface" are not
- *  failures; every other failed read is reported through `serverError` / `boardError`
- *  and offered a Try again (`retry`). */
+/** The arcade's server data: your bests across solo games and one game's friends board (window.claude.arcade,
+ *  account-gated Worker endpoints). A failed read never stops the game but is not silent: every failure except
+ *  signed out (401) and "no arcade bridge" is reported through `serverError` / `boardError` with Try again,
+ *  or a signed-in player reads a false "Play a round…" / "Sign in to rank it". */
 const failureOf = (e: unknown) => (e instanceof Error && e.message ? e.message : 'the scores service did not answer');
 
 function useArcadeData(game: GameDefinition | null, signedIn: boolean) {
@@ -137,10 +130,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
 
   const { server, board, serverError, boardError, retry } = useArcadeData(openGame?.kind === 'solo' ? openGame : null, !!signedIn);
 
-  /** ONE best per game for every screen in this file — the picker tile, the
-   *  leaderboard's "your best" line, and the number the game itself shows while
-   *  you play. They used to read from different places, which is how a run you
-   *  had just finished could appear on one screen and not the next. */
+    /** ONE best per game for every place in this file, so a run just finished cannot show on one and not another. */
   const bests = useMemo(() => mergeBests(server ?? {}, localBest), [server, localBest]);
   const bestOf = (id: string) => bests[id];
 
@@ -151,7 +141,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     // their score. A run ending is the GAME's moment: it shows the result and
     // offers Play again. Leaving is the player's choice, through `onExit`.
     if (!openGame) return;
-    // Written to disk, not just to state: closing the panel used to forget it.
+        // Written to disk too, so closing the panel does not forget it.
     const best = recordRun(openGame.id, score);
     setLocalBest((b) => ({ ...b, [openGame.id]: best }));
     // Signed out, or the board unreachable, the run still counted locally —
@@ -181,30 +171,15 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     if (openGame) applyGameDefaultWidth(openGame.defaultPaneWidth);
   }, [openGame, applyGameDefaultWidth]);
 
-  // Leaving a game must end its run, or coming back drops you into a board that
-  // has been sitting frozen since you left.
-  //
-  // ITS OWN EFFECT, KEYED ON openGame ALONE. This used to share the effect
-  // above, which also depends on a function from the theme context — so
-  // anything that changed that function's identity ended a run in progress.
-  // Finishing a drag of the pane's edge did exactly that: the player was 40
-  // pipes into Flappy, let go of the mouse, and the game vanished with the run
-  // uncounted. Changing games is the ONLY thing that should stop play.
+    // Leaving a game must end its run, or coming back drops you into a board frozen since you left.
+    // ITS OWN EFFECT, keyed on openGame ALONE: sharing the effect above (which depends on a theme-context
+    // function) ends a run in progress when that function's identity changes, e.g. finishing a pane-edge drag.
   useEffect(() => {
     setPlaying(false);
   }, [openGame]);
 
-  // A challenge arriving while the picker is open must land on the game it is
-  // FOR — otherwise Accept drops the player into the wrong board. Until the
-  // reducer carries the game (§3.1 item 3), Connect 4 is the only thing that
-  // can be challenged, so route there and leave a marker for Step 2.
-  // A challenge arriving while the picker is open lands on the game it is FOR.
-  // The reducer now keeps `challengeGame` (§3.1 item 3), so this is the real
-  // game rather than the Connect 4 it used to always assume.
-  // WHY route once per challenge: this used to re-run whenever no game was open,
-  // so pressing Back with a challenge unanswered reopened the game at once and
-  // the picker could not be reached. Now it fires when a challenge arrives (keyed
-  // on the sender) and not again after the player backs out.
+    // A challenge arriving while the picker is open lands on the game it is FOR (`challengeGame`). Routed once per
+    // challenge (keyed on the sender), or pressing Back with it unanswered reopens the game at once.
   const routedChallengeFrom = useRef<string | null>(null);
   useEffect(() => {
     const from = state.challengeFrom?.id ?? null;
@@ -215,11 +190,8 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
       const g = GAMES.find((x) => x.id === state.challengeGame);
       setOpenGame(g ?? GAMES.find((x) => x.id === 'connect-four') ?? null);
     } else if (openGame.kind === 'versus' && state.screen === 'lobby') {
-      // WHY: a challenge for the OTHER versus game, arriving while one game's
-      // lobby is open, used to show its Accept button in the wrong lobby and
-      // Accept joined the wrong game's room. Move to the lobby of the game it is
-      // for. Only from an idle lobby (never mid-setup or mid-match), and only
-      // here behind the once-per-challenge guard, so Back still reaches the picker.
+            // A challenge for the OTHER versus game while one lobby is open: move to its lobby, or Accept joins the
+            // wrong game's room. Only from an idle lobby, and behind the once-per-challenge guard.
       const g = GAMES.find((x) => x.id === state.challengeGame);
       if (g && g.kind === 'versus' && g.id !== openGame.id) setOpenGame(g);
     }
@@ -254,10 +226,8 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
       onlineNames: state.onlineUsers
         .filter((u) => u.name !== state.username)
         .map((u) => u.name),
-      // Only a REPORTED failure marks versus unavailable (never "not connected
-      // yet", which would flash on every launch). WHY one state for tiles and the
-      // friends card (games-social round 2, GS-12): offline, incognito and an
-      // unreachable server each read differently, and the two must agree.
+          // Only a REPORTED failure marks versus unavailable ("not connected yet" would flash every launch). One state
+          // for tiles and the friends card so offline, incognito and unreachable read the same on both.
       versusUnavailable: signedIn && copy?.greysVersus ? copy.tile : undefined,
       versusNote: signedIn && copy && !copy.greysVersus ? copy.tile : undefined,
     });
@@ -299,14 +269,10 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
         {openGame?.kind === 'solo' && !playing && board !== null && <ScreenMark name={`chat/games/${openGame.id === 'twenty-forty-eight' ? '2048' : openGame.id}`} />}
         {openGame?.kind === 'versus' && <ScreenMark name={`chat/games/${openGame.id}${inPlay ? '' : '/lobby'}`} />}
         {!openGame && (
-          // WHY friends first, games below (redesign backlog row 11, Destin: the
-          // sign-in banner "should be at the top, and should be replaced by a new
-          // friends panel/menu when signed in with games below"). 16px between the
-          // two groups (guide "Spacing": 16 between groups).
+                    // Friends first, games below; 16px between the two groups (design guide).
           <div className="flex flex-col gap-4 p-3">
             <FriendsPanel incognito={incognito} onToggleIncognito={onToggleIncognito} social={social} onRetry={() => connection.reconnectLobby()} />
-            {/* A failed online read is said out loud (card #134): the tiles below still show the
-                bests saved on this computer, which is true. Try again re-reads both. */}
+                        {/* A failed online read is said out loud; the tiles still show this computer's saved bests. */}
             {serverError && (
               <ErrorState variant="inline" message={`Couldn't load your online best scores. The ones saved on this ${deviceNoun()} are still shown.`} details={serverError} onRetry={retry} />
             )}
@@ -328,7 +294,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
                 <openGame.Play
                   onEnd={endRun}
                   best={bestOf(openGame.id)}
-                  // N3 (Destin): no "New best" when the online best failed to load - it may be higher than what this computer knows.
+                                // No "New best" when the online best failed to load: it may be higher than this computer knows.
                   onlineBestUnknown={!!serverError}
                   onExit={() => setPlaying(false)}
                 />
@@ -421,9 +387,8 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
   );
 }
 
-/** SETTLED: 'outline' (deck step G-8). `?chess=disc|fill` still renders the two
- *  rejected treatments so a future review can re-open the question against the
- *  same position — it is a workbench switch, never a user setting. */
+/** 'outline' is settled. `?chess=disc|fill` renders the rejected treatments for review: a workbench switch,
+ *  never a user setting. */
 function chessTreatment(): PieceTreatment {
   if (typeof location === 'undefined') return 'outline';
   const v = new URLSearchParams(location.search).get('chess');

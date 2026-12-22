@@ -56,11 +56,10 @@ interface SessionStats {
 
 interface StatusData {
   usage: {
-    /** `utilization` null = the plan named this limit without a number (Antigravity only): drawn as Unknown. */
+        /** `utilization` null = the plan named this limit without a number (Antigravity only): drawn as Unknown. */
     five_hour?: { utilization: number | null; resets_at: string };
     seven_day?: { utilization: number | null; resets_at: string };
-    /** Plan windows of any other length, with their length in minutes (a free
-     *  ChatGPT plan has one 30-day window and nothing else — W-2 = a). */
+        /** Plan windows of any other length, with their length in minutes (a free ChatGPT plan has one 30-day window). */
     other?: Array<{ utilization: number; resets_at: string; minutes: number }>;
   } | null;
   updateStatus: {
@@ -206,9 +205,8 @@ export interface NativeUsageInput {
   cacheCreationTokens?: number;
   tokensPerSecond?: number;
   liveProgress?: true;
-  /** How full the window is: the LAST step's prompt + its output. Distinct from
-   *  inputTokens, which sums every step and so re-counts history once per step.
-   *  Absent on records written before 2026-07-28. */
+    /** How full the window is: the LAST step's prompt + its output. Distinct from inputTokens, which sums every
+   *  step and so re-counts history. Absent on older records. */
   contextUsedTokens?: number;
 }
 
@@ -247,16 +245,10 @@ export function selectNativeStatusChips(
 ): NativeStatusChips | null {
   if (!usage) return null;
   const tokensPerSecond = usage.tokensPerSecond ?? null;
-  // Fix: the gauge asks "how close is the user to filling the window?", which is
-  // OCCUPANCY — the last prompt plus its reply. It used to sum in+out across
-  // every step of the turn, which both re-counted history per step AND reset to
-  // near-zero each turn (Destin, 2026-07-28). Older records carry no
-  // contextUsedTokens; the in+out sum is the closest thing they have. Live
-  // progress is cumulative and cannot use that legacy fallback.
-  //
-  // The override wins where it exists, for the reason in its doc above. `?? `
-  // and not a truthiness check: 0 is a legitimate post-/clear reading on a
-  // session with no system prompt, and must not fall through to the stale turn.
+    // The gauge asks how close the window is to full: OCCUPANCY (last prompt plus reply), not in+out summed over
+    // steps, which re-counts history and resets each turn. Records without contextUsedTokens use in+out, the
+    // closest they have; live progress is cumulative and cannot. The override wins where it exists (its doc above).
+    // `??`, not truthiness: 0 is a legitimate post-/clear reading.
   const contextUsedTokens = contextUsedOverride
     ?? usage.contextUsedTokens
     ?? (usage.liveProgress ? null : usage.inputTokens + usage.outputTokens);
@@ -280,10 +272,7 @@ export function selectNativeStatusChips(
   };
 }
 
-// WHY dots, not coloured numbers (small-fixes-3#SF3-10, Destin picked "sweep them next"): the guide
-// keeps the status hues out of words — "+12", "34%" were green/amber/red text. The number is now the
-// normal text colour and the state is the small coloured dot before it, the setting row's own status
-// dot (RowStatus, "● Last synced just now"). Same thresholds as before.
+// Status hues stay out of words: the number is normal text colour, the state is a coloured dot before it.
 function utilizationDot(pct: number): string {
   if (pct >= 80) return 'bg-[#DD4444]';
   if (pct >= 50) return 'bg-[#FF9800]';
@@ -296,10 +285,8 @@ function contextDot(pct: number): string {
   return 'bg-[#4CAF50]';
 }
 
-// formatTime12 / formatDayLong moved to shared/time-format.ts (2026-09-05) so
-// the ChatGPT limit card formats its reset with the SAME hand-rolled clock as
-// these chips — it used to call toLocaleTimeString, which prints "18:43" on a
-// UK/EU machine while the chip beside it said "6:43pm". Chip output unchanged.
+// formatTime12 / formatDayLong live in shared/time-format.ts so the ChatGPT limit card and these chips format
+// resets with one hand-rolled clock (toLocaleTimeString prints 24h on some locales).
 
 function format5hReset(iso: string): string {
   // WHY: an unreadable date does not throw, it prints "12:NaNam". Antigravity gives no reset time at all for a limit nobody has used yet.
@@ -322,11 +309,8 @@ function format7dReset(iso: string): string {
   }
 }
 
-/** The reset line for a window of any length (words deck W-2 = a): shorter
- *  than a day reads like the 5h chip (time only); up to a week reads like the
- *  7d chip (weekday and time); longer than a week — the free ChatGPT plan's
- *  30-day window — names the month and day, since a weekday alone is
- *  ambiguous over a month ("Resets Oct 3 @ 6:43pm", the limit card's form). */
+/** The reset line for a window of any length: under a day, time only; up to a week, weekday and time; longer
+ *  (the free ChatGPT plan's 30 days), month and day, since a weekday is ambiguous over a month. */
 function formatWindowReset(minutes: number, iso: string): string {
   if (minutes < 1440) return format5hReset(iso);
   if (minutes <= 7 * 1440) return format7dReset(iso);
@@ -338,9 +322,7 @@ function formatWindowReset(minutes: number, iso: string): string {
   }
 }
 
-/** One plan-window chip — "5h: 42% Resets @ 6:43pm". Exactly the markup the
- *  5h and 7d chips have always had, lifted into one function so the odd-length
- *  windows (W-2 = a) draw the same way without a third copy. */
+/** One plan-window chip ("5h: 42% Resets @ 6:43pm"), shared by 5h, 7d and odd-length windows. */
 function UsageChip({ label, utilization, reset, onClick, title }: {
   label: string; utilization: number | null; reset: string; onClick: () => void; title: string;
 }) {
@@ -437,11 +419,9 @@ interface Props {
    *  auto-detect the brand color when the model id alone is ambiguous. Unused
    *  for CC sessions (they use MODEL_DISPLAY keyed on the alias). */
   modelProviderType?: string | null;
-  /** Whose windows `statusData.usage` holds. 'chatgpt' (a native session bound
-   *  to a Sign-in-with-ChatGPT provider, 2026-09-04) un-hides the two usage
-   *  chips that are otherwise Claude-Code-only and points them at Model
-   *  Providers instead of claude.ai. 'antigravity' does the same for an Antigravity
-   *  chat (the limits of its model's group), and opens the usage card. Absent → 'claude'. */
+    /** Whose windows `statusData.usage` holds. 'chatgpt' (a native session on a Sign-in-with-ChatGPT provider)
+   *  un-hides the two usage chips otherwise Claude-Code-only and points them at Model Providers. 'antigravity'
+   *  does the same for that chat's model group and opens the usage card. Absent → 'claude'. */
   usagePlan?: 'claude' | 'chatgpt' | 'antigravity';
   /** The session's runtime. Gates the two Claude-subscription chips and the
    *  Fast toggle — see status-widgets.ts. Absent → treated as 'claude', so a
@@ -454,14 +434,14 @@ interface Props {
   // The chip renders identically for both — only the value + cycle handler differ.
   permissionMode?: PermissionMode | NativePermissionMode | 'unknown';
   onCyclePermission?: () => void;
-  /** One-core R6-2: the mode shown was drawn by a phone before the computer confirmed it. */
+    /** The mode shown was drawn by a phone before the computer confirmed it. */
   permissionPending?: boolean;
   // Fast + effort state and opener. When non-default, chips render next to the model
   // chip. Clicking either (or the model chip directly) opens the ModelPickerPopup.
   fast?: boolean;
   effort?: string;
-  /** True until the saved Effort/Fast values have really been read: the effort label and Fast chip are hidden
-   *  rather than showing "auto"/off as if chosen (card #134 round 4, Q-1). Absent = values are known. */
+    /** True until the saved Effort/Fast values are read: the label and Fast chip hide rather than showing
+   *  "auto"/off as if chosen. Absent = known. */
   modesUnread?: boolean;
   onOpenModelPicker?: () => void;
   // Context popup: session and a dispatcher wrapper threaded from App.tsx.
@@ -504,7 +484,7 @@ interface Props {
 const warnStyles = {
   danger: 'bg-red-400/15 text-fg-2 border-red-400/40',
   warn: 'bg-amber-500/15 text-fg-2 border-amber-500/40',
-  // Sync never set up (isSyncAlarm): a plain grey chip, not an alarm (Destin, 2026-11-07).
+    // Sync never set up (isSyncAlarm): a plain grey chip, not an alarm.
   neutral: 'bg-panel text-fg-2 border-edge-dim',
 };
 
@@ -513,16 +493,14 @@ const warnStyles = {
 // Pencil SVG icon (inline to avoid extra dependencies)
 function PencilIcon() {
   return (
-    // shrink-0 (round 6, Destin: "the edit icon is broken, way too small"): inside the compact row's
-    // fixed-width pill the flex box squeezed the picture to a few pixels.
+        // shrink-0: in the compact row's fixed-width pill the flex box would squeeze the picture to a few pixels.
     <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" className="shrink-0" xmlns="http://www.w3.org/2000/svg">
       <path d="M12.146.854a.5.5 0 0 1 .708 0l2.292 2.292a.5.5 0 0 1 0 .708l-9.5 9.5a.5.5 0 0 1-.168.11l-4 1.5a.5.5 0 0 1-.638-.638l1.5-4a.5.5 0 0 1 .11-.168l9.5-9.5zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5z"/>
     </svg>
   );
 }
 
-// Icons for the phone status row (narrow-screens round, 2026-11-05). WHY local and
-// tiny: they stand in for words only in the phone layout's compact row (built 2026-12-06).
+// Icons standing in for words in the phone layout's compact status row only.
 function ShieldIcon() {
   return (
     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -538,8 +516,7 @@ function PaletteIcon() {
     </svg>
   );
 }
-// WHY: Destin asked for a megaphone in place of the announcement's ★ (2026-12-07) — it reads
-// as "news from YouCoded" where a star read as "favourite". Same line style as the icons here.
+// The announcement's megaphone reads as news (a star reads as "favourite"). Line style matches the icons here.
 function MegaphoneIcon() {
   return (
     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -600,8 +577,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const devLabel = window.claude?.devLabel ?? null;
   const { activeTheme, cycleTheme, contextDisplay } = useTheme();
   const { visible, toggle } = useWidgetVisibility();
-  // Phone status row (narrow-screens round, 2026-11-05; Destin picked "one row,
-  // swipe sideways" with short/icon pills). Built 2026-12-06: always on in the phone layout.
+    // Phone layout: one row that swipes sideways, with short or icon pills.
   const compact = usePhoneLayout();
   const [popupOpen, setPopupOpen] = useState(false);
   useScreenOpen('chat/status-bar', () => setPopupOpen(true)); // photo-only build: `shoot` opens it by name
@@ -630,19 +606,15 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   // Antigravity's own facts (agy:side-update): live context size and its mode in its own words. Nothing is derived beyond what agy sent.
   const agySide = useAgySide(runtime === 'antigravity' ? sessionId ?? null : null);
   const agyContextPct = runtime === 'antigravity' ? agyContextLeft(agySide) : null;
-  // A ChatGPT-plan session HAS rolling windows, so the two chips the runtime
-  // gate reserves for Claude Code apply again — fed with the ChatGPT windows
-  // App put in `usage` for exactly this session.
-  // An Antigravity chat has its own pair too: the gate, the Customize menu and the chips treat both plans alike.
+    // A ChatGPT-plan or Antigravity session HAS rolling windows, so the two chips otherwise reserved for Claude
+    // Code apply, fed with the windows App put in `usage` for this session.
   const planWindows = usagePlan === 'chatgpt' || usagePlan === 'antigravity';
   // Locked (Always On) widgets ignore the saved choice, so anyone who hid the
   // announcement before it became always-on sees it again.
   const show = (id: WidgetId) => (LOCKED_WIDGETS.has(id) || visible.has(id))
     && (widgetApplies(id, runtime) || (planWindows && (id === 'usage-5h' || id === 'usage-7d')));
-  // Where a usage chip goes when clicked: the Claude account page, or — for a
-  // ChatGPT or Antigravity plan — the Cloud providers page, whose card shows the plan and its windows.
-  // WHY Antigravity joined ChatGPT here (Destin, 19 Dec): its chip used to post the /usage card into the chat; he picked the account card
-  // instead, which now draws the same bars. Typing /usage still posts the card.
+    // A usage chip opens the Claude account page or, for ChatGPT and Antigravity plans, the Cloud providers page
+    // whose card shows the plan and its windows.
   const openUsage = () => planWindows
     ? window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))
     : void Promise.resolve(window.claude.shell.openExternal('https://claude.ai/settings/usage')).catch((e) => announceFailed('open the browser', e));
@@ -665,28 +637,12 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const displayTotals = runtime === 'native'
     ? nativeDisplayTotals(nativeTotals, inProgressUsage) : nativeTotals ?? null;
 
-  // In/Out are SESSION TOTALS for both runtimes. They used to come from the last
-  // completed turn, which made one label mean two different measurements
-  // depending on the runtime — the defect this change exists to remove
-  // (spec §6). Totals include specialists; input is counted per request,
-  // because that is what a provider bills for.
-  //
-  // Fix (2026-09-03): the precedence used to put the statusline FIRST. That was
-  // the bug — the statusline's numbers are one request's, so Out: read 713 on a
-  // 42-hour session and In: showed a single prompt. `nativeTotals` is now fed
-  // for Claude Code sessions too and is a genuine per-request sum for both
-  // runtimes, so it goes first and the statusline is no longer consulted for
-  // tokens at all. Cost, duration and line counts still come from `ss`: those
-  // ARE session totals (Claude Code's `cost.*` block accumulates; only its
-  // `context_window.*` block does not).
-  //
-  // "Has anything been measured yet?" is ONE question with ONE answer, asked of
-  // inputTokens: every request a provider bills has a prompt, so inputTokens > 0
-  // exactly when at least one turn has been counted. Asking it per-field is what
-  // the old code did, and it could not tell a cold prompt cache (a real reading
-  // of 0 cache reads, which is common and must render) from a session that has
-  // not run a turn (nothing to say, so no chip). Now a zero in any OTHER field
-  // is always a real measurement and always renders.
+    // In/Out are SESSION TOTALS for both runtimes, including specialists; input is counted per request, which is
+    // what a provider bills. `nativeTotals` (a per-request sum, fed for Claude Code too) is the only token source:
+    // the statusline's numbers are one request's. Cost, duration and line counts still come from `ss`, which are
+    // session totals (only its `context_window.*` block is not).
+    // "Has anything been measured?" is asked once, of inputTokens (every billed request has a prompt), so a zero in
+    // any other field, e.g. a cold cache's 0 reads, is a real value and renders.
   const measured = !!displayTotals && displayTotals.inputTokens > 0;
   const totalTokens = (v: number | undefined) => (measured ? v ?? null : null);
   const inTokens = totalTokens(displayTotals?.inputTokens);
@@ -695,19 +651,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   // native turn's cumulative snapshot. Never add the last completed turn again.
   const cacheReadTotal = totalTokens(displayTotals?.cacheReadTokens);
   const cacheCreationTotal = totalTokens(displayTotals?.cacheCreationTokens);
-  // Speed had the identical problem: a CC chip stuck at "--" for native sessions
-  // beside a native chip that duplicated it AND ignored show('output-speed'), so
-  // hiding Speed in settings didn't hide it. CC derives it from the statusline's
-  // apiDuration; native's provider already reports tokens/sec on turn-complete.
-  //
-  // Fix (2026-09-03): the Claude Code side divided `ss.outputTokens` by
-  // `ss.apiDuration` — one REQUEST's output over the WHOLE SESSION's API time,
-  // two different scopes either side of the slash. It rounded to 0 on every
-  // real session measured (3 tokens / 55.7s, 3,495 / 7,269s), so the chip was a
-  // constant zero. Both halves now come from the session: its summed output
-  // tokens over its summed API seconds, which is an honest average. Native
-  // keeps its provider-reported last-turn rate; the tooltip says which is which
-  // rather than letting one label quietly cover two measurements.
+    // Speed: Claude Code derives it from the session's summed output tokens over summed API seconds (both session
+    // scope; `ss.outputTokens` is one request's). Native keeps the provider's last-turn tokens/sec; the tooltip
+    // says which is which.
   const speedTokPerSec = outTokens != null && ss?.apiDuration != null && ss.apiDuration > 0
     ? Math.round(outTokens / ss.apiDuration)
     : nativeChips?.tokensPerSecond ?? null;
@@ -727,15 +673,11 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
 
   return (
     <div
-      // select-none: every chip and label here is chrome, not highlightable or
-      // copyable (Destin, 2026-09-10). Its dialogs and hover hints portal out
-      // of this subtree, so their text is unaffected.
+            // select-none: chrome, not copyable; its dialogs and hints portal out of this subtree.
       className="status-bar flex flex-wrap items-center gap-x-2 gap-y-1 px-2 sm:px-3 py-1 text-3xs text-fg-muted select-none"
-      // Compact phone row (2026-11-05 round): one line, tighter gaps. Inline so
-      // the root keeps its literal class list (ast-grep
-      // chrome-root-select-none-status-bar reads the attribute's text).
-      // Round 4: no side padding here — the scroller carries the chip row's px-3 INSIDE it, so a pill
-      // never sits against the screen edge or under the fade at rest, exactly like the chip row.
+            // Compact phone row: one line, tighter gaps. Inline so the root keeps its literal class list (ast-grep
+            // chrome-root-select-none-status-bar reads the attribute's text). No side padding here: the scroller
+            // carries px-3 INSIDE it, so a pill never sits under the fade at rest.
       style={compact ? { flexWrap: 'nowrap', columnGap: '0.25rem', paddingLeft: 0, paddingRight: 0 } : undefined}
     >
       <CompactRow on={compact}>
@@ -747,9 +689,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         // Round 3: the computer icon alone ("some of these need to be shortened, like remote");
         // the words are in the hint and read out by screen readers.
         <Tooltip text="This phone is connected to your computer — the assistant runs there">
-          {/* WHY a plain pill with a green glow (record deck R-3 / branch review V-3, 2026-11-14):
-              Destin, "it should be light like the others, maybe with a green glow behind the computer
-              outline". Same surface as its neighbours; the glow is the fixed status green ("connected"). */}
+                          {/* A plain pill like its neighbours, with a fixed status-green glow ("connected"). */}
           <span aria-label="Connected to your computer" className="flex items-center rounded-sm bg-panel border border-edge-dim text-fg-2">
             <span className="flex" style={{ filter: 'drop-shadow(0 0 1.5px rgb(34 197 94 / 0.45))' /* round 6: "reduce that green glow a LOT" */ }}><ComputerIcon /></span>
           </span>
@@ -824,7 +764,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
               {model.kind !== 'unknown' && !compact && !modesUnread && (
                 <>
                   <span className="opacity-40">|</span>
-                  {/* No CSS `capitalize` (2026-09-29): it title-cases every word; capitalize only the first letter in JS. */}<span>{(effort || 'auto').replace(/^./, (c) => c.toUpperCase())} effort</span>
+                  {/* No CSS `capitalize`: it title-cases every word; capitalize only the first letter in JS. */}<span>{(effort || 'auto').replace(/^./, (c) => c.toUpperCase())} effort</span>
                 </>
               )}
             </button>
@@ -926,15 +866,11 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       {/* A Claude Code workflow's own chip, beside the helpers' (deck cc-workflows-messaging A-5); hidden with none. */}
       <WorkflowChip sessionId={sessionId} />
 
-      {/* Background commands and watchers (2026-10-22) — its own chip beside the helpers',
-          hidden when the conversation never left anything running. */}
+            {/* Background commands and watchers: own chip, hidden when nothing was left running. */}
       <BackgroundCommandsChip sessionId={sessionId} />
 
-      {/* Rate limits — one chip per window the plan reports, in the order
-          5h, 7d, then any other length (W-2 = a: a free ChatGPT plan shows a
-          single "30d:" chip). A plan with no windows shows no chips. The chip
-          markup is one recipe (UsageChip) so the approved 5h/7d output is
-          byte-identical to before — pinned in plan-windows-other.test.tsx. */}
+            {/* Rate limits: one chip per window the plan reports (5h, 7d, then other lengths); none for a plan with no
+                windows. One recipe (UsageChip), pinned in plan-windows-other.test.tsx. */}
       {show('usage-5h') && usage?.five_hour != null && (
         <UsageChip label="5h" utilization={usage.five_hour.utilization}
           reset={format5hReset(usage.five_hour.resets_at)} onClick={openUsage} title={usageTitle} />
@@ -1007,11 +943,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
               contextDisplay,
             );
             return (
-              // Clickable since M3 item 2 (Destin's request, 2026-07-25). It was
-              // deliberately a plain <span> while the popup's only two actions —
-              // Compact and Clear — had no native implementation and would have
-              // been dead buttons. Both are real now, so this opens the SAME
-              // ContextPopup the Claude Code chip does.
+                            // Clickable: opens the SAME ContextPopup the Claude Code chip does (Compact and Clear work natively).
               <Tooltip text={`Context: ${nativeChips.contextPct}% of the model's window remaining${
                   nativeContextLength ? ` (${nativeChips.contextUsedTokens.toLocaleString()} of ${nativeContextLength.toLocaleString()} tokens used)` : ''
                 }`}>
@@ -1048,18 +980,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         const nativeCost = displayTotals?.anyPriced ? displayTotals.costUsd : null;
         const cost = ccCost ?? nativeCost;
         if (cost == null) {
-          // NEW branch (checkpoint #3). Nothing could be priced — but WHY not
-          // has two opposite answers, and until now the bar gave the same
-          // silent chipless row for both (verified with `magick compare`: the
-          // local and unpriced review scenarios were pixel-identical). One of
-          // those two is quietly spending the user's money.
-          //   - anyUnpriced: the provider DOES bill, we just have no published
-          //     rate for this model → say so, dimmed. Reaching here means
-          //     nothing was priced at all, because a single priced turn would
-          //     have made `cost` a real number above and won this slot.
-          //   - anyFree only (a local model), or nothing measured at all →
-          //     render nothing, exactly as before. Destin declined a "Free"
-          //     chip (checkpoint #2); silence stays the answer there.
+                        // Nothing could be priced, for two opposite reasons. anyUnpriced: the provider DOES bill and we
+                        // have no published rate, so say so, dimmed (one priced turn would have made `cost` a number).
+                        // Only free (local) or nothing measured: render nothing.
           if (ccCost == null && displayTotals?.anyUnpriced) {
             return (
               <Tooltip text={"This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled."}>
@@ -1379,15 +1302,13 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           Red "Sync failing" for any danger-level warning,
           orange "Sync warning" for warn-only,
           nothing when synced. Click opens the panel where the descriptive copy lives. */}
-      {/* WHY `cloudSync` (card #352): on an iPhone sync cannot run and its Settings row is hidden, so "Sync off" would
-          nag about something the person cannot turn on, and clicking it would open nothing. */}
+            {/* `cloudSync`: on an iPhone sync cannot run and its Settings row is hidden, so "Sync off" would nag. */}
       {show('sync-warnings') && getCapabilities().cloudSync && (() => {
         const handler = onOpenSync || onRunSync;
         const severity = deriveWarningSeverity(syncWarnings ?? []);
         if (severity === null) return null;
         const isFailing = severity === 'failing';
-        // WHY (2026-11-01 phone test): a user who never turned sync on was told "Sync failing" —
-        // nothing failed. When the only alarm is "No sync configured", say what is true.
+                // A user who never turned sync on must not be told it failed: say "Sync off".
         const notSetUp = isFailing && (syncWarnings ?? []).every((w) => w.level !== 'danger' || w.code === 'PERSONAL_NOT_CONFIGURED');
         const label = notSetUp ? 'Sync off' : isFailing ? 'Sync failing' : 'Sync warning';
         const styleClass = notSetUp ? warnStyles.neutral : isFailing ? warnStyles.danger : warnStyles.warn;
@@ -1452,14 +1373,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           onClick={() => setUpdatePanelOpen(true)}
           className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors hidden sm:inline-flex ${
             updateStatus.update_available
-              // steps(16): this glow runs from update-detection until the user
-              // actually updates — days to weeks — in always-visible chrome, and
-              // Reduced Effects does not gate it. Smooth ease-in-out means
-              // presenting at the panel's full refresh rate for that entire
-              // period (~29-33% of a core at 180Hz). 8 shadow changes/sec on a
-              // soft 4->10px blur radius is imperceptible. See the "Perf:
-              // frame-budget" note in globals.css. Since 2026-12-12 Reduced effects stops the pulse and keeps the
-              // amber tint (`update-chip-glow`, motion.css; Destin, lighter-effects deck Q-6).
+                            // steps(16): the glow runs for days until the user updates, in always-visible chrome; a smooth ease
+                            // presents at the full refresh rate (~30% of a core at 180Hz). Reduced effects stops the pulse and
+                            // keeps the amber tint (`update-chip-glow`, motion.css).
               ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)] animate-[version-glow_2s_steps(16)_infinite]'
               : 'bg-panel border-edge-dim hover:bg-inset'
           }`}
@@ -1488,9 +1404,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         </Tooltip>
       )}
 
-      {/* Round 4 (Destin: "the fade effect seems a little broken on the right side … compared
-          to the quick chips"): the pencil scrolls WITH the pills, as the chips' own pencil does,
-          so the fade sits at the screen edge instead of mid-row beside a pinned pencil. */}
+                {/* The pencil scrolls WITH the pills, so the fade sits at the screen edge. */}
       {compact && customizeButton}
       </CompactRow>
 

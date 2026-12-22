@@ -8,13 +8,10 @@ export function useComposerVoice({ setText, textRef, inputRef }: {
   textRef: React.RefObject<string>;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }) {
-  // Voice prompting (deck 2026-09-05). The draft stays the one source of truth:
-  // `text` holds what was typed plus the words the engine has SETTLED on;
-  // `voiceTail` is the engine's newest few words, still liable to change, drawn
-  // grey in the mirror layer and appended to the textarea value so both layers
-  // measure the same height (Q-2: "the newest few in grey until they settle").
-  // `voiceBaseRef` is the draft as it stood when the mic opened — every partial
-  // replaces everything after it, so a rewritten word never leaves a stale copy.
+    // Voice prompting. The draft stays the one source of truth: `text` holds typed plus SETTLED words; `voiceTail`
+    // is the engine's newest few, still liable to change, drawn grey in the mirror and appended to the textarea
+    // value so both layers measure the same height. `voiceBaseRef` is the draft when the mic opened; every partial
+    // replaces everything after it, so a rewritten word leaves no stale copy.
   const [voiceTail, setVoiceTail] = useState('');
   const voiceBaseRef = useRef('');
   const voice = useVoiceInput({
@@ -48,12 +45,9 @@ export function useComposerVoice({ setText, textRef, inputRef }: {
     setText(voiceBaseRef.current);
     void voice.start();
   }, [voice.start]); // eslint-disable-line react-hooks/exhaustive-deps -- reads the draft through the textarea on purpose
-  // Q-3 note (Destin): "press and hold the spacebar in a bare input box for
-  // walkie-talkie mode" — since widened to any box, with or without text.
-  //
-  // WHY: defer one space until release/another key; a mature hold starts dictation.
-  // Track the hold ourselves: Linux Electron does not reliably mark event.repeat.
-  // Commit before the next character so fast typing cannot reorder its space.
+    // Press and hold space in any box for walkie-talkie dictation. One space is deferred until release or another
+    // key; a mature hold starts dictation. The hold is tracked here (Linux Electron does not reliably mark
+    // event.repeat); commit before the next character so fast typing cannot reorder the space.
   const SPACE_HOLD_MS = 350;
   const spaceHoldTimer = useRef<number | null>(null);
   const spaceHeld = useRef(false);
