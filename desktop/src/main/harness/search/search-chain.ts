@@ -3,7 +3,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export type SearchBackendId = 'exa' | 'ddg' | 'tavily';
+type SearchBackendId = 'exa' | 'ddg' | 'tavily';
 export interface SearchChainEntry { backend: SearchBackendId; requiresKey: boolean }
 const SEARCH_CHAIN_SCHEMA_VERSION = 1;
 // A user's Tavily key is used first; keyless users skip to Exa, then DDG.

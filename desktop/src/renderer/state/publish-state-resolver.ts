@@ -3,7 +3,7 @@
 
 import type { ThemeRegistryEntry, PublishState } from '../../shared/theme-marketplace-types';
 
-export interface PRRef { number: number; url: string }
+interface PRRef { number: number; url: string }
 
 export interface ResolverInputs {
   registryEntry: ThemeRegistryEntry | null;

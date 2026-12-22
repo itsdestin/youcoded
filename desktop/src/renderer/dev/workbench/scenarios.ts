@@ -27,7 +27,7 @@ export const SCENARIO_IDS: readonly ScenarioId[] = [
 ];
 
 /** Hand-kept copy of ResumeBrowser.tsx's unexported `PastSession`. */
-export interface PastSession {
+interface PastSession {
   sessionId: string;
   name: string;
   projectSlug: string;

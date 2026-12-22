@@ -5,7 +5,7 @@ import { PluginIcon, PaletteIcon } from '../ui';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
 
-export function SkillIcon({ size = 16 }: { size?: number }) {
+function SkillIcon({ size = 16 }: { size?: number }) {
   // Open book — a skill is instructions the assistant reads.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...stroke}>
@@ -15,7 +15,7 @@ export function SkillIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export function SpecialistIcon({ size = 16 }: { size?: number }) {
+function SpecialistIcon({ size = 16 }: { size?: number }) {
   // Person with a small badge — a named helper with its own instructions.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...stroke}>
@@ -26,7 +26,7 @@ export function SpecialistIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export function ToolIcon({ size = 16 }: { size?: number }) {
+function ToolIcon({ size = 16 }: { size?: number }) {
   // Plug — a tool connects the assistant to something outside.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...stroke}>
@@ -37,7 +37,7 @@ export function ToolIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export function PromptIcon({ size = 16 }: { size?: number }) {
+function PromptIcon({ size = 16 }: { size?: number }) {
   // Text lines with a quote mark — instructions you paste in.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...stroke}>

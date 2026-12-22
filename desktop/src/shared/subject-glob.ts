@@ -90,14 +90,14 @@ function commandsOf(command: string): string[] {
 /** Each starts a SECOND command or redirects output. `*` compiles to [\s\S]* so deny rules catch 'cd repo && rm -rf x', so a
  *  grant's trailing `*` would cross these too. '&' is listed alone because a single one starts the next command; a lone
  *  TRAILING '&' is exempted below. '\r' is a new line to PowerShell. */
-export const SHELL_OPERATORS: readonly string[] = ['&&', '&', '||', ';', '|', '`', '$(', '>', '<', '\n', '\r'];
+const SHELL_OPERATORS: readonly string[] = ['&&', '&', '||', ';', '|', '`', '$(', '>', '<', '\n', '\r'];
 
 /** PowerShell — the Windows fallback when Git Bash is absent (tools/bash.ts
  *  detectShell) — also runs code from INSIDE an argument: `(…)`, `@(…)`, `@{…}`,
  *  and `{…}` script blocks. In bash these are plain characters (or a syntax
  *  error), so they count only when the session's shell is PowerShell; counting
  *  them everywhere would cost `git commit -m "fix (x)"` its grant for nothing. */
-export const POWERSHELL_OPERATORS: readonly string[] = ['(', '@', '{'];
+const POWERSHELL_OPERATORS: readonly string[] = ['(', '@', '{'];
 
 /** One '&' at the very end, not part of '&&', '>&' or '|&' — "run this in the
  *  background", with nothing after it. */
@@ -105,7 +105,7 @@ const TRAILING_BACKGROUND = /(?<![&>|])&\s*$/;
 
 /** Flags that change WHAT a bounded grant does: `git push --delete origin x` matches a rule for `git push origin x` and
  *  deletes the branch; --prune, --all, --mirror, --force, --hard and --no-verify likewise widen it. */
-export const BOUNDED_RUNG_VETO: readonly string[] = [
+const BOUNDED_RUNG_VETO: readonly string[] = [
   '--delete', '-d', '--prune', '--mirror', '--all',
   '--force', '-f', '--force-with-lease', '--hard', '--no-verify',
 ];
@@ -251,7 +251,7 @@ export function grantAdmitsHostile(pattern: string): boolean {
 
 /** Whether a wildcard Bash grant pattern covers a command that runs ANY code
  *  (CODE_RUNNING_CORPUS) — safety rule 4. Cached per pattern like the above. */
-export function grantRunsAnyCode(pattern: string): boolean {
+function grantRunsAnyCode(pattern: string): boolean {
   let verdict = anyCodeVerdicts.get(pattern);
   if (verdict === undefined) {
     verdict = CODE_RUNNING_CORPUS.some((command) => wildcardGrantCovers(pattern, command));

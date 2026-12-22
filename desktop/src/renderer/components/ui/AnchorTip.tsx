@@ -13,8 +13,8 @@ import { EDGE, placeBubble } from './anchor-position';
 const GAP_BELOW = 6;
 const GAP_ABOVE = 10;
 
-export type AnchorTipTrigger = 'click' | 'hover';
-export type AnchorTipPlacement = 'top' | 'bottom';
+type AnchorTipTrigger = 'click' | 'hover';
+type AnchorTipPlacement = 'top' | 'bottom';
 
 export type AnchorTipProps = {
   /** Accessible name for the trigger. */

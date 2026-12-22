@@ -30,7 +30,7 @@ export interface ConversationStore {
 // `lastActive` decides how the merge ranks the two sides: omit it for metadata-only upserts.
 // Supplied projectName / originalPath / title / transcriptRef / lastUsedModel are local truth and land
 // whatever the ranking; `lastActive` and `device` stay merge-decided.
-export interface UpsertInput {
+interface UpsertInput {
   id: string;
   provider: string;
   projectName?: string;

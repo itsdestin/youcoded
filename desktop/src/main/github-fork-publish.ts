@@ -5,6 +5,7 @@
 
 import { getGithubClient, type GithubClient } from './github-client';
 
+/** @public (skill-provider.ts, by import()) */
 export interface PublishFile {
   /** Path inside the repo, e.g. `themes/<slug>/manifest.json`. */
   repoPath: string;

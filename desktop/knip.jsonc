@@ -60,10 +60,6 @@
     // Opens the browser for test-engine/chatgpt-siwc-phase0.mjs, a hand-run
     // probe that signs a real ChatGPT account in. A desktop utility, not npm.
     "xdg-open",
-    // Linux socket-stats tool, engine-supervisor.ts: which process holds the port.
-    "ss",
-    // Windows process lister, sync-service.ts: is this sync PID still alive.
-    "tasklist",
     // The Drive/cloud sync transport, sync-service.ts — users install it themselves.
     "rclone",
     // glibc's shared-library cache lister, engine/rocm-prereqs.ts: does this
@@ -79,9 +75,6 @@
   ],
 
   "ignoreDependencies": [
-    // tailwindcss is NOT listed any more: with .css in `project`, knip resolves
-    // the `@import "tailwindcss"` in the stylesheet itself and hints that the
-    // old ignore is redundant.
     // Spawned as a subprocess by scripts/run-dev.js:52
     // (`spawn(npx, ['wait-on', viteUrl])`), so no static import exists.
     "wait-on",
@@ -90,32 +83,16 @@
     "highlight.js"
   ],
 
-  // Gate on the categories that are CLEAN today, so CI ratchets (nothing new
-  // rots in) without demanding a big-bang cleanup first. The noisy-but-real
-  // categories stay "warn" here, but they are NOT unbounded: `npm run knip` is
-  // scripts/knip-ratchet.js, which fails when `exports` or `types` rises above
-  // the ceilings in knip-baseline.json (2026-09-16 — the exports count had
-  // grown 77 → 136 in six weeks with CI green the whole time).
-  //   - types (189 on 2026-09-16): dominated by components/ui/index.ts and
-  //     src/shared/types.ts, deliberate shared type surfaces consumed
-  //     structurally. Erroring here would be wrong.
-  //   - exports (136): real findings, but deleting an export or re-pinning a
-  //     transitive dep is a reviewed change, not a lint autofix.
-  //   - unlisted was promoted to "error" on 2026-09-16 once its four findings
-  //     (@ai-sdk/provider, acorn — both imported directly, listed nowhere) were
-  //     added to package.json. A package that works only because npm hoisted it
-  //     out of another package's tree breaks on the next lockfile churn.
-  // Tighten a "warn" to "error" once its ceiling reaches zero.
-  // `classMembers` is not listed: knip 6 dropped that issue type (it relied on
-  // a TypeScript API that goes away in TS 6), and an unknown key only warns.
+  // A name used only where knip cannot look (test-engine/ and test-conpty/ scripts reading the built app, ios/, an
+  // `import('…').Name` type) is marked `/** @public (<who uses it>) */` where it is declared.
   "rules": {
     "files": "error",
     "unresolved": "error",
     "duplicates": "error",
     "dependencies": "error",
     "unlisted": "error",
-    "exports": "warn",
-    "types": "warn",
-    "enumMembers": "warn"
+    "exports": "error",
+    "types": "error",
+    "enumMembers": "error"
   }
 }

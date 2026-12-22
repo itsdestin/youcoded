@@ -14,7 +14,7 @@ export type BubbleAlign = 'center' | 'start';
  * intersected with the window. `host` is the file viewer's content element; use its VISIBLE
  * rect, since it is the whole document inside a scroller.
  */
-export function boundsFor(el: HTMLElement, host?: HTMLElement | null) {
+function boundsFor(el: HTMLElement, host?: HTMLElement | null) {
   // `?.`: a bare-rect anchor passes a stand-in with no `closest`.
   const dialogHost = host ?? el.closest?.('[role="dialog"]');
   const h = host ? visibleRectOf(host) : dialogHost ? dialogHost.getBoundingClientRect() : null;

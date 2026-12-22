@@ -20,7 +20,7 @@ export interface AuthStartResponse {
 }
 
 // Signed-in user's profile as returned by GET /auth/me.
-export interface AuthMeResponse {
+interface AuthMeResponse {
   id: string;
   login: string;              // GitHub login (player-tag continuity)
   display_name: string;       // account-native display name
@@ -75,7 +75,7 @@ export interface GameScoreRow {
   runs: number;
 }
 /** `rank` comes from the Worker so clients agree on ties. */
-export interface GameBoardEntry extends SocialUserCard {
+interface GameBoardEntry extends SocialUserCard {
   best_score: number;
   best_at: number;
   rank: number;

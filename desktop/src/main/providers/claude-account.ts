@@ -16,7 +16,7 @@ export const CLAUDE_STATUS_CACHE_MS = 60_000;
 
 /** Ceiling on the probe, so a wedged binary cannot leave the card spinning. A timeout is `unknown`,
  *  which keeps every model available. */
-export const CLAUDE_STATUS_TIMEOUT_MS = 8_000;
+const CLAUDE_STATUS_TIMEOUT_MS = 8_000;
 
 /** The fields this app reads from `claude auth status`. */
 interface AuthStatusJson {

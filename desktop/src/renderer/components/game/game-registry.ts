@@ -9,7 +9,7 @@
 import React from 'react';
 import { ConnectFourTile, ChessTile, FlappyTile, TwentyFortyEightTile } from './GameTiles';
 
-export type GameKind = 'solo' | 'versus';
+type GameKind = 'solo' | 'versus';
 
 /** What a SOLO game is handed. Deliberately tiny: a solo game is a local loop
  *  plus a number at the end. It never sees the network, the friends list, the

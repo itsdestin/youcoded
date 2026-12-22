@@ -54,17 +54,17 @@ export function routerSilentMessage(modelId: string): string {
   return `The engine did not answer when asked whether ${modelId} is still loaded, so its file was left alone.`;
 }
 
-export function healFailedMessage(modelId: string, osError: string, cacheDir: string, folder: string): string {
+function healFailedMessage(modelId: string, osError: string, cacheDir: string, folder: string): string {
   return `Could not put ${modelId} back together after an interrupted move: ${osError}. `
     + `Its files are split between ${cacheDir} and ${folder}.`;
 }
 
-export function moveFailedMessage(modelId: string, osError: string): string {
+function moveFailedMessage(modelId: string, osError: string): string {
   return `Could not move ${modelId} into its own folder: ${osError}. Nothing was changed.`;
 }
 
 /** Not everything was put back, so this says where the files are. */
-export function rollbackFailedMessage(
+function rollbackFailedMessage(
   modelId: string, osError: string, rollbackError: string, folder: string, cacheDir: string
 ): string {
   return `Could not move ${modelId} into its own folder: ${osError}. Putting its files back failed too: `

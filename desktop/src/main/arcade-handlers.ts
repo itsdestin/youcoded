@@ -13,7 +13,7 @@ import { wrap, makeClearSessionOn401 } from "./handler-utils";
 
 /** `cachedAt` is set only for a remembered copy served because the live fetch failed.
  *  The renderer words the staleness. */
-export interface BoardResult {
+interface BoardResult {
   board: GameBoard;
   cachedAt: number | null;
 }

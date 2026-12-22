@@ -13,7 +13,7 @@ type ApiResult<T> =
   | { ok: false; status: number; message: string };
 
 /** `cachedAt` null = fresh. */
-export interface BoardResult {
+interface BoardResult {
   board: GameBoard;
   cachedAt: number | null;
 }

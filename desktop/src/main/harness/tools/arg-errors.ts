@@ -4,7 +4,7 @@
 import type { z } from 'zod';
 
 /** A plain object schema's parameter names, else undefined (no fixed list). */
-export function validParameterNames(schema: z.ZodType): string[] | undefined {
+function validParameterNames(schema: z.ZodType): string[] | undefined {
   const shape = (schema as { shape?: unknown }).shape;
   return shape && typeof shape === 'object' ? Object.keys(shape as object) : undefined;
 }

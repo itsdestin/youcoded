@@ -4,7 +4,7 @@ export const OUTBOX_FORMAT_VERSION = 1;
 export const NOTE_MAX_CHARS = 8000; // matches SESSION_SET_NOTE
 
 export interface OutboxTarget { provider: string; id: string }
-export type OutboxOp =
+type OutboxOp =
   | { op: 'flag'; targets: OutboxTarget[]; flag: 'complete' | 'priority'; value: boolean }
   | { op: 'note'; targets: OutboxTarget[]; mode: 'set' | 'append'; text: string }
   | { op: 'tag'; targets: OutboxTarget[]; add: string[]; remove: string[]; create: boolean };
@@ -13,7 +13,7 @@ export interface OutboxRequest {
   v: number; id: string; createdAt: string; storeRoot: string; ops: OutboxOp[];
 }
 
-export type ReceiptStatus = 'applied' | 'already' | 'not-found' | 'refused' | 'error';
+type ReceiptStatus = 'applied' | 'already' | 'not-found' | 'refused' | 'error';
 export interface ReceiptResult extends OutboxTarget { op: OutboxOp['op']; status: ReceiptStatus; error?: string }
 export interface OutboxReceipt {
   v: number; id: string; appliedAt: string; appVersion: string;

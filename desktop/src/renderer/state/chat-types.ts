@@ -990,7 +990,7 @@ export type ChatState = Map<string, SessionChatState>;
 // ───────────────────────── Serialization ─────────────────────────
 // Maps and Sets are not JSON-safe: flatten ChatState for remote hydration.
 
-export interface SerializedSessionChatState {
+interface SerializedSessionChatState {
   timeline: TimelineEntry[];
   toolCalls: Array<[string, ToolCallState]>;
   toolGroups: Array<[string, ToolGroupState]>;

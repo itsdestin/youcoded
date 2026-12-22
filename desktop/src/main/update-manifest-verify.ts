@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { UpdateInstallError } from './update-installer';
 import { sha256Hex } from './file-digest';
 
-export interface ReleaseAsset {
+interface ReleaseAsset {
   name: string;
   sha256: string; // lowercase hex
   size: number;

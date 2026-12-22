@@ -10,7 +10,7 @@ import { CloseButton } from './CloseButton';
  * (pinned by callout-authority.test.tsx).
  */
 
-export type CalloutTone = 'info' | 'warning' | 'danger';
+type CalloutTone = 'info' | 'warning' | 'danger';
 
 /** Exported so FieldError (states.tsx) is the same box in miniature. */
 export const CALLOUT_DANGER_SURFACE = 'bg-destructive/10 border-destructive/50';

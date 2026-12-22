@@ -8,7 +8,7 @@ import path from 'path';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { readSidecarShared } from './artifact-store';
 
-export type ExternalChangeKind = 'edit' | 'add' | 'remove';
+type ExternalChangeKind = 'edit' | 'add' | 'remove';
 
 export interface ExternalChangeEvent {
   projectRoot: string;          // as the subscriber passed it (not canonicalized)

@@ -5,7 +5,7 @@ import * as path from 'path';
 import { scanProjectSkills, scanSkills } from '../../skill-scanner';
 import type { SkillEntry } from '../../../shared/types';
 
-export interface LoadedSkill {
+interface LoadedSkill {
   id: string; displayName: string; description: string; body: string;
   /** The SKILL.md that was read, so the UI can open the real file. */
   file: string;

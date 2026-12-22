@@ -9,7 +9,7 @@ import { triggerTip } from '../guide/tips';
  * empty, red notice box = failed. `block` for lists and panes, `inline` inside sections.
  */
 
-export type StateVariant = 'block' | 'inline';
+type StateVariant = 'block' | 'inline';
 
 export type LoadingStateProps = {
   /** Always name it: "Loading sessions…". */

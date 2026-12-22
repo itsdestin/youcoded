@@ -258,7 +258,7 @@ const SCRIPT_RUNNERS = new Set([
  *  cannot catch these when offering (`timeout 10*` is not the corpus's `timeout 5 …`). The exact rung is still
  *  offered. A block-list, not an allow-list, so ordinary programs keep "Any … command". Package runners bound to
  *  a named package (`npx prettier*`) stay widenable: safety rule 3 keeps them off other packages. */
-export const NO_WIDE_RUNG: ReadonlySet<string> = new Set([
+const NO_WIDE_RUNG: ReadonlySet<string> = new Set([
   // Interpreters that take code as an argument (script runs have their own rung).
   'tsx', 'ts-node', 'powershell', 'cmd', 'awk', 'gawk',
   // Launchers: the next word is itself a program.

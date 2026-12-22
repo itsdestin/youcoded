@@ -8,6 +8,7 @@ import { DEFAULT_CONTEXT_SIZE } from '../engine/engine-config';
 // Type-only: checks that this file's provider list keeps up with the app's.
 import type { ProviderType } from '../../shared/provider-types';
 
+/** @public (harness/known-models.ts, by import()) */
 export type ToolPresentation = 'full' | 'simplified';
 export type PromptVariant = 'anthropic' | 'gpt' | 'default' | 'local-small';
 

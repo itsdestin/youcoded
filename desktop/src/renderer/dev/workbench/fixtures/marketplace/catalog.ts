@@ -19,7 +19,7 @@ const UNCHECKED = { status: 'unchecked' as const };
 const OFFICIAL = 'anthropics/claude-plugins-official';
 
 /** Plugins absent here render as "plugin · community · not checked yet". */
-export const CATALOG_META: Record<string, CatalogMeta> = {
+const CATALOG_META: Record<string, CatalogMeta> = {
   'civic-report': {
     itemType: 'plugin',
     origin: { tier: 'youcoded' },
@@ -164,7 +164,7 @@ function member(bundle: SkillEntry, itemType: CatalogMeta['itemType'], name: str
 
 const title = (name: string) => name.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
-export function buildMemberEntries(plugins: SkillEntry[]): SkillEntry[] {
+function buildMemberEntries(plugins: SkillEntry[]): SkillEntry[] {
   const byId = new Map(plugins.map((p) => [p.id, p]));
   const out: SkillEntry[] = [];
   const sp = byId.get('superpowers');
@@ -206,7 +206,7 @@ const standalone = (e: Partial<SkillEntry> & { id: string; displayName: string; 
   ...e,
 } as SkillEntry);
 
-export const STANDALONE_ENTRIES: SkillEntry[] = [
+const STANDALONE_ENTRIES: SkillEntry[] = [
   standalone({
     id: 'awesome-copilot/commit-message',
     displayName: 'Commit message',

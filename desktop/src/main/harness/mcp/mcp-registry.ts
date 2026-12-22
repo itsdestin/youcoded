@@ -2,9 +2,9 @@
 // across devices, so secret plaintext must never enter it: only a `secretRef`.
 // Plaintext lives in SecretsStore (machine-bound); on another device the server
 // shows as "needs setup" (missingSecrets).
-import type { McpTransport, McpServerEntry, ResolvedMcpServer } from './types';
+import type { McpServerEntry, ResolvedMcpServer } from './types';
 
-export type { McpTransport, McpServerEntry, ResolvedMcpServer };
+export type { McpServerEntry, ResolvedMcpServer };
 
 // Structural interfaces so tests can inject fakes; only the methods used here.
 export interface NativeHomeLike {

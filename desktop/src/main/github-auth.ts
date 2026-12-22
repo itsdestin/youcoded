@@ -50,7 +50,7 @@ export interface SpawnedProcess {
 
 export type SpawnFn = (cmd: string, args: string[]) => SpawnedProcess;
 
-export type SleepFn = (ms: number) => Promise<void>;
+type SleepFn = (ms: number) => Promise<void>;
 
 /** Throws on non-zero exit, which is how `detectGh` reads `gh auth status`. */
 const defaultExec: ExecFn = async (cmd, args, opts) => {

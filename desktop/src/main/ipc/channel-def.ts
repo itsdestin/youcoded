@@ -20,7 +20,7 @@ export interface DesktopServices {
 /** The calling window's web contents, desktop door only. */
 interface DesktopSender { id: number; isDestroyed?(): boolean; send?(channel: string, ...args: any[]): void; once?(event: string, listener: () => void): unknown; on?(event: string, listener: (...args: any[]) => void): unknown }
 /** What only the PHONE door holds. */
-export interface RemoteServices {
+interface RemoteServices {
   /** The folders of every open session: a folder known only this way answers only that session's own records. */
   sessionRoots(): string[];
   /** This phone's project-watcher id (negative, never a window id), dropped when its socket closes. */

@@ -7,7 +7,7 @@ import { Tooltip } from './Tooltip';
  * for option lists.
  */
 
-export type ToggleTone = 'default' | 'danger';
+type ToggleTone = 'default' | 'danger';
 
 const TRACK_ON: Record<ToggleTone, string> = {
   default: 'bg-accent',

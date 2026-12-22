@@ -23,7 +23,7 @@ export interface LeaseClientOpts {
   onTakeoverRequest: (sessionId: string, from?: { deviceId: string; device: string }, transferNonce?: string) => void;
 }
 
-export interface LeaseQueryResult {
+interface LeaseQueryResult {
   held: boolean;
   device?: string;
   // Holder's per-install id. Never infer self from `device`: two installs can share a hostname.

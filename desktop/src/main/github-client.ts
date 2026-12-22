@@ -61,13 +61,13 @@ const defaultExec: ExecFn = async (cmd, args, opts) => {
   return { stdout: String(stdout), stderr: String(stderr) };
 };
 
-export interface GithubTokenInfo {
+interface GithubTokenInfo {
   token: string;
   /** 'app' = our stored device-flow token; 'gh' = borrowed live from `gh auth token`. */
   source: 'app' | 'gh';
 }
 
-export interface GithubClientStatus {
+interface GithubClientStatus {
   /** A usable token exists (stored or via gh). */
   connected: boolean;
   source: 'app' | 'gh' | null;

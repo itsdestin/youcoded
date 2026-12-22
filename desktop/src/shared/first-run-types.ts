@@ -5,7 +5,7 @@ export type FirstRunStep =
   | 'LAUNCH_WIZARD'
   | 'COMPLETE';
 
-export type PrerequisiteStatus = 'waiting' | 'checking' | 'installing' | 'installed' | 'failed' | 'skipped';
+type PrerequisiteStatus = 'waiting' | 'checking' | 'installing' | 'installed' | 'failed' | 'skipped';
 
 export interface PrerequisiteState {
   name: string;

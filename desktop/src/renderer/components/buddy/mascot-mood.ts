@@ -37,7 +37,7 @@ export const SLEEP_AFTER_MS = 4 * 60_000;
 export const MOMENT_MIN_MS = 70_000;
 export const MOMENT_SPREAD_MS = 60_000;
 export const GLANCE_MS = 1600;
-export const STRETCH_MS = 900;
+const STRETCH_MS = 900;
 
 /**
  * Owns its timers. A change of colour or `wake` (pointing at or pressing him) restarts the

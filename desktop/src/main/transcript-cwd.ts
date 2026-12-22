@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { ccProjectSlug } from './slug-encoding';
 
-export const R2_SCAN_CAP = 200;
+const R2_SCAN_CAP = 200;
 const HEAD_BYTES = 512 * 1024;
 
 /** A cwd recorded by a PEER platform's device (materialized transcript): never resolve it on this one. */
@@ -73,7 +73,7 @@ export async function scanFirstCwd(filePath: string, platform: NodeJS.Platform =
 }
 
 /** Every cwd in the file (full read). */
-export async function allCwds(filePath: string, platform: NodeJS.Platform = process.platform): Promise<string[]> {
+async function allCwds(filePath: string, platform: NodeJS.Platform = process.platform): Promise<string[]> {
   let raw: string;
   try { raw = await fs.promises.readFile(filePath, 'utf8'); } catch { return []; }
   const out: string[] = [];

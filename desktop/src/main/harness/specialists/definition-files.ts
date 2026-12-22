@@ -9,14 +9,14 @@ import { MAX_DESCRIPTION_CHARS } from './limits';
 
 // Every native tool a child can hold. 'Task' is deliberately absent: a specialist
 // can never re-delegate.
-export const NATIVE_CHILD_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'TodoWrite'] as const;
+const NATIVE_CHILD_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'TodoWrite'] as const;
 
 // No `tools:` listed means read access only, never a shell or editor.
 export const READ_ONLY_DEFAULT_TOOLS = ['Read', 'Glob', 'Grep'];
 
-export const DEFAULT_REPORT_BUDGET_TOKENS = 2000;
+const DEFAULT_REPORT_BUDGET_TOKENS = 2000;
 
-export type LoadedDefinition = {
+type LoadedDefinition = {
   definition: SpecialistDefinition;
   warnings: string[];
   // Set only when the description was cut; shown in Settings, never in the Task tool.
@@ -135,7 +135,7 @@ function mapModelPreference(
 
 /** Identity for permission grants, hashed from the exact parsed bytes (a touch
 *  keeps a grant; any edit drops it). A change detector, not a secret. */
-export function definitionFingerprint(raw: string): string {
+function definitionFingerprint(raw: string): string {
   return createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 12);
 }
 

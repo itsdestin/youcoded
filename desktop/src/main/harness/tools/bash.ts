@@ -20,7 +20,6 @@ import { getSettledAdminCapability } from '../admin-capability';
 import { ADMIN_WORK_GUIDANCE } from '../prompts/admin-work-guidance';
 import { adminRefusedModelLine } from '../../../shared/admin-password-copy';
 // Re-exported: callers import stripAnsi from here.
-export { stripAnsi };
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;

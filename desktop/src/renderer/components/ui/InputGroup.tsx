@@ -42,7 +42,7 @@ function InputGroupRoot({ size = 'md', disabled, className = '', children }: Inp
   );
 }
 
-export type InputGroupFieldProps = Omit<
+type InputGroupFieldProps = Omit<
   React.InputHTMLAttributes<HTMLInputElement>,
   'size'
 > & {

@@ -89,7 +89,7 @@ export const TRUNCATED_SAMPLES: Record<string, { inputTokens: number; outputToke
 export const FALLBACK_OUTPUT_TOKENS = Math.max(...Object.values(MEASURED_OUTPUT_TOKENS));
 export const FALLBACK_INPUT_TOKENS = Math.max(...Object.values(MEASURED_INPUT_TOKENS));
 
-export interface CellEstimate {
+interface CellEstimate {
   cellId: string;
   model: string;
   /**

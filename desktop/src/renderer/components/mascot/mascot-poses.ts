@@ -33,7 +33,7 @@ export type PoseName =
  * `scale` and `rig-body`: falling asleep settles the body, which eases by transition and is
  * deliberately not spring-driven (an overshoot reads as a flinch).
  */
-export interface PartPose { rotate?: number; tx?: number; ty?: number; scale?: number; hidden?: boolean; }
+interface PartPose { rotate?: number; tx?: number; ty?: number; scale?: number; hidden?: boolean; }
 export interface PoseDef {
   parts: Partial<Record<RigPartId, PartPose>>;
   /** `blink` lets a pose hold the eyes shut. */

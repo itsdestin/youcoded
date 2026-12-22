@@ -19,7 +19,7 @@ const MIB = 1024 ** 2;
 /** Compute buffers, graph, router. Deliberately generous. */
 export const WORKING_HEADROOM_BYTES = 512 * MIB;
 
-export type KvCacheType = 'f16' | 'q8_0';
+type KvCacheType = 'f16' | 'q8_0';
 const ELEMENT_BYTES: Record<KvCacheType, number> = { f16: 2, q8_0: 1 };
 
 /** q8_0 is 32 values in a 34-byte block; errs high for f16. */
@@ -143,7 +143,7 @@ function recurrentStateBytes(header: GgufHeader): number | null {
 /** A device from `llama-server --list-devices`, read from the engine's `.complete`
  *  marker JSON: validate everything. `totalMiB: null` = unmeasured, NOT zero
  *  (zero would hard-block every model). */
-export interface EngineMarkerDevice {
+interface EngineMarkerDevice {
   /** e.g. `Vulkan0`: match by prefix. */
   backend?: string;
   name?: string;

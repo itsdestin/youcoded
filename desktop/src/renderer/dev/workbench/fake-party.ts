@@ -22,7 +22,7 @@ const YELLOW = 2; // player 2, Jake
 export type BotPicker = (board: Board, botPlayer: number, humanPlayer: number) => number;
 
 /** Win if possible, else block, else random. One move of lookahead on purpose: occasionally beatable. */
-export function defaultPickColumn(board: Board, botPlayer: number, humanPlayer: number): number {
+function defaultPickColumn(board: Board, botPlayer: number, humanPlayer: number): number {
   const legalCols = board.reduce<number[]>((acc, col, i) => {
     if (col.some((cell) => cell === 0)) acc.push(i);
     return acc;
@@ -41,12 +41,12 @@ export function defaultPickColumn(board: Board, botPlayer: number, humanPlayer: 
 
 /** `?bot=passive`: never blocks or wins, always drops in the rightmost legal column, so four clicks in one
  * column win and the review rig can reach the end-of-match screens. */
-export function passivePickColumn(board: Board): number {
+function passivePickColumn(board: Board): number {
   for (let c = board.length - 1; c >= 0; c--) if (board[c]!.some((cell) => cell === 0)) return c;
   return 0;
 }
 
-export function workbenchBotPicker(): BotPicker | undefined {
+function workbenchBotPicker(): BotPicker | undefined {
   if (typeof location === 'undefined') return undefined;
   return new URLSearchParams(location.search).get('bot') === 'passive'
     ? passivePickColumn
@@ -120,7 +120,7 @@ export class FakeConnectFourServer {
 
 // The subset of PartySocket that party-client.ts calls. Structural, so ReconnectingWebSocket internals
 // need not be faked.
-export interface PartySocketLike {
+interface PartySocketLike {
   addEventListener(type: string, cb: (ev: any) => void): void;
   removeEventListener?(type: string, cb: (ev: any) => void): void;
   send(data: string): void;

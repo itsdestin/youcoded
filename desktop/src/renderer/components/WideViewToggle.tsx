@@ -3,7 +3,7 @@ import { ChatIcon, TerminalIcon } from './Icons';
 import { Tooltip } from './ui';
 import { ON_INSET_CONTROL } from './header/control-states';
 
-export type ViewMode = 'chat' | 'terminal';
+type ViewMode = 'chat' | 'terminal';
 
 export interface WideViewToggleProps {
   viewMode: ViewMode;

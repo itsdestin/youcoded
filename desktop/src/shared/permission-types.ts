@@ -1,5 +1,5 @@
 // Permission model. Shared: main evaluates; the renderer displays mode labels and the Always-allow warning.
-export type PermissionAction = 'allow' | 'ask' | 'deny';
+type PermissionAction = 'allow' | 'ask' | 'deny';
 
 // Session-level mode for NATIVE sessions, real state owned by NativeSessionHost (CC's PermissionMode is PTY-scraped).
 export type NativePermissionMode = 'ask' | 'auto-edit' | 'full-auto';

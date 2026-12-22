@@ -65,7 +65,7 @@ export const FLAPPY_DEFAULTS: FlappyConfig = {
   subStepMs: 16,
 };
 
-export type FlappyStatus = 'ready' | 'flying' | 'dead';
+type FlappyStatus = 'ready' | 'flying' | 'dead';
 export type DeathCause = 'pipe' | 'ground' | 'ceiling';
 
 export interface Pipe {

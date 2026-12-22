@@ -27,22 +27,6 @@ import { themeFingerprint, themeFilesChanged } from '../../shared/theme-fingerpr
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-export type MarketplaceTab = 'installed' | 'skills' | 'themes';
-
-export interface MarketplaceEntry {
-  id: string;
-  type: 'plugin' | 'prompt' | 'theme';
-  displayName: string;
-  description: string;
-  category?: string;
-  author?: string;
-  version?: string;
-  source?: string; // marketplace, user, external
-  installed?: boolean;
-  installedVersion?: string;
-  updateAvailable?: boolean;
-}
-
 interface MarketplaceState {
   // Raw index data
   skillEntries: SkillEntry[];

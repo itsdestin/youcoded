@@ -12,7 +12,7 @@ import { SEND_USER_LINK_BASE_DESCRIPTION, SEND_USER_LINK_TOOL } from '../../../s
 
 // Shared with the Claude Code MCP tool. Says nothing about `display`: nothing
 // opens a link yet.
-export const SEND_USER_LINK_DESCRIPTION = SEND_USER_LINK_BASE_DESCRIPTION;
+const SEND_USER_LINK_DESCRIPTION = SEND_USER_LINK_BASE_DESCRIPTION;
 
 /** An unknown catch value's message, without a blind cast. */
 function messageOf(err: unknown): string {

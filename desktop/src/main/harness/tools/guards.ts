@@ -43,7 +43,7 @@ export function toPosix(p: string): string {
 // the file exists there: a wrong "did you mean" is worse than none.
 /** The resolved path of `rawPath` under `altCwd` if `exists` accepts it, else null.
  *  Null for an absolute `rawPath` (no cwd asymmetry). */
-export function resolveUnderAlternateCwd(
+function resolveUnderAlternateCwd(
   rawPath: string,
   altCwd: string,
   exists: (absPath: string) => boolean,

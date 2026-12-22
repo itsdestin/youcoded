@@ -35,7 +35,7 @@ const YOUCODED_MARKETPLACE_ROOT = path.join(PLUGIN_CACHE_DIR, 'marketplaces', YO
 export const YOUCODED_PLUGINS_DIR = path.join(YOUCODED_MARKETPLACE_ROOT, 'plugins');
 
 /** Does this directory carry a plugin.json manifest, in either standard layout? */
-export function hasPluginManifest(dir: string): boolean {
+function hasPluginManifest(dir: string): boolean {
   return (
     fs.existsSync(path.join(dir, 'plugin.json')) ||
     fs.existsSync(path.join(dir, '.claude-plugin', 'plugin.json'))

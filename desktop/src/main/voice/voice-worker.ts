@@ -21,10 +21,10 @@ export const FRAME_SAMPLES = VOICE_SAMPLE_RATE / 10;
 export const SPEECH_RMS_FLOOR = 0.01;
 
 /** Don't cut sooner, so ordinary pauses don't fragment sentences. */
-export const COMMIT_MIN_SECONDS = 5;
+const COMMIT_MIN_SECONDS = 5;
 
 /** Then this much quiet ends the stretch. */
-export const COMMIT_PAUSE_SECONDS = 0.8;
+const COMMIT_PAUSE_SECONDS = 0.8;
 
 /** Every pass re-hears the whole stretch, so long monologues get cut. */
 export const HARD_CUT_SECONDS = 15;
@@ -87,7 +87,7 @@ export function int16ToFloat32(chunk: ArrayBuffer): Float32Array {
   return out;
 }
 
-export function rmsOf(samples: Float32Array, from: number, count: number): number {
+function rmsOf(samples: Float32Array, from: number, count: number): number {
   let sum = 0;
   const end = Math.min(from + count, samples.length);
   const n = Math.max(1, end - from);
@@ -106,7 +106,7 @@ export function trailingSilenceSeconds(frames: readonly number[]): number {
 }
 
 /** So a fan alone never commits a sentence. */
-export function heardSpeech(frames: readonly number[]): boolean {
+function heardSpeech(frames: readonly number[]): boolean {
   return frames.some((f) => f >= SPEECH_RMS_FLOOR);
 }
 

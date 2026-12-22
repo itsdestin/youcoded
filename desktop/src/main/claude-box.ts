@@ -38,6 +38,7 @@ export function onClaudeBoxProgress(fn: (p: ClaudeBoxProgress) => void): () => v
   progressListeners.add(fn);
   return () => { progressListeners.delete(fn); };
 }
+/** @public (ios/runtime/box/register.ts) */
 export function publishClaudeBoxProgress(p: ClaudeBoxProgress): void {
   for (const fn of progressListeners) { try { fn(p); } catch { /* benign: one listener's fault must not stop the others */ } }
 }

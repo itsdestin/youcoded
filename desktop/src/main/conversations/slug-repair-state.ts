@@ -7,7 +7,7 @@ import { atomicWriteSync } from '../atomic-write';
 
 // A held fork's id and the paths its finding named. Paths tell "the user resolved it" (a path is
 // gone) from "this run's scan never reached the pair", which must NOT release the hold.
-export interface SurfacedFork {
+interface SurfacedFork {
   id: string;
   paths: string[];
 }

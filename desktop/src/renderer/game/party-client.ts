@@ -34,11 +34,11 @@ export function __setPartySocketFactory(factory: PartySocketCtor | null): void {
   socketFactoryOverride = factory;
 }
 
-export type MessageHandler = (data: any) => void;
+type MessageHandler = (data: any) => void;
 
 // Close info forwarded to onClose so callers can surface the reason a socket
 // dropped (e.g., 4001 superseded, 4003 heartbeat timeout, 1006 abnormal).
-export interface CloseInfo {
+interface CloseInfo {
   code: number;
   reason: string;
 }

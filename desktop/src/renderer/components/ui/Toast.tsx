@@ -4,7 +4,7 @@ import { Button } from './Button';
 
 /** Transient feedback; the dismiss timer lives here so call sites cannot leak one. */
 
-export type ToastTone = 'default' | 'error';
+type ToastTone = 'default' | 'error';
 
 /** `primary` is the filled one; drawn left to right. */
 export type ToastAction = { label: string; onClick: () => void; primary?: boolean };

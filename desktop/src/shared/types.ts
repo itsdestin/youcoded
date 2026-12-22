@@ -248,7 +248,7 @@ export interface TranscriptPageResult {
 
 // --- Chat view types ---
 
-export type ToolCallStatus = 'running' | 'complete' | 'failed' | 'awaiting-approval';
+type ToolCallStatus = 'running' | 'complete' | 'failed' | 'awaiting-approval';
 
 // jsdiff-style hunk from Claude Code's `toolUseResult.structuredPatch`; preferred over rebuilding from
 // old_string/new_string because line numbers are real file positions.
@@ -376,7 +376,7 @@ export interface SpecialistRunView {
 export type SpecialistsEvent = { kind: 'run'; sessionId: string; run: SpecialistRunView };
 
 /** A background specialist's delivered report, folded into its Task card. */
-export interface SpecialistReportView {
+interface SpecialistReportView {
   text: string;
   status: 'completed' | 'failed';
   steps?: number;
@@ -622,7 +622,7 @@ export interface ShellRunView {
 
 /** Companion to `injected: 'specialist-report'`, so the card header is exact, not parsed from prose.
  *  `parentToolCallId` is the Task card that started the child. */
-export interface SpecialistInjectedMeta {
+interface SpecialistInjectedMeta {
   /** Union discriminant, always absent here, so readers can write `meta.kind === 'shell'`. */
   kind?: undefined;
   childId: string;
@@ -637,7 +637,7 @@ export interface SpecialistInjectedMeta {
 }
 
 /** Companion to `injected: 'shell-complete'`: all background commands ready at one idle boundary go out as one turn. */
-export interface ShellInjectedMeta {
+interface ShellInjectedMeta {
   kind: 'shell';
   runs: Array<{
     shellId: string;
@@ -651,7 +651,7 @@ export interface ShellInjectedMeta {
 
 /** Companion to `injected: 'shell-running'`: STILL running at a LONG_RUN_NOTICE_MS mark. A different kind so it is
  *  never folded into a Bash card as finished. */
-export interface ShellRunningInjectedMeta {
+interface ShellRunningInjectedMeta {
   kind: 'shell-running';
   /** All marks ready at one idle boundary go out as one turn. */
   runs: Array<{ shellId: string; toolUseId: string; elapsedMs: number }>;
@@ -774,7 +774,7 @@ export interface MetadataOverride {
 }
 
 // Component of an installed marketplace package (plugin, theme, etc.)
-export interface PackageComponent {
+interface PackageComponent {
   type: 'plugin' | 'theme';
   path: string;
 }
@@ -819,7 +819,7 @@ export interface FeaturedHeroSlot {
   accentColor?: string;
 }
 
-export interface FeaturedRail {
+interface FeaturedRail {
   title: string;
   description?: string;
   slugs: string[];
@@ -834,9 +834,9 @@ export interface FeaturedData {
 }
 
 // Integrations. The 'plugin' kind wraps a marketplace plugin plus an optional post-install slash command.
-export type IntegrationKind = 'mcp' | 'shell' | 'http' | 'plugin';
+type IntegrationKind = 'mcp' | 'shell' | 'http' | 'plugin';
 
-export interface IntegrationSetup {
+interface IntegrationSetup {
   type: 'script' | 'api-key' | 'macos-only' | 'plugin';
   path?: string;
   requiresOAuth?: boolean;
@@ -916,6 +916,7 @@ export type AttentionReport =
     }
   | { sessionId: string; clear: true };
 
+/** @public (backend-contract.ts, by import()) */
 export interface AttentionApi {
   report(payload: AttentionReport): void;
   /** See AttentionPresence. */
@@ -954,6 +955,7 @@ export interface BuddyShowResult {
   reason?: string;
 }
 
+/** @public (backend-contract.ts, by import()) */
 export interface BuddyApi {
   // The Linux/KDE helper. Optional because this screen also runs in remote browsers and Android, where `?.()` should
   // silently do nothing.

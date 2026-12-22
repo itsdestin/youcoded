@@ -43,6 +43,7 @@ export interface ClassifierResult {
 // The gerund allows spaces and +/- ("Installing + verifying on device…") and must start with a letter. It stops at
 // `…`, so suffixed "(… · 3s · …)" lines match too. The glyph set comes from real CC traces; a new frame is silently
 // missed (COUNTER_RE is the fallback). Exported for test-conpty/test-attention-false-match.mjs.
+/** @public (test-conpty/test-attention-false-match.mjs) */
 export const SPINNER_RE = /^([✻✽✢✳✶*⏺◉·])\s+[A-Za-z][A-Za-z +\-]*…/;
 
 // Paren-wrapped seconds counter: "(7s · …)", "(1m 52s · …)", "(running stop hook · 3s · …)". Group 1 minutes

@@ -11,13 +11,13 @@ export function formatTime12(d: Date): string {
 }
 
 /** Full day names, used by both the status bar's 7-day chip and the ChatGPT limit card. */
-export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export function formatDayLong(d: Date): string {
   return DAY_NAMES[d.getDay()];
 }
 
 /** "Oct 3" — for a reset more than a week away, where a weekday alone is ambiguous. */
-export const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function formatMonthDay(d: Date): string {
   return `${MONTH_NAMES_SHORT[d.getMonth()]} ${d.getDate()}`;
 }

@@ -17,7 +17,7 @@ import { atomicWrite, atomicWriteSync } from '../atomic-write';
 
 export const PROJECT_REGISTRY_SCHEMA = 1;
 
-export type ProjectState = 'active' | 'stopped';
+type ProjectState = 'active' | 'stopped';
 
 export interface ProjectRegistryEntry {
   schemaVersion: number;
