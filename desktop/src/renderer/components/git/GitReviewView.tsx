@@ -1,6 +1,6 @@
 // The drawer's review sub-view: a live read of git state (staging is the real index), refreshed on git:changed
 // (.git) and when the file itself changes. The drawer's top bar stays in the host.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { UnifiedDiff } from '../diff/UnifiedDiff';
 import { formatRelativeTime } from '../../utils/format-time';
 import { Button, CheckboxMark, Chip, ErrorState, Pill, Textarea, Tooltip } from '../ui';
@@ -24,6 +24,9 @@ export interface GitReviewViewProps {
   /** Called when a new git op starts, so a stale external error clears. */
   onExternalErrorClear?: () => void;
 }
+
+// Typed commit messages, per project: Escape or Back unmounts this view and must not throw the words away.
+const commitDrafts = new Map<string, string>();
 
 function gitApi(): any {
   return window.claude?.git;
@@ -63,7 +66,12 @@ export function GitReviewView({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['uncommitted']));
   // A failed commit diff shows git's words, never the same 'empty' as a change-free commit.
   const [commitDiffs, setCommitDiffs] = useState<Map<string, StructuredPatchHunk[] | 'loading' | 'empty' | { error: string }>>(new Map());
-  const [message, setMessage] = useState('');
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const message = commitDrafts.get(projectRoot) ?? '';
+  const setMessage = (text: string) => {
+    if (text) commitDrafts.set(projectRoot, text); else commitDrafts.delete(projectRoot);
+    redraw();
+  };
   const [busy, setBusy] = useState(false);
   // The kind names the failed op in the notice and picks what Try again runs.
   const [opError, setOpError] = useState<{ kind: OpKind; detail: string } | null>(null);
