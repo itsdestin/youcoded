@@ -19,5 +19,3 @@ export function isNewerVersion(installed: string | undefined, latest: string | u
   }
   return false;
 }
-
-export const zzProbe = 1;
