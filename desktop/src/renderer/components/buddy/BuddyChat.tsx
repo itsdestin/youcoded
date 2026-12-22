@@ -220,7 +220,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         {resuming && (
           <>
             <Scrim layer={2} onClick={closeResume} />
-            <OverlayPanel layer={2} className="fixed left-2.5 right-2.5 top-11 flex flex-col min-h-0 p-3 max-h-[calc(100vh-3.5rem)]">
+            <OverlayPanel layer={2} className="fixed left-2.5 right-2.5 top-11 flex flex-col min-h-0 p-3" style={{ maxHeight: 'calc(100vh - 3.5rem)' }}>
               <BuddyResumeList onResumed={(sid) => { select(sid); closeResume(); }} onCancel={closeResume} />
             </OverlayPanel>
           </>
