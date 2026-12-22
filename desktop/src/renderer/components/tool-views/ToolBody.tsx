@@ -25,6 +25,7 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // Tool inputs are unknown-typed JSON from the model. Never `input.x as string`: a truthy object passes `|| ''` and
 // crashes basename() or React rendering. asString treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { documentOutline } from '../../utils/document-outline';
 import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
 import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
 // G-1: the running-in-the-background strip and its Stop button.
@@ -358,6 +359,18 @@ function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
       ) : (
         <div className="text-xs text-fg-muted italic">Empty file.</div>
       )}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
+// What a MakeDocument call will put in the file, so an approval is never a wall of raw arguments.
+function DocumentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const outline = documentOutline(tool.input);
+  return (
+    <div className="space-y-2">
+      <ToolFilePreview fp={asString(tool.input.file_path)} sessionId={sessionId} />
+      {outline && <CollapsibleBlock maxLines={20}>{outline}</CollapsibleBlock>}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
@@ -1342,6 +1355,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
         return <EditView tool={tool} sessionId={sessionId} />;
       case 'Write':
         return <WriteView tool={tool} sessionId={sessionId} />;
+      case 'MakeDocument':
+        return <DocumentView tool={tool} sessionId={sessionId} />;
       case 'Bash': {
         // chatsearch calls render as session cards; anything else — and any
         // chatsearch call whose output can't be parsed, was piped, or was

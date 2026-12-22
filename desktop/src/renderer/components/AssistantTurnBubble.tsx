@@ -8,7 +8,7 @@ import { buildToolGroupHeadline } from '../utils/tool-group-summary';
 import MarkdownContent from './MarkdownContent';
 import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
-import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
+import { DeliverablesCard, FilesGlyph, isMadeDocument, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
 import { isNotifyUserToolName } from '../../shared/notify-user';
 import { MediaResults, drawsAsMediaResult } from './media/MediaResults';
@@ -300,7 +300,7 @@ function bubblePaintsSomething(
     for (const id of group.toolIds) {
       const t = toolCalls.get(id);
       // Name comparison: isSentFilesTool()'s type predicate would narrow `t` to never. A link counts like a file.
-      if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isSendUserLinkToolName(t.toolName)
+      if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isMadeDocument(t) || isSendUserLinkToolName(t.toolName)
         // "Notify user" shows only on the conversation's light, never in the chat.
         || isNotifyUserToolName(t.toolName)) continue;
       if (drawsAsMediaResult(t)) continue;
