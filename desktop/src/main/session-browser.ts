@@ -81,13 +81,14 @@ export function extractStoreMeta(rec: { flags: Record<string, { value: boolean }
 // Security: the one guard for any path built from a client-supplied session id.
 export const SAFE_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
-/** Retry an async operation up to `attempts` times with a short delay between tries. */
-async function withRetry<T>(fn: () => Promise<T>, attempts: number = 3, delayMs: number = 100): Promise<T> {
+/** Retry an async operation up to `attempts` times with a short delay between tries.
+ *  `finalCode` is an error code that is an answer, not a fault, so it is not retried. */
+async function withRetry<T>(fn: () => Promise<T>, finalCode?: string, attempts: number = 3, delayMs: number = 100): Promise<T> {
   for (let i = 0; i < attempts; i++) {
     try {
       return await fn();
     } catch (err) {
-      if (i === attempts - 1) throw err;
+      if (i === attempts - 1 || (finalCode && (err as NodeJS.ErrnoException)?.code === finalCode)) throw err;
       await new Promise(r => setTimeout(r, delayMs * (i + 1)));
     }
   }
@@ -380,7 +381,7 @@ export async function listPastSessions(
   perfMark('bg:browse:start', { scanId });
   let slugs: string[];
   try {
-    const entries = await withRetry(() => fs.promises.readdir(projectsDir));
+    const entries = await withRetry(() => fs.promises.readdir(projectsDir), 'ENOENT'); // a new user has none
     const statResults = await Promise.all(
       entries.map(async (f) => {
         try {
