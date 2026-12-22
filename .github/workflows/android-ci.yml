@@ -1,8 +1,7 @@
 name: Android CI
 
 on:
-  # WHY: Desktop CI owns PR/master routing and cancellation. A second push/PR
-  # trigger would run the old full Android control beside the integrated run.
+  # Desktop CI owns PR and master runs; a second trigger would duplicate them.
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -11,14 +10,12 @@ on:
         type: boolean
         default: false
 
-# WHY (code scanning, 2026-11): read-only unless a job asks for more. Jobs that write
-# (publishing, signing, check runs) declare their own permissions, which override this.
+# Read-only unless a job asks for more.
 permissions:
   contents: read
 
 jobs:
-  # WHY: JVM validation has no packaging/native prerequisites; neither APK
-  # waits for it or for another variant's runner/cache to become available.
+  # JVM checks need no packaging or native programs, so neither job waits for the other.
   jvm:
     if: '!inputs.collect_sources'
     runs-on: ubuntu-latest
@@ -47,10 +44,8 @@ jobs:
         run: ./gradlew lintDebug lintRelease --dry-run $CI_GRADLE_FLAGS
       - name: Run unit tests
         run: ./gradlew test $CI_GRADLE_FLAGS
-      # WHY (final review, 2026-11-10): the Dev copy is debuggable, so its R8 pass may skip optimisations the real
-      # release applies, and the removed releaseTest build was the only place the release's own pass ran before a
-      # tag. This runs that exact pass (shrink, rename, optimise the non-debuggable release code) without packaging,
-      # signing or the bundled programs, so a release-only R8 failure shows on a pull request, not at tag time.
+      # The release's own R8 pass (the debuggable Dev build may skip some of it), so a release-only R8
+      # failure shows on a pull request.
       - name: Shrink the release code (R8, as the release does)
         run: ./gradlew minifyReleaseWithR8 $CI_GRADLE_FLAGS
       - name: Verify current JVM inputs and outputs
@@ -73,8 +68,7 @@ jobs:
         scope: [debug]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      # WHY: only modeled APK compiler outputs may be restored; JVM tests and
-      # the serial source preflight explicitly execute without task caching.
+      # Only APK compiler outputs may come from cache; unit tests always execute.
       CI_GRADLE_FLAGS: -PciPackagingDependencies=true --init-script scripts/ci-android-producers.gradle -Dorg.gradle.jvmargs=-Xmx2g --build-cache
       CI_ANDROID_SCOPE: ${{ matrix.scope }}
     steps:
@@ -97,8 +91,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6
         with:
-          # WHY: owned PRs can populate their PR-scoped compiler cache; fork
-          # PRs only read. JVM/source keep setup-gradle's default write policy.
+          # Fork PRs only read the compiler cache.
           cache-read-only: ${{ github.event.pull_request.head.repo.fork == true }}
       - name: Install runtime build tools
         run: (sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld
@@ -111,9 +104,7 @@ jobs:
         with:
           path: app/build/runtime-cache
           key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
-      # WHY: fixed mapping, not arbitrary task input. The debug build is itself
-      # R8-shrunk (releaseTest was removed 2026-11-10); FROM-CACHE is restoration,
-      # not fresh execution.
+      # A fixed scope-to-task mapping, not free input.
       - name: Build scoped APK
         shell: bash
         run: |
@@ -169,10 +160,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      # Explicit Node setup — bundleWebUi (Gradle preBuild dep) shells out
-      # to `npm` via scripts/build-web-ui.sh. ubuntu-latest happens to
-      # ship a node binary today, but pinning here removes the runner-
-      # image dep so CI doesn't silently drift if the image changes.
+      # Pinned so a runner image change cannot drift the Node version.
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
         with:
@@ -185,8 +173,7 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6
-      # The app's bundled programs (app/runtime/build-runtime.sh) are cross-built with clang + lld and
-      # assembled from pinned downloads, cached by their pins (Android clean rebuild, 2026-10-14).
+      # The bundled programs are cross-built with clang + lld from pinned downloads, cached by their pins.
       - name: Install runtime build tools
         run: (sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld
       - name: Test runtime redistribution fixtures
@@ -201,20 +188,11 @@ jobs:
           path: app/build/runtime-cache
           key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
 
-      # bundleWebUi (a Gradle dep of preBuild) shells out to
-      # scripts/build-web-ui.sh, which since 2026-09-16 runs `npm run build:web`
-      # — the web bundle only. It used to run the full desktop build, so this
-      # job needed rpm + bsdtar for installers it never used and went red
-      # whenever desktop packaging did (2026-05-20 to 06). Desktop CI still
-      # builds every installer on its Linux leg.
-
       - name: Run unit tests
         run: ./gradlew test --no-build-cache
 
-      # WHY: the debug build itself is R8-shrunk with the release's rules now (Destin, 2026-11-10: one
-      # test build), so building it on every push is what catches the PluginInstaller-reflection class of bug
-      # (912f5ca7) that once shipped because every CI build skipped R8. This is also the build that collects
-      # the runtime source archive when the manual source-preflight is requested.
+      # The debug build is R8-shrunk with the release's rules, so shrinking bugs show here. The manual
+      # source preflight collects the runtime source archive from it.
       - name: Build debug APK
         env:
           YOUCODED_COLLECT_SOURCES: ${{ inputs.collect_sources && '1' || '0' }}
@@ -241,8 +219,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # WHY: retain raw evidence only on failure, not a duplicate of a successful
-      # source archive. Nothing here tags or publishes a GitHub Release.
+      # Raw evidence is kept only on failure.
       - name: Retain source preflight evidence
         if: always() && inputs.collect_sources && failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
@@ -266,8 +243,7 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  # WHY: always inspect the complete needs tuple, including skipped/cancelled
-  # producers, before accepting evidence. The parent still gates this workflow.
+  # Inspect every needed job, skipped and cancelled included.
   completion:
     if: always()
     needs: [jvm, apk, source-preflight]

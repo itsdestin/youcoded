@@ -21,21 +21,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      # WHY (2026-09-13): this workflow never stamped a version, so its APKs
-      # inherited the hand-set versionName in app/build.gradle.kts — `1.2.4`,
-      # the May release — and every dogfood build reported itself to analytics
-      # (AnalyticsService.kt sends BuildConfig.VERSION_NAME) as a 1.2.4 build.
-      # A 1.3 beta then showed up in the version breakdown as last spring's
-      # release. android-release.yml has stamped since 2026-09-10 and
-      # desktop-test-build.yml since 2026-08-15; this was the last build path
-      # that did not, which is exactly why it was the one telling lies.
-      #
-      # versionCode is deliberately NOT stamped. These APKs install as separate
-      # apps (.dev), so Play never sees the number, and raising
-      # it here would block installing a LOCAL build (still the hand-set 20)
-      # over a CI one — Android refuses a lower versionCode. The analytics
-      # problem is versionName's alone, so versionName is all this touches.
-      # WHY: use the same release-scoped numbering policy as public installers.
+      # Stamp the version, or analytics counts test builds as an old release. versionCode is left alone:
+      # raising it would stop a local build installing over a CI one.
       - uses: ./.github/actions/beta-version
         id: beta
         with:
@@ -65,8 +52,7 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6
-      # The app's bundled programs (app/runtime/build-runtime.sh) are cross-built with clang + lld and
-      # assembled from pinned downloads, cached by their pins (Android clean rebuild, 2026-10-14).
+      # The bundled programs are cross-built with clang + lld from pinned downloads, cached by their pins.
       - name: Install runtime build tools
         run: (sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld
       - name: Test runtime redistribution fixtures
@@ -84,9 +70,7 @@ jobs:
       - name: Run unit tests
         run: ./gradlew test
 
-      # WHY one copy (Destin, 2026-11-10: "a single way to test the app"): this used to hand over a Dev copy and a
-      # second, separate shrunk copy. The Dev copy is now shrunk like the release (app/build.gradle.kts), so it is the
-      # only file to install, and android-ci.yml builds that same debug build on every change.
+      # One test copy, shrunk like the release; android-ci.yml builds the same one.
       - name: Build the test copy (YouCoded Dev, R8 shrunk)
         run: ./gradlew assembleDebug
 
