@@ -32,13 +32,13 @@ export function ReplyCopyButton({ segments }: { segments: readonly AssistantTurn
   const label = copied ? 'Copied' : 'Copy reply';
   return (
     // In the bubble's own corner padding, so it adds no height and covers no words. Hidden until the reply is
-    // hovered or the button has keyboard focus; a touch screen, which cannot hover, shows it faintly (.touch-faint).
+    // hovered (globals.css) or the button has keyboard focus; a touch screen, which cannot hover, shows it faintly (.touch-faint).
     <span
       data-reply-copy
       data-message-find-ignore
       data-no-read
       // The tick is never faint or hidden: it is the answer to the tap.
-      className={`absolute bottom-1 right-1 ${copied ? '' : 'opacity-0 group-hover/reply:opacity-100 focus-within:opacity-100 touch-faint'}`}
+      className={`absolute bottom-1 right-1 ${copied ? '' : 'opacity-0 focus-within:opacity-100 touch-faint'}`}
     >
       {/* Not <Button>: it builds a hover hint even with none to show, and this sits on every reply in the chat. */}
       <button type="button" className={buttonClasses('ghost', 'icon-sm')} aria-label={label} onClick={() => void copy()}>

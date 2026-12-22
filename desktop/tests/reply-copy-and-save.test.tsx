@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The copy button on a finished reply, and "Save as document" in Session details.
 import '@testing-library/jest-dom/vitest';
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
@@ -51,7 +52,9 @@ describe('copy button on a reply', () => {
     const buttons = screen.getAllByRole('button', { name: 'Copy reply' });
     expect(buttons).toHaveLength(1);
     const reveal = buttons[0].closest('[data-reply-copy]')!;
-    expect(reveal.className).toContain('group-hover/reply:opacity-100');
+    // The hover reveal is a stylesheet rule on the bubble (jsdom cannot hover), so read the sheet.
+    expect(reveal.parentElement!.classList).toContain('assistant-bubble');
+    expect(readFileSync('src/renderer/styles/globals.css', 'utf8')).toContain('.assistant-bubble:hover > [data-reply-copy] { opacity: 1; }');
     expect(reveal.className).toContain('focus-within:opacity-100');
     expect(reveal.className).toContain('touch-faint');
   });

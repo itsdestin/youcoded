@@ -1095,6 +1095,11 @@ html[data-term-layout="phone"] {
   }
 }
 
+/* A reply's copy button sits in its bubble's corner and shows under the pointer. Styled from here so the bubble
+   keeps exactly a reply's own classes, which notice cards share (tests/chat-notice-bubbles.test.tsx). */
+.assistant-bubble:has(> [data-reply-copy]) { position: relative; }
+.assistant-bubble:hover > [data-reply-copy] { opacity: 1; }
+
 /* Hover lift only behind (hover: hover): a tap leaves :hover stuck on Android. transform, not `scale`, which the
    transition would not animate. */
 .hover-lift {

@@ -460,7 +460,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         </>);
         const normal = (
           <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text} className={`assistant-bubble ${showCopy ? 'group/reply relative ' : ''}max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
               {bubble.reasoning && (
                 <ReasoningSection content={bubble.reasoning.content} />
               )}
