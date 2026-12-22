@@ -65,7 +65,7 @@ import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
 import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
-import { WatchOpens } from './open-watch';
+import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { INTERNAL_PROJECT_IDS, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { pickCarried } from './carried-mode';
@@ -1647,6 +1647,7 @@ export class MeshService {
       open: async (chat, windowId, endedSessionId, wanted) => activeMeshUi()?.openChat(chat, windowId ?? undefined, endedSessionId, wanted),
       swap: (windowId, ended, sessionId) => meshWatcher()?.endedInto?.(windowId, ended, sessionId),
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false, finished: () => this.#closedForGood,
+      paired: async (chat) => stillPaired(await this.chats(), chat, (h) => this.isMember(h)),
       after: (ms, fn) => this.#clock.setTimeout(fn, ms), log: (e, f) => this.o.log(e, f ?? {}),
     });
     // WHY a note on disk and a start-up pass: a kill between learning of the move and ending the session must still end it (move-follow.ts)

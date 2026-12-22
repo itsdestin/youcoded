@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openWatchRetrying, WatchOpens } from '../../src/main/mesh/open-watch';
+import { openWatchRetrying, stillPaired, WatchOpens } from '../../src/main/mesh/open-watch';
 
 describe('showing a moved chat again on the device that runs it now', () => {
   it('waits for a copy that is not listed yet, and opens it when it is', async () => {
@@ -129,8 +129,9 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
   const rig = () => {
     const sleeps: Array<{ ms: number; fire: () => void }> = [];
     const swaps: unknown[][] = []; const asks: Array<() => boolean> = [];
-    const st = { reply: { ok: false, reason: 'host-offline' } as { ok: true; sessionId: string } | { ok: false; reason: string }, runsHere: false };
+    const st = { reply: { ok: false, reason: 'host-offline' } as { ok: true; sessionId: string } | { ok: false; reason: string }, runsHere: false, paired: true };
     const w = new WatchOpens({
+      paired: async () => st.paired,
       open: async (_chat, _w, _ended, wanted) => { asks.push(wanted); return st.reply; },
       swap: (...a) => { swaps.push(a); }, runsHere: () => st.runsHere, finished: () => false,
       after: (ms, fn) => { sleeps.push({ ms, fire: fn }); return { cancel: () => undefined }; }, log: () => undefined,
@@ -190,6 +191,33 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
     await r.tick();
     expect(r.asks.length).toBe(1);
   });
+  it('an open that was refused is asked again at the next hand-over, even with the same old tab id (a native chat keeps its id)', async () => {
+    const r = rig();
+    r.st.reply = { ok: false, reason: 'update-needed' };
+    expect(await r.w.open('c', 3, 'old')).toBe(false);
+    await r.settle();
+    r.st.reply = { ok: true, sessionId: 'watch-1' };
+    expect(await r.w.open('c', 3, 'old')).toBe(true);
+    expect(r.asks.length).toBe(2);
+  });
+  it('a refused open still gives way to a tab of the chat opened another way', async () => {
+    const r = rig();
+    r.st.reply = { ok: false, reason: 'update-needed' };
+    await r.w.open('c', 3, 'old'); await r.settle();
+    r.w.shownHere('c', 'other-tab');
+    expect(r.swaps).toEqual([[3, 'old', 'other-tab']]);
+  });
+  it('stops asking once the device that runs the chat is no longer one of the paired devices, and keeps asking while it is only off', async () => {
+    const r = rig();
+    r.st.reply = { ok: false, reason: 'device-offline' };
+    await r.w.open('c', 3, 'old');
+    await r.tick(); await r.tick();
+    const whileOff = r.asks.length;
+    expect(whileOff).toBeGreaterThan(1);
+    r.st.paired = false;
+    await r.tick(); await r.tick(); await r.tick();
+    expect(r.asks.length).toBe(whileOff);
+  });
   it('a chat moved away a second time starts a fresh open for its new old tab', async () => {
     const r = rig();
     await r.w.open('c', 3, 'old');
@@ -199,6 +227,13 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
     r.w.wake(); await r.settle();
     expect(r.swaps).toEqual([[3, 'old-2', 'watch-1']]);
   });
+});
+
+describe('is the device a moved chat is on still one of the paired devices', () => {
+  const rows = [{ chatId: 'on-b', hostDevice: 'b' }, { chatId: 'unsettled', hostDevice: 'pending' }, { chatId: 'nobody', hostDevice: '' }];
+  const member = (d: string) => d === 'a';
+  it('no for a chat the list shows on a removed device', () => { expect(stillPaired(rows, 'on-b', member)).toBe(false); expect(stillPaired(rows, 'on-b', () => true)).toBe(true); });
+  it('not judged while it is unsettled, unnamed or not listed', () => { for (const c of ['unsettled', 'nobody', 'missing']) expect(stillPaired(rows, c, member)).toBe(true); });
 });
 
 describe('RemoteChats.show for an open nobody waits for any more', () => {
