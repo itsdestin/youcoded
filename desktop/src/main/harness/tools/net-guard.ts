@@ -232,12 +232,23 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Prom
   }
 }
 
+/** The page's declared character set: the header, else a meta tag near the top, else UTF-8. Older Japanese,
+ *  Chinese, Russian and Western European pages read as replacement symbols when assumed to be UTF-8. */
+function decoderFor(contentType: string | null, bytes: Buffer): TextDecoder {
+  const label = /charset\s*=\s*["']?([\w:.-]+)/i.exec(contentType ?? '')?.[1]
+    ?? /<meta[^>]+?charset\s*=\s*["']?([\w:.-]+)/i.exec(bytes.toString('latin1', 0, 4096))?.[1];
+  if (label) {
+    try { return new TextDecoder(label); } catch { /* benign: a name no decoder knows, so read it as UTF-8 */ }
+  }
+  return new TextDecoder();
+}
+
 /** Stream the body up to maxBytes and flag truncation. A byte cut, so the last character may
  *  decode as U+FFFD. */
 export async function readBodyCapped(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
   if (!res.body) return { text: await res.text(), truncated: false };
   const { bytes, truncated } = await readBytesCapped(res, maxBytes);
-  return { text: bytes.toString('utf8'), truncated };
+  return { text: decoderFor(res.headers.get('content-type'), bytes).decode(bytes), truncated };
 }
 
 /** The same capped read, as bytes — for a camera snapshot, where decoding to
