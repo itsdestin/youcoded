@@ -13,6 +13,7 @@ import { IPC } from '../../shared/backend-contract';
 import { firstRunStateDir, markSetupCompleted } from '../first-run';
 import { clearSetupDownload, computeSetupDownloadStatus, pickSuggestedModel, readSetupDownload } from '../first-run-local';
 import { log } from '../logger';
+import { splitEngineOutput } from '../../shared/engine-output';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 interface NativeBinding {
@@ -174,7 +175,7 @@ export const firstRunChannels: MainChannelDef[] = [
         const status = computeSetupDownloadStatus({
           record, otherUsable, installed, now: Date.now(),
           live: setupLive.get(`${record.repo}::${record.quant}`) ?? null,
-          engine: { installed: engineInstalled, installing: installing === true, percent, error: engineError },
+          engine: { installed: engineInstalled, installing: installing === true, percent, error: engineError && splitEngineOutput(engineError).line },
         });
         // Finished, deleted, or no longer the only way to answer: the band never returns for it.
         if (otherUsable || status === 'gone' || status?.state === 'done') { clearSetupDownload(dir); return null; }

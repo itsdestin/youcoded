@@ -6,6 +6,7 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../shared/engine-types';
 // Shared so every place that shows a rejected bridge call strips it the same way.
 import { plainMessage } from '../utils/ipc-error';
+import { splitEngineOutput } from '../../shared/engine-output';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
@@ -377,7 +378,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
       {working && (step?.kind === 'verify' || step?.kind === 'unpack') && (
         <p className="mt-2 text-3xs text-fg-dim">{step.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
       )}
-      {shownError && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={shownError.message} onRetry={shownError.retry} />}
+      {shownError && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={splitEngineOutput(shownError.message).line} details={splitEngineOutput(shownError.message).output ?? undefined} onRetry={shownError.retry} />}
       {updateAvailable && !working && (
         <p className="mt-2 text-3xs text-fg-dim">
           A newer engine ({status.pinnedVersion}) is available. Newer engines can run

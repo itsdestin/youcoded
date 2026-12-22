@@ -3,6 +3,8 @@
 // sentence names only what main KNOWS (provider-failure.ts); an 'unknown' error
 // keeps the provider's own words.
 
+import { splitEngineOutput } from '../../shared/engine-output';
+
 /** What the card offers, in display order (Try again last, at the right). */
 export type ErrorCardAction = 'open-settings' | 'add-credit' | 'billing' | 'switch-model' | 'summarise' | 'report-bug' | 'try-again';
 
@@ -95,7 +97,10 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       return plain(`${who} refused this request under its content rules. Rewording it may help.`, ['switch-model']);
     default:
       // Unknown: the provider's words ARE the line, never a guessed cause.
-      return { line: words || 'The model request failed.', details: null, actions: ['report-bug', 'try-again'] };
+    {
+      const engine = splitEngineOutput(words);
+      return { line: engine.line || 'The model request failed.', details: engine.output, actions: ['report-bug', 'try-again'] };
+    }
   }
 }
 

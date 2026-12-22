@@ -1,6 +1,7 @@
 // llama-server lifecycle in router mode: no -m; it discovers GGUFs in --models-dir at BOOT ONLY (rescan: "router rescan"
 // below), hot-loads, LRU-evicts and isolates each model in a child. Settings are read fresh every spawn; per-model ones go
 // in the preset file, because the router's own command line overrides every preset (a `-c` there defeats them).
+import { engineStartupMessage } from '../../shared/engine-output';
 import { spawn, ChildProcess, execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -623,7 +624,7 @@ export class EngineSupervisor extends EventEmitter {
       }
       throw new Error(
         detail
-          ? `The local engine exited during startup. Engine output:\n${detail}`
+          ? engineStartupMessage(detail)
           : 'The local engine exited during startup without any output.'
       );
     }
