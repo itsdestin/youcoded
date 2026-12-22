@@ -19,6 +19,7 @@ import { ScreenMark } from '../../shoot-mode';
 import { useDismissTop } from '../../hooks/use-esc-close';
 import { plainMessage } from '../../utils/ipc-error';
 import { reportFailure } from '../../utils/report-failure';
+import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 
 export type OfficeCommand = 'undo' | 'redo' | 'bold' | 'italic' | 'underline' | 'markers' | 'numbering' | 'align-left' | 'align-center' | 'align-right';
 export type OfficeCommandState = Partial<Record<OfficeCommand, { on: boolean; enabled: boolean }>>;
@@ -73,6 +74,8 @@ const REPLACED_WHILE_EDITING = 'This file was restored while you had unsaved cha
 /** The editor replayed changes a crash (or a window closed before its save) kept from it. */
 const RECOVERED = "Recovered changes that hadn't been saved.";
 const RECOVERED_OVER_CHANGE = "Recovered changes that hadn't been saved. The file had changed since; that version is in Versions.";
+/** Said when the cause is not known, so it comes with Report bug and Diagnose. */
+const COULD_NOT_OPEN = "Office couldn't open this file.";
 
 
 /** The theme as the editor gets it. Its CSP (font-src 'self') blocks the theme's Google
@@ -135,6 +138,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const [failure, setFailure] = useState('');
+  // Why main refused to open or recover the document. It answers the sealed frame, so we keep a copy to show.
+  const openErrorRef = useRef('');
+  const [reportContext, setReportContext] = useState<ReportContext | null>(null);
   // Every open document has its own sealed office://<token> origin, handed out by office.open.
   // null until main has answered.
   const [opened, setOpened] = useState<{ token: string; origin: string } | null>(null);
@@ -403,7 +409,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     let token: string | null = null;
     const failWith = (message: string) => { if (!gone) { setFailure(message); setPhase('failed'); } };
     if (parked) return;
-    if (!b) { failWith("Office couldn't open this file."); return; }
+    openErrorRef.current = '';
+    if (!b) { failWith(COULD_NOT_OPEN); return; }
     b.open(file.path).then((r) => {
       if (!r.ok) { failWith(r.message); return; }
       if (gone) { void b.close(r.token).catch(() => {}); return; }
@@ -419,7 +426,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     }, (e: unknown) => {
       // Remote and phone refuse Office outright: a known fact, so a plain notice with no Retry
       // rather than "couldn't open", which would blame the file.
-      if (!/^remote-unsupported:/.test(String((e as Error)?.message ?? ''))) { failWith("Office couldn't open this file."); return; }
+      if (!/^remote-unsupported:/.test(String((e as Error)?.message ?? ''))) { failWith(COULD_NOT_OPEN); return; }
       if (!gone) { setFailure(plainMessage(e)); setPhase('unavailable'); }
     });
     return () => {
@@ -733,6 +740,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
           const out = isBytes(answer) ? buf : { ...(answer as object), data: buf };
           post({ yc: 'rpc-result', id: m.id, result: out }, [buf]);
         } else post({ yc: 'rpc-result', id: m.id, result: answer });
+        if (m.cmd === 'open_file' || m.cmd === 'recovery_load') openErrorRef.current = '';
         // The Save As is over when its copy is written, or when its dialog was cancelled.
         if (m.cmd === 'save_file_as' || (m.cmd === 'save_dialog' && result === null)) saveAsEnded();
         // The editor marks the document modified too, so autosave writes the recovered changes.
@@ -768,6 +776,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       }, (e: unknown) => {
         const message = plainMessage(e, saving || m.cmd === 'save_file_as' ? "Office couldn't save this file." : m.cmd === 'print_document' ? "Office couldn't print this document." : "Office couldn't finish that.");
         post({ yc: 'rpc-result', id: m.id, error: message });
+        // 'refused' and "couldn't finish that" name no reason (a recovery with nothing to load).
+        if ((m.cmd === 'open_file' || m.cmd === 'recovery_load') && message !== 'refused' && message !== "Office couldn't finish that.") openErrorRef.current = message;
         // bridge.js does not show a Save As failure, so main's reason goes on our strip.
         // A bare 'refused' is no sentence for a person.
         if (isSaveAsCmd(m.cmd)) saveAsEnded();
@@ -815,7 +825,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (d?.type === 'yc:office-loaded') setPhase('open');
       // The converter failed: the editor's error box sits in the still-hidden frame, so show ours.
       if (d?.type === 'yc:office-failed' && phaseRef.current === 'starting') {
-        setFailure("Office couldn't open this file.");
+        setFailure(openErrorRef.current || COULD_NOT_OPEN);
         setPhase('failed');
       }
       if (d?.type === 'yc:office-state' && d.state) stateCb.current?.(d.state);
@@ -871,7 +881,14 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       {phase === 'starting' && <div className="absolute inset-0"><LoadingState what={stripExt(file.name)} verb="Opening" /></div>}
       {phase === 'failed' && (
         <div className="p-6 max-w-xl mx-auto">
-          <ErrorState message={failure} onRetry={() => { setPhase('starting'); setOpened(null); setAttempt((n) => n + 1); }} />
+          <ErrorState
+            variant="inline"
+            message={failure}
+            onRetry={() => { setPhase('starting'); setOpened(null); setAttempt((n) => n + 1); }}
+            onReportBug={failure === COULD_NOT_OPEN ? () => setReportContext({ surface: 'Office', error: failure }) : undefined}
+            onDiagnose={failure === COULD_NOT_OPEN ? () => setReportContext({ surface: 'Office', error: failure, diagnose: true }) : undefined}
+          />
+          {reportContext && <BugReportPopup open={!hidden} onClose={() => setReportContext(null)} context={reportContext} />}
         </div>
       )}
       {phase === 'unavailable' && <div className="p-6 max-w-xl mx-auto"><EmptyState message={failure} /></div>}

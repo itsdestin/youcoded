@@ -1006,3 +1006,30 @@ describe('a change made outside Office to the open file', () => {
     await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
   });
 });
+
+// The sealed frame is where main's reason lands; the person only sees what the host shows.
+describe('a document that will not open', () => {
+  async function failToOpen(reason: string) {
+    fakeBridge({ invoke: vi.fn(async () => { throw new Error(`Error invoking remote method 'office:invoke': Error: ${reason}`); }) });
+    const r = await mountFrame();
+    r.fromEditor({ yc: 'rpc', id: 1, cmd: 'open_file', args: {} });
+    await settle();
+    r.fromEditor({ type: 'yc:office-failed' });
+    return r;
+  }
+
+  it('says the reason main gave, with Try again', async () => {
+    const { getByText, getByRole, queryByRole } = await failToOpen("The disk is full, so Office couldn't open this file.");
+    getByText("The disk is full, so Office couldn't open this file.");
+    getByRole('button', { name: 'Try again' });
+    expect(queryByRole('button', { name: 'Report bug' })).toBeNull();
+  });
+
+  it('offers Report bug and Diagnose when the cause is not known', async () => {
+    const { getByText, getByRole } = await failToOpen("Office couldn't open this file.");
+    getByText("Office couldn't open this file.");
+    getByRole('button', { name: 'Try again' });
+    getByRole('button', { name: 'Report bug' });
+    getByRole('button', { name: 'Diagnose with the assistant' });
+  });
+});
