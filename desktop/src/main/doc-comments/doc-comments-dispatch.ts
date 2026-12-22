@@ -1,47 +1,17 @@
-// The docComments:* IPC dispatch point — T3 of the doc-comments build
-// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.1, §3.2,
-// §4.1). Word (.docx) and Excel (.xlsx) files do NOT get a `PersistedComment`
-// sidecar row — their comments live inside the file itself and are read in
-// their own format (T10's docx-comments.ts, T12's xlsx-comments.ts). Every
-// OTHER file type keeps using the sidecar store (T1, doc-comments-store.ts).
-//
-// WHY this is its own module rather than inlined in doc-comments/ipc-
-// handlers.ts: BOTH desktop IPC (ipc-handlers.ts, via registerDocComments
-// Handlers) and the remote WS surface (remote-server.ts) need to make this
-// SAME by-extension decision identically — a fork here would let one surface
-// silently disagree with the other about which files are sidecar-backed.
-//
-// .docx WRITES (T11, docs/active/specs/2026-09-26-doc-comments-build-
-// design.md §3.3) and .xlsx WRITES (T13, §4.3) are both real as of this
-// module's `addNativeDocxComment`/`addNativeXlsxComment` etc. below — neither
-// native format refuses any more. The by-extension dispatch pattern is
-// unchanged: this is still the ONE place both desktop IPC (ipc-handlers.ts)
-// and the remote WS surface (remote-server.ts) decide which files are
-// native-format vs. sidecar-backed.
+// Word and Excel comments live inside the file; every other type uses the sidecar store
+// (doc-comments-store.ts). Desktop IPC, the remote socket, the assistant's tools and the Claude Code
+// request queue all reach native files through here, so they cannot disagree.
 import { promises as fs } from 'fs';
-// WHY (launch speed, 2026-12-01): docx-comments / xlsx-comments pull in jszip and the linkedom XML
-// parser (~100 ms at startup, more on the phone). They are only needed once a Word/Excel comment is
-// actually read or written, so they load on that first use (every call site below is already async).
+// Type-only: the two readers pull in jszip and an XML parser, so they load on first use.
 import type { DocxReadResult } from './docx-comments';
 import type { XlsxReadResult } from './xlsx-comments';
 import { resolveSourceFilePath, resolveNativeFormat, type Refusal } from './doc-comments-store';
 import { authorizeBytesRead } from '../artifacts/read-service';
 import type { CommentAuthor, CommentReply, CommentSelector } from '../../shared/doc-comments-types';
-// Finish plan Task 6: while Office has the file open, comments go through its editor (see
-// live-comments.ts) — a write to the file itself would be erased by the editor's next autosave.
+// A file open in Office is changed through its editor (live-comments.ts).
 import { liveAdd, liveDeleteReply, liveEdit, liveEditReply, liveList, liveMove, liveReply, liveSimple } from './live-comments';
-// T3 follow-up (design §1.5's new per-document watcher): `nativeFormatFor`
-// moved to its own module so `doc-comments-store.ts` can reuse it without a
-// circular import (this file already imports FROM doc-comments-store.ts).
-// Re-exported here so every existing caller (`ipc-handlers.ts`,
-// `remote-server.ts`) keeps importing it from this module, unchanged.
-//
-// `resolveNativeFormat` (review finding #5, 2026-09-27): the SAME decision,
-// but on the caller's path AFTER it's been resolved to its real target
-// (following any symlink) — re-exported so every dispatch-decision call site
-// can switch to it without a second import. `nativeFormatFor` itself stays
-// exported too: `doc-comments-store.ts`'s own containment/locate logic still
-// needs the plain, synchronous, no-I/O version internally.
+// `resolveNativeFormat` decides on the real target (symlinks followed); `nativeFormatFor` only on the
+// name as written.
 import type { NativeFormat } from './native-format';
 export { nativeFormatFor, type NativeFormat } from './native-format';
 export { resolveNativeFormat };
@@ -51,26 +21,14 @@ const native = (format: NativeFormat, absolutePath: string, path: string) => ({ 
 /** A change kept for an Office editor that could not take it yet (live-comments.ts). */
 type Queued = { ok: true; queued: true };
 
-/** Card #207: "the person approved this outside file on the outside-file
- *  card." With no `projectRoot`, a Word/Excel target is otherwise accepted only
- *  when the app already tracks it (`authorizeBytesRead`: a file the person
- *  opened). A symbol, so nothing from a window or the remote socket can carry
- *  it (neither IPC nor JSON can send one); only two main-process callers set
- *  it, each only after the card was answered (or the chat skips permissions):
- *  the app assistant's comment tools (harness-session.ts asks first) and the
- *  Claude Code request queue (pending-mutation-queue.ts: the request carries
- *  the chat's own secret, and Claude Code ran the tool only after the ask). */
+/** Security: proof the person approved this outside file. A symbol, so no window or socket message can
+ *  carry it. Set only by the assistant's comment tools and the Claude Code queue, each after the
+ *  outside-file card was answered (or in a chat that skips permissions). */
 export const OUTSIDE_FILE_APPROVED: unique symbol = Symbol('outside-file-approved');
 export type OutsideApproval = typeof OUTSIDE_FILE_APPROVED;
 
-/** F1 fix (post-T3 build review, blocker): the no-`projectRoot` fallback in
- *  `resolveSourceFilePath` resolves and returns ANY absolute path the caller
- *  names, with no containment of its own — that fallback is deliberately open
- *  for the JSON *sidecar* location (§1.4: "no containment check applies here:
- *  there is no root to escape, only a hash of wherever the caller says the
- *  file is"), which never exposes the target file's own content. Reading
- *  actual file BYTES to parse as docx/xlsx is a materially different
- *  operation, so it refuses here instead. */
+/** With no `projectRoot`, any absolute path resolves (safe for a sidecar, which is only a hash of it).
+ *  Reading or writing the file's own bytes is refused unless the app already tracks it. */
 export type UntrackedSourceRefusal = { ok: false; error: 'path-not-tracked' };
 
 /** The containment gate for a native file's bytes: inside `projectRoot` when one is given, otherwise a
@@ -132,12 +90,7 @@ export const nativeComments = {
   deleteReply: operation<ById & { replyId: string }, { ok: true }>('deleteReply', liveDeleteReply),
 };
 
-/** `docComments:list` for a `.docx`/`.xlsx` target: resolve the SOURCE file's
- *  own containment-verified absolute path (never a sidecar — there isn't
- *  one), read its bytes, and hand them to the matching T10/T12 reader. The
- *  reader's own `path` argument is the caller's ORIGINAL (project-relative or
- *  fallback-absolute) `path` — the same value every `PersistedComment.path`
- *  elsewhere in this feature carries (§1.1), not the resolved absolute one. */
+/** `path` in the answer is the caller's own, not the resolved one, as every comment record carries. */
 export async function listNativeComments(
   format: NativeFormat,
   args: { path: string; projectRoot?: string; outsideApproval?: OutsideApproval }

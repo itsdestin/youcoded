@@ -1,23 +1,15 @@
-// atomic-write.ts — write a file so a reader sees the old whole file or the new whole file, never half.
-//
-// WHY (2026-09-30 one-core R3-7): the async temp-file-and-rename helper lived privately in sync-state.ts,
-// and ipc/model.ts wrote a second copy of it (R3-6 review). One shared helper now; sync-state and the
-// model preference both call it. The per-file "one write at a time, in the order asked" queue the model
-// preference needs stays in model.ts: that is a caller policy, not part of the write.
+// A reader sees the old whole file or the new whole file, never half.
 import fs from 'fs';
 import path from 'path';
 
-// WHY a per-call counter on top of the pid: `.tmp.<pid>` alone is the SAME name for every write in this
-// process, so two overlapping writes to one target both write the same tmp path — the first rename moves
-// it away and the second rename throws ENOENT (the cross-OS CI flake in sync-service.test.ts). pid keeps
-// the dev instance and the built app apart; the counter keeps calls apart.
+// A counter as well as the pid: two overlapping writes in one process must not share a temp name.
+// pid keeps the dev instance and the installed app apart.
 let atomicWriteSeq = 0;
 // Ends in `.tmp` so the project watcher ignores it: a save must not show a second file.
 const tmpPathFor = (target: string) => `${target}.tmp.${process.pid}.${atomicWriteSeq++}.tmp`;
 
-// WHY a retry (Windows CI flake, 2026-10-04): on Windows a rename onto a file that another rename (or a scanner) has open at
-// that instant fails with EPERM/EACCES/EBUSY and succeeds a few milliseconds later. Two overlapping writes to one target hit it
-// ("two overlapping writes ... both succeed"); the same race can hit a real save. Retrying briefly is what graceful-fs does.
+// Windows refuses a rename onto a file that another rename or a virus scanner has open at that
+// instant; it succeeds a few milliseconds later.
 const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 async function renameOverTarget(from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
