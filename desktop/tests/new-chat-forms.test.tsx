@@ -51,9 +51,10 @@ function bridge(saved: Saved = {}) {
 }
 
 /** The session menu's form: what it hands App to create. */
-async function stripRequest(saved: Saved, choose?: () => Promise<void> | void) {
+async function stripRequest(saved: Saved, choose?: () => Promise<void> | void, runtimeDefault?: string) {
   bridge(saved);
   acknowledge();
+  if (runtimeDefault) localStorage.setItem('youcoded-runtime-default', runtimeDefault);
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 1200 });
   (HTMLCanvasElement.prototype as any).getContext = () => ({ measureText: (t: string) => ({ width: t.length * 7 }), font: '' });
   if (!document.getElementById('root')) { const r = document.createElement('div'); r.id = 'root'; document.body.appendChild(r); }
@@ -70,6 +71,13 @@ async function stripRequest(saved: Saved, choose?: () => Promise<void> | void) {
   await choose?.();
   await pressCreate();
   await waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
+  if (runtimeDefault) {
+    fireEvent.click(await screen.findByLabelText('All sessions'));
+    fireEvent.click(await screen.findByText('New session'));
+    await pressCreate();
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(2));
+    return onCreate.mock.calls.map((c) => c[3]);
+  }
   return onCreate.mock.calls[0];
 }
 
@@ -126,6 +134,10 @@ describe("a saved provider model, with Skip permissions saved on (it must not re
   });
   it('welcome screen', async () => { expect(await welcomeRequest(nativeSaved)).toEqual(native); });
   it('buddy and Pages', async () => { expect(await buddyRequest(nativeSaved)).toEqual(native); });
+});
+
+it('an install set up without Claude keeps opening on its own provider, chat after chat', async () => {
+  expect(await stripRequest({}, undefined, 'native')).toEqual(['native', 'native']);
 });
 
 describe('the buddy and Pages form asks first, like the other forms', () => {
