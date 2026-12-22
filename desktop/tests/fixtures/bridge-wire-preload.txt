@@ -15,6 +15,11 @@ account.updateProfile#0 | invoke account:update-profile {"displayName":"<undefin
 account.updateProfile#1 | invoke account:update-profile {"displayName":"s0"} | = | = | =
 account.updateProfile#2 | invoke account:update-profile {"displayName":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 account.user | invoke account:user  | = | = | =
+alerts.get | invoke alerts:get  | = | = | =
+alerts.set#0 | invoke alerts:set  | = | = | =
+alerts.set#1 | invoke alerts:set "s0" | = | = | =
+alerts.set#2 | invoke alerts:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+alerts.test | invoke alerts:test  | = | = | =
 analytics.getOptIn | invoke analytics:get-opt-in  | = | = | =
 analytics.setOptIn#0 | invoke analytics:set-opt-in {"enabled":"<undefined>"} | = | = | =
 analytics.setOptIn#1 | invoke analytics:set-opt-in {"enabled":"s0"} | = | = | =
