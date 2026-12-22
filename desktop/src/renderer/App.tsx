@@ -47,6 +47,7 @@ import PendingHandoffView from './components/PendingHandoffView';
 import { PendingHandoff, type PendingTab } from './state/pending-handoff';
 import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
+import { LocalModelDownloadStrip } from './components/LocalModelDownloadStrip';
 import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
 import StatusBar from './components/StatusBar';
 import { type ModelAlias } from './components/StatusBar';
@@ -111,7 +112,7 @@ import { WelcomeAppIcon, ThemeMascot } from './components/Icons';
 import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
-import { composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
+import { composerDisabled, composerDisabledReason, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
 import MovedGate from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
@@ -460,7 +461,7 @@ function AppInner() {
   const [isFirstRun, setIsFirstRun] = useState<boolean | null>(null); // null = loading
   // Finishing setup is the only thing that owes a tour (guide-state.ts). The runtime and model are read again: the new-chat
   // form mounted during setup still holds the default from before setup chose one.
-  const handleFirstRunComplete = useCallback(() => { armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
+  const handleFirstRunComplete = useCallback((reopened?: boolean) => { if (!reopened) armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
   const [tourOpen, setTourOpen] = useState(false);
   useEffect(() => { if (isFirstRun === false && isGuidePending()) setTourOpen(true); }, [isFirstRun]);
 
@@ -1110,7 +1111,8 @@ function AppInner() {
       // reading one also asks for newer limits.
       const offlineOk = isAgy ? isAgyUsageCard(entry.name) : runsWithoutConnection(entry.name, () => getUsageSnapshot(sessionId) !== null);
       if (!hint && !offlineOk && listPressRefused()) return;
-      inputBarRef.current?.clear();
+      // WHY only a "/" search: there the box holds just the search. From the compass it holds the person's own message.
+      if (drawerSearchMode) inputBarRef.current?.clearSlashSearch();
 
       // Antigravity: the agent's own command, run by sending `/name args` as the prompt text (agy reads it). A command that takes arguments puts
       // `/name ` in the message box for the person to finish; one without runs now. Never interpreted by YouCoded.
@@ -1135,7 +1137,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused, drawerSearchMode],
   );
 
   const handleSelectSkill = useCallback(
@@ -1144,7 +1146,7 @@ function AppInner() {
       setDrawerOpen(false);
       setDrawerFilter(undefined);
       if (!runsWithoutConnection(skill.prompt, () => getUsageSnapshot(sessionId) !== null) && listPressRefused()) return;
-      inputBarRef.current?.clear();
+      if (drawerSearchMode) inputBarRef.current?.clearSlashSearch();
 
       // A skill whose prompt is a slash command goes through the dispatcher. Not gated on `handled`: a prompt naming another
       // skill carries its intent on the unhandled branch.
@@ -1168,7 +1170,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused, drawerSearchMode],
   );
 
   /** Adopt the create ANSWER ahead of queued announcements, respecting recovery/transfer selection. */
@@ -2077,6 +2079,7 @@ function AppInner() {
           stacking contexts trap z-index. */}
       <div
         className="flex-1 flex flex-col overflow-hidden relative"
+        data-chat-drop // a file dropped anywhere here goes to the message box (InputBar)
         // WHY not on a phone: each phone page has a solid base, so the chat stays drawn behind and a swipe-away reveals it.
         hidden={!phoneLayout && (activeView === 'marketplace' || activeView === 'library')}
         // Under a screen with a transparent floating-chrome sheet, this column would show through, so globals.css hides it
@@ -2253,7 +2256,7 @@ function AppInner() {
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);
@@ -2458,6 +2461,8 @@ function AppInner() {
                 </>
               )}
             </div>
+            {/* WHY here too: setup finishes on "Use a local model" before there is any chat, so without this nothing says why Start is grey. */}
+            {!remoteCatchingUp && !phoneFirstSession && <div className="w-full max-w-md empty:hidden"><LocalModelDownloadStrip sessionId={null} /></div>}
           </div>
           </>
         )}

@@ -24,6 +24,8 @@ interface ContextEditorOverlayProps {
   project: { path: string };
   file: ContextFile;
   onClose: () => void;
+  /** Open straight in the textarea: there is nothing to read yet in a file being created. */
+  startEditing?: boolean;
 }
 
 // Mirrors ContextTab's GROUP_META labels.
@@ -33,7 +35,7 @@ const SCOPE_LABEL: Record<ContextScope, string> = {
   memory: 'Memory',
 };
 
-export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOverlayProps) {
+export function ContextEditorOverlay({ project, file, onClose, startEditing = false }: ContextEditorOverlayProps) {
   // content = the on-disk text; draft = the editable copy. Save is disabled while equal.
   const [content, setContent] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -62,7 +64,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     setLoading(true);
     setLoadError(null);
     setSaveError(null);
-    setEditing(false);
+    setEditing(startEditing);
     setConfirming(false);
     setConflict(null);
     (async () => {
@@ -88,7 +90,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
       }
     })();
     return () => { cancelled = true; };
-  }, [project.path, file.absolutePath]);
+  }, [project.path, file.absolutePath, startEditing]);
 
   const dirty = content !== null && draft !== content;
 
@@ -261,11 +263,11 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         {/* Always visible at the top: how far an edit reaches. */}
         {!loadError && (isGlobal ? (
           <Callout tone="warning" title="Global file — affects every project." className="shrink-0">
-            Editing this changes how Claude works in every folder on this machine, not just this project.
+            Editing this changes how your assistant works in every folder on this machine, not just this project.
           </Callout>
         ) : (
           <div className={file.scope === 'project' ? 'py-1 text-xs text-fg-2 leading-relaxed shrink-0' : 'bg-inset border border-edge rounded-lg px-3 py-2 text-xs text-fg-2 shrink-0'}>
-            <strong>Project instructions.</strong> Editing this changes how Claude behaves across
+            <strong>Project instructions.</strong> Editing this changes how your assistant behaves across
             every session in this project.
           </div>
         ))}
@@ -292,6 +294,8 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
             onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
             aria-label={`Edit ${file.label}`}
+            // Opened straight into editing (from another pop-up): the cursor goes here, not left on the button behind.
+            autoFocus={startEditing}
             className="flex-1 min-h-0 w-full font-mono leading-relaxed"
           />
         ) : (

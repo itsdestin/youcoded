@@ -204,6 +204,38 @@ describe('VoiceButton card — a download that failed (R3-6, R12)', () => {
   });
 });
 
+describe('a dictation that failed', () => {
+  const READY: VoiceReadiness = { state: 'ready', engine: 'Parakeet' };
+  const BUSY = 'Voice typing is already listening in another YouCoded window. Stop it there first.';
+
+  it('says the app\u2019s own reason, not the general sentence', () => {
+    renderCard({ readiness: READY, error: BUSY });
+    expect(screen.getByText(BUSY)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Details/ })).toBeNull();
+  });
+
+  it('keeps a phone\u2019s bracketed error name under Details', () => {
+    const raw = "Your phone's speech recognition could not reach the network. (ERROR_NETWORK)";
+    renderCard({ readiness: READY, error: raw });
+    expect(screen.getByText("Your phone's speech recognition could not reach the network.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Details/ }));
+    expect(screen.getByText(raw)).toBeInTheDocument();
+  });
+
+  it('offers Try again on the card', () => {
+    const h = renderCard({ readiness: READY, error: BUSY });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(h.onClearError).toHaveBeenCalled();
+    expect(h.onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('the mic itself tries again', () => {
+    const h = renderCard({ readiness: READY, error: BUSY });
+    fireEvent.click(screen.getByRole('button', { name: 'Voice stopped — tap to try again' }));
+    expect(h.onStart).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the ring size the deck approved (R14)', () => {
   // The ring size (2 to 9 px) is a chosen number. A source pin, because it is an inline style computed per
   // level event and jsdom paints nothing.

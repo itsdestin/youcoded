@@ -19,7 +19,7 @@ import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
 import { terminalProgram } from './terminal-programs';
-import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode } from './claude-start-mode';
+import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode, appendedSystemPrompt, refreshUserSystemPrompt } from './claude-start-mode';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
 import { browserRelayAttachment } from './assistant-browser/claude-code-browser-mcp';
@@ -222,6 +222,7 @@ export class SessionManager extends EventEmitter {
     super();
     this.controlOptions = options;
     void refreshUserDefaultMode(); // learn the person's own default mode before the first session starts
+    void refreshUserSystemPrompt();
     // WHY: a secret/held poll cannot outlive its app-owned CLI, including natural worker failures.
     if (options.claudeControls) {
       this.on('session-exit', (id: string) => options.claudeControls!.closeSession(id));
@@ -265,7 +266,7 @@ export class SessionManager extends EventEmitter {
   getPtySize(id: string): { cols: number; rows: number } | null { return this.ptySizes.get(id) ?? null; }
 
   /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
-  async primeStartMode(cwd: string | undefined): Promise<void> { await refreshProjectDefaultMode(cwd); }
+  async primeStartMode(cwd: string | undefined): Promise<void> { await Promise.all([refreshProjectDefaultMode(cwd), refreshUserSystemPrompt()]); }
 
   createSession(opts: CreateSessionOpts): SessionInfo {
     // Every door mints sessions here, some with no name, and an undefined name crashes the header.
@@ -357,7 +358,7 @@ export class SessionManager extends EventEmitter {
     const args: string[] = [];
     // The mode Claude Code is told to start in, and so what the badge shows at once (claude-start-mode.ts).
     const startMode = claudeStartMode(!!opts.skipPermissions, projectDefaultMode(resolvedCwd) ?? userDefaultMode());
-    void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); // for the next session (claude-start-mode.ts)
+    void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); void refreshUserSystemPrompt(); // for the next session (claude-start-mode.ts)
     if (!isShell) {
       args.push(...startMode.args);
       if (opts.resumeSessionId) {
@@ -383,7 +384,9 @@ export class SessionManager extends EventEmitter {
       if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
       // Not in the box: these helpers need this backend's Node and a local socket. The prompt goes only
       // with the tool it names.
-      if (appendPrompt && !box) args.push('--append-system-prompt', appendPrompt);
+      // One flag for both: a repeated one replaces the earlier.
+      const appended = appendedSystemPrompt(box ? undefined : appendPrompt);
+      if (appended) args.push('--append-system-prompt', appended);
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The doc-comments queue starts and stops in ipc-handlers.ts, not here (its watcher would leak in tests).

@@ -219,6 +219,7 @@ export const IPC = {
   // The sign-in wait screen's Cancel.
   FIRST_RUN_CANCEL_AUTH: 'first-run:cancel-auth',
   FIRST_RUN_SKIP: 'first-run:skip',
+  FIRST_RUN_CONTINUE_WITHOUT_GIT: 'first-run:continue-without-git',
   // First-run local models. Desktop-only: first-run never shows on a phone or remote browser.
   FIRST_RUN_LOCAL_SETUP: 'first-run:local-setup',
   FIRST_RUN_CONNECT_LOCAL_APP: 'first-run:connect-local-app',
@@ -601,6 +602,10 @@ export const IPC = {
   SPECIALISTS_DELEGATED_SET: 'specialists:delegated-set',
   SPECIALISTS_STEER: 'specialists:steer',
   SPECIALISTS_INTERRUPT: 'specialists:interrupt',
+  // The editor in Settings: this computer's own window only, since these files decide what a helper may do.
+  SPECIALISTS_READ: 'specialists:read',
+  SPECIALISTS_SAVE: 'specialists:save',
+  SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
   // Local llama.cpp engine
   ENGINE_STATUS: 'engine:status',
@@ -1134,6 +1139,8 @@ interface ClaudeApi {
     openFile: () => Promise<string[]>;
     /** Desktop only: a dropped file's on-disk path (Electron removed File.path). Absent on remote/Android. */
     pathForFile?: (file: File) => string;
+    /** Remote pages only (no pathForFile there): send a dropped File to the computer. Null = refused, already announced. */
+    uploadFile?: (file: File) => Promise<string | null>;
     openFolder: () => Promise<string | null>;
     openSound: () => Promise<string | null>;
     saveClipboardImage: (pasted?: File) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)
@@ -1441,6 +1448,10 @@ interface ClaudeApi {
     ) => Promise<{ ok: true } | { ok: false; error: string }>;
     steer: (sessionId: string, childId: string, text: string) => Promise<{ ok: true } | { ok: false; error: string }>;
     interrupt: (sessionId: string, childId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    // The editor in Settings: your own specialist files, on the computer's own window only.
+    read: (id: string, cwd?: string) => Promise<import('./types').SpecialistReadResult>;
+    save: (request: import('./types').SpecialistSaveRequest) => Promise<import('./types').SpecialistSaveResult>;
+    delete: (id: string, cwd?: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
   // Local llama.cpp engine. install() streams via onInstallProgress; onStatusChanged pushes state changes.
   engine: {
