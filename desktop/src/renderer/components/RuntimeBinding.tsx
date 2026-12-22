@@ -306,7 +306,7 @@ export function NativeExtras({ nb, preset, onPreset }: {
           permission posture. */}
       <div>
         <label className="text-xs font-medium text-fg-muted mb-1 block">Preset</label>
-        <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto">
+        <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto scroll-mask">
           {[...PRESETS, ...own].map((p) => (
             <button
               key={p.id}

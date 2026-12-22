@@ -212,7 +212,7 @@ function AssistantForm({ start, askDelete, onClose, onChanged }: { start: Assist
         <div>
           <span className={label}>Model (optional)</span>
           <ModelPicker value={choice} includeClaude={false} runsOn="host" triggerClassName="" emptyLabel="Whatever you last used"
-            onSelect={(c) => { if (c.runtime === 'native') set({ defaultModel: { providerId: c.providerId, modelId: c.modelId } }); }}
+            onSelect={(c) => { if ('providerId' in c) set({ defaultModel: { providerId: c.providerId, modelId: c.modelId } }); }}
             onClear={() => set({ defaultModel: undefined })} />
         </div>
 
