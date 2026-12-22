@@ -200,7 +200,8 @@ export function openDoc(file: OfficeFile): void {
   const holder = inlineHolders.get(file.path);
   if (holder) {
     void flushOffice(file.path).then((r) => {
-      if (!r.ok) return;
+      // The panel's editor cannot save: show it, with its reason and actions, rather than ignoring the click.
+      if (!r.ok) { revealInline(file.path); return; }
       if (inlineHolders.get(file.path) === holder) holder();
       showDoc(file);
     });
