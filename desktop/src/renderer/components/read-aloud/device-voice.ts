@@ -1,10 +1,8 @@
-// This device's own voice for Read aloud (card 267, read-aloud tiers; owner: "choose between their device's built-in tts engine, regardless of how
-// good/bad"). The speech engine the device already has, offered everywhere it exists, with no download and no cost:
-//  - the PAGE's engine (`speechSynthesis`): the computer (Chromium uses SAPI on Windows, AVSpeechSynthesizer on macOS, speech-dispatcher on Linux), a
-//    phone/tablet browser connected to the computer, and iPhone Safari (which has it too);
-//  - the APP's engine, in the phone apps, through the host (`speech:status` / `speech:speak` / `speech:stop`, events as `speech:event` pushes): Android's
-//    TextToSpeech today (PhoneVoice.kt), iOS's AVSpeechSynthesizer the same way. The contract is documented in docs/android-runtime.md → "Device voice host contract".
-// Both speak sentence by sentence and report which sentence is being spoken, so Pause can resume from the right place (they make no audio the page can hold).
+// This device's own voice for Read aloud: no download, no cost.
+//  - the PAGE's engine (`speechSynthesis`): computer windows, phone/tablet browsers, iPhone Safari;
+//  - the APP's engine in the phone apps, through the host (`speech:status|speak|stop`, `speech:event`):
+//    contract in docs/android-runtime.md → "Device voice host contract".
+// Both report the sentence being spoken so Pause can resume there (they make no audio the page can hold).
 import { clampSpeed, type DeviceTtsEvent, type DeviceVoiceStatus } from '../../../shared/tts-types';
 import { hasAndroidHost, invokeAndroidHost } from '../../android-local-bridge';
 
@@ -19,13 +17,13 @@ export interface DeviceVoice {
   onEvent(cb: (e: DeviceTtsEvent) => void): () => void;
 }
 
-// WHY it lives in shared/: the built-in voice's process cuts long sentences the same way (src/main/voice/tts-worker.ts).
+// In shared/: the built-in voice's process cuts long sentences the same way (main/voice/tts-worker.ts).
 export { splitForSpeech } from '../../../shared/split-speech';
 import { splitForSpeech } from '../../../shared/split-speech';
 
 const NO_ENGINE = 'This device does not have a built-in voice the app can use.';
 const NO_VOICES = 'This device has no voices installed.';
-/** WHY 250: some engines (Chrome's, Android's) stop partway through a very long utterance; a sentence is nearly always shorter. */
+/** Some engines (Chrome's, Android's) stop partway through a very long utterance. */
 const MAX_PART = 250;
 
 /** iPhone, iPad and iPadOS-as-Mac Safari: the browsers that want a tap-time speech request before they will speak. */
@@ -38,7 +36,7 @@ function needsWarmUp(): boolean {
 export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoice {
   const listeners = new Set<(e: DeviceTtsEvent) => void>();
   const emit = (e: DeviceTtsEvent) => { for (const l of listeners) l(e); };
-  // WHY a held list: Chrome drops an utterance's events once the object is garbage collected, which cut readings off mid-sentence.
+  // A held list: Chrome drops an utterance's events once it is garbage collected, cutting readings off.
   let live: unknown[] = [];
   let current: { readId: string } | null = null;
   let priming = false;
@@ -71,7 +69,7 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
     async speak(req) {
       const s = synth();
       if (!s) return { ok: false, error: NO_ENGINE };
-      // WHY not when only the silent warm-up is pending: on iPhone Safari a cancel straight after it throws the permission away, and the reading is then silent.
+      // Not while only the silent warm-up is pending: on iPhone Safari a cancel then throws the permission away.
       if (current || (s.speaking && !priming)) s.cancel();
       const me = { readId: req.readId };
       current = me; live = [];
@@ -88,13 +86,13 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
       for (const q of queue) {
         const u = new SpeechSynthesisUtterance(q.text);
         if (picked) { u.voice = picked; u.lang = picked.lang; }
-        // WHY set on every utterance: speechSynthesis has no global speed; each utterance carries its own `rate` (1 = the voice's normal pace).
+        // speechSynthesis has no global speed; each utterance carries its own rate.
         u.rate = rate;
-        // WHY every handler checks `current`: a stopped or replaced reading's late reports must mean nothing.
+        // Every handler checks `current`: a stopped or replaced reading's late reports mean nothing.
         u.onstart = () => { if (current === me && q.first) emit({ type: 'device-sentence', readId: me.readId, sentence: q.sentence }); };
         u.onend = () => { if (current === me && q.last) { current = null; emit({ type: 'device-done', readId: me.readId }); } };
         u.onerror = (ev: { error?: string }) => {
-          // WHY not 'canceled' / 'interrupted': that is how an engine reports being told to Stop, not a failure.
+          // 'canceled' / 'interrupted' is an engine reporting a Stop, not a failure.
           if (current !== me || ev?.error === 'canceled' || ev?.error === 'interrupted') return;
           current = null; s.cancel();
           emit({ type: 'device-error', readId: me.readId, message: "This device's voice stopped." });
@@ -109,8 +107,8 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
     },
     prime() {
       const s = synth();
-      // WHY only iPhone/iPad Safari: it lets a page speak only after a tap has asked for speech, and the empty utterance is that ask. Every other engine needs nothing,
-      // and on a computer with no voices the ask itself can raise an error that has nothing to do with the voice being used.
+      // Only iPhone/iPad Safari needs a tap-time utterance. Elsewhere it does nothing useful, and with no
+      // voices installed it can raise a misleading error.
       if (!s || !needsWarmUp()) return;
       try {
         const u = new SpeechSynthesisUtterance('');
@@ -132,7 +130,7 @@ function createHostDeviceVoice(): DeviceVoice {
       if (!h?.available) return { available: false, reason: h?.reason ?? 'This device has no voice the app can use.', voices: [] };
       return { available: true, voices: Array.isArray(h.voices) ? h.voices : [] };
     },
-    speak: (req) => // WHY `rate` is always sent: PhoneVoice.kt applies it with setSpeechRate before each reading, so a reading with the default speed also undoes the previous one's.
+    speak: (req) => // `rate` always sent: PhoneVoice.kt applies it each reading, so default speed undoes the last one.
     invokeAndroidHost('speech:speak', { readId: req.readId, sentences: req.sentences, from: req.from, voice: req.voice, rate: clampSpeed(req.speed) })
       .then(() => ({ ok: true as const }), (e: Error) => ({ ok: false as const, error: e.message })),
     stop: async (readId) => { await invokeAndroidHost('speech:stop', { readId }).catch(() => {}); }, // benign: stopping is best effort; the page already considers the reading over

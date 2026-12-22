@@ -1276,7 +1276,6 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   sessionId={sessionId}
                   onContentChange={setContent}
                   onDiskRead={applyDiskRead}
-                  controlsInHeader
                   onEditStateChange={setEditState}
                   onCommentsStateChange={setCommentsState}
                 />

@@ -1,8 +1,6 @@
-// Edits kept from last time for a file that changed outside Office since (finish plan Task 8 fix
-// round 1). WHY a choice, not an automatic replay: the edits were made to the file as it was, and
-// replaying them would overwrite whatever changed it since. The document opens as it is on disk;
-// Recover reopens it with the kept edits (the file as it is stays in Versions), Discard drops them.
-// Used by the Office page's tab strip and the in-place editor's bar, like OfficeSaveFailed.
+// Edits kept from last time for a file that has since changed outside Office. A choice, not an
+// automatic replay, which would overwrite that change: Recover reopens with the kept edits (the
+// file as it is stays in Versions), Discard drops them.
 import React, { useState, type RefObject } from 'react';
 import { Button } from '../ui';
 import type { EditorFrameHandle } from './EditorFrame';

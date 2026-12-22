@@ -12,9 +12,8 @@ interface Job {
   reject: (error: Error) => void;
 }
 
-/** One active comparison per window, not one CPU-heavy worker per tool card.
- * Cancellation kills obsolete active work instead of making the next file wait.
- * The 60s ceiling is a resource policy, not a measured performance assertion. */
+/** One active comparison per window, not one CPU-heavy worker per tool card. Cancelling kills
+ * the worker so the next file doesn't wait. The 60s ceiling is a resource policy. */
 export function createDiffQueue(spawn: () => DiffWorkerPort = () => new DiffWorker(), timeoutMs = 60_000) {
   const queued: Job[] = [];
   let active: Job | null = null;
@@ -45,8 +44,7 @@ export function createDiffQueue(spawn: () => DiffWorkerPort = () => new DiffWork
       job.timer = setTimeout(() => finish(job, new Error('The comparison took too long.')), timeoutMs);
       worker.postMessage(job.input);
     } catch {
-      // WHY never run the expensive computation on the page as a fallback: that
-      // would reintroduce the freeze precisely when the worker is unavailable.
+      // Never compute on the page as a fallback: that brings the freeze back.
       finish(job, new Error('Couldn’t start this comparison.'));
     }
   };

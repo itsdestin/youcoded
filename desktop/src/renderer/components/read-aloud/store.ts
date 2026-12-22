@@ -1,6 +1,6 @@
-// The Read aloud store (card 267 task 9): which message is being read, and the whole path from the menu click to the last sentence.
-// One reading at a time, in the whole window (design §9). The three tiers (this device's own voice, the YouCoded basic voice on the computer, a cloud
-// voice) are the same to the chip: they all end up as phase 'reading' with Pause / Play / Stop. Which tier is read from THIS device's saved choice.
+// The Read aloud store: which message is being read, from the menu click to the last sentence. One reading
+// per window. All three tiers (device voice, YouCoded basic voice, cloud voice) end up as phase 'reading';
+// which one is read from THIS device's saved choice.
 import React from 'react';
 import { BASIC_DEFAULT_VOICE, BASIC_PACK_MB, BASIC_VOICE_DOWNLOAD_MB, basicDefaultFor, basicLangOf, clampSpeed, parseTier } from '../../../shared/tts-types';
 import type { BasicLang, TtsBridge, TtsEvent, DeviceTtsEvent, TtsStatus, ReadAloudSettings, ReadAloudTier } from '../../../shared/tts-types';
@@ -27,23 +27,22 @@ export interface ReadAloudState {
   error: string | null;
   /** The card's own "Try again" is only for a failed download. */
   downloadFailed: boolean;
-  /** Which language of the YouCoded basic voice the first-time card is offering, and its size in MB. `instead`: the person's own chosen voice, when that is ready and it was the
-   *  message's language that asked for another one (so a wrong guess never stands between them and hearing the message). */
+  /** The basic voice the first-time card offers and its size in MB. `instead`: the person's own ready voice,
+   *  when only the message's language asked for another (a wrong guess never blocks hearing it). */
   offer: { engine: 'basic'; lang: BasicLang; sizeMb: number; instead: string | null } | null;
   /** frozen: a photo's reading shows as playing but nothing runs (workbench pictures only). */
   frozen: boolean;
 }
 const IDLE: ReadAloudState = { phase: 'idle', key: null, sessionId: null, playing: false, percent: 0, error: null, downloadFailed: false, offer: null, frozen: false };
 
-/** The tier a reading uses. A device that never chose (null) reads with `defaultTier` (the computer says it: a Linux computer the free basic voice, everything else this device's own voice);
- *  never cloud (paid). WHY an explicit choice is NOT rewritten (owner, 2026-12-19: "fine with no auto fallback"): a saved choice that cannot be used says why instead of quietly
- *  reading with a different voice than the one the person picked. */
+/** The tier a reading uses. A device that never chose reads with `defaultTier`; never cloud (paid). An
+ *  explicit choice is not rewritten: one that cannot be used says why, with no silent fallback. */
 export function effectiveTier(mode: ReadAloudTier | null, defaultTier: 'basic' | 'device'): ReadAloudTier {
-  // WHY parseTier: a stray 'builtin' (Kokoro's old saved name) must never come back out; it reads as the basic voice.
+  // parseTier: an old saved 'builtin' reads as the basic voice.
   return parseTier(mode) ?? defaultTier;
 }
 
-// WHY a pointer to Settings in these notices: with no fallback, the person's next step is to pick a voice that works.
+// With no fallback, the person's next step is to pick a voice that works.
 const CHOOSE_ANOTHER = 'You can choose another voice in Settings.';
 const NO_BASIC_HERE = `The YouCoded basic voice isn't available on this device. ${CHOOSE_ANOTHER}`;
 
@@ -69,7 +68,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   const reset = () => { readId = ''; scheduled = ended = sentence = 0; genDone = false; waiters.forEach((w) => w()); waiters = []; };
   const newId = () => `r_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
   const fail = (message: string) => { player.stop(); reset(); set({ ...IDLE, phase: 'failed', key: state.key, sessionId: state.sessionId, error: message }); };
-  // WHY player.stop() at the end: it closes the reading's audio context, so no audio device stays open once nothing is being read (nothing is playing, so nothing is cut off).
+  // player.stop() closes the audio context, so no audio device stays open with nothing being read.
   const finishIfDone = () => { if (genDone && ended >= scheduled) { player.stop(); reset(); set({ ...IDLE }); } };
 
   const onEvent = (e: TtsEvent | DeviceTtsEvent) => {
@@ -79,8 +78,8 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       return;
     }
     if (!readId || (e as { readId?: string }).readId !== readId) return; // an older reading's leftovers
-    // WHY the route check: this device's engine and the computer's built-in/cloud voice report through one handler. An event from the engine that is NOT speaking this reading
-    // (a device-engine failure during a Built-in reading) must never end it, nor a built-in sound chunk touch a device reading.
+    // Both engines report through one handler: an event from the engine NOT speaking this reading must not
+    // end it, nor a built-in sound chunk touch a device reading.
     const deviceEvent = e.type === 'device-sentence' || e.type === 'device-done' || e.type === 'device-error';
     if (deviceEvent !== (route === 'device')) return;
     if (e.type === 'chunk') {
@@ -96,7 +95,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     else if (e.type === 'device-done') { reset(); set({ ...IDLE }); }
     else if (e.type === 'device-error') fail(e.message);
   };
-  // WHY both: the page's own engine reports here directly; a phone app's host reports through the backend bridge (remote-tts-bridge forwards speech:event).
+  // Both: the page's engine reports here directly; a phone app's host reports through the backend bridge.
   bridge.onEvent(onEvent);
   device.onEvent(onEvent);
 
@@ -152,9 +151,8 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     /** `override` is for the setting card's per-voice play buttons: read with THAT voice without saving it as the choice. */
     async start(key: string, text: string, sessionId: string | null = null, override?: Partial<ReadAloudSettings>) {
       lastAsk = { key, text, sessionId, override };
-      // WHY first and synchronous: some browsers (iPhone Safari) only let a page speak when a tap has asked for speech, and everything below awaits.
-      // WHY only until the choice is known: the warm-up is for the device's own voice (and only iPhone Safari acts on it); once this window knows the choice is
-      // Built-in or Cloud, the device engine is not touched at all.
+      // First and synchronous: iPhone Safari only lets a page speak when a tap asked, and all below awaits.
+      // Only while the choice could be the device voice; else that engine is not touched.
       if (lastTier === null || lastTier === 'device') device.prime();
       await self.stop();
       let list = sentencesOf(text);
@@ -163,7 +161,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       try { prefs = await deps.prefs.get(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
       if (override) prefs = { ...prefs, ...override };
       ownVoice = prefs.basicVoice ?? BASIC_DEFAULT_VOICE; basicVoice = ownVoice; deviceVoice = prefs.deviceVoice; speed = clampSpeed(prefs.speed);
-      // WHY the computer is asked only when the device's own voice is not simply chosen: that voice needs nothing from the computer (and works with it unreachable).
+      // The device voice needs nothing from the computer (and works with it unreachable), so only ask otherwise.
       let st: TtsStatus | null = null;
       if (prefs.mode !== 'device') {
         try { st = await bridge.status(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
@@ -177,7 +175,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
         if (!st!.cloud.ready) { set({ ...IDLE, phase: 'failed', key, sessionId, error: st!.cloud.reason }); return; }
       } else {
         // The YouCoded basic voice runs on the computer.
-        // The voice follows the message's language (owner, 2026-12-22); a sample is always the voice that was pressed, and "not sure" is the person's own voice.
+        // The voice follows the message's language; a sample is always the pressed voice; "not sure" is their own.
         const own = basicLangOf(ownVoice);
         const lang = override?.basicVoice ? own : messageLanguage(list.filter((s) => s !== CODE_NOTE && s !== TABLE_NOTE).join(' ')) ?? own;
         basicVoice = lang === own ? ownVoice : prefs.basicByLang?.[lang] ?? basicDefaultFor(lang);
@@ -185,7 +183,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
         list = notesIn(lang, list);
         const stateOf = (l: BasicLang) => (l === 'en' ? st!.basic : st!.basicLangs?.[l] ?? st!.basic);
         const which = stateOf(lang);
-        // WHY a notice and not the device voice: this device cannot run the voice (the Android app, a phone browser) and the saved choice is that voice.
+        // A notice, not the device voice: this device cannot run the saved voice.
         if (!which) { set({ ...IDLE, phase: 'failed', key, sessionId, error: NO_BASIC_HERE }); return; }
         if (which.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: which.reason }); return; }
         if (which.state !== 'ready') {
@@ -204,7 +202,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       const p = pending; if (!p) return;
       set({ phase: 'downloading', percent: 0, error: null, downloadFailed: false }); // `offer` stays, so the card keeps saying which voice
       const r = await bridge.download(state.offer?.lang ?? 'en').catch((e: Error) => ({ ok: false, error: e.message }));
-      // WHY `pending !== p` too (review, 2026-12-22): another message may have asked for another language meanwhile; this finish must not start or fail that one.
+      // `pending !== p`: another message may have asked for another language meanwhile.
       if (pending !== p || state.phase !== 'downloading') return; // Not now was pressed meanwhile
       if (!r.ok) { set({ phase: 'offer', error: r.error ?? 'The voice download did not finish.', downloadFailed: true }); return; }
       pending = null;

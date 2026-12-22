@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
-// T6 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §2.3): CommentsMargin's handling of a comment T14's real
-// anchoring pass (use-quote-marks.ts) could not find text/a cell for —
-// ordering (grouped after the anchored ones), that clicking it never tries to
-// scroll to a highlight that doesn't exist, and that the narrow marker rail
-// gives it its own reachable spot instead of piling it at the very top with
-// every other marker.
+// CommentsMargin with a comment whose text/cell cannot be found, and its render cost at high counts.
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,7 +59,7 @@ describe('CommentsMargin — a comment resolveSelector could not anchor', () => 
     writeNote(path, detachedId, 'This is the detached note.');
 
     const containerRef = { current: content };
-    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} narrow={false} />);
+    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} />);
 
     const text = container.textContent ?? '';
     expect(text.indexOf('This is the anchored note.')).toBeGreaterThanOrEqual(0);
@@ -82,7 +76,7 @@ describe('CommentsMargin — a comment resolveSelector could not anchor', () => 
     writeNote(path, detachedId, 'A note on missing text.');
 
     const containerRef = { current: content };
-    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} narrow={false} />);
+    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} />);
 
     // jsdom has no real scrollIntoView; stub it so a call is observable.
     const calls: HTMLElement[] = [];
@@ -99,34 +93,6 @@ describe('CommentsMargin — a comment resolveSelector could not anchor', () => 
     expect(content.querySelectorAll('mark')).toHaveLength(0);
     expect(calls.filter((el) => content.contains(el))).toHaveLength(0);
     Element.prototype.scrollIntoView = original;
-  });
-
-  it('narrow mode: a detached comment has no marker position and gets its own bottom group, muted and dashed', () => {
-    const path = 'doc3.md';
-    const content = mountContent('alpha ANCHORED beta');
-    const anchoredId = addComment(path, 'ANCHORED', 'label', { prefix: '', suffix: '', occurrence: 0 });
-    const detachedId = addComment(path, 'gone text', 'label', { prefix: '', suffix: '', occurrence: 0 });
-    writeNote(path, anchoredId, 'anchored note');
-    writeNote(path, detachedId, 'detached note');
-
-    const containerRef = { current: content };
-    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} narrow />);
-
-    const anchoredMarker = container.querySelector(`[data-marker-id="${anchoredId}"]`) as HTMLElement;
-    const detachedMarker = container.querySelector(`[data-marker-id="${detachedId}"]`) as HTMLElement;
-    expect(anchoredMarker).toBeTruthy();
-    expect(detachedMarker).toBeTruthy();
-
-    // The anchored marker is absolutely positioned by its own top offset.
-    expect(anchoredMarker.className).toMatch(/\babsolute\b/);
-    expect(anchoredMarker.style.top).not.toBe('');
-    // The detached one sits inside the dedicated bottom group instead (laid
-    // out by that group's own flex column, not its own top offset), and
-    // reads as visually distinct (muted, dashed) rather than a normal marker.
-    expect(detachedMarker.className).not.toMatch(/\babsolute\b/);
-    expect(detachedMarker.style.top).toBe('');
-    expect(detachedMarker.className).toMatch(/border-dashed/);
-    expect(detachedMarker.getAttribute('aria-label')).toMatch(/text no longer found/i);
   });
 
   it('a detached comment is still counted as OPEN (Ask Your Assistant / summary counts)', () => {
@@ -199,7 +165,7 @@ describe('CommentsMargin — render cost at a realistic high comment count', () 
       walkerProto.nextNode = function (this: unknown) { visits++; return realNextNode.call(this); };
       let rendered: ReturnType<typeof render>;
       try {
-        rendered = render(<CommentsMargin containerRef={containerRef} path={path} narrow={false} />);
+        rendered = render(<CommentsMargin containerRef={containerRef} path={path} />);
       } finally { walkerProto.nextNode = realNextNode; }
       // Every comment anchored: proves the full pass ran, not an early bail-out.
       expect(content.querySelectorAll('mark')).toHaveLength(count);
@@ -265,7 +231,7 @@ describe('CommentsMargin — render cost at a realistic high comment count', () 
       proto.querySelectorAll = function (this: Element, sel: string) { searches++; return realAll.call(this, sel); } as typeof realAll;
       let rendered: ReturnType<typeof render>;
       try {
-        rendered = render(<CommentsMargin containerRef={containerRef} path={path} narrow={false} />);
+        rendered = render(<CommentsMargin containerRef={containerRef} path={path} />);
       } finally { proto.querySelector = realOne; proto.querySelectorAll = realAll; }
       expect(rendered.container.querySelectorAll('[data-comments-list] > div')).toHaveLength(cellComments.length);
       rendered.unmount();

@@ -2,14 +2,8 @@
 // the All Sessions menu: "Claude Code · Sonnet", "YouCoded Coder · DeepSeek R1",
 // "YouCoded Assistant · Grok 3".
 //
-// WHY it lives here and not on the pill: the pill used to carry a
-// "YouCoded · Coder" badge beside the name. It cost ~96px of a strip that has
-// none to spare, and it opened AFTER the name on every switch — a second
-// motion the eye had to wait for. Destin, 2026-09-02: "eliminate the
-// 'youcoded - coder' tags in session names entirely. they still cause a bit of
-// visual jank." The menu row has room and is read at rest, so the runtime and
-// the model both go there, with the same brand icon the status bar's model
-// chip uses — one vocabulary for "which model" across the app.
+// It is not on the pill: the strip has no room for it, and it opened after the
+// name. Same brand icon and colour as the status bar's model chip.
 import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
 import { nativeModelLabel } from '../native-model-label';
 import { claudeAliasForModelId, type ClaudeAlias } from '../../../shared/model-ids';
@@ -72,11 +66,11 @@ export function sessionRuntimeLabel(s: {
       color: brand?.color ?? UNBRANDED,
     };
   }
-  // Antigravity (Destin, Q-12: the name is exactly "Antigravity"). No model line: its model picker is slice 3, and nothing is invented here.
+  // Antigravity has no model line: its model picker does not exist, so none is invented.
   if (s.provider === 'antigravity') {
     return { runtime: 'Antigravity', model: null, text: 'Antigravity', icon: ANTIGRAVITY_BRAND.icon, color: ANTIGRAVITY_BRAND.color };
   }
-  // WHY a guard (was: everything else is Claude Code): only Claude Code, or a legacy row naming no provider, is labelled Claude Code.
+  // Only Claude Code, or a legacy row naming no provider, is labelled Claude Code.
   if (!isClaudeCode(s.provider)) {
     return { runtime: s.provider ?? '', model: null, text: s.provider ?? '', color: UNBRANDED };
   }

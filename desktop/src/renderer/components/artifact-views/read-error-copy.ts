@@ -1,11 +1,5 @@
-// The words for a file-read refusal code, in one place.
-//
-// WHY its own module (2026-09-11): two surfaces word the same refusals — the
-// file pane (useArtifactContent) and a file path tapped in chat that could not
-// open (useOpenFilepath). One sentence per code keeps them from telling the
-// person two different things about the same file. Moved verbatim from
-// useArtifactContent.ts; unknown codes still surface as the host sent them
-// rather than being replaced with a guessed cause (error-message-standards).
+// The words for a file-read refusal code, shared by the file pane and a path tapped in chat so
+// they cannot disagree. Unknown codes are shown as sent, never guessed at.
 function describeFsCode(code: unknown): string {
   if (code === 'EACCES' || code === 'EPERM') return 'permission denied';
   if (code === 'ELOOP') return 'too many symbolic links in its path';
@@ -14,25 +8,19 @@ function describeFsCode(code: unknown): string {
 }
 
 export function describeReadError(error: unknown, code?: unknown): string {
-  // WHY (2026-10-01 one-core R3-SEC): a phone asked for a file on the computer's phone deny list (keys, saved logins,
-  // .git, the app's own secrets). Said plainly: the file exists and stays on the computer.
+  // A phone asked for a file on the computer's deny list (keys, saved logins, .git).
   if (error === 'kept-on-computer') {
     return 'This file is kept on the computer and isn’t available over remote access.';
   }
   if (error === 'protected-path') {
     return 'YouCoded won’t open this file because it’s in a protected location (like saved passwords, keys or settings folders).';
   }
-  // A file the assistant wrote through `../` that lands outside every project
-  // folder (read-service.ts, judgeRelativeRecord). The file IS there — saying
-  // "missing" would be false. Deliberately names no location and promises no
-  // fix: the answer also reaches remote browsers, and only a folder strictly
-  // inside the home folder can ever vouch for such a file (review 2026-09-23).
+  // Written through `../` and outside every project folder (read-service.ts). The file exists.
+  // Names no location: the answer also reaches remote browsers.
   if (error === 'outside-projects') {
     return 'YouCoded won’t open this file because it’s outside your project folders.';
   }
-  // Refused by design: the file is inside a saved folder, but not one inside
-  // the home folder (another drive, /opt, or the home folder itself). "Outside
-  // your project folders" would be false here (re-review C1).
+  // Inside a saved folder, but not one inside the home folder.
   if (error === 'not-in-home-project') {
     return 'YouCoded only opens files like this when they’re inside a project folder in your home folder.';
   }
@@ -40,7 +28,7 @@ export function describeReadError(error: unknown, code?: unknown): string {
   if (error === 'record-unreadable') {
     return `YouCoded couldn’t check this file (${describeFsCode(code)}).`;
   }
-  // A folder, a device or a pipe: there is nothing in it to show (main/regular-file.ts).
+  // A folder, device or pipe (main/regular-file.ts).
   if (error === 'not-a-file') {
     return 'YouCoded can’t show this because it isn’t an ordinary file.';
   }

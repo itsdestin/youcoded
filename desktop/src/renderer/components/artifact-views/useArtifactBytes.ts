@@ -29,9 +29,7 @@ function base64ToBytes(b64: string): Uint8Array {
 // remote (routed to the host over WS), and Android (Kotlin base64 read).
 export function useArtifactBytes(absolutePath: string): ArtifactBytesResult {
   const [state, setState] = useState<ArtifactBytesState>({ bytes: null, loading: true, error: null });
-  // WHY a counter (file viewer known deviations, 2026-10-13): a failed read had nothing to press
-  // (guide "Status and notices": a recoverable failure is ErrorState with Try again). Bumping it
-  // re-runs exactly the read below for the same path; nothing else about the read changes.
+  // Retry: bumping this re-runs the read for the same path.
   const [attempt, setAttempt] = useState(0);
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
 
@@ -43,14 +41,12 @@ export function useArtifactBytes(absolutePath: string): ArtifactBytesResult {
       setState({ bytes: null, loading: false, error: 'unavailable' });
       return;
     }
-    // WHY raw (2026-12-21, freeze sweep card #378): a computer window gets the bytes as they are — no base64 encode on
-    // the engine's thread, no character loop on the page's. A phone's bridge ignores the flag and sends base64 as before.
+    // raw: a computer window gets bytes directly (no base64 work); a phone's bridge ignores it.
     readBinary(absolutePath, { raw: true })
       .then((res: any) => {
         if (cancelled) return;
         if (res?.ok && res.bytes instanceof Uint8Array) {
-          // Viewers read `bytes.buffer` whole (ImageView, the xlsx/docx parsers), so the view must own its buffer
-          // exactly; a view into a larger shared buffer is copied once.
+          // Viewers read `bytes.buffer` whole, so copy a view into a larger buffer.
           const b: Uint8Array = res.bytes;
           setState({ bytes: b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b : b.slice(), loading: false, error: null });
         } else if (res?.ok && typeof res.base64 === 'string') {

@@ -1,6 +1,6 @@
-// Plays Read aloud's sound (card 267 task 9). Its own AudioContext, made at the click that starts a reading: the shared one the sound boxes
-// and chimes use (utils/sounds.ts, media-audio.ts) is put to sleep between uses, and Pause here must hold ITS clock without touching theirs.
-// WHY gapless scheduling: each chunk starts exactly where the last ends, so sentences join without clicks.
+// Plays Read aloud's sound. Its own AudioContext, made at the click that starts a reading: the shared one
+// (utils/sounds.ts, media-audio.ts) sleeps between uses, and Pause must hold its clock without touching theirs.
+// Chunks are scheduled gapless, each starting where the last ends.
 import type { ReadAloudPlayer, ReadAloudBuffer } from './store';
 
 export function createWebPlayer(): ReadAloudPlayer {

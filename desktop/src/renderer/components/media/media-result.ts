@@ -1,17 +1,13 @@
-// Reading a media tool call's outcome for the chat (card #267, design §8). Pure: no React, no bridge.
-//
-// WHY the renderer classifies ONLY from the machine line (shared/media-types.ts "The outcome line"): matching the runner's sentences broke whenever a
-// sentence changed, and it let "Nothing was charged." and "may have been charged" contradict each other on screen. The line is written by main in one
-// place; the sentence stays for the model (and is shown as the service's words where the design wants them). A result with no line is left alone
-// (null: it keeps its ordinary tool card), so a wrong guess is never drawn as if it were fact (docs/error-message-standards.md).
-// WHY the addresses are OUR table: the line carries only a service KEY (`billing=openrouter`); the page it opens comes from SERVICE_PAGES below and
-// never from text a service or the assistant wrote.
+// Reading a media tool call's outcome for the chat. Pure.
+// Classified ONLY from the machine line (shared/media-types.ts "The outcome line"), never the runner's
+// sentences. No line: null, so it stays an ordinary tool card. The line carries only a service KEY; the page
+// opened comes from our table, never from text a service or the assistant wrote.
 import type { ToolCallState } from '../../../shared/types';
 import { parseMediaLine, stripMediaLine } from '../../../shared/media-outcome';
 import type { MediaServiceKey } from '../../../shared/media-types';
 
-/** The app's OWN media tools: the native make_picture / make_sound / make_video, or this app's media relay (`mcp__youcoded-media-<8 hex>__make_picture`, the server id
- *  main mints in mcp-socket-relay.ts). WHY not any `__make_picture`: another MCP server's tool of that name is not ours, and its result must not draw as ours. */
+/** The app's OWN media tools: native make_*, or this app's relay `mcp__youcoded-media-<8 hex>__make_*`
+ *  (mcp-socket-relay.ts). Another server's tool of that name must not draw as ours. */
 const MEDIA_TOOL = /^(make_picture|make_sound|make_video|mcp__youcoded-media-[0-9a-f]{8}__make_(picture|sound|video))$/;
 function isMediaPictureTool(toolName: string | undefined): boolean {
   return !!toolName && MEDIA_TOOL.test(toolName);
@@ -62,8 +58,7 @@ function said(text: string): string {
   return (cut >= 0 ? text.slice(0, cut) : text).trim();
 }
 
-// WHY memoised per tool call + state (R11): the chat re-asks "does this draw as a media result?" for every row on every redraw, and a result's text
-// is final once its status is. Capped so a long session cannot grow it without end.
+// Memoised per tool call + state: the chat asks on every redraw and a finished result is final. Capped.
 const MEMO_MAX = 300;
 // The raw text is kept beside the answer and compared (a string compare is a pointer/length check), so a reused id with different text can never be served a stale answer.
 const memo = new Map<string, { raw: string; out: MediaOutcome | null }>();
@@ -97,7 +92,7 @@ function classify(tool: Pick<ToolCallState, 'status' | 'response' | 'error'>, wh
     case 'stopped': // Stopped before anything left: nothing failed, no notice. After it left: only the maybe-charged line.
       return maybeCharged ? { kind: 'failure', maybeCharged, ...(what !== 'picture' ? { what } : {}) } : null;
     case 'other':
-      // WHY drawn when money moved: a picture made and paid for but not saved must say so (the sentence alone is a plain tool card). Nothing charged = leave it alone.
+      // Money moved: a picture paid for but not saved must say so.
       if (line.charged === 'yes') return { kind: 'failure', unsaved: true, what };
       return maybeCharged ? { kind: 'failure', maybeCharged, ...(what !== 'picture' ? { what } : {}) } : null;
     case 'declined':
