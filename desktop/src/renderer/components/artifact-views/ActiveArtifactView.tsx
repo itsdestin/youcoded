@@ -359,7 +359,10 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         const disk = res.content ?? '';
         if (dirty) {
           if (onDiskRead) onDiskRead({ ...res, content });
-          if (disk !== draft) setConflict({ disk });
+          if (disk === content) {
+            // Only read or touched: not a conflict. Take the new token or the next Save reports one.
+            if (typeof res.mtimeMs === 'number') { mtimeRef.current = res.mtimeMs; recoveryBaseRef.current = res.mtimeMs; }
+          } else if (disk !== draft) setConflict({ disk });
         } else {
           if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
           if (onDiskRead) onDiskRead(res);

@@ -269,6 +269,19 @@ describe('edit and save guards', () => {
     });
 
     // The conflict banner's diff box is the only scroller, so UnifiedDiff gets `fill` (no "Show more" button).
+    // Reading or delivering the file also sends a change event: unsaved typing alone is not a conflict.
+    it('raises no conflict when the file on disk is still the one being edited, and takes its new token', async () => {
+      const { ref, utils } = mountView({ content: 'hello' });
+      await act(async () => { ref.current!.startEdit(); });
+      await act(async () => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'hello, typing' } }); });
+      get.mockResolvedValue({ ok: true, content: 'hello', orphan: false, mtimeMs: 77 });
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: 'a1', kind: 'change' }); });
+      expect(utils.queryByText(/changed on disk while you were editing/i)).toBeNull();
+      await act(async () => { await ref.current!.saveEdit(); });
+      expect(save.mock.calls[0][6]).toEqual({ baseMtimeMs: 77 });
+      utils.unmount();
+    });
+
     it('the conflict diff has no "Show more lines" button — the banner box is the only scroller', async () => {
       save.mockResolvedValue({ ok: false, error: 'conflict' });
       get.mockResolvedValue({ ok: true, content: 'disk version', orphan: false, mtimeMs: 99 });
