@@ -17,6 +17,8 @@ interface Entry {
   tooBig: boolean;
   dirty: boolean;
   sending: number;
+  /** Settles once every write sent so far has answered. */
+  writing: Promise<unknown>;
   timer: ReturnType<typeof setTimeout> | null;
   attempts: number;
   problem: SaveProblem | null;
@@ -78,19 +80,20 @@ function send(pageId: string, force = false): void {
     }
     publish();
   };
-  write.then(
+  const answered = write.then(
     (r) => {
       if (r?.ok && r.savedAt) written.set(pageId, r.savedAt);
       settle(r && r.ok === false ? r : null);
     },
     () => settle({ message: 'The page data could not be sent.' }),
   );
+  e.writing = Promise.all([e.writing, answered]);
 }
 
 export function queuePageSave(pageId: string, name: string, data: unknown, json: string): void {
   let e = entries.get(pageId);
   if (!e) {
-    e = { name, data, editedAt: 0, tooBig: false, dirty: true, sending: 0, timer: null, attempts: 0, problem: null };
+    e = { name, data, editedAt: 0, tooBig: false, dirty: true, sending: 0, writing: Promise.resolve(), timer: null, attempts: 0, problem: null };
     entries.set(pageId, e);
   }
   e.name = name;
@@ -111,6 +114,16 @@ export function queuePageSave(pageId: string, name: string, data: unknown, json:
 
 export function flushPageSave(pageId: string): void {
   if (!entries.get(pageId)?.problem?.final) send(pageId);
+}
+
+/** Write what is waiting and wait for the answer (Put back keeps this as "what you had"). Never rejects. */
+export async function savePageNow(pageId: string): Promise<void> {
+  const e = entries.get(pageId);
+  if (!e) return;
+  await e.writing;
+  if (entries.get(pageId) !== e || e.problem?.final) return;
+  send(pageId);
+  await e.writing;
 }
 
 export function retryPageSave(pageId: string): void {
