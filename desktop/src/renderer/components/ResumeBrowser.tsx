@@ -13,6 +13,7 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
+import { onConnectionModeChange } from '../platform';
 import SessionPreviewPane from './SessionPreviewPane';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
@@ -359,14 +360,17 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // The resume controls belong to the row the action card is about to show, so
   // they are derived here rather than on the click — otherwise the card spent
   // the read showing the OLD conversation's name over the NEW one's model.
+  // The row can also change under an open card, when a newer list replaces the kept one.
+  const optionsRowId = shownId ?? expandedId;
+  const optionsRowModel = sessions.find((r) => r.sessionId === optionsRowId)?.lastUsedModel?.modelId;
   useEffect(() => {
-    if (!shownId) return;
-    const s = sessionsRef.current.find((r) => r.sessionId === shownId);
+    if (!optionsRowId) return;
+    const s = sessionsRef.current.find((r) => r.sessionId === optionsRowId);
     if (!s) return;
     resumeOptions.resetFor(s);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resetFor is
-    // redefined every render; the row id is what actually changes here.
-  }, [shownId, defaultSkipPermissions]);
+    // redefined every render; the row and its model are what change here.
+  }, [optionsRowId, optionsRowModel, defaultSkipPermissions]);
 
   const narrowViewport = useNarrowViewport();
   // Two reasons the browser stays single-column, and they are different:
@@ -444,25 +448,55 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return () => clearTimeout(t);
   }, [loading, loadGen]);
 
+  // The last list stays on screen while a newer one loads. Changes made meanwhile are replayed onto the answer, which
+  // was read before them.
+  const loadSeq = useRef(0); // only the newest load may answer
+  const editsWhileLoading = useRef<Array<(list: PastSession[]) => PastSession[]> | null>(null);
+  const editSessions = useCallback((edit: (list: PastSession[]) => PastSession[]) => {
+    editsWhileLoading.current?.push(edit);
+    setSessions(edit);
+  }, []);
+
   const loadSessions = useCallback(() => {
+    const seq = ++loadSeq.current;
     setLoadGen((g) => g + 1);
     setLoading(true);
     setLoadError(null);
+    editsWhileLoading.current ??= [];
     window.claude.session.browse()
-      .then((list: PastSession[]) => { setSessions(list); setLoadError(null); setLoadedOnce(true); })
+      .then((list: PastSession[]) => {
+        if (seq !== loadSeq.current) return;
+        const next = (editsWhileLoading.current ?? []).reduce((l, edit) => edit(l), list);
+        setSessions(next); setLoadError(null); setLoadedOnce(true);
+      })
       .catch((err: any) => {
+        if (seq !== loadSeq.current) return;
         setSessions([]);
         // The real message when there is one; never a guess about the cause.
         setLoadError(err?.message ? String(err.message) : '');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (seq !== loadSeq.current) return;
+        setLoading(false);
+        editsWhileLoading.current = null;
+      });
   }, []);
+
+  // A list kept from another computer must not be shown for this one.
+  useEffect(() => onConnectionModeChange(() => {
+    loadSeq.current++;
+    editsWhileLoading.current = null;
+    setSessions([]);
+    setLoading(false);
+    if (open) loadSessions();
+  }), [open, loadSessions]);
 
   useEffect(() => {
     if (open) {
       setSearch('');
       setExpandedId(null);
-      resumeOptions.resetFor(null);
+      // WHY not null: the preview keeps its conversation across a close, and its card must keep that chat's model.
+      resumeOptions.resetFor(sessionsRef.current.find((r) => r.sessionId === shownId) ?? null);
       setOrganizeId(null);
       // Reset the sticky-visible set each open — previously kept rows drop out.
       setStickyComplete(new Set());
@@ -817,7 +851,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // we revert. A meta-changed push from other tabs/devices also refreshes the
   // list — see the subscription effect below.
   const toggleFlag = async (sessionId: string, flag: FlagName, next: boolean) => {
-    const apply = (val: boolean) => setSessions((prev) => prev.map((s) =>
+    const apply = (val: boolean) => editSessions((prev) => prev.map((s) =>
       s.sessionId === sessionId ? { ...s, flags: { ...(s.flags || {}), [flag]: val } } : s,
     ));
     apply(next);
@@ -855,7 +889,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Mirrors toggleFlag's revert-on-ok:false — without it a refused write (native
   // session) left the tag showing until the next browse, which read as "saved".
   const toggleTag = async (sessionId: string, tagId: string, next: boolean) => {
-    const apply = (val: boolean) => setSessions((prev) => prev.map((s) =>
+    const apply = (val: boolean) => editSessions((prev) => prev.map((s) =>
       s.sessionId === sessionId
         ? { ...s, tags: val ? [...new Set([...(s.tags ?? []), tagId])] : (s.tags ?? []).filter((t) => t !== tagId) }
         : s));
@@ -868,7 +902,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
   const saveNote = async (sessionId: string, note: string) => {
     const prev = sessions.find((s) => s.sessionId === sessionId)?.note ?? '';
-    const apply = (text: string) => setSessions((list) =>
+    const apply = (text: string) => editSessions((list) =>
       list.map((s) => s.sessionId === sessionId ? { ...s, note: text } : s));
     apply(note);
     try {
@@ -883,7 +917,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const sub = window.claude?.on?.sessionMetaChanged;
     if (!sub) return;
     const off = sub((sid: string, meta: { flag?: string; value?: boolean; note?: string }) => {
-      setSessions((prev) => prev.map((s) => {
+      editSessions((prev) => prev.map((s) => {
         if (s.sessionId !== sid) return s;
         let next = s;
         if (meta.flag && meta.flag.startsWith('tag:')) {
@@ -976,9 +1010,14 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const handleConfirmResume = async (s: PastSession) => {
     // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
     // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.
+    // A row from the last visit may have been opened since: the host hands back that open chat rather than starting a
+    // second writer (resume-admission.ts).
     if (await resumeOptions.resume(s, onResume)) {
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId));
-      else onClose();
+      else {
+        setSessions((prev) => prev.filter((r) => r.sessionId !== s.sessionId)); // open now: not on the next visit's list
+        onClose();
+      }
     }
   };
 
@@ -1549,7 +1588,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               padded so the fade meets the list edge. */}
           <div ref={listRef} data-resume-list className={previewOn ? 'scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1' : 'scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none'}>
             <div className="py-2">
-              {loading ? (
+              {loading && sourceSessions.length === 0 ? (
                 <div className="flex flex-col items-center">
                   <LoadingState what="sessions" />
                   {/* A spinner alone never says whether anything is still happening; after a few seconds offer a

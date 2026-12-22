@@ -26,6 +26,7 @@ import { previewPage } from './helpers/preview-page';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { setConnectionMode } from '../src/renderer/platform';
 
 beforeAll(() => {
   if (typeof window.ResizeObserver === 'undefined') {
@@ -797,6 +798,20 @@ describe('preview panel', () => {
   const open = () => render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} defaultModel="sonnet" />);
 
   describe('Resume browser — the preview panel', () => {
+    it('keeps the previewed chat on its own model after closing and reopening', async () => {
+      setViewport(false);
+      mockClaude([row({ lastUsedModel: { modelId: 'claude-opus-5', providerType: 'claude-code', providerLabel: 'Claude Code' } })]);
+      const onResume = vi.fn().mockResolvedValue(true);
+      const view = (isOpen: boolean) => <ResumeBrowser open={isOpen} onClose={() => {}} onResume={onResume} defaultModel="sonnet" />;
+      const { rerender } = render(view(true));
+      fireEvent.click(await screen.findByText('Permission ask timeout'));
+      await screen.findByText(/why did the ask time out/);
+      await act(async () => { rerender(view(false)); });
+      await act(async () => { rerender(view(true)); });
+      await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Resume session' })); });
+      expect(onResume.mock.calls[0][3]).toBe('opus[1m]');
+    });
+
     it('fills the panel with the conversation instead of expanding the card', async () => {
       setViewport(false);
       mockClaude([row()]);
@@ -1100,5 +1115,83 @@ describe('ResumeBrowser — a slow load says so', () => {
     expect(screen.queryByText(/Still loading/)).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
     expect(screen.getByText(/Still loading/)).toBeInTheDocument();
+  });
+});
+
+// The list from the last visit is shown at once; the newer one replaces it when it arrives.
+describe('reopening Resume', () => {
+  // Single column, so a card expands its own Resume button.
+  beforeAll(() => {
+    (window as any).matchMedia = (q: string) => ({ matches: q === '(max-width: 639.98px)', media: q, addEventListener: () => {}, removeEventListener: () => {} });
+  });
+  afterAll(restoreViewport);
+
+  const row = (id: string, name: string) => ({ sessionId: id, name, projectSlug: 'p', projectPath: '/tmp/p', lastModified: Date.now(), size: 200, provider: 'claude' });
+
+  /** Opens once with two rows, closes, and reopens with the second read still unanswered. */
+  async function reopen() {
+    let answer!: (rows: unknown[]) => void;
+    const browse = vi.fn()
+      .mockResolvedValueOnce([row('a', 'Alpha'), row('b', 'Beta')])
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    let metaChanged!: (sid: string, meta: unknown) => void;
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      session: { browse, setFlag: vi.fn() },
+      tags: { list: vi.fn().mockResolvedValue([]) },
+      providers: { catalog: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]) },
+      on: { sessionMetaChanged: (cb: typeof metaChanged) => { metaChanged = cb; return () => {}; } },
+    };
+    const onResume = vi.fn().mockResolvedValue(true);
+    const view = (open: boolean) => <ResumeBrowser open={open} onClose={() => {}} onResume={onResume} />;
+    const { rerender } = render(view(true));
+    await screen.findByText('Alpha');
+    rerender(view(false));
+    rerender(view(true));
+    return { onResume, answer: (rows: unknown[]) => act(async () => { answer(rows); }), metaChanged: (sid: string, meta: unknown) => act(async () => metaChanged(sid, meta)) };
+  }
+
+  const pressResume = async (name: string) => {
+    fireEvent.click(screen.getByText(name));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); });
+  };
+
+  it('shows the last list with no spinner while the new one loads', async () => {
+    await reopen();
+    expect(screen.getByText('Alpha')).toBeInTheDocument();
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
+  });
+
+  it('resumes at once from the shown list, without waiting for the new one', async () => {
+    const { onResume } = await reopen();
+    await pressResume('Alpha');
+    expect(onResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the kept list when the screen connects to a different computer', async () => {
+    const { answer } = await reopen();
+    (window as any).claude.session.browse = vi.fn(async () => [row('z', 'Zed')]);
+    await act(async () => { setConnectionMode('remote'); });
+    // The read begun before the switch answers last and is ignored.
+    await answer([row('a', 'Alpha')]);
+    expect(screen.getByText('Zed')).toBeInTheDocument();
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument();
+    await act(async () => { setConnectionMode('local'); });
+  });
+
+  it('moves an open card to the model the new list names', async () => {
+    const { onResume, answer } = await reopen();
+    fireEvent.click(screen.getByText('Alpha'));
+    await answer([{ ...row('a', 'Alpha'), lastUsedModel: { modelId: 'claude-opus-5', providerType: 'claude-code', providerLabel: 'Claude Code' } }]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); });
+    expect(onResume.mock.calls[0][3]).toBe('opus[1m]');
+  });
+
+  it('keeps a change that arrived while the new list was loading', async () => {
+    const { answer, metaChanged } = await reopen();
+    await metaChanged('b', { flag: 'complete', value: true });
+    await answer([row('a', 'Alpha'), row('b', 'Beta')]);
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument();
   });
 });
