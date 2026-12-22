@@ -1,5 +1,4 @@
-// Pins card #178: the workbench's made-up chats are dated TODAY at a fixed local clock time, so a
-// picture reads "7:40 AM" (not "Jul 29, 2025") and is the same picture tomorrow.
+// The workbench's made-up chats are dated TODAY at a fixed local time, so pictures are stable.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';

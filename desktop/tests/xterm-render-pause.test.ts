@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
-// Pins attachRenderPause (src/renderer/components/xterm-render-pause.ts) against
-// the REAL installed @xterm/xterm — not a mock — because the whole fix rides on a
-// private RenderService member. If an xterm bump renames it, the first test here
-// fails instead of every hidden session silently going back to drawing.
-//
-// What must hold (perf batch 2026-09-23, item B1):
-//   - a hidden terminal draws nothing, however much it is written to;
-//   - its BUFFER still receives every write (the prompt detector reads hidden
-//     sessions' buffers to spot permission / trust prompts);
-//   - showing it repaints the whole screen, in one draw;
-//   - xterm's own IntersectionObserver saying "on screen" cannot un-pause a
-//     terminal we know is hidden (visibility:hidden still counts as on screen);
-//   - a terminal that is never hidden is untouched.
+// attachRenderPause against the REAL @xterm/xterm, since it uses a private RenderService
+// member. A hidden terminal draws nothing but its BUFFER still takes every write (the prompt
+// detector reads it); showing repaints once; xterm's IntersectionObserver must not un-pause
+// it (visibility:hidden counts as on screen).
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { attachRenderPause } from '../src/renderer/components/xterm-render-pause';

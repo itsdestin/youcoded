@@ -1,16 +1,10 @@
 // @vitest-environment jsdom
 /**
- * Pins the full-auto safety-stop footer (ToolCard.tsx; spec 2026-08-12, M5 2b).
- *
- * Condition, exactly: permissionMode === 'full-auto' && denyListed. Everything
- * else — ask/auto-edit modes, CC asks with no mode, external asks, budget
- * gates — keeps the generic row, and the suites for those pin it from their
- * side. The footer re-labels the SAME decisions (allow once / deny / open the
- * consequence confirm); it must never change what is sent.
+ * The full-auto safety-stop footer shows exactly when permissionMode === 'full-auto' &&
+ * denyListed. It re-labels the same decisions and must never change what is sent.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { bashNoGrantNote } from '../src/shared/bash-grant-shapes';
 import { ChatProvider } from '../src/renderer/state/chat-context';
@@ -40,6 +34,10 @@ const renderCard = (tool: ToolCallState) =>
   render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
 
 describe('passwordless admin approval choices', () => {
+  it.each(['sudo bash', 'sudo -s'])('are not offered for %s, which runs whatever it is given', (command) => {
+    renderCard(stopTool({ input: { command }, floorStop: 'admin' }));
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+  });
   it.each([
     ['command', 'Only this exact command'], ['full-auto', 'Always allow in Full Auto'], ['session', 'Allow all for this session'],
   ])('sends only the chosen %s scope after the final confirmation', async (scope, label) => {
@@ -181,6 +179,28 @@ describe('full-auto safety stop', () => {
   });
 });
 
+// The always-asks list reads each command of a longer line; the stop names what it stopped,
+// and a command too long to read to the end still gets one.
+describe('full-auto stop for a listed command inside a longer line', () => {
+  it.each([
+    ['npm test\ngit push', 'Stopped before pushing code'], ['npm test&&git push origin main', 'Stopped before pushing code'],
+    ['cd build;rm -rf out', 'Stopped before deleting files'], ['(cd a && rm -f x)', 'Stopped before deleting files'], ['git reset -q --hard HEAD~1', 'Stopped before undoing commits'],
+  ])('%j names its family', (command, header) => {
+    renderCard(stopTool({ input: { command } }));
+    expect(screen.getByText(header)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Run it' })).toBeTruthy();
+  });
+
+  it('a command past the reading limit still stops with a card that can be read and answered', () => {
+    const command = `ls ${'a '.repeat(150_000)}; git push`;
+    renderCard(stopTool({ input: { command }, floorStop: 'protected-config-check' }));
+    expect(screen.getByText(/^Stopped/)).toBeTruthy();
+    expect(screen.getByText(/^Full auto still stops here/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+  });
+});
+
 // The removal-target floor (harness rm-target.ts) forces a stop no saved grant
 // can skip, so the band must not offer a grant it could never honour.
 describe('full-auto stop for a removal the floor always asks about', () => {
@@ -217,7 +237,7 @@ describe('full-auto stop for a command that names a secret file', () => {
 // Review F7: outside Full auto a floor's card lost "Always allow" with no word
 // of why. One line now says it will always ask, and the reason.
 describe('Ask-mode card forced by a floor', () => {
-  // Each line claims only what the floor knows (re-review N11).
+  // Each line claims only what the floor knows.
   it.each([
     ['removal', 'rm -rf ~', 'Always asks: this deletes a protected folder'],
     ['removal-if-empty', 'rm -rf "$BUILD_DIR"/', 'Always asks: this could delete a protected folder if a variable in it is empty'],

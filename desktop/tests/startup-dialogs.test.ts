@@ -1,18 +1,7 @@
-// Claude Code's startup dialogs, replayed from REAL captures
-// (tests/fixtures/startup-dialogs/, recorded by
-// test-conpty/capture-startup-dialogs.mjs) through a headless xterm and the
-// app's own screen serializer — the same text the parser reads in the app.
-//
-// Why this file exists: Claude Code 2.1.281 stopped numbering the options of
-// its folder-trust and bypass-permissions dialogs, the parser (which required
-// "1." / "2.") stopped seeing them, and new sessions sat on "Initializing
-// session…" with no card. The same class of break had happened before (the
-// 2.1.2xx trust rewrite). These tests pin, for every captured situation:
-//   • what the parser reads (title, options, where the cursor starts);
-//   • that answering types exactly what the real Claude Code accepted, and that
-//     Claude Code then did what the button says (trusted / exited / accepted);
-//   • that anything uncertain is refused rather than guessed.
-// After a Claude Code update: re-run the capture, then this file.
+// Claude Code's startup dialogs, replayed from real captures (tests/fixtures/startup-dialogs/,
+// recorded by test-conpty/capture-startup-dialogs.mjs) through a headless xterm and the
+// app's screen serializer. Anything uncertain is refused, not guessed. Claude Code updates
+// break these: re-run the capture, then this file.
 import { describe, it, expect, afterEach } from 'vitest';
 import { cardTitleFor } from '../src/shared/prompt-card-rules';
 import {
@@ -48,21 +37,17 @@ const MCP_ONE = {
 /** A multi-select checkbox dialog: deliberately NOT turned into buttons. */
 const UNREADABLE = (heading: string) => ({ unreadable: heading });
 /**
- * A first-install screen (no "Enter to confirm" footer, so not a "dialog"): the
- * user must still get BUTTONS while the session starts. WHY a separate kind
- * (first-install coverage): the theme picker is a different menu shape from the
- * trust dialogs, so the dialog-only assertions would not fit it; the one that
- * matters here is that cardTitleFor() gives a card at all.
+ * The first-install screen has no "Enter to confirm" footer, so it is not a "dialog"; it
+ * must still produce a card with buttons.
  */
-// `cursor` may list several rows: Claude Code has moved a dialog's starting highlight between versions, and the app
-// reads the highlight off the screen (selectedIndex), so any listed start is fine — the test pins that it is READ.
+// Claude Code has moved a dialog's starting highlight between versions, so `cursor` may
+// list several rows: the app reads the highlight off the screen.
 const SCREEN = (title: string, options: string[], cursor: number | number[], extra: { numbered?: boolean; older?: string[][] } = {}) =>
   ({ screen: true as const, title, options, cursor: ([] as number[]).concat(cursor), numbered: !!extra.numbered, older: extra.older ?? [] });
 const THEME = SCREEN('Choose a Theme', [
   'Auto (match terminal)', 'Dark mode', 'Light mode', 'Dark mode (colorblind-friendly)',
   'Light mode (colorblind-friendly)', 'Dark mode (ANSI colors only)', 'Light mode (ANSI colors only)',
-  // WHY [1, 0]: up to 2.1.325 the picker opened on "Dark mode"; the daily drift run of 2026-11-19 (latest CLI) found it
-  // opening on "Auto (match terminal)".
+  // The picker opens on "Dark mode" or "Auto (match terminal)" depending on the version.
 ], [1, 0]);
 const SIGN_IN = SCREEN('Select Login Method', [
   'Claude account with subscription · Individual, Team, or Enterprise',
@@ -185,9 +170,8 @@ describe('startup-dialog captures', () => {
 });
 
 /**
- * A capture played back as Claude Code: when the driver types exactly what the
- * capture harness typed next, the screen advances to what Claude Code printed
- * in reply. Anything else is recorded as a mismatch and the screen stays put.
+ * A capture played back: typing what the capture harness typed advances the screen;
+ * anything else is recorded as a mismatch.
  */
 async function replay(fx: StartupFixture, dialog: number) {
   const term = new FixtureTerminal(fx);
@@ -229,10 +213,8 @@ describe('answering a startup dialog types exactly what real Claude Code accepte
       check: (fx) => { expect(fx.outcome.reachedMainPrompt).toBe(true); expect(fx.outcome.folderTrusted).toBe(false); },
     },
     { file: 'project-settings-50x30', dialog: 1, label: 'Yes, I trust this folder', check: (fx) => expect(fx.outcome.folderTrusted).toBe(true) },
-    // "No, exit": Claude Code quits and leaves its dialog painted on the dead
-    // terminal, so the driver cannot see it leave (it reports not-taken; in the
-    // app the session closes and the card with it). What matters: the keys
-    // picked "No, exit" and nothing was trusted.
+    // "No, exit" quits and leaves the dialog painted on the dead terminal, so the driver
+    // reports not-taken. What matters: nothing was trusted.
     {
       file: 'untrusted-answer-no-100x35', dialog: 1, label: 'No, exit', exits: true,
       check: (fx) => { expect(fx.outcome.folderTrusted).toBe(false); expect(fx.outcome.exitCode).toBe(1); },
@@ -463,10 +445,8 @@ describe('the last safety net: something is asking, and nothing above could read
   });
 
   it('a row too close to call (wrap or new option?) → the whole dialog is refused', () => {
-    // Width 40; "Use this and all future MCP servers" is 35 wide at column 4 = 39
-    // ends at col 39; the next word "in" would need 39+1+2 = 42 > 40 → a wrap
-    // (fine). Shorten it so the next word would land exactly in the 2-column
-    // band the dialog's padding makes uncertain.
+    // Width 40: shorten the line so the next word lands exactly in the 2-column band the
+    // dialog's padding makes uncertain.
     const r = '─'.repeat(40);
     const screen = [r, '  New MCP server found in this', '  project: demo', '', '    Use this MCP server', '    Use this and all future MCP serv', '    Xy', '  ❯ Continue without', '', '  Enter to confirm · Esc to cancel'].join('\n');
     expect(parseInkSelect(screen)).toBeNull();
@@ -489,9 +469,7 @@ describe('the last safety net: something is asking, and nothing above could read
   });
 });
 
-// Android clean rebuild (2026-10-14): the phone runs the desktop backend; the Kotlin screen-parse mirror and its fixtures are gone.
-
-// ---- review F3/F5: each driver check pinned on its own ---------------------
+// ---- each driver check pinned on its own ---------------------
 const MCP_RULE = '─'.repeat(100);
 const MCP_OPTS = ['Use this MCP server', 'Use this and all future MCP servers in this project', 'Continue without using this MCP server'];
 function mcpScreen(cursor: number, opts: { server?: string; options?: string[] } = {}): string {

@@ -15,8 +15,7 @@ export function wireClaudeQueues(manager: SessionManager, records: SessionRecord
   // transcript "[Request interrupted by user]" line produces ends the turn (the reducer needs no id for it).
   stoppedBeforeReply:(id,userUuid)=>userUuid?publish(id,IPC.SESSION_LIVE,{sessionId:id,kind:'stop-confirmed',id:'early-'+randomUUID(),userUuid,at:Date.now()}):publish(id,IPC.TRANSCRIPT_EVENT,{type:'user-interrupt',sessionId:id,uuid:'early-'+randomUUID(),timestamp:Date.now(),data:{kind:'plain'}}),
   publish:(id,body)=>publish(id,IPC.SESSION_LIVE,{sessionId:id,...body}),
-  // WHY noteMilestone here (2026-11-25): chat sends in a Claude Code chat go through this queue, never the
-  // `session:input` channel the setup staircase's "sent a message" step was hooked to — so the owner's dashboard
-  // read 0 for nearly every Claude Code user. The queue accepting a message is the same fact native chats count.
+  // Chat sends in a Claude Code chat go through this queue, never `session:input`, so the "sent a first
+  // message" milestone is noted here.
   noteSend:(id,sendId)=>{records.noteSend(id,sendId);noteMilestone('first_message');}});
 }

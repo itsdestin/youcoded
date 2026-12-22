@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// F3 (T7 review): the sent Ask Your Assistant summary chip ("N comments ·
-// file") stopped highlighting anything on hover once compose-ref.ts's wire
-// format changed — a decoded summary chip carries no `commentIds` at all
-// (§6.2's own reasoning: the comments reach the assistant through its comment
-// tools, not the chip), so `rangeFor`'s existing `commentIds`-based branch
-// never matched it. The fix recognises the summary chip's SHAPE
-// (`isSummaryChipRef`) and recovers "every currently open comment on this
-// path" from the live store instead of from the (deliberately id-less) wire
-// text.
+// The sent "N comments · file" summary chip carries no `commentIds` on the wire, so hovering
+// it highlights every open comment on the path from the live store (`isSummaryChipRef`).
 import { describe, it, expect } from 'vitest';
 import { rangeFor } from '../src/renderer/components/comments/use-ref-source-highlight';
 import { addComment, resolveComment } from '../src/renderer/state/doc-comments-store';

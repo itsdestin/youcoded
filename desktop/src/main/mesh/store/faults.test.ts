@@ -9,12 +9,10 @@ import { REC, HDR, recPos } from './records';
 import { cc } from '../../../../tests/mesh/support/store/fixtures';
 import { CHAT, V, openWith, refChains, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
-import { readCheckpoint, writeCheckpoint, CHECKPOINT_SLOT } from './checkpoint';
+import { readCheckpoint, CHECKPOINT_SLOT } from './checkpoint';
 import { readMarksState } from './marks';
 import { realFs } from './fsio';
 import { acquireLock } from './lock';
-import { encodeSide } from './sidefile';
-import { sealEnv } from './envelope';
 
 // WHY 300_000 (measured 2026-11-25): the two loops below take about 2 s and 5 s alone, but over 30 s when the machine runs at load 50
 // on 32 threads (the verify run that failed). Same size as the store's other disk-heavy tests (restructure.test.ts); only a hang reaches it.

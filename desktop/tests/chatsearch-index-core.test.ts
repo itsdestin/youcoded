@@ -8,8 +8,7 @@ import {
   extractNativeUserTurns,
 } from '../src/main/chatsearch-index/index-core';
 
-// Real CC line shapes, trimmed to the fields the gate reads. Verified against
-// ~/.claude/projects/*.jsonl on 2026-08-05.
+// Real CC line shapes, trimmed to the fields the gate reads.
 const ccPrompt = (over: Record<string, unknown> = {}) => JSON.stringify({
   type: 'user',
   promptId: 'p1',
@@ -124,12 +123,7 @@ describe('normalizeTimestamp', () => {
     expect(normalizeTimestamp('2026-07-26T18:04:11.000Z')).toBe('2026-07-26T18:04:11.000Z');
   });
 
-  // CC writes ISO strings, the native harness writes epoch ms numbers. The index
-  // stores one format so ranges and sorting work across both lanes.
-  // NOTE: the brief's literal expected value was wrong (verified via
-  // `node -e "console.log(new Date(1785990913428).toISOString())"`, which is
-  // deterministic and independent of system clock/timezone). Recomputed here
-  // per the task instructions: the conversion is the contract, not the literal.
+  // CC writes ISO strings, the native harness epoch ms; the index stores one format.
   it('converts epoch milliseconds to ISO', () => {
     expect(normalizeTimestamp(1785990913428)).toBe('2026-08-06T04:35:13.428Z');
   });

@@ -9,11 +9,8 @@ import { deriveDownloadFilename } from '../src/main/update-installer';
 import { verifyDownloadedUpdate } from '../src/main/update-manifest-verify';
 import { buildManifest, serializeManifest, signManifest } from '../scripts/generate-release-manifest.mjs';
 
-// What someone on a 1.3 beta goes through when the full 1.3.0 ships: the status
-// check sees the release, picks this computer's installer, and the install gate
-// verifies it against the signed manifest. Before 2026-09-11 the check read the
-// beta as NEWER than 1.3.0 and the gate called 1.3.0 a downgrade, so testers
-// would have been stranded on the beta.
+// A 1.3 beta user when 1.3.0 ships: the check sees it, picks the installer and the gate
+// verifies it against the signed manifest.
 
 const V = '1.3.0';
 const BETA = '1.3.0-beta.77';
@@ -82,8 +79,7 @@ describe('readReleaseStatus — is there an update, and which file', () => {
     // The Android workflow can create the release before the desktop files are uploaded.
     const early = readReleaseStatus(releaseWith([NAMES.apk]), BETA, 'win32', 'x64');
     expect(early).toMatchObject({ update_available: false, download_url: HTML_URL, manifest_url: null });
-    // Mac files attached, Windows not yet: a Mac is offered it, Windows waits.
-    // (Changed with the F4 fix: this release used to be offered WITHOUT its signed files; it now carries them.)
+    // Mac files attached, Windows not yet: only a Mac is offered it.
     const partial = releaseWith([NAMES.apk, NAMES.macArm, NAMES.macIntel, ...MANIFEST_FILES]);
     expect(readReleaseStatus(partial, BETA, 'darwin', 'arm64')?.update_available).toBe(true);
     expect(readReleaseStatus(partial, BETA, 'win32', 'x64')?.update_available).toBe(false);
@@ -149,15 +145,8 @@ describe('beta → full release, end to end through the signed manifest', () => 
 });
 
 describe('the beta channel — which release is offered', () => {
-  // The ordering Destin asked for on 2026-09-13, end to end:
-  //   a newer beta updates an older beta, even when both are 1.3.0,
-  //   and the official 1.3.0 wins over both.
-  //
-  // The compare that makes the last part true landed 2026-09-11
-  // (update-manifest-verify.test.ts pins it). What this section pins is the half
-  // that compare could not fix on its own: GitHub's /releases/latest omits
-  // pre-releases entirely, so before selectRelease NOTHING ever offered a beta
-  // tester another beta — the versions sorted correctly and were never fetched.
+  // A newer beta updates an older one and the official 1.3.0 wins over both. GitHub's
+  // /releases/latest omits pre-releases, so selectRelease must fetch them.
 
   const urlOf = (tag: string, name: string) =>
     `https://github.com/itsdestin/youcoded/releases/download/${tag}/${name}`;
@@ -291,9 +280,8 @@ describe('a Mac is only ever offered a build its chip can run', () => {
   });
 });
 
-// Reported 2026-09-20 on an Arch install (`youcoded 1.3.0_beta.80-1`): clicking
-// the update pill downloaded ~180 MB of AppImage, could not apply it — the
-// self-replace path needs a running AppImage — and opened the download page.
+// A Linux install must not be given another format (AppImage self-replace needs a running
+// AppImage).
 describe('a Linux install is only ever offered its own package format', () => {
   const KINDS: Array<[LinuxInstallKind, string]> = [
     ['pacman', NAMES.pacman],

@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// The buddy window's feed: useBuddyFeed fills and listens for the ONE conversation the buddy chat shows. The buddy draws that
-// conversation with the main window's ChatView (buddy rebuild, 2026-10-25), so drawing and folding are covered by ChatView's own
-// tests; this file pins the FEED: the session:open fill, the live listeners, asks, refills and the shared event translator.
-// Mounted as a tiny harness, with the chat store replaced by a dispatch spy so the assertions are the actions the feed applies.
-import React from 'react';
+// useBuddyFeed fills and listens for the buddy's one conversation (drawn by ChatView). Pins
+// the feed, with the chat store replaced by a dispatch spy.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { MATRIX } from './helpers/transcript-event-matrix';
@@ -67,8 +64,7 @@ describe('useBuddyFeed paging', () => {
   });
 });
 
-// One-core sync-fix3 (audit item 1): the buddy used to fill from a page alone and listen to no `session:live`, so a conversation's compaction spinner,
-// cards, queue strip and dividers, and an ask raised before the buddy looked at it, never appeared in it.
+// It must listen to `session:live` too, not only fill from a page.
 describe('useBuddyFeed is filled the way the main window is', () => {
   const live = (over: object) => ({ sessionId: 's1', ...over });
   const reply = (after: Array<{ type: string; payload: unknown }>, before: Array<{ type: string; payload: unknown }> = []) =>
@@ -191,15 +187,14 @@ describe('useBuddyFeed live transcript events', () => {
   });
 
   it('applies EVERY event type and payload exactly as the shared translator says (no skipped types)', () => {
-    // The buddy listener routes through the same translator as the main window for everything, so it can never again forget a type
-    // (replay-complete, PR #287) or skip one by choice (the three gaps closed in sync-fix6).
+    // Every event type goes through the main window's translator.
     for (const c of MATRIX) {
       const expected = eventToAction(c.event, { live: true, compactionPending: c.ctx?.compactionPending, fallbackContextTokens: null });
       expect(deliver({ ...c.event }, { compactionPending: c.ctx?.compactionPending ?? false }), c.name).toEqual(expected);
     }
   });
 
-  // The three gaps Destin closed (2026-10-04): the buddy's chat shows the same lines as the main window. Each is red on the old ledger, which dropped them.
+  // The buddy shows the same lines as the main window.
   it('shows "Interrupted": an interrupt reaches the buddy\'s chat', () => {
     expect(deliver({ type: 'user-interrupt', data: { kind: 'plain' } }))
       .toContainEqual(expect.objectContaining({ type: 'TRANSCRIPT_INTERRUPT', kind: 'plain' }));

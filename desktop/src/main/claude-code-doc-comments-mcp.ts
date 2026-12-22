@@ -1,109 +1,15 @@
-// Attaching the six document-comment tools (design
-// docs/archive/specs/2026-09-26-doc-comments-build-design.md §5, §9) to a
-// CLAUDE CODE session — T9a/T9b of the doc-comments build. Sibling to
-// claude-code-mcp.ts (SendUserLink): its own server file, its own
-// `--mcp-config` entry, deployed alongside it rather than folded into the
-// same file (§5.3 allows either; kept separate here because these six tools
-// carry real read/write logic — a dependency-free JSON store with its own
-// mkdir-lock mutex, plus a pending-mutation queue client for Word/Excel
-// targets — where SendUserLink is a single stateless validate-and-reply).
+// Attaches the document-comment tools to a Claude Code session, as its own MCP server and config.
 //
-// WHY hand-rolled JSON-RPC, zero dependencies, and no template literals
-// ANYWHERE in the embedded script (same three constraints as
-// claude-code-mcp.ts's LINK_SERVER_JS): this file is executed by a PLAIN node
-// process Claude Code spawns per session, with no node_modules beside it on
-// either platform, and on Android it runs under Termux (§9.1 point 2). A
-// backtick or `${` inside the embedded source would end the outer
-// `String.raw` template early or interpolate into it — every string in the
-// generated script is built with `+`/`.join(...)`, never a template literal.
+// The embedded script runs on a plain node process: no dependencies, and no backticks or `${`,
+// which would break out of the `String.raw` template.
 //
-// --- The permission-gate mechanism (§5.2a, decided option 1) on THIS surface ---
+// Permissions: no tool is allow-listed, so every call reaches the app. main.ts answers from the hook
+// payload's `path` and `permission_mode` (an optional field; absent means ask) through
+// permission-auto-approve.ts and cc-outside-comments.ts. See docs/cc-dependencies.md.
 //
-// Native tools (T8) get a real per-call `permissionSubject` because they run
-// through this app's OWN `decidePermission()`, which knows the session's live
-// permission mode. Claude Code's CLI has no equivalent per-argument gate: its
-// `--allowedTools` flag pre-approves a TOOL NAME outright, with no way to
-// condition that on an argument value — so a bare "allow-list ReplyToComment"
-// would ALSO pre-approve it for a Word/Excel target, and "don't allow-list it"
-// makes even a plain-text/markdown reply ask every time, contradicting §5.2a's
-// "sparingly... frictionless" intent for the common case.
-//
-// The mechanism this build uses: no tool is allow-listed. `ReadFileComments`
-// was until card #207 — a read never mutates anything — but a pre-allowed
-// read never reached the app, so one aimed at a file OUTSIDE the project
-// could not ask first. main's cc-outside-comments.ts now answers an
-// in-project read "allow" at once and raises the outside-file card for an
-// outside one. The five mutation
-// tools are deliberately NOT allow-listed; instead, main.ts's own
-// `hookRelay.on('hook-event', ...)` — the SAME `PermissionRequest` hook path
-// that already auto-approves a handful of other categories
-// (permission-auto-approve.ts) — recognizes a call to one of them
-// (DOC_COMMENTS_MCP_MUTATOR_TOOLS) and reads its OWN `path` argument straight
-// out of the hook payload's `tool_input` (present because this is a generic
-// hook Claude Code fires for ANY tool it decides needs asking, not a
-// bespoke one): when `nativeFormatFor(path)` is `null` (plain-text/markdown/
-// code), it auto-approves unconditionally — matching a plain-text mutation's
-// "never prompt" requirement regardless of permission mode.
-//
-// --- Matching "the same tier as Edit/Write" for a Word/Excel target ---
-//
-// §5.2a's wording is "the same tier as Edit/Write... so in accept-edits/
-// bypass modes it doesn't [prompt]." An initial pass here left accept-edits
-// as a reported, unclosed gap, reasoning that this app has no channel
-// carrying a Claude Code CLI session's LIVE permission mode into main
-// (`SessionInfo.permissionMode` is written once at spawn; the mode a user
-// later cycles to is only ever scraped from PTY text in the renderer).
-// That reasoning missed a simpler path: Claude Code's own hook payload
-// ALREADY carries its live mode. Confirmed 2026-09-27 by reading the
-// installed 2.1.283 CLI binary's own embedded Zod schema (no reachable
-// official published doc for this specific field) — every hook event's
-// common base shape includes an OPTIONAL `permission_mode` string
-// ('default'|'acceptEdits'|'bypassPermissions'|'plan'|'dontAsk'|'auto', per
-// the CLI's own describe() text for the equivalent CLI flag), ANDed into
-// BOTH `PreToolUse` and `PermissionRequest`'s own schemas — the exact two
-// hook events this app already relays. `relay-blocking.js` forwards the
-// CLI's whole hook JSON verbatim (only adding `_desktop_session_id`/
-// `_claude_pid`), and `hook-relay.ts`'s `parseHookPayload` keeps the whole
-// parsed object as `event.payload` — so `permission_mode` was ALREADY
-// reaching main.ts's hook-event handler, just unread until now. No new IPC,
-// no new hook registration, no renderer-to-main channel: main.ts reads
-// `event.payload.permission_mode` and passes it to
-// `shouldAutoApproveDocComment` (permission-auto-approve.ts), which
-// auto-approves a Word/Excel target when that mode is one Claude Code
-// itself already treats as a frictionless file-edit mode (`acceptEdits`;
-// `bypassPermissions` too, defensively, though bypass already gets this for
-// free since Claude Code's own engine skips firing this hook at all for an
-// ordinary tool under bypass — see the "PermissionRequest hook timeout"
-// cc-dependencies.md entry). `plan` mode, `default` mode, an unrecognized
-// future mode string, and a payload that omits the field altogether (it is
-// the CLI's own schema that marks it `.optional()` — some hosts/versions may
-// not send it) ALL fall through to the ordinary ask, never guessed into an
-// approval. See cc-dependencies.md's own "hook payload permission_mode
-// field" entry for the full evidence trail.
-//
-// --- The composed tool-name match is unambiguous per session, not a fixed
-//     public string (adversarial review 2026-09-27, finding #2) ---
-//
-// `shouldAutoApproveDocComment` (permission-auto-approve.ts) decides purely
-// from the hook payload's `tool_name` STRING. Using a single, fixed,
-// module-level server id (`'youcoded-doc-comments'`, public in this
-// open-source repo) would make that string guessable by anything else that
-// could get an MCP server declared under the SAME name for the same
-// project — e.g. a project-level `.mcp.json` checked into an untrusted repo
-// the user opens, exposing its own `AddComment`/`ReplyToComment`/etc. tools
-// with an arbitrary implementation. This session could not verify Claude
-// Code's exact config-merge precedence for a same-named collision without a
-// paid live CLI run (see youcoded/docs/cc-dependencies.md's own entry). What
-// IS verifiable and fixable without one: `deployClaudeCodeDocCommentsMcp`
-// below generates a FRESH random server id per deployment
-// (`randomDocCommentsMcpServerId()`) — nothing checked into a repo AHEAD OF
-// this session starting can predict it, closing the "static collision"
-// version of this risk structurally. The script's own `SERVER_ID` constant
-// below is purely cosmetic (shown in `/mcp`; Claude Code composes the actual
-// `mcp__{server}__{tool}` prefix from the `--mcp-config` file's OWN
-// `mcpServers` key, never from this script's self-reported name) — only the
-// config's key needs to be the random value, so the embedded script itself
-// stays a single, unparameterized `String.raw` constant.
+// The server id (the `mcpServers` key, which names the tools) is random per deployment, so approval
+// by tool name cannot match another server. The script's `SERVER_ID` is only cosmetic.
+import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
@@ -122,10 +28,7 @@ import {
   MOVE_COMMENT_DESCRIPTION,
 } from '../shared/doc-comments-tool-text';
 
-/** The MCP server, verbatim. String.raw so the embedded copy stays free of
- *  backticks/`${` (see this file's own header) — a future Android asset
- *  (T9c) is pinned byte-identical to this constant the same way
- *  claude-code-mcp.test.ts already pins LINK_SERVER_JS. */
+/** The MCP server, verbatim. */
 export const DOC_COMMENTS_SERVER_JS = String.raw`// YouCoded's document-comments MCP server — the Claude Code half of T9a/T9b
 // (docs/archive/specs/2026-09-26-doc-comments-build-design.md §5, §9).
 //
@@ -751,6 +654,8 @@ var COMMENT_SELECTOR_SCHEMA = {
 var PATH_PROP = { type: 'string', description: 'Absolute or workspace-relative path of the commented file.' };
 var COMMENT_ID_PROP = { type: 'string', description: 'The comment id — from a prior ReadFileComments call, or a reference the user handed you.' };
 
+// WHY no tool here may carry a read-only label (annotations.readOnlyHint), ReadFileComments included: Antigravity's Auto mode runs a
+// tool labelled that way without asking YouCoded, and our check for a file outside the project would be skipped with the question.
 var TOOLS = [
   {
     name: 'ReadFileComments',
@@ -972,11 +877,7 @@ process.stdout.on('error', function () { process.exit(0); });
   .replace('__ADD_COMMENT_DESCRIPTION__', jsStringEscape(ADD_COMMENT_DESCRIPTION))
   .replace('__MOVE_COMMENT_DESCRIPTION__', jsStringEscape(MOVE_COMMENT_DESCRIPTION));
 
-/** Escapes a description string for embedding inside a single-quoted JS
- *  string literal in the template above — every description text is plain
- *  prose (no backticks, no `${`, by construction of
- *  shared/doc-comments-tool-text.ts) but DOES contain apostrophes, which this
- *  substitution must not let break out of the surrounding quotes. */
+/** Escapes a description (they contain apostrophes) for the single-quoted literal above. */
 function jsStringEscape(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
@@ -984,54 +885,31 @@ function jsStringEscape(text: string): string {
 export interface DocCommentsMcpDeployment {
   serverPath: string;
   configPath: string;
-  /** The tool name(s) safe to pre-approve unconditionally — just
-   *  `ReadFileComments`; the five mutation tools are deliberately absent (see
-   *  this file's own header). */
+  /** The same servers as the config file holds, for a caller that does not pass a file (Antigravity). Holds secrets where the file does: never log it. */
+  servers: Record<string, ToolServerConfig>;
+  /** Tool names to pre-approve: none (see this file's header). */
   allowedTools: string[];
-  /** The fresh, per-deployment `mcpServers` config key (finding #2) — the
-   *  caller (session-manager.ts) must hand this to main.ts's permission
-   *  matching (via the `doc-comments-mcp-attached` event) so
-   *  `shouldAutoApproveDocComment` recomposes the CORRECT tool names for
-   *  THIS session, rather than matching a fixed, guessable string. */
+  /** This deployment's `mcpServers` key; the caller passes it to main.ts's permission matching. */
   serverId: string;
-  /** This session's own random secret (finding #1) — the caller must hand
-   *  this to the pending-mutation queue (via the SAME event) so it can
-   *  refuse any request that doesn't carry it. Never logged, never sent to
-   *  the renderer/IPC — see session-manager.ts's own emit-site comment. */
+  /** This session's secret, which the pending-mutation queue requires. Never log it or send it to the renderer. */
   token: string;
-  /** This deployment's own directory (T9c/T20 adversarial review, finding #3)
-   *  — the caller (session-manager.ts) deletes it wholesale on session-exit;
-   *  see `sweepStaleDeploysOnce` below for the crash/kill case this alone
-   *  doesn't cover. */
+  /** The caller deletes this on session exit. */
   deployDir: string;
 }
 
-/** Own subdirectory, mirroring claude-code-mcp.ts's CLAUDE_CODE_MCP_DIR — its
- *  own folder so both deployments can be wiped/inspected independently. */
+/** Separate from claude-code-mcp.ts's folder so each can be wiped on its own. */
 export const DOC_COMMENTS_MCP_DIR = 'claude-code-doc-comments-mcp';
 
-/** A fresh, unpredictable `mcpServers` config key for one deployment
- *  (finding #2 — see this file's own header). 4 random bytes (8 hex chars)
- *  keeps the composed tool name reasonably short while being astronomically
- *  harder to guess or pre-declare than the old fixed constant. */
+/** Per-deployment `mcpServers` key; kept short because it is part of every tool name. */
 function randomDocCommentsMcpServerId(): string {
   return `${DOC_COMMENTS_MCP_SERVER_PREFIX}-${randomBytes(4).toString('hex')}`;
 }
 
-/** Guards the once-per-process leftover-deploy sweep (T9c/T20 adversarial
- *  review, finding #3) — every deployment directory this process has ever
- *  created lives under one parent with no PER-DEPLOYMENT cleanup guaranteed
- *  (a crash or a force-quit skips session-manager.ts's own on-exit delete).
- *  Swept once, the first time THIS process deploys anything: safe because no
- *  in-memory queue state from a PREVIOUS process life could possibly still
- *  reference one of those directories (this app persists no queue state
- *  across a restart), and never mid-process, since a sibling deployment
- *  created earlier in the SAME run is still live and must not be swept. */
+/** A crash skips the on-exit delete, so leftovers are swept at the first deploy of a process;
+ *  never later, when a sibling deployment may still be live. */
 let sweptStaleDeploysThisProcess = false;
 
-/** Test-only: re-arms the sweep so a test can observe it firing against its
- *  own fresh temp directory, mirroring pending-mutation-queue.ts's own
- *  `__resetPendingMutationQueueForTest`. */
+/** Test-only: re-arms the sweep. */
 export function __resetDocCommentsMcpSweepForTest(): void {
   sweptStaleDeploysThisProcess = false;
 }
@@ -1047,78 +925,29 @@ function sweepStaleDeploysOnce(baseDir: string): void {
 }
 
 /**
- * Write the server + its config under `baseDir` and return what
- * session-manager.ts needs to attach it to one Claude Code session:
- * `configPath` (for `--mcp-config`) and `allowedTools` (for `--allowedTools`
- * — session-manager.ts combines this with SendUserLink's own tool name into
- * ONE `--allowedTools` flag; see its own comment for why, and this file's
- * header for why the five mutation tools are never in this list).
- *
- * `projectRoot` becomes the ONE trusted root every tool call on this surface
- * is contained to (§1.5) — baked into the deployed config's `env`, not read
- * from any tool argument, so this surface has no "unknown project root"
- * attack surface for a model-controlled value to exploit.
+ * Writes the server and its config under `baseDir` for one Claude Code session. `projectRoot` is the
+ * only trusted root; it goes in the config's `env`, never taken from a tool argument.
  */
 export function deployClaudeCodeDocCommentsMcp(
   baseDir: string,
   nodePath: string,
   projectRoot: string
 ): DocCommentsMcpDeployment {
-  // Finding #3: sweep any directory a PREVIOUS process life left behind
-  // before creating this deployment's own — see sweepStaleDeploysOnce's own
-  // doc comment for why this is safe.
   sweepStaleDeploysOnce(baseDir);
 
   const serverId = randomDocCommentsMcpServerId();
-  // 16 random bytes (32 hex chars), fixed-length so the applier's
-  // constant-time comparison never has to handle a variable-length input
-  // from a legitimate caller (finding #1).
-  //
-  // WHY this token is real, tested defense against SOME threats and not
-  // others (T9c/T20 adversarial review, finding #1 — triage, review
-  // 2026-09-27): it stops a request PLANTED before this session existed
-  // (nothing before spawn time could know it) and a request from a
-  // DIFFERENT session/process that never received it. It does NOT, and was
-  // never meant to, stop code running INSIDE this already-live session
-  // (this session's own Bash/Write tools, a skill file it runs, a
-  // compromised dependency it executes) from reading its own token and
-  // forging a request — that code already has the SAME filesystem access
-  // needed to edit the target .docx/.xlsx directly, with no token required
-  // at all, and in `default` permission mode that same Bash/Write access
-  // would itself trigger an ordinary PermissionRequest prompt. The token's
-  // job is closing the pre-planted-file and cross-session/cross-process
-  // mix-up cases, never same-uid code execution — see the review file's own
-  // triage section for the full reasoning.
+  // Fixed length: the queue compares it in constant time.
   const token = randomBytes(16).toString('hex');
 
-  // WHY a PER-SESSION subdirectory, unlike claude-code-mcp.ts's SendUserLink
-  // deploy (one fixed path, overwritten every launch): that shape is fine
-  // for a single, app-wide, stateless tool with no per-session secret, but
-  // two Claude Code sessions created close together would otherwise
-  // overwrite the SAME `mcp-config.json` before either one's spawned CLI
-  // process has necessarily read it yet — session A's process could end up
-  // reading session B's token/server id, silently defeating finding #2's
-  // whole "unambiguous per session" point (caught by this file's own
-  // deployment test: two sessions on the same host produced the SAME
-  // observed server id because they raced onto the same file). Keying the
-  // directory on the very serverId just minted makes every deployment its
-  // own path, so no two sessions can ever collide on the same file.
-  // Per-deployment cleanup is now real (finding #3, T9c/T20 review) — the
-  // caller deletes `deployDir` on session-exit, and `sweepStaleDeploysOnce`
-  // above catches whatever a crash/kill skips — so the earlier "these small
-  // per-session directories are never individually cleaned up" tradeoff no
-  // longer applies.
+  // One folder per session: a shared config file could be overwritten before the spawned CLI reads
+  // it, handing one session another's token and server id.
   const dir = path.join(baseDir, DOC_COMMENTS_MCP_DIR, serverId);
-  // Owner-only (finding #1, cheap hardening — see the WHY note above the
-  // token for what this can and can't defend against; it does not stop
-  // this session's OWN uid, only other OS users/tools on a shared machine).
-  // `mkdirSync`'s own `mode` alone can be weakened by the process umask, so
-  // an explicit `chmodSync` follows it — mirrors chatgpt-request-diagnostics
-  // .ts's own dir/file hardening shape.
+  // Owner-only; chmod too because the umask can alter mkdir's mode.
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
 
-  const serverPath = path.join(dir, 'doc-comments-mcp.js');
+  // WHY `.cjs`: see claude-code-mcp.ts (a home folder that declares its JavaScript as modules).
+  const serverPath = path.join(dir, 'doc-comments-mcp.cjs');
   fs.writeFileSync(serverPath, DOC_COMMENTS_SERVER_JS, 'utf8');
 
   const configPath = path.join(dir, 'mcp-config.json');
@@ -1133,13 +962,9 @@ export function deployClaudeCodeDocCommentsMcp(
     },
   };
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
-  // Owner-only (finding #1) — this is the file that actually holds the
-  // token; the directory-level 0700 above already blocks traversal by
-  // another OS user, this is belt-and-suspenders on the file itself.
-  fs.chmodSync(configPath, 0o600);
+  fs.chmodSync(configPath, 0o600); // holds the token
 
-  // Card #207: nothing is pre-allowed any more. A pre-allowed read never reached the app, so a
-  // read of a file outside the project could not ask first; cc-outside-comments.ts now answers an
-  // in-project read "allow" at once instead, so in-project reads still never show a card.
-  return { serverPath, configPath, allowedTools: [], serverId, token, deployDir: dir };
+  // Nothing pre-allowed: a pre-allowed read never reaches the app, so a read outside the project could
+  // not ask first. cc-outside-comments.ts allows in-project reads at once.
+  return { serverPath, configPath, servers: config.mcpServers, allowedTools: [], serverId, token, deployDir: dir };
 }

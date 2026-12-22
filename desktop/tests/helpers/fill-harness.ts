@@ -1,8 +1,5 @@
-// Drives the NEW fill path (one-core R5-2) over a scripted session, with the real record, the real session-open and the real reducer.
-//
-// What is real: SessionRecords (fed exactly as publish feeds it), openSession, applyOpenReply, the chat reducer and the live translators.
-// What is stood in for: the disk page (read from the scenario's real file / real SessionStore, through the same reader the host uses),
-// the native host's facts, and the listeners a played push reaches (mapped to the reducer the way App's handlers map them).
+// Drives the fill path over a scripted session with the real record, session-open and chat reducer.
+// Stood in for: the disk page (same reader as the host's), the native host's facts, and the push listeners (mapped as App's are).
 import { chatReducer } from '../../src/renderer/state/chat-reducer';
 import type { ChatAction, ChatState } from '../../src/renderer/state/chat-types';
 import { eventToAction } from '../../src/renderer/state/transcript-event-actions';

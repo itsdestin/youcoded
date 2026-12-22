@@ -1,37 +1,16 @@
-// Pins T12 (read) and T13 (write) of the doc-comments build, REWRITTEN
-// 2026-09-27 for Destin's threaded-comments-only decision (docs/active/specs/
-// 2026-09-26-doc-comments-build-design.md §4.1-§4.3, §8) — Excel 365's modern
-// "threaded comments" format (`xl/threadedComments/threadedComment{N}.xml` +
-// `xl/persons/person.xml` + the matching legacy `commentsN.xml`/
-// `vmlDrawingN.vml` placeholder), never the retired legacy-Notes design this
-// file previously pinned.
+// xlsx comment read and write: Excel 365 "threaded comments" only (threadedComments parts,
+// persons, and the legacy comments/vml placeholder). Legacy Notes are not comments.
 //
 // Fixtures:
-// - shared-fixtures/doc-comments/xlsx-threaded-reference/docling-xlsx-
-//   comments.xlsx — a REAL file, genuinely authored by Excel-365-for-Mac.
-//   Two threaded threads (F7: root+1 reply; G12: root only) plus two genuine
-//   Notes (A1, B2) in the SAME xl/comments1.xml.
-// - shared-fixtures/doc-comments/xlsx-threaded-reference/elden-ring-
-//   completionist-checklist.xlsx — a REAL file, genuinely authored by Google
-//   Sheets' own .xlsx export (x18tc:-prefixed elements — proves namespace-
-//   prefix-agnostic parsing). Cell B19 carries 5 independent threads.
-// - tests/fixtures/doc-comments/q3-sales-by-rep.xlsx — a workbook with EIGHT
-//   genuine legacy Notes and NO threaded comments at all — pins that a
-//   Notes-only workbook reads back as ZERO comments (§4.1's own "not the
-//   garbled pseudo-comment the retired reader produced" pinning test).
-// - tests/fixtures/doc-comments/xlsx-kitchen-sink.xlsx — a real LibreOffice-
-//   authored workbook with a pre-existing legacy comment plus a wide set of
-//   OOXML features (custom properties, external links, merged cells, a
-//   hyperlink, an embedded image, rich text, ...) that a REBUILDING writer
-//   (the retired exceljs-based one) was proven to lose — used for the
-//   byte-identity "every part this operation didn't touch survives verbatim"
-//   pinning tests.
-// - shared-fixtures/doc-comments/synthetic-worksheet-with-extlst.xlsx — a
-//   minimal synthetic fixture (neither real sample has this shape) pinning
-//   the `<legacyDrawing>`-after-`<extLst>` ordering rule.
-// - shared-fixtures/doc-comments/id-parse-test-vectors.json — the shared
-//   contract for the `xt-{sheetId}-{cell}-{GUID}` id parser, also read by a
-//   future Kotlin port (T18/T19, not built in this session).
+// - xlsx-threaded-reference/docling-xlsx-comments.xlsx: REAL Excel-for-Mac; two threads
+//   (F7 root+reply, G12) plus two Notes in the same comments1.xml.
+// - xlsx-threaded-reference/elden-ring-completionist-checklist.xlsx: REAL Google Sheets
+//   export (x18tc: prefixes); B19 holds 5 independent threads.
+// - tests/fixtures/doc-comments/q3-sales-by-rep.xlsx: Notes only, reads as ZERO comments.
+// - tests/fixtures/doc-comments/xlsx-kitchen-sink.xlsx: LibreOffice file with many OOXML
+//   features a rebuilding writer loses (byte-identity tests).
+// - synthetic-worksheet-with-extlst.xlsx: `<legacyDrawing>` / `<extLst>` ordering.
+// - id-parse-test-vectors.json: the shared contract for `xt-{sheetId}-{cell}-{GUID}` ids.
 import { describe, it, expect } from 'vitest';
 import { readFile, writeFile, mkdtemp, rm } from 'fs/promises';
 import { join } from 'path';
@@ -85,8 +64,7 @@ async function withScratchCopy<T>(fixturePath: string, fn: (target: string) => P
   }
 }
 
-/** Every entry name in a zip, sorted — used to diff which parts an operation
- *  actually touched. */
+/** Sorted zip entry names, to diff which parts an operation touched. */
 async function zipEntryNames(bytes: Buffer): Promise<string[]> {
   const zip = await JSZip.loadAsync(bytes);
   const names: string[] = [];
@@ -96,10 +74,7 @@ async function zipEntryNames(bytes: Buffer): Promise<string[]> {
   return names.sort();
 }
 
-/** Asserts every entry in `before`/`after` is byte-identical EXCEPT the ones
- *  named in `expectedChangedOrNew` (an operation may also ADD a brand-new
- *  part). This is the "surgical, not rebuilding" contract (§4.3's own
- *  opening paragraph), made concrete and machine-checkable. */
+/** Every entry is byte-identical except `expectedChangedOrNew`: edits are surgical. */
 async function assertOnlyThesePartsChanged(before: Buffer, after: Buffer, expectedChangedOrNew: readonly string[]): Promise<void> {
   const beforeZip = await JSZip.loadAsync(before);
   const afterZip = await JSZip.loadAsync(after);
@@ -134,14 +109,7 @@ function resolveRelTargetForTest(baseDir: string, target: string): string {
   return out.join('/');
 }
 
-/**
- * Structural checks proving the output would open in Excel (task
- * instructions): every relationship's Target resolves to a real part in the
- * archive, and every real part has content-type coverage (an Override or a
- * Default matching its extension) — the exact class of bug "opens in Word/
- * Excel, silently drops elsewhere" that docx-comments.ts's own F17 verify
- * step already guards against for Word.
- */
+/** Excel would open it: every relationship Target resolves and every part has a content type. */
 async function assertStructurallyOpenable(bytes: Buffer): Promise<void> {
   const zip = await JSZip.loadAsync(bytes);
   const names = new Set<string>();
@@ -173,10 +141,7 @@ async function assertStructurallyOpenable(bytes: Buffer): Promise<void> {
   }
 }
 
-/** Confirms `bytes` (an already-written .xlsx) opens cleanly in a REAL
- *  LibreOffice, converting to PDF and checking a non-empty file came out.
- *  Skips gracefully if `soffice` isn't on PATH — an environment fact, not a
- *  regression in this module. */
+/** Opens `bytes` in a real LibreOffice; skips when `soffice` is not on PATH. */
 async function assertOpensInLibreOffice(bytes: Buffer): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'ycd-xlsx-lo-check-'));
   try {
@@ -197,10 +162,7 @@ async function assertOpensInLibreOffice(bytes: Buffer): Promise<void> {
   }
 }
 
-/** A brand-new, single-sheet workbook with NO comments of any kind — used by
- *  the delete-cleanup tests (§"the sheet's last comment") so "add the ONLY
- *  comment, then delete it" has a real zero-comments starting point to prove
- *  the parts really are gone afterward, rather than merely unchanged. */
+/** A workbook with no comments at all, so delete tests can prove the parts are gone. */
 async function writeMinimalXlsxTo(target: string): Promise<void> {
   const wb = new ExcelJS.Workbook();
   const sheet = wb.addWorksheet('Sheet1');
@@ -378,14 +340,8 @@ describe('xlsx-comments — decompression-bomb / size guards', () => {
     expect(result).toEqual({ ok: false, error: 'archive-too-large' });
   });
 
-  // Code review 2026-09-27, desktop F2: a truncated/corrupted entry has
-  // NOTHING to do with size and must not come back as 'archive-too-large' —
-  // that code now means only a genuine overflow (the test above). Corrupts
-  // the REAL docling fixture's own xl/persons/person.xml compressed bytes
-  // (never its declared size, and never d.xlsx's other parts — everything
-  // else stays a valid, readable archive), so `readOptionalPart`'s
-  // `decompressBounded` call hits a genuine stream error — proves it maps to
-  // 'invalid-xlsx', this module's existing "not a real workbook" code.
+  // A corrupted entry (compressed bytes of the real fixture's person.xml) is 'invalid-xlsx',
+  // never 'archive-too-large'.
   it("a genuinely corrupted xl/persons/person.xml entry reports 'invalid-xlsx', never 'archive-too-large'", async () => {
     const original = await readFile(DOCLING_FIXTURE);
     const bytes = corruptLocalFileData(original, 'xl/persons/person.xml');
@@ -525,11 +481,7 @@ describe('xlsx-comments — add a comment to a brand-new cell', () => {
         text: 'A brand new thread.',
         author: 'user',
       });
-      // C4 on "Ashes of War List" already has a thread in the real fixture
-      // (see elden-threadedComment4.xml, wired via elden-sheet5.xml.rels-
-      // excerpt.xml) — expect the ALREADY-has-a-comment refusal rather than
-      // a crash, proving this reads the x18tc:-prefixed file's existing
-      // threads correctly before deciding.
+      // C4 already has a thread in the real x18tc: fixture.
       expect(result).toEqual({ ok: false, error: 'cell-already-has-comment' });
     });
   });
@@ -549,10 +501,8 @@ describe('xlsx-comments — add a comment to a brand-new cell', () => {
     });
   });
 
-  // 2026-09-28 PR review: the schema puts `<legacyDrawing>` BEFORE
-  // `<tableParts>` and `<extLst>`. This test used to pin the opposite
-  // ("after extLst"), and Excel reported "We found a problem with some
-  // content" for exactly those files.
+  // The schema puts `<legacyDrawing>` BEFORE `<tableParts>` and `<extLst>`; Excel rejects
+  // the file otherwise.
   it('lands `<legacyDrawing>` BEFORE a pre-existing worksheet-level `<extLst>`, where the schema puts it', async () => {
     await withScratchCopy(EXTLST_FIXTURE, async (target) => {
       const result = await addXlsxComment({
@@ -810,11 +760,8 @@ describe('xlsx-comments — move (repoint)', () => {
   });
 });
 
-// Edit/delete build (2026-09-28, design doc §"Edit and delete"): anyone's
-// comment/reply can be edited or deleted (decisions.json), no "edited"
-// marker is stored, and deleting a thread's first comment deletes the whole
-// thread. F7 (docling fixture) starts with a root + one reply — used below
-// the same way the reply/move suites above already do.
+// Edit and delete: anyone's comment or reply, no "edited" marker; deleting a thread's first
+// comment deletes the thread.
 describe('xlsx-comments — edit', () => {
   it('overwrites the ROOT thread\'s text and rebuilds the legacy placeholder, leaving ref/dT/personId/id untouched', async () => {
     await withScratchCopy(DOCLING_FIXTURE, async (target) => {
@@ -1041,10 +988,8 @@ describe('xlsx-comments — ambiguous-id refusal', () => {
       const mutated = await zip.generateAsync({ type: 'nodebuffer' });
       await writeFile(target, mutated);
 
-      // The hinted lookup (ref="F7") still finds the F7 root directly and
-      // unambiguously; force the FALLBACK path by using a hint that points
-      // at a DIFFERENT (nonexistent) ref, so resolution falls through to the
-      // full-workbook scan, which now finds both.
+      // A hint pointing at a nonexistent ref forces the full-workbook fallback scan, which finds
+      // both.
       const fakeId = 'xt-1-Q1-04C1C54B-2744-A647-93D1-A99C27C7EFDC';
       const result = await resolveXlsxComment({ absolutePath: target, path: 'd.xlsx', id: fakeId });
       expect(result).toEqual({ ok: false, error: 'ambiguous-comment-id' });
@@ -1123,12 +1068,8 @@ describe('xlsx-comments — verify-after-write, with automatic rollback on failu
   it('restores the ORIGINAL bytes exactly if verification fails after a real write', async () => {
     await withScratchCopy(DOCLING_FIXTURE, async (target) => {
       const before = await readFile(target);
-      // Force a verify failure the only way available from outside the
-      // module: request a move onto an unresolvable selector's own sibling
-      // path is refused before any write — instead, corrupt-in-flight isn't
-      // directly triggerable from the public API, so this test proves the
-      // NEXT-BEST-AVAILABLE observable contract: an outright failed
-      // operation (comment-not-found) never touches the file at all.
+      // A verify failure cannot be triggered from the public API, so pin the nearest contract: a
+      // failed operation never touches the file.
       const beforeHash = before.toString('base64');
       const result = await replyToXlsxComment({ absolutePath: target, path: 'd.xlsx', id: 'xt-1-Z9-00000000-0000-0000-0000-000000000000', text: 'x', author: 'user' });
       expect(result.ok).toBe(false);
@@ -1147,13 +1088,8 @@ describe('xlsx-comments — verify-after-write, with automatic rollback on failu
   });
 });
 
-// Originally (commit ffda4b654, T12/T13 adversarial review F1) this REFUSED
-// an XML 1.0-illegal control character in comment/reply text, since writing
-// one raw into the archive produced invalid XML this app's own verify step
-// couldn't catch (it re-reads with the same lenient parser that wrote it).
-// Changed 2026-09-27 to STRIP those characters instead — a user has no way
-// to see or remove one (it arrives via paste), so a refusal they can't act
-// on is worse than silently dropping an invisible byte.
+// XML-1.0-illegal control characters are STRIPPED (they arrive by paste and cannot be seen);
+// written raw they make invalid XML the lenient verify cannot catch.
 describe('xlsx-comments — strips XML-illegal control characters from comment text', () => {
   it('strips illegal control characters from an added comment and returns the persisted text', async () => {
     await withScratchCopy(DOCLING_FIXTURE, async (target) => {
@@ -1198,9 +1134,7 @@ describe('xlsx-comments — strips XML-illegal control characters from comment t
   });
 });
 
-// Review F2 (Medium-High): Move used to mint a BYTE-DUPLICATE `tc={GUID}`
-// author entry in commentsN.xml's own <authors> list every time, since it
-// never checked whether one already existed from before the move.
+// Move must not add a duplicate `tc={GUID}` author.
 describe('xlsx-comments — moving a thread repeatedly never duplicates its legacy author entry', () => {
   async function countAuthors(bytes: Buffer): Promise<number> {
     const zip = await JSZip.loadAsync(bytes);
@@ -1227,11 +1161,7 @@ describe('xlsx-comments — moving a thread repeatedly never duplicates its lega
   });
 });
 
-// Review F3 (Medium) partial fix: Move returns the moved thread's FRESH id
-// (embedding its new cell) so a caller holding it skips the full-workbook
-// fallback scan on its very next call — the scan is otherwise the ROUTINE
-// path after any move, since the id's own embedded-cell hint goes stale the
-// moment a thread moves.
+// Move returns the fresh id (with the new cell), so the next call skips the fallback scan.
 describe('xlsx-comments — move returns a fresh, hint-accurate id', () => {
   it('the returned id resolves the moved thread via the FAST hinted path, not the fallback scan', async () => {
     await withScratchCopy(DOCLING_FIXTURE, async (target) => {
@@ -1242,21 +1172,14 @@ describe('xlsx-comments — move returns a fresh, hint-accurate id', () => {
       if (!moved.ok) return;
       expect(moved.id).toMatch(/^xt-\d+-H20-/);
 
-      // The fresh id's own embedded cell (H20) matches where the thread
-      // ACTUALLY is now — a reply using it succeeds without needing the
-      // fallback scan to find it (both paths would succeed correctness-
-      // wise; this asserts the FRESH id is usable at all, which is the
-      // contract this fix adds).
+      // The fresh id is usable.
       const replied = await replyToXlsxComment({ absolutePath: target, path: 'd.xlsx', id: moved.id, text: 'thanks', author: 'user' });
       expect(replied.ok).toBe(true);
     });
   });
 });
 
-// Review F4 (Medium): the record-count ceiling had zero test coverage
-// anywhere in the repo — this builds a minimal, hand-crafted archive (never
-// a real fixture; MAX_COMMENT_RECORDS+1 minimal elements) and asserts the
-// refusal actually fires.
+// The record-count ceiling, on a minimal hand-built archive.
 describe('xlsx-comments — the record-count ceiling', () => {
   const MAX_COMMENT_RECORDS = 20000; // mirrors xlsx-comments.ts's own constant
 
@@ -1316,12 +1239,8 @@ describe('xlsx-comments — the record-count ceiling', () => {
   });
 });
 
-// Review F5 (Low): a brand-new <legacyDrawing r:id="..."> was stamped onto
-// the worksheet root with no check that root already declares `xmlns:r` —
-// every real fixture this module is tested against happens to declare it
-// unconditionally, so this never failed in practice, but nothing guaranteed
-// it. This fixture is hand-built specifically WITHOUT `xmlns:r` (no real or
-// ExcelJS-generated file omits it, matching the review's own finding).
+// `xmlns:r` must be declared before stamping <legacyDrawing r:id>. Hand-built: real and
+// ExcelJS files always declare it.
 describe('xlsx-comments — declares xmlns:r before stamping legacyDrawing on a worksheet that never had it', () => {
   async function buildMinimalWorkbookWithoutXmlnsR(): Promise<Buffer> {
     const zip = new JSZip();
@@ -1370,20 +1289,13 @@ describe('xlsx-comments — declares xmlns:r before stamping legacyDrawing on a 
   });
 });
 
-// Review F6 (Low, static analysis in the review — exercised for real here):
-// the full-workbook fallback scan used to silently SKIP an ambiguously-wired
-// sheet, so a thread trapped behind it read back as 'comment-not-found'
-// ("this comment is gone") instead of 'ambiguous-comment-wiring' ("found,
-// but unsafe to touch") — the same distinction the hinted-sheet branch
-// already got right.
+// The fallback scan must report 'ambiguous-comment-wiring' for a badly wired sheet, not skip
+// it and say the comment is gone.
 describe('xlsx-comments — the fallback scan reports ambiguous wiring instead of pretending a comment is gone', () => {
   it('returns ambiguous-comment-wiring when the scan must pass through a sheet with malformed comment wiring', async () => {
     await withScratchCopy(ELDEN_FIXTURE, async (target) => {
       const zip = await JSZip.loadAsync(await readFile(target));
-      // Corrupt sheet1's own <legacyDrawing r:id> to point at something other
-      // than its own vmlDrawing relationship — the same "partial or
-      // inconsistent" combination `getWorksheetContext` refuses to guess at
-      // for an ordinary read/write (never observed in either real fixture).
+      // Point sheet1's <legacyDrawing r:id> at something other than its vmlDrawing relationship.
       const sheet1Path = 'xl/worksheets/sheet1.xml';
       const original = await zip.file(sheet1Path)!.async('string');
       const corrupted = original.replace(/<legacyDrawing r:id="[^"]+"\/>/, '<legacyDrawing r:id="rId999"/>');

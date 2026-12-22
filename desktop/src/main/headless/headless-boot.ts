@@ -1,13 +1,7 @@
-// headless-boot.ts — the desktop backend with no windows: what the Android app runs.
-//
-// WHY (2026-10-14, Android clean rebuild P1): the phone runs the computer's own backend instead of a
-// Kotlin copy of it. This file is main.ts's backend half — the same objects, built in the same order,
-// wired to the same channel table — minus everything that draws (windows, buddy, tray, Office, the
-// built-in browser, desktop voice). The only screen is the Android app's WebView, which signs in to
-// the socket door in local mode (remote-server.ts) as this backend's owner.
-//
-// Keep it in step with main.ts: a service main.ts starts that a phone should also have belongs here
-// too. Loaded only through headless-main.ts, after `electron` points at electron-headless.ts.
+// The desktop backend with no windows, which the Android and iOS apps run; their WebView signs in to the socket
+// door in local mode as its owner. Keep in step with main.ts: a service a phone should also have belongs here.
+// Loaded only through headless-main.ts, after `electron` points at electron-headless.ts.
+import { setHookInlet } from '../claude-box';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -21,46 +15,32 @@ import { RemoteServer } from '../remote-server';
 import { createRuntime, type NativeRuntime } from '../create-runtime';
 import { RemoteConfig } from '../remote-config';
 import { LocalSkillProvider } from '../skill-provider';
-import { CommandProvider } from '../command-provider';
 import { shouldAutoApprove, shouldAutoApproveDocComment } from '../permission-auto-approve';
 import { trackOutsideComments, judgeCommentAsk } from '../cc-outside-comments';
 import { getPermissionOverrides } from '../app-signals';
 import { IPC } from '../../shared/types';
 import { log, rotateLog } from '../logger';
-import { startPluginOffSwitch } from '../plugin-blocklist';
-import { FirstRunManager, markSetupCompleted, setupIsUsable } from '../first-run';
+import { FirstRunManager, healBackupConfig } from '../first-run';
+import {
+  startCoreServices, runLaunchChores, startAnnouncements, startAccountServices,
+  createConversationLeases, createChatGptAuth, createLateFirstRun, startBackgroundServices,
+} from '../launch-chores';
 import { bindFirstRunManager } from '../ipc/first-run';
-import { ChatGptAuth } from '../providers/chatgpt-auth';
-import { SecretsStore } from '../providers/secrets-store';
-import { SyncService } from '../sync-service';
-import { setSyncService, getSyncConfig } from '../sync-state';
-import { startSyncSpaces, setSyncSpacesRemoteBroadcaster, setSyncSpacesWindowBroadcaster, setSyncSpacesAuthStore, hubLeaseRequest, setSyncSpacesLeaseEventListener, getManagedRoots, syncSpacesSyncNowAwaited } from '../sync-spaces/service';
-import { loadSpaceBackupTargets } from '../sync-spaces/backup-targets';
-import { createGithubClient, setGithubClient } from '../github-client';
-import { getDeviceIdentity, getMachineIdentity } from '../device-identity';
-import { createLeaseClient, sweepExpiredLeases, sweepLegacyLeaseDir } from '../conversations/lease-client';
-import { createRequesterTakeover } from '../conversations/takeover';
-import { upsertSelf } from '../sync-spaces/device-registry';
-import { startConversationStore, materializeOne, resumeSweeps, HANDOFF_SYNC_TIMEOUT_MS } from '../conversations/service';
-import { runSlugRepair } from '../conversations/slug-repair';
-import { startChatsearchIndex } from '../chatsearch-index/index-service';
-import { startOutboxDrain } from '../chatsearch-index/outbox-drain';
-import { startTagRegistry } from '../conversations/tag-registry-service';
+import { setSyncSpacesWindowBroadcaster } from '../sync-spaces/service';
+import { setRunningOnPhone } from '../backup-platform';
 import { createWelcomeBackStore } from '../welcome-back-store';
-import { createAuthStore } from '../marketplace-auth-store';
-import { registerMarketplaceApiHandlers } from '../marketplace-api-handlers';
-import { reconcileInstalls } from '../install-reconcile';
-import { startSocial } from '../social-handlers';
-import { initArcadeOps } from '../arcade-handlers';
 import { startDailyHeartbeat, setAndroidId } from '../analytics-service';
 import { markBackendAsPhone } from '../device-noun';
 import { hostOs } from './host-os';
 import { safeStorage } from 'electron';
 import { hostSecretStoreBackend } from './electron-headless';
 import type { Platform } from '../platform';
-import { hasHost, hostNotify, onHostEvent, returnToApp } from './host-bridge';
+import { hasHost, hostNotify, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
+import { watchForPause } from './pause-watch';
 import { startBackgroundStatus } from '../background-status';
 import { reportFailure } from '../report-failure';
+import { startKeepAwakeWhileWorking } from '../keep-awake-while-working';
+import { reviveSignInListeners } from '../providers/loopback-listener';
 
 export interface HeadlessOptions {
   /** Loopback port the app's page connects to. */
@@ -101,26 +81,14 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   const pipeName = hookPipeName();
   sessionManager.setPipeName(pipeName);
   const hookRelay = new HookRelay(pipeName);
-  // Same repair as main.ts: re-create a deleted hook socket as each session starts.
-  sessionManager.on('session-created', () => { void hookRelay.ensureListening(); });
-  sessionManager.setReloadPluginsGate((sessionId) => hookRelay.hasPendingPermission(sessionId));
-  hookRelay.setSessionGate((sessionId) => sessionManager.hasSession(sessionId));
+  // An iPhone's Claude Code runs in "the box"; its hook connections come in through the box's bridge (claude-box.ts).
+  setHookInlet((connection) => hookRelay.accept(connection));
   const remoteConfig = new RemoteConfig();
   const skillProvider = new LocalSkillProvider();
-  skillProvider.ensureMigrated();
-  // Plugin off-switch: same launch-and-hourly check as main.ts (security runbook §5).
-  startPluginOffSwitch(skillProvider, () => sessionManager.broadcastReloadPlugins());
-  void (async () => {
-    await skillProvider.repairPackageVersions();
-    void skillProvider.ensureBundledPluginsInstalled();
-  })();
-  const commandProvider = new CommandProvider(
-    () => skillProvider.getInstalled(),
-    () => sessionManager.listSessions()[0]?.cwd ?? null,
-  );
-  skillProvider.setCacheInvalidationListener(() => commandProvider.invalidateCache());
+  const commandProvider = startCoreServices(sessionManager, hookRelay, skillProvider);
 
   let nativeRuntime: NativeRuntime | null = null;
+  let keepAwakeStop: (() => void) | null = null;
   const platform = headlessPlatform();
   const remoteServer = new RemoteServer(sessionManager, hookRelay, remoteConfig, skillProvider, {
     getNativeRuntime: () => nativeRuntime,
@@ -133,60 +101,25 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   });
   setSyncSpacesWindowBroadcaster(() => {});
 
-  // --- What main.ts does in app.whenReady() before the window ---
-  // WHY "android" + the phone's own ID (analytics audit 2026-10-31): this backend
-  // only ever runs inside the Android app, which checked in as "desktop" from
-  // 1.3.1 to 1.3.3 and minted a new random ID on every reinstall. The ID is
-  // read once and removed so programs this backend starts never inherit it.
-  if (hostOs() !== 'linux') markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts)
+  // The phone's own install id is read once and removed, so programs this backend starts never inherit it.
+  if (hostOs() !== 'linux') markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts); the Linux super-host is not a phone
   setAndroidId(process.env.YOUCODED_ANDROID_ID);
   delete process.env.YOUCODED_ANDROID_ID;
-  // WHY not for a super-host: it would check in as a phone; a desktop super-host sends no usage ping of its own until the owner decides what it should say.
-  if (hostOs() !== 'linux') startDailyHeartbeat({ platform: 'android' });
+  // No heartbeat from an iPhone: the counting service accepts only "desktop" and "android", and "android" would
+  // count it as an Android phone.
+  if (hostOs() === 'android') startDailyHeartbeat({ platform: 'android' });
   let firstRunManager: FirstRunManager | undefined;
   try {
+    await healBackupConfig();
     if (FirstRunManager.isFirstRun()) firstRunManager = new FirstRunManager();
   } catch (e) {
     log('ERROR', 'Headless', 'First-run detection failed, skipping', { error: String(e) });
   }
 
-  // Hooks: Claude Code reaches this backend through the relay scripts it is told about in its settings.
-  // WHY not awaited here (launch speed, 2026-12-01): these chores took ~0.25 s of every phone launch before the app
-  // could even list chats, and listing chats needs none of them. They run while the rest starts; a terminal session
-  // waits for them before its program starts (sessionManager.setLaunchGate), because Claude Code reads the settings and
-  // hook scripts when it starts. Same steps, same order, same error handling as before.
-  const startupChores = (async () => {
-    let installLocked = false; // card #11 b: a locked settings.json is retried once in the background (startLaunchSettingsRetry)
-    try {
-      const { runInstallHooksChore } = require('../launch-settings-chores');
-      const r = await runInstallHooksChore({ version: app.getVersion(), packaged: true });
-      installLocked = r.refused === 'locked';
-      log('INFO', 'Headless', 'Hooks installed', { copied: r.copied, written: r.written, refused: r.refused });
-    } catch (e) {
-      log('ERROR', 'Headless', 'Failed to install hooks', { error: String(e) });
-    }
-    try { await hookRelay.start(); } catch (e) {
-      log('ERROR', 'Headless', 'Failed to start hook relay', { error: String(e) });
-      // Same fail-closed rule as main.ts: no socket we own means no socket name handed to sessions.
-      sessionManager.setPipeName('');
-    }
-    try {
-      const { runSettingsChores, startLaunchSettingsRetry } = require('../launch-settings-chores');
-      // phone: also start Claude Code in fullscreen when no display mode is set (tui-fullscreen-default.ts).
-      const r = await runSettingsChores({ phone: true });
-      startLaunchSettingsRetry({ installLocked, choresLocked: r.refused === 'locked' }, (level: 'INFO' | 'WARN', msg: string, data?: Record<string, unknown>) => log(level, 'Headless', msg, data), true);
-    } catch (e) {
-      log('ERROR', 'Headless', 'Failed to run settings chores', { error: String(e) });
-    }
-    try {
-      const { reconcileMcp } = require('../mcp-reconciler');
-      await reconcileMcp();
-    } catch (e) {
-      log('ERROR', 'Headless', 'Failed to reconcile MCP servers', { error: String(e) });
-    }
-  })();
-  // A ceiling, so a hung chore can never hold every terminal back forever without a word (review 2026-12-01). Before the
-  // chores ran in the background, the same hang stopped the whole backend; now terminals start after 15 s, logged.
+  // Not awaited, so the app can list chats at once; a terminal session waits for these (setLaunchGate) because
+  // Claude Code reads the settings and hook scripts when it starts.
+  const startupChores = runLaunchChores({ side: 'Headless', packaged: true, installHooks: true, phone: true, sessionManager, hookRelay });
+  // A ceiling: a hung chore must not hold every terminal back for ever without a word.
   let choresSettled = false;
   void startupChores.finally(() => { choresSettled = true; });
   sessionManager.setLaunchGate(Promise.race([startupChores, new Promise<void>((resolve) => {
@@ -196,68 +129,61 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     }, 15_000);
     (t as { unref?: () => void }).unref?.();
   })]));
-  try {
-    const { startAnnouncementService } = require('../announcement-service');
-    startAnnouncementService();
-  } catch (e) {
-    log('ERROR', 'Headless', 'Failed to start announcement service', { error: String(e) });
-  }
+  startAnnouncements('Headless');
 
-  const marketplaceAuthStore = createAuthStore(userData);
-  registerMarketplaceApiHandlers(marketplaceAuthStore, skillProvider);
-  void reconcileInstalls(marketplaceAuthStore, skillProvider);
-  startSocial(marketplaceAuthStore, windowRegistry, remoteServer);
-  initArcadeOps(marketplaceAuthStore);
+  const marketplaceAuthStore = startAccountServices(userData, skillProvider, windowRegistry, remoteServer);
   const welcomeBackStore = createWelcomeBackStore(path.join(userData, 'welcome-back.json'), fs.promises);
   void welcomeBackStore.startup();
 
   // --- main.ts createWindow(), minus the window ---
-  const deviceIdentity = getDeviceIdentity(userData);
-  const machineIdentity = getMachineIdentity(userData);
-  const holderTakeoverRef: { fn: (sessionId: string, from?: { deviceId: string; device: string }, transferNonce?: string) => void } = { fn: () => {} };
-  const leaseDir = path.join(userData, 'Leases');
-  const leaseClient = createLeaseClient({
-    deviceId: deviceIdentity.id,
-    deviceName: os.hostname(),
-    leaseDir: () => leaseDir,
-    hubRequest: hubLeaseRequest,
-    onTakeoverRequest: (sid, from, transferNonce) => holderTakeoverRef.fn(sid, from, transferNonce),
-  });
-  try { sweepExpiredLeases(leaseDir); } catch { /* best-effort */ }
-  const requester = createRequesterTakeover({
-    leaseClient,
-    syncNow: () => syncSpacesSyncNowAwaited('personal', HANDOFF_SYNC_TIMEOUT_MS),
-    materializeOne: (id) => materializeOne(id),
-    forceAcquire: (id) => hubLeaseRequest('force-acquire', id, deviceIdentity.id),
-    delay: (ms) => new Promise((r) => setTimeout(r, ms)),
-  });
-  const chatgptEnabled = process.env.YOUCODED_CHATGPT !== '0';
-  const chatgptAuth = new ChatGptAuth({
-    userDataDir: userData,
-    secrets: new SecretsStore(userData, platform.secretStorage),
-    appVersion: app.getVersion(),
+  const leases = createConversationLeases(userData, userData);
+  const { chatgptAuth, chatgptEnabled } = createChatGptAuth({
+    userData, secretStorage: platform.secretStorage,
     openExternal: (url) => platform.openExternal(url),
     onSignedIn: returnToApp, // WHY: phone only - bring YouCoded back after the browser sign-in
-    pollUsage: chatgptEnabled,
-    route: process.env.YOUCODED_CHATGPT_ROUTE === 'official' ? 'official' : 'codex',
   });
   nativeRuntime = createRuntime({ userDataDir: userData, appVersion: app.getVersion(), platform, chatgptAuth, sessionManager });
-  const { ipcMain } = await import('electron');
+  // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
+  { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
+  const { ipcMain, powerSaveBlocker } = await import('electron');
   const ipcWiring = registerIpcHandlers(ipcMain as any, sessionManager, NO_WINDOW as any, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
-    { client: leaseClient, setHolderTakeover: (fn) => { holderTakeoverRef.fn = fn; }, requester, deviceId: deviceIdentity.id, machineId: machineIdentity?.id ?? '' },
+    leases.wiring,
     nativeRuntime, welcomeBackStore);
 
-  // WHY (Android background notifications, 2026-11-01): the phone's always-on notification shows "N working · N waiting · N done" and
-  // alerts when a session needs the person. The backend decides (background-status.ts); the phone only displays what 'status' hands it.
-  // The app tells us when it is on screen ('foreground' event) so "done" clears only when the person actually looks.
+  // The phone's notification counts working and waiting sessions. The backend decides; the app says when it is on
+  // screen, so a reply that lands meanwhile counts as unseen.
   if (hasHost() && nativeRuntime) {
-    const bg = startBackgroundStatus({
+    startBackgroundStatus({
       records: nativeRuntime.records,
       nameOf: (id) => sessionManager.listSessions().find((s) => s.id === id)?.name || 'A session',
-      watched: (id) => windowRegistry.getSocketWatchers(id).length > 0,
       send: (status) => hostNotify('status', status as unknown as Record<string, unknown>),
     });
-    onHostEvent((event, params) => { if (event === 'foreground') bg.setForeground(!!(params as { on?: boolean } | null)?.on); });
+    // iPhone only: Android's foreground service already keeps a reply running with the screen off.
+    if (hostOs() === 'ios') keepAwakeStop = startKeepAwakeWhileWorking({ records: nativeRuntime.records, blocker: { start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: (id) => powerSaveBlocker.stop(id) } }).stop;
+    const reopenFailed = (e: unknown) => log('ERROR', 'Headless', 'Could not reopen the local door', { error: String(e) });
+    onHostEvent((event, params) => {
+      if (event !== 'foreground') return;
+      const said = params as { on?: boolean; cannotReach?: boolean } | null;
+      const on = !!said?.on;
+      nativeRuntime?.replyAttention.setAppForeground(on); // off screen, nobody is reading: a reply counts as unseen (card #232)
+      // iOS may have closed the page's door while the app was suspended; `cannotReach` reopens without asking. iPhone
+      // only: on Android a slow answer to the check would close a working door and cut the page off.
+      if (on && hostOs() === 'ios') void remoteServer.reviveLocalListener({ force: said?.cannotReach === true, why: said?.cannotReach ? 'the app could not reach it' : 'the app is back on screen' }).catch(reopenFailed);
+      // The same for a sign-in that is waiting on the browser (the person left the app to fetch a code).
+      if (on && hostOs() === 'ios') void reviveSignInListeners();
+    });
+    // The backend also notices a pause itself, because the "back on screen" message travels over a line iOS may have cut.
+    if (hostOs() === 'ios') {
+      watchForPause((pausedMs) => {
+        console.log(`[Headless] running again after a pause of about ${Math.round(pausedMs / 1000)} s; checking the app's line and the local door`);
+        void refreshHostLine().then((line) => console.log(`[Headless] the line to the app: ${line}`));
+        void remoteServer.reviveLocalListener({ why: 'a pause just ended' }).catch(reopenFailed);
+        void reviveSignInListeners();
+        // The page reconnects by itself within a few seconds of the door working. If none has, the door is the suspect.
+        const t = setTimeout(() => { void remoteServer.reviveLocalListener({ force: true, why: 'no page came back after the pause' }).catch(reopenFailed); }, 6_000);
+        t.unref?.();
+      });
+    }
   }
 
   // First run: the same two paths as main.ts — a fresh install runs the wizard; an existing one checks sign-in lazily.
@@ -267,26 +193,14 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     bindFirstRunManager({ getManager: () => frm, getState: () => { try { return frm.getState(); } catch { return { currentStep: 'COMPLETE' }; } }, chatgptAuth });
     frm.run().catch((e) => log('ERROR', 'FirstRun', 'Run failed', { error: String(e) }));
   } else {
-    let late: FirstRunManager | null = null;
-    let check: Promise<any> | null = null;
-    const getState = () => {
-      if (late) { try { return late.getState(); } catch { return { currentStep: 'COMPLETE' }; } }
-      check ??= (async () => {
-        try {
-          const { detectAuth } = require('../prerequisite-installer');
-          if (await setupIsUsable({ isSignedIn: () => chatgptAuth.isSignedIn(), hasUsableProvider: ipcWiring.hasUsableProvider, detectAuth })) return { currentStep: 'COMPLETE' };
-          markSetupCompleted();
-          late = new FirstRunManager();
-          late.forceStep('AUTHENTICATE');
-          late.on('state-changed', (state) => remoteServer.broadcast({ type: IPC.FIRST_RUN_STATE, payload: state }));
-          return late.getState();
-        } catch {
-          return { currentStep: 'COMPLETE' };
-        }
-      })();
-      return check;
-    };
-    bindFirstRunManager({ getManager: () => late, getState, chatgptAuth: chatgptEnabled ? chatgptAuth : null });
+    const late = createLateFirstRun({
+      side: 'Headless',
+      chatgptAuth,
+      hasUsableProvider: ipcWiring.hasUsableProvider,
+      antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
+      onReopened: (manager) => manager.on('state-changed', (state) => remoteServer.broadcast({ type: IPC.FIRST_RUN_STATE, payload: state })),
+    });
+    bindFirstRunManager({ getManager: late.getManager, getState: late.getState, chatgptAuth: chatgptEnabled ? chatgptAuth : null });
   }
 
   // Permission asks: the same auto-approve rules as the computer, then every screen that watches the session.
@@ -312,33 +226,17 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     ipcWiring.publish(sessionId, IPC.HOOK_EVENT, evt, { windows: () => {} });
   });
 
-  // --- main.ts's post-window services ---
-  const syncService = new SyncService();
-  setSyncService(syncService);
-  // WHY asked here (before the chat store below starts its old-sync copying): the saved switch-over phase. A failure to load it must not stop the phone's backend: old sync then runs as before.
+  // WHY asked here (before the chat store starts its old-sync copying): the saved switch-over phase. A failure to load it must not stop the phone's backend: old sync then runs as before.
   await import('../mesh/switchover/boot').then((m) => m.decideSwitchover({ userData, packaged: false })).catch((cause) => reportFailure({ what: 'read the switch-over phase (old sync starts as before)', cause, where: 'headless-boot' }));
-  // WHY not gated by the switch-over (review): this service is the daily Drive/iCloud BACKUP (it copies out, and its conversations are excluded); the phone must keep it after the switch
-  syncService.start().catch((e) => log('ERROR', 'Headless', 'SyncService start failed', { error: String(e) }));
-  setGithubClient(createGithubClient({ storageDir: userData, safeStorage, log: (m) => log('INFO', 'GithubClient', m) }));
-  setSyncSpacesRemoteBroadcaster((e) => remoteServer.broadcast({ type: 'syncspaces:event', payload: e }));
-  setSyncSpacesAuthStore(marketplaceAuthStore);
-  setSyncSpacesLeaseEventListener((ev) => {
-    if (ev.kind === 'takeover-request' || ev.kind === 'taken') leaseClient.handleTakeoverRequest(ev.sessionId, ev.from, ev.transferNonce, ev.senderDeviceId);
+  // A phone has no rclone or gh, and process.platform cannot tell (it says "linux"). Set only here, never from the
+  // environment, before the backup service is built.
+  if (hostOs() !== 'linux') setRunningOnPhone(true); // the super-host is a Linux computer running this same backend
+  startBackgroundServices({
+    side: 'Headless', userData, safeStorage, authStore: marketplaceAuthStore, leaseClient: leases.leaseClient,
+    machineId: leases.machineIdentity?.id ?? null,
+    devicePlatform: hostOs() ?? 'android', // WHY: process.platform is the bundled Linux's "linux" on Android
+    remoteServer, outboxBroadcast: ipcWiring.outboxBroadcast,
   });
-  startSyncSpaces(async () => loadSpaceBackupTargets(getSyncConfig), (m) => log('INFO', 'SyncSpaces', m), machineIdentity?.id ?? null)
-    .catch((e) => log('ERROR', 'Headless', 'SyncSpaces start failed', { error: String(e) }));
-  try {
-    const pr = getManagedRoots()?.personalRoot;
-    if (pr && machineIdentity) void upsertSelf(pr, { id: machineIdentity.id, platform: hostOs() /* WHY: process.platform is the bundled Linux's "linux" on a phone; the answer comes from host-os.ts (phone unless the super-host launcher says linux) */ }).catch(() => {});
-    if (pr) sweepLegacyLeaseDir(pr);
-  } catch { /* sync not configured */ }
-  void startConversationStore({ pauseSweeps: true })
-    .then(() => runSlugRepair())
-    .catch((e) => log('ERROR', 'Headless', 'ConversationStore start / slug repair failed', { error: String(e) }))
-    .finally(() => resumeSweeps());
-  startTagRegistry();
-  startChatsearchIndex();
-  startOutboxDrain(ipcWiring.outboxBroadcast);
   // Mesh ("Chats on every device"), SWITCHED OFF: one guarded call. Off by default it reads one optional file and does nothing else;
   // the wiring lives in mesh/boot-hook.ts because this file has a line budget. The phone's backend reports itself as 'android', or 'ios' when the iPhone host says so (YOUCODED_HOST_OS), so an iPhone is not listed as an Android phone.
   // WHY not awaited (Mesh-off regression review C1): with the switch off this is one tiny file read, but the phone's door must never wait on it; shutdown stops it once it has started.
@@ -352,6 +250,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   return {
     stop: async () => {
       void meshStarting.then((m) => m?.stop());
+      keepAwakeStop?.(); // WHY: a hold open at shutdown must not outlive the backend
       remoteServer.stop();
       void ipcWiring.cleanup?.();
       await nativeRuntime?.cleanup();

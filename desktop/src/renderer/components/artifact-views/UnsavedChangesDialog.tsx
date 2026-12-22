@@ -1,7 +1,6 @@
-// Unsaved-changes prompt (D3, decided 2026-07-20): Save / Discard / Keep editing —
-// NOT auto-save, which would write real source files with no explicit user
-// action and race the agent on the same file. Hosts gate every navigation away
-// from a dirty editor (selection change, close, Esc) through useUnsavedGuard.
+// Unsaved-changes prompt: Save / Discard / Keep editing. Not auto-save, which would write
+// source files unasked and race the assistant. Hosts gate every way out of a dirty editor
+// through useUnsavedGuard.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActiveArtifactHandle } from './ActiveArtifactView';
 import { registerDirtyEditorGuard, registerOfficeEditFlush, unregisterDirtyEditorGuard, unregisterOfficeEditFlush } from './dirty-editor-guard';
@@ -18,15 +17,8 @@ function UnsavedChangesDialog({
   onDiscard: () => void;
   onCancel: () => void;
 }) {
-  // WHY the shared popup (final review F13; decisions "Popup and side-panel titles", "Closing
-  // popups", "Unsaved changes: main button" CS6-4): this was a hand-built panel with no ✕ and
-  // three FILLED buttons (Button defaults to primary). It now copies the approved "Unsaved
-  // changes" popup before quitting (UnsavedBeforeQuit.tsx): the shared title and ✕, the text in
-  // one card, and the buttons stacked full width in the narrow popup's footer — Save filled on
-  // top (the one main action), Discard outlined in red (it throws edits away), "Keep editing"
-  // outlined as the way back ("Cancel" could be read either way). Esc and the ✕ are Keep
-  // editing; the Dialog joins the shared Esc stack itself, so one Esc closes only this popup.
-  // Layer 3, as before: the guarded navigation can start from a drawer or popup below.
+  // Matches the quit prompt (UnsavedBeforeQuit.tsx). Esc and ✕ mean Keep editing. Layer 3:
+  // the guarded navigation can start from a drawer or popup below.
   return (
     <Dialog
       open
@@ -58,8 +50,10 @@ function UnsavedChangesDialog({
  * pane, where the corresponding banner is showing).
  */
 export function useUnsavedGuard(
-  handleRef: React.RefObject<ActiveArtifactHandle | null>,
-  fileName: string
+  handleRef: React.RefObject<Pick<ActiveArtifactHandle, 'autosaves' | 'editing' | 'dirty' | 'saveEdit' | 'cancelEdit'> | null>,
+  fileName: string,
+  /** The editor lives inside the Projects screen. */
+  inProjects = false
 ): { guard: (action: () => void) => void; dialog: React.ReactNode } {
   const [pending, setPending] = useState<(() => void) | null>(null);
   const pendingRef = useRef<(() => void) | null>(null);
@@ -67,25 +61,20 @@ export function useUnsavedGuard(
 
   const guard = useCallback((action: () => void) => {
     const h = handleRef.current;
-    // Office edits in place save themselves (office-questions#Q-save), so there is nothing to
-    // ask — but closing the panel, switching file or session unmounts the editor, and inside
-    // autosave's 3 s window that dropped the last changes (C2, Task 6 fix round 1). Leave only
-    // once they are saved; a failed save keeps the editor open with its reason and actions.
+    // Office saves itself, but leaving inside autosave's 3 s window would drop the last edits:
+    // leave only once saved.
     if (h?.autosaves && h.editing) { void h.saveEdit().then((ok) => { if (ok) action(); }); return; }
     if (h?.dirty) setPending(() => action);
     else action();
   }, [handleRef]);
 
-  // Make this host's guard reachable by OUTSIDE discard paths (drawer toggle
-  // in HeaderBar/OverflowMenu, session switching in App) — they cannot see
-  // the handle, but they must not silently discard a dirty draft either.
+  // Outside discard paths (drawer toggle, session switch) reach this guard by registry.
   useEffect(() => {
-    registerDirtyEditorGuard(guard);
+    registerDirtyEditorGuard(guard, inProjects);
     return () => unregisterDirtyEditorGuard(guard);
-  }, [guard]);
+  }, [guard, inProjects]);
 
-  // The Office half of the guard alone, for routes that switch the panel's file directly (a chat
-  // file link, a tool card): save an Office edit first, never ask (dirty-editor-guard.ts).
+  // The Office half alone, for routes that switch files directly: save, never ask.
   const officeFlush = useCallback((action: () => void) => {
     const h = handleRef.current;
     if (h?.autosaves && h.editing) { void h.saveEdit().then((ok) => { if (ok) action(); }); return; }

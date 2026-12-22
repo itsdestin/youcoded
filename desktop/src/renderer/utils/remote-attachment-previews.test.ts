@@ -4,7 +4,7 @@ import { rememberAttachmentPreview, attachmentPreviewFor, clearAttachmentPreview
 
 afterEach(() => { clearAttachmentPreviews(); vi.restoreAllMocks(); });
 
-// Card #194: the phone browser previews from its own copy, and holds only a few.
+// The phone browser previews from its own copy, and holds only a few.
 describe('remote attachment previews', () => {
   it('returns the browser copy for a remembered path and nothing for any other', () => {
     URL.createObjectURL = vi.fn(() => 'blob:mine'); URL.revokeObjectURL = vi.fn();

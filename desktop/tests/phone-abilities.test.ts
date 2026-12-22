@@ -1,6 +1,5 @@
-// phone-abilities.test.ts — the phone abilities Destin approved on 2026-09-30 / 2026-09-11 (one-core R6-1).
-// Each one was a refusal; each test shows the refusal is GONE (the handler runs for a phone). tests/phone-open-set.test.ts pins that
-// nothing ELSE opened. The instruction-file read gets the most care: it reads a file off the computer, so the phone deny list applies.
+// Phone abilities that are open to a phone (the handler runs for it); tests/phone-open-set.test.ts pins
+// that nothing ELSE is. The instruction-file read reads off the computer, so the phone deny list applies.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -49,7 +48,7 @@ describe('the theme marketplace from a phone: browse, install, remove, update an
     expect(out.payload).toEqual({ prUrl: 'https://x/pr/1', prNumber: 1 });
     expect(t.publishTheme).toHaveBeenCalledTimes(1);
     expect(t.publishTheme.mock.calls[0]).toEqual(['golden']);
-    // The state read the Publish sheet needs (already open for review, published, ready) answers too, so the phone shows what the computer shows.
+    // The Publish sheet's state read answers too, so the phone shows what the computer shows.
     expect(await phone('theme-marketplace:resolve-publish-state', { slug: 'golden' })).toEqual({ reply: true, payload: { kind: 'draft' } });
   });
   it('the real provider refuses every slug that is not a plain name, and a theme that is not already on the computer, for a publish from a phone', async () => {
@@ -90,31 +89,24 @@ describe('skills:update from a phone', () => {
   });
 });
 
-describe('rate, vote, comment, report and the install count from a phone, as the owner', () => {
-  it('the write channels reach the owner\'s signed-in client; config, cache and the file viewer stay refused', async () => {
+describe('vote, comment and the install count from a phone, as the owner', () => {
+  it('the write channels reach the owner\'s signed-in client; config and the file viewer stay refused', async () => {
     const client: any = {
-      postRating: vi.fn(async () => ({ ok: true })), deleteRating: vi.fn(async () => ({ ok: true })),
       setThumb: vi.fn(async () => ({ vote: 1, thumbs_up: 3, thumbs_down: 0, extra: 'dropped' })), getThumb: vi.fn(async () => ({ vote: 0, thumbs_up: 3, thumbs_down: 0 })),
       postComment: vi.fn(async () => ({ id: 'c1', hidden: false, leak: 'x' })), toggleThemeLike: vi.fn(async () => ({ liked: true })),
-      postReport: vi.fn(async () => ({ ok: true })), postInstall: vi.fn(async () => ({ ok: true })),
+      postInstall: vi.fn(async () => ({ ok: true })),
     };
     bindAccountDeps({ store: {} as any, client, installedSkillSource: null });
-    expect(await phone('marketplace:rate', { pluginId: 'p', rating: 5 })).toMatchObject({ reply: true });
-    expect(client.postRating).toHaveBeenCalledWith({ pluginId: 'p', rating: 5 });
-    await phone('marketplace:rate:delete', { pluginId: 'p' });
-    expect(client.deleteRating).toHaveBeenCalledWith('p');
     expect(await phone('marketplace:thumb', { plugin_id: 'p', value: 1 })).toMatchObject({ reply: true });
     expect(await phone('marketplace:thumb:get', { plugin_id: 'p' })).toMatchObject({ reply: true });
     expect(await phone('marketplace:comment', { plugin_id: 'p', body: 'nice' })).toMatchObject({ reply: true });
     expect(client.postComment).toHaveBeenCalled();
     await phone('marketplace:theme:like', { themeId: 't' });
     expect(client.toggleThemeLike).toHaveBeenCalledWith('t');
-    // R6-3: the Report button and the install count (the old refusals are gone)
-    expect(await phone('marketplace:report', { rating_user_id: 'u', rating_plugin_id: 'p', reason: 'spam' })).toMatchObject({ reply: true });
-    expect(client.postReport).toHaveBeenCalledWith({ rating_user_id: 'u', rating_plugin_id: 'p', reason: 'spam' });
+    // The install count
     expect(await phone('marketplace:install', { pluginId: 'p' })).toMatchObject({ reply: true });
     expect(client.postInstall).toHaveBeenCalledWith('p');
-    for (const name of ['marketplace:invalidate-cache', 'marketplace:read-component']) {
+    for (const name of ['marketplace:read-component']) {
       expect(await phone(name, {}), name).toEqual(refusalOf(name));
     }
   });
@@ -245,7 +237,7 @@ describe('the instruction-file read for a phone (answer 9), under the R3-SEC pho
     it('only a regular file up to 1 MB: a named pipe and an oversize file are refused', async () => {
       const big = tmp(); mkSkill(big, 'mine', 'x'.repeat(1024 * 1024 + 1));
       expect(((await ask('skill', ctxFor({ s1: big }), 's1', 'mine')) as any).payload).toEqual({ error: 'too-large' });
-      // A named pipe: the computer's skill scan no longer opens it (it used to hang here), and the phone's own read refuses it.
+      // A named pipe: the skill scan must not open it (it would hang), and the phone's read refuses it.
       if (process.platform !== 'win32') {
         const pdir = tmp(); const psd = mkSkill(pdir);
         fs.rmSync(path.join(psd, 'SKILL.md'));
@@ -342,6 +334,120 @@ describe('native sessions from a phone: remote access is identical to the deskto
   });
   it('only that one capability changed in the handshake', () => {
     const c: any = authOkMessage({ deviceId: 'd' }).capabilities;
-    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, terminalScreenRead: false, buddy: false, projectWrites: false, contentSearch: false, sessionRecord: true, nativeSessions: true });
+    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, buddy: false, projectWrites: false, contentSearch: false, sessionRecord: true, nativeSessions: true });
+  });
+});
+
+describe('Antigravity from a phone: it may read the sign-in status and refresh the usage figures, nothing else', () => {
+  const agy = (state = 'signed-in') => ({
+    account: { status: vi.fn(async (_refresh?: boolean) => ({ state })), willCheck: () => true, signIn: vi.fn(), signOut: vi.fn(), cancelSignIn: vi.fn() },
+    refreshUsage: vi.fn(async () => ({ fiveHour: { usedPercent: 40 } })),
+    reporterPlugin: { status: vi.fn(), install: vi.fn(), remove: vi.fn() },
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('the status answers a phone with the computer\'s reading', async () => {
+    const a = agy();
+    expect(await phone('antigravity:status', undefined, phoneCtx({ runtime: { agy: a } }))).toEqual({ reply: true, payload: { state: 'signed-in' } });
+  });
+
+  it('a phone asking Antigravity afresh does so at most once a minute; in between it gets the last reading', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+    const a = agy();
+    const ctx = phoneCtx({ runtime: { agy: a } });
+    await phone('antigravity:status', { refresh: true }, ctx);
+    await phone('antigravity:status', { refresh: true }, ctx);
+    expect(a.account.status.mock.calls.map((c) => c[0])).toEqual([true, false]);
+    vi.setSystemTime(new Date('2026-12-18T10:01:01Z'));
+    await phone('antigravity:status', { refresh: true }, ctx);
+    expect(a.account.status.mock.calls.map((c) => c[0])).toEqual([true, false, true]);
+  });
+
+  it('a fresh ask that Antigravity skips (a sign-in under way) does not use up the phone\'s minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-18T11:00:00Z'));
+    const a = agy();
+    let checks = 0;
+    let signingIn = true;
+    a.account.status.mockImplementation(async (refresh?: boolean) => { if (refresh && !signingIn) checks += 1; return { state: 'signed-in' }; });
+    a.account.willCheck = () => !signingIn;
+    const ctx = phoneCtx({ runtime: { agy: a } });
+    await phone('antigravity:status', { refresh: true }, ctx); // skipped: the sign-in is still open
+    signingIn = false;
+    await phone('antigravity:status', { refresh: true }, ctx); // a few seconds later: this one checks
+    expect(checks).toBe(1);
+  });
+
+  it('the usage refresh answers a phone with the newer figures', async () => {
+    const a = agy();
+    expect(await phone('provider:agy-refresh-usage', undefined, phoneCtx({ runtime: { agy: a } }))).toEqual({ reply: true, payload: { fiveHour: { usedPercent: 40 } } });
+    // WHY (grader G3): a phone is answered with the last numbers inside the minute rather than waiting it out; the computer's window waits.
+    expect(a.refreshUsage).toHaveBeenCalledWith({ waitForMinute: false });
+  });
+
+  it('signing in, cancelling, signing out and the plugin stay refused, and never run', async () => {
+    const a = agy();
+    const ctx = phoneCtx({ runtime: { agy: a } });
+    for (const name of ['antigravity:sign-in', 'antigravity:cancel-sign-in', 'antigravity:sign-out']) expect(await phone(name, undefined, ctx)).toEqual({ reply: true, payload: false });
+    for (const name of ['antigravity:plugin-status', 'antigravity:plugin-install', 'antigravity:plugin-remove']) expect((await phone(name, undefined, ctx) as any).reply).toBe(true);
+    expect(a.account.signIn).not.toHaveBeenCalled();
+    expect(a.account.signOut).not.toHaveBeenCalled();
+    expect(a.account.cancelSignIn).not.toHaveBeenCalled();
+    expect(a.reporterPlugin.status).not.toHaveBeenCalled();
+    expect(a.reporterPlugin.install).not.toHaveBeenCalled();
+    expect(a.reporterPlugin.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe('an Antigravity chat’s rows, read for a phone and the computer from the chat’s own record', () => {
+  const made: string[] = [];
+  const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ctx-')); made.push(d); return d; };
+  afterEach(() => { for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+  // WHY a native host that throws: an Antigravity chat must never fall into the native host's (or Claude's) lookup.
+  const nativeHost = new Proxy({}, { get: (_t, name) => { throw new Error(`the native host must not be touched: ${String(name)}`); } });
+  const agyFor = (files: Record<string, string>) => ({ contextFile: vi.fn((sessionId: string, _kind: string, id?: string) => (sessionId === 'agy-1' ? files[id ?? ''] ?? null : undefined)) });
+  const ask = (ctx: any, id?: string, kind = 'project') => phone('native:session-context-text', { sessionId: 'agy-1', kind, id }, ctx);
+
+  it('a file the record names is read whole, the same on both doors', async () => {
+    const dir = tmp();
+    const file = path.join(dir, 'GEMINI.md');
+    fs.writeFileSync(file, 'answer briefly');
+    const runtime = { nativeHost, agy: agyFor({ [file]: file }) };
+    const out: any = await ask(phoneCtx({ runtime, remote: { sessionCwd: () => dir } }), file);
+    expect(out.payload).toEqual({ path: file, text: 'answer briefly', full: 'answer briefly', truncated: false });
+    const desk = await findChannel('native:session-context-text')!.handler({ sessionId: 'agy-1', kind: 'project', id: file }, { door: 'desktop', runtime, broadcast: vi.fn(), desktop: { sessionManager: { getSession: () => ({ cwd: dir }) } } } as any);
+    expect(desk).toEqual(out.payload);
+  });
+
+  it('a path the record does not name is not read, and a named file that is really a link to a key stays on the computer', async () => {
+    const dir = tmp();
+    const key = path.join(tmp(), 'id_rsa');
+    fs.writeFileSync(key, '-----BEGIN PRIVATE KEY-----');
+    const link = path.join(dir, 'AGENTS.md');
+    fs.symlinkSync(key, link);
+    const runtime = { nativeHost, agy: agyFor({ [link]: link }) };
+    const ctx = phoneCtx({ runtime, remote: { sessionCwd: () => dir } });
+    expect(((await ask(ctx, key)) as any).payload).toEqual({ error: 'not-found' });
+    const linked: any = await ask(ctx, link);
+    expect(JSON.stringify(linked)).not.toContain('PRIVATE KEY');
+    expect(linked.payload).toEqual({ error: 'kept-on-computer' });
+  });
+
+  it('a closed or failed Antigravity chat never reads ~/.claude: its rows answer "not found" on both doors', async () => {
+    const home = tmp();
+    fs.mkdirSync(path.join(home, '.claude'));
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'CLAUDE GLOBAL RULES');
+    fs.writeFileSync(path.join(home, 'CLAUDE.md'), 'CLAUDE PROJECT RULES');
+    vi.stubEnv('HOME', home); vi.stubEnv('USERPROFILE', home);
+    // What AgyManager answers for an Antigravity chat it no longer runs: null (asynchronously), never undefined.
+    const runtime = { nativeHost, agy: { contextFile: vi.fn(async () => null) } };
+    for (const kind of ['user', 'project', 'skill']) {
+      const out: any = await ask(phoneCtx({ runtime, remote: { sessionCwd: () => home } }), path.join(home, '.gemini', 'GEMINI.md'), kind);
+      expect(out.payload, kind).toEqual({ error: 'not-found' });
+      const desk = await findChannel('native:session-context-text')!.handler({ sessionId: 'agy-1', kind, id: 'x' }, { door: 'desktop', runtime, broadcast: vi.fn(), desktop: { sessionManager: { getSession: () => ({ cwd: home }) } } } as any);
+      expect(JSON.stringify(desk), kind).not.toContain('CLAUDE');
+      expect(desk, kind).toEqual({ error: 'not-found' });
+    }
   });
 });

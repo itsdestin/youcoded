@@ -1,20 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { BackgroundStatusTracker, describeAsk, statusText } from '../src/main/background-status';
+import { backgroundStatus, describeAsk, describeWait, statusText } from '../src/main/background-status';
 import type { SessionSummary } from '../src/shared/session-summary-types';
 
 const sum = (o: Partial<SessionSummary> = {}): SessionSummary =>
   ({ working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ...o });
 
-function make() {
-  const t = new BackgroundStatusTracker();
-  let foreground = false;
-  let watching = new Set<string>();
-  const run = (summaries: Record<string, SessionSummary>) => t.update({
-    summaries, foreground, watched: (id) => watching.has(id),
-    nameOf: (id) => `Name ${id}`, askTextOf: () => 'Wants to run: ls',
-  });
-  return { run, setForeground: (v: boolean) => { foreground = v; }, watch: (...ids: string[]) => { watching = new Set(ids); } };
-}
+const run = (summaries: Record<string, SessionSummary>) => backgroundStatus({ summaries, nameOf: (id) => `Name ${id}`, askTextOf: () => 'Wants to run: ls' });
 
 describe('statusText', () => {
   it('shows only non-zero parts, or Ready', () => {
@@ -24,47 +15,30 @@ describe('statusText', () => {
   });
 });
 
-describe('BackgroundStatusTracker', () => {
-  it('counts working and waiting sessions, and lists who needs you', () => {
-    const m = make();
-    const s = m.run({ a: sum({ working: true }), b: sum({ working: true, awaitingCount: 1 }), c: sum() });
+describe('the phone notification counts', () => {
+  it('working and waiting sessions, and who needs you', () => {
+    const s = run({ a: sum({ working: true }), b: sum({ working: true, awaitingCount: 1 }), c: sum() });
     expect(s).toMatchObject({ working: 1, waiting: 1, done: 0, text: '1 working · 1 waiting for you' });
     expect(s.needs).toEqual([{ sessionId: 'b', name: 'Name b', text: 'Wants to run: ls' }]);
   });
 
-  it('marks a session done when its turn ends off screen, and clears it when looked at', () => {
-    const m = make();
-    m.run({ a: sum({ working: true }) });
-    expect(m.run({ a: sum() }).text).toBe('1 done');
-    m.setForeground(true); m.watch('a');
-    expect(m.run({ a: sum() }).text).toBe('Ready');
+  it('"done" is exactly the conversations with a blue light', () => {
+    expect(run({ a: sum({ ready: true }), b: sum(), c: sum({ ready: true, working: true }) })).toMatchObject({ done: 1, working: 1 });
   });
 
-  it('does not mark done a session you are watching on screen, or one that is just idle', () => {
-    const m = make();
-    m.setForeground(true); m.watch('a');
-    m.run({ a: sum({ working: true }), b: sum() });
-    expect(m.run({ a: sum(), b: sum() }).done).toBe(0);
+  it('a reply with something still running counts as working', () => {
+    expect(run({ a: sum({ holding: true }) }).text).toBe('1 working');
   });
+});
 
-  it('app on screen but a different session watched: still done', () => {
-    const m = make();
-    m.setForeground(true); m.watch('b');
-    m.run({ a: sum({ working: true }), b: sum() });
-    expect(m.run({ a: sum(), b: sum() }).done).toBe(1);
-  });
-
-  it('a new turn or a closed session clears done', () => {
-    const m = make();
-    m.run({ a: sum({ working: true }), b: sum({ working: true }) });
-    expect(m.run({ a: sum(), b: sum() }).done).toBe(2);
-    expect(m.run({ a: sum({ working: true }) }).done).toBe(0);
-  });
-
-  it('answering clears the needs-you entry', () => {
-    const m = make();
-    expect(m.run({ a: sum({ awaitingCount: 1 }) }).needs).toHaveLength(1);
-    expect(m.run({ a: sum() }).needs).toHaveLength(0);
+describe('what a waiting conversation wants', () => {
+  it('never says approval when there is nothing to approve', () => {
+    expect(describeWait(undefined, sum({ awaitingCount: 1, haltedCount: 1, note: 'Needs your answer' }))).toBe('Needs your answer');
+    expect(describeWait(undefined, sum({ awaitingCount: 1, haltedCount: 1 }))).toBe('Waiting for you');
+    expect(describeWait(undefined, sum({ awaitingCount: 1 }))).toBe('Waiting for your password');
+    expect(describeWait(undefined, sum({ attention: 'stalled', note: 'Draft ready' }))).toBe('Waiting for you');
+    expect(run({ a: sum({ working: true, attention: 'stalled' }) })).toMatchObject({ working: 0, waiting: 1 });
+    expect(describeWait({ payload: { tool_name: 'Bash', tool_input: { command: 'ls' } } }, sum({ awaitingCount: 2, haltedCount: 1 }))).toBe('Wants to run: ls');
   });
 });
 

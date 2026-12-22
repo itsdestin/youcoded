@@ -41,7 +41,7 @@ import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/perso
 import { rewriteOlderPersonalHistory } from './personal-history';
 import { freeBytesNear } from './fetch-place';
 import { formatMbWhole } from '../../../shared/format-bytes';
-import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE, isLinked } from './store-share';
+import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
@@ -207,7 +207,6 @@ export class MeshProject {
   /** When each peer last asked us to send again (rate limit for onWant). */
   private readonly lastResend = new Map<string, number>();
   private readonly warnedOutgoing = new Set<string>();
-  private viewHead: string | null | undefined;
   readonly stats = { bundlesSent: 0, bundleBytes: 0, imports: 0, parked: 0, rejected: 0, unknownProject: 0 };
 
   constructor(readonly o: ProjectOptions) {
@@ -590,7 +589,6 @@ export class MeshProject {
    *  (they stay in history), copies that stopped being duplicates are written, and secrets and hidden copies are marked skip-worktree so
    *  the next `add -A` neither records their absence as a deletion nor picks up this device's own version (change 4; design "secrets rule"). */
   private async syncView(prev: string | null, cur: string | null): Promise<void> {
-    this.viewHead = cur;
     if (!cur) return;
     const curEntries = await this.entriesOf(cur);
     const prevEntries = await this.entriesOf(prev);
@@ -765,7 +763,6 @@ export class MeshProject {
     this.o.crash?.('apply:after-index');
     await this.sgit.run(['update-ref', 'refs/heads/main', to, from ?? '0000000000000000000000000000000000000000']);
     this.o.crash?.('apply:after-ref');
-    this.viewHead = undefined;
     await this.syncView(from, to);
     await this.verifyFolder(new Set([...keptLocal, ...copies, ...withheld]), new Set(hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))));
     await fs.promises.rm(this.journalFile(), { force: true });
@@ -807,7 +804,7 @@ export class MeshProject {
     await this.finishApply(from, to);
     return true;
   }
-  private async syncViewFresh(from: string | null, to: string): Promise<void> { this.viewHead = undefined; await this.syncView(from, to); }
+  private async syncViewFresh(from: string | null, to: string): Promise<void> { await this.syncView(from, to); }
   /** Public: finish any interrupted update now. */
   recover(): Promise<boolean> { return this.serial(() => this.recoverLocked()); }
 
@@ -1685,6 +1682,6 @@ export class MeshProject {
   }
 
   /** Forget remembered answers (after the hidden history was repaired). */
-  resetCaches(): void { this.hist.reset(); this.scanCache.clear(); this.ownScan.clear(); this.viewHead = undefined; this.emptyTreeMade = false; this.published = null; this.mrSig = ''; }
+  resetCaches(): void { this.hist.reset(); this.scanCache.clear(); this.ownScan.clear(); this.emptyTreeMade = false; this.published = null; this.mrSig = ''; }
 }
 

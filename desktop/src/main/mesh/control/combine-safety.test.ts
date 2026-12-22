@@ -251,7 +251,7 @@ describe('F4: an absorbed copy is hidden only while the winner still contains it
   it('the longer copy\'s device later claims a SHORTER copy (restored from an old backup): the verdict is void, the chat is `checking`, nothing stays hidden by a stale verdict', async () => {
     const u = L.user('q'); const a1 = L.assistantText('r');
     const lng = await device(A, [u, a1, L.user('q2'), L.assistantText('r2')]); const sht = await device(B, [u, a1]);
-    const l = new Log(); const cl = await claim(l, lng); const cs = await claim(l, sht); await settle(l, [lng, sht]);
+    const l = new Log(); await claim(l, lng); const cs = await claim(l, sht); await settle(l, [lng, sht]);
     expect(decide(CHAT, l.all, R).status[cs.idHex]).toBe('loser');
     // A's copy is restored from an old backup holding only the first exchange: a fresh claim for what it really holds now
     const restored = await device(A, [u]);

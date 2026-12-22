@@ -1,38 +1,10 @@
 #!/usr/bin/env node
-// check-popup-drift.mjs — does the app still tell, on a new Claude Code
-// release, when a pop-up holds the keyboard and when the message box is live?
-//
-// WHY: the app refuses a chat send (and holds back its lost-message Enter)
-// whenever something other than Claude Code's message box has the keyboard —
-// read from the SHAPE of the screen (src/shared/cc-input-focus.ts),
-// so new pop-ups need no code change. What CAN break it is Claude Code
-// redrawing that shape: a restyled message box would make every screen look
-// like a pop-up (every send refused), a new mode that keeps a box but steals
-// the keyboard (like the agents view) would slip through. This names either
-// the day the release ships instead of when a user gets stuck.
-//
-// It re-records every free scenario in popup-scenarios.mjs (classic and
-// fullscreen renderer, YouCoded's status line; busy states from the local
-// stand-in API — no account, no cost) against the chosen Claude Code, then:
-//   1. a scenario that no longer reaches its expected screen is reported —
-//      Claude Code changed how it behaves there;
-//   2. the fresh captures are scored by the app's own detector
-//      (tests/popup-detector-bench.test.ts) — any miss or false alarm fails;
-//   3. they are replayed through the app's prompt detector with simulated
-//      hook timing (tests/popup-corpus-replay.test.tsx) — cards must not
-//      duplicate hook cards or appear with no pop-up;
-//   4. the release's dialog titles are listed against the saved inventory —
-//      NEW titles are reported (not a failure: the detector does not need
-//      names), so a person can look at what Claude Code started asking.
-//
-// Usage (from youcoded/desktop):
-//   node test-conpty/check-popup-drift.mjs                  # the `claude` on PATH
-//   node test-conpty/check-popup-drift.mjs --latest         # npm's latest @anthropic-ai/claude-code
-//     [--claude /path/to/claude] [--only a,b] [--jobs 4]
-//     [--save]   after a reviewed update: replace the saved captures (free
-//                scenarios only — real-model ones keep their old capture) and
-//                the saved title inventory with the fresh ones
-// Exit 1 = something the app depends on changed (or a capture failed); 2 = the check crashed.
+// Can the app still tell a pop-up from the message box on a new Claude Code? It reads the screen's
+// shape (cc-input-focus.ts), so a redrawn box would refuse every send. Re-records the free scenarios,
+// scores them with the app's detector and prompt replay, and lists new dialog titles.
+//   node test-conpty/check-popup-drift.mjs [--latest] [--claude <bin>] [--only a,b] [--jobs 4]
+//     [--save]  after review: replace the saved free captures and title inventory
+// Exit 0 fine; 1 users may be affected; 2 crashed; 3 scenarios untested but every screen read right.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,11 +24,7 @@ const argv = process.argv.slice(2);
 const has = (f) => argv.includes(`--${f}`);
 const get = (f) => { const i = argv.indexOf(`--${f}`); return i < 0 ? undefined : argv[i + 1]; };
 
-/**
- * The file that holds Claude Code's program text: the native binary `claude`
- * resolves to, or (for an npm install whose `claude` is a small launcher) the
- * largest file in its package.
- */
+/** The file holding Claude Code's program text: the binary, or the package's largest file. */
 function programFile(claudeBin) {
   const real = fs.realpathSync(claudeBin);
   if (fs.statSync(real).size > 5_000_000) return real;
@@ -75,11 +43,7 @@ function programFile(claudeBin) {
   return best?.p ?? null;
 }
 
-/**
- * Dialog titles in Claude Code's program text — every `title:"…"` a
- * component is given. Heuristic (it reads minified code), so it only feeds a
- * "new titles" NOTE, never the verdict.
- */
+/** Titles from minified code: heuristic, so it only adds a note, never the verdict. */
 export function dialogTitles(file) {
   if (!file) return [];
   const text = fs.readFileSync(file).toString('latin1');
@@ -89,6 +53,13 @@ export function dialogTitles(file) {
     if (/[A-Za-z]{3,}/.test(t) && /\s|\?/.test(t)) out.add(t);
   }
   return [...out].sort();
+}
+
+/** 3 is apart from 1 so a scenario that stopped reaching its pop-up does not alert as broken sends. */
+export function exitCodeFor({ failed, total, appWrong }) {
+  if (appWrong || (total > 0 && failed.length === total)) return 1;
+  if (failed.some((r) => /message box never appeared/.test(r.error))) return 1;
+  return failed.length ? 3 : 0;
 }
 
 async function capture(scenarios, { claudeBin, ccVersion, outDir, jobs }) {
@@ -184,10 +155,7 @@ async function main() {
     say(`Saved ${results.length - failed.length} fresh captures to tests/fixtures/popup-corpus/ and the title inventory.`);
   }
 
-  // Two different findings, worded apart so the report never overstates:
-  // the app's detector or cards got a fresh screen WRONG (users affected), or a
-  // scenario no longer reached its screen (Claude Code reworded/reshaped it —
-  // that situation went untested until the scenario is updated).
+  // Worded apart: a screen read WRONG affects users; a scenario that stopped reaching it is untested.
   const appWrong = !bench.ok || !replay.ok;
   const bad = failed.length || appWrong;
   say('');
@@ -203,10 +171,9 @@ async function main() {
   await removeTempTree(outDir);
   await removeTempTree(scoreDir);
   if (tempInstall) await removeTempTree(tempInstall.dir);
-  process.exit(bad ? 1 : 0);
+  process.exit(exitCodeFor({ failed, total: results.length, appWrong }));
 }
 
-// WHY exit 2 on a crash (2026-11-19, Destin: alerts must tell a broken CHECK apart from a broken Claude Code): an
-// uncaught error would exit 1, the code for "users are affected", and send the wrong phone alert.
+// Exit 2 on a crash: 1 means "users affected" and would send the wrong alert.
 const crashed = (e) => { console.error(e); process.exit(2); };
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) await main().catch(crashed);

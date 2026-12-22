@@ -98,13 +98,7 @@ describe('trackedArtifacts', () => {
     expect(trackedArtifacts(arts, [], [], ROOT).map((a: any) => a.id)).toEqual(['in']);
   });
 
-  // The 2026-07-23 flip's version of this test asserted exclude still hid an
-  // external that would OTHERWISE have been visible via edit history alone
-  // (the flipped rule 4). That premise is gone on revert: rule 4 now hides any
-  // external without a pin regardless of exclude, so 'keep' below is hidden
-  // too — exclude has no independent effect on an unpinned external, only on
-  // internal files (see 'hides excluded internal files...' above) or on a
-  // pinned external it does NOT also include (rule 1 still wins if it does).
+  // An external record with no pin is hidden whether or not it is excluded.
   it('hides both an excluded and a non-excluded external with no pin (rule 4 default)', () => {
     const arts = [
       { kind: 'external', path: 'noisy.md', absolutePath: 'c:/temp/noisy.md', versions: [edit], id: 'noisy' },

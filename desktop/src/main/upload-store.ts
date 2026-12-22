@@ -1,10 +1,5 @@
-// upload-store.ts — where a phone's attached files land on the computer, how big one may be, and the sweep that
-// clears old ones.
-//
-// WHY (2026-10-01 one-core R3-SEC): file:upload accepted anything the socket would carry (50 MB) with no cap of its own,
-// and the only cleanup was an hourly timer that never ran in an app that restarts more than hourly. The folder is
-// the computer's temp folder, never a project, so this is the only place that writes into it and the only one that
-// deletes from it.
+// Where a phone's attached files land, how big they may be, and the old-file sweep. The folder is in the OS
+// temp folder, never inside a project.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -15,21 +10,12 @@ import { clampUploadName } from '../shared/upload-name';
 const UPLOAD_DIR_NAME = 'claude-desktop-uploads';
 export const uploadDir = (): string => path.join(os.tmpdir(), UPLOAD_DIR_NAME);
 
-/**
- * The largest file a phone may attach. 25 MB: a phone photo is 2 to 12 MB and a scanned multi-page PDF a few more,
- * so this covers what people attach; it also keeps the base64 form (a third bigger, ~33 MB) inside the socket's
- * 50 MB frame limit with room to spare, and stops one tap from putting a video's worth of data in the computer's
- * temp folder and in memory at once.
- */
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** Largest phone attachment (shared/upload-limits.ts, which the phone's page also checks). Keeps the base64
+ *  form inside the socket's frame limit. */
+import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
+export { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE };
 
-/** The phone-facing sentence when a file is over the cap. */
-export const UPLOAD_TOO_LARGE_SENTENCE = 'That file is over 25 MB, the most a phone can send to the computer. Attach a smaller one.';
-
-/**
- * The most the whole upload folder may hold. WHY (2026-10-01 one-core R3-SEC review): the per-file cap alone let a phone fill
- * the computer's disk 25 MB at a time, with files kept an hour. 200 MB is eight maximum files or dozens of photos.
- */
+/** Cap on the whole folder, so per-file uploads cannot fill the disk. */
 export const MAX_UPLOAD_FOLDER_BYTES = 200 * 1024 * 1024;
 export const UPLOAD_FOLDER_FULL_SENTENCE = 'The computer’s space for attachments is full right now. Try again in a little while, or attach fewer files.';
 
@@ -43,7 +29,6 @@ async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
   return total;
 }
 
-/** An upload is deleted once it is this old. Unchanged from the hourly timer this replaces. */
 const UPLOAD_MAX_AGE_MS = 3600_000;
 
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */

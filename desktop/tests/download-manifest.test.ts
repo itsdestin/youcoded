@@ -73,8 +73,7 @@ describe('download manifest', () => {
   });
 });
 
-// The manifest OUTLIVES the download (2026-09-05). Presence used to mean
-// "unfinished"; completedAt is the test now, and these pin it.
+// The manifest OUTLIVES the download: `completedAt`, not its presence, says whether it finished.
 describe('a manifest that outlives its download', () => {
   const FIRST = 'M-UD-Q4_K_XL-00001-of-00002.gguf';
 

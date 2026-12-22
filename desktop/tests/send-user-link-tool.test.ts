@@ -1,10 +1,5 @@
-// SendUserLink — the link mirror of SendUserFile (spec 2026-09-02, slice A).
-// Stateless: validates URLs, reports, and leaves the one-open-per-reply rule
-// to the renderer (deliverable-auto-open.ts, which today stays file-only — the
-// card renders links, the auto-open rule does not open browser tabs
-// uninvited). Errors name every bad URL WITH its reason — an unsupported
-// scheme failing as "not a URL" would be a lie
-// (docs/error-message-standards.md).
+// SendUserLink, the link mirror of SendUserFile: validates URLs and reports; auto-open stays file-only so
+// no browser tab opens uninvited. Errors name every bad URL with its reason.
 import { describe, it, expect } from 'vitest';
 import { SendUserLinkTool } from '../src/main/harness/tools/send-user-link';
 import type { ToolContext } from '../src/main/harness/tools/types';

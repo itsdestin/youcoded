@@ -17,8 +17,6 @@ let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 
 const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); await world.devs[n].link.stop(); await world.devs[n].store.close(); };
-const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
-const listedLines = async (world: World, n: string): Promise<Set<string>> => { const out = new Set<string>(); for (const v of world.devs[n].rep.versions()) for (const l of await world.readAll(n, v).catch(() => [])) out.add(l.toString()); return out; };
 
 describe('a status is never built from a read that failed', () => {
   it('when the store cannot read the copy at the moment of the question, the answer names that (stuck) instead of reading zero lines and carrying on', async () => {
@@ -112,7 +110,6 @@ describe('a writer whose own record is ahead of its restored store', () => {
 });
 
 describe('catching up on many small versions', () => {
-  const KS = ['store', 'replicator', 'witness'];
   const forks = async (world: World, V: Buffer, n: number): Promise<Buffer[]> => {
     const local = (await world.localOf('A', V)) as Buffer; const hp = (await world.devs.A.store.hashAt(local, 0, 2)) as string; const out: Buffer[] = [];
     for (let i = 0; i < n; i++) {

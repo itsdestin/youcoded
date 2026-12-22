@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Final review F34: when the GitHub repo was created but saving the backup then failed, Try again
-// created the same repo again — GitHub refuses a name that already exists, and the raw error showed
-// for a repo that was already the person's. Try again reuses the repo this wizard made.
-import React from 'react';
+// Repo created but saving the backup failed: Try again must reuse that repo, because GitHub
+// refuses a name that exists.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import SyncSetupWizard from '../src/renderer/components/SyncSetupWizard';

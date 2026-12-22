@@ -1,18 +1,10 @@
-// Phone tabs (2026-12-10). Destin: "add a "sessions" tab at the bottom, so the main 4 options would be sessions projects
-// pages settings, then make the whole thing a drawer of sorts that i can swipe upwards to access games and my pinned
-// pages"; "clicking any of the bottom buttons ... seems to make the whole screen like flicker/reset breifly before the
-// new page slides in".
-//
-// WHY one navigator: the bar is drawn by five screens (the ☰ menu, Projects, Pages, Settings, Games), but which screens
-// are open lives in three places (App's settingsOpen, the artifact store, the game store). App registers the one
-// function that closes every other screen and opens the chosen one, in the same render, so there is never a frame with
-// no screen (the chat showing through was the flicker).
-//
-// WHY no slide between tabs: a tab bar swaps in place, the way phone apps' tab bars do. A tab switch marks the page for
-// one moment (`data-phone-tab`), and globals.css turns off the menu's, the screens' and Settings' slides while it is set.
-// The slides stay for what is not a tab switch: ☰ from the chat, and ✕ back to it.
+// Phone tabs: one navigator for the bar drawn by five screens, whose open state lives in three places. App
+// registers the one function that closes the others and opens the chosen one in the same render, so the chat
+// never shows through. A tab swaps in place: `data-phone-tab` turns the slides off for that moment
+// (globals.css); ☰ from the chat and ✕ back to it still slide.
 
-export type PhoneDest = 'sessions' | 'projects' | 'pages' | 'settings' | 'games' | { page: string };
+/** 'chat': close every screen and show the chat (the swipe that leaves a screen, phone-place-nav usePhonePlaceSwipe). */
+export type PhoneDest = 'chat' | 'sessions' | 'projects' | 'pages' | 'marketplace' | 'settings' | 'games' | { page: string };
 
 let go: ((d: PhoneDest) => void) | null = null;
 /** App registers the navigator while mounted; returns the cleanup. */

@@ -1,14 +1,7 @@
 // @vitest-environment jsdom
-// T14 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §2.2/§2.3): use-quote-marks.ts's highlight layer swapped
-// from the mockup's own `findQuote` substring search onto the real
-// `resolveSelector`, and now computes each comment's `status` ('anchored' /
-// 'detached') at read time instead of leaving it forever `undefined`. These
-// pins exercise exactly the scenarios the design calls out: a repeated
-// phrase resolving to the SAVED copy (not always the first), moved text
-// still anchoring, deleted text going detached without disappearing from the
-// list, cell comments, and that a settled pass reaches a fixed point rather
-// than re-marking forever.
+// use-quote-marks.ts on the real `resolveSelector`: a repeated phrase resolves to the saved
+// copy, moved text still anchors, deleted text goes detached but stays listed, settled passes
+// reach a fixed point.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useQuoteMarks, MAX_ANCHOR_TEXT_CHARS } from '../src/renderer/components/comments/use-quote-marks';
@@ -88,11 +81,8 @@ describe('use-quote-marks — real anchoring (resolveSelector)', () => {
     expect(commentsForPath(path)[0].status).toBe('detached');
   });
 
-  // Comment-box fix (2026-11-22): positions are read before any drawing, and
-  // drawing a highlight cuts its run of text in two — so a second comment on the
-  // words right AFTER an existing highlight in the same run pointed into the
-  // shortened piece and silently got no highlight (and its new-comment box had
-  // nothing to sit under). `locate` now follows each position into its piece.
+  // Drawing a highlight splits its text run, so a second comment later in the same run must
+  // follow its position into the right piece.
   it('two comments in one run of text both get highlights, whatever order they were made in', () => {
     const path = 'test-fixtures/same-run.md';
     const fullText = 'Beta opens on March 10, with the public launch on April 7.';
@@ -214,10 +204,7 @@ describe('use-quote-marks — real anchoring (resolveSelector)', () => {
     const settledStatus = commentsForPath(path)[0].status;
     expect(settledStatus).toBe('anchored');
 
-    // Simulate the store handing down a FRESH array reference each render
-    // (exactly what CommentsMargin/ReadingHighlights's own `visible` useMemo
-    // does on every unrelated store change) — the pass must keep landing on
-    // the SAME status and the SAME single highlight, never oscillate or grow.
+    // A fresh comments array each render must not oscillate or grow.
     for (let i = 0; i < 5; i++) {
       rerender({ comments: commentsForPath(path) });
     }
@@ -225,10 +212,7 @@ describe('use-quote-marks — real anchoring (resolveSelector)', () => {
     expect(result.current.size).toBe(1);
   });
 
-  // F3 (T14 review): past MAX_ANCHOR_TEXT_CHARS this used to leave `status`
-  // unset — indistinguishable from "hasn't been checked yet" and showing
-  // neither a highlight nor T6's "text no longer found" note. 'unchecked' is
-  // the distinct, honest state instead (never claims the text is gone).
+  // Past MAX_ANCHOR_TEXT_CHARS the status is 'unchecked', not unset.
   it('marks a text comment "unchecked" (not silently unset) once the document is past the size bound', () => {
     const path = 'test-fixtures/oversized.md';
     addComment(path, 'needle', 'label', { prefix: '', suffix: '', occurrence: 0 });
@@ -242,13 +226,8 @@ describe('use-quote-marks — real anchoring (resolveSelector)', () => {
     expect(commentsForPath(path)[0].status).toBe('unchecked');
   });
 
-  // F6 (T14 review): a ChatImage placeholder's interaction-state text
-  // ("Image from … · Show") must never enter the text resolveSelector
-  // searches — if it did, this document would have TWO occurrences of
-  // "MARKER" (one inside the skipped button, one in real trailing text), and
-  // an empty prefix/suffix context would tie-break to the EARLIER one
-  // (doc-comments-anchor.ts's own documented tie rule), wrongly landing the
-  // mark inside the button.
+  // A placeholder's interaction text ("Image from … · Show") must not be searched, or an empty
+  // context ties to that earlier "MARKER" inside the button.
   it('excludes an interaction-state placeholder from the text resolveSelector searches', () => {
     const path = 'test-fixtures/placeholder.md';
     addComment(path, 'MARKER', 'label', { prefix: '', suffix: '', occurrence: 0 });
@@ -274,10 +253,7 @@ describe('use-quote-marks — real anchoring (resolveSelector)', () => {
   });
 });
 
-// F4 (T14 review, performance.md rule 5): typing in a comment's own note/
-// reply republishes the WHOLE comments array with a fresh reference — before
-// this fix that alone re-ran the whole-document anchoring pass (markAll's
-// tree walk + one resolveSelector call per comment) on every keystroke.
+// Typing in a note or reply must not re-run the anchoring pass.
 describe('use-quote-marks — typing in a comment does not re-anchor (F4)', () => {
   it('a keystroke that only changes a comment\'s text never re-runs the anchoring pass', () => {
     const path = 'test-fixtures/keystroke.md';

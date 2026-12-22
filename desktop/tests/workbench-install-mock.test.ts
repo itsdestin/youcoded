@@ -4,14 +4,8 @@ import { installMock } from '../src/renderer/dev/workbench/install-mock';
 describe('installMock', () => {
   beforeEach(() => { delete (globalThis as any).window; (globalThis as any).window = {}; });
 
-  // platform.ts writes <html data-platform> synchronously at
-  // module-graph head, keyed off `window.claude` — which the workbench installs
-  // LATER, so the attribute never lands and every
-  // `html[data-platform="electron"]` rule in globals.css silently does nothing.
-  // That made terminal view render without its bottom frame strip and look
-  // exactly like a bug the app had already fixed (PR #196). Measured via CDP:
-  // without this, --bottom-chrome-total computes calc(0px + 0px) and
-  // --terminal-bottom-inset is unset; with it, both resolve to 10px.
+  // platform.ts sets <html data-platform> at module load from `window.claude`, which the
+  // workbench installs later, so the mock must declare it or platform-gated CSS is dead.
   it('declares the electron platform so platform-gated CSS applies', () => {
     const el: any = { dataset: {} };
     (globalThis as any).document = { documentElement: el };

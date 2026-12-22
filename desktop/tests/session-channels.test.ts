@@ -1,8 +1,6 @@
-// The session, session-naming and transcript channels that moved into the channel table (one-core R3-4).
-// The generic checks in channel-table-families.test.ts already prove every entry runs ONE handler for both
-// doors and that no hand-written copy is left behind; the meta / browse / create behaviour is pinned in
-// remote-server.test.ts and ipc-handlers.test.ts. This file pins what those cannot see: who may call
-// what, the two hot channels, and the places the two doors legitimately differ.
+// The session, naming and transcript channels in the channel table: who may call what, the two hot
+// channels and where the two doors differ. One-handler checks are in channel-table-families.test.ts;
+// meta/browse/create behaviour in remote-server.test.ts and ipc-handlers.test.ts.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, registerDesktopChannels, serveRemoteChannel } from '../src/main/ipc/channel-table';
@@ -16,12 +14,12 @@ const FAMILY = /^(session|session-naming|transcript):/;
 const NOT_YET = new Set<string>([
   IPC.SESSION_DETACH_START, IPC.SESSION_DETACH_LIVE,
   IPC.SESSION_DRAG_WINDOW_MOVE, IPC.SESSION_DRAG_STARTED, IPC.SESSION_DRAG_ENDED, IPC.SESSION_DRAG_DROPPED,
-  IPC.SESSION_DRAG_ADOPT, IPC.SESSION_DROP_RESOLVE, IPC.SESSION_FOCUS_REQUEST, IPC.SESSION_SEEN_IN_BUDDY, IPC.SESSION_ATTENTION_SUMMARY,
+  IPC.SESSION_DRAG_ADOPT, IPC.SESSION_DRAG_RELEASE_STUCK, IPC.SESSION_DROP_RESOLVE, IPC.SESSION_FOCUS_REQUEST, IPC.SESSION_SEEN_IN_BUDDY, IPC.SESSION_ATTENTION_SUMMARY,
   IPC.SESSION_OWNERSHIP_ACQUIRED, IPC.SESSION_OWNERSHIP_LOST, IPC.CROSS_WINDOW_CURSOR,
 ]);
 const PUSHES = new Set<string>([
   IPC.SESSION_CREATED, IPC.SESSION_DESTROYED, IPC.SESSION_HANDED_OVER, IPC.SESSION_MOVED, IPC.SESSION_RENAMED, IPC.SESSION_META_CHANGED,
-  IPC.TRANSCRIPT_EVENT, IPC.TRANSCRIPT_SHRINK, IPC.SESSION_REFILL, IPC.SESSION_WATCH_STATE, IPC.SESSION_SUMMARY, IPC.SESSION_LIVE, IPC.SESSION_PERMISSION_MODE,
+  IPC.TRANSCRIPT_EVENT, IPC.SESSION_REFILL, IPC.SESSION_WATCH_STATE, IPC.SESSION_SUMMARY, IPC.SESSION_LIVE, IPC.SESSION_PERMISSION_MODE,
 ]);
 
 const desktopCtx = (extra: any = {}): any => ({ door: 'desktop', runtime: null, broadcast: () => {}, ...extra });
@@ -33,12 +31,12 @@ describe('session channels: what is in the table and who may call it', () => {
   it('every session, naming and transcript request name in the contract has an entry, except the desktop window plumbing left for its own group', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && !NOT_YET.has(v));
-    // 24 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint menu-lock browse history read-meta
+    // 22 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint menu-lock browse
     //      page open unwatch prompt-report set-flag set-tag set-note get-meta reopen-list forget-reopen + 4 naming; a new one must be decided here.
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
     // +1: resume-mode (the Resume screen's Skip permissions switch shows what will happen).
     // +1: note-send-refused (one log line when a press of Send goes nowhere).
-    expect(names.length).toBe(34); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    expect(names.length).toBe(30); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
@@ -63,7 +61,7 @@ describe('session channels: what is in the table and who may call it', () => {
     const def = findChannel('session:set-flag')!;
     expect(def.desktopOnly).toBeFalsy();
     expect(def.remoteAllowed).not.toBe(false);
-    // An unknown flag name reaches the handler's own check, which the refusal used to hide.
+    // An unknown flag name must reach the handler's own check.
     bindSessionOps({ sessionIdMap: new Map(), nativeHost: { isNativeSessionId: () => false } } as any);
     const out: any = await serveRemoteChannel(def, { sessionId: 's', flag: 'bogus', value: true }, phoneCtx);
     expect(out.payload).toEqual({ ok: false, error: 'unknown flag: bogus' });
@@ -235,9 +233,8 @@ describe('a phone-side guard is table policy, not a check buried in a handler', 
   });
 });
 
-// WHY (2026-09-30 one-core R3-5, review F4): the phone's socket opens before registerIpcHandlers binds the
-// session operations. A call that arrives in that window waits for the bind and then runs, instead of being
-// answered "Sessions are not ready yet"; with no bind it ends in that same plain sentence.
+// A phone's call arriving before the session operations are bound waits for the bind, ending in "Sessions
+// are not ready yet" if it never comes.
 describe('a phone call that arrives before the sessions are bound waits for them', () => {
   it('runs once the bind lands, with the real answer', async () => {
     vi.useFakeTimers();
@@ -248,8 +245,7 @@ describe('a phone call that arrives before the sessions are bound waits for them
       expect(await out).toEqual({ reply: true, payload: [{ id: 'a' }] });
     } finally { vi.useRealTimers(); }
   });
-  // WHY (2026-09-30 one-core R3-6, R3-5 review): a request queued during the boot wait whose phone has
-  // disconnected by the time the bind lands must NOT run (a create would make a session nobody asked for).
+  // A request whose phone disconnected during that wait must NOT run.
   it('skips a queued request whose phone disconnected during the wait, and still runs one whose phone stayed', async () => {
     vi.useFakeTimers();
     try {

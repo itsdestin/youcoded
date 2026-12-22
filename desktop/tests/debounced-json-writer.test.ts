@@ -1,6 +1,5 @@
-// The buddy position file is saved by a debounced async writer (2026-10-22 freeze hunt).
-// These pin the three behaviours that could silently regress: a burst makes one write, quitting
-// (flush) saves a pending change immediately, and a write is atomic (no half-file, no temp left).
+// The buddy position file's debounced async writer: a burst makes one write, flush on quit saves a pending
+// change at once, and writes are atomic (no half-file or temp left).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

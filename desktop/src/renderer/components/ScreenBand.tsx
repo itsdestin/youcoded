@@ -1,16 +1,6 @@
-// ScreenBand — the band across the top of a full-screen view (the page view
-// and Project View), so the two read as rooms in one house (Destin,
-// 2026-09-17: "add the same styled frame/header in projects view. we will
-// unify these separate page/menu styles").
-//
-//   ┌ [⚙][▤][▢][pinned…]        ◷ Title            [Esc · Back to chat] [– □ ×] ┐
-//
-// Same height, drag region and window buttons as the app's header; three
-// equal columns so the title is truly centred (it truncates before the clusters do). The left cluster is the app's own
-// destinations — Settings, Pages, Projects and the pinned pages — wired to
-// the same places as in the chat header; `active` lights the one this screen
-// IS. No chat/terminal toggle, files or games here. No border underneath: the
-// framed pane's own edge is the divider (shell deck round 4).
+// The band across a full-screen view (Pages, Projects): same height, drag region, window
+// buttons and destinations as the app header; three equal columns so the title is centred.
+// No border underneath: the framed pane's edge is the divider.
 import React, { useRef } from 'react';
 import { CaptionButtons, MacTrafficLights, ProjectsButton, SettingsGearButton, showCaptionButtons } from './HeaderBar';
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
@@ -23,28 +13,21 @@ export interface ScreenBandProps {
   onToggleSettings: () => void;
   settingsBadge?: boolean;
   settingsDangerBadge?: boolean;
-  /** Which destination this screen is; a focused pinned page lights its own
-   *  pinned button instead (PinnedPageButtons reads that from state). */
-  active: 'pages' | 'projects' | null;
+  /** Which destination this is; a focused pinned page lights its own button instead. */
+  active: 'pages' | 'projects' | 'marketplace' | null;
   title: React.ReactNode;
-  /** The screen's own icon, drawn before the title (decisions "Full-screen
-   *  titles", H-1: "centered, small, with the screen's icon"). */
   icon?: React.ReactNode;
-  /** Back to chat. */
   onBack: () => void;
   backLabel?: string;
-  /** A screen's own control, drawn just before "Back to chat" (Pages on a phone: the
-   *  list ↔ page switch, which used to float over the page's top-left corner). */
+  /** A screen's own control, before "Back to chat". */
   extra?: React.ReactNode;
 }
 
 export function ScreenBand({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, active, title, icon, onBack, backLabel = 'Back to chat', extra }: ScreenBandProps) {
   const headerRef = useRef<HTMLDivElement>(null);
-  // Float chrome only (a no-op elsewhere): the same wallpaper-derived icon tint
-  // as the chat header. The chat's bottom controls are hidden under a screen and
-  // belong to the chat header's own instance, so this one leaves them alone.
+  // Float chrome only: the header's wallpaper icon tint, leaving the chat's bottom controls alone.
   useWallpaperHeaderInk(headerRef, { inkBottom: false });
-  // Phone layout: a place is a page of the ☰ menu, its head at the top and its tile row at the foot (phone-place-nav).
+  // Phone layout: a place is a page of the ☰ menu (phone-place-nav).
   if (usePhonePlaces()) {
     return (
       <>
@@ -56,17 +39,12 @@ export function ScreenBand({ settingsOpen, onToggleSettings, settingsBadge, sett
   return (
     <div
       ref={headerRef}
-      // WHY max-sm:flex / justify-between (with the title and pinned pages hidden below 640px):
-      // at phone width three equal columns could not hold the clusters, and the title, the
-      // icons and "Back to chat" drew over each other. The lit Pages / Projects button still
-      // says where you are; pinned pages stay reachable from Pages.
+      // Below 640px three columns overlap, so the title and pinned pages hide.
       className="header-bar !relative grid grid-cols-3 max-sm:flex max-sm:justify-between items-center h-10 px-2 sm:px-3 shrink-0 select-none"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       <MacTrafficLights headerRef={headerRef} />
-      {/* header-controls-left/-right: class hooks only, so the 'float' chrome
-          style (styles/float-chrome.css) gives these buttons the same floating
-          surface as the chat header's. No other style reads them. */}
+      {/* Class hooks for the 'float' chrome style only (float-chrome.css). */}
       <div className="header-controls-left flex items-center gap-1 sm:gap-2">
         <SettingsGearButton settingsOpen={settingsOpen} onToggleSettings={onToggleSettings} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
         <PagesButton active={active === 'pages'} />
@@ -79,14 +57,8 @@ export function ScreenBand({ settingsOpen, onToggleSettings, settingsBadge, sett
       </div>
       <div className="header-controls-right flex items-center justify-end gap-1 sm:gap-2">
         {extra}
-        {/* WHY the light inset pill again, key first (final-review#FV-6, Destin
-            2026-10-14: "i really don't want esc/back to chat to be filled. it should
-            be a light button like the old version was"). H-5 had made it a filled
-            accent Button; this restores master's quiet pill, which matches the
-            window buttons beside it (shell deck round 5: "should match styling of
-            max/min/exit"), and keeps H-5's one lasting part, the key on the left.
-            At phone width "Esc ·" is dropped (old guide §4.8). The float chrome's
-            wallpaper ink already styles this pill (master shipped it). */}
+        {/* A light inset pill, not a filled button, matching the window buttons; "Esc ·" is dropped
+            at phone width. */}
         <div className="flex bg-inset rounded-md p-0.5">
           <button
             type="button"

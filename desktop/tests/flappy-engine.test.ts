@@ -1,10 +1,4 @@
-// desktop/tests/flappy-engine.test.ts
-//
-// The rules of Flappy (spec §5.1). This suite exists because the engine is the
-// half of the game a screenshot cannot check: whether a pipe is worth exactly
-// one point, whether a crash really ends the run, and whether the same seed
-// really replays the same run. Everything here runs headless — no React, no
-// DOM — which is the whole reason flappy-engine.ts has neither.
+// The rules of Flappy, headless (flappy-engine.ts has no React or DOM): scoring, crashes, seed replay.
 import { describe, it, expect } from 'vitest';
 import {
   createFlappyState, flap, step, hitsAnyPipe, nextPipe, scrollSpeedFor,

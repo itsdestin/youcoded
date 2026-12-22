@@ -3,11 +3,9 @@ import path from 'path';
 import { parse as parseYaml } from 'yaml';
 import { readSource } from './helpers/guard-scope';
 
-// WHY this file exists (Windows signing, 2026-10-01): signing is wired across four
-// files that never import each other — the base electron-builder config, the signing
-// overlay, the build script and two workflows. Each test pins one link whose silent
-// break would either ship an UNSIGNED installer as a release, or make every unsigned
-// build (desktop-ci, local dev, forks) fail by demanding Azure access.
+// Windows signing spans four files that never import each other (builder config, signing
+// overlay, build script, workflows). A silent break ships an UNSIGNED release or makes every
+// unsigned build demand Azure access.
 const DESKTOP = path.join(__dirname, '..');
 const ROOT = path.join(DESKTOP, '..');
 const yaml = (...p: string[]): Record<string, any> => parseYaml(readSource(path.join(...p)));

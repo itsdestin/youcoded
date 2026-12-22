@@ -1,12 +1,12 @@
-// changelog-service.ts — fetches + caches CHANGELOG.md for the UpdatePanel.
-// Cache file: $HOME/.claude/.changelog-cache.json (Electron's app.getPath('home') returns ~/).
-// Cache is keyed on the running app version — invalidates automatically on update install.
+// Fetches and caches CHANGELOG.md for the UpdatePanel. The cache is keyed on the app version,
+// so installing an update invalidates it.
 
 import * as fs from 'fs';
 import * as path from 'path';
 import * as https from 'https';
 import { app } from 'electron';
 import { parseChangelog, ChangelogEntry } from './changelog-parser';
+import { atomicWriteSync } from './atomic-write';
 
 const CHANGELOG_URL = 'https://raw.githubusercontent.com/itsdestin/youcoded/master/CHANGELOG.md';
 const FETCH_TIMEOUT_MS = 10000;
@@ -26,8 +26,6 @@ interface CacheFile {
 }
 
 function cachePath(): string {
-  // ~/.claude/.changelog-cache.json — Electron's app.getPath('home') returns ~/.
-  // Test suite stubs app.getPath('home') with a temp dir.
   return path.join(app.getPath('home'), '.claude', '.changelog-cache.json');
 }
 
@@ -41,29 +39,18 @@ function readCache(): CacheFile | null {
 }
 
 function writeCache(data: CacheFile): void {
-  // Atomic write: dump to a .tmp sibling then rename so a crash mid-write can't
-  // leave a half-written JSON file that readCache would fail to parse.
   try {
-    const finalPath = cachePath();
-    const dir = path.dirname(finalPath);
-    fs.mkdirSync(dir, { recursive: true });
-    // pid-suffixed temp name: two processes sharing ~/.claude must not race the same .tmp
-    const tmp = `${finalPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tmp, finalPath);
+    atomicWriteSync(cachePath(), JSON.stringify(data, null, 2));
   } catch (err) {
-    // Best-effort — a failed cache write shouldn't fail the whole operation,
-    // but surface a diagnostic so silent disk failures are debuggable.
+    // Best-effort: a failed cache write must not fail the fetch.
     console.warn('[changelog-service] cache write failed:', err);
   }
 }
 
-// Bounded redirect depth: protects against redirect loops. 5 hops is well above any real-world chain.
 function fetchRemote(url: string, redirectsLeft = 5): Promise<string> {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'YouCoded' }, timeout: FETCH_TIMEOUT_MS }, (res: any) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
-        // WHY: 303/307/308 are redirects too; before, they fell through and cached an empty body.
         if (redirectsLeft <= 0) { reject(new Error('Too many redirects')); return; }
         const redirect = res.headers?.location;
         if (!redirect) { reject(new Error('Redirect without location')); return; }
@@ -74,8 +61,7 @@ function fetchRemote(url: string, redirectsLeft = 5): Promise<string> {
         reject(new Error(`HTTP ${res.statusCode}`));
         return;
       }
-      // WHY: decoding each chunk separately garbles characters (em dash, emoji) split
-      // across chunks; collect raw bytes and decode once at the end.
+      // Decode once at the end: per-chunk decoding garbles characters split across chunks.
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => { chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); });
       res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -106,7 +92,7 @@ export async function getChangelog(opts: { forceRefresh: boolean }): Promise<Cha
     writeCache(toCache);
     return { markdown, entries, fromCache: false };
   } catch {
-    // Fetch failed — serve stale cache if any (even if app_version mismatch), else error shape.
+    // Even a cache from another app version beats an error.
     if (cached) {
       return { markdown: cached.markdown, entries: cached.entries, fromCache: true };
     }

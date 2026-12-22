@@ -1,4 +1,4 @@
-// How far the messages slide while the Android keyboard glides (state/keyboard-lift.ts, card #213).
+// How far messages slide while the Android keyboard glides (state/keyboard-lift.ts).
 import { describe, it, expect } from 'vitest';
 import { keyboardContentLift } from '../src/renderer/state/keyboard-lift';
 

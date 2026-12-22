@@ -1,15 +1,8 @@
 /**
- * The "youcoded" name in the theme on show (Destin, 2026-12-07: "theme-derived gradient, kinda like
- * the different color variants on our site"). The brand guide's recipe (docs/brand/README.md →
- * Logo): Outfit 600, −3.5% tracking, "you" in a 100° two-colour gradient, "coded" in ink — the ink
- * here is the theme's own text colour, as the site does on dark themes.
- *
- * WHY one rule for every theme (Destin on the deck, 2026-12-07, N-2: "One rule for all", over the
- * website's hand-picked pairs): the accent held at a readable lightness, then the same colour turned
- * 40° round the colour wheel. A grey accent (Light, Dark, Midnight) has no colour to turn, so it
- * keeps the brand's own purple-to-pink.
+ * The "youcoded" name in the current theme (docs/brand/README.md → Logo): "you" is a two-colour
+ * gradient from the accent turned 40°, "coded" the theme's ink. A grey accent keeps the brand
+ * purple-to-pink.
  */
-import React from 'react';
 import { useTheme } from '../../state/theme-context';
 
 const BRAND_PAIR: [string, string] = ['#9D5BD0', '#D25AA0'];
@@ -32,7 +25,7 @@ function wordmarkPair(accent: string, dark: boolean): [string, string] {
   const c = hexToHsl(accent);
   if (!c || c[1] < 0.18) return BRAND_PAIR;
   const [h, s] = c;
-  // Readable on the theme's own background: lighter on dark themes, deeper on light ones.
+  // Readable on the theme's background.
   const l = dark ? 0.68 : 0.45;
   const sat = Math.min(Math.max(s, 0.45), 0.7);
   return [hsl(h, sat, l), hsl(h + 40, sat, l)];

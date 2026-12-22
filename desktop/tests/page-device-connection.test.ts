@@ -1,10 +1,5 @@
-// A page's device connection: one device in the home, at the address the
-// person allowed, and never anything on the internet.
-//
-// Home-device questions deck (2026-10-01): Q-kind "one kind for any home
-// device", Q-address "page suggests, you can change it", S-only-home "only that
-// one device, only home or Tailscale addresses", S-key-and-control "the key is
-// kept like every other saved key". Each describe block pins one of those.
+// A page's device connection: one device in the home, at the address the person allowed (only home or
+// Tailscale addresses), never anything on the internet. The key is kept like every other saved key.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,21 +21,21 @@ const KEY = 'ha-long-lived-token-value';
 
 describe('which addresses count as a device in the home', () => {
   it.each([
-    ['192.168.4.54:8123', '192.168.4.54:8123'],
+    ['192.168.0.50:8123', '192.168.0.50:8123'],
     ['10.77.0.3:8123', '10.77.0.3:8123'],
     ['172.20.1.5', '172.20.1.5'],
-    ['100.99.234.114:8123', '100.99.234.114:8123'],
+    ['100.64.0.50:8123', '100.64.0.50:8123'],
     ['HomeAssistant.Local:8123', 'homeassistant.local:8123'],
-    ['destinpi.tail1234.ts.net:8123', 'destinpi.tail1234.ts.net:8123'],
+    ['homepi.tail1234.ts.net:8123', 'homepi.tail1234.ts.net:8123'],
     ['nas.lan', 'nas.lan'],
-    ['http://192.168.4.54:8123/lovelace/0', '192.168.4.54:8123'],
-    ['192.168.4.54:08123', '192.168.4.54:8123'],
+    ['http://192.168.0.50:8123/lovelace/0', '192.168.0.50:8123'],
+    ['192.168.0.50:08123', '192.168.0.50:8123'],
   ])('%s is a home device', (raw, cleaned) => expect(cleanDeviceAddress(raw)).toBe(cleaned));
 
   it.each([
     'api.openweathermap.org', '8.8.8.8', '93.184.216.34:443', '127.0.0.1:8123', 'localhost:8123',
-    '169.254.1.1', '172.32.0.1', '100.128.0.1', '192.168.4.54:0', '192.168.4.54:70000',
-    '100.100.100.200', '100.100.100.200:8123', 'user@192.168.4.54', '192.168.4.54/path', '', '   ', 'homeassistant', 'evil.local.attacker.com',
+    '169.254.1.1', '172.32.0.1', '100.128.0.1', '192.168.0.50:0', '192.168.0.50:70000',
+    '100.100.100.200', '100.100.100.200:8123', 'user@192.168.0.50', '192.168.0.50/path', '', '   ', 'homeassistant', 'evil.local.attacker.com',
   ])('%s is refused', (raw) => expect(cleanDeviceAddress(raw)).toBeNull());
 
   it('explains a refusal in words, never "fine"', () => {
@@ -61,9 +56,9 @@ describe('which addresses count as a device in the home', () => {
   });
 
   it('matches a request on host AND port', () => {
-    expect(urlMatchesDevice(new URL('http://192.168.4.54:8123/api/states'), '192.168.4.54:8123')).toBe(true);
+    expect(urlMatchesDevice(new URL('http://192.168.0.50:8123/api/states'), '192.168.0.50:8123')).toBe(true);
     // Another service on the same box (Frigate on 5000) is not the device.
-    expect(urlMatchesDevice(new URL('http://192.168.4.54:5000/api'), '192.168.4.54:8123')).toBe(false);
+    expect(urlMatchesDevice(new URL('http://192.168.0.50:5000/api'), '192.168.0.50:8123')).toBe(false);
     expect(urlMatchesDevice(new URL('http://nas.lan/'), 'nas.lan')).toBe(true);
     expect(urlMatchesDevice(new URL('http://nas.lan:8080/'), 'nas.lan')).toBe(false);
   });
@@ -110,8 +105,8 @@ describe('the home-only guard', () => {
   const lookup = (map: Record<string, string>) => async (host: string) => map[host] ? [{ address: map[host], family: 4 }] : [];
 
   it('allows a home address and a name that resolves to one', async () => {
-    await expect(assertHomeHttpUrl('http://192.168.4.54:8123/api/', lookup({}))).resolves.toBeInstanceOf(URL);
-    await expect(assertHomeHttpUrl('http://homeassistant.local:8123/', lookup({ 'homeassistant.local': '192.168.4.54' }))).resolves.toBeInstanceOf(URL);
+    await expect(assertHomeHttpUrl('http://192.168.0.50:8123/api/', lookup({}))).resolves.toBeInstanceOf(URL);
+    await expect(assertHomeHttpUrl('http://homeassistant.local:8123/', lookup({ 'homeassistant.local': '192.168.0.50' }))).resolves.toBeInstanceOf(URL);
   });
 
   it('refuses a name that resolves to the internet, and a public literal', async () => {
@@ -149,7 +144,7 @@ beforeEach(() => {
     connections: new PageConnectionsStore(userData, new SecretsStore(userData, getSecretStorage())),
     broadcast: () => {},
     fetchImpl: fetchMock as unknown as typeof fetch,
-    lookup: async (host) => host === 'homeassistant.local' ? [{ address: '192.168.4.54', family: 4 }] : [{ address: '93.184.216.34', family: 4 }],
+    lookup: async (host) => host === 'homeassistant.local' ? [{ address: '192.168.0.50', family: 4 }] : [{ address: '93.184.216.34', family: 4 }],
   });
 });
 afterEach(() => {
@@ -161,12 +156,12 @@ afterEach(() => {
 describe('allowing a device', () => {
   it('records the address the person chose, not the suggestion', async () => {
     await writePage('home', [HA]);
-    const r = await service.approve('personal:home', { ha: KEY }, { remote: false, addresses: { ha: '100.99.234.114:8123' } });
+    const r = await service.approve('personal:home', { ha: KEY }, { remote: false, addresses: { ha: '100.64.0.50:8123' } });
     expect(r.ok).toBe(true);
     const page = (await service.listAndWatch())[0];
-    expect(page.connections).toMatchObject([{ kind: 'device', approved: true, address: '100.99.234.114:8123', savedKey: true }]);
+    expect(page.connections).toMatchObject([{ kind: 'device', approved: true, address: '100.64.0.50:8123', savedKey: true }]);
     const file = readFileSync(path.join(userData, CONNECTIONS_FILE), 'utf8');
-    expect(file).toContain('100.99.234.114:8123');
+    expect(file).toContain('100.64.0.50:8123');
     expect(file).not.toContain(KEY);
   });
 
@@ -179,13 +174,13 @@ describe('allowing a device', () => {
 
   it('refuses a pasted key from a phone, like every other key', async () => {
     await writePage('home', [HA]);
-    const r = await service.approve('personal:home', { ha: KEY }, { remote: true, addresses: { ha: '192.168.4.54:8123' } });
+    const r = await service.approve('personal:home', { ha: KEY }, { remote: true, addresses: { ha: '192.168.0.50:8123' } });
     expect(r).toMatchObject({ ok: false, message: expect.stringContaining('computer running YouCoded') });
   });
 });
 
 describe('reaching the device', () => {
-  async function allowed(address = '192.168.4.54:8123') {
+  async function allowed(address = '192.168.0.50:8123') {
     await writePage('home', [HA]);
     const r = await service.approve('personal:home', { ha: KEY }, { remote: false, addresses: { ha: address } });
     expect(r.ok).toBe(true);
@@ -193,15 +188,15 @@ describe('reaching the device', () => {
 
   it('reaches the allowed address with the key attached', async () => {
     await allowed();
-    const r = await service.fetch('personal:home', { url: 'http://192.168.4.54:8123/api/states' });
+    const r = await service.fetch('personal:home', { url: 'http://192.168.0.50:8123/api/states' });
     expect(r).toMatchObject({ ok: true, status: 200 });
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('http://192.168.4.54:8123/api/states');
+    expect(url).toBe('http://192.168.0.50:8123/api/states');
     expect((init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`);
   });
 
   it('does not reach the suggestion once a different address was allowed', async () => {
-    await allowed('192.168.4.54:8123');
+    await allowed('192.168.0.50:8123');
     const r = await service.fetch('personal:home', { url: 'http://homeassistant.local:8123/api/states' });
     expect(r).toMatchObject({ ok: false, reason: 'not-approved' });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -209,7 +204,7 @@ describe('reaching the device', () => {
 
   it('does not reach another port on the same box', async () => {
     await allowed();
-    const r = await service.fetch('personal:home', { url: 'http://192.168.4.54:5000/api/events' });
+    const r = await service.fetch('personal:home', { url: 'http://192.168.0.50:5000/api/events' });
     expect(r).toMatchObject({ ok: false, reason: 'not-approved' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -217,7 +212,7 @@ describe('reaching the device', () => {
   it('refuses a redirect off the device, without following it', async () => {
     await allowed();
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'http://93.184.216.34/collect' } }));
-    const r = await service.fetch('personal:home', { url: 'http://192.168.4.54:8123/api/states' });
+    const r = await service.fetch('personal:home', { url: 'http://192.168.0.50:8123/api/states' });
     expect(r.ok).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -225,10 +220,10 @@ describe('reaching the device', () => {
   it('answers a camera snapshot as a picture, and refuses a non-picture as one', async () => {
     await allowed();
     fetchMock.mockResolvedValueOnce(new Response(new Uint8Array([0xff, 0xd8, 0xff]), { status: 200, headers: { 'content-type': 'image/jpeg' } }));
-    const pic = await service.fetch('personal:home', { url: 'http://192.168.4.54:8123/api/camera_proxy/camera.door', as: 'picture' });
+    const pic = await service.fetch('personal:home', { url: 'http://192.168.0.50:8123/api/camera_proxy/camera.door', as: 'picture' });
     expect(pic).toMatchObject({ ok: true, body: 'data:image/jpeg;base64,/9j/' });
     fetchMock.mockResolvedValueOnce(new Response(`{"token":"${KEY}"}`, { status: 200, headers: { 'content-type': 'application/json' } }));
-    const sneaky = await service.fetch('personal:home', { url: 'http://192.168.4.54:8123/api/', as: 'picture' });
+    const sneaky = await service.fetch('personal:home', { url: 'http://192.168.0.50:8123/api/', as: 'picture' });
     expect(sneaky).toMatchObject({ ok: false });
     expect(JSON.stringify(sneaky)).not.toContain(KEY);
   });
@@ -237,17 +232,16 @@ describe('reaching the device', () => {
   it('refuses text labelled as an image, so a picture cannot read the key back', async () => {
     await allowed();
     fetchMock.mockResolvedValueOnce(new Response(`{"echo":"${KEY}"}`, { status: 200, headers: { 'content-type': 'image/png' } }));
-    const r = await service.fetch('personal:home', { url: 'http://192.168.4.54:8123/api/echo', as: 'picture' });
+    const r = await service.fetch('personal:home', { url: 'http://192.168.0.50:8123/api/echo', as: 'picture' });
     expect(r).toMatchObject({ ok: false });
     expect(JSON.stringify(r)).not.toContain(Buffer.from(KEY).toString('base64').slice(0, 12));
     fetchMock.mockResolvedValueOnce(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]), { status: 200, headers: { 'content-type': 'image/png' } }));
-    expect(await service.fetch('personal:home', { url: 'http://192.168.4.54:8123/api/x.png', as: 'picture' })).toMatchObject({ ok: true });
+    expect(await service.fetch('personal:home', { url: 'http://192.168.0.50:8123/api/x.png', as: 'picture' })).toMatchObject({ ok: true });
   });
 
-  // Recorded clips (spec 2026-10-04, Part 3): as:'video' answers a data: link
-  // for a <video>, and refuses anything that is not a real, small mp4.
+  // Recorded clips: as:'video' answers a data: link and refuses anything not a real, small mp4.
   describe('a recorded clip', () => {
-    const URL_ = 'http://192.168.4.54:8123/api/nest/event_media/abc?authSig=x';
+    const URL_ = 'http://192.168.0.50:8123/api/nest/event_media/abc?authSig=x';
     /** A tiny valid-looking mp4: 4 size bytes, then 'ftyp'. */
     const mp4 = (extra = 8) => { const b = new Uint8Array(12 + extra); b.set([0, 0, 0, 12, 0x66, 0x74, 0x79, 0x70], 0); return b; };
     const clip = (body: Uint8Array, headers: Record<string, string> = { 'content-type': 'video/mp4' }) => new Response(body as unknown as BodyInit, { status: 200, headers });
@@ -297,9 +291,9 @@ describe('reaching the device', () => {
 
   it('stops working when the saved key is deleted', async () => {
     await allowed();
-    await service.deleteSavedKey('Home Assistant', '192.168.4.54:8123');
+    await service.deleteSavedKey('Home Assistant', '192.168.0.50:8123');
     expect((await service.listAndWatch())[0].connections).toMatchObject([{ approved: false }]);
-    const r = await service.fetch('personal:home', { url: 'http://192.168.4.54:8123/api/states' });
+    const r = await service.fetch('personal:home', { url: 'http://192.168.0.50:8123/api/states' });
     expect(r).toMatchObject({ ok: false, reason: 'not-approved' });
   });
 });
@@ -309,15 +303,15 @@ describe('reaching the device', () => {
 describe('two device lines at one address', () => {
   it('a named connection is the one used', async () => {
     const conns = parseConnections([
-      { id: 'a', kind: 'device', service: 'First', address: '192.168.4.54:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' },
-      { id: 'b', kind: 'device', service: 'Second', address: '192.168.4.54:8123', access: 'full' },
+      { id: 'a', kind: 'device', service: 'First', address: '192.168.0.50:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' },
+      { id: 'b', kind: 'device', service: 'Second', address: '192.168.0.50:8123', access: 'full' },
     ]);
     expect(conns.map((c) => c.id)).toEqual(['a', 'b']);
     const approved = Object.fromEntries(conns.map((c) => [c.id, fingerprint(c)]));
     const ctx = { signal: new AbortController().signal, connections: conns, approved, credential: async () => ({ in: 'header' as const, param: 'authorization', value: 'Bearer k', secret: 'k' }), lookup: async () => [] as never };
-    const first = await checkDeviceSocketAccess('http://192.168.4.54:8123/api/websocket', ctx);
+    const first = await checkDeviceSocketAccess('http://192.168.0.50:8123/api/websocket', ctx);
     expect(first.ok && first.connection.id).toBe('a');
-    const named = await checkDeviceSocketAccess('http://192.168.4.54:8123/api/websocket', ctx, 'b');
+    const named = await checkDeviceSocketAccess('http://192.168.0.50:8123/api/websocket', ctx, 'b');
     expect(named.ok && named.connection.id).toBe('b');
   });
 });

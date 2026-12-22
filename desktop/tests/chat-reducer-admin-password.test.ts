@@ -4,10 +4,8 @@ import { ChatState, ChatAction } from '../src/renderer/state/chat-types';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import type { HookEvent } from '../src/shared/types';
 
-// admin-password design §2.5/§2.6: a running Bash call's sudo is waiting for
-// the computer password. Unlike PERMISSION_REQUEST, the card is matched by
-// `toolUseId` directly — the broker/askpass-server already know exactly
-// which call is asking, so there is no name/input guessing to test.
+// A running Bash call's sudo is waiting for the computer password. Unlike PERMISSION_REQUEST, the card
+// is matched by `toolUseId` directly: the broker already knows which call is asking.
 
 const SESSION = 'test-session';
 const TASK_ID = 'task-1';
@@ -46,10 +44,8 @@ function seedTaskCard(state: ChatState, toolUseId = TASK_ID): ChatState {
 
 describe('PASSWORD_REQUEST / PASSWORD_RESOLVED — top-level Bash card', () => {
   it('sets passwordAsk on the Bash card and flips its status to awaiting-approval', () => {
-    // Bug (Destin, real-machine dogfood): the card looked like it was still
-    // running while the password field waited, with nothing marking the
-    // session as needing input. Fixed by flipping status exactly like a
-    // pending permission ask — 'running' here was the bug, not the contract.
+    // 'running' here would look like nothing is waiting: the session must be marked as needing input,
+    // like a pending permission ask.
     let state = bashCard(initState(), 'bash-1');
     state = dispatch(state, { type: 'PASSWORD_REQUEST', sessionId: SESSION, requestId: 'req-1', toolUseId: 'bash-1', command: 'apt update' });
     const tool = state.get(SESSION)!.toolCalls.get('bash-1')!;
@@ -94,10 +90,8 @@ describe('PASSWORD_REQUEST / PASSWORD_RESOLVED — top-level Bash card', () => {
   });
 
   it('a result that lands while the ask is still open settles the card and PASSWORD_RESOLVED then leaves it alone', () => {
-    // Guards against a late transcript/tool-result clobbering the ask, and
-    // against PASSWORD_RESOLVED reviving a card the result already settled
-    // (coordinator, 2026-09-26: "a late transcript event... can't clobber
-    // the status" — this proves it holds in BOTH directions).
+    // A late tool result must not clobber the ask, and PASSWORD_RESOLVED must not revive a card the
+    // result already settled.
     let state = bashCard(initState(), 'bash-1');
     state = dispatch(state, { type: 'PASSWORD_REQUEST', sessionId: SESSION, requestId: 'req-1', toolUseId: 'bash-1', command: 'apt update' });
     state = dispatch(state, { type: 'TRANSCRIPT_TOOL_RESULT', sessionId: SESSION, uuid: 'result-1', toolUseId: 'bash-1', result: 'ok', isError: false });

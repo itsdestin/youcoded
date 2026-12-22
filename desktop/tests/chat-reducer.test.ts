@@ -6,7 +6,7 @@ import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import { selectNativeStatusChips } from '../src/renderer/components/StatusBar';
 import type { HookEvent } from '../src/shared/types';
 
-// One waiting message appended to what the host's queue snapshot already said (the host announces the WHOLE queue; one-core R5-4a).
+// Appends one waiting message to the queue snapshot (the host announces the WHOLE queue).
 const queueRow = (st: any, sessionId: string, queueId: string, content: string, timestamp: number) =>
   dispatch(st, { type: 'QUEUE_SYNCED', sessionId, queue: [...(st.get(sessionId)?.queuedMessages ?? []), { queueId, content, timestamp }] } as any);
 
@@ -496,11 +496,8 @@ describe('TRANSCRIPT_TURN_COMPLETE metadata', () => {
   });
 
   it('reasoning: consecutive REASONING events with same partId merge into one segment', () => {
-    // Thinking models (native harness) stream reasoning as per-token deltas
-    // carrying a text payload + partId. Same partId → append to one segment
-    // (unlike the text path, which appends whole blocks as new segments).
-    // Without this, the collapsible reasoning block would render dozens of
-    // tiny disclosures per turn.
+    // Thinking models stream reasoning as per-token deltas with a partId; same partId appends to one
+    // segment (the text path instead adds a segment per block).
     state = dispatch(state, { type: 'TRANSCRIPT_ASSISTANT_REASONING', sessionId: SESSION, uuid: 'r1', text: 'Let me ', timestamp: 1, partId: 'rprt_1' });
     state = dispatch(state, { type: 'TRANSCRIPT_ASSISTANT_REASONING', sessionId: SESSION, uuid: 'r2', text: 'think...', timestamp: 2, partId: 'rprt_1' });
 
@@ -546,10 +543,7 @@ describe('TRANSCRIPT_TURN_COMPLETE metadata', () => {
   });
 
   it('reasoning: REASONING action clears stale attentionState back to ok', () => {
-    // Reasoning is genuine activity — bumps lastActivityAt and clears the
-    // 'stuck' banner. Mirrors the existing TRANSCRIPT_THINKING_HEARTBEAT
-    // behavior so thinking models don't surface false-positive stuck banners
-    // while reasoning is streaming.
+    // Reasoning is activity, so it clears the 'stuck' banner like a thinking heartbeat.
     state = dispatch(state, { type: 'ATTENTION_STATE_CHANGED', sessionId: SESSION, state: 'stuck' });
     expect(state.get(SESSION)!.attentionState).toBe('stuck');
     state = dispatch(state, { type: 'TRANSCRIPT_ASSISTANT_REASONING', sessionId: SESSION, uuid: 'r1', text: 'x', timestamp: 1, partId: 'rprt_1' });
@@ -558,7 +552,7 @@ describe('TRANSCRIPT_TURN_COMPLETE metadata', () => {
 });
 
 // ---------------------------------------------------------------------------
-// PERMISSION_REQUEST → running-tool matching (2026-07-10 review fix)
+// PERMISSION_REQUEST → running-tool matching
 // ---------------------------------------------------------------------------
 describe('PERMISSION_REQUEST tool matching', () => {
   let state: ChatState;
@@ -662,10 +656,8 @@ describe('PERMISSION_REQUEST tool matching', () => {
     expect(awaiting).toEqual(['tool-a']);
   });
 
-  // 2026-08-16: main now RE-ANNOUNCES every still-pending ask on a heartbeat so
-  // a card that never rendered (or that a later event overwrote) heals itself
-  // instead of hanging the turn forever. That makes PERMISSION_REQUEST a
-  // REPEATABLE action — these four pin what a repeat must and must not do.
+  // Main re-announces every pending ask on a heartbeat so a card that never rendered heals itself.
+  // PERMISSION_REQUEST is therefore repeatable.
   describe('re-delivered by the heartbeat', () => {
     it('is a no-op — identical state object — when the card is already awaiting approval', () => {
       state = dispatch(state, toolUse('tool-a', 'Bash', { command: 'ls' }));
@@ -702,10 +694,8 @@ describe('PERMISSION_REQUEST tool matching', () => {
     });
 
     it('RE-BINDS a card whose ask was wiped — the whole point of the heartbeat', () => {
-      // Reproduces the shipped stuck-turn shape: the card held the ask, then a
-      // later event overwrote it back to plain 'running' with no requestId, so
-      // no buttons rendered while main was still waiting. The next heartbeat
-      // must put the ask back rather than mint a duplicate.
+      // A later event can overwrite the card back to plain 'running' with no requestId while main is
+      // still waiting. The next heartbeat must restore the ask, not mint a duplicate.
       state = dispatch(state, toolUse('tool-a', 'Read', { file_path: '/x' }));
       state = dispatch(state, {
         type: 'PERMISSION_REQUEST', sessionId: SESSION, toolName: 'Read', input: { file_path: '/x' }, requestId: 'req-hb',
@@ -730,8 +720,7 @@ describe('PERMISSION_REQUEST tool matching', () => {
         type: 'PERMISSION_REQUEST', sessionId: SESSION, toolName: 'Read', input: { file_path: '/x' }, requestId: 'req-hb',
       });
       const session0 = state.get(SESSION)!;
-      // Replay rebuilt the timeline from the JSONL, which has no record of a
-      // pending ask — the card is simply gone (ROADMAP bug, 2026-08-16).
+      // Replay rebuilds the timeline from the JSONL, which has no record of a pending ask.
       state = new Map(state).set(SESSION, { ...session0, toolCalls: new Map(), activeTurnToolIds: new Set() });
 
       state = dispatch(state, {
@@ -794,20 +783,14 @@ describe('PERMISSION_REQUEST tool matching', () => {
 
 // ---------------------------------------------------------------------------
 // PERMISSION_RESPONDED → synthetic budget gates (max_steps / doom_loop)
-// Regression: a budget gate is a synthetic ask with no real tool execution, so
-// no TRANSCRIPT_TOOL_RESULT ever closes its card. If the card stays 'running'
-// after the response, endTurn() force-fails it 'Turn ended' on a normal finish.
-// The card must close 'complete' on response. (The tier-3 "first running tool of
+// A budget gate has no real tool execution, so no TRANSCRIPT_TOOL_RESULT closes its card. Left
+// 'running', endTurn() would fail it as 'Turn ended'; it must close 'complete' on response.
 
 // ---------------------------------------------------------------------------
-// Preparing card × permission ask ordering (2026-08-16, Destin's Specialists 1b
-// Test 1 hang). Main emits tool-use THEN the ask; the renderer batches
-// transcript events into an animation frame but dispatches hook events at once,
-// so the reducer sees NATIVE_TOOL_PREPARING → PERMISSION_REQUEST →
-// TRANSCRIPT_TOOL_USE. The ask binds to the preparing card (status 'running');
-// the late tool-use used to overwrite that entry wholesale — status back to
-// 'running', requestId gone — so the Allow/Deny buttons never rendered and the
-// turn hung on an ask nobody could answer.
+// Preparing card × permission ask ordering
+// Main emits tool-use then the ask, but transcript events are batched to a frame and hook events are
+// not, so the ask can bind to the preparing card first. The late tool-use must not overwrite it, or
+// the Allow/Deny buttons never render.
 // ---------------------------------------------------------------------------
 describe('TRANSCRIPT_TOOL_USE landing on a preparing card that already holds an ask', () => {
   it('keeps awaiting-approval + requestId (and the ask metadata) when the real tool-use supersedes the preparing card', () => {
@@ -854,12 +837,9 @@ describe('TRANSCRIPT_TOOL_USE landing on a preparing card that already holds an 
   });
 });
 
-// any name" fallback this also used to cite was deleted 2026-08-09.)
 // ---------------------------------------------------------------------------
-// 2026-08-16: a host-injected user-role turn (a delivered specialist report,
-// TranscriptEvent.data.injected = 'specialist-report') must carry its marker
-// onto the timeline entry so ChatView can draw it as a system
-// notice rather than the user's own bubble.
+// A host-injected user-role turn (a delivered specialist report, `data.injected`) keeps its marker on
+// the timeline entry, so ChatView draws a system notice rather than the user's bubble.
 describe('TRANSCRIPT_USER_MESSAGE carries the host-injected marker', () => {
   it('stamps `injected` on the appended entry, and leaves a real user message unmarked', () => {
     let state = initState();
@@ -881,10 +861,8 @@ describe('TRANSCRIPT_USER_MESSAGE carries the host-injected marker', () => {
 });
 
 describe('TRANSCRIPT_USER_MESSAGE suppresses the redundant /compact bubble', () => {
-  // CC writes a bare `/compact` user line into the JSONL on BOTH the typed path
-  // and the resume-from-summary path. CompactingCard is the intended feedback
-  // for that event, so the bubble is pure duplication — but everything else the
-  // event drives (turn state, uuid dedup) must still happen.
+  // CC writes a bare `/compact` user line into the JSONL on both the typed and resume-from-summary
+  // paths. CompactingCard is the feedback, so only the bubble is dropped.
   it('drops the bubble for /compact but still starts the turn', () => {
     let state = initState();
     state = dispatch(state, {
@@ -915,10 +893,8 @@ describe('TRANSCRIPT_USER_MESSAGE suppresses the redundant /compact bubble', () 
     expect(state.get(SESSION)!.timeline.filter((e) => e.kind === 'user')).toHaveLength(1);
   });
 
-  // The suppression MUST sit below the confirm arm. The `\/compact` escape
-  // hatch is passthrough text, so InputBar does dispatch an optimistic bubble
-  // for it; dropping its confirmation would leave `pending` set forever and
-  // useSubmitConfirmation would fire a stray recovery keystroke.
+  // Suppression MUST sit below the confirm arm: the `\/compact` escape hatch is passthrough text with
+  // an optimistic bubble, and an unconfirmed one makes useSubmitConfirmation send a stray keystroke.
   it('still confirms an optimistic /compact bubble instead of stranding it pending', () => {
     let state = initState();
     state = dispatch(state, {
@@ -933,11 +909,7 @@ describe('TRANSCRIPT_USER_MESSAGE suppresses the redundant /compact bubble', () 
     expect(users[0].pending).toBe(false);
   });
 
-  // Reload/resume replays CC's JSONL. Without the same rule on that path, every
-  // bubble the live fix removed grows back on reload. Since perf cycle 2 the
-  // path is HISTORY_PAGE_LOADED, which replays real transcript events through
-  // the same per-event cases — so the suppression is inherited rather than
-  // duplicated, and this test pins that it really is.
+  // Replayed history runs the same per-event cases, so it inherits the suppression.
   it('drops the echo from replayed history too', () => {
     let state = initState();
     const ev = (type: string, uuid: string, text: string, ts: number) =>
@@ -958,12 +930,8 @@ describe('TRANSCRIPT_USER_MESSAGE suppresses the redundant /compact bubble', () 
   });
 });
 
-// A resumed conversation's first page can land before the session's chat
-// state exists: App creates that state from the session:created announcement,
-// which is applied at the next render, while the resume fetches the page at
-// once. Dropping the page there opened resumed sessions EMPTY, depending on
-// which won (Destin, 2026-09-24: "whether the messages/history loads or not is
-// inconsistent"; a dev instance logged page-before-init for 2 of 3 sessions).
+// A resumed conversation's first page can land before the session's chat state exists (App creates it
+// at the next render, while resume fetches at once). Dropping the page would open the session EMPTY.
 describe('HISTORY_PAGE_LOADED for a session with no chat state yet', () => {
   const ev = (type: string, uuid: string, text: string, ts: number) =>
     ({ type, sessionId: SESSION, uuid, timestamp: ts, data: { text } }) as any;
@@ -1185,9 +1153,7 @@ describe('native runtime reducer paths', () => {
     expect(session.errorMessage).toBeNull();
   });
 
-  // Connection trust (2026-09-18): the error's code picks the card's button, so
-  // it is stored with the message, cleared with it, and survives a phone
-  // reconnect (the snapshot) — otherwise a reconnecting phone loses the button.
+  // The error code picks the card's button, so it must survive a phone reconnect (the snapshot).
   it('an error code is stored, cleared by the next prompt, and survives the snapshot', () => {
     state = dispatch(state, { type: 'USER_PROMPT', sessionId: SESSION, content: 'first', timestamp: 1 });
     state = dispatch(state, { type: 'NATIVE_SESSION_ERROR', sessionId: SESSION, message: 'm', errorCode: 'openrouter-credit-short' });
@@ -1314,8 +1280,7 @@ describe('native runtime reducer paths', () => {
     });
   });
 
-  // Step 3 (2026-08-17, broadened): the session's STARTING context (context
-  // transparency — local or cloud, truncated or not).
+  // The session's STARTING context (context transparency).
   describe('SESSION_CONTEXT', () => {
     const record = {
       modelLabel: 'qwen2.5-coder:14b',
@@ -1368,12 +1333,8 @@ describe('native runtime reducer paths', () => {
   });
 });
 
-// 2026-09-16 smoothness sweep, A3: per-word work must not grow with the chat.
-// Every streamed word used to COPY the set of every uuid the session had ever
-// seen (`new Set(session.seenUuids).add(uuid)`), so a 4,000-word reply did
-// ~8M copies and the last paragraph lurched. The set is append-only and
-// nothing renders it, so the reducer now appends in place — its one documented
-// purity exception (see markSeen's WHY). Pinned by identity, not timing.
+// Per-word work must not grow with the chat: seen uuids are appended IN PLACE, the reducer's one
+// purity exception (see markSeen). Pinned by identity, not timing.
 describe('seen-uuid dedup appends in place', () => {
   const text = (uuid: string, t = 'w'): ChatAction => ({ type: 'TRANSCRIPT_ASSISTANT_TEXT', sessionId: SESSION, uuid, text: t, timestamp: 1 });
   const turnText = (s: ChatState) => {
@@ -1418,12 +1379,8 @@ describe('seen-uuid dedup appends in place', () => {
   });
 });
 
-// SESSION_MOVED — another device took over this session's lease. It ONLY ends
-// the in-flight turn cleanly (endTurn); it appends no timeline marker. The
-// holder destroys the session immediately after, so any appended marker would be
-// wiped by SESSION_REMOVE back-to-back and never render. The user-facing
-// "this session was taken over on <device>" surface is App.tsx's MovedGate, not
-// the timeline. These tests pin that endTurn still runs and NO marker is added.
+// SESSION_MOVED (another device took over the lease) only ends the in-flight turn. It adds no timeline
+// marker: the session is destroyed right after, and App.tsx's MovedGate tells the user.
 describe('SESSION_MOVED reducer action', () => {
   let state: ChatState;
 
@@ -1523,12 +1480,8 @@ describe('reducer session totals', () => {
   });
 
   it('counts a turn exactly once, even when the watcher re-delivers it', () => {
-    // The watcher's re-emit contract and re-dock replay both RE-DELIVER
-    // turn-complete ("the reducer absorbs them"), and addTurnUsage is not
-    // idempotent. This was latent until 2026-09-03, when the In:/Out:/Cached:
-    // chips started reading a Claude Code session's totals — before that
-    // nothing displayed them, so a double count was invisible. Re-docking a
-    // session would otherwise have inflated every number on the bar.
+    // The watcher and re-dock replay both re-deliver turn-complete, and addTurnUsage is not
+    // idempotent: a double count inflates the status bar's In/Out/Cached chips.
     let s = start();
     const usage = { inputTokens: 1_000, outputTokens: 90, cacheReadTokens: 800, cacheCreationTokens: 20 };
     s = chatReducer(s, turnComplete(usage, 'dup-1'));
@@ -1611,13 +1564,8 @@ describe('reducer session totals', () => {
     expect(s.get(SID)!.totals.linesRemoved).toBe(0);
   });
 
-  // Task 17: the two new totals fields, seen through the real reducer.
-  // NOTE: there is no reducer path that calls addSubagentUsage yet — a
-  // specialist's spend is meant to arrive as its own subagent-usage event
-  // (see the WHY block above the addTurnUsage call in chat-reducer.ts), which
-  // main does not emit yet. So what the reducer can be held to today is the
-  // other half: a parent turn's cost is NEVER specialist spend, and a
-  // specialist's own turn-complete still contributes nothing at all.
+  // Main emits no subagent-usage event, so nothing calls addSubagentUsage through the reducer. What
+  // holds: a parent turn's cost is never specialist spend, and a specialist's turn-complete adds nothing.
   it('a parent turn with a cost is not counted as specialist spend', () => {
     let s = start();
     s = chatReducer(s, turnComplete({ inputTokens: 100, outputTokens: 10, costUsd: 0.5 }, 'u10'));
@@ -1778,13 +1726,8 @@ describe('PERMISSION_EXPIRED keeps or settles the card by reason', () => {
   });
 });
 
-// The chat reducer must not copy a session's
-// whole Maps (toolCalls, toolGroups, assistantTurns — none of which ever shrink)
-// before knowing whether anything will change. These pin the copy-on-write
-// contract that replaced it:
-//   • a no-op returns the SAME state object (nothing re-renders), and
-//   • a change that leaves a Map untouched keeps that Map's identity, while
-//   • the change itself still lands, and the PREVIOUS state is never mutated.
+// Copy-on-write: a no-op returns the SAME state object, an untouched Map keeps its identity, and the
+// previous state is never mutated. The Maps only grow, so copying them up front is costly.
 
 const COW = 'cow-session';
 

@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// The "archived — not in Claude's context" hint on chat entries.
-//
-// Only entries above the last /compact or /clear carry a hint, so only they may
-// pay for a Tooltip: a wrapping Tooltip per entry used to run its state and
-// effects for every message on every streamed word. And archiving an entry must
-// NOT rebuild its element — that would drop its fade to 60% and collapse any
-// card the reader had opened — so the hint sits beside the entry and forwards
-// onto it. See src/renderer/components/TimelineEntryHint.tsx.
-import React from 'react';
+// The "archived" hint, only on entries above the last /compact or /clear (a Tooltip per entry
+// is costly). Archiving must not rebuild the entry, which would collapse opened cards.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, fireEvent, act, screen } from '@testing-library/react';
 import { UnmemoizedChatView as ChatView } from '../src/renderer/components/ChatView';
@@ -22,7 +15,7 @@ vi.mock('../src/renderer/state/chat-context', () => ({
 }));
 
 vi.mock('../src/renderer/state/ArtifactContext', () => ({
-  // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
+  // ChatView reads the artifact store through narrow selectors.
   useArtifactSelector: (select: (s: any) => unknown) => select({ drawerOpenBySession: {}, drawerExpanded: false }),
   useArtifactDispatch: () => vi.fn(),
 }));
@@ -73,7 +66,7 @@ function state(timeline: any[], turns: string[]) {
 
 const view = () => <ChatView sessionId="s1" visible sessionActive />;
 const entry = (c: HTMLElement, key: string) => c.querySelector<HTMLElement>(`[data-entry-key="${key}"]`)!;
-// The hint text itself is owned by archivedTooltip (master reworded it 2026-09-23).
+// archivedTooltip owns the hint text.
 const ARCHIVED = archivedTooltip('compact');
 
 describe('archived-entry hint', () => {

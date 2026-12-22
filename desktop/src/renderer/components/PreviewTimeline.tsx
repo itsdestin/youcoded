@@ -1,17 +1,6 @@
-// The read-only timeline a previewed past conversation is drawn with — the
-// Resume browser, the side drawer and the Projects page all use it (through
-// SessionPreviewPane).
-//
-// WHY it renders the chat's OWN components from a reducer-built state
-// (2026-09-16): previews used to draw their own simplified bubbles from
-// flattened text, so a conversation looked one way in the preview and another
-// once resumed — background notes showed as the user's bubbles, tools became
-// "3 tools — not shown", reasoning vanished. Destin: "conversations look more
-// like they will after they resume". So this is ChatView's timeline switch
-// with everything live taken out: the entries, the components and the props
-// are the same, and anything that only makes sense in a running session is
-// skipped. MUST mirror ChatView.tsx's `state.timeline.map` (and useBuddyFeed.ts)
-// for the entry kinds it draws.
+// Read-only timeline for a previewed past conversation, drawn with the chat's own components so
+// it looks as it will after resume, minus live-only entries. MUST mirror ChatView.tsx's
+// `state.timeline.map` (and useBuddyFeed.ts).
 import React from 'react';
 import UserMessage from './UserMessage';
 import SpecialistReportCard from './SpecialistReportCard';
@@ -28,17 +17,14 @@ import type { EntryFolding } from '../hooks/use-entry-folding';
 
 export default function PreviewTimeline({ state, sessionId, provider, folding }: {
   state: SessionChatState;
-  /** The preview's reducer key (previewSessionKey) — never a live session's id,
-   *  so file chips and helper cards look nothing up against a running chat. */
+  /** previewSessionKey, never a live id, so chips and cards look up nothing running. */
   sessionId: string;
   provider: SessionProvider;
-  /** Perf cycle 3's fold controller (use-entry-folding.ts) — optional so this
-   *  component still renders standalone (e.g. a future caller with no scroll
-   *  container to fold against) without every entry needing a null check. */
+  /** Entry folding (use-entry-folding.ts). */
   folding?: EntryFolding;
 }) {
   const { showTimestamps } = useTheme();
-  // WHY: previews use the same boundary rows as the live chat, not a second layout.
+  // Same boundary rows as the live chat.
   const presentation = React.useMemo(() => projectTimeline(state.timeline, state.assistantTurns), [state.timeline, state.assistantTurns]);
   const { index: lastArchiveIdx } = React.useMemo(() => findArchiveBoundary(presentation.timeline), [presentation.timeline]);
   return (
@@ -81,26 +67,17 @@ export default function PreviewTimeline({ state, sessionId, provider, folding }:
                 skillPath={entry.skillPath} sessionId={sessionId} />
             );
             break;
-          // Live-only entries: an answerable prompt, the /compact spinner, the
-          // /copy picker and the failure card belong to a running session. A page read off disk never
-          // produces them, and a button here would act on nothing.
+          // Live-only entries never come from disk, and their buttons would act on nothing.
           default:
             return null;
         }
-        // Same fade ChatView gives everything above the last /clear or /compact.
+        // Same fade as ChatView above the last /clear or /compact.
         const archived = lastArchiveIdx >= 0 && idx < lastArchiveIdx;
-        // WHY: same fold as ChatView.tsx (its `state.timeline.map` wrapper) —
-        // this timeline MUST mirror it, since the preview is read far enough
-        // back that it hits the same far-off-DOM-node cost the chat does, and
-        // it has no virtualization of its own. `registerEntry` is stable (the
-        // hook's contract), so passing it directly as `ref` never causes a
-        // per-render detach/reattach.
+        // Same fold as ChatView; this has no virtualization. registerEntry is stable as a ref.
         const folded = folding?.isFolded(key) ?? false;
         const foldHeight = folded ? folding!.heightOf(key) : undefined;
         return (
-          // timeline-entry + in-view: the chat's own wrapper classes. `in-view`
-          // is what theme glass keys on (`[data-wallpaper] .in-view .bg-inset`),
-          // so a bubble here is frosted exactly like one in the chat.
+          // ChatView's wrapper classes; theme glass keys on `in-view`.
           <div key={key} ref={folding?.registerEntry} data-entry-key={key}
             className={`timeline-entry in-view${archived ? ' opacity-60' : ''}`}
             style={folded && foldHeight ? { height: foldHeight } : undefined}>

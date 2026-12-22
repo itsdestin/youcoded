@@ -1,15 +1,6 @@
-// Keeps the app's own document frames (the HTML preview and Pages, both <iframe srcdoc> directly under the app's page) from
-// navigating THEMSELVES to a website, a file or a data page.
-//
-// WHY (2026-10-30 security audit F8): a sandboxed preview cannot reach the app, but `location = 'https://lookalike'` would swap
-// its content for a remote page drawn inside the app's own chrome (a believable fake sign-in), or carry text out in the address.
-// Content-Security-Policy cannot stop self-navigation (`navigate-to` was dropped from browsers), so main watches it, the same way
-// office-frame-guard.ts does for the Office editor.
-//
-// What is left alone on purpose: the frame's own first load (about:srcdoc / about:blank), `office:` frames (their own guard),
-// in-page #fragment moves, the dev server's own address (the dev workbench frames its fixtures), and frames NESTED inside a preview
-// (an embedded video player is the page's business and is bounded by the preview's own frame-src). Links that open a NEW window
-// (target=_blank) never reach this guard: they go through setWindowOpenHandler, which sends http(s) to the browser.
+// Keeps the app's document frames (HTML preview, Pages) from navigating THEMSELVES away: a remote page inside the app's chrome
+// could pose as the app. CSP cannot stop self-navigation, so main does.
+// Left alone on purpose: srcdoc/blank first loads, `office:` frames (own guard), #fragments, the dev server, and nested frames.
 import type { FrameNavigation } from './office/office-frame-guard';
 
 export interface PreviewGuardFrame {
@@ -36,7 +27,7 @@ export function blocksPreviewFrameNavigation(
   return parentId === mainFrameId;                                              // only the frame directly under the app page
 }
 
-/** Wires the guard to one window (createAppWindow). */
+/** Wires the guard to one window. */
 export function sealPreviewFrames(
   contents: {
     mainFrame: { frameTreeNodeId: number };

@@ -1,6 +1,5 @@
-// The page list, shared by the header (pinned buttons), the library and the
-// host. One store, one bridge subscription, however many consumers — the
-// header renders on every keystroke and must not each hold its own copy.
+// The one page list and bridge subscription for every consumer (the header renders per
+// keystroke).
 import { useMemo, useSyncExternalStore } from 'react';
 import type { PageSummary, PagesBridge } from '../../../shared/pages-types';
 import { REMOTE_RECONNECTED_EVENT } from '../../remote-events';
@@ -32,9 +31,8 @@ function start() {
     () => publish({ pages: [], loaded: true, failed: true }),
   );
   b.onChanged((pages) => publish({ pages, loaded: true, failed: false }));
-  // WHY (sync-fix3): `pages:changed` is a one-shot push, and a phone that was asleep or out of range misses it, so after a reconnect the header's
-  // pinned-page buttons stayed as they were. Ask again once the connection is back. A failed ask keeps what is on screen: the connection just
-  // came back, and replacing a good list with an error banner would be worse than a stale one.
+  // `pages:changed` is one-shot and a sleeping phone misses it; refetch on reconnect. A failed
+  // ask keeps the list shown.
   window.addEventListener(REMOTE_RECONNECTED_EVENT, () => {
     void b.list().then((pages) => publish({ pages, loaded: true, failed: false }), () => {});
   });
@@ -46,15 +44,11 @@ function subscribe(l: () => void) {
   return () => { listeners.delete(l); };
 }
 
-/** pinnedTotal: every pin the host holds, the hidden Office one too. WHY (fix round 1): main
- *  enforces MAX_PINNED_PAGES over ALL its pins, so a remote browser that cannot see a pinned
- *  Office must still count it — else its pin button looks free and main quietly refuses. */
+/** pinnedTotal counts hidden pins too: main enforces the cap over all of them. */
 export function usePages(): Snapshot & { pinnedTotal: number } {
   const snap = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
-  // WHY (Task 6): the host lists the built-in Office page wherever the add-on is installed —
-  // including to a remote browser, which cannot run it. Every consumer (the rail, the library,
-  // the pinned buttons, PageHost's "is the open page still listed" check) reads through here,
-  // so Office is hidden in one place until this app has confirmed it can run Office.
+  // The host lists Office wherever installed, even to a remote browser that cannot run it; hide
+  // it here for every consumer until this app confirms.
   const office = useOfficeAvailable();
   return useMemo(() => {
     const pinnedTotal = snap.pages.filter((p) => p.pinned).length;
@@ -63,17 +57,12 @@ export function usePages(): Snapshot & { pinnedTotal: number } {
   }, [snap, office]);
 }
 
-/** Publish a list the bridge just answered with (approve, remove, refresh):
- *  the real host also fires onChanged, the workbench fake may not. */
+/** The workbench fake may not fire onChanged. */
 export function publishPages(pages: PageSummary[]): void {
   publish({ pages, loaded: true, failed: false });
 }
 
-/** Ask the host for the list again. The library and the page view call this
- *  when they open: the first list happens at app start, and a page made since
- *  (or a project added since, whose Pages/ the host was not yet scanning) is
- *  only guaranteed to show once someone asks. Found 2026-09-17: the library
- *  showed the welcome card over a folder with two pages. */
+/** The first list is from app start; later pages show only once asked again. */
 export async function refreshPages(): Promise<void> {
   const b = bridge();
   if (!b) return;
@@ -81,9 +70,6 @@ export async function refreshPages(): Promise<void> {
   catch { publish({ pages: snapshot.pages, loaded: true, failed: true }); }
 }
 
-/** Pin or unpin. The bridge answers with the fresh list, and onChanged fires
- *  too on the real host; publishing here keeps the workbench honest when the
- *  fake does not push. */
 export async function setPagePinned(id: string, pinned: boolean): Promise<void> {
   const b = bridge();
   if (!b) return;

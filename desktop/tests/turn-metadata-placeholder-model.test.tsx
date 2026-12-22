@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// desktop/tests/turn-metadata-placeholder-model.test.tsx
-//
-// Fix (2026-08-26): the per-turn metadata strip printed `turn.model` raw, so
-// Claude Code's `<synthetic>` placeholder — stamped on notices CC composed
-// itself (session limit, out of credits, /login) — rendered to the user as if
-// it were a model name. Own file because it has to force the theme pref
-// `showTurnMetadata` on, and vi.mock is file-scoped: flipping it inside
-// AssistantTurnBubble.test.tsx would add the strip's text to every other
-// container.textContent assertion there.
+// CC's `<synthetic>` placeholder model must not show in the per-turn metadata strip. Own file:
+// it forces `showTurnMetadata` on, and vi.mock is file-scoped.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';

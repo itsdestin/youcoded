@@ -131,5 +131,5 @@ test('installer variants and real hook static guard', () => {
   assert.equal(installerTarget('dl-macos-arm64', url), 'macOS'); assert.equal(installerTarget('dl-linux-deb', url.replace('.dmg', '.deb')), 'Linux');
   assert.equal(installerTarget('dl-ios', url), null); assert.equal(installerTarget('dl-windows', 'https://github.com/itsdestin/youcoded/releases'), null);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /site-analytics-ui\.mjs/); assert.match(html, /siteAnalyticsSignal\('instructions'\)/); assert.match(html, /downloadKeyFor\(openPlatformKey\), href: downloadBtn\.href/); assert.match(html, /addEventListener\('auxclick'/);
+  assert.match(html, /site-analytics-ui\.mjs/); assert.match(html, /siteAnalyticsSignal\('instructions'\)/); assert.match(html, /downloadKeyFor\(openPlatformKey\), href: asset\.url/); assert.match(html, /addEventListener\('auxclick'/);
 });

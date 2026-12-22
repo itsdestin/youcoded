@@ -1,10 +1,6 @@
-// Which documents are open in Office, and which is in front. A module store
-// (performance rule 3: a slice store, not a Context) so the tabs outlive the
-// page view: going back to chat and returning finds the same documents.
-//
-// It is also the ONE place that knows where each file is being edited — an Office tab, or an
-// Edit in a file panel — so no file ever gets two editors at once (design §5, review 1 R1-2),
-// and it holds each file's save state for the tab strip's "Saved" label (Task 6).
+// Which documents are open in Office, which is in front, and where each file is being edited (an
+// Office tab or a file panel's Edit), so no file ever gets two editors. Also each file's save
+// state. A module store, so tabs outlive the page view.
 import { useSyncExternalStore } from 'react';
 import type { OfficeFile } from '../../../shared/office-types';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';
@@ -15,8 +11,7 @@ interface OpenDoc {
   file: OfficeFile;
   /** Closed in the background to save memory (office-questions#Q-sleep). */
   asleep: boolean;
-  /** Closed by the person but still saving its last changes: off the tab strip, its editor
-   *  kept (hidden) until the save lands or 5 s pass (design §4 "save on tab close"). */
+    /** Closed by the person but still saving: off the tab strip, its editor kept hidden. */
   closing?: boolean;
 }
 
@@ -41,11 +36,8 @@ export function officeTabsNow(): OfficeTabs {
   return state;
 }
 
-// ── One editor per file (design §5) ──
-// A file panel's in-place editor registers here while it is mounted, with how to end it.
-// WHY: opening the same file in an Office tab from anywhere (the Office icon, Recent, the
-// project list) must close the in-place editor first, or two editors would hold one file and
-// the older one's autosave would overwrite the newer one's work.
+// One editor per file: a file panel's in-place editor registers here with how to end it, so
+// opening the file in an Office tab ends it first (else its autosave overwrites the newer work).
 const inlineHolders = new Map<string, () => void>();
 
 /** A file panel's in-place editor holds `path` until the returned function is called.
@@ -61,17 +53,14 @@ export function holdInline(path: string, release: () => void): () => void {
  *  the editor open with it (Retry, Save a copy…, Close without saving — the save-failed actions). */
 export type FlushResult = { ok: true } | { ok: false; message: string };
 
-// Each mounted editor's "save what is unsaved, then resolve" (EditorFrame's flush).
-// WHY: autosave waits 3–20 s after the last change, so anything that ends an editor — Done, the
-// Office icon, closing the panel, leaving a tab, the hand-off to an Office tab, a reload — would
-// leave the last few seconds of typing only in the recovery journal (Task 8). Those paths wait
-// for this first (≤5 s), so the file itself holds them.
+// Each mounted editor's "save what is unsaved, then resolve". Autosave lags 3–20 s, so anything
+// that ends an editor waits for this first.
 const flushers = new Map<string, (capMs?: number) => Promise<FlushResult>>();
-// Each mounted editor's "throw these unsaved changes away" (Discard and quit, Task 8).
+// Each mounted editor's "throw unsaved changes away" (Discard and quit).
 const discarders = new Map<string, () => void | Promise<void>>();
-// Each mounted editor's "send your newest edits to the recovery journal now" (fix round 1).
+// Each mounted editor's "send your newest edits to the recovery journal now".
 const journalers = new Map<string, () => Promise<void>>();
-/** WHY 4 s: a reload waits for every document's save at once, each capped, never longer. */
+/** A reload waits for all documents' saves at once, never longer than this. */
 const RELOAD_FLUSH_CAP_MS = 4_000;
 
 export function registerFlush(
@@ -85,20 +74,15 @@ export function registerFlush(
 }
 
 /**
- * Reload the window once every Office document has saved (or 4 s passed): the app's "reload"
- * Retry buttons go through this instead of location.reload(). WHY no prompt any more (Task 8): a
- * save that fails or runs late loses nothing — its edits are in the document's recovery journal,
- * and the next open of the file offers them back.
+ * Reload once every Office document has saved (or the cap passed); "reload" buttons use this.
+ * No prompt: a late or failed save is still in the recovery journal.
  */
 export function reloadAfterOfficeSave(reload: () => void = () => window.location.reload()): void {
   void Promise.all([...flushers.values()].map((f) => f(RELOAD_FLUSH_CAP_MS).catch(() => null))).then(() => reload());
 }
 
-// ── Unsaved Office documents count in the one quit prompt (Task 8) ──
-// WHY: a quit, or closing the last window, asks first while any file has unsaved changes
-// (UnsavedBeforeQuit, main/unsaved-quit.ts). An Office document is unsaved from the editor's
-// "modified" until its save lands — the strip's state below, anything but "Saved". Discard there
-// throws the changes away (its editor's discard, which also drops its recovery journal).
+// Unsaved Office documents count in the one quit prompt (main/unsaved-quit.ts): unsaved is any
+// save state but "Saved". Discard there runs the editor's discard, dropping its journal too.
 const unsavedHolds = new Map<string, () => void>();
 function syncUnsavedHold(path: string): void {
   const unsaved = (saves[path]?.phase ?? 'saved') !== 'saved';
@@ -111,8 +95,8 @@ function syncUnsavedHold(path: string): void {
   }
 }
 
-// ── In-place edits that moved to their copy ("Save a copy…", fix round 2) ──
-// The file panel still shows the original; its Office icon must open the copy (fix round 3).
+// In-place edits that moved to their copy ("Save a copy…"): the panel still shows the original,
+// but its Office icon must open the copy.
 const inlineCopies = new Map<string, string>();
 export function noteInlineCopy(original: string, copy: string | null): void {
   if (copy) inlineCopies.set(original, copy); else inlineCopies.delete(original);
@@ -121,7 +105,7 @@ export function inlineCopyFor(original: string): string | null {
   return inlineCopies.get(original) ?? null;
 }
 
-// In-place editors can be brought forward for Review (the unsaved prompt, fix round 3).
+// In-place editors can be brought forward for Review (the unsaved prompt).
 const inlineRevealers = new Map<string, () => void>();
 export function registerInlineReveal(path: string, reveal: () => void): () => void {
   inlineRevealers.set(path, reveal);
@@ -140,9 +124,8 @@ export function flushOffice(path: string): Promise<FlushResult> {
   return flushers.get(path)?.() ?? Promise.resolve({ ok: true });
 }
 
-// A quit (or the last window's close) refused for unsaved files (main/unsaved-quit.ts): show
-// their list. Subscribed once, from OfficeAlerts — in every window, Office page or not; the host
-// without Office (remote, phone) has no such push and nothing subscribes.
+// A quit refused for unsaved files (main/unsaved-quit.ts): show their list. Subscribed once per
+// window; remote and phone have no such push.
 let promptWatched = false;
 export function watchUnsavedPrompt(): void {
   const office = typeof window === 'undefined' ? undefined : window.claude?.office;
@@ -150,22 +133,17 @@ export function watchUnsavedPrompt(): void {
   promptWatched = true;
   office.onUnsavedPrompt((p) => {
     setAlerts({ ...alerts, quitRefused: { mode: p.mode === 'close' ? 'close' : 'quit', afterTeardown: p.afterTeardown === true, restartDropped: p.restartDropped === true, confirming: false } });
-    // WHY save the Office documents now: each one listed is only waiting for its autosave, so the
-    // list empties by itself a moment later, and the held quit then goes on (UnsavedBeforeQuit,
-    // final-review#CH-21: no "all saved" popup).
+    // Each listed document is only waiting for autosave: save now, and the list empties itself.
     flushers.forEach((f) => void f().catch(() => null));
   });
-  // The window is closing (main/office/office-journal-sync.ts, fix round 1): every editor sends its
-  // newest edits to the journal and starts saving any unsaved changes (EditorFrame's journal), then
-  // main hears that they went (main caps the wait at 1.5 s).
+  // The window is closing: every editor journals and starts its save, then tells main.
   office.onJournalRequest?.((id) => {
     void Promise.all([...journalers.values()].map((j) => j().catch(() => {}))).then(() => office.journalDone?.(id));
   });
 }
 
-// ── Edits kept for a file that changed outside Office (Task 8 fix round 1) ──
-// Main offers them when the file opens (office:open's recoverOffer); the strip shows Recover
-// unsaved changes / Discard until the person answers (OfficeRecoverOffer).
+// Edits kept for a file that changed outside Office: the strip shows Recover / Discard until the
+// person answers (OfficeRecoverOffer).
 let recoverOffers: ReadonlySet<string> = new Set();
 const offerListeners = new Set<() => void>();
 export function noteRecoverOffer(path: string, on: boolean): void {
@@ -180,12 +158,10 @@ export function useRecoverOffer(path: string | null): boolean {
   return useSyncExternalStore((l) => { offerListeners.add(l); return () => { offerListeners.delete(l); }; }, get, get);
 }
 
-// ── Alerts shown outside the Office page (fix round 2) ──
-// The page may be closed (kept invisible), so these render beside it (OfficeAlerts).
+// Alerts that must show even with the Office page closed (OfficeAlerts).
 //   closeFailed   a tab closed while the page was hidden could not save, so it came back
 interface OfficeAlertsState {
-  /** A quit (or the last window's close) was refused for unsaved files (fix rounds 9–11);
-   *  `confirming` = the in-place "Discard unsaved changes…?" step is showing. */
+    /** A quit was refused for unsaved files; `confirming` = the "Discard?" step is showing. */
   quitRefused: QuitRefused | null;
   closeFailed: string | null;
 }
@@ -213,11 +189,8 @@ export function officeDocFor(path: string): OpenDoc | null {
   return state.docs.find((d) => d.file.path === path) ?? null;
 }
 
-/** Open a file, or bring it forward if it is already open (also taking back a tab that was
- *  closing, so its still-mounted editor is reused rather than a second one started).
- *  A file being edited in place is saved first and only then handed over (C2, fix round 1):
- *  ending the in-place editor at once dropped whatever it had not saved yet. If that save
- *  fails, the file stays in place, where its error and Retry show. */
+/** Open a file, or bring it forward (taking back a closing tab, so no second editor starts). A
+ *  file edited in place is saved first; if that save fails it stays in place with its error. */
 export function openDoc(file: OfficeFile): void {
   const holder = inlineHolders.get(file.path);
   if (holder) {
@@ -239,9 +212,8 @@ function showDoc(file: OfficeFile): void {
   set({ ...state, docs, active: file.path });
 }
 
-/** Save As wrote a copy Office can edit: it opens in a new tab right after the original, in
- *  front (Destin, 2026-11-14, the Google Docs way). The original stays open in its own tab.
- *  WHY not openDoc: that adds at the end of the strip, far from the file it came from. */
+/** Save As wrote a copy Office can edit: open it in a new tab right after the original, in front
+ *  (openDoc would add it at the far end). */
 export function openCopyBeside(file: OfficeFile, originalPath: string): void {
   if (state.docs.some((d) => d.file.path === file.path)) { showDoc(file); return; }
   const docs = [...state.docs];
@@ -258,7 +230,7 @@ export function selectTab(id: string): void {
 /** The person closed the tab. It leaves the strip at once; its editor stays mounted, hidden,
  *  until it has saved (EditorFrame calls finishClose). */
 export function closeDoc(path: string): void {
-  // Not while its copy is being written (fix round 5): the copy switches this very tab.
+  // Not while its copy is being written: the copy switches this very tab.
   if (copyingPaths.has(path)) return;
   const shown = state.docs.filter((d) => !d.closing);
   const i = shown.findIndex((d) => d.file.path === path);
@@ -281,10 +253,9 @@ export function cancelClose(path: string): void {
   set({ ...state, docs: state.docs.map((d) => (d.file.path === path ? { ...d, closing: false } : d)), active: path });
 }
 
-/** "Save a copy…" landed (fix round 2): the tab now edits the copy — same place in the strip,
- *  in front if it was. The original's editor unmounts with nothing left to save. */
+/** "Save a copy…" landed: the tab now edits the copy, in the same place. */
 export function replaceDoc(oldPath: string, file: OfficeFile): void {
-  // (A copy can never be a file already open in Office: main refuses that target — fix round 4.)
+  // (The copy is never already open: main refuses that target.)
   set({
     ...state,
     docs: state.docs.map((d) => (d.file.path === oldPath ? { file, asleep: false } : d)),
@@ -300,11 +271,8 @@ export function tabPlace(path: string): TabPlace | null {
   return index < 0 ? null : { index, active: state.active, asleep: state.docs[index].asleep };
 }
 
-/** Bring a tab back (after Rename closed it) in its ORIGINAL spot in the strip, with the tab that was
- *  in front before still in front. WHY not openDoc: that appends the tab at the end and makes it the
- *  front tab, so a rename started from Home would visibly shuffle the strip and jump away from Home.
- *  `oldPath` is the path the tab had; `file` is what it shows now (the renamed file, or the original
- *  when the rename was refused). If the tab is already back (the person reopened it), nothing changes. */
+/** Put a tab back in its ORIGINAL spot after Rename closed it, without changing the front tab
+ *  (openDoc would shuffle the strip and jump to it). No-op if it is already back. */
 export function putDocBack(oldPath: string, file: OfficeFile, place: TabPlace): void {
   if (state.docs.some((d) => d.file.path === file.path)) return;
   const docs = [...state.docs];
@@ -313,9 +281,8 @@ export function putDocBack(oldPath: string, file: OfficeFile, place: TabPlace): 
   set({ ...state, docs, active: wanted === HOME_TAB || docs.some((d) => d.file.path === wanted) ? wanted : HOME_TAB });
 }
 
-/** Resolves true once `path` has no tab at all (a closing tab counts until finishClose removes
- *  it), or false after `ms` if it is still there (the close failed and the tab came back).
- *  WHY: Rename must not start while main still counts the file as open. */
+/** Resolves true once `path` has no tab at all, or false after `ms`. Rename must not start while
+ *  main still counts the file as open. */
 export function whenDocGone(path: string, ms = 8000): Promise<boolean> {
   if (!officeDocFor(path)) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -326,11 +293,8 @@ export function whenDocGone(path: string, ms = 8000): Promise<boolean> {
   });
 }
 
-// ── One tab per real file (office review 2026-11-14) ──
-// Tabs are keyed by the path they were opened with, but main keys a document by its REAL path:
-// the same file reached through a link (or, on Windows, other capitals) got a second tab whose
-// editor shared one session and working copy with the first, so each tab's save overwrote the
-// other's edits. Main hands both the same token, which is how a duplicate is recognised here.
+// One tab per real file: tabs are keyed by opening path, main by REAL path, so a link or other
+// capitals would give two editors on one working copy. Same token from main = duplicate.
 const tokenTabs = new Map<string, string>();
 /** A frame's open succeeded with `token`. Returns the path of another open tab already showing
  *  that document (the caller then gives way to it), or null after recording this tab as its holder. */
@@ -368,11 +332,8 @@ export function showVersions(file: OfficeFile | null): void {
   set({ ...state, versionsFor: file });
 }
 
-// ── A restore replaced an open document's file (Task 7) ──
-// Main pushes office:changed {path, token}; the editor holding that token reopens the file.
-// WHY one subscription here, fanned out by token, rather than one per editor: a kept-hidden
-// editor must not hold its own listener (performance rule 2), and the push names the document
-// by token — the one identity main and the frame share (the path the tab uses may be a link).
+// A restore replaced a file: main pushes office:changed {path, token} and the holder reopens. One
+// subscription fanned out by token — hidden editors hold no listener, and the path may be a link.
 const reloaders = new Map<string, Set<() => void>>();
 let changedSubscribed = false;
 /** Run `reload` when main replaces the file behind `token`. Returns the unsubscribe. */
@@ -388,10 +349,8 @@ export function onDocumentReplaced(token: string, reload: () => void): () => voi
   return () => { group.delete(reload); if (group.size === 0 && reloaders.get(token) === group) reloaders.delete(token); };
 }
 
-// ── Comments through the open editor (finish plan Task 6) ──
-// Main sends each comment request for an open document to the window that opened it, naming
-// the document by token (main/office/office-comments.ts); the editor holding that token runs it.
-// One subscription, fanned out by token, for the same reason as onDocumentReplaced above.
+// Comments on an open document go through its editor (main/office/office-comments.ts), fanned
+// out by token like onDocumentReplaced.
 const commentHandlers = new Map<string, (id: string, op: unknown) => void>();
 let commentsSubscribed = false;
 /** Run `handler` for main's comment requests to the document behind `token`. Returns the unsubscribe. */
@@ -409,9 +368,7 @@ export function onCommentsRequest(token: string, handler: (id: string, op: unkno
   return () => { if (commentHandlers.get(token) === handler) commentHandlers.delete(token); };
 }
 
-// ── Save state, per file (Task 6; design §4) ──
-// Autosave is the only save there is (office-questions#Q-save), so the strip only reports it:
-// the last save landed, one is pending or running, or one failed — with main's own reason.
+// Save state per file. Autosave is the only save, so the strip only reports it.
 export interface OfficeSaveState {
   phase: 'saved' | 'unsaved' | 'saving' | 'failed';
   /** ISO time of the last successful save. */
@@ -420,12 +377,10 @@ export interface OfficeSaveState {
   message?: string;
   /** After "Save a copy…": the folder the copy went to (its name only, never a full path). */
   copiedTo?: string;
-  /** After Save As / Download as / Export to PDF (finish plan Task 2): where the separate file
-   *  went, or main's reason it could not be written. Shown briefly; the document's own save
-   *  state is unchanged by it. */
+    /** After Save As / Export: where the separate file went, or why not. Shown briefly. */
   note?: string;
-  /** failed because a restore replaced the file while this editor held unsaved typing: the only
-   *  ways out are Save a copy… and Close without saving — a Retry would undo the restore. */
+    /** A restore replaced the file under unsaved typing: only Save a copy… or Close without
+   *  saving — a Retry would undo the restore. */
   keptAfterRestore?: boolean;
 }
 
@@ -433,12 +388,9 @@ const SAVED: OfficeSaveState = { phase: 'saved' };
 let saves: Record<string, OfficeSaveState> = {};
 const saveListeners = new Set<() => void>();
 function setSave(path: string, next: OfficeSaveState) {
-  // A Save As note outlives the save states around it (the document's own autosave follows a Save
-  // As within seconds); only its own timer, or a new note, replaces it.
+  // A Save As note outlives the save states around it; only its timer or a new note replaces it.
   if (!('note' in next) && saves[path]?.note) next = { ...next, note: saves[path].note };
-  // WHY an identical state changes nothing (perf investigation 2026-10-01): every call made a new
-  // object and told every listener, so OfficeView and each open editor redrew per keystroke while
-  // the editor kept saying "modified". Only a real change of the state reaches them now.
+  // An identical state tells nobody, or every keystroke's "modified" would redraw the readers.
   if (sameSave(saves[path], next)) return;
   saves = { ...saves, [path]: next };
   saveListeners.forEach((l) => l());
@@ -474,22 +426,17 @@ export function markChanged(path: string): void {
 let copiedSeqNext = 0;
 const copiedSeq: Record<string, number> = {};
 export function markCopied(path: string, folder: string): void {
-  // WHY a number per note (like markNote): a second copy to the same folder within the
-  // few seconds had the same text, so the FIRST copy's timer cleared the second note at
-  // once. (Found as a test that failed only in full runs: an earlier test's timer landed
-  // in the next one.) The counter is never reset, so no old timer can match a new note.
+  // Numbered so an earlier note's timer cannot clear a later one with the same text. Never reset.
   const seq = (copiedSeq[path] = ++copiedSeqNext);
   setSave(path, { phase: 'saved', savedAt: saves[path]?.savedAt, copiedTo: folder });
-  // "Briefly" (fix round 2): the note goes after a few seconds, or with the next save state.
+  // The note goes after a few seconds, or with the next save state.
   setTimeout(() => { if (copiedSeq[path] === seq && saves[path]?.copiedTo === folder && saves[path]?.phase === 'saved') setSave(path, { phase: 'saved', savedAt: saves[path]?.savedAt }); }, COPIED_NOTE_MS);
 }
 const COPIED_NOTE_MS = 8_000;
-/** Save As wrote (or could not write) a separate file: say so briefly, keeping the document's own
- *  save state — a Save As never saves the document itself (finish plan Task 2). */
+/** Save As wrote (or failed) a separate file: say so briefly; the document itself is not saved. */
 const noteSeq: Record<string, number> = {};
 export function markNote(path: string, note: string): void {
-  // WHY a number per note (Task 2 fix round 1): two Save As with the same result in a row used to
-  // share one text, so the first note's timer cleared the second one early.
+  // Numbered so an earlier note's timer cannot clear a later one.
   const seq = (noteSeq[path] = (noteSeq[path] ?? 0) + 1);
   setSave(path, { ...saveStateFor(path), note });
   setTimeout(() => { if (noteSeq[path] === seq && saves[path]?.note) setSave(path, { ...saves[path], note: undefined }); }, COPIED_NOTE_MS);
@@ -505,15 +452,14 @@ export function markSaved(path: string): void {
   setSave(path, { phase: 'saved', savedAt: new Date().toISOString() });
 }
 export function markFailed(path: string, message: string, opts: { keptAfterRestore?: boolean } = {}): void {
-  // WHY sticky: while an editor is kept after a restore, no other failure may replace its message
+    // While kept after a restore, no other failure may replace its message or bring Retry back.
   // (or bring Retry back) — only the person's choice clears it (markUnchanged / markCopied).
   if (saves[path]?.keptAfterRestore && !opts.keptAfterRestore) return;
   setSave(path, { phase: 'failed', savedAt: saves[path]?.savedAt, message, ...(opts.keptAfterRestore ? { keptAfterRestore: true } : {}) });
 }
 
-// ── "Save a copy…" in progress, per file (fix round 5) ──
-// WHY a store, not the strip's own state: while a copy runs the strip re-renders between
-// "Saving…" and the failure, remounting its actions — they must stay disabled throughout, and
+// "Save a copy…" in progress, per file. A store because the strip remounts its actions during a
+// copy, and the tab must not close under it.
 // the tab must not close under the copy.
 let copyingPaths: ReadonlySet<string> = new Set();
 const copyingListeners = new Set<() => void>();
@@ -534,10 +480,8 @@ function setOfficeTabsForPreview(docs: OpenDoc[], active: string, versionsFor: O
   set({ docs, active, versionsFor });
 }
 
-/** Photo-only (`shoot`): three recent files open, the third asleep, the given
- *  one in front — optionally with its Versions window open. WHY the third wakes when it is the
- *  one in front (office/presentation, polish pass 2026-09-28): an asleep document is not mounted,
- *  so the presentation editor could never be photographed. */
+/** Photo-only (`shoot`): three recent files open, the given one in front, the third asleep unless
+ *  in front (an asleep document is not mounted, so could not be photographed). */
 export async function previewOfficeTabs(front: number, withVersions = false): Promise<void> {
   commentsPreview = false;
   const recent = (await window.claude?.office?.status(null))?.recent ?? [];
@@ -546,9 +490,7 @@ export async function previewOfficeTabs(front: number, withVersions = false): Pr
   setOfficeTabsForPreview(docs, f?.path ?? HOME_TAB, withVersions && f ? f : null);
 }
 
-// Photo-only (`shoot`, finish plan Task 6): one document with Office's comments panel open — a
-// workbench fixture whose comments were made through the live editor (the Word one holds the same
-// comments as the reading view's launch brief, for comparison).
+// Photo-only (`shoot`): one document with Office's comments panel open.
 let commentsPreview = false;
 export function officeCommentsPreview(): boolean { return commentsPreview; }
 export function previewOfficeComments(kind: 'document' | 'spreadsheet'): void {

@@ -1,36 +1,8 @@
-// T21's own staleness self-check (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §9.3, §8 T21): "desktop's own CI adds a self-check that
-// fails loudly if freshly-generated output no longer matches the committed
-// golden fixture, so staleness is caught immediately rather than only the
-// next time someone remembers to regenerate it."
-//
-// WHY this matters: the cross-platform parity tests (`DocxComments
-// CrossPlatformParityTest.kt`, `XlsxCommentsCrossPlatformParityTest.kt`) read
-// the COMMITTED golden `.docx`/`.xlsx` bytes directly — they never re-run
-// desktop's writer. If a future change to `docx-comments.ts`/`xlsx-
-// comments.ts` alters the write path's output shape (e.g. a different but
-// individually-valid relationship-id scheme) WITHOUT the committed golden
-// fixture being regenerated, desktop's own CI (which only checks its writer's
-// FRESH output against fresh expectations) could stay green while the
-// Kotlin-side test silently keeps comparing against now-STALE bytes that no
-// longer represent what desktop's current code actually produces. This test
-// closes that gap: it re-runs the EXACT recorded operation from each
-// committed `write-golden/*.json` "recipe" against a fresh copy of the SAME
-// original fixture, then asserts the fresh result still matches the
-// committed golden — on drift, THIS test goes red immediately, on the
-// desktop side, in the same CI run that introduced the change.
-//
-// WHY structural equality (via each format's own real reader), not a raw
-// byte diff: `w:date`/`w16cex:dateUtc` (docx) and each `dT` a fresh `add`/
-// `reply` stamps (xlsx) are real wall-clock timestamps — two runs of the
-// SAME generator at two different real moments can never be byte-identical.
-// The comparison this test makes is the SAME one already established and
-// reviewed for cross-RUNTIME parity (`assertSameIgnoringTimestamps` in the
-// Kotlin parity tests): every OBSERABLE field a caller can read back must
-// match, `createdAt` excluded. A brand-new xlsx thread's own GUID is ALSO
-// excluded for the same reason `XlsxCommentsCrossPlatformParityTest.kt`
-// excludes it: `mutateAddXlsxComment` mints a fresh random GUID per call, so
-// even two same-process runs of the SAME writer disagree on it by design.
+// Staleness check for the write goldens (design §9.3): the Kotlin parity tests read the COMMITTED bytes and
+// never re-run desktop's writer, so this re-runs each `write-golden/*.json` recipe on a fresh fixture copy and
+// fails if the result no longer matches.
+// Compared through each format's real reader, not bytes: timestamps and a new xlsx thread's GUID differ per run
+// by design.
 import { describe, it, expect } from 'vitest';
 import { readFile, writeFile, mkdtemp } from 'fs/promises';
 import { join } from 'path';
@@ -102,8 +74,6 @@ describe('doc-comments write-golden staleness self-check — docx', () => {
     { name: 'reopen-launch-brief', op: 'reopen', args: (a: any) => ({ id: a.id }) },
     { name: 'move-launch-brief', op: 'move', args: (a: any) => ({ id: a.id, newSelector: textSelector(a.newExact) }) },
     { name: 'move-word365-realistic', op: 'move', args: (a: any) => ({ id: a.id, newSelector: textSelector(a.newExact) }) },
-    // Edit/delete build (2026-09-28, design doc §"Edit and delete") — this
-    // task's own T21 parity extension, previously "not extended in this pass".
     { name: 'edit-launch-brief', op: 'edit', args: (a: any) => ({ id: a.id, text: a.text }) },
     { name: 'edit-reply-launch-brief', op: 'edit-reply', args: (a: any) => ({ id: a.id, replyId: a.replyId, text: a.text }) },
     { name: 'delete-reply-launch-brief', op: 'delete-reply', args: (a: any) => ({ id: a.id, replyId: a.replyId }) },
@@ -279,8 +249,6 @@ describe('doc-comments write-golden staleness self-check — xlsx', () => {
     for (let i = 0; i < goldenRest.length; i++) assertSameContent(goldenRest[i], freshRest[i], `elden-sequence unrelated[${i}]`);
   });
 
-  // Edit/delete build (2026-09-28, design doc §"Edit and delete") — this
-  // task's own T21 parity extension, previously "not extended in this pass".
   // All four reuse docling's real F7 (root + one reply) and G12 (root only).
   it("edit-docling: desktop's CURRENT writer still reproduces the committed golden", async () => {
     const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'edit-docling.json'), 'utf8'));
@@ -370,7 +338,7 @@ describe('doc-comments write-golden staleness self-check — xlsx', () => {
 
   it("delete-last-comment-fresh: desktop's CURRENT writer still reproduces the committed golden, including part cleanup", async () => {
     const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'delete-last-comment-fresh.json'), 'utf8'));
-    const [addStep, deleteStep] = recipe.steps;
+    const [addStep] = recipe.steps;
     const originalBytes = await readFile(join(FIXTURES_DIR, recipe.fixture));
     const target = await scratchCopyOf(originalBytes, recipe.fixture);
 
@@ -387,10 +355,8 @@ describe('doc-comments write-golden staleness self-check — xlsx', () => {
     const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'delete-last-comment-fresh.xlsx')), recipe.path);
     expect(goldenRead).toEqual({ ok: true, comments: [] });
 
-    // Structural cleanup — every comment part, its rels, content-type
-    // overrides and the worksheet's own <legacyDrawing> are all gone, on
-    // BOTH the committed golden and the freshly-written output (mirrors
-    // xlsx-comments.test.ts's own from-scratch last-comment-cleanup pin).
+    // Every comment part, rels, content-type override and <legacyDrawing> is gone, in BOTH the golden and the
+    // fresh output.
     for (const [label, bytes] of [
       ['golden', await readFile(join(GOLDEN_DIR, 'delete-last-comment-fresh.xlsx'))],
       ['fresh', await readFile(target)],

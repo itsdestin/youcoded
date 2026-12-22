@@ -1,0 +1,5 @@
+{"type": "user_message", "text": "make me a short video of waves on a beach"}
+{"type": "assistant_text", "partId": "txt-0", "text": "Making your video now."}
+{"type": "tool_use", "id": "vd1", "name": "make_video", "input": {"prompt": "Waves rolling onto a beach at golden hour", "aspect": "16:9", "duration_sec": 8}}
+{"type": "tool_result", "tool_use_id": "vd1", "content": "Started making the video (8 seconds, about $0.80); media id m_c2000000000000a2. It is made in the background and appears in the chat by itself in a few minutes.\n[media kind=video charged=yes id=m_c2000000000000a2 service=openrouter]"}
+{"type": "turn_complete"}

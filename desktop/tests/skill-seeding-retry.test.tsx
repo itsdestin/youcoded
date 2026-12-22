@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // A default favorite whose save failed must be retried on the next load, not marked done.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
 import { SkillProvider } from '../src/renderer/state/skill-context';

@@ -1,11 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { forkPublish, extractPRNumber, type ForkPublishArgs } from '../src/main/github-fork-publish';
 
-// ---------------------------------------------------------------------------
-// The pipeline is driven entirely through a FAKE GithubClient — no gh, no
-// network, no token in sight (the client owns token handling; this module
-// never sees it, which is the hygiene-by-construction property).
-// ---------------------------------------------------------------------------
+// Driven through a FAKE GithubClient: the client owns token handling, this module never sees a token.
 
 type Call = { method: string; path: string; body?: any };
 

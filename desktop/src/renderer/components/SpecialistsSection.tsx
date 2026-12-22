@@ -5,24 +5,14 @@ import { Button, Callout, CARD_LEVEL_1, EmptyState, ErrorState, FieldError, Load
 import type { ExplainerSection } from './SettingsExplainer';
 import { refreshSpecialistRoster, useSpecialistRoster, provenanceWithinGroup, NOT_IMPLEMENTED_ON_MOBILE } from '../hooks/useSpecialists';
 import { AUTOMATIC_SPECIALIST_MODEL_COPY, SPECIALIST_DEFAULTS_CHANGED_EVENT } from './SpecialistModelUnavailable';
+import { getCapabilities } from '../platform';
 
-// Specialists 1c — Settings → Specialists. Two things, in the order a person
-// needs them: (1) the two model tiers the assistant can hire onto (Destin's
-// 2026-09-15 ruling: explicit choices are global overrides; otherwise use a
-// reviewed model matching the conversation provider), and (2) the roster — every specialist
-// the assistant can hire right now, where it came from, what it may do, and
-// any narrowing the loader applied to a file (spec §2: a stripped tool is a
-// VISIBLE warning, never a silent edit). No editor: that is later marketplace
-// work; the folder is opened for you instead.
+// Settings → Specialists: the model tiers the assistant may hire onto (an explicit choice
+// overrides globally; else a reviewed model matching the chat's provider) and the roster, with
+// any narrowing the loader applied shown as a warning, never a silent edit. No editor.
 
-// WHY: the local SECTION_LABEL class string is retired here in favour of the
-// shared `<SectionLabel>` primitive (fix batch 1, 2026-09-24 — design guide
-// small label: normal case, no letter-spacing).
 
-// Task 10: group labels per the approved design. A project's OWN
-// .claude/agents/ file gets the same 'claude-code' source as the user-level
-// ~/.claude/agents (only `path` tells them apart — see definedBy in
-// hooks/useSpecialists.ts), so this ONE group covers both.
+// A project's .claude/agents and ~/.claude/agents share source 'claude-code' (`path` differs).
 const SOURCE_LABEL: Record<SpecialistDefinitionView['source'], string> = {
   builtin: 'Built in',
   personal: 'Your specialists',
@@ -51,60 +41,35 @@ export const SPECIALISTS_EXPLAINER_SECTIONS: ExplainerSection[] = [
     bullets: [
       { term: 'Built in', text: 'Explorer, Researcher, Reviewer and Worker ship with the app.' },
       { term: 'Your specialists', text: 'Files in your specialists folder. Add one there and it appears here the moment it is saved.' },
-      // Fix: was "the project's own specialists folder" — that folder doesn't
-      // exist. A project's specialists come from its OWN .claude/agents
-      // folder (Claude Code's format), same as the account-wide one below.
       { term: 'Claude Code agents', text: 'Files in a project’s own .claude/agents folder, or in your ~/.claude/agents folder. Those use Claude Code’s tool names, which are translated; anything that does not translate is removed and listed as a warning.' },
     ],
   },
   {
     heading: 'Read-only vs can edit',
     paragraphs: [
-      // Destin's 2026-08-26/27 copy review: deleting is split out of the
-      // "either way" clause, because a read-only helper cannot delete anything
-      // — listing it for both charters overstated the read-only case.
+      // Deleting is separate because a read-only helper cannot delete.
       "A read-only helper can look at files and search the web, but can't change anything or run commands. A helper that can edit is limited to the folder it was hired for. Either way, secrets and anything outside that folder still ask you — and for helpers that can edit, so does deleting things. Approving a hire is what grants this; the card in the chat says exactly what before you say yes.",
     ],
   },
 ];
 
 export default function SpecialistsSection({ cwd }: {
-  /** The active conversation's working folder, when one exists — threaded
-   *  down from App.tsx (SettingsPanel has no session state of its own).
-   *  Omitting it is not a bug, just narrower: the roster shows only the two
-   *  global sources (built-ins + your specialists folder), never a project's
-   *  own .claude/agents. */
+  /** Active chat's working folder; without it the roster omits project .claude/agents. */
   cwd?: string;
 }) {
-  // Fix (Task 10 review, finding 2): ensurePersonalFolder now rides the
-  // hook's OWN auto-load effect (see the WHY at useSpecialistRoster) instead
-  // of a second, separate mount effect that raced it — that used to fire two
-  // concurrent specialists:list calls on every Settings open. Spec §2's one
-  // deliberate exception to "the folder appears on first write": Settings
-  // wants somewhere for Open Folder to open even before the user has ever
-  // saved a specialist.
+  // The hook creates the personal folder so Open Folder works before any specialist is saved,
+  // and so only one specialists:list call runs.
   const roster = useSpecialistRoster(cwd, { ensurePersonalFolder: true });
   const [tiers, setTiers] = useState<DelegatedModelsView | null>(null);
-  // Task 13: two DIFFERENT failure moments, kept as separate state so each
-  // renders correctly — a load failure means there's nothing to show (the
-  // rows disappear, replaced by ErrorState + Retry); a write failure means
-  // the rows are already showing a real value that must revert and stay
-  // visible, with the refusal shown alongside it.
+  // Separate states: a load failure replaces the rows; a write failure keeps and reverts them.
   const [tierLoadError, setTierLoadError] = useState<string | null>(null);
   const [tierWriteError, setTierWriteError] = useState<string | null>(null);
-  // Task 13: the not-implemented-on-mobile shape can come back from
-  // getDelegatedModels independently of the roster call — tracked here so
-  // the single top-of-component check below covers both.
+  // getDelegatedModels can report not-on-mobile independently of the roster.
   const [tiersUnavailable, setTiersUnavailable] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const folders = roster.status === 'ready' ? roster.result.folders : undefined;
 
-  // Fix (Task 10 review, fix pass 2): shell.openPath resolves with an EMPTY
-  // string on success and an ERROR STRING on failure — the click handler used
-  // to discard that with `void`, so a permissions problem or a folder removed
-  // between render and click failed with no feedback at all. Reuses the same
-  // ErrorState surface (recoverable + Retry) the roster load failure already
-  // uses just below, rather than inventing a new one.
+  // shell.openPath resolves with an error STRING on failure; show it.
   const openFolder = useCallback(() => {
     if (!folders) return;
     setFolderError(null);
@@ -121,19 +86,13 @@ export default function SpecialistsSection({ cwd }: {
         setTierLoadError(null);
         return;
       }
-      // Fix (Task 13): a not-implemented-on-mobile reply is ALSO a truthy
-      // object without 'budget' — the roster hook already has a name for
-      // this exact shape. Route it to the same "whole section is
-      // desktop-only" outcome the roster uses, instead of a generic error.
+      // A not-on-mobile reply is also an object without 'budget'.
       const err = t && typeof t === 'object' ? (t as { error?: unknown }).error : undefined;
       if (err === NOT_IMPLEMENTED_ON_MOBILE) { setTiersUnavailable(true); return; }
-      // Fix (Task 13): this used to fall back to `{ budget: null, frontier:
-      // null }`, which renders as "Not set" — a real error read as a fact
-      // about the user's OWN configuration. Show the real text instead of
-      // guessing, and leave `tiers` alone so the rows don't lie either.
+      // Never fall back to nulls: that reads as "Not set".
       setTierLoadError(typeof err === 'string' ? err : 'Could not load the model settings — unexpected response.');
     } catch (e) {
-      // Fix (Task 13): same bug as above, via the exception path.
+      // Same for a throw.
       setTierLoadError((e as Error).message);
     }
   }, []);
@@ -143,7 +102,7 @@ export default function SpecialistsSection({ cwd }: {
     if (choice && choice.runtime !== 'native') return; // specialists run natively
     const binding = choice ? { providerId: choice.providerId, modelId: choice.modelId, label: choice.modelId } : null;
     const prev = tiers;
-    // Optimistic; revert if the write is refused.
+    // Optimistic; revert if refused.
     setTiers(t => t ? { ...t, [tier]: binding } : t);
     setTierWriteError(null);
     try {
@@ -151,22 +110,16 @@ export default function SpecialistsSection({ cwd }: {
       if (res && res.ok === false) { setTiers(prev); setTierWriteError(`Couldn’t save the ${tier} model. ${res.error ?? ''}`.trim()); return; }
       await loadTiers();
       if (binding) {
-        // WHY the failed Task card waits for confirmed persistence, not the
-        // optimistic picker value, before it offers to try the hire again.
+        // Announce after persistence so the failed Task card offers a retry.
         window.dispatchEvent(new CustomEvent(SPECIALIST_DEFAULTS_CHANGED_EVENT, { detail: { tier } }));
       }
     } catch (e) { setTiers(prev); setTierWriteError((e as Error).message); }
   };
 
-  // Task 13: a host where the native specialists harness doesn't exist yet
-  // (a phone, today) must never be shown as "nothing here" — that reads as
-  // "you have no specialists" when the truth is "this feature isn't on
-  // this device yet". ONE check, after every hook above has already run,
-  // covering both signals the two backend calls can report — so nothing
-  // downstream has to guess which half of the screen is broken.
+  // Unsupported here (a phone) must not look like "no specialists". After all hooks.
   if (roster.status === 'unavailable' || tiersUnavailable) {
     return (
-      // WHY space-y-4: 16px between groups (decisions "Popup spacing", SP-4; guide "Spacing") — was 20px.
+      // 16px between groups.
       <section className="space-y-4">
         <EmptyState message="Specialists run on the desktop app. Open settings there to add or edit them." />
       </section>
@@ -193,29 +146,16 @@ export default function SpecialistsSection({ cwd }: {
   const warningCount = definitions.reduce((n, d) => n + d.warnings.length, 0);
 
   return (
-    // space-y-4: the guide's 16px between groups (fix batch 2; was 20px, off
-    // the 4·8·12·16·24 scale).
+    // 16px between groups.
     <section className="space-y-4">
       {/* ── 1. Models for specialists ─────────────────────────────────────── */}
-      {/* Destin's copy (workbench pass): the panel opens by saying what this
-          screen is for and pointing at the ⓘ for the long version, so neither
-          block below has to carry an explainer of its own.
-          WHY -mt-2 (fix batch 2, 2026-09-26): this is the "Specialists"
-          heading's own intro, so it sits 8px under it (the scale's step for
-          things that belong together), not 16px. The page shell spaces every
-          block 16px apart, which is right between groups but read as a big gap
-          between a heading and its first line — Destin, B1-4: "the large gap
-          after the specialists header before the copy". */}
+      {/* -mt-2: the heading's own intro sits 8px under it. */}
       <p className="-mt-2 text-2xs text-fg-dim leading-relaxed">
         Your assistant may utilize “specialists” to help it accomplish some tasks. This menu allows you to configure which specialists your assistant has access to. Click the (i) above for additional information.
       </p>
 
       <div>
         <SectionLabel className="mb-2">Specialist intelligence tiers</SectionLabel>
-        {/* Destin (workbench pass): the intro paragraph is GONE, wrapper and
-            all — not just emptied, or the box would keep its padding and read
-            as a blank gap. The heading plus each row's own hint carry it; the
-            (i) explainer holds the longer version for anyone who wants it. */}
         <div className={CARD_LEVEL_1}>
           {tierLoadError ? (
             <div className="p-2.5">
@@ -223,9 +163,7 @@ export default function SpecialistsSection({ cwd }: {
             </div>
           ) : (
             <>
-              {/* Card-levels sweep (2026-09-27): `divide-y`/`border-t` are gone —
-                  no full-width line inside a card. `space-y-2` on the row stack
-                  separates Budget from Frontier instead. */}
+              {/* No full-width lines inside a card. */}
               <div className="p-3 space-y-3">
                 <TierRow
                   tier="budget"
@@ -246,14 +184,7 @@ export default function SpecialistsSection({ cwd }: {
                   onClear={() => setTier('frontier', null)}
                 />
               </div>
-              {/* Fix (review): was a hand-rolled <div className="… text-danger">
-                  — no role="alert", so a screen reader never announced a
-                  refused save, and it did not look like any other error in
-                  the app. FieldError (components/ui/states.tsx) is the
-                  component built for exactly this shape: a short inline line
-                  next to the picker it belongs to, not a card — the roster's
-                  full ErrorState below is deliberately heavier because it
-                  replaces a whole missing list, not one field. */}
+              {/* FieldError (announced to screen readers), beside its picker. */}
               {tierWriteError && (
                 <div className="px-3 py-2">
                   <FieldError>{tierWriteError}</FieldError>
@@ -266,10 +197,7 @@ export default function SpecialistsSection({ cwd }: {
 
       {/* ── 2. The roster ─────────────────────────────────────────────────── */}
       <div>
-        {/* WHY this shape (fix batch 2 — design guide "Text and numbers"): a
-            count beside a label is the word then a smaller, fainter number
-            ("Available specialists 7"), never "· 7 ·". The warnings are a
-            status, so they are the tinted pill ("1 warning"), not more text. */}
+        {/* Count as a faint number; warnings as a tinted pill. */}
         <div className="mb-2 flex items-center gap-2" data-centres-agree="label and warnings">
           <SectionLabel>
             Available specialists
@@ -277,10 +205,7 @@ export default function SpecialistsSection({ cwd }: {
           </SectionLabel>
           {warningCount > 0 && <Pill tone="warning">{warningCount} warning{warningCount === 1 ? '' : 's'}</Pill>}
         </div>
-        {/* Card-levels sweep (2026-09-27): every `border-t` band split below is
-            gone — no full-width line inside a card. `space-y-2 py-1` (plus each
-            branch's own padding) separates the roster body, the footer and any
-            folder error instead. */}
+        {/* No full-width lines inside the card. */}
         <div className={`${CARD_LEVEL_1} space-y-2 py-1`}>
           {roster.status === 'loading' ? (
             <div className="px-3 py-3">
@@ -298,11 +223,7 @@ export default function SpecialistsSection({ cwd }: {
             <div className="space-y-2">
               {SOURCE_ORDER.filter(src => bySource.has(src) || skippedFor(src).length > 0).map(src => (
                 <div key={src}>
-                  {/* WHY SectionLabel, not the old eyebrow class (fix batch 1,
-                      2026-09-24): design guide small label — normal case, no
-                      letter-spacing. Was `text-3xs ... tracking-wider uppercase`.
-                      Padding on the wrapper: SectionLabel owns only margin
-                      (design-lint no-restyle). */}
+                  {/* Padding on the wrapper: SectionLabel owns only margin (design-lint no-restyle). */}
                   <div className="px-3 pt-2 pb-1">
                     <SectionLabel>{SOURCE_LABEL[src]}</SectionLabel>
                   </div>
@@ -315,11 +236,12 @@ export default function SpecialistsSection({ cwd }: {
             </div>
           )}
           <div className="px-2 py-1.5 flex items-center justify-between gap-2">
-            {/* Footer copy per Task 13 brief, verbatim. */}
+            {/* Footer copy. */}
             <span className="text-3xs text-fg-muted px-1">Files are re-read each time you send a message; Refresh to re-read now.</span>
             <div className="flex items-center gap-1 shrink-0">
               <Button size="sm" variant="ghost" onClick={() => void refreshSpecialistRoster(cwd)}>Refresh</Button>
-              <Button
+              {/* shell.openPath does nothing off the computer's own window. */}
+              {getCapabilities().openInOs && <Button
                 size="sm"
                 variant="ghost"
                 disabled={!folders}
@@ -327,7 +249,7 @@ export default function SpecialistsSection({ cwd }: {
                 onClick={openFolder}
               >
                 Open folder
-              </Button>
+              </Button>}
             </div>
           </div>
           {folderError && (
@@ -351,14 +273,9 @@ function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
   onClear: () => void;
 }) {
   const choice: ModelChoice | null = value ? { runtime: 'native', providerId: value.providerId, modelId: value.modelId } : null;
-  // Stacked, not side-by-side: the panel dialog is ~420px wide and the picker
-  // trigger is wide, so a row layout squeezed the hint into a one-word column.
+  // Stacked: the dialog is too narrow for side by side.
   return (
-    // WHY no padding of its own (Destin, fixes review F-4, 2026-09-28: "still a big
-    // gap after the budget selector"): each row carried px-3 py-2.5 on top of the
-    // stack's gap, so ~40px sat between Budget's picker and Frontier's title versus
-    // 6px between a title and its picker. The card now pads once (p-3) and spaces
-    // rows 12px apart — the guide's in-card rhythm.
+    // No padding of its own: the card pads once.
     <div className="space-y-1.5" data-testid={`tier-row-${tier}`}>
       <div className="flex items-baseline gap-2 flex-wrap">
         <span className="text-xs font-medium text-fg-2">{title}</span>
@@ -369,16 +286,11 @@ function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
           value={choice}
           onSelect={onPick}
           includeClaude={false}
-          runsOn="host" // the tier model is run by the computer
+        runsOn="host" // the tier model is run by the computer
           emptyLabel={loaded ? AUTOMATIC_SPECIALIST_MODEL_COPY : 'Loading models…'}
-          // Card-levels sweep: nested inside this section's level-1 card, so
-          // the trigger matches every other nested control (level-2 default).
+          // Nested-control default trigger.
           triggerClassName=""
-          // WHY onClear here, not a separate "Set to …" line + Clear button
-          // (round 4 — Destin: the lines repeated the picker's own value, the
-          // button was odd, and each tier should clear on its own): "No
-          // selection" is now the picker's own first row; choosing it clears
-          // this tier exactly as the old Clear button did.
+          // "No selection" (the picker's first row) clears the tier.
           onClear={onClear}
         />
         {!loaded && (
@@ -400,15 +312,7 @@ function RosterRow({ d, folders }: { d: SpecialistDefinitionView; folders?: Spec
       <button type="button" onClick={() => setOpen(v => !v)} className="w-full text-left rounded-md px-1 -mx-1 state-layer" aria-expanded={open}>
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-medium text-fg-2">{d.displayName}</span>
-          {/* Destin (workbench pass): the read-write badge was amber. Now the
-              same neutral styling as read-only — the words already say what the
-              helper can do, and colouring one capability as a hazard made the
-              list read as a warning rather than a roster. */}
-          {/* WHY Pill (fix batch 2, 2026-09-26): the guide's tinted pill in
-              normal case ("Read-only", "Can edit & run commands") — these were
-              9px spaced-out capitals in a hairline box. Both capabilities keep
-              ONE tint (Destin's earlier call: colouring read-write as a hazard
-              made the roster read as a warning); only a real warning is amber. */}
+          {/* Both capabilities share one tint; only real warnings are amber. */}
           <Pill tone="info">
             {d.charter === 'read-write' ? (canShell ? 'Can edit & run commands' : 'Can edit files') : 'Read-only'}
           </Pill>
@@ -419,20 +323,11 @@ function RosterRow({ d, folders }: { d: SpecialistDefinitionView; folders?: Spec
             <Pill tone="warning">{d.warnings.length} warning{d.warnings.length === 1 ? '' : 's'}</Pill>
           )}
         </div>
-        {/* Task 10: provenance — where this row's definition actually came
-            from, so "which .claude/agents is this" is never a guess.
-            Destin (workbench pass): provenanceWithinGroup returns '' when the
-            group heading above already said it — render nothing rather than an
-            empty line, or the row keeps a blank gap where the text used to be.
-            NOT definedBy: the hire card in chat has no heading and needs the
-            full string. */}
+        {/* Where the definition came from; nothing if the group heading says it. */}
         {provenanceWithinGroup(d, folders) && (
           <div className="text-2xs text-fg-muted">{provenanceWithinGroup(d, folders)}</div>
         )}
-        {/* Fix (Task 13): d.description is the CLAMPED text the assistant's
-            tool list actually gets (MAX_DESCRIPTION_CHARS); Settings should
-            show what the file author actually wrote. The warning list below
-            already says a description was shortened and why. */}
+        {/* The author's full text, not the clamped one the assistant gets. */}
         <div className="text-2xs text-fg-dim leading-relaxed">{d.fullDescription ?? d.description}</div>
       </button>
       {open && (
@@ -441,10 +336,7 @@ function RosterRow({ d, folders }: { d: SpecialistDefinitionView; folders?: Spec
           {d.path && <div className="text-fg-muted">File: <span className="font-mono text-fg-dim break-all">{d.path}</span></div>}
         </div>
       )}
-      {/* WHY a warning Callout inside the row (fix batch 2 — decisions.md
-          "Problem on a list item"): a warning about this specialist is the
-          shared tinted box inside its own row, text grey — it was amber text
-          with a ⚠. Closed: the first warning; open: all of them. */}
+      {/* Closed shows the first warning, open all. */}
       {d.warnings.length > 0 && (
         <Callout tone="warning" className="mt-1.5">
           {open
@@ -456,17 +348,13 @@ function RosterRow({ d, folders }: { d: SpecialistDefinitionView; folders?: Spec
   );
 }
 
-/** Task 10: a file the loader could NOT place (parse failure or an id that
- *  collides with one already loaded — spec: no shadowing, first loaded wins).
- *  Rendered greyed under its source group, next to the definitions that DID
- *  load, so "why isn't my file showing up" has an answer right there. */
+/** A file the loader could not load (parse error or duplicate id; first wins), so the user can
+ *  see why. */
 function SkippedRow({ s }: { s: { path: string; source: 'personal' | 'claude-code'; error: string } }) {
   return (
     <li className="px-3 py-1.5 opacity-50" data-testid={`specialist-skipped-${basename(s.path)}`}>
       <div className="text-xs font-medium text-fg-2 font-mono truncate">{basename(s.path)}</div>
-      {/* WHY Callout, not amber text with a ⚠ (guide: every warning is the one
-          tinted box; matches the warnings Callout above in this same file,
-          which this row had been missed by). */}
+      {/* Warnings use the tinted Callout. */}
       <Callout tone="warning" className="mt-1">{s.error} — not offered to the assistant.</Callout>
     </li>
   );

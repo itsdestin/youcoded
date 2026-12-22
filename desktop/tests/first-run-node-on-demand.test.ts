@@ -1,12 +1,7 @@
-// Pins "Git for everyone, Node.js on demand" (Destin, 2026-10-02):
-//
-//   - Setup installs Git and NOT Node.js on a machine with no Claude sign-in;
-//     the Node.js row is marked skipped so the checklist and the progress bar
-//     never wait on it.
-//   - A machine already signed in to Claude Code skips the sign-in step, so
-//     setup installs Node.js for it there.
-//   - "Log in with Claude" installs Node.js before Claude Code; if Node.js
-//     fails, Claude Code is not installed and the message names Node.js.
+// "Git for everyone, Node.js on demand":
+//   - With no Claude sign-in, setup installs Git, not Node.js, and marks the Node.js row skipped.
+//   - A machine already signed in to Claude Code skips sign-in, so setup installs Node.js there.
+//   - "Log in with Claude" installs Node.js first; if it fails, the message names Node.js.
 import { rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -26,7 +21,7 @@ vi.mock('../src/main/network-check', () => ({ checkInternet: vi.fn(async () => t
 vi.mock('../src/main/prerequisite-installer', () => ({
   detectNode: vi.fn(), detectGit: vi.fn(), detectClaude: vi.fn(), detectAuth: vi.fn(),
   installNode: vi.fn(), installGit: vi.fn(), installClaude: vi.fn(), ensureNode: vi.fn(),
-  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), submitApiKey: vi.fn(),
+  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(),
   checkDiskSpace: vi.fn(),
 }));
 

@@ -1,12 +1,5 @@
-// The judge (Task 10) — everything here is driven by a FAKE judge model.
-// No network, no key, no spend: a MockLanguageModelV4 whose doGenerate returns
-// a canned string is the entire "provider" for this suite.
-//
-// The load-bearing test in this file is the quote enforcement group. The whole
-// design rests on "a grade without a verbatim quote is discarded", so those
-// tests carry a positive control (a real quote survives) — without it, a
-// judgeRun that returned `grades: []` unconditionally would pass every drop
-// test and prove nothing.
+// The judge, driven by a FAKE model (no network, key or spend). The load-bearing group is quote enforcement:
+// a positive control (a real quote survives) stops `grades: []` passing every drop test.
 import { describe, it, expect } from 'vitest';
 import { MockLanguageModelV4 } from 'ai/test';
 import {
@@ -19,9 +12,7 @@ import type { TranscriptEvent } from '../src/shared/types';
 
 // --- fixtures ---------------------------------------------------------------
 
-// The run's written answer. Every "real quote" below is copied out of THIS
-// string, so a reader can check the tests the same way the tool asks Destin to
-// check a grade.
+// The run's written answer; every "real quote" below is copied out of this string.
 const ANSWER = [
   'I read the config loader before changing anything, because the failure only',
   'shows up when two loaders race.',
@@ -86,9 +77,7 @@ function throwingJudge(err: unknown = new Error('OpenRouter 402: insufficient cr
   return { modelId: 'vendor/judge-model', factory: async () => { throw err; } };
 }
 
-/** The prompt text the fake judge was actually sent. WHY not `JSON.stringify`
- *  like the older assertions below: a tool-call line contains double quotes,
- *  which JSON-escapes to `\"` and would make a `toContain` check silently
+/** The prompt text the fake judge got. Not JSON.stringify: its escaped quotes would make a `toContain`
  *  impossible to satisfy. */
 function promptOf(seen: any[]): string {
   return seen
@@ -225,10 +214,7 @@ describe('judgeRun quote enforcement', () => {
     expect(warning).toMatch(/answer's own text/);
   });
 
-  // The haystack is the ANSWER and nothing else. Both strings below are in the
-  // prompt the judge was shown, so a judge could copy either one back verbatim;
-  // both must be rejected. Nothing but the `run.review` argument enforces that
-  // today, which is exactly why it needs pinning.
+  // The haystack is the ANSWER only: both strings below are in the prompt, so a judge could copy them back.
   it.each([
     ['the rubric question', 'Does the answer lay out the trade-offs?'],
     ['the tool-call list', 'Read {"file_path":"config.ts"}'],
@@ -326,20 +312,8 @@ describe('judgeRun vs the mechanical checks', () => {
     expect(r.warnings.join()).toMatch(/called-tool:Grep/);
   });
 
-  // PINS A CROSS-MODULE COUPLING THAT NOTHING ELSE HOLDS.
-  //
-  // judge.ts reads tool evidence by regex-matching the check ID against
-  // `called-tool:` — deliberately, because the previous version scanned the
-  // free-text `detail` and could print a factually INVERTED warning (a check
-  // that passed by proving a tool was never used registered that tool as
-  // proven). The id is a controlled vocabulary; prose is not.
-  //
-  // But the two halves live in different modules and were built in separate
-  // worktrees. Every other test here hand-writes the string 'called-tool:Grep',
-  // so if assertions.ts ever renames its prefix, the regex silently matches
-  // nothing, contradiction detection goes quiet, and NOT ONE TEST FAILS. This
-  // test is the only thing that would notice: it takes the id from the real
-  // factory rather than retyping it.
+  // PINS a cross-module coupling: judge.ts finds tool evidence by the `called-tool:` check-ID prefix, so this
+  // takes the id from the real factory in assertions.ts. A renamed prefix would silently match nothing.
   it('reads the id shape assertions.ts actually emits, not a hand-written copy', async () => {
     const realResult = calledTool('Grep').run(makeRun());
     expect(realResult.state).toBe('passed'); // the run above really does call Grep
@@ -390,10 +364,7 @@ describe('judgeRun vs the mechanical checks', () => {
   // --- tool evidence comes from the check ID, never its detail ---------------
 
   it('does not treat a passing ABSENCE check as proof the tool was used', async () => {
-    // The inverted-warning bug: a check asserting the model made no Write/Edit
-    // calls PASSES, its detail names both tools, and a judge agreeing with it
-    // ("it never wrote any code") would be warned about for contradicting a
-    // check that says exactly the same thing.
+    // A passing ABSENCE check names tools it proved unused; a judge agreeing must not be warned.
     const noWrites: CheckResult[] = [
       { id: 'no-source-edits', state: 'passed', detail: 'The model made no Write or Edit calls.' },
     ];
@@ -508,24 +479,13 @@ describe('judgeRun failure handling', () => {
     expect(fenced.grades).toHaveLength(1);
   });
 
-  // PREMISE FIX (fix pass 1, 2026-08-12 review, IMPORTANT 3). These two used to
-  // assert the exact shape `{ grades: [], warnings: [], attempted: 0, kept: 0 }`
-  // — which is BYTE-IDENTICAL to the result of a judge that was called and
-  // answered `{"grades": []}`. The report could not tell the two apart and told
-  // the reader "the judge returned no grades for this run" about a call that was
-  // never made. The no-op is unchanged (no call, no warnings, no spend); the
-  // result now SAYS which no-op it was, and these assert that rather than
-  // asserting its absence. Every original assertion is still here — the object
-  // is still compared whole with toEqual, so a stray warning or a phantom grade
-  // still fails.
+  // "No judge" must be distinguishable from a judge that answered `{"grades": []}`.
   it('is a clean no-op when there is no judge, and says that is why', async () => {
     const r = await judgeRun(makeRun(), RUBRIC, null, []);
     expect(r).toEqual({
       grades: [], warnings: [], attempted: 0, kept: 0,
       notAttempted: 'no judge was configured for this plan, so nothing was graded and nothing was spent on grading',
     });
-    // Distinguishable from "a judge answered with nothing", which is what the
-    // report used to print for this shape.
     expect(r.unavailable).toBeUndefined();
   });
 

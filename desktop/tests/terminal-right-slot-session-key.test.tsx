@@ -1,31 +1,14 @@
 // @vitest-environment jsdom
-// terminal-right-slot-session-key.test.tsx
-//
-// Pins the fix for the terminal-view cross-session drawer bleed (filed from
-// the PR #304 review). Chat view mounts one SessionDrawer PER SESSION
-// (App.tsx keys each ChatView with key={s.id} and passes a fixed sessionId),
-// so per-session drawer state — open file, scroll, review state, a late git
-// discard failure banner — is isolated by construction. TerminalRightSlot is
-// a single overlay bound to the ACTIVE session: without a key, switching
-// sessions reuses the same SessionDrawer instance, so state accumulated under
-// session A (e.g. a discard-failed banner that landed after the switch) was
-// painted into session B's drawer. PR #304's discardRunRef token guard covers
-// close/reopen of one instance, not the cross-session reuse.
-//
-// The invariant: TerminalRightSlot must key the drawer by session id so a
-// session switch REMOUNTS it with fresh state, matching chat view's
-// per-session isolation.
+// TerminalRightSlot is one overlay bound to the active session, so it must key the drawer by
+// session id, or one session's drawer state paints into another's.
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 
 afterEach(cleanup);
 
-// Stub the drawer with a component holding local state, exactly the shape of
-// the bug: state set while session A was active must not survive into session
-// B. If TerminalRightSlot drops the key={sessionId}, React reuses this
-// instance across the prop change and the assertion below fails.
+// The stub holds local state, which must not survive a session switch.
 vi.mock('../src/renderer/components/SessionDrawer', () => ({
   SessionDrawer: ({ sessionId }: { sessionId: string }) => {
     const [banner, setBanner] = useState<string | null>(null);
@@ -63,8 +46,7 @@ describe('TerminalRightSlot session keying', () => {
   it('remounts the drawer on session switch so per-session state cannot cross-paint', () => {
     const { rerender } = renderSlot('session-a');
 
-    // Accumulate per-session drawer state under session A (stands in for the
-    // late discard-failure banner, open tabs, scroll, review state...).
+    // Stands in for any per-session drawer state.
     fireEvent.click(screen.getByText('trigger banner'));
     expect(screen.getByTestId('banner').textContent).toBe('discard failed in session-a');
 
@@ -88,10 +70,7 @@ describe('TerminalRightSlot session keying', () => {
     const { rerender } = renderSlot('session-a');
     fireEvent.click(screen.getByText('trigger banner'));
 
-    // Re-render the SLOT ITSELF with an identical sessionId — this is what a
-    // parent state change does in production. The key is the SESSION id, not
-    // something that churns every render (a key={Math.random()} would fail
-    // here): the drawer instance must survive, state intact.
+    // Re-render with the same sessionId: the drawer must survive (the key must not churn).
     rerender(
       <TerminalRightSlot
         sessionId="session-a"

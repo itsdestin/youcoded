@@ -1,19 +1,8 @@
-// llama.cpp's split-GGUF convention, expressed over MODEL IDs (a filename minus
-// its .gguf extension). cache-scan.ts owns the filename-level version; this one
-// exists because the running router reports IDs, not filenames, from GET /models
-// — and both main and renderer need the same answer about them.
+// llama.cpp's split-GGUF convention over MODEL IDs (cache-scan.ts owns the filename version): the running router reports
+// one row per file, and main and renderer need the same answer.
 //
-// A split set is ONE model. Part 00001 carries the description + vocabulary and
-// is the address the engine loads the whole set through; parts 2..N hold weights
-// only and have no architecture in them, so loading one can never succeed.
-// Anything that LISTS models must therefore drop the followers.
-//
-// WHY this file exists (2026-08-27): the model picker showed four rows for one
-// four-part Qwen3.8-Flash-Next download and three of them 500'd on selection.
-// The disk scan (scanGgufCache) had always grouped split sets correctly, but the
-// picker only uses that scan while the engine is STOPPED — once it is running,
-// listModels() asks the router instead, and the router lists one row per file.
-// The grouping was being bypassed at exactly the moment it mattered.
+// A split set is ONE model. Part 00001 is what the engine loads; parts 2..N hold only weights and cannot load, so anything
+// that LISTS models must drop them.
 
 const PART_ID_RE = /-(\d{5})-of-(\d{5})$/;
 

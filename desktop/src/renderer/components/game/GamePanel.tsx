@@ -9,18 +9,14 @@ import { Tooltip } from '../ui';
 
 interface Props {
   connection: GameConnection;
-  /** Chess's own PartyKit client (spec §3.1). Same interface, its own room —
+  /** Chess's own room client (spec §3.1). Same interface, its own room —
    *  passed straight through to the shell, which picks by the open game's id. */
   chessConnection: GameConnection;
   incognito?: boolean;
   onToggleIncognito?: () => void;
 }
 
-// Host for the games pane. Everything that used to live here — the "Connect 4"
-// title, the close button, and the lobby-vs-board branch — moved into
-// <ArcadeShell>, which routes between the picker and whichever game is open
-// (spec §4). This file is now just the pane's outer shell: the surface, and
-// the resize handle that goes with it (§4.3).
+// Outer shell of the games pane (surface and resize handle); routing and title live in <ArcadeShell>.
 export default function GamePanel({ connection, chessConnection, incognito, onToggleIncognito }: Props) {
   const { gamePaneWidth, setGamePaneWidth, resetGamePaneWidth } = useTheme();
   const dragState = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -60,24 +56,12 @@ export default function GamePanel({ connection, chessConnection, incognito, onTo
   };
 
   return (
-    // Fills the framed-shell's drawer-pane slot (see ChatView). The pane's own
-    // chrome — width, rounded corners, top/bottom chrome-height margins, and the
-    // chrome-glass frame around it — comes from .drawer-pane in globals.css, so
-    // this root only sets the interior surface (bg-panel, the popups' surface — see
-    // below) and fills its container. It no longer carries the old
-    // w-80 / border-l / bg-panel slide-out styling.
-    // relative: positioning context for the resize handle below.
-    // game-panel: class hook for the 'float' chrome style's see-through pane
-    // (float-chrome.css) and the wallpaper glass rule in globals.css.
-    //
-    // WHY bg-panel, not bg-inset (final-review#GM-1, Destin: "the cards no longer
-    // separate from the main background surface. in every other menu (settings, etc)
-    // we explicitly made it so card separate from the background"): the cards in here
-    // are the first-level card (`bg-inset/50`), which only reads as a lighter step on
-    // the popups' `panel` surface. On an `inset` pane it was the pane's own colour, so
-    // the friends card and the game tiles were bare outlines. The pane now wears the
-    // same surface as Settings.
-    <div className="game-panel relative h-full flex flex-col overflow-hidden bg-panel">
+    // Fills the framed-shell's drawer-pane slot (see ChatView); width, corners, margins and chrome-glass come from
+    // .drawer-pane in globals.css. relative: context for the resize handle. game-panel: class hook for the 'float'
+    // chrome style and the wallpaper glass rule.
+    // bg-panel, not bg-inset: the cards in here are the first-level card (`bg-inset/50`), which only reads as a
+    // lighter step on a `panel` surface, as in Settings.
+    <div className={`game-panel relative h-full flex flex-col overflow-hidden${fullScreen ? '' : ' bg-panel'}`}>
       <ScreenMark name="chat/games" />
       {/* w-1.5 is a 6px hit area hugging the pane's left edge; the visible
           affordance is the hover/drag accent tint. Theme tokens only — no new

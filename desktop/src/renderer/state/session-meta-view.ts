@@ -1,12 +1,6 @@
-// session-meta-view.ts — one shared, read-only copy of each session's tags, note and flags, for surfaces that only SHOW
-// them (the session menu's rows).
-//
-// WHY (hitch audit 2026-11-27): every open of the session menu mounted two useSessionMeta hooks per row (the pin mark
-// and the tag chips), each starting with nothing and asking the backend again — 2 × N round trips per open, every open,
-// each answer re-rendering its row mid-animation so chips popped in and rows reflowed. Here a session's answer is
-// fetched once, shared by every reader, and kept: a reopen draws the chips on its first frame. It is refreshed when the
-// backend says meta changed (same unconditional rule as useSessionMeta: the event may carry a resolved id) and after a
-// phone reconnect. Editing stays in useSessionMeta, whose save/rollback rules this does not duplicate.
+// A shared read-only copy of each session's tags, note and flags for surfaces that only show
+// them, so reopening the session menu draws chips at once instead of 2×N round trips.
+// Refreshed on meta-changed and reconnect; editing stays in useSessionMeta.
 import { useCallback, useSyncExternalStore } from 'react';
 import type { SessionFlagName, SessionMetaResult } from '../../shared/types';
 import { REMOTE_RECONNECTED_EVENT } from '../remote-events';
@@ -35,11 +29,10 @@ function read(sessionId: string): void {
   const mine = (reads.get(sessionId) ?? 0) + 1;
   reads.set(sessionId, mine);
   inflight.add(sessionId);
-  Promise.resolve((window as any).claude?.session?.getMeta?.(sessionId))
+  Promise.resolve(window.claude?.session?.getMeta?.(sessionId))
     .then((m: SessionMetaResult | undefined) => {
       if (reads.get(sessionId) !== mine) return;
-      // Nobody shows it any more: drop the answer, so a meta change missed meanwhile can't leave it stale for the next
-      // reader (that reader simply asks again).
+      // Nobody shows it: drop it, or a missed change leaves it stale.
       if (!readers.get(sessionId)?.size) return;
       views.set(sessionId, toView(m));
       readers.get(sessionId)?.forEach((f) => f());
@@ -50,7 +43,7 @@ function read(sessionId: string): void {
 }
 
 function refreshAllRead(): void {
-  // Sessions nobody is showing are simply forgotten, so the next reader asks fresh.
+  // Forget sessions nobody shows.
   for (const id of [...views.keys()]) if (!readers.get(id)?.size) views.delete(id);
   for (const id of readers.keys()) read(id);
 }
@@ -58,7 +51,7 @@ function refreshAllRead(): void {
 function wire(): void {
   if (wired) return;
   wired = true;
-  (window as any).claude?.on?.sessionMetaChanged?.(() => refreshAllRead());
+  window.claude?.on?.sessionMetaChanged?.(() => refreshAllRead());
   window.addEventListener(REMOTE_RECONNECTED_EVENT, refreshAllRead);
 }
 
@@ -80,7 +73,7 @@ export function useSessionMetaView(sessionId: string): SessionMetaView {
   return useSyncExternalStore(sub, () => views.get(sessionId) ?? EMPTY);
 }
 
-/** Test seam: forget everything (module state outlives a test's render). */
+/** Tests only. */
 export function resetSessionMetaViewForTests(): void {
   views.clear(); readers.clear(); reads.clear(); inflight.clear(); wired = false;
 }

@@ -1,7 +1,5 @@
-// The native, permission(s), specialists, model and handoff channels that moved into the channel table
-// (one-core R3-5). channel-table-families.test.ts already proves every entry runs ONE handler for both doors
-// and that no hand-written copy is left behind. This file pins what those cannot see: what a phone may
-// still do, what it is still refused, and the few places the two doors legitimately differ.
+// Native, permission, specialist, model and handoff channels in the channel table. channel-table-families.test.ts
+// covers one handler per entry; this pins what a phone may do or is refused, and where the doors differ.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -14,6 +12,9 @@ import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
 import { bindPermissionHooks } from '../src/main/ipc/permissions';
 import { bindHandoffRoute } from '../src/main/ipc/handoff';
+
+// A runtime with no Antigravity chats: native:send / native:interrupt check `agy.has(id)` first.
+const NO_AGY = { has: () => false, respondPermission: () => false };
 
 const FAMILY = /^(native|permission|permissions|specialists|model|handoff):/;
 // Pushes and the capability flag are never entries.
@@ -32,7 +33,7 @@ describe('what is in the table and who may call it', () => {
   it('every native, permission(s), specialists, model and handoff request name in the contract has an entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !NOT_ENTRIES.has(v));
-    // 23 native (continue-turn: the error card's Try again, 2026-10-21; set-context-size: the Context popup's size, card #342) + permission:respond + 3 permissions + 5 specialists + 3 model + 8 handoff; a new one must be decided here.
+    // 24 native + permission:respond + 3 permissions + 5 specialists + 3 model + 7 handoff; a new one must be decided here.
     expect(names.length).toBe(43);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
@@ -43,11 +44,30 @@ describe('what is in the table and who may call it', () => {
     // The old refusal is gone: the phone's door now reaches the assistant host for both.
     const clear = vi.fn(() => ({ ok: true }));
     const invokeSkill = vi.fn(async () => ({ ok: true }));
-    const rt = { nativeHost: { clear, invokeSkill } };
+    const rt = { agy: NO_AGY, nativeHost: { clear, invokeSkill } };
     expect(await serveRemoteChannel(findChannel('native:clear')!, { sessionId: 's' }, phoneCtx(rt))).toEqual({ reply: true, payload: { ok: true } });
     expect(await serveRemoteChannel(findChannel('native:invoke-skill')!, { sessionId: 's', skill: 'x', args: 'a' }, phoneCtx(rt))).toEqual({ reply: true, payload: { ok: true } });
     expect(clear).toHaveBeenCalledWith('s');
     expect(invokeSkill).toHaveBeenCalledWith('s', 'x', 'a');
+  });
+
+  it('native:switch-model sets an Antigravity chat\'s FAMILY, or only its thinking level when the binding carries an effort (no extra channel)', async () => {
+    const setModel = vi.fn(async () => ({ status: 'switched' })); const setEffort = vi.fn(async () => ({ status: 'switched' }));
+    const rt: any = { agy: { has: () => true, setModel, setEffort }, nativeHost: {} };
+    await call('native:switch-model', { sessionId: 'a', binding: { providerId: 'antigravity', modelId: 'claude-opus-5-5' } }, desktopCtx(rt));
+    expect(setModel).toHaveBeenCalledWith('a', 'claude-opus-5-5');
+    expect(setEffort).not.toHaveBeenCalled();
+    await call('native:switch-model', { sessionId: 'a', binding: { providerId: 'antigravity', modelId: '', effort: 'xhigh' } }, phoneCtx(rt));
+    expect(setEffort).toHaveBeenCalledWith('a', 'xhigh');
+    expect(setModel).toHaveBeenCalledTimes(1);
+  });
+
+  it('native:switch-model with a mode sets only Antigravity\'s own mode, from the computer and a phone, and never the app\'s permission mode', async () => {
+    const setMode = vi.fn(async () => ({ status: 'switched' })); const setModel = vi.fn(); const setEffort = vi.fn(); const setPermissionMode = vi.fn();
+    const rt: any = { agy: { has: () => true, setMode, setModel, setEffort }, nativeHost: { setPermissionMode } };
+    for (const ctx of [desktopCtx(rt), phoneCtx(rt)]) await call('native:switch-model', { sessionId: 'a', binding: { providerId: 'antigravity', modelId: '', mode: 'auto' } }, ctx);
+    expect(setMode.mock.calls).toEqual([['a', 'auto'], ['a', 'auto']]);
+    expect([setModel, setEffort, setPermissionMode].every((f) => f.mock.calls.length === 0)).toBe(true);
   });
 
   it('the push channels and the capability flag are not entries', () => {
@@ -63,7 +83,7 @@ describe('cancelling a queued message from a phone (one-core R5-4a)', () => {
       expect(def.remoteAllowed, name).not.toBe(false);
     }
     const removeQueued = vi.fn(() => true);
-    const rt: any = { nativeHost: { removeQueued } };
+    const rt: any = { agy: NO_AGY, nativeHost: { removeQueued } };
     expect(await call('native:queue-remove', { sessionId: 's', queueId: 'q1' }, phoneCtx(rt))).toBe(true);
     expect(await call('native:queue-remove', { sessionId: 's', queueId: 'q1' }, desktopCtx(rt))).toBe(true);
     expect(removeQueued).toHaveBeenNthCalledWith(1, 's', 'q1');
@@ -78,7 +98,7 @@ describe('native:send', () => {
   it('refuses a startup-window request before attachment preparation or send-chain waiting', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
     const prepare = vi.fn(async () => ({ kind: 'unchanged' }));
-    const rt: any = { nativeHost: { ...readyAdmission, send, inputAdmission: () => undefined, startupStateFor: () => ({ phase: 'connecting' }) },
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, inputAdmission: () => undefined, startupStateFor: () => ({ phase: 'connecting' }) },
       records: { noteSend: vi.fn() }, imagePreparer: { prepare, preparedPathFor: () => null } };
     expect(await call('native:send', { sessionId: 'opening', text: 'still a draft', attachments: ['/a.png'] }, desktopCtx(rt)))
       .toEqual({ status: 'failed', reason: 'initializing' });
@@ -92,7 +112,7 @@ describe('native:send', () => {
     const preparing = new Promise<void>(resolve => { entered = resolve; });
     let current = true;
     const send = vi.fn(() => ({ status: 'sent' }));
-    const rt: any = { nativeHost: { ...readyAdmission, send, inputAdmission: () => admissionToken, inputAdmissionCurrent: () => current,
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, inputAdmission: () => admissionToken, inputAdmissionCurrent: () => current,
       imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30000 }) }, records: { noteSend: vi.fn() },
       imagePreparer: { preparedPathFor: () => null, prepare: async () => { entered(); await gate; return { kind: 'unchanged' }; } } };
     const pending = call('native:send', { sessionId: 'replaced', text: 'old generation', attachments: ['/a.png'] }, desktopCtx(rt));
@@ -102,7 +122,7 @@ describe('native:send', () => {
   });
   it('hands the host only text paths, for a window and for a phone alike', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
-    const rt: any = { nativeHost: { ...readyAdmission, send } };
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send } };
     await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/a.png', 7, null, '/b.txt'] }, desktopCtx(rt));
     await call('native:send', { sessionId: 's', text: 'hi', attachments: '/not-an-array' }, phoneCtx(rt));
     expect(send).toHaveBeenNthCalledWith(1, 's', 'hi', ['/a.png', '/b.txt'], ['/a.png', '/b.txt']);
@@ -113,7 +133,7 @@ describe('native:send', () => {
     const prepare = vi.fn(async (p: string, _limits: unknown) => p.endsWith('huge.png')
       ? { kind: 'prepared', path: '/cache/abc-huge.png', width: 2904, height: 17528, preparedWidth: 1221, preparedHeight: 7372 } : { kind: 'unchanged' });
     const limits = { maxEdgePx: 8192, maxPatches: 30_000 };
-    const rt: any = { nativeHost: { ...readyAdmission, send, imageLimitsFor: () => limits }, records: { noteSend: vi.fn() }, imagePreparer: { prepare, preparedPathFor: () => null } };
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => limits }, records: { noteSend: vi.fn() }, imagePreparer: { prepare, preparedPathFor: () => null } };
     expect(await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/a/huge.png', 7, '/b.txt', '/c/ok.png'] }, desktopCtx(rt))).toEqual({ status: 'sent' });
     expect(prepare.mock.calls.map((c: any[]) => c[0])).toEqual(['/a/huge.png', '/c/ok.png']);   // only deliverable images are prepared
     expect(prepare.mock.calls[0][1]).toBe(limits);
@@ -124,14 +144,14 @@ describe('native:send', () => {
   it('a refused preparation reaches the host as a marker carrying the reason, so the note says what really happened', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
     const reason = 'is 20000×20000 px — too large to downscale for the model (over 80 megapixels). Crop or shrink it with Bash (e.g. magick in.png -resize 4000x4000 out.png) and Read the copy.';
-    const rt: any = { nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
       imagePreparer: { prepare: async () => ({ kind: 'refused', reason, width: 20000, height: 20000 }), preparedPathFor: () => null } };
     await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/vast.png'] }, desktopCtx(rt));
     expect(send).toHaveBeenCalledWith('s', 'hi', ['/vast.png'], [{ path: '/vast.png', prepareFailed: reason }]);
   });
   it('a preparer that throws never blocks the send; the original path is used', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
-    const rt: any = { nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 1, maxPatches: 1 }) }, records: { noteSend: vi.fn() }, imagePreparer: { prepare: async () => { throw new Error('boom'); }, preparedPathFor: () => null } };
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 1, maxPatches: 1 }) }, records: { noteSend: vi.fn() }, imagePreparer: { prepare: async () => { throw new Error('boom'); }, preparedPathFor: () => null } };
     expect(await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/a.png'] }, desktopCtx(rt))).toEqual({ status: 'sent' });
     expect(send).toHaveBeenCalledWith('s', 'hi', ['/a.png'], ['/a.png']);
   });
@@ -141,7 +161,7 @@ describe('native:send', () => {
     let release!: () => void; let entered!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     const preparing = new Promise<void>((r) => { entered = r; });   // resolved the moment the preparer is entered — no microtask guessing
-    const rt: any = { nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
       imagePreparer: { prepare: async () => { entered(); await gate; return { kind: 'prepared', path: '/cache/x.png' }; }, preparedPathFor: () => null } };
     const first = call('native:send', { sessionId: 's', text: 'with picture', attachments: ['/a.png'] }, desktopCtx(rt));
     const second = call('native:send', { sessionId: 's', text: 'plain follow-up' }, desktopCtx(rt));
@@ -163,7 +183,7 @@ describe('native:send', () => {
 
 describe('model swaps record the model used, for a phone too', () => {
   const rt = (extra: any = {}): any => ({
-    nativeHost: { setBinding: vi.fn(async () => true), switchModel: vi.fn(async () => ({ status: 'switched' })) },
+    agy: NO_AGY, nativeHost: { setBinding: vi.fn(async () => true), switchModel: vi.fn(async () => ({ status: 'switched' })) },
     resolvePortableModel: vi.fn(async () => ({ modelId: 'm1' })), ...extra,
   });
   it('set-binding and switch-model write through on both doors; a failed swap writes nothing', async () => {
@@ -188,13 +208,24 @@ describe('model swaps record the model used, for a phone too', () => {
     expect(await call('native:switch-model', { sessionId: 's', binding: { providerId: 'p', modelId: 'm' } }, phoneCtx(null)))
       .toEqual({ status: 'failed', reason: 'not-live' });
   });
+  it("switch-model on an Antigravity chat goes to agy (not the native host), on both doors, with agy's own failure text", async () => {
+    const setModel = vi.fn(async (_id: string, m: string) => (m === 'bad' ? { status: 'failed', reason: 'error', detail: 'unknown model' } : { status: 'switched' }));
+    const switchModel = vi.fn();
+    const runtime = { agy: { ...NO_AGY, has: (id: string) => id === 'agy-1', setModel }, nativeHost: { switchModel }, resolvePortableModel: async () => null };
+    for (const ctx of [desktopCtx(runtime), phoneCtx(runtime)]) {
+      expect(await call('native:switch-model', { sessionId: 'agy-1', binding: { providerId: 'antigravity', modelId: 'm-2' } }, ctx)).toEqual({ status: 'switched' });
+      expect(await call('native:switch-model', { sessionId: 'agy-1', binding: { providerId: 'antigravity', modelId: 'bad' } }, ctx)).toEqual({ status: 'failed', reason: 'error', detail: 'unknown model' });
+    }
+    expect(setModel).toHaveBeenCalledWith('agy-1', 'm-2');
+    expect(switchModel).not.toHaveBeenCalled();
+  });
 });
 
 describe('permission mode and settings', () => {
   it('an unknown permission mode is a thrown failure; on a phone it becomes the table\'s failure answer, which the page turns into an error', async () => {
     const host = { setPermissionMode: vi.fn(() => { throw new Error('unknown mode'); }) };
-    await expect(callAsync('native:set-permission-mode', { sessionId: 's', mode: 'x' }, desktopCtx({ nativeHost: host }))).rejects.toThrow();
-    const out: any = await serveRemoteChannel(findChannel('native:set-permission-mode')!, { sessionId: 's', mode: 'x' }, phoneCtx({ nativeHost: host }));
+    await expect(callAsync('native:set-permission-mode', { sessionId: 's', mode: 'x' }, desktopCtx({ agy: NO_AGY, nativeHost: host }))).rejects.toThrow();
+    const out: any = await serveRemoteChannel(findChannel('native:set-permission-mode')!, { sessionId: 's', mode: 'x' }, phoneCtx({ agy: NO_AGY, nativeHost: host }));
     expect(out.payload).toMatchObject({ ok: false, error: 'unknown mode', tableHandlerFailed: true });
   });
   it('context preferences refuse an absent runtime and the YOUCODED_NATIVE=0 kill switch on both doors, with the old sentence', async () => {
@@ -211,11 +242,11 @@ describe('permission mode and settings', () => {
 });
 
 describe('native:session-context-text: one entry, two honest bodies', () => {
-  const desktop = (host: any, read = vi.fn()) => desktopCtx({ nativeHost: host }, { desktop: { sessionManager: { getSession: () => ({ cwd: os.tmpdir() }) } } });
+  const desktop = (host: any, read = vi.fn()) => desktopCtx({ agy: NO_AGY, nativeHost: host }, { desktop: { sessionManager: { getSession: () => ({ cwd: os.tmpdir() }) } } });
   it('a phone with no session folder to consult still gets the assistant host\'s answer only (the instruction-file read needs one; see phone-abilities.test.ts)', async () => {
     const host = { sessionContextText: vi.fn(() => ({ error: 'not-live' })) };
-    expect(await call('native:session-context-text', { sessionId: 's', kind: 'project' }, phoneCtx({ nativeHost: host }))).toEqual({ error: 'not-live' });
-    expect(await call('native:session-context-text', { sessionId: 's', kind: 'user' }, phoneCtx({ nativeHost: host }))).toEqual({ error: 'not-live' });
+    expect(await call('native:session-context-text', { sessionId: 's', kind: 'project' }, phoneCtx({ agy: NO_AGY, nativeHost: host }))).toEqual({ error: 'not-live' });
+    expect(await call('native:session-context-text', { sessionId: 's', kind: 'user' }, phoneCtx({ agy: NO_AGY, nativeHost: host }))).toEqual({ error: 'not-live' });
     expect(await call('native:session-context-text', { sessionId: 's', kind: 'project' }, phoneCtx(null))).toEqual({ error: 'not-live' });
   });
   it('the computer asks the host first and falls back to the file read only when the host says not-live', async () => {
@@ -231,17 +262,51 @@ describe('native:session-context-text: one entry, two honest bodies', () => {
 describe('native:submit-admin-password', () => {
   it('refuses a missing, empty or non-string password without reaching the host, and passes a real one straight through', async () => {
     const host = { submitAdminPassword: vi.fn(() => true) };
-    for (const bad of [undefined, '', 12, null]) expect(await call('native:submit-admin-password', { requestId: 'r', password: bad }, phoneCtx({ nativeHost: host }))).toBe(false);
+    for (const bad of [undefined, '', 12, null]) expect(await call('native:submit-admin-password', { requestId: 'r', password: bad }, phoneCtx({ agy: NO_AGY, nativeHost: host }))).toBe(false);
     expect(host.submitAdminPassword).not.toHaveBeenCalled();
-    expect(await call('native:submit-admin-password', { requestId: 'r', password: 'pw' }, phoneCtx({ nativeHost: host }))).toBe(true);
+    expect(await call('native:submit-admin-password', { requestId: 'r', password: 'pw' }, phoneCtx({ agy: NO_AGY, nativeHost: host }))).toBe(true);
     expect(host.submitAdminPassword).toHaveBeenCalledWith('r', 'pw');
   });
   it('never prints the password, even when the host throws', async () => {
     const host = { submitAdminPassword: vi.fn(() => { throw new Error('askpass closed'); }) };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await serveRemoteChannel(findChannel('native:submit-admin-password')!, { requestId: 'r', password: 'hunter2-secret' }, phoneCtx({ nativeHost: host }));
+    await serveRemoteChannel(findChannel('native:submit-admin-password')!, { requestId: 'r', password: 'hunter2-secret' }, phoneCtx({ agy: NO_AGY, nativeHost: host }));
     expect(JSON.stringify([...warn.mock.calls, ...log.mock.calls])).not.toContain('hunter2-secret');
+  });
+});
+
+describe('an Antigravity chat on the native channels', () => {
+  // WHY these pin routing: native:send / native:interrupt / permission:respond are shared with the native host, and an Antigravity
+  // chat must reach AgyManager and never the native host (which would say not-live, or interrupt nothing).
+  const nativeHost = () => new Proxy({}, { get: (_t, name) => { throw new Error(`the native host must not be touched: ${String(name)}`); } });
+  const agy = (over: Record<string, unknown> = {}) => ({ has: (id: string) => id === 'agy-1', send: vi.fn(), stop: vi.fn(), respondPermission: vi.fn(() => true), ...over });
+
+  it('native:send goes to AgyManager: delivered is sent, not-sent is failed, and a send that may have landed rejects', async () => {
+    const noteSend = vi.fn();
+    const a = agy({ send: vi.fn().mockResolvedValueOnce({ status: 'delivered', steered: false }).mockResolvedValueOnce({ status: 'not-sent', reason: 'x' }).mockResolvedValueOnce({ status: 'uncertain', reason: 'died' }) });
+    const ctx = desktopCtx({ agy: a, nativeHost: nativeHost(), records: { noteSend } });
+    expect(await call('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's1' }, ctx)).toEqual({ status: 'sent' });
+    expect(noteSend).toHaveBeenCalledWith('agy-1', 's1');
+    expect(await call('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's2' }, ctx)).toEqual({ status: 'failed', reason: 'not-live' });
+    await expect(callAsync('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's3' }, ctx)).rejects.toThrow('died');
+    expect(noteSend).toHaveBeenCalledTimes(1); // only the delivered one is noted
+    expect(a.send).toHaveBeenCalledWith('agy-1', 'hi', []);
+  });
+
+  it('native:interrupt is session/cancel for an Antigravity chat', async () => {
+    const a = agy();
+    await call('native:interrupt', { sessionId: 'agy-1' }, desktopCtx({ agy: a, nativeHost: nativeHost() }));
+    expect(a.stop).toHaveBeenCalledWith('agy-1');
+  });
+
+  it('permission:respond tries the native broker first, then AgyManager, and never the hook relay for an Antigravity card', async () => {
+    const respond = vi.fn(() => true);
+    bindPermissionHooks({ respond } as any);
+    const a = agy();
+    expect(await call('permission:respond', { requestId: 'agy-1', decision: { d: 1 } }, desktopCtx({ agy: a, nativeHost: { respondPermission: () => false } }))).toBe(true);
+    expect(a.respondPermission).toHaveBeenCalledWith('agy-1', { d: 1 });
+    expect(respond).not.toHaveBeenCalled();
   });
 });
 
@@ -249,15 +314,15 @@ describe('permission:respond', () => {
   it('the native broker answers first; otherwise the hook relay does; with neither the answer is false', async () => {
     const respond = vi.fn(() => true);
     bindPermissionHooks({ respond } as any);
-    expect(await call('permission:respond', { requestId: 'native-1', decision: { d: 1 } }, phoneCtx({ nativeHost: { respondPermission: () => true } }))).toBe(true);
+    expect(await call('permission:respond', { requestId: 'native-1', decision: { d: 1 } }, phoneCtx({ agy: NO_AGY, nativeHost: { respondPermission: () => true } }))).toBe(true);
     expect(respond).not.toHaveBeenCalled();
-    expect(await call('permission:respond', { requestId: 'hook-1', decision: { d: 2 } }, desktopCtx({ nativeHost: { respondPermission: () => false } }))).toBe(true);
+    expect(await call('permission:respond', { requestId: 'hook-1', decision: { d: 2 } }, desktopCtx({ agy: NO_AGY, nativeHost: { respondPermission: () => false } }))).toBe(true);
     expect(respond).toHaveBeenCalledWith('hook-1', { d: 2 });
     bindPermissionHooks(undefined);
     expect(await call('permission:respond', { requestId: 'hook-2', decision: {} }, phoneCtx(null))).toBe(false);
   });
   it('permissions:remove revokes through the host (live memory), never the disk-only store', async () => {
-    const rt: any = { nativeHost: { revokeRule: vi.fn(async () => true), revokeProject: vi.fn(async () => true) }, permissionStore: { list: vi.fn(async () => []), remove: vi.fn() } };
+    const rt: any = { agy: NO_AGY, nativeHost: { revokeRule: vi.fn(async () => true), revokeProject: vi.fn(async () => true) }, permissionStore: { list: vi.fn(async () => []), remove: vi.fn() } };
     await call('permissions:remove', { slug: 'p', rule: { tool: 'Bash', action: 'allow' } }, phoneCtx(rt));
     await call('permissions:remove-project', { slug: 'p' }, desktopCtx(rt));
     expect(rt.nativeHost.revokeRule).toHaveBeenCalledTimes(1);
@@ -299,8 +364,7 @@ describe('model preference files', () => {
   });
 });
 
-// WHY (2026-09-30 one-core R3-6, R3-5 review): the screen fires the preference write without waiting, so two
-// quick writes must land in the order asked, and a read during a write must see a whole file.
+// The screen writes preferences without waiting: quick writes must land in order, and a read mid-write sees a whole file.
 describe('model preference writes are atomic and in order', () => {
   let home: string;
   beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'r36-model-')); vi.spyOn(os, 'homedir').mockReturnValue(home); });
@@ -333,8 +397,7 @@ describe('model preference writes are atomic and in order', () => {
   });
 });
 
-// WHY (2026-09-30 one-core R3-7, R3-6 review): model.ts carried a private copy of the temp-file-and-rename helper
-// that sync-state.ts already had. One shared helper (main/atomic-write.ts); a second copy would drift again.
+// One shared helper (main/atomic-write.ts): a private copy would drift.
 describe('the model preference uses the one shared atomic write', () => {
   const src = (rel: string) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf8');
   it('model.ts and sync-state.ts import it, and neither renames a temp file itself', () => {

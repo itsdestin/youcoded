@@ -1,17 +1,11 @@
-// PageFreshness — a bare "2m" and the refresh button (review round 1, C-6:
-// "drop this to just a bare 2m with retry. no updated/ago"), in the band
-// beside a connected page's name (Pages Phase 2, deck Q-last-updated: the app
-// owns it, so it sits in the same place on every page and is true because the
-// app made the request). Small and muted on purpose: the band was kept quiet
-// over six rounds. A failed update says so here while the page keeps its last
-// good numbers; the cause is not guessed (docs/error-message-standards.md).
+// A bare "2m" and a refresh button in a connected page's band. A failed update says so without
+// guessing a cause.
 import React, { useEffect, useState } from 'react';
 import type { PageSummary, PagesBridge } from '../../../shared/pages-types';
 import { Button, Tooltip } from '../ui';
 import { publishPages } from './use-pages';
 
-/** Re-reads the clock every 30s so "2 min ago" stays honest. Skips the tick
- *  while the window is hidden (document.hidden) — tests/visible-intervals. */
+/** Skips ticks while hidden (tests/visible-intervals). */
 function useClock(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -21,7 +15,6 @@ function useClock(): number {
   return now;
 }
 
-/** Compact age: "now", "2m", "3h", "4d". */
 function age(iso: string, now: number): string {
   const m = Math.floor((now - new Date(iso).getTime()) / 60_000);
   if (!Number.isFinite(m) || m < 1) return 'now';
@@ -38,10 +31,8 @@ export function PageFreshness({ page, onRefresh }: { page: PageSummary; onRefres
 
   const refresh = async () => {
     if (busy) return;
-    // The page is what actually fetches: the host posts `youcoded:refresh` into
-    // the frame and the page re-runs its own requests (design §5). That comes
-    // first, and happens even where the host has no `refresh` channel, so the
-    // button is never a control that does nothing.
+    // The page refetches (it gets `youcoded:refresh`); this comes first and works even with no
+    // host `refresh`.
     onRefresh?.();
     const b = (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
     if (!b?.refresh) return;

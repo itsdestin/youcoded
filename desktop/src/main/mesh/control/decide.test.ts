@@ -119,7 +119,7 @@ describe('who hosts the chat', () => {
     expect(mainOf(d)).toMatchObject({ host: id(D), pending: false });
   });
   it('when the host was removed the version has no host and the row says who was removed', () => {
-    const l = new Log(); const c = l.mk(B, claim(B));
+    const l = new Log(); l.mk(B, claim(B));
     const r = roster([A, B, C], [{ by: A, target: B }]);
     const d = decide(CHAT, l.all, r.view);
     expect(mainOf(d)).toMatchObject({ host: null, hostRemoved: id(B) });

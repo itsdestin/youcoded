@@ -1,12 +1,4 @@
-// The full screens' own icons, shown beside each screen's centred title in its
-// band (ScreenBand). WHY one module (decisions "Full-screen titles", H-1: every
-// full screen names itself "centered, small, with the screen's icon"): the
-// Projects folder was drawn inline in the header's Projects button, and the
-// Marketplace storefront / Library bookmark only inside those screens' narrow
-// buttons — the band needs the same glyphs, so they live here once. Paths are
-// copied unchanged from those buttons (HeaderBar ProjectsButton, CommandDrawer's
-// "Open marketplace", the Marketplace header's "Your library").
-import React from 'react';
+// The full screens' icons, shared by ScreenBand and the buttons that open them.
 
 type IconProps = { className?: string };
 

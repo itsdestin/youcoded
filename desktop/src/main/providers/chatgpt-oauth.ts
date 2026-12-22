@@ -1,71 +1,35 @@
 /**
- * Sign in with ChatGPT — the pure helpers (main process).
+ * Sign in with ChatGPT: the pure helpers (no I/O, no state), used by `chatgpt-auth.ts`. Real reply
+ * shapes are the fixtures in tests/fixtures/chatgpt/.
  *
- * WHY THIS MODULE EXISTS
- * ----------------------
- * Everything about talking to OpenAI's sign-in and plan endpoints that can be
- * worked out WITHOUT touching the network, the keychain, a port or a browser
- * lives here: the constants, the PKCE maths, the request bodies, reading the
- * account out of a token, turning OpenAI's usage / model-list / error bodies
- * into the shapes the rest of the app already draws. `chatgpt-auth.ts` (the
- * stateful account) calls these; nothing here does I/O, imports Electron, or
- * keeps state, so every branch is a plain unit test against the Phase 0
- * fixtures in tests/fixtures/chatgpt/.
- *
- * Design: docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md
- * (workspace repo) §3 constants, §4.3–4.6. Real shapes: the Phase 0 findings
- * (docs/archive/investigations/2026-09-05-chatgpt-phase0-findings.md).
- *
- * TOKEN HYGIENE (load-bearing)
- * ----------------------------
- * Tokens come in here only to be DECODED (`decodeJwtClaims`, `accountFromTokens`)
- * or placed into a request body string. No function returns a token inside an
- * Error message, and none logs. Keep it that way — same rule as github-auth.ts.
+ * Security: never put a token in an Error message or a log.
  */
 
 import { createHash } from 'crypto';
 import type { CatalogModel } from '../../shared/provider-types';
+import { factsFromChatGpt } from '../harness/reasoning/facts';
 import { CHATGPT_APP_LIMIT_MESSAGE, chatGptLimitMessage, type ChatGptRouteName, type ChatGptUsage } from '../../shared/chatgpt-types';
 
-// ---------------------------------------------------------------------------
-// Constants — verified against pi's source (badlogic/pi-mono) 2026-09-04/05 and
-// confirmed live by the Phase 0 probe (test-engine/chatgpt-phase0.mjs).
-// ---------------------------------------------------------------------------
-
-/** The Codex CLI's public OAuth client id. There is no secret: the flow is
- *  PKCE, so the id is safe to ship in an open-source app (pi ships it too). */
+/** The Codex CLI's public OAuth client id. No secret (PKCE), so safe to ship. */
 export const CHATGPT_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 export const CHATGPT_AUTHORIZE_URL = 'https://auth.openai.com/oauth/authorize';
 export const CHATGPT_TOKEN_URL = 'https://auth.openai.com/oauth/token';
-/** Registered for this client id on OpenAI's side — not ours to change, which
- *  is why the app must listen on exactly port 1455. */
+/** Registered on OpenAI's side, so the app must listen on exactly port 1455. */
 export const CHATGPT_REDIRECT_URI = 'http://localhost:1455/auth/callback';
 export const CHATGPT_SCOPE = 'openid profile email offline_access';
 
-export const CHATGPT_BACKEND = 'https://chatgpt.com/backend-api';
+const CHATGPT_BACKEND = 'https://chatgpt.com/backend-api';
 /** The `baseURL` handed to @ai-sdk/openai's Responses model. */
 export const CHATGPT_CODEX_BASE_URL = `${CHATGPT_BACKEND}/codex`;
 export const CHATGPT_USAGE_URL = `${CHATGPT_BACKEND}/wham/usage`;
 export const CHATGPT_ACCOUNTS_CHECK_URL = `${CHATGPT_BACKEND}/wham/accounts/check`;
-/** The model manifest. Phase 0 (P0-3): rows are gated on `client_version`, and
- *  the app's OWN version lists more rows than the Codex CLI's string, so the
- *  caller passes `app.getVersion()`. */
+/** Rows are gated on `client_version`; the app's own version lists more than the Codex CLI's. */
 export function chatGptModelsUrl(clientVersion: string): string {
   return `${CHATGPT_BACKEND}/codex/models?client_version=${encodeURIComponent(clientVersion)}`;
 }
 
-// ---------------------------------------------------------------------------
-// The OFFICIAL route — OpenAI's "Sign in with ChatGPT" for open-source, locally
-// run apps (launched 2026-09-29). Measured against a real account on
-// 2026-10-05: youcoded-dev docs/archive/investigations/2026-10-05-chatgpt-official-siwc-phase0.md.
-//
-// WHY two routes: the one above borrows the Codex CLI's client id and a private
-// endpoint, which OpenAI may close at any time. Destin chose (2026-10-05) to ship
-// this one BUILT IN BUT OFF — the Codex route keeps free plans and the usage bars
-// working while it lives — so the day it breaks, one switch moves everyone here.
-// Written from OpenAI's public docs; nothing is copied from their @siwc/local SDK
-// (its licence is noncommercial).
-// ---------------------------------------------------------------------------
+// The OFFICIAL route: OpenAI's "Sign in with ChatGPT". Built in but OFF; the Codex route above keeps free plans
+// and usage bars but may be closed at any time. Copy nothing from their @siwc/local SDK (noncommercial licence).
 
 export type ChatGptRoute = ChatGptRouteName;
 
@@ -132,10 +96,8 @@ export function officialRevokeBody(opts: { refreshToken: string; clientId: strin
   return new URLSearchParams({ token: opts.refreshToken, token_type_hint: 'refresh_token', client_id: opts.clientId }).toString();
 }
 
-/** The account on the official route comes from the id token alone: the access
- *  token's claims are opaque here (measured — no account id, no plan). `sub`
- *  is the stable identity. Null when the id token is missing, is not for this
- *  client, or answers a different sign-in round (nonce). */
+/** Official route: the account comes from the id token alone (the access token is opaque). Null when
+ *  missing, for another client, or for another sign-in round (nonce). */
 export function officialAccountFromIdToken(idToken: string | undefined, expected: { clientId: string; nonce?: string }): ChatGptAccountClaims | null {
   const id = decodeJwtClaims(idToken);
   const sub = asString(id?.sub);
@@ -150,8 +112,7 @@ export function officialAccountFromIdToken(idToken: string | undefined, expected
 /** What the registry throws when a ChatGPT model is picked while signed out. */
 export const CHATGPT_SIGN_IN_REQUIRED_MESSAGE =
   'Sign in with ChatGPT in Assistant settings → Cloud providers to use this model.';
-/** A saved sign-in made on the other route (questions deck Q-2: everyone is
- *  asked once, rather than kept on the old way). */
+/** A saved sign-in made on the other route. */
 export const CHATGPT_SIGN_IN_AGAIN_MESSAGE =
   'ChatGPT sign-in has changed — sign in again in Assistant settings → Cloud providers to keep using it.';
 /** What a turn ends with when a refresh can no longer fix a 401. */
@@ -170,10 +131,7 @@ function base64url(bytes: Uint8Array | Buffer): string {
   return Buffer.from(bytes).toString('base64url');
 }
 
-/** PKCE pair. The verifier is 32 random bytes as base64url (43 chars, inside
- *  RFC 7636's 43–128 range); the challenge is the S256 form — base64url of
- *  the SHA-256 of the verifier STRING (its ASCII bytes, not the raw random
- *  bytes), which is the one detail people get wrong and OpenAI rejects. */
+/** PKCE pair. The S256 challenge hashes the verifier STRING, not the raw random bytes. */
 export function generatePkce(randomBytes: RandomBytesFn): { verifier: string; challenge: string } {
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash('sha256').update(verifier).digest());
@@ -186,9 +144,7 @@ export function generateState(randomBytes: RandomBytesFn): string {
   return Buffer.from(randomBytes(16)).toString('hex');
 }
 
-/** The URL `shell.openExternal` opens. The two trailing flags are what pi and
- *  the Codex CLI send; the Phase 0 sign-in went through with them, so they
- *  stay exactly as probed rather than being trimmed on a guess. */
+/** The two trailing flags are what the Codex CLI sends; keep them as tested. */
 export function buildAuthorizeUrl(opts: { state: string; challenge: string }): string {
   const url = new URL(CHATGPT_AUTHORIZE_URL);
   const params: Record<string, string> = {
@@ -230,9 +186,7 @@ export function refreshBody(opts: { refreshToken: string }): string {
   }).toString();
 }
 
-/** Absolute ms epoch when a token dies, from the reply's `expires_in` seconds.
- *  An unusable `expires_in` yields `now` — "already expired" — so the account
- *  refreshes at its next chance instead of trusting a number we made up. */
+/** Unusable `expires_in` yields `now` (already expired), so the account refreshes. */
 export function tokenExpiresAt(expiresIn: unknown, now: number): number {
   const s = Number(expiresIn);
   return Number.isFinite(s) && s > 0 ? now + s * 1000 : now;
@@ -242,11 +196,8 @@ export function tokenExpiresAt(expiresIn: unknown, now: number): number {
 // JWT claims → the account
 // ---------------------------------------------------------------------------
 
-/** The payload of a JWT as a plain object, or null for anything that is not
- *  three dot-separated base64url parts around a JSON object. Tolerant on
- *  purpose (standard base64 alphabet and padding both accepted): the signature
- *  is NOT checked — we only read what OpenAI told us about the account, over
- *  TLS, and the token's power lies in presenting it, not in reading it. */
+/** JWT payload, or null. Signature deliberately NOT checked: it is only read for account details
+ *  received from OpenAI over TLS, never to authorise anything. */
 export function decodeJwtClaims(token: string | null | undefined): Record<string, unknown> | null {
   if (typeof token !== 'string') return null;
   const parts = token.split('.');
@@ -281,12 +232,8 @@ function asString(v: unknown): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined;
 }
 
-/** The account, read out of the token pair the exchange returned. Phase 0
- *  found both tokens carry the same `https://api.openai.com/auth` object, and
- *  the email is on the access token's `profile` claim as well as on the id
- *  token's top level — so the access token alone is enough, and the id token
- *  is only a fallback. Null when there is no account id at all: without it no
- *  plan request can be addressed, so the sign-in must not be recorded. */
+/** The access token is enough; the id token is a fallback. Null without an account id (no plan
+ *  request could be addressed), so the sign-in must not be recorded. */
 export function accountFromTokens(tokens: { accessToken: string; idToken?: string | null }): ChatGptAccountClaims | null {
   const access = decodeJwtClaims(tokens.accessToken);
   const id = decodeJwtClaims(tokens.idToken);
@@ -302,10 +249,8 @@ export function accountFromTokens(tokens: { accessToken: string; idToken?: strin
 // Usage — the plan's rolling windows
 // ---------------------------------------------------------------------------
 
-/** One window as OpenAI reports it, identified by its LENGTH. Phase 0 showed
- *  the free plan has a single 30-day window, so "primary = 5 hours" is not a
- *  rule we can rely on; the length is the only honest identifier. */
-export interface ParsedUsageWindow {
+/** Identified by LENGTH: the free plan has one 30-day window, so "primary = 5 hours" is unreliable. */
+interface ParsedUsageWindow {
   minutes: number;
   usedPercent: number;
   /** ISO timestamp. */
@@ -318,10 +263,7 @@ export interface ParsedUsage {
   limitReached?: boolean;
 }
 
-/** OpenAI writes reset times as epoch SECONDS in the usage body and headers,
- *  while pi reads a 429's `resets_at` as epoch MILLISECONDS. Rather than trust
- *  either convention per field, decide by size: anything above 1e11 can only
- *  be milliseconds (1e11 seconds is the year 5138; 1e11 ms is 1973). */
+/** Reset times arrive as seconds or milliseconds depending on the reply: decide by size (>1e11 = ms). */
 export function epochToMs(value: unknown): number | null {
   const n = typeof value === 'string' ? Number(value) : value;
   if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return null;
@@ -350,10 +292,7 @@ function finiteNumber(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** One `primary_window` / `secondary_window` object from `GET /wham/usage`.
- *  A window with no reset time is dropped rather than given a made-up one:
- *  both the card and the renderer prune by reset time, and a bar that never
- *  expires would be last night's number forever. */
+/** A window with no reset time is dropped: the UI prunes by reset, so it would never expire. */
 function windowFromBody(raw: unknown, now: number): ParsedUsageWindow | null {
   const w = asRecord(raw);
   if (!w) return null;
@@ -365,10 +304,7 @@ function windowFromBody(raw: unknown, now: number): ParsedUsageWindow | null {
   return { minutes: Math.round(seconds / 60), usedPercent: used, resetsAt };
 }
 
-/** `GET /wham/usage` → the windows. Shape per the Phase 0 fixture
- *  (tests/fixtures/chatgpt/usage.free.json): `rate_limit.primary_window`,
- *  `rate_limit.secondary_window` (null on free), `plan_type`,
- *  `rate_limit.limit_reached`. Null when the body is not a usage body at all. */
+/** `GET /wham/usage` (tests/fixtures/chatgpt/usage.free.json). Null when not a usage body. */
 export function parseUsageBody(json: unknown, now: number): ParsedUsage | null {
   const body = asRecord(json);
   const rateLimit = asRecord(body?.rate_limit);
@@ -388,9 +324,7 @@ export function parseUsageBody(json: unknown, now: number): ParsedUsage | null {
 /** Header reader — `(name) => value`; `Headers.prototype.get` fits directly. */
 export type HeaderGetter = (name: string) => string | null | undefined;
 
-/** One `x-codex-<primary|secondary>-*` header group. Absent when the window
- *  length is 0/empty or no reset is given — that is exactly how the free
- *  plan's reply spells "no secondary window" (fixture responses-headers.free.json). */
+/** One `x-codex-<group>-*` set; a 0 length or missing reset means no such window (free plan). */
 function windowFromHeaders(get: HeaderGetter, group: 'primary' | 'secondary', now: number): ParsedUsageWindow | null {
   const minutes = finiteNumber(get(`x-codex-${group}-window-minutes`));
   const used = finiteNumber(get(`x-codex-${group}-used-percent`));
@@ -400,9 +334,7 @@ function windowFromHeaders(get: HeaderGetter, group: 'primary' | 'secondary', no
   return { minutes: Math.round(minutes), usedPercent: used, resetsAt };
 }
 
-/** The `x-codex-*` headers every `/codex/responses` reply carries → the same
- *  shape as the poll, so whichever arrives later can simply win. Null when the
- *  reply carries no window at all (not a plan reply, or an error page). */
+/** `/codex/responses` usage headers, in the poll's shape. Null when there is no window. */
 export function parseUsageHeaders(get: HeaderGetter, now: number): ParsedUsage | null {
   const windows: ParsedUsageWindow[] = [];
   for (const group of ['primary', 'secondary'] as const) {
@@ -419,10 +351,7 @@ export function parseUsageHeaders(get: HeaderGetter, now: number): ParsedUsage |
 export const FIVE_HOUR_MINUTES = 300;
 export const SEVEN_DAY_MINUTES = 10080;
 
-/** The parsed windows → the shared `ChatGptUsage` the renderer draws. Windows
- *  are filed by LENGTH: 300 min → `five_hour`, 10080 → `seven_day`, anything
- *  else → `other` (the free plan's 30-day window lands there; words deck W-2
- *  decides whether it is drawn). Keys are only present when a window is. */
+/** Filed by LENGTH: 300 min `five_hour`, 10080 `seven_day`, else `other`. */
 export function toChatGptUsage(parsed: ParsedUsage): ChatGptUsage {
   const usage: ChatGptUsage = {};
   for (const w of parsed.windows) {
@@ -434,11 +363,7 @@ export function toChatGptUsage(parsed: ParsedUsage): ChatGptUsage {
   return usage;
 }
 
-/** The word that goes into "You have reached ChatGPT's <label> session limit".
- *  '5-hour' and 'weekly' are the two Destin approved; anything else is its
- *  length in days ('30-day' for the free plan) or, under a day, in hours
- *  ('1-hour'), rounded, so a window we have never seen still reads as a
- *  sentence instead of "1-day" for a one-hour window. */
+/** The label in "You have reached ChatGPT's <label> session limit"; unknown lengths read in days or hours. */
 export function windowLabel(minutes: number): string {
   if (minutes === FIVE_HOUR_MINUTES) return '5-hour';
   if (minutes === SEVEN_DAY_MINUTES) return 'weekly';
@@ -450,8 +375,7 @@ export function windowLabel(minutes: number): string {
 // The model list
 // ---------------------------------------------------------------------------
 
-/** "gpt-5.5" → "Gpt 5.5": only the fallback for a manifest row with no
- *  `display_name` (every Phase 0 row had one). */
+/** Fallback for a row with no `display_name`. */
 function titleCaseSlug(slug: string): string {
   return slug
     .split('-')
@@ -460,11 +384,8 @@ function titleCaseSlug(slug: string): string {
     .join(' ');
 }
 
-/** `GET /codex/models` → catalog rows. Only `visibility: 'list'` rows, in the
- *  manifest's own `priority` order (lower first — that is the order the Codex
- *  CLI's picker shows). No `pricing` key: the plan is not billed per token,
- *  and CatalogModel's rule is that an absent price means "not published",
- *  never "$0" — a `pricing: { in: 0, out: 0 }` would make the cost chip lie. */
+/** Only `visibility: 'list'` rows, by `priority` (lower first). No `pricing` key: a 0 price would
+ *  make the cost chip lie. */
 export function parseModelsManifest(json: unknown): CatalogModel[] {
   const rows = asRecord(json)?.models;
   if (!Array.isArray(rows)) return [];
@@ -489,15 +410,15 @@ export function parseModelsManifest(json: unknown): CatalogModel[] {
       supportsTools: true,
       supportsReasoning: Array.isArray(levels) && levels.length > 0,
     };
+    const reasoning = factsFromChatGpt(row);
+    if (reasoning) model.reasoning = reasoning;
     if (contextLength !== null && contextLength > 0) model.contextLength = contextLength;
-    // WHY preserve both: Codex publishes a conservative default and a separate
-    // opt-in ceiling. Only the user's long-context preference may select the latter.
+    // The default and the opt-in ceiling: only the long-context preference may use the latter.
     const maximum = row.max_context_window;
     if (typeof maximum === 'number' && Number.isSafeInteger(maximum) && maximum > 0) {
       model.maxContextLength = maximum;
     }
-    // `undefined` when the row does not say — CatalogModel's doc forbids
-    // reading that as "cannot see images".
+    // Left undefined when unsaid: that is not "cannot see images".
     if (Array.isArray(modalities)) model.supportsVision = modalities.includes('image');
     return model;
   });
@@ -515,8 +436,7 @@ export type ClassifiedError =
       windowLabel: string;
       /** ISO, or '' when nothing in the reply or the snapshot said when. */
       resetsAt: string;
-      /** The length of the window we matched in the last snapshot, so the
-       *  caller can set that bar to 100 % at the same reset time (design §4.5). */
+      /** Matched window length, so the caller can set that bar to 100 %. */
       windowMinutes?: number;
     }
   | { kind: 'expired' }
@@ -564,10 +484,8 @@ function retryAfterIso(get: HeaderGetter | undefined, now: number): string | nul
 function longestWindow(usage: ParsedUsage | null | undefined): ParsedUsageWindow | null {
   return usage?.windows.reduce<ParsedUsageWindow | null>((best, w) => (!best || w.minutes > best.minutes ? w : best), null) ?? null;
 }
-/** The window closest to exhausted (ties → the longer one). WHY not simply
- *  the longest: on Plus the longest is always the weekly window, so a 429
- *  with no reset in it would have been called "weekly" even when the 5-hour
- *  bar is the one at 100 % (T1 review, 2026-09-05). */
+/** The fullest window (ties: longer). Not simply the longest, which would call a full 5-hour bar
+ *  "weekly". */
 function mostUsedWindow(usage: ParsedUsage | null | undefined): ParsedUsageWindow | null {
   return usage?.windows.reduce<ParsedUsageWindow | null>((best, w) => {
     if (!best) return w;
@@ -579,15 +497,8 @@ function shortestWindow(usage: ParsedUsage | null | undefined): ParsedUsageWindo
   return usage?.windows.reduce<ParsedUsageWindow | null>((best, w) => (!best || w.minutes < best.minutes ? w : best), null) ?? null;
 }
 
-/** Which window the 429 is about. Best evidence first:
- *  1. a snapshot window whose reset matches the reply's reset — that IS the
- *     window, whatever its length (the only rule that names a free plan's
- *     30-day window correctly);
- *  2. the body naming primary/secondary → the snapshot's shortest/longest
- *     window, or 5-hour/weekly when there is no snapshot;
- *  3. a reset under 5 hours away → 5-hour;
- *  4. the snapshot's MOST-USED window (ties → longer) — the bar that is
- *     actually full — and 'weekly' only when there is no snapshot at all. */
+/** Which window the 429 is about, best evidence first: matching reset time, the body naming
+ *  primary/secondary, a reset under 5 hours, the most-used window. */
 function chooseWindow(
   err: Record<string, unknown> | null,
   resetsAt: string,
@@ -613,27 +524,14 @@ function chooseWindow(
   return { label: 'weekly', resetsAt };
 }
 
-/** A refused `/codex/responses` (or `/wham/*`) reply → what to do with it.
- *  - 429 whose `error.code` is a plan limit (pi's shape: `{ error: { code:
- *    'usage_limit_reached', message, plan_type, resets_at } }`) → `limit` with
- *    the exact sentence the plan-limit card keys on. Any other 429 (a burst
- *    rate limit) → `other`, so the SDK keeps its own backoff and OpenAI's own
- *    message survives (pinned in provider-registry.test.ts).
- *  - 401 → `expired` (the caller refreshes once first; this is the second).
- *  - 403 → `blocked` with OpenAI's text verbatim — `error.message`, else the
- *    body's `detail`/`message`, else the raw text — never a sentence we made
- *    up (docs/error-message-standards.md). Only when the body is empty does
- *    the reason fall back to the bare status, which is at least true.
- *  Reset time for a limit: `error.resets_at` (ms or seconds, by size), else
- *  the `retry-after` header, else the matched snapshot window's own reset. */
+/** 429 with a plan-limit code: `limit`, with the sentence the card keys on; other 429s are `other`
+ *  so the SDK backs off. 401: `expired`. 403: `blocked` with OpenAI's own text, never invented. */
 export function classifyErrorBody(input: ClassifyErrorInput): ClassifiedError {
   const { status, now } = input;
   const { json, text } = parseBody(input.body);
   const err = asRecord(json?.error);
 
-  // The official route's cap (per app, or the whole plan — OpenAI's docs say not
-  // to guess which, nor a reset time). It carries no window, so it gets its own
-  // sentence and the card offers ChatGPT's usage page instead of a reset time.
+  // Official route's cap: it has no window, and OpenAI says not to guess a reset time.
   if (asString(err?.code) === OFFICIAL_LIMIT_CODE || asString(json?.code) === OFFICIAL_LIMIT_CODE) {
     return { kind: 'limit', message: CHATGPT_APP_LIMIT_MESSAGE, windowLabel: '', resetsAt: '' };
   }
@@ -653,13 +551,8 @@ export function classifyErrorBody(input: ClassifyErrorInput): ClassifiedError {
   }
   if (status === 401) return { kind: 'expired' };
   if (status === 403) {
-    // WHY the raw body is only used when it looks like a sentence: a 403 does not
-    // always come from OpenAI. A proxy or Cloudflare in front of chatgpt.com answers
-    // with a whole HTML error page, and this string is what the card shows the user
-    // AND what gets saved into the account file — so an unfiltered body would put a
-    // wall of markup where the reason should be, and keep it there. OpenAI's own
-    // JSON fields are always preferred; anything else falls back to a general,
-    // non-committal line rather than a guess at the cause.
+    // Raw body only if it reads as a sentence: a proxy can answer with an HTML page, and this text is
+    // shown on the card and saved.
     const fromOpenAi = asString(err?.message) ?? asString(json?.detail) ?? asString(json?.message);
     const looksLikeProse = text.length > 0 && text.length <= 300 && !/[<>]/.test(text);
     const reason = fromOpenAi ?? (looksLikeProse ? text : `OpenAI refused this account's requests (HTTP ${status}).`);
@@ -672,15 +565,8 @@ export function classifyErrorBody(input: ClassifyErrorInput): ClassifiedError {
 // The three errors a turn can end with
 // ---------------------------------------------------------------------------
 
-/** WHY these are PLAIN Errors with nothing but a name and a message: two retry
- *  layers key on `statusCode` / `status` / `code` — the AI SDK retries its own
- *  API errors, and the harness's `withRetry` (harness-session.ts) retries
- *  anything with `statusCode === 429` — and `describeProviderError` appends
- *  "(provider error <status>)" whenever it sees a status, which would break the
- *  card's exact wording. A plain Error has none of those, so the message the
- *  user sees is byte for byte the one built here (pinned in
- *  tests/chatgpt-oauth.test.ts). `name` is set so a log line can tell them
- *  apart; nothing reads it for control flow. */
+/** PLAIN Errors, no `status`/`code`: retry layers key on those, and describeProviderError would
+ *  append a status and break the card's exact wording (tests/chatgpt-oauth.test.ts). */
 function plainError(name: string, message: string): Error {
   const e = new Error(message);
   e.name = name;

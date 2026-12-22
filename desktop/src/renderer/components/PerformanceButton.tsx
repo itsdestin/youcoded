@@ -5,16 +5,8 @@ import PerformancePopup from './PerformancePopup';
 import { SettingRow } from './ui';
 import { useScreenOpen } from '../shoot-mode';
 
-// Performance settings entry. Mirrors the chip+popup pattern used by Sound,
-// Appearance, and Sync — a small row in the settings list that opens a popup
-// where the actual controls and explainer live. Keeps the settings panel
-// scannable and consistent.
-//
-// Hidden when the system has only one GPU (Apple Silicon, single-iGPU desktops,
-// detection failures) so single-GPU users don't see a non-functional control.
-// We own the hook here (not in PerformancePopup) so the chip's status label
-// stays in sync with the toggle inside the popup — both render off the same
-// state instance.
+// Performance settings row plus popup. Hidden on single-GPU systems. The hook lives here so
+// the row's label and the popup's toggle share one state.
 export default function PerformanceButton() {
   const cfg = usePerformanceConfig();
   const [open, setOpen] = useState(false);
@@ -22,17 +14,12 @@ export default function PerformanceButton() {
 
   if (!cfg.loaded || !cfg.multiGpuDetected) return null;
 
-  // Status label reads off saved (the persisted pref). Even though it takes a
-  // restart for the Chromium switch to flip, the chip reflects the user's
-  // intent immediately — pairs with the popup's "Restart YouCoded to apply"
-  // notice when saved !== appliedAtLaunch.
+  // Reads the saved preference, though it applies only after a restart.
   const stateLabel = cfg.saved ? 'Power saving' : 'Discrete GPU';
 
   return (
     <>
       <SettingRow
-        // Simple CPU/chip glyph — no real semantic image fits "GPU pref" cleanly,
-        // so a generic chip icon is the cleanest visual cue.
         icon={
           <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
             <rect x="4" y="4" width="16" height="16" rx="2" />
@@ -52,11 +39,7 @@ export default function PerformanceButton() {
         onClick={() => setOpen(true)}
       />
 
-      {/* Portal to document.body so the popup centers over the full viewport.
-          SettingsPanel's outer wrapper has a transform/filter that creates a
-          containing block for position:fixed descendants — without the portal,
-          the popup would center inside the panel instead of the viewport. Same pattern as
-          ThemeButton, SoundButton, RemoteButton. */}
+      {/* Portal: SettingsPanel's transform would otherwise contain the fixed popup. */}
       {open && createPortal(
         <PerformancePopup
           onClose={() => setOpen(false)}

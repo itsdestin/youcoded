@@ -17,7 +17,7 @@
 //  * Every T12b device duty and rule is ON (the prototype's FIXED profile); the LITERAL profile and the ablation switches are gone.
 import { createHash } from 'node:crypto';
 import { identityFromSecrets, type DeviceIdentity } from '../../../../src/main/mesh/crypto/identity';
-import { RosterVerifier, makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, signEntry, type SignedEntry } from '../../../../src/main/mesh/crypto/roster';
+import { RosterVerifier, makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, type SignedEntry } from '../../../../src/main/mesh/crypto/roster';
 import { MeshCryptoError } from '../../../../src/main/mesh/crypto/errors';
 import { encodeEntry } from '../../../../src/main/mesh/crypto/roster';
 import { makeEntry, readStored, type NewEntry } from '../../../../src/main/mesh/control/entries';
@@ -552,7 +552,7 @@ export function check(w: any): Fail[] {
     // judge that independently, so the run is skipped for P6 (directed tests and the independent tester cover it).
     const nullDel = es.some((e) => e.body?.kind === 'deleted' && live(e) && (e.body as any).version === null);
     const dels = nullDel ? [] : es.filter((e) => e.body?.kind === 'deleted' && live(e) && ofMain(e));
-    const delIds = new Set(dels.map((e) => e.idHex));
+    new Set(dels.map((e) => e.idHex));
     // WHY a restore naming a delete that is itself void still counts: rule 13 reads a restore by the delete it NAMES (any held entry, valid or not) and what it had seen.
     // The restoring device saw every delete in its past as valid and meant the chat back; the author of the named delete being removed later does not change what
     // it asked for (showing more is the safe direction). Only the restore itself has to be valid.

@@ -1,13 +1,5 @@
-/**
- * The in-app reader for the meta index the app itself writes. Until this feature
- * the only consumer was the standalone chatsearch CLI, which parses the JSON in
- * its own process; the session-reference cards need the same lookup in-process,
- * keyed by the short id PREFIXES the CLI prints in its table.
- *
- * Everything here is driven off a real temp directory rather than a mocked `fs`,
- * because the two failure modes that matter — no index yet, and a half-written
- * index — are both filesystem states, not call patterns.
- */
+// The in-app reader for the meta index, keyed by the short id PREFIXES the CLI prints. Driven off a
+// real temp directory: "no index yet" and "half-written index" are filesystem states.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

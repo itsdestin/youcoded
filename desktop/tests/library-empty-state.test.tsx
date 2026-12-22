@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// Pins the Library empty state (UI review P-2 #1).
-//
-// WHY this test exists: `Section` in LibraryScreen used to decide "has content"
-// with `React.Children.count(children) > 0`, and every call site passes
-// `{cond && <MarketplaceGrid/>}`. When `cond` is false the child is the literal
-// `false` — and React.Children.count(false) === 1, so the empty state was
-// unreachable and never rendered on any theme from the day it was written.
-// This mounts the screen against an EMPTY marketplace and asserts the empty
-// copy and its "Browse the Marketplace" button actually appear.
+// The Library empty state. React.Children.count(false) is 1, so a `{cond && …}` child must not count as content;
+// mounted against an EMPTY marketplace.
 
 import React from 'react';
 import '@testing-library/jest-dom/vitest';

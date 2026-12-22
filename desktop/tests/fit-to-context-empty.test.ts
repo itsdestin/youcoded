@@ -1,22 +1,6 @@
-// REGRESSION: "Invalid prompt: messages must not be empty" after a large tool read.
-//
-// Found by Destin dogfooding Plan C on 2026-07-26: asking Qwen3.6-35B to read
-// ROADMAP.md produced a 100 KB tool result (read.ts deliberately raises its own
-// output cap to 100_000 chars) and the very next step died with the AI SDK's
-// "messages must not be empty".
-//
-// Mechanism — two correct-looking rules that combine into a bug:
-//   1. fitToContext's size loop ALWAYS keeps the newest message, even when it
-//      alone blows the budget (`kept.length > 0 &&` skips the check on the first
-//      iteration). Its comment states the intent explicitly: "history collapses
-//      to that single message rather than erroring".
-//   2. The pair-aware front trim that runs immediately after drops any leading
-//      role:'tool' message as an orphaned tool-result.
-// When the oversized survivor IS a tool result, rule 2 deletes the one message
-// rule 1 promised to keep, and the driver sends an empty messages array.
-//
-// So the code contradicts its own documented invariant. These tests pin the
-// invariant, not the current behavior.
+// REGRESSION: "messages must not be empty" after a large tool read. fitToContext always keeps the newest
+// message even over budget, then the pair-aware front trim drops a leading role:'tool' message: an oversized
+// tool result was deleted, leaving nothing. Pins the invariant that history never empties.
 import { describe, it, expect } from 'vitest';
 import { HarnessSession, truncateToolMessage } from '../src/main/harness/harness-session';
 import { ASSISTANT_PRESET } from '../src/shared/harness-manifest';
@@ -24,10 +8,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import type { ModelMessage } from 'ai';
 import { EMPTY_SKILL_CATALOG } from './helpers/harness-fakes';
 
-// A realistically-sized assembled system prompt. prompt-assembly.ts appends the
-// nearest AGENTS.md/CLAUDE.md truncated at 20_000 chars on top of the preamble,
-// preset body and <env> block — and fitToContext counts that against the SAME
-// budget, so a synthetic near-empty prompt hides the failure. ~24k chars ≈ 6k tokens.
+// A realistically sized system prompt counts against the SAME budget; a tiny one hides the failure.
 const REALISTIC_SYSTEM_PROMPT = 'S'.repeat(24_000);
 
 function session(contextLength: number) {
@@ -37,7 +18,7 @@ function session(contextLength: number) {
   );
 }
 
-/** The exact shape Destin hit: one small user turn, one tool call, one enormous result. */
+/** One small user turn, one tool call, one enormous result. */
 function oversizedReadHistory(resultChars: number): ModelMessage[] {
   return [
     { role: 'user', content: 'please read through all of roadmap.md' },
@@ -48,9 +29,7 @@ function oversizedReadHistory(resultChars: number): ModelMessage[] {
 
 describe('fitToContext — never returns an empty message list', () => {
   it('keeps something when a single tool result dwarfs the whole context window', () => {
-    // 100k chars ≈ 25k tokens against a 32,768-token window: the result alone
-    // exceeds the budget, so the size loop keeps only it — and the front trim
-    // then removed it, leaving nothing. This is Destin's exact repro.
+    // ~25k tokens against a 32,768 window: the result alone exceeds the budget.
     const s = session(32_768);
     const fitted = (s as any).fitToContext(oversizedReadHistory(100_000)) as ModelMessage[];
     expect(fitted.length).toBeGreaterThan(0);
@@ -114,14 +93,8 @@ describe('fitToContext — never returns an empty message list', () => {
   });
 });
 
-// Task 18: fitToContext's own trim notice (via truncateToolMessage, its salvage
-// helper) hardcoded "Re-run with offset/limit, or use Grep" for EVERY tool's
-// oversized result — including Bash and WebSearch, which accept neither
-// parameter. This is the same defect the bounds contract removed from the
-// defineTool pipeline (registry.ts), on the path that fires when a single
-// result alone blows the context window, i.e. when the advice is most likely
-// to be read and acted on. These pin that the advice is now derived from
-// toolName instead of copy-pasted onto every result.
+// truncateToolMessage's "how to read less" advice must come from toolName: Bash and WebSearch take no
+// offset/limit, and this fires when the advice is most likely to be acted on.
 describe('truncateToolMessage — advice matches the tool that produced the result', () => {
   it('does not advise offset/limit for a tool that has neither parameter', () => {
     const msg = {
@@ -182,13 +155,8 @@ describe('truncateToolMessage — advice matches the tool that produced the resu
   });
 });
 
-// Fix 2 (2026-08-11 review): truncateToolMessage never learned about the AI SDK
-// v7 'content' output shape (text + file parts) that image-bearing tool results
-// use — it fell through completely untouched, neither shrunk nor stripped, on
-// the LAST-RESORT salvage path right before a provider 400. pruneToolOutputs
-// (compaction.ts) already collapses this shape; these pin that
-// truncateToolMessage now mirrors it, including its "only claim an image was
-// dropped when a file part is actually present" guard.
+// truncateToolMessage must also collapse the AI SDK 'content' output shape (text + file parts) of image
+// results, claiming a dropped image only when a file part is present.
 describe('truncateToolMessage — collapses image (content) outputs instead of passing them through', () => {
   it('collapses a content output with a file part to text plus a named note', () => {
     const msg = {

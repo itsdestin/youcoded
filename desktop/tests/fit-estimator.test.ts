@@ -34,8 +34,7 @@ function header(over: Partial<GgufHeader> = {}): GgufHeader {
   };
 }
 
-/** The SSM shape every Qwen 3.5/3.6/3.8 file carries (read off Destin's own
- *  copies): state 128, conv kernel 4, 16 groups; only the inner size varies. */
+/** The SSM shape Qwen 3.5/3.6/3.8 files carry: state 128, conv kernel 4, 16 groups; only inner size varies. */
 function ssm(innerSize: number) {
   return { ssmStateSize: 128, ssmInnerSize: innerSize, ssmConvKernel: 4, ssmGroupCount: 16 };
 }
@@ -88,8 +87,8 @@ describe('kvCacheBytes — the per-layer formula', () => {
   });
 
   it('recurrent state is measured, not guessed — three real models, to the byte', () => {
-    // nRec × n_seq_max × [d_state×d_inner + (d_conv−1)×(d_inner + 2·n_group·d_state)] × 4,
-    // checked against what llama.cpp prints for each of Destin's own models.
+    // nRec × n_seq_max × [d_state×d_inner + (d_conv−1)×(d_inner + 2·n_group·d_state)] × 4, matching what
+    // llama.cpp prints for real models.
     const hybrid = (blocks: number, inner: number, nextn = 0) => header({
       blockCount: blocks, headCountKv: 4, keyLength: 256, valueLength: 256, ...ssm(inner),
       recurrentLayers: Array.from({ length: blocks }, (_, il) => il < blocks - nextn && (il + 1) % 4 !== 0),
@@ -185,10 +184,8 @@ describe('kvCacheBytes — the per-layer formula', () => {
     expect(at32k.bytes).toBe(2 * GB);                       // no size given: the floor
     // A 128k context on an unknown model is four times the cache, not the same one.
     expect(kvCacheBytes(null, 131072, F16).bytes).toBe(8 * GB);
-    // A dense 70B (80 layers, 8 KV heads, 128/128) really needs 8.05 GB at 32k
-    // with 8-bit keys. The old flat 2 GB was printed to the user as "up to
-    // 2.0 GB" — a false statement. The size-scaled floor must clear it, even
-    // when the file is a 4-bit quant.
+    // A dense 70B (80 layers, 8 KV heads, 128/128) needs 8.05 GB at 32k with 8-bit keys: the size-scaled floor
+    // must clear it, even for a 4-bit quant.
     const realDense70B = 80 * 8 * (128 * 1 + 128 * 2) * 32768;
     expect(kvCacheBytes(null, 32768, Q8K, 40 * GB).bytes).toBeGreaterThan(realDense70B);
   });
@@ -541,9 +538,7 @@ describe('checkDiskSpace', () => {
 });
 
 describe('the real models on this machine keep their verdicts', () => {
-  // Read off ~/.cache/llama.cpp with the shipping reader on 2026-09-05, so a
-  // refactor that changes any of the arithmetic above shows up as a number a
-  // person can sanity-check rather than as a passing abstract test.
+  // Read off real model files with the shipping reader, so arithmetic changes show as checkable numbers.
   const z13 = { poolBytes: 86016 * MIB, poolIsGpu: true, availableBytes: 70 * GB, loadedBytes: 0 };
 
   it('Qwen3.5-9B (32 layers, 24 recurrent, 4 KV heads) — 0.80 GB of cache + 0.20 GB of state at 32k', () => {
@@ -557,8 +552,7 @@ describe('the real models on this machine keep their verdicts', () => {
   });
 
   it('gemma-4-E2B (35 layers, 20 shared, 512-token window, half-width sliding) — 0.16 GB at 32k', () => {
-    // The real file's mask, read out of Destin's own copy: every 5th layer is
-    // full attention, and only the first 15 layers store a cache of their own.
+    // The real file's mask: every 5th layer is full attention; only the first 15 layers have their own cache.
     const sliding = Array.from({ length: 35 }, (_, il) => (il + 1) % 5 !== 0);
     const h = header({
       blockCount: 35, headCountKv: 1, keyLength: 512, valueLength: 512,
@@ -601,9 +595,8 @@ describe('the real models on this machine keep their verdicts', () => {
   });
 });
 
-// Roadmap (local-models, 2026-09-07; investigation 2026-09-07-unified-memory-fit-
-// estimate): "a 2b model is saying 'will be tight' on my 128gb ram laptop". The
-// numbers below are the investigation's own, for unsloth/Qwen3.5-2B at 128k.
+// Unified memory: a 2B model on a 128 GB machine must not say "will be tight". Numbers are
+// unsloth/Qwen3.5-2B at 128k.
 describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
   const T = 121.5 * GB;         // what the OS reports on the 128 GB laptop
   const qwen2b = { modelBytes: 1.9 * GB, kvBytes: 1.75 * GB, contextLength: 131072 };
@@ -708,9 +701,8 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
 });
 
 describe('the default vm_stat reader cannot freeze the app', () => {
-  // WHY (perf, 2026-09-24): vm_stat runs on the main thread on every memory
-  // check and used to have NO timeout. A hung one must give up and fall back to
-  // free memory — the smaller, more cautious number — never wait forever.
+  // WHY: vm_stat runs on the main thread on every memory check, so a hung one must time out and fall back to
+  // free memory (the more cautious number).
   it('runs vm_stat with a timeout', () => {
     mockExecFileSync.mockReset();
     mockExecFileSync.mockReturnValue('Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 10.\n');

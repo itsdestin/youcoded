@@ -1,22 +1,7 @@
-// Voice asset acquisition (src/main/voice/voice-assets.ts).
-//
-// What this file is defending, in plain words:
-//   1. A folder that was only half-unpacked is NEVER reported as ready.
-//   2. A download whose fingerprint is wrong says exactly what it expected and
-//      exactly what it got — in BOTH fingerprint shapes, because npm publishes
-//      SHA-512/base64 and the model release publishes SHA-256/hex.
-//   3. If an archive stops containing the file voice-pin.ts says it contains,
-//      the install fails loudly instead of leaving a directory that cannot load.
-//   4. The progress the card renders reaches "unpacking" BEFORE "ready".
-//
-//   5. Nothing in the install runs another program — no `tar`, no `bzip2`. The
-//      npm tarballs are un-gzipped and un-tarred in process, and the model's
-//      four files arrive as they are. That is what makes the install behave the
-//      same on the two platforms this machine cannot test.
-//
-// Nothing here downloads anything: fetch is stubbed with real (tiny) archives
-// built on the fly. The .tgz fixtures ARE real gzipped tars, so the unpacker is
-// exercised for real rather than mocked away.
+// Voice asset downloads (src/main/voice/voice-assets.ts): a half-unpacked folder is never
+// ready; a fingerprint mismatch names expected and actual (SHA-512/base64 from npm,
+// SHA-256/hex from the model release); a missing pinned file fails loudly; "unpacking" comes
+// before "ready"; no other program runs. Fetch is stubbed with real tiny .tgz archives.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -27,10 +12,8 @@ import { parse as parseYaml } from 'yaml';
 import { voiceVocabularyAssetPath, verifyVoiceVocabularyAsset } from '../src/main/voice/voice-recognizer-vocabulary';
 import { execFileSync } from 'child_process';
 
-// The fixture pins, built fresh for each test. `vi.hoisted` because the mock
-// factory below is hoisted above every import, but the archives (and therefore
-// their real digests) cannot exist until beforeEach has run — so the mock reads
-// them through getters instead of capturing values.
+// vi.hoisted with getters: the mock is hoisted above the imports, but the archives and their
+// digests exist only after beforeEach.
 const fixtures = vi.hoisted(() => ({
   runtime: null as any,
   wrappers: null as any,
@@ -81,13 +64,8 @@ describe('bundled contextual tokenizer resource', () => {
   });
 });
 
-/** A one-file .tgz whose entry is named EXACTLY `name`, traversal and all.
- *
- *  This used to be `tar --transform`, which is GNU-only: macOS ships BSD tar and
- *  Windows ships bsdtar, and both answer "Option --transform is not supported",
- *  so two thirds of the release matrix went red the day this test landed. Writing
- *  the 512-byte header here needs no tar at all, and says out loud what the test
- *  is actually about — an archive entry whose name escapes the folder. */
+/** A one-file .tgz whose entry is named exactly `name`, traversal included. The header is
+ *  written by hand: `tar --transform` is GNU-only. */
 function tarballWithEntry(name: string, content: string): Buffer {
   const body = Buffer.from(content, 'utf8');
   const header = Buffer.alloc(512);
@@ -249,10 +227,7 @@ describe('VoiceAssets — installing', () => {
     expect(assets.installed()).not.toBeNull();
   });
 
-  // WHY: each unpack DELETES its scratch directory on the way in, and every exit
-  // deletes both scratch dirs. Two installs racing therefore used to delete each
-  // other's work mid-unpack and BOTH fail, leaving the user with no download and a
-  // message naming `tar` and a temp path. Found reviewing T2, 2026-09-05.
+  // Racing installs would delete each other's scratch folders, so the second must join.
   it('a second Download while one is running joins it instead of racing it', async () => {
     const assets = new VoiceAssets(userData, fetchServing);
     const [a, b] = await Promise.all([assets.install(() => {}), assets.install(() => {})]);
@@ -263,9 +238,7 @@ describe('VoiceAssets — installing', () => {
     expect(assets.installed()).not.toBeNull();
   });
 
-  // WHY: a crash or a quit between an archive's last byte and its fingerprint check
-  // used to cost the whole download again — the resume request 416s, the file is
-  // deleted, and it starts from zero. On the real model that is 639 MB.
+  // A complete part-file is reused; a resume request on it would 416 and restart from zero.
   it('reuses a part-file that is already complete instead of fetching it again', async () => {
     const assets = new VoiceAssets(userData, fetchServing);
     await assets.install(() => {});               // one clean install to get the bytes
@@ -429,17 +402,9 @@ function escapeRe(s: string): string {
 }
 
 describe('the install runs no other program', () => {
-  // Destin, 2026-09-05: "we do need to fix the install flow, so users don't have
-  // to enter terminal commands or download things externally. Should be
-  // seamless." This is that promise, as something a machine checks.
-  //
-  // WHY the "no other program" half is not a case here: the failure it guards
-  // against is a future edit reaching for `tar` or `bzip2` again, which breaks
-  // only on a stranger's computer that lacks the program — no test on this
-  // machine can see it. It is held by oxlint `no-restricted-imports` (scoped to
-  // voice-assets.ts in .oxlintrc.json) and the workspace ast-grep rule
-  // voice-assets-runs-no-other-program (Plan B, 2026-09-16). This case is the
-  // behaviour half: the unpacking really happens in process.
+  // Installing needs no terminal or external program. The "runs no other program" half is held
+  // by oxlint no-restricted-imports and the ast-grep rule voice-assets-runs-no-other-program;
+  // this is the behaviour half.
 
   it('unpacks the npm tarball itself, correctly', async () => {
     // The real proof that dropping `tar` did not drop the unpacking: install
@@ -481,7 +446,7 @@ describe('VoiceAssets when the disk fills up', () => {
   // verbatim next to Retry), never crash the app, and never report ready.
   it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the install with the system message and is not ready', async (mode) => {
     const rig = diskFullRig(mode);
-    const assets = new VoiceAssets(userData, async () => rig.response(), rig.openWrite);
+    const assets = new VoiceAssets(userData, async () => rig.response(), undefined, rig.openWrite);
     const events: VoiceAssetProgress[] = [];
     await expect(assets.install((p) => events.push(p))).rejects.toThrow(ENOSPC_TEXT);
     expect(events[events.length - 1]).toEqual({ phase: 'error', message: ENOSPC_TEXT });

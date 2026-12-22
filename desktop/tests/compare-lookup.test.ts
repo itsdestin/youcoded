@@ -1,12 +1,16 @@
-// tests/compare-lookup.test.ts
-//
-// The live review route resolves a candidate from three strings that came out of a JSON file
-// in ANOTHER repository (a youcoded-dev review-deck spec). Nothing can check that join at
-// build time, so the route is the only thing that can report a bad name — and it has to
-// report it usefully, with the names that would have worked. These cases pin that contract.
-import { describe, it, expect } from 'vitest';
+// The live review route resolves a candidate from three strings in a review-deck spec in another repository.
+// Nothing checks that join at build time, so a bad name must be reported with the names that would work.
+import { describe, it, expect, vi } from 'vitest';
 import { findCandidate } from '../src/renderer/dev/workbench/compare/lookup';
 import { COMPARE_SURFACES } from '../src/renderer/dev/workbench/compare/registry';
+
+// The real registry is empty between design rounds.
+vi.mock('../src/renderer/dev/workbench/compare/registry', () => {
+  const round = (n: number) => ({ n, basis: 'fixture', candidates: [
+    { id: 'a', label: 'A', render: () => null }, { id: 'b', label: 'B', render: () => null },
+  ] });
+  return { COMPARE_SURFACES: [{ id: 'one', label: 'One', question: '?', rounds: [round(1), round(2)] }] };
+});
 
 const surface = COMPARE_SURFACES[0];
 const round = surface.rounds[0];

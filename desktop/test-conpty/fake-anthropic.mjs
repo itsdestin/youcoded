@@ -1,39 +1,30 @@
-// fake-anthropic.mjs — a stand-in for the Anthropic Messages API that streams
-// SCRIPTED replies, so the real `claude` TUI can be driven through busy
-// situations (streaming text, tool calls, permission menus, AskUserQuestion,
-// plan approval) for free and the same way every run.
-//
-// WHY: the pop-up detector must be tested against screens Claude Code itself
-// draws mid-turn — a reply that quotes a menu, a numbered list streaming in, a
-// permission menu arriving while text is still on screen. A real model costs
-// usage and never says the same thing twice; this server says exactly what the
-// scenario asks. Point Claude Code at it with
-//   ANTHROPIC_BASE_URL=<url>  ANTHROPIC_AUTH_TOKEN=anything
-// (an auth TOKEN, not an API key: a custom key needs a one-time approval
-// dialog, a token does not).
-//
-// A script is a list of TURNS. Each main-conversation request takes the next
-// turn; side requests (title generation, summaries — anything sent with few or
-// no tools) get a one-word reply and do not consume a turn. A turn:
-//   { text?, wordMs?, delayMs?, thinking?, tools?: [{name, input}],
-//     status?, errorBody?, usage? }
-// A turn may also be a function (requestBody) => turn, for replies that depend
-// on what Claude Code sent (e.g. answering its tool result).
+// A stand-in Messages API streaming scripted replies, so the real `claude` can be driven through busy
+// states for free and repeatably. Point it with ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN (a token
+// needs no approval dialog). A script is a list of turns, or functions of the request body:
+// { text?, wordMs?, delayMs?, thinking?, tools?, status?, errorBody?, usage? }. Side requests get one
+// word and consume no turn. `$PLAN_FILE` in a tool input is the session's plan file.
 
 import http from 'node:http';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** ExitPlanMode shows the plan file and refuses without one, so read its path from the request. */
+export function planFileIn(body) {
+  let found = null;
+  // Walk the decoded strings, not the raw JSON, where a Windows path's backslashes are doubled.
+  JSON.stringify(body, (_k, v) => {
+    if (!found && typeof v === 'string') found = v.match(/(?:\/|[A-Za-z]:[\\/])\S*[\\/]plans[\\/][\w.-]+\.md/)?.[0] ?? null;
+    return v;
+  });
+  return found;
+}
 
 /** Is this the main conversation (the one with Claude Code's full tool list)? */
 function isMainRequest(body) {
   return Array.isArray(body.tools) && body.tools.length > 5;
 }
 
-/**
- * Start the server on a free port. Returns { url, requests, close }.
- * `requests` records every call (method, path, main?, first 300 chars) so a
- * scenario can check what Claude Code actually asked for.
- */
+/** Returns { url, requests, close }. */
 export async function startFakeApi(script, { onRequest } = {}) {
   let turn = 0;
   const requests = [];
@@ -53,6 +44,10 @@ export async function startFakeApi(script, { onRequest } = {}) {
       }
       let step = main ? (script[turn++] ?? { text: 'Done.' }) : { text: 'Title' };
       if (typeof step === 'function') step = step(body) ?? { text: 'Done.' };
+      if (step.tools && JSON.stringify(step.tools).includes('$PLAN_FILE')) {
+        const planFile = planFileIn(body);
+        if (planFile) step = { ...step, tools: JSON.parse(JSON.stringify(step.tools), (_k, v) => (typeof v === 'string' ? v.replaceAll('$PLAN_FILE', () => planFile) : v)) };
+      }
       if (step.delayMs) await sleep(step.delayMs);
       if (step.status) {
         res.writeHead(step.status, { 'content-type': 'application/json', ...(step.headers ?? {}) });

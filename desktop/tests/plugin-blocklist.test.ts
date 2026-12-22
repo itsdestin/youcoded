@@ -1,9 +1,6 @@
-// Plugin off-switch (security runbook §5; UI approved 2026-11-05).
-//
-// WHY these tests: the off-switch is how a plugin found to be unsafe gets stopped on everyone's
-// computer. The failures that matter are silent ones — a hook or connected tool that keeps
-// running after "turned off", a network outage that quietly switches a bad plugin back on, or a
-// cleanup that deletes something the person wrote themselves.
+// Plugin off-switch: how an unsafe plugin is stopped on everyone's computer. The dangerous failures
+// are silent: a hook or tool still running after "turned off", an outage switching it back on, or a
+// cleanup deleting something the person wrote.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -187,7 +184,7 @@ describe('LocalSkillProvider off-switch', () => {
   });
 });
 
-// Card #134 round 4: Uninstall fails ONLY when a delete was attempted and the folder is still there.
+// Uninstall fails ONLY when a delete was attempted and the folder is still there.
 describe('LocalSkillProvider uninstall outcomes', () => {
   let p: LocalSkillProvider; let removeEntry: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {

@@ -1,18 +1,13 @@
 // @vitest-environment jsdom
 //
-// R4-3: every transcript action reaches the chat in the order it arrived.
-//
-// Before, four action types (skill card, /clear, history rewrite, compaction
-// marker) skipped the main window's frame batch, so a message and a /clear that
-// arrived in the same frame were applied clear-first. These tests drive the REAL
-// batcher and the REAL reducer through `routeTranscriptEvent`, the function App's
-// listener calls, and read the resulting timeline. A test that listed action types
-// would pass while the order was wrong, so they look at what the user would see.
+// Every transcript action reaches the chat in arrival order (a message and a /clear in one
+// frame must not apply clear-first). Drives the real batcher and reducer through
+// `routeTranscriptEvent` and reads the timeline.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatAction, ChatState } from '../src/renderer/state/chat-types';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
-import { installTranscriptBatcher, routeTranscriptEvent, routeTranscriptShrink, routeSessionLive, type TranscriptBatcher } from '../src/renderer/state/transcript-batch';
+import { installTranscriptBatcher, routeTranscriptEvent, routeSessionLive, type TranscriptBatcher } from '../src/renderer/state/transcript-batch';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf } from '../src/shared/types';
 import { ev as mkEv } from './helpers/transcript-events';
 
@@ -128,38 +123,20 @@ describe('transcript actions keep arrival order', () => {
   });
 });
 
-describe('a file shrink and a compaction event in the same frame', () => {
+describe('a compaction summary event', () => {
   const pending = () => apply({ type: 'COMPACTION_PENDING', sessionId: SID, cardId: 'card', beforeContextTokens: 90000 });
   const deps = () => ({ batcher, compactionPending: () => !!state.get(SID)!.compactionPending, fallbackContextTokens: () => 5000 });
   const marker = () => state.get(SID)!.timeline.find((t) => t.kind === 'system-marker' && t.marker.id.startsWith('compact-done')) as any;
 
-  it('keeps the compaction event\'s summary and freed-token figure (the shrink must not overtake it)', () => {
+  it('keeps the event\'s summary and freed-token figure', () => {
     pending();
-    // The event is queued; the shrink arrives before the frame fires.
     routeTranscriptEvent(ev('compact-summary', 'k1', { summary: 'The real summary', contextUsedBefore: 90000, contextUsedAfter: 12000 }), deps());
-    routeTranscriptShrink({ sessionId: SID }, deps());
     runFrame();
     expect(marker().marker.id).toBe('compact-done-k1');
     expect(marker().marker.summary).toBe('The real summary');
     expect(marker().marker.label).toBe('Compacted · freed 78,000 tokens');
   });
 
-  it('does not infer either completion or cancellation from an uncorrelated file shrink', () => {
-    pending();
-    const original = state.get(SID)!.compactionPending;
-    const originalActions = [...applied];
-    routeTranscriptShrink({ sessionId: SID }, deps());
-    runFrame();
-    expect(state.get(SID)!.compactionPending).toBe(original);
-    expect(marker()).toBeUndefined();
-    expect(applied).toEqual(originalActions);
-  });
-
-  it('ignores a shrink when this window is not waiting on /compact', () => {
-    routeTranscriptShrink({ sessionId: SID }, deps());
-    runFrame();
-    expect(applied).toEqual([]);
-  });
 });
 
 // Whether App's two listeners route through these helpers (and never dispatch themselves)

@@ -1,4 +1,4 @@
-// Guards the per-event naming lookup against the folder walk it used to do (naming-identity.ts has the measurement).
+// The per-event naming lookup must not walk folders (see naming-identity.ts).
 import { describe, expect, it } from 'vitest';
 import { createNamingIdentity } from '../src/main/naming-identity';
 

@@ -1,23 +1,10 @@
 // @vitest-environment jsdom
-// html-viewer-stale-content.test.tsx
-//
-// Pins the fix for the "second HTML preview renders blank" bug (2026-07-19).
-//
-// The viewer subtree is keyed by artifact.id (ViewerErrorBoundary), so switching
-// files remounts HtmlView with a FRESH <iframe>. If the host still holds the
-// previous file's content at that moment, the new iframe receives a srcDoc write
-// for the old document and a second one milliseconds later for the new one. That
-// aborted-then-restarted opaque-origin navigation leaves the frame permanently
-// white — which is why the FIRST html opened always worked (content started
-// null) but every subsequent one did not.
-//
-// The invariant: a viewer must NEVER be handed a different file's content. The
-// host nulls content before the read resolves, so HtmlView renders its Loading
-// state (no iframe at all) and the eventual iframe gets exactly one srcDoc.
+// A viewer must never be handed a different file's content. Switching files remounts HtmlView with a fresh
+// iframe; an old srcDoc followed at once by the new one aborts an opaque-origin navigation and leaves the
+// frame permanently white. So the host nulls content until the read resolves.
 
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, act } from '@testing-library/react';
 import { ArtifactContext } from '../../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../../src/renderer/state/artifact-tracker';
 import type { ArtifactRecord, ArtifactStatus } from '../../src/shared/artifacts/types';
@@ -108,8 +95,7 @@ describe('HTML artifact viewer — stale content across file switches', () => {
         checkExistence: vi.fn().mockResolvedValue({ ok: true, missingIds: [] }),
         onChanged: undefined,
       },
-      // SessionDrawer's preview header (spec 2026-08-26 A1/A2/A4) calls
-      // useTagRegistry() unconditionally on every render, file-viewing or not.
+      // The drawer calls useTagRegistry() on every render.
       tags: { list: vi.fn().mockResolvedValue([]) },
     };
     // WHY: the Session files list now mounts lazy thumbnails beside filenames;

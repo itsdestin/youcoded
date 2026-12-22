@@ -137,7 +137,7 @@ describe('repairHomeForks', () => {
     expect(fs.readFileSync(wrong, 'utf8')).toBe(before[0]);
     expect(fs.readFileSync(correct, 'utf8')).toBe(before[1]);
     expect(fs.readFileSync(path.join(h.quarantine.dir, 'decisions.log'), 'utf8')).toContain('ATTENTION fork s3');
-    // (review fix, MINOR) both snapshots physically landed in quarantine.
+    // Both snapshots are in quarantine.
     expect(fs.readFileSync(path.join(h.quarantine.dir, path.relative(h.home, wrong)), 'utf8')).toBe(before[0]);
     expect(fs.readFileSync(path.join(h.quarantine.dir, path.relative(h.home, correct)), 'utf8')).toBe(before[1]);
   });
@@ -303,8 +303,7 @@ describe('repairRecordsAndSpace', () => {
     expect(fs.existsSync(path.join(w.lane, w.bucket))).toBe(true);      // project bucket stays
   });
 
-  // --- Review fix (2026-08-12): fork-gate the space keeper; distinct
-  // 'record-repaired' finding kind; structurally protect the $HOME bucket ---
+  // --- Fork-gate the space keeper, the 'record-repaired' finding kind, and protect the $HOME bucket ---
 
   it('three space copies where two are clean subsets of the keeper: moves proceed (fork gate does not misfire)', async () => {
     const w = makeWorld();
@@ -378,7 +377,7 @@ describe('repairRecordsAndSpace', () => {
     expect(fs.existsSync(path.join(w.lane, homeBucket))).toBe(true);          // $HOME bucket itself survives, empty
   });
 
-  // --- Final review: scope §6.2 to R2-owned sessions; converge to zero findings ---
+  // --- §6.2 only touches R2-owned sessions; converge to zero findings ---
 
   it('healthy session (record ok, single copy already at target bucket) is a zero-finding no-op, and STAYS zero on re-run (CRITICAL 1+2)', async () => {
     const w = makeWorld();
@@ -551,11 +550,8 @@ describe('repairOrphanDirs', () => {
     expect(fs.readFileSync(quarantinedCorrect, 'utf8')).toBe(subsetBytes);
   });
 
-  // Parity fix (disclosed adaptation): §6.1 gained a live-guard on the
-  // correct-dir copy before its superset/fork branches (CRITICAL review fix —
-  // quarantining/snapshotting a copy CC is actively appending to risks
-  // stealing the inode out from under an open fd, or capturing a torn write).
-  // §6.3's `correct` is the SAME CC-tracked file, so it needs the same guard.
+  // §6.3's `correct` is the same CC-tracked file as §6.1's, so it needs the same live guard (moving a file CC is
+  // appending to can steal its inode or capture a torn write).
   it('correct-dir copy is superset-eligible but currently live: pair is deferred, nothing moves', () => {
     const h = makeHome();
     const wrong = path.join(h.orphanDir, 's6.jsonl');
@@ -633,10 +629,8 @@ describe('runSlugRepair — ordering, deferral, surfacing', () => {
   const age = (p: string) => fs.utimesSync(p, old, old);
 
   it('runs 6.2 (space) BEFORE 6.3 (orphan retirement) — the bucket was fed FROM the orphan', async () => {
-    // Arrange a world where the ONLY space copy sits in a truncation bucket
-    // and equals the orphan's copy: if 6.3 ran first, the orphan (its origin)
-    // would be gone before 6.2 relocated the space copy. Assert both outcomes
-    // hold at the end AND that the orphan file is in quarantine, not deleted.
+    // The ONLY space copy sits in a truncation bucket and equals the orphan's: 6.3 running first would remove the
+    // orphan before 6.2 relocated it. The orphan is quarantined, not deleted.
     const w = /* makeWorld() from the 6.2 block, plus: */ (() => {
       const base = makeWorld();
       const orphanDir = path.join(base.opts.projectsDir, nativeStoreSlug(base.P));
@@ -673,11 +667,8 @@ describe('runSlugRepair — ordering, deferral, surfacing', () => {
     expect(fs.readFileSync(path.join(w.quarantine.dir, 'decisions.log'), 'utf8')).toContain('ATTENTION deferred live1');
   });
 
-  // Review fix: the deferral contract is per-RUN ("3 runs in a row"), not
-  // per-finding. A session live in BOTH the $HOME slug dir (6.1's scan) and
-  // an orphan-dir pair (6.3's scan) in the SAME run must still only count as
-  // ONE deferral for that run — otherwise it reaches MAX_DEFERRALS in fewer
-  // real launches than the contract promises.
+  // Deferral counts per RUN, not per finding: a session live in both scans counts once, or MAX_DEFERRALS is
+  // reached in fewer launches.
   it('a session live in BOTH the $HOME scan (6.1) and an orphan-dir pair (6.3) is deferred ONCE per run, not once per finding', async () => {
     const w = makeWorld();
     const homeSlugDir = path.join(w.opts.projectsDir, ccProjectSlug(w.home));
@@ -708,11 +699,8 @@ describe('runSlugRepair — ordering, deferral, surfacing', () => {
     expect((await w.store.get('claude', 'sF'))?.note).toContain('two diverged copies');
   });
 
-  // Review fix (IMPORTANT 1): neither store write in the fork-surfacing path
-  // may reject the whole run — a throw there must never cost the hold state
-  // (writeState) that was already computed, or main.ts's
-  // .finally(resumeSweeps) unpauses the mirror sweeps over an unrecorded
-  // hold (the exact run-3 clobber this branch exists to prevent).
+  // A store write failing must not cost the computed hold state, or main.ts's .finally(resumeSweeps) unpauses
+  // the mirror sweeps over an unrecorded hold.
   describe('store-write failures never lose the fork hold', () => {
     it('a rejecting setNote does not reject runSlugRepair, and the state file still lists the fork id', async () => {
       const w = makeWorld();
@@ -817,10 +805,7 @@ describe('runSlugRepair — ordering, deferral, surfacing', () => {
       const stateFile = path.join(w.home, '.youcoded', 'state.json');
       await runSlugRepair({ ...w.opts, stateFile });
       const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      // Review fix (IMPORTANT 2): surfacedForks now records the fork's paths
-      // alongside its id, so a later run can tell "user resolved it" (a
-      // recorded path vanished) apart from "this run's scan just didn't
-      // reach it" (silence).
+      // surfacedForks records paths, so a later run can tell "resolved" (a path vanished) from "not reached".
       expect(state.surfacedForks).toEqual([{ id: 'fh1', paths: [wrong, correct] }]);
     });
 
@@ -836,10 +821,7 @@ describe('runSlugRepair — ordering, deferral, surfacing', () => {
       const stateFile = path.join(w.home, '.youcoded', 'state.json');
       const quarantineRoot = path.join(w.home, '.youcoded', 'repair-quarantine');
 
-      // Each run gets its OWN quarantine (quarantine: undefined lets
-      // runSlugRepair default to `new Quarantine(homeDir)`) so the second
-      // run's directory can be inspected in isolation — a shared quarantine
-      // would make "no new files" ambiguous with "no files added this call".
+      // Each run gets its OWN quarantine so the second run's directory can be inspected alone.
       await runSlugRepair({ ...w.opts, quarantine: undefined, stateFile }); // run 1 — fresh hold
       const dirsAfterFirst = fs.readdirSync(quarantineRoot);
       expect(dirsAfterFirst).toHaveLength(1);
@@ -887,10 +869,7 @@ describe('runSlugRepair — ordering, deferral, surfacing', () => {
 
       await runSlugRepair({ ...w.opts, stateFile }); // run 2 — no longer a fork on disk
       state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      // Released via the IMPORTANT 2 "recorded path no longer exists" check —
-      // 6.1 finds nothing for fh3 this run (the wrong-side file is gone), so
-      // there's no fresh finding at all; the release is driven purely by
-      // `wrong` having vanished from disk, not by silence alone.
+      // Released because the recorded path vanished, not by silence.
       expect(state.surfacedForks).toEqual([]);
     });
 
@@ -909,13 +888,8 @@ describe('runSlugRepair — ordering, deferral, surfacing', () => {
       const state1 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
       expect(state1.surfacedForks).toEqual([{ id: 'fh4', paths: [wrong, correct] }]);
 
-      // Run 2: knownFolders no longer includes P (simulates the user un-saving
-      // the folder, or readFolders() throwing transiently) — 6.1's scan can't
-      // even reach fh4 (its P isn't in knownFolders), so this run produces NO
-      // finding for fh4 at all. Both copies are still on disk untouched. An
-      // UNRELATED folder Q stands in for P so knownFolders isn't empty (an
-      // empty list short-circuits runSlugRepair entirely, which would make
-      // this test pass trivially without exercising the release logic).
+      // P is no longer in knownFolders, so this run produces NO finding though both copies remain. Q stands in so
+      // the list is not empty (which short-circuits the whole repair).
       const Q = path.join(w.home, 'Other Folder');
       fs.mkdirSync(Q, { recursive: true });
       await runSlugRepair({ ...w.opts, knownFolders: [Q], stateFile });

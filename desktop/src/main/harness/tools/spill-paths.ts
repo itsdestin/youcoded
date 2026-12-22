@@ -1,48 +1,26 @@
-// Where Bash spills full output that doesn't fit inline.
-//
-// WHY this is its own module rather than living in bash.ts (2026-08-11 review
-// round 8): the path guard has to recognize a spill file to let the model read
-// one back (see checkPathGuard in guards.ts), and bash.ts already imports
-// guards.ts — putting the definition there and importing it here would be a
-// cycle. One definition, two importers, no chance of the guard and the writer
-// disagreeing about where spill files live.
+// Where Bash spills output that does not fit inline. Its own module because guards.ts must
+// recognize spill files and bash.ts imports guards.ts.
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-/** Root of every session's spill directory. Session-scoped subfolders below it
- *  keep one conversation's files easy to reason about in isolation, while the
- *  single parent lets the retention sweep walk every session's leftovers —
- *  including ones from sessions that ended long ago — in a single pass. */
+/** Root of every session's spill folder; one parent so the retention sweep covers them all. */
 export function spillRoot(): string {
   return path.join(os.tmpdir(), 'youcoded-harness-bash-output');
 }
 
 export function spillDirFor(sessionId: string): string {
-  // Never trust sessionId as a path segment verbatim — strip anything that
-  // isn't alnum/dash/underscore so a pathological id can't escape spillRoot().
+  // sessionId is never a path segment verbatim: it must not escape spillRoot().
   const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'unknown';
   return path.join(spillRoot(), safe);
 }
 
-// WHY a module-level once-flag, not a timer (2026-08-10 review — OpenCode's
-// precedent is a 7-day TTL swept hourly): a spill-to-file design that never
-// cleans up is a slow disk leak, real in every surveyed design that adds this
-// affordance without a retention policy (even Claude Code's docs don't state
-// one). We have no scheduler primitive here worth adding a dependency for, so
-// instead sweep once per process lifetime, on the first spill this process
-// ever writes — for a long-running desktop app that lands close enough to
-// OpenCode's cadence without a timer that outlives every session.
-//
-// G-1 (2026-08-28): this lives HERE rather than in bash.ts because the
-// ShellRegistry writes background-command logs into the very same tree. In
-// bash.ts the sweep only ever fired from a FOREGROUND spill, so a user whose
-// long commands all ran in the background would never have triggered it and
-// every log would accumulate forever.
+// Sweep once per process, on the first spill (no timer). Here, not in bash.ts, because
+// ShellRegistry's background logs share the tree and must trigger it too.
 const SPILL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 let sweepScheduled = false;
 
-/** The sweep itself — always runs. Exported so a test can drive it directly. */
+/** The sweep itself; exported for tests. */
 export async function sweepOldSpillFiles(): Promise<void> {
   const root = spillRoot();
   const cutoff = Date.now() - SPILL_TTL_MS;
@@ -50,7 +28,7 @@ export async function sweepOldSpillFiles(): Promise<void> {
   try {
     sessionDirs = await fs.promises.readdir(root, { withFileTypes: true });
   } catch {
-    // spillRoot() doesn't exist yet (first spill ever on this machine) — nothing to sweep.
+    // No spill folder yet.
     return;
   }
   for (const d of sessionDirs) {
@@ -68,12 +46,10 @@ export async function sweepOldSpillFiles(): Promise<void> {
         const st = await fs.promises.stat(fp);
         if (st.mtimeMs < cutoff) await fs.promises.unlink(fp);
       } catch {
-        // Best-effort: a file that vanished mid-sweep, or that we can't
-        // stat/unlink for permission reasons, isn't worth failing the
-        // whole sweep over — it'll be retried next process launch.
+        // Best-effort: retried on the next launch.
       }
     }
-    // Tidy up an emptied session dir too, so orphaned folders don't pile up.
+    // Remove an emptied session folder.
     try {
       const remaining = await fs.promises.readdir(sessDir);
       if (remaining.length === 0) await fs.promises.rmdir(sessDir);
@@ -83,8 +59,7 @@ export async function sweepOldSpillFiles(): Promise<void> {
   }
 }
 
-/** Once per process, on the first spill anything writes. Called by BOTH
- *  writers: bash.ts's foreground spill and the ShellRegistry's background log. */
+/** Once per process; called by both writers. */
 export function sweepOldSpillFilesOnce(): void {
   if (sweepScheduled) return;
   sweepScheduled = true;
@@ -93,8 +68,7 @@ export function sweepOldSpillFilesOnce(): void {
   });
 }
 
-/** Largest a spill/log file may grow. The model only ever sees a small slice of
- *  it (reads are bounded), so past this the file is just a disk-filler. */
+/** Largest a spill file may grow; reads only ever show a small slice. */
 export const SPILL_MAX_BYTES = 64 * 1024 * 1024;
 /** Most output allowed to sit queued in memory waiting for a slow disk. */
 const SPILL_MAX_PENDING_BYTES = 8 * 1024 * 1024;
@@ -106,12 +80,9 @@ export function isSpillCapped(stream: fs.WriteStream): boolean {
   return cappedStreams.has(stream);
 }
 
-/** Write to a spill file unless it is full or the disk is falling behind.
- *  WHY: a noisy command (a looping dev server, `yes`) otherwise grows the file
- *  without bound and, when the disk is slower than the command, piles unwritten
- *  output up in memory. On the first refusal one marker line is written and the
- *  stream is never written again, so the file never has a silent hole in the
- *  middle. `cb` fires for accepted writes (data or marker), never for 'dropped'. */
+/** Write to a spill file unless it is full or the disk is falling behind (a looping command
+ *  would fill the disk or memory). On first refusal one marker is written and nothing after,
+ *  so there is never a silent hole. `cb` fires for accepted writes, never for 'dropped'. */
 export function writeSpillCapped(
   stream: fs.WriteStream, text: string, cb?: () => void,
   maxBytes = SPILL_MAX_BYTES, maxPending = SPILL_MAX_PENDING_BYTES,

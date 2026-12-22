@@ -1,14 +1,6 @@
-// files-channel-types.ts — the request/response rows of the artifacts:*, project:*, git:*, chatsearch:*
-// and pages:* channels, plus fs:read-head, file:upload and get-home-path, that live in the channel table
-// (one-core R3-7).
-//
-// WHY a file of its own (2026-09-30 one-core R3-7): backend-contract.ts is at its line budget; like
-// models-channel-types.ts, ChannelTypes extends this so a row is still found by name through ChannelTypes.
-// Push channels (artifacts:changed, git:changed, pages:changed) are not rows: they have no request.
-//
-// WHY the answers are derived from the functions that make them: the table handler returns exactly what
-// the function returns, so the type cannot drift from it. The functions are imported as TYPES only
-// (shared/ never loads main/).
+// Request/response rows of the artifacts:*, project:*, git:*, chatsearch:*, pages:*, fs:read-head and file:upload channels.
+// ChannelTypes extends this. Push channels are not rows: they have no request.
+// Answers are derived from the handler functions so they cannot drift; those are TYPE imports only (shared/ never loads main/).
 import type * as ReadService from '../main/artifacts/read-service';
 import type * as ProjectRead from '../main/project-read-service';
 import type * as GitService from '../main/git/git-service';
@@ -50,7 +42,7 @@ export interface FilesChannelTypes {
   'artifacts:list-projects-index': { request: { withCounts?: boolean } | undefined; response: Answer<typeof listProjectsIndex> };
   /** `maxBytes` is set by the phone door's policy, never by a caller. */
   'artifacts:get': { request: { projectRoot: string; artifactId: string; full?: boolean; maxBytes?: number }; response: Answer<typeof ReadService.readArtifactText> };
-  'artifacts:read-binary': { request: { absolutePath: string; maxBytes?: number }; response: Answer<typeof ReadService.readArtifactBytes> };
+  'artifacts:read-binary': { request: { absolutePath: string; maxBytes?: number; raw?: boolean }; response: Answer<typeof ReadService.readArtifactBytes> };
   'artifacts:search-content': { request: { projectRoot: string; query: string }; response: Answer<typeof ReadService.searchArtifactContent> };
   'artifacts:check-existence': { request: { projectRoot: string; artifactIds: string[] }; response: Answer<typeof ReadService.checkArtifactExistence> };
   'artifacts:watch-project': { request: { projectRoot: string }; response: { ok: boolean; error?: string } };
@@ -58,7 +50,7 @@ export interface FilesChannelTypes {
   /** The computer's own windows are never offered a download: they answer { ok:false, code:'not-remote' }. */
   'artifacts:download': { request: { absolutePath: string; projectRoot?: string; artifactId?: string }; response: unknown };
   // ── Artifacts: writes (the computer's windows only; a phone is refused) ──
-  'artifacts:append-version': { request: { projectRoot: string; sessionId: string; args: AppendVersionArgs }; response: { ok: boolean; project: Awaited<ReturnType<typeof ensureProjectCoalesced>>['project'] } };
+  'artifacts:append-version': { request: { projectRoot: string; sessionId: string; args: AppendVersionArgs }; response: { ok: boolean; project: Awaited<ReturnType<typeof ensureProjectCoalesced>>['project'] } | { ok: false; error: 'not-a-file' } };
   'artifacts:rename': { request: { projectRoot: string; artifactId: string; newName: string }; response: Answer<typeof renameArtifact> };
   'artifacts:remove-record': { request: { projectRoot: string; artifactId: string }; response: Answer<typeof removeArtifactRecord> };
   'artifacts:save': {
@@ -95,7 +87,7 @@ export interface FilesChannelTypes {
   'pages:list': { request: void; response: PagesAnswer<'listAndWatch'> };
   'pages:get': { request: { id: string }; response: unknown };
   'pages:set-pinned': { request: { id: string; pinned: boolean }; response: unknown };
-  'pages:set-data': { request: { id: string; data: unknown }; response: unknown };
+  'pages:set-data': { request: { id: string; data: unknown; edit?: unknown }; response: unknown };
   'pages:approve': { request: { id: string; keys: Record<string, string>; addresses?: Record<string, string> }; response: PagesAnswer<'approve'> | { ok: false; message: string } };
   'pages:remove-connection': { request: { id: string; connectionId: string }; response: PagesAnswer<'removeConnection'> };
   'pages:refresh': { request: { id: string }; response: PagesAnswer<'refresh'> };
@@ -105,8 +97,8 @@ export interface FilesChannelTypes {
   'pages:plaid': { request: { id: string; request: unknown }; response: PlaidResult };
   'pages:run-program': { request: { id: string; file: string; input: string }; response: PageProgramResult };
   'pages:stop-programs': { request: { id: string }; response: { ok: true } };
-  // Live sockets and camera video (spec 2026-10-04). Each call names its page and frame; main knows the caller itself
-  // (a window or a phone), so these rows carry no owner. Events come back as the pages:socket-event push, not a row.
+  // Live sockets and camera video. Main knows the caller itself, so rows carry no owner. Events come back as the
+  // pages:socket-event push.
   'pages:socket-open': { request: PageSocketCall & { url: string }; response: PageSocketOpenResult };
   'pages:socket-send': { request: PageSocketCall & { socket: string; text: string }; response: PageSocketCallResult };
   'pages:socket-close': { request: PageSocketCall & { socket: string }; response: PageSocketCallResult };
@@ -118,5 +110,4 @@ export interface FilesChannelTypes {
   'fs:read-head': { request: { filePath: string; maxBytes?: number }; response: Answer<typeof readFileHead> };
   /** Phone only: the attach button hands a file to the computer, which answers where it landed. */
   'file:upload': { request: { name?: string; data: string }; response: { path: string } | { error: string } };
-  'get-home-path': { request: void; response: string };
 }

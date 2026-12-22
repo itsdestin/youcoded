@@ -1,13 +1,5 @@
-// PageCodeChanged — a quiet note beside a connected page's name when its code
-// is not the code that was approved (deck 3, Q-code-change: Destin chose "a
-// quiet note in the band" over asking again on every edit, which teaches people
-// to press Allow without reading, and over saying nothing, which lets an
-// installed page change behaviour unseen).
-//
-// The page still opens and still reaches ONLY what was approved — the note is
-// information, not a gate. Dismissing it records the current code as the
-// approved code (main's `approve` with nothing waiting); it can never widen
-// what the page reaches, because the connection fingerprints are untouched.
+// A quiet note when a page's code differs from what was approved. Not a gate: the page reaches
+// only what was approved; dismissing records the current code and can never widen that.
 import React, { useState } from 'react';
 import type { PageSummary, PagesBridge } from '../../../shared/pages-types';
 import { CloseButton, Tooltip } from '../ui';

@@ -1,18 +1,7 @@
-// Remote access batch 3, design test 8 — the file channels answer over remote
-// from the SAME code the desktop uses (technical design 2026-09-10 §8, §9;
-// contract rows R7, R8, R11, R12).
-//
-// One fixture, both transports driven end to end: the registered
-// `ipcMain.handle` on one side and `RemoteServer.handleMessage` with a fake
-// socket on the other. Every channel must answer the same, except the one
-// divergence the design names — the phone's smaller preview ceiling
-// (remote-file-limits.ts), which answers `too-large` with the real size instead
-// of a prefix.
-//
-// Real files, a real symlink, a real chokidar watcher, under os.tmpdir(). The
-// symlink case is the hole review round 2 closed (R2-1): `read-binary` used to
-// authorize the UNRESOLVED path, so a link inside a project root pointing at a
-// secret passed both the denylist and the root check.
+// The file channels answer over remote from the SAME code the desktop uses: one fixture, both transports
+// (ipcMain.handle and RemoteServer.handleMessage). The one divergence is the phone's smaller preview
+// ceiling, which answers `too-large` with the real size. Real files, symlink and watcher. read-binary
+// must authorize the RESOLVED path, or a link in a project to a secret passes.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -51,6 +40,7 @@ import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { RemoteServer } from '../src/main/remote-server';
 import { __resetProjectWatchersForTest, __setWatchGraceMsForTest, __watchersStartedForTest } from '../src/main/artifacts/project-watcher';
+import { decodeBinaryFrame } from '../src/shared/binary-frame';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../src/shared/remote-file-limits';
 import { SIDECAR_SCHEMA_VERSION } from '../src/shared/artifacts/types';
 
@@ -66,10 +56,7 @@ const canSymlink = (() => {
   finally { try { fs.rmSync(probeDir, { recursive: true, force: true }); } catch { /* best effort */ } }
 })();
 
-// chokidar's awaitWriteFinish is stabilityThreshold 500 ms + pollInterval 100 ms
-// (project-watcher.ts); a created file surfaces ~700 ms after the write.
-// Measured 2026-09-10 on this machine: 640-780 ms. Under load it is later, so
-// the budget is generous; a signal, not a sleep.
+// chokidar's awaitWriteFinish surfaces a created file ~700 ms after the write, later under load.
 const WATCH_EVENT_MS = 8_000;
 
 let root: string;
@@ -105,9 +92,7 @@ async function overRemote(type: string, payload: any, who = fakeClient('sock-a')
   return reply?.payload;
 }
 
-/** Drive the same channel over the Electron IPC transport. */
-// WHY (2026-09-29 one-core R2): the desktop wire is now ONE object per call, the same object the phone
-// sends, so both transports are driven with the same payload.
+/** Drive a channel over the Electron IPC transport: the same payload object the phone sends. */
 function overIpc(channel: string, payload?: any) {
   const h = handlers.get(channel);
   if (!h) throw new Error(`no ipcMain.handle for ${channel}`);
@@ -298,8 +283,7 @@ describe('reading a file: same answer, except the phone ceiling', () => {
     expect(await overRemote('artifacts:read-binary', { absolutePath: abs })).toMatchObject({ ok: false, error: 'not-allowed' });
   });
 
-  // THE HOLE ROUND 2 CLOSED (R2-1). The link's own path is inside the root and
-  // matches nothing in the denylist; only the RESOLVED path is a secret.
+  // The link's own path is inside the root and unremarkable; only the RESOLVED path is a secret.
   it.skipIf(!canSymlink)('a symlink under the root to a secret is refused on both transports', async () => {
     const abs = path.join(root, 'innocent-link.txt');
     expect(await overIpc('artifacts:read-binary', { absolutePath: abs })).toMatchObject({ ok: false, error: 'not-allowed' });
@@ -334,10 +318,8 @@ describe('the roots a phone may name are the ones the desktop shows (R7)', () =>
     }
   });
 
-  // A phone can start a session in any folder — and "No folder" lands in the
-  // home folder — so a folder known ONLY because a session runs there must not
-  // hand out files by path. It opens that session's recorded files, through
-  // their records, and nothing else (T7 re-review, finding 1).
+  // A phone can start a session in any folder ("No folder" is home), so a folder known ONLY because a
+  // session runs there hands out just that session's recorded files.
   it("a live session's folder, known only because a session runs there, opens that session's recorded files and nothing else", async () => {
     const listed = await overRemote('artifacts:list-session', { sessionId: 'sess-live', projectRoot: sessionRoot });
     expect(listed.ok).toBe(true);
@@ -393,12 +375,9 @@ describe('the roots a phone may name are the ones the desktop shows (R7)', () =>
   });
 });
 
-// artifacts:resolve-path (2026-09-11): one tapped file path, answered by the
-// host, instead of a whole project list downloaded to find it. It is a READ a
-// phone can name any path with, so it gets the same root rules as the reads
-// above — refused before the lookup runs for a folder the computer never
-// showed, and inside a folder known only because a chat runs there, only the
-// files that chat recorded (never "does this other path exist?").
+// artifacts:resolve-path is a read a phone can name any path with: same root rules as other reads,
+// refused before lookup for a folder the computer never showed, and in a chat-only folder only that
+// chat's recorded files (never "does this other path exist?").
 describe('artifacts:resolve-path over remote', () => {
   const resolveSpy = () => vi.mocked(readService.resolveArtifactPath);
 
@@ -442,6 +421,28 @@ describe('artifacts:resolve-path over remote', () => {
     expect((resolveSpy().mock.calls[0][2] as any)?.nearSession).toMatchObject({ sessionId: 'sess-1' });
   });
 
+  it('an Antigravity panel’s Open: its project rules files open on a phone as on the computer; a file outside the folder gets Claude Code’s answer', async () => {
+    // WHY here: the panel's Open button goes through this one channel on every door (useOpenFilepath), the same as Claude Code's rows.
+    fs.writeFileSync(path.join(root, 'GEMINI.md'), '# rules\n');
+    fs.mkdirSync(path.join(root, '.agents', 'rules'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.agents', 'rules', 'style.md'), '---\ntrigger: always_on\n---\n');
+    for (const rel of ['GEMINI.md', '.agents/rules/style.md']) {
+      const abs = path.join(root, rel);
+      const remote = await overRemote('artifacts:resolve-path', { projectRoot: root, path: abs });
+      expect(remote, rel).toMatchObject({ ok: true, artifact: { path: rel } });
+      expect(remote, rel).toEqual(await overIpc('artifacts:resolve-path', { projectRoot: root, path: abs }));
+    }
+    // ~/.gemini/GEMINI.md and ~/.claude/CLAUDE.md sit outside the chat's folder alike, and a phone is answered the same for both.
+    fs.mkdirSync(path.join(outside, '.gemini'), { recursive: true });
+    fs.mkdirSync(path.join(outside, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(outside, '.gemini', 'GEMINI.md'), 'g');
+    fs.writeFileSync(path.join(outside, '.claude', 'CLAUDE.md'), 'c');
+    const agyGlobal = await overRemote('artifacts:resolve-path', { projectRoot: root, path: path.join(outside, '.gemini', 'GEMINI.md') });
+    const claudeGlobal = await overRemote('artifacts:resolve-path', { projectRoot: root, path: path.join(outside, '.claude', 'CLAUDE.md') });
+    expect(agyGlobal).toMatchObject({ ok: false });
+    expect(agyGlobal).toEqual(claudeGlobal);
+  });
+
   it('a malformed payload answers bad-request, and the lookup never runs', async () => {
     resolveSpy().mockClear();
     expect(await overRemote('artifacts:resolve-path', { projectRoot: root })).toEqual({ ok: false, error: 'bad-request' });
@@ -457,11 +458,8 @@ describe('live refresh over remote (R12)', () => {
     const b = fakeClient('sock-watch-b');
     (server as any).clients.add(a.client);
     (server as any).clients.add(b.client);
-    // The shipped grace is 60 s; short enough here that a dropped socket's
-    // watcher is CLOSED before the next subscriber arrives, so the proof below
-    // is a watcher count, not a frame count (a closed socket is out of
-    // `clients`, so "A received nothing" would be true whether or not its
-    // subscription was dropped).
+    // A short grace so a dropped socket's watcher is CLOSED before the next subscriber: the proof is a
+    // watcher count, since a closed socket would "receive nothing" either way.
     __setWatchGraceMsForTest(50);
     const started = __watchersStartedForTest();
 
@@ -494,9 +492,8 @@ describe('live refresh over remote (R12)', () => {
   });
 });
 
-// A file the assistant wrote through `../` (review 2026-09-23, F3/F5): a record
-// that opens can also be SAVED — judged exactly as it is read — a planted one
-// is refused, and no refusal on either transport carries where the file is.
+// A record written through `../` that opens can also be saved, judged as it is read; a planted one is
+// refused, and no refusal carries where the file is.
 describe('a ../ record through both transports', () => {
   let world: string;
   let proj: string;
@@ -522,10 +519,8 @@ describe('a ../ record through both transports', () => {
       artifacts: [rec('plan', '../notes/plan.md'), rec('loose', '../loose.md'), rec('planted', path.relative(proj, path.join(home, '.git-credentials')))],
       manualExcludes: [], manualIncludes: [],
     }));
-    // The saved folders gain `notes` and `proj`. NOT the home folder: this
-    // sandbox file is read by other suites' handlers too, and a saved home
-    // changes their answers (the home-as-saved-folder case is pinned with an
-    // explicit home in write-authorization.test.ts).
+    // Saved folders gain `notes` and `proj`, NOT the home folder: other suites read this sandbox file, and
+    // a saved home changes their answers.
     const file = path.join(home, '.claude', 'youcoded-folders.json');
     savedBefore = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, JSON.stringify([...JSON.parse(savedBefore),
@@ -556,9 +551,8 @@ describe('a ../ record through both transports', () => {
   });
 });
 
-// WHY (2026-09-30 one-core R3-7): the file channels are channel-table entries now; a name that climbs out of the
-// folder must be refused on BOTH doors, for a read and for a write, by the table's entries and not only by the
-// code underneath them.
+// A name climbing out of the folder must be refused on BOTH doors, read and write, by the channel
+// table's entries and not only the code under them.
 describe('a path that climbs out of the folder is refused on both doors', () => {
   const secret = () => path.join(outside, 'climb-target.md');
   const climbing = () => path.relative(root, secret());   // e.g. ../yc-remote-outside-abc/climb-target.md
@@ -594,5 +588,67 @@ describe('a path that climbs out of the folder is refused on both doors', () => 
     });
     expect(remote).toMatchObject({ ok: false, unsupported: true });
     expect(fs.readFileSync(path.join(root, 'notes.md'), 'utf8')).toBe(before);
+  });
+});
+
+// File bytes as ONE binary frame over the socket, produced by the same handler so every read guard
+// applies; a page that never declared `binary` at sign-in is never sent one.
+describe('artifacts:read-binary {raw:true} over remote', () => {
+  /** A fake socket that keeps what the host sent as-is: strings (JSON) and binary frames apart. */
+  function binaryClient(binary: boolean) {
+    const sent: Array<string | Uint8Array> = [];
+    const ws: any = Object.assign(new EventEmitter(), { readyState: 1, send: (d: string | Uint8Array) => sent.push(d), close: vi.fn(), ping: vi.fn() });
+    return { sent, client: { id: `bin-${binary}`, ws, deviceId: 'phone-1', ip: '127.0.0.1', connectedAt: Date.now(), binary } };
+  }
+  async function ask(who: ReturnType<typeof binaryClient>, payload: any) {
+    const id = `phone-1:1:${++nextRequest}`;
+    await (server as any).handleMessage(who.client, JSON.stringify({ type: 'artifacts:read-binary', id, payload }));
+    return who.sent;
+  }
+
+  it('a page that declared binary gets exactly one binary frame: the file\'s own bytes, size and mtime, no base64', async () => {
+    const who = binaryClient(true);
+    const sent = await ask(who, { absolutePath: path.join(root, 'notes.md'), raw: true });
+    expect(sent).toHaveLength(1);
+    expect(typeof sent[0]).not.toBe('string');
+    const frame = decodeBinaryFrame(sent[0] as Uint8Array)!;
+    expect(frame.type).toBe('artifacts:read-binary:response');
+    expect(Buffer.from(frame.payload.bytes).toString()).toBe('# notes\n\nhello from the desktop\n');
+    expect(frame.payload).toMatchObject({ ok: true, size: fs.statSync(path.join(root, 'notes.md')).size });
+    expect(typeof frame.payload.mtimeMs).toBe('number');
+    expect(frame.payload.base64).toBeUndefined();
+  });
+
+  it('without raw, the same page still gets base64 in JSON (nothing changes for callers that never asked)', async () => {
+    const sent = await ask(binaryClient(true), { absolutePath: path.join(root, 'notes.md') });
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0] as string).payload.base64).toBe(Buffer.from('# notes\n\nhello from the desktop\n').toString('base64'));
+  });
+
+  it('a page that did NOT declare binary is never sent a binary frame, even if it asks for raw', async () => {
+    const sent = await ask(binaryClient(false), { absolutePath: path.join(root, 'notes.md'), raw: true });
+    expect(sent).toHaveLength(1);
+    expect(typeof sent[0]).toBe('string');
+    const reply = JSON.parse(sent[0] as string).payload;
+    expect(reply.base64).toBe(Buffer.from('# notes\n\nhello from the desktop\n').toString('base64'));
+    expect(reply.bytes).toBeUndefined();
+  });
+
+  it('every guard still applies to a raw read: secrets and too-large files answer as JSON, never bytes', async () => {
+    const who = binaryClient(true);
+    const refused = await ask(who, { absolutePath: path.join(root, '.env'), raw: true });
+    expect(JSON.parse(refused[0] as string).payload).toMatchObject({ ok: false, error: 'not-allowed' });
+    const big = path.join(root, 'report.pdf');
+    const tooLarge = await ask(who, { absolutePath: big, raw: true });
+    expect(JSON.parse(tooLarge[1] as string).payload).toMatchObject({ ok: false, error: 'too-large', sizeBytes: fs.statSync(big).size, limitBytes: REMOTE_BINARY_PREVIEW_MAX_BYTES });
+    // A phone cannot lift its ceiling by naming its own.
+    const lifted = await ask(who, { absolutePath: big, raw: true, maxBytes: 100 * 1024 * 1024 });
+    expect(JSON.parse(lifted[2] as string).payload).toMatchObject({ ok: false, error: 'too-large' });
+    expect(who.sent.every((f) => typeof f === 'string')).toBe(true);
+  });
+
+  it.skipIf(!canSymlink)('a symlink to a secret is refused for a raw read too', async () => {
+    const sent = await ask(binaryClient(true), { absolutePath: path.join(root, 'innocent-link.txt'), raw: true });
+    expect(JSON.parse(sent[0] as string).payload).toMatchObject({ ok: false, error: 'not-allowed' });
   });
 });

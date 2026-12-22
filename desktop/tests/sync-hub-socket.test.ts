@@ -1,9 +1,5 @@
-// State-machine tests for the main-process SyncHub socket (Plan 1b, Task 4).
-// Uses the injectable WebSocketCtor + vitest fake timers — NO network, no real
-// 'ws' sockets. The FakeSocket models exactly the event-emitter surface the
-// client consumes (on/send/close/readyState). Cloned from
-// tests/presence-socket.test.ts's harness; assertions adapted to the nine
-// SyncHub behaviors in the plan.
+// State-machine tests for the main-process SyncHub socket: injected WebSocketCtor and fake
+// timers, no network.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createSyncHubSocket, type SyncHubWebSocketLike } from '../src/main/sync-hub-socket';
 
@@ -160,8 +156,7 @@ describe('sync-hub-socket state machine', () => {
     sock.destroy();
   });
 
-  // Hardening (review): one malformed replay entry must not throw out of the
-  // flatten loop and strand the rest of the batch, nor emit undefined fields.
+  // One malformed replay entry must not strand the rest of the batch or emit undefined fields.
   it('skips malformed replay entries without dropping the valid ones around them', () => {
     const { sock, events } = makeSocket(() => 'tok');
     sock.setDesired(true);

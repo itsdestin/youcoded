@@ -1,18 +1,6 @@
-// session-cleanup.ts — ONE list of "put this away when the chat closes", per chat.
-//
-// WHY (R-4, 2026-11-18): every owner of per-chat state (maps, timers, watchers, lock markers)
-// used to be wired by hand into one of ten `session-exit` listeners. A new owner that forgot
-// to wire itself leaked quietly for the life of the app. Now an owner signs up ONCE, where it
-// creates the per-chat entry, and SessionManager runs the whole list when the chat ends.
-//
-// Rules this class keeps:
-//  - closing runs EVERY sign-up, in the order they were made; one that throws is logged and
-//    the rest still run (a failed tidy-up must never strand the others);
-//  - closing is idempotent: the list is emptied as it runs, so closing twice does nothing the
-//    second time, and the exit paths that can both fire for one chat are safe;
-//  - sign-ups made AFTER a close belong to the next life of that id (close-then-reopen), and
-//    are untouched by the earlier close;
-//  - the returned function un-registers early (an owner that tidied itself sooner).
+// The one per-chat list of "put this away when the chat closes": owners of per-chat state register
+// where they create it. Closing is safe to call twice (several exit paths can fire), and a failing
+// cleanup never stops the rest.
 import { log } from './logger';
 
 export type CleanupFn = () => void | Promise<void>;

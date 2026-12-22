@@ -1,16 +1,7 @@
 /**
- * A subagent's transcript must never be enumerated as a conversation.
- *
- * Today this holds by ACCIDENT rather than by rule: both enumerators list
- * `*.jsonl` directly inside a project slug folder and never recurse, while a
- * subagent's transcript lives one level further down, in
- * `<slug>/<session-id>/subagents/agent-N.jsonl`. Nothing states the intent, so
- * a future change to recursive discovery — a reasonable-looking change — would
- * quietly start offering subagents as conversations you can Resume.
- *
- * This file promotes the accident to a rule. It is the enumerator half of the
- * same guarantee the preview reader enforces from the other side (it refuses a
- * subagent path AND all-sidechain content, in chatsearch-transcript-reader.test.ts).
+ * A subagent's transcript must never be enumerated as a conversation. Both enumerators list
+ * only `<slug>/*.jsonl`, while subagents live in `<slug>/<session-id>/subagents/`; this
+ * stops recursive discovery from offering them for Resume.
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';

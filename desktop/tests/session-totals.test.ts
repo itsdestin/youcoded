@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  emptyTotals, addTurnUsage, addSubagentUsage, addPatchLines,
+  emptyTotals, addTurnUsage, addSubagentUsage, addPatchLines, mergeTotals,
 } from '../src/renderer/state/session-totals';
 
 const hunk = (lines: string[]) => [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines }];
@@ -48,10 +48,8 @@ describe('session totals', () => {
     expect(t.anyUnpriced).toBe(false);
   });
 
-  // "Free to run" is a THIRD state, not a spelling of unpriced: a local engine
-  // costs nothing (anyFree), while a metered model with no published rate costs
-  // an unknown something (anyUnpriced). The bar and the Customize menu word the
-  // two differently, so the totals must keep them apart.
+  // "Free to run" is a third state: a local engine costs nothing (anyFree), a metered model with no rate costs
+  // an unknown amount (anyUnpriced), and the bar words them differently.
   it('records free-to-run work without touching either pricing verdict', () => {
     let t = emptyTotals();
     t = addTurnUsage(t, { inputTokens: 10, outputTokens: 1, free: true });
@@ -61,11 +59,7 @@ describe('session totals', () => {
     expect(t.costUsd).toBe(0);
   });
 
-  // Task 21 — `costUsd: null` has TWO causes and only ONE of them is
-  // "unpriced". Main stamps a local-engine turn as `costUsd: null, free: true`
-  // because a local model has no rate card at all; that is FREE, not "metered
-  // at a rate we can't see". Before this, every purely local session came out
-  // of here with anyUnpriced === true and the bar drew "Cost: not listed".
+  // Main stamps a local turn `costUsd: null, free: true`; that is free, not "not listed".
   it('a costUsd: null turn that is FREE is free, not unpriced', () => {
     let t = emptyTotals();
     t = addTurnUsage(t, { inputTokens: 1200, outputTokens: 340, costUsd: null, free: true });
@@ -149,10 +143,7 @@ describe('session totals', () => {
     expect(t.linesRemoved).toBe(0);
   });
 
-  // Referential-identity tests: the reducer's next task calls
-  // addTurnUsage(session.totals, action.usage ?? {}) on every completed turn,
-  // and useSyncExternalStore requires an unchanged value to keep the SAME
-  // object reference or React re-render-loops. These pin that contract.
+  // Identity: useSyncExternalStore needs an unchanged value to keep the SAME reference, or React loops.
   it('returns the same reference on a no-op addTurnUsage call', () => {
     const t = emptyTotals();
     const next = addTurnUsage(t, {});
@@ -171,10 +162,7 @@ describe('session totals', () => {
     expect(next).not.toBe(t);
   });
 
-  // THE TRAP: every turn of a local session carries free: true, so if `free`
-  // allocated a new lookalike object each time, the useSyncExternalStore
-  // snapshot would churn on every turn — the exact failure the no-op guard
-  // above exists to prevent. A free flag that changes nothing must be a no-op.
+  // Every local turn carries free: true, so an already-recorded free flag must be a no-op.
   it('returns the same reference when free: true is already recorded', () => {
     const t = addTurnUsage(emptyTotals(), { free: true });
     expect(t.anyFree).toBe(true);
@@ -194,11 +182,7 @@ describe('session totals', () => {
     expect(next.anyFree).toBe(true);
   });
 
-  // Identity, Task 21 side: a free turn's `costUsd: null` says nothing new
-  // once anyFree is latched, so a second one with no tokens must return the
-  // SAME object — the useSyncExternalStore contract this file's header
-  // describes. (Before the fix it set anyUnpriced and so allocated a lookalike
-  // copy on every local turn.)
+  // A second free zero-token turn with `costUsd: null` adds nothing, so it returns the same object.
   it('returns the same reference for a repeated zero-token free turn (costUsd: null)', () => {
     const t = addTurnUsage(emptyTotals(), { costUsd: null, free: true });
     expect(t.anyFree).toBe(true);
@@ -227,5 +211,14 @@ describe('session totals', () => {
     addSubagentUsage(t, { inputTokens: 5 });
     addPatchLines(t, hunk(['+new', '-old']));
     expect(t).toEqual(snapshot);
+  });
+});
+
+describe('large changes', () => {
+  const large = [{ oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, lines: [], tooLarge: true as const }];
+  it('are counted apart from the lines, which they add nothing to, and survive a merge', () => {
+    const t = addPatchLines(addPatchLines(emptyTotals(), hunk(['-a', '+b', '+c'])), large);
+    expect(t).toMatchObject({ linesAdded: 2, linesRemoved: 1, largeChanges: 1 });
+    expect(mergeTotals(emptyTotals(), { ...emptyTotals(), largeChanges: 2 }).largeChanges).toBe(2);
   });
 });

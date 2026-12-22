@@ -1,21 +1,5 @@
-// native.ts — the assistant's own session channels (native:*), one table entry each, served to the
-// computer's windows and to a phone.
-//
-// WHY (2026-09-30 one-core R3-5): these were written twice (ipc-handlers.ts and `case`s in
-// remote-server.ts) and had drifted. Both doors reach the SAME NativeSessionHost through the runtime
-// (ctx.runtime), so almost every body is a one-liner. A phone that arrives with no runtime yet gets the
-// same "not live" answers it always did.
-//
-// WHAT A PHONE SEES, before -> now (the R3-5 report has the full list):
-//   - set-binding / switch-model now also record the model the conversation used (the computer did).
-//   - native:send ignores attachments that are not text paths, as the phone's old case did (the
-//     computer now does too).
-//   - set-permission-mode with a bad mode now shows an error (it used to resolve an error object).
-//   - clear and invoke-skill were refused to a phone (they had no phone case); so are the push channels.
-//   - session-context-text answered from the assistant host only; the computer's extra plain file read for Claude Code
-//     sessions and the user-level file was NOT given to a phone.
-//   R6-1 (2026-10-01; Destin, 2026-09-30, answers 8 and 9): clear and invoke-skill are open to a phone, and a phone now gets the
-//   instruction-file read too, through the phone's own deny list (see the session-context-text entry).
+// The assistant's own session channels (native:*), served to the computer's windows and to a phone. With no
+// runtime yet they answer "not live".
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -29,6 +13,7 @@ import { defineChannel, type MainChannelCtx, type MainChannelDef } from './chann
 import { remoteChats } from '../mesh-remote-chats';
 import { watchedCall, watchFailureText } from './watched';
 import { meshMoveHold, movingWords } from './session';
+import { promptBlocks } from '../agy/attachments';
 import { noteMilestone } from '../analytics-service';
 import { deliverableImageMediaType } from '../harness/image-support';
 import type { ModelAttachment } from '../harness/busy-message-boundary';
@@ -38,11 +23,17 @@ import type { RemoteNativeRuntime } from '../create-runtime';
 const PHONE_CONTEXT_MAX_BYTES = 1024 * 1024;
 const NOT_LIVE_SEND = { status: 'failed', reason: 'not-live' } as const;
 
-// WHY a per-session chain: send() is synchronous by contract (native-runtime.md),
-// so the one async step a big picture needs — shrinking it to a cached file —
-// runs here first. Chaining per session keeps order: a plain follow-up typed
-// while a picture is still being prepared must not reach the host first.
+// Per-session chain: send() is synchronous, so pictures are shrunk here first, and a later message must not
+// overtake one still being prepared.
 const sendChains = new Map<string, Promise<unknown>>();
+/** Make `turn` the thing the chat's next send waits for. */
+function chainSend<T>(sessionId: string, turn: Promise<T>): Promise<T> {
+  const tail = turn.catch(() => undefined); // benign: only the queue's own copy; the sender gets the failure from `turn`
+  sendChains.set(sessionId, tail);
+  // Forget a settled chain that nothing newer replaced, so idle sessions hold no entry.
+  void tail.then(() => { if (sendChains.get(sessionId) === tail) sendChains.delete(sessionId); });
+  return turn;
+}
 
 /** The paths the MODEL sees, index-aligned with `files` (the user's own paths stay what the chat shows). */
 async function modelPathsFor(runtime: RemoteNativeRuntime, sessionId: string, files: string[]): Promise<ModelAttachment[]> {
@@ -53,20 +44,17 @@ async function modelPathsFor(runtime: RemoteNativeRuntime, sessionId: string, fi
     if (!deliverableImageMediaType(f)) return f;
     try {
       const r = await preparer.prepare(f, limits);
-      // WHY the original's size rides along: the model is told the picture was shrunk
-      // (userAttachmentParts' "downscaled" note). The preparer already read that
-      // header (async), so the send path adds no file read at all.
+      // The original's size goes along so the model is told the picture was shrunk.
       if (r.kind === 'prepared') return { path: r.path, original: { path: f, width: r.width, height: r.height } };
-      // A refusal travels WITH its reason so the model is told preparation failed
-      // (and why), not that the picture is merely over a size limit.
+      // Keep the reason: "preparation failed" is not "over a size limit".
       if (r.kind === 'refused') return { path: f, prepareFailed: r.reason };
       return f;
     } catch { return f; }   // the gate still refuses an unprepared oversized file, with a note
   }));
 }
 
-/** WHY a short cache (R6-3 review): finding a skill's file runs the computer's skill scan (synchronous reads across every plugin), and a phone could
- *  ask in a loop. A found path is kept for a few seconds; it is judged again on every read, so a stale entry can never skip a check. */
+/** Finding a skill's file runs a synchronous skill scan, so cache the path briefly. It is still judged on
+ *  every read. */
 const SKILL_PATH_TTL_MS = 5000;
 const skillPaths = new Map<string, { at: number; found: { path: string } | { error: string } }>();
 function locateSkillCached(sessions: Parameters<typeof locateContextFile>[0], sessionId: string, id: string | undefined): { path: string } | { error: string } {
@@ -79,8 +67,7 @@ function locateSkillCached(sessions: Parameters<typeof locateContextFile>[0], se
   return found;
 }
 
-/** True when a skill file's REAL path sits inside a folder skills live in: the user's skills and plugins folders, or the session folder's own
- *  `.claude/skills`. (A skill folder that is a link to a repository elsewhere is refused on a phone; the computer's own panel still shows it.) */
+/** True when a skill file's REAL path is inside a folder skills live in; a phone is refused otherwise. */
 async function insideSkillsRoot(realFile: string, cwd: string | undefined): Promise<boolean> {
   const home = os.homedir();
   const roots = [path.join(home, '.claude', 'skills'), path.join(home, '.claude', 'plugins'), ...(cwd ? [path.join(cwd, '.claude', 'skills')] : [])];
@@ -91,18 +78,31 @@ async function insideSkillsRoot(realFile: string, cwd: string | undefined): Prom
   return false;
 }
 
-/** The guard for the context-preference channels. NOT the only reader of the YOUCODED_NATIVE=0 kill switch:
- *  preload.ts (three places), remote-server.ts and create-runtime.ts (ChatGPT) also read their switches (corrected 2026-12 hygiene; the old comment said "the one place").
- *  WHY it still guards only the context-preference channels: that is all the switch has ever refused in
- *  main (the renderer hides the rest via `native.supported`), and refusing more here would change what an
- *  existing session can do under the switch. */
+/**
+ * One row of an Antigravity chat's panel. `file` comes from the chat's own record, never the request. A phone
+ * still gets the deny list, regular-file and size checks.
+ */
+async function readAgyContextFile(file: string | null, phone: boolean): Promise<{ path: string; text: string; full: string; truncated: false } | { error: string }> {
+  if (!file) return { error: 'not-found' };
+  if (phone && await isPhoneDeniedFile(file)) return { error: KEPT_ON_COMPUTER };
+  try {
+    const real = await fs.promises.realpath(file);
+    const st = await fs.promises.stat(real);
+    if (!st.isFile()) return { error: 'unreadable' };
+    if (phone && st.size > PHONE_CONTEXT_MAX_BYTES) return { error: 'too-large' };
+    const text = await fs.promises.readFile(real, 'utf8');
+    return { path: file, text, full: text, truncated: false };
+  } catch { return { error: 'unreadable' }; }
+}
+
+/** Under YOUCODED_NATIVE=0 main refuses only the context-preference channels; refusing more would change what
+ *  an existing session can do. */
 function requireNativeEnabled(ctx: MainChannelCtx): NonNullable<MainChannelCtx['runtime']> {
   if (!ctx.runtime || process.env.YOUCODED_NATIVE === '0') throw new Error('Native context preferences are not supported');
   return ctx.runtime;
 }
 
-/** After a successful mid-session model swap: record the model used so the resume selector reflects it
- *  without waiting for the next turn (the computer always did this; a phone's swap now does too). */
+/** So the resume selector shows a swapped model without waiting for the next turn. */
 async function recordModelUsed(ctx: MainChannelCtx, sessionId: string): Promise<void> {
   const ref = await ctx.runtime?.resolvePortableModel(sessionId);
   if (ref) noteModelUsed(sessionId, ref);
@@ -122,13 +122,40 @@ function watchedOr(sessionId: unknown, what: Parameters<NonNullable<ReturnType<t
 const peerSends = new Map<string, string>();
 const sendDigest = (text: unknown, files: string[]): string => createHash('sha256').update(String(text ?? '')).update('\0').update(JSON.stringify(files)).digest('hex');
 
+/**
+ * One message to an Antigravity chat, answered in native:send's own vocabulary.
+ *  delivered -> 'sent' (a mid-turn steer is also 'sent': agy folds it in, nothing queues on our side);
+ *  not-sent  -> 'failed' (nothing was written, so the screen keeps the draft);
+ *  uncertain -> THROWS: the prompt may have been seen, and an answered 'failed' would claim "not sent". A rejected invoke is the
+ *  screen's existing "couldn't tell" path (no result -> send-unconfirmed notice, text kept, never resent on its own).
+ */
+async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessionId: string, text: string, files: string[], sendId: string | undefined) {
+  // The chain covers only preparation: agy may take minutes to answer, and the next message must not wait.
+  const previous = sendChains.get(sessionId);
+  const handOver = async () => {
+    await previous;
+    const prepared = await promptBlocks(files, runtime.imagePreparer);
+    // Wrapped, not awaited: the caller waits for agy's answer, the chain does not.
+    return prepared.ok ? { answer: runtime.agy.send(sessionId, text, prepared.blocks) } : prepared;
+  };
+  // A plain message with nothing ahead goes out at once.
+  const handed = files.length || previous ? await chainSend(sessionId, handOver()) : { answer: runtime.agy.send(sessionId, text, []) };
+  if (!('answer' in handed)) return { status: 'failed' as const, reason: handed.reason, file: handed.file };
+  const result = await handed.answer;
+  if (result.status === 'uncertain') throw new Error(result.reason);
+  // Separate reasons: "no longer running" is untrue while agy is compacting or refused one message.
+  if (result.status === 'not-sent') return { status: 'failed' as const, reason: result.compacting ? 'compacting' as const : result.signedOut ? 'signed-out' as const : result.cardWaiting ? 'card-waiting' as const : result.refused ? 'refused' as const : 'not-live' as const };
+  if (sendId !== undefined) runtime.records.noteSend(sessionId, sendId);
+  noteMilestone('first_message');
+  return { status: 'sent' as const };
+}
+
 export const nativeChannels: MainChannelDef[] = [
-  // ── Sending and queueing ────────────────────────────────────────────────────
-  // M1: answers {status:'sent'|'queued'|'failed'} so the screen can draw truthful bubbles; send() never throws.
+  // Answers {status:'sent'|'queued'|'failed'} for truthful bubbles; send() never throws.
   defineChannel({
     name: IPC.NATIVE_SEND, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, text, attachments, sendId }, ctx) => {
-      // Only text paths are handed to the host (the phone's old rule; a hand-made message cannot slip anything else in).
+      // Only text paths reach the host.
       const files = (Array.isArray(attachments) ? attachments : []).filter((a): a is string => typeof a === 'string');
       // Destin, watching deck W-13, 2026-12-07: full parity. A chat this window only WATCHES: the message (with its attachments, already uploaded to the device running it) goes there as a named call. Never to a local runtime, which has no such session.
       const watching = remoteChats();
@@ -137,8 +164,8 @@ export const nativeChannels: MainChannelDef[] = [
       const moving = meshMoveHold(sessionId); if (moving) return { status: 'failed' as const, reason: 'moving' as const, to: moving };
       if (!ctx.runtime) return NOT_LIVE_SEND;
       const runtime = ctx.runtime;
-      // WHY receipt-time admission: a draft received while blocked must not wait
-      // in image preparation and silently become accepted when startup later finishes.
+      if (runtime.agy.has(sessionId)) return sendToAgy(runtime, sessionId, text, files, sendId);
+      // Judged at receipt: a draft received while blocked must not be accepted later, after image preparation.
       const admission = runtime.nativeHost.inputAdmission(sessionId);
       if (!admission) return { status: 'failed' as const, reason: runtime.nativeHost.startupStateFor(sessionId) ? 'initializing' as const : 'not-live' as const };
       const previous = sendChains.get(sessionId) ?? Promise.resolve();
@@ -163,17 +190,17 @@ export const nativeChannels: MainChannelDef[] = [
         if (result && result.status !== 'failed') noteMilestone('first_message');
         return result;
       });
-      const tail = turn.catch(() => undefined);
-      sendChains.set(sessionId, tail);
-      // Forget a settled chain that nothing newer replaced, so idle sessions hold no entry.
-      void tail.then(() => { if (sendChains.get(sessionId) === tail) sendChains.delete(sessionId); });
-      return turn;
+      return chainSend(sessionId, turn);
     },
   }),
   defineChannel({ name: IPC.NATIVE_QUEUE_REMOVE, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, queueId }, ctx) => watchedOr(sessionId, 'queue-remove', { queueId }) ?? (ctx.runtime ? ctx.runtime.nativeHost.removeQueued(sessionId, queueId) : false) }),
   defineChannel({ name: IPC.NATIVE_QUEUE_SEND_NOW, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, queueId }, ctx) => watchedOr(sessionId, 'queue-send-now', { queueId }) ?? (meshMoveHold(sessionId) ? false : ctx.runtime ? ctx.runtime.nativeHost.sendQueuedNow(sessionId, queueId) : false) }),
   // Fire-and-forget: the host never throws for an unknown id.
-  defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => { if (watchedOr(sessionId, 'stop', {})) return; ctx.runtime?.nativeHost.interrupt(sessionId); } }),
+  defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => {
+    if (watchedOr(sessionId, 'stop', {})) return;
+    if (ctx.runtime?.agy.has(sessionId)) { ctx.runtime.agy.stop(sessionId); return; }
+    ctx.runtime?.nativeHost.interrupt(sessionId);
+  } }),
   defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => { if (watchedOr(sessionId, 'retry', {}) || meshMoveHold(sessionId)) return; ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
   // Try again / Keep going on an ended turn; the host refuses it unless the session is idle.
   defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => { if (watchedOr(sessionId, 'continue', {}) || meshMoveHold(sessionId)) return; ctx.runtime?.nativeHost.continueTurn(sessionId); } }),
@@ -182,25 +209,25 @@ export const nativeChannels: MainChannelDef[] = [
     const ok = host?.startupAction(sessionId, attemptId, action) ?? false;
     return { ok, ...(host?.startupStateFor(sessionId) ? { state: host.startupStateFor(sessionId) } : {}) };
   } }),
-  // Never throws across the bridge: a failure is a coded reason the screen can explain (error-message-standards.md).
+  // Never throws across the bridge: a failure is a coded reason.
   defineChannel({
     name: IPC.NATIVE_COMPACT, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, focus }, ctx) => {
       // Destin, watching deck W-13, 2026-12-07: full parity. On a chat another device runs, the running device compacts it.
       const w = watchedCall(sessionId, 'native:compact', focus === undefined ? {} : { focus }, (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })); if (w) return w as any;
       { const moving = meshMoveHold(sessionId); if (moving) return { ok: false as const, reason: 'error', detail: movingWords(moving) } as any; }
+      if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.compact(sessionId, focus);
       try { return ctx.runtime ? await ctx.runtime.nativeHost.compact(sessionId, focus) : { ok: false as const, reason: 'not-live' }; }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
   }),
-  // /clear and /skill-name.
-  // WHY open to a phone (R6-1; Destin, 2026-09-30: "a phone may clear a session and run a skill command. Yes."): the bodies already
-  // worked for any caller (they only reach the assistant host through ctx.runtime, which the phone's door fills too).
+  // /clear and /skill-name, deliberately open to a phone.
   defineChannel({
     name: IPC.NATIVE_CLEAR, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: ({ sessionId }, ctx) => {
       const w = watchedCall(sessionId, 'native:clear', {}, (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })); if (w) return w as any;
       { const moving = meshMoveHold(sessionId); if (moving) return { ok: false as const, reason: 'error', detail: movingWords(moving) } as any; }
+      if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.clear(sessionId);
       try { return ctx.runtime!.nativeHost.clear(sessionId); }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
@@ -215,8 +242,7 @@ export const nativeChannels: MainChannelDef[] = [
     },
   }),
 
-  // ── Models and modes ────────────────────────────────────────────────────────
-  // U11: the picker's switch; the model-used write happens only once the switch really happened.
+  // The picker's switch; the model-used write happens only once it really switched.
   defineChannel({
     name: IPC.NATIVE_SWITCH_MODEL, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, binding, summarize }, ctx) => {
@@ -224,14 +250,21 @@ export const nativeChannels: MainChannelDef[] = [
       const w = watchedCall(sessionId, 'native:switch-model', { binding, ...(summarize === undefined ? {} : { summarize }) }, (r) => ({ status: 'failed' as const, reason: 'error' as const, detail: watchFailureText(r) })); if (w) return w as any;
       try {
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        // Antigravity: `{ modelId:'', effort }` sets only the thinking level; a modelId sets only the model family.
+        if (ctx.runtime.agy.has(sessionId)) {
+          const { effort, mode } = binding as { effort?: unknown; mode?: unknown };
+          // WHY not native:set-permission-mode: that channel's word is recorded as the app's own `permissionMode`, where "auto" switches a check off.
+          if (typeof mode === 'string' && mode) return await ctx.runtime.agy.setMode(sessionId, mode);
+          if (typeof effort === 'string' && effort) return await ctx.runtime.agy.setEffort(sessionId, effort);
+          return await ctx.runtime.agy.setModel(sessionId, binding.modelId);
+        }
         const result = await ctx.runtime.nativeHost.switchModel(sessionId, binding, summarize === true);
         if (result.status === 'switched') await recordModelUsed(ctx, sessionId);
         return result;
       } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
     },
   }),
-  // Card #342: one chat's size from the Context popup. An unknown size is refused here, so
-  // the host only ever sees standard / medium / long.
+  // One chat's context size; unknown sizes are refused here.
   defineChannel({
     name: IPC.NATIVE_SET_CONTEXT_SIZE, kind: 'handle',
     handler: async ({ sessionId, mode, summarize }, ctx) => {
@@ -239,6 +272,16 @@ export const nativeChannels: MainChannelDef[] = [
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
         if (!isContextMode(mode)) return { status: 'failed' as const, reason: 'error' as const, detail: 'Unknown context size.' };
         return await ctx.runtime.nativeHost.setContextSize(sessionId, mode, summarize === true);
+      } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
+    },
+  }),
+  // Thinking effort for ONE chat; the host refuses unknown values.
+  defineChannel({
+    name: IPC.NATIVE_SET_EFFORT, kind: 'handle',
+    handler: async ({ sessionId, effort }, ctx) => {
+      try {
+        if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        return await ctx.runtime.nativeHost.setEffort(sessionId, effort);
       } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
     },
   }),
@@ -251,8 +294,7 @@ export const nativeChannels: MainChannelDef[] = [
       return ok;
     },
   }),
-  // setPermissionMode THROWS on an unknown mode: the caller sees the failure instead of a false "applied".
-  // A phone with no runtime answers null, as it did.
+  // setPermissionMode THROWS on an unknown mode, so no false "applied".
   defineChannel({
     name: IPC.NATIVE_SET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session',
     // Destin, watching deck W-13: full parity. The mode of a chat another device runs is changed by that device (its own list of modes); a refusal THROWS, which the chip reads as "leave the mode as it was".
@@ -270,7 +312,6 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.NATIVE_GET_STEP_GUARD, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.read() : null }),
   defineChannel({ name: IPC.NATIVE_SET_STEP_GUARD, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.update(value) : null }),
 
-  // ── Reading what is there ───────────────────────────────────────────────────
   defineChannel({ name: IPC.NATIVE_SESSIONS_LIST, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.nativeHost.listAsync() : [] }),
   // G-1: the Bash card's Stop button, on every surface.
   defineChannel({ name: IPC.NATIVE_KILL_SHELL, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, shellId }, ctx) => watchedOr(sessionId, 'kill-shell', { shellId }) ?? (ctx.runtime ? ctx.runtime.nativeHost.killShell(sessionId, shellId) : { ok: false as const, reason: 'not-live' }) }),
@@ -283,34 +324,25 @@ export const nativeChannels: MainChannelDef[] = [
       ? ctx.runtime.nativeHost.submitAdminPassword(payload.requestId, payload.password)
       : false,
   }),
-  // "What the assistant was given": one file's text, read when its row is opened. The assistant host answers
-  // for its own sessions (only it knows the budget the text was cut to); a Claude Code session and the user-level
-  // instructions have no host answer, so the file is read plainly.
-  // WHY a phone gets that plain read now (R6-1; Destin, 2026-09-30, answer 9: the phone's panel may read the project and user
-  // instruction files for Claude Code sessions, as the computer's does): so the phone's panel matches the computer's. What a phone
-  // does NOT get: (a) a skill's file was withheld in R6-1 and is read from R6-3 on (same checks as the instruction files), and (b) any file the phone deny list refuses
-  // (R3-SEC): the file is judged on its REAL path, so a CLAUDE.md that is really a link to a secret is refused with the same
-  // "kept on the computer" answer every other phone read gives. The project file is found by walking up from the folder of a
-  // session that is open right now, so a phone cannot name a folder of its own.
+  // "What the assistant was given": one file's text. The assistant host answers for its own sessions; others are
+  // read from disk. A phone gets only instruction and skill files, judged on the REAL path, found from an open
+  // session's folder.
   defineChannel({
     name: IPC.NATIVE_SESSION_CONTEXT_TEXT, kind: 'handle',
     handler: async ({ sessionId, kind, id }, ctx) => {
+      // First: an Antigravity chat's files come from its own record; the lookups below would open Claude's.
+      const agyFile = await ctx.runtime?.agy?.contextFile?.(sessionId, kind, id);
+      if (agyFile !== undefined) return readAgyContextFile(agyFile, ctx.door === 'remote' || !ctx.desktop);
       const host = ctx.runtime?.nativeHost;
       if (ctx.door === 'remote' || !ctx.desktop) {
-        // WHY these three and no others (R6-3; Destin, 2026-10-01: a skill's own file may show on a phone, under the same protections): a
-        // phone may read the instruction files and a skill's SKILL.md, never any kind it invents (R6-1 review). Anything else gets the host's
-        // own answer (which is what a phone always got), or not-live when there is no host. For a skill the phone sends only an id: the
-        // skill's folder is looked up on the computer from its own skill scan, never taken from the phone.
+        // A phone reads only these three kinds. For a skill it sends an id; the computer finds the folder.
         if ((kind !== 'project' && kind !== 'user' && kind !== 'skill') || !ctx.remote) {
           if (!host) return { error: 'not-live' };
           return host.sessionContextText(sessionId, kind as 'project' | 'skill', id);
         }
         const sessions = { getSession: (sid: string) => { const cwd = ctx.remote!.sessionCwd(sid); return cwd ? { cwd } : undefined; } };
         const sessionCwd = sessions.getSession(sessionId)?.cwd;
-        // One judge for every phone read: the deny list on the real path, then a regular file of sane size, then (a skill only) a skills folder.
-        // It runs BEFORE any byte is read, and BEFORE the assistant host is asked: the host's own skill read (harness skill-catalog) has no
-        // deny list, size cap or file-type check, so a SKILL.md that is really a link to a key would otherwise reach the phone from a live
-        // native session.
+        // One judge for every phone read. It must run BEFORE any byte is read and before the host is asked.
         const judge = async (file: string): Promise<{ real: string } | { error: string }> => {
           if (await isPhoneDeniedFile(file)) return { error: KEPT_ON_COMPUTER };
           try {
@@ -322,16 +354,13 @@ export const nativeChannels: MainChannelDef[] = [
             return { real };
           } catch { return { error: 'unreadable' }; }
         };
-        // The assistant host answers for its own sessions (it knows the budget its text was cut to). A project file keeps its old order (host
-        // first); a skill is judged first. Either way the path the host says it read is judged too, so an answer can never skip the checks.
+        // Project files ask the host first; skills are judged first. The host's path is judged too.
         const askHost = async (): Promise<unknown | undefined> => {
           if (kind === 'user' || !host) return undefined;
           const fromHost = host.sessionContextText(sessionId, kind as 'project' | 'skill', id);
           if ('error' in fromHost && fromHost.error === 'not-live') return undefined;
           if (!('error' in fromHost)) {
-            // The host already read it (its own business); a phone is sent it only if the path passes the deny list and the text is of sane size.
-            // WHY an answer with no path is not sent (Destin, 2026-10-04, one-core merge review Q-3): with no path there is nothing to judge, and
-            // an unjudged answer is exactly what the deny list exists to stop. Falling through lets the computer's own lookup find and judge the file.
+            // No path means nothing to judge, so it is not sent: fall through to our own lookup.
             if (typeof fromHost.path !== 'string') return undefined;
             if (await isPhoneDeniedFile(fromHost.path)) return { error: KEPT_ON_COMPUTER };
             if ((fromHost.full?.length ?? fromHost.text?.length ?? 0) > PHONE_CONTEXT_MAX_BYTES) return { error: 'too-large' };
@@ -346,7 +375,7 @@ export const nativeChannels: MainChannelDef[] = [
         const found = kind === 'project' ? await findProjectInstructionsPath(sessionCwd!) : kind === 'skill' ? locateSkillCached(sessions, sessionId, id) : locateContextFile(sessions, sessionId, kind, id);
         const located = typeof found === 'string' ? { path: found } : found ?? { error: 'not-found' };
         if ('error' in located) {
-          // A skill the computer's scan cannot place may still be one the assistant host loaded: its answer is judged like any other.
+          // The host may have loaded a skill our scan cannot place.
           if (kind === 'skill') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
           return located;
         }

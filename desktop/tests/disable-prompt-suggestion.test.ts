@@ -3,9 +3,17 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-const { enforcePromptSuggestionDisabled } = await import('../src/main/disable-prompt-suggestion');
+const { applyPromptSuggestionDisabled } = await import('../src/main/disable-prompt-suggestion');
+const { mutateSettings } = await import('../src/main/claude-settings');
 
-describe('enforcePromptSuggestionDisabled', () => {
+// One locked read/write of settings.json, as the launch chores run it.
+async function apply() {
+  let result!: ReturnType<typeof applyPromptSuggestionDisabled>;
+  await mutateSettings((settings) => { result = applyPromptSuggestionDisabled(settings); });
+  return result;
+}
+
+describe('applyPromptSuggestionDisabled', () => {
   let tmpHome: string;
   let origHomedir: typeof os.homedir;
 
@@ -28,7 +36,7 @@ describe('enforcePromptSuggestionDisabled', () => {
   }
 
   it('writes the key when settings.json does not exist', async () => {
-    const result = await enforcePromptSuggestionDisabled();
+    const result = await apply();
     expect(result.changed).toBe(true);
     expect(result.prior).toBeUndefined();
     expect(readSettings().promptSuggestionEnabled).toBe(false);
@@ -41,7 +49,7 @@ describe('enforcePromptSuggestionDisabled', () => {
       JSON.stringify({ promptSuggestionEnabled: true, theme: 'dark' }, null, 2),
     );
 
-    const result = await enforcePromptSuggestionDisabled();
+    const result = await apply();
 
     expect(result.changed).toBe(true);
     expect(result.prior).toBe(true);
@@ -57,7 +65,7 @@ describe('enforcePromptSuggestionDisabled', () => {
       JSON.stringify({ theme: 'dark', model: 'sonnet' }, null, 2),
     );
 
-    const result = await enforcePromptSuggestionDisabled();
+    const result = await apply();
 
     expect(result.changed).toBe(true);
     expect(result.prior).toBeUndefined();
@@ -73,7 +81,7 @@ describe('enforcePromptSuggestionDisabled', () => {
     fs.writeFileSync(settingsFile(), original);
     const mtimeBefore = fs.statSync(settingsFile()).mtimeMs;
 
-    const result = await enforcePromptSuggestionDisabled();
+    const result = await apply();
 
     expect(result.changed).toBe(false);
     expect(result.prior).toBe(false);
@@ -93,7 +101,7 @@ describe('enforcePromptSuggestionDisabled', () => {
     };
     fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
 
-    await enforcePromptSuggestionDisabled();
+    await apply();
 
     const after = readSettings();
     expect(after.model).toBe('sonnet');
@@ -103,15 +111,12 @@ describe('enforcePromptSuggestionDisabled', () => {
     expect(after.promptSuggestionEnabled).toBe(false);
   });
 
-  // The old module overwrote an unparseable file with just its own key, losing
-  // whatever the user had put there. Every writer now goes through
-  // claude-settings.ts (Destin, 2026-09-17): the corrupt file is kept beside
-  // itself as a backup and a fresh one is written.
+  // Every writer goes through claude-settings.ts, which keeps a corrupt file as a backup.
   it('backs up an unparseable settings.json and writes a fresh well-formed file', async () => {
     fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
     fs.writeFileSync(settingsFile(), '{not valid json');
 
-    const result = await enforcePromptSuggestionDisabled();
+    const result = await apply();
 
     expect(result.changed).toBe(true);
     expect(readSettings()).toEqual({ promptSuggestionEnabled: false });

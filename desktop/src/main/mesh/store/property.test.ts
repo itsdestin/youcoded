@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ChatStore } from './store';
 import { initAdapterState, ingest, isRewritten, poll } from './adapter';
 import { ccConversation, nativeConversation, cc, native, awkward } from '../../../../tests/mesh/support/store/fixtures';
 import { CHAT, V, openWith, refChains, rng, seedsFor, tmpRoot } from '../../../../tests/mesh/support/store/testkit';

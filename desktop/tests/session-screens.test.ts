@@ -1,9 +1,7 @@
-// The computer's own reading of each running Claude Code terminal (one-core R5-4b): the "may be stuck" check and the cards a terminal shows.
-//
-// Equivalence is proved against the REAL captures the renderer's reading was built on (tests/fixtures/plan-menu, tests/fixtures/startup-dialogs): the same
-// bytes go through the renderer's own terminal registry (FixtureTerminal, getScreenText / getVisibleScreenText) and through the computer's headless copy,
-// and at every step the screen text, the stuck decision and the card must be the same. The renderer's decision logic is kept below as a verbatim reference
-// (the body of the old useAttentionClassifier tick), so a mistake in moving it cannot hide behind "both sides use the same new function".
+// The computer's reading of each Claude Code terminal (stuck check and cards), proved against real captures:
+// the same bytes through the renderer's registry and the headless copy must give the same screen text,
+// stuck decision and card at every step. The decision logic is kept below as a reference, so a shared
+// mistake cannot hide.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { classifyBuffer, type BufferClass, type ClassifierContext } from '../src/shared/attention-classifier';
 import { parseInkSelect, menuToButtons } from '../src/shared/ink-select-parser';
@@ -15,7 +13,7 @@ import { makeRig, S, turnStarts, turnEnds } from './helpers/screens-rig';
 import { SessionRecords } from '../src/main/session-record';
 import { SessionScreens } from '../src/main/session-screens';
 
-// ---- The renderer's decision, as it was (useAttentionClassifier's tick, copied from before R5-4b) -------------------------------------------------
+// ---- Reference copy of the renderer's decision -----------------------------------------------------------------------------------------------------
 type Att = 'ok' | 'stuck';
 function referenceHook(startedAt: number) {
   let previousSpinnerGlyph: string | null = null;
@@ -378,8 +376,8 @@ describe('cards: the computer reads the same menus the window did, from real cap
     expect(r.open).toBe(r.shouldBeOpen);
   });
 
-  // The review's hole: Claude Code spaces words with cursor moves, so nothing about the bytes "looks like" a dialog. An idle, already-started session must
-  // still get exactly the cards the window's rule gives, however the output is cut into chunks.
+  // Claude Code spaces words with cursor moves, so the bytes do not look like a dialog: an idle, started
+  // session must get the same cards however output is chunked.
   it.each([0, 8, 40])('every startup capture replayed into an IDLE, ALREADY-STARTED session (chunks cut every %i bytes) gives the cards the window rule gives', async (split) => {
     let total = 0;
     for (const file of startups) {

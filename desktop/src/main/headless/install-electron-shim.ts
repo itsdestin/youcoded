@@ -1,8 +1,5 @@
-// install-electron-shim.ts — makes `require('electron')` resolve to electron-headless.ts.
-//
-// WHY a resolver hook rather than editing every importer (2026-10-14, Android clean rebuild P1):
-// see electron-headless.ts. Must run before any backend module loads, so headless-main.ts imports
-// this first and only then requires the boot module.
+// Makes `require('electron')` resolve to electron-headless.ts (see there for why). Must run before any
+// backend module loads, so headless-main.ts imports this first and only then requires the boot module.
 import Module from 'module';
 import path from 'path';
 

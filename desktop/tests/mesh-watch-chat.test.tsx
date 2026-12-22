@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within }
 import type { ReactElement } from 'react';
 import '@testing-library/jest-dom/vitest';
 import StatusBar from '../src/renderer/components/StatusBar';
-import { MeshDeviceChipGate, MeshWatchStripGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
+import { MeshWatchStripGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-state';
 import { noteNotSent, resetNotSent } from '../src/renderer/state/watch-not-sent';
 import { noteEnded, noteStarted } from '../src/renderer/state/chat-draft';

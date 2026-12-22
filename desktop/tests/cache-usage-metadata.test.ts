@@ -1,13 +1,6 @@
-// Cache-token readings the AI SDK does not surface on its own (cache follow-ups
-// item 8, backend half):
-//   - llama.cpp reports how many prompt tokens it REUSED from its KV cache as
-//     `timings.cache_n` on the final frame — the only ground truth for whether
-//     the local prefix stayed still. The SDK's usage never sees it.
-//   - OpenRouter reports cache WRITES as `prompt_tokens_details.cache_write_tokens`
-//     for explicit-cache models (Claude); @ai-sdk/openai-compatible maps only
-//     `cached_tokens` (reads), so writes read as 0 today.
-// Both ride the SDK's metadataExtractor hook into providerMetadata, and one
-// reader turns SDK usage + metadata into the step's cache numbers.
+// Cache-token readings the AI SDK does not surface: llama.cpp's reused prompt tokens (`timings.cache_n`)
+// and OpenRouter's cache writes (`prompt_tokens_details.cache_write_tokens`). Both reach providerMetadata
+// via metadataExtractor, and one reader makes the step's cache numbers.
 import { describe, it, expect } from 'vitest';
 import { localTimingsExtractor, openRouterCostExtractor, compatibleCacheExtractor } from '../src/main/harness/pricing';
 import { cacheTokensForStep } from '../src/main/harness/cache-usage';

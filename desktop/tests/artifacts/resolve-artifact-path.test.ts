@@ -1,12 +1,6 @@
-// resolveArtifactPath — the ONE host lookup behind tapping a file path in chat
-// (artifacts:resolve-path, 2026-09-11). It replaced downloading the whole
-// project list (3,090 records, ~1 MB to a phone) to find one file, and it has
-// to answer a phone honestly for a file discovery never lists (inside a nested
-// git repo) without becoming a way to ask "does this path exist?" about
-// anything on the computer.
-//
-// Real folders, real files, a real symlink, under os.tmpdir(); HOME is the
-// per-run test sandbox (vitest.config.ts), so the `~` case writes there.
+// resolveArtifactPath, the one host lookup behind tapping a chat file path: it must answer a phone honestly
+// for unlisted files (e.g. in a nested repo) without becoming a "does this path exist?" oracle for the
+// computer. Real files and a symlink; HOME is the test sandbox.
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -69,8 +63,7 @@ beforeAll(() => {
       // The deleted record comes FIRST, so "the live one wins" is not an accident of order.
       record({ id: 'rec-twice-deleted', path: 'twice.md', status: 'deleted' }),
       record({ id: 'rec-twice-live', path: 'twice.md' }),
-      // A legacy record holding a RELATIVE absolutePath (pre-2026-08-12). It
-      // would resolve against the process cwd, so it must never match anything.
+      // A legacy RELATIVE absolutePath resolves against the process cwd, so it must never match.
       record({ id: 'rec-relative-ext', kind: 'external', path: 'loose.md', absolutePath: 'loose.md' }),
     ],
     manualExcludes: [], manualIncludes: [],
@@ -193,11 +186,8 @@ describe('no existence oracle', () => {
     expect(touched.filter((p) => p.startsWith(outside))).toEqual([]);
   });
 
-  // Review 2026-09-11, finding 1: canonicalize() treats `\` as a separator and
-  // collapses `..` again, but on Linux/macOS the filesystem treats `\` as an
-  // ordinary character. A path that canonicalizes to "inside the folder" must
-  // not send realpath somewhere else — that told "exists but locked" (EACCES)
-  // apart from "missing" (ENOENT) for folders a phone may not open.
+  // On Linux/macOS `\` is an ordinary character, though canonicalize() treats it as a separator: a path that
+  // only LOOKS inside the folder must not be sent to realpath (EACCES vs ENOENT leaks existence).
   it.skipIf(process.platform === 'win32')('a backslash path that only LOOKS inside the folder is outside, and never looked at', async () => {
     const decoy = `/nonexistent-yc-resolve-${process.pid}`;
     const clicked = `${decoy}/x\\..\\..${root}/y.md`;
@@ -225,10 +215,8 @@ describe('no existence oracle', () => {
   });
 });
 
-// A chat starts in one folder (chatRoot), the assistant `cd`s into another
-// (work) and names a file by a path relative to it: "icon6/s-bands.png". The
-// chat's own records say where it was working, so the computer's window finds
-// it there. A phone never gets this search.
+// The assistant may `cd` and name a file relative to that: the chat's own records say where it was working,
+// and only the computer's window gets this search.
 describe('a short path is also looked for beside this chat\'s own files', () => {
   let chatRoot: string;
   let work: string;

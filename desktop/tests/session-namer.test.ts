@@ -19,6 +19,7 @@ function harness(over: Partial<SessionNamerDeps> = {}, prefs: NamingPreferences 
   const deps: SessionNamerDeps = {
     settings: () => settings.current,
     identify: () => IDENT,
+    isOpen: () => true,
     readNaming: async () => record,
     mutateNaming: async (_p, _i, fn) => { record = fn(record); return record; },
     getBinding: () => ({ providerId: 'p1', modelId: 'm1' }),
@@ -43,7 +44,7 @@ const userMessage = (text: string): TranscriptEvent =>
   ({ type: 'user-message', sessionId: SID, uuid: `u${++turn}`, timestamp: '', data: { text } } as any);
 const turnComplete = (uuid?: string): TranscriptEvent =>
   ({ type: 'turn-complete', sessionId: SID, uuid: uuid ?? `t${++turn}`, timestamp: '', data: {} } as any);
-// The namer fires review() detached from the synchronous listener.
+// The namer fires review() detached from the listener.
 const settle = () => new Promise<void>((r) => setTimeout(r, 0));
 
 describe('write-to-publication interleavings', () => {
@@ -68,6 +69,23 @@ describe('write-to-publication interleavings', () => {
     await settle();
     expect(shown).toEqual(['Generated name']);
     expect(h.record.auto).toBe('Generated name');
+  });
+});
+
+describe('a line that arrives after its chat closed', () => {
+  it('starts no naming call and remembers nothing', async () => {
+    let open = true;
+    const h = harness({ isOpen: () => open });
+    open = false;
+    h.namer.forget(SID);
+    h.namer.noteEvent(userMessage('a late opening line'));
+    h.namer.noteEvent(turnComplete());
+    await settle();
+    expect([h.published, h.generated, h.record.replies]).toEqual([[], [], 0]);
+    open = true; // the same id reopened starts from nothing
+    h.namer.noteEvent(userMessage('help me fix the chat scroll'));
+    await settle();
+    expect(h.published).toEqual(['Fix the chat scroll']);
   });
 });
 
@@ -128,7 +146,7 @@ describe('the opening message', () => {
     const h = harness();
     // Both instances race the same ownership record and lock-backed mutation.
     const second = createSessionNamer({
-      settings: () => h.settings.current, identify: () => IDENT,
+      settings: () => h.settings.current, identify: () => IDENT, isOpen: () => true,
       readNaming: async () => h.record,
       mutateNaming: async (_p, _i, fn) => { h.record = fn(h.record); return h.record; },
       getBinding: () => null, generate: async () => '', currentName: () => '',
@@ -170,7 +188,7 @@ describe('the opening message', () => {
     const resumed = effectiveName(JSON.parse(JSON.stringify(h.record)) as NamingRecord, legacyTitle);
     expect(resumed).toEqual({ name: legacyTitle, manual: false });
     expect(h.record.auto).toBe('');
-    // A legacy title blocks Basic's opening placeholder, not AI's scheduled review.
+    // A legacy title blocks Basic's opening placeholder, not AI's review.
     h.namer.noteEvent(turnComplete());
     await settle();
     expect(h.generated).toHaveLength(1);
@@ -485,8 +503,7 @@ describe('the AI review schedule', () => {
   });
 
   it('counts replies that land while a slow review is still running', async () => {
-    // A fifteen-second generation used to swallow every reply inside its
-    // window, so the schedule drifted longest on the busiest conversations.
+    // Replies arriving during a slow generation must not be swallowed, or the schedule drifts.
     let release: (v: string) => void = () => {};
     let calls = 0;
     const h = harness({ generate: () => { calls += 1; return new Promise<string>((r) => { release = r; }); } });

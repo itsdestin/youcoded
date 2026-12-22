@@ -1,19 +1,6 @@
-/**
- * Privacy sentinels for the durable accepted history (cache Stage 4).
- *
- * The claim under test is the spec's §3 durability/isolation promise: the
- * reasoning ciphertext a ChatGPT continuation depends on lives in the private
- * 0600 sidecar under `<userData>/private-continuation/` and NOWHERE ELSE the
- * app can read, copy, sync, index or attach to a report.
- *
- * WHY a whole session and real readers instead of a serializer fixture: the
- * ciphertext never passes through the manifest writer alone — it flows through
- * the harness, the transcript event stream, the JSONL on disk and everything
- * downstream of those. A fixture would prove only that one function behaves;
- * this drives a real `NativeSessionHost` over the real `@ai-sdk/openai`
- * responses provider (fake SSE, temp roots) and then hands the artefacts it
- * left on disk to the ACTUAL modules that read them in production.
- */
+/** Privacy sentinels for the durable accepted history: the reasoning ciphertext a ChatGPT continuation
+ *  depends on lives only in the private 0600 sidecar, `<userData>/private-continuation/`. Drives a real
+ *  NativeSessionHost (fake SSE, temp roots) and hands what it left on disk to the production readers. */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { createOpenAI } from '@ai-sdk/openai';
@@ -39,11 +26,8 @@ const SENTINEL = 'REASONING-SENTINEL-4f1c9ae207b3d6e8';
  *  searches below are looking at real, populated artefacts. */
 const VISIBLE_SUMMARY = 'VISIBLE-SUMMARY-b28f5c';
 const USER_TEXT = 'USER-PROMPT-7d0a41';
-/** A sentinel carried in a PER-CALL tool input. The transcript owns tool inputs, and
- *  the sidecar cites the tool-use event instead of copying them — the store unit test
- *  proves that for a hand-built proposal, this proves it for a driven session. The one
- *  documented exemption (a parallel-call WRAPPER argument string) is not in play here:
- *  this is a single, unwrapped function call. */
+/** A sentinel in a per-call tool input: the transcript owns tool inputs and the sidecar cites the event
+ *  instead of copying them. */
 const TOOL_INPUT_SENTINEL = 'TOOL-INPUT-SENTINEL-a71b3e';
 
 const BINDING = { providerId: 'chatgpt', modelId: 'gpt-test' } as const;
@@ -157,7 +141,7 @@ describe('accepted history privacy sentinels', () => {
     await vi.waitFor(() => expect(host.isIdle(sessionId)).toBe(true));
     await host.drain(sessionId);
 
-    const history = host.getHistory(sessionId);
+    const history = await host.getHistoryAsync(sessionId);
     await host.destroyAll();
 
     // ---- The sentinel IS in the private manifest -------------------------
@@ -176,10 +160,8 @@ describe('accepted history privacy sentinels', () => {
       expect((fs.statSync(manifestPath).mode & 0o777).toString(8)).toBe('600');
       expect((fs.statSync(path.dirname(manifestPath)).mode & 0o777).toString(8)).toBe('700');
     }
-    // WHY this matters more than the mode bits: userData is the Electron
-    // profile, which is NOT the NativeHome tree the sync engine and the
-    // conversation exporter walk. Nothing that enumerates the transcript tree
-    // can reach the sidecar at all.
+    // userData is the Electron profile, not the NativeHome tree sync and export walk, so nothing that lists
+    // transcripts reaches the sidecar.
     expect(path.relative(home, manifestPath).startsWith('..')).toBe(true);
 
     // ---- Reader 1: the session JSONL on disk -----------------------------
@@ -203,32 +185,18 @@ describe('accepted history privacy sentinels', () => {
     expect(stream).toContain(VISIBLE_SUMMARY);
     expect(stream).not.toContain(SENTINEL);
 
-    // ---- Reader 4: the portable conversation export -----------------------
-    // conversations/service.ts resolves a native session to exactly this JSONL
-    // and mirrorIn copies THAT FILE byte-for-byte into the synced space; the
-    // reconciler's metadata comes from readSessionTranscriptMeta over the same
-    // file. Both real functions, run over the real transcript this session left.
+    // ---- Reader 4: the portable conversation export (mirrorIn copies this JSONL byte-for-byte) -----
     const spaceCopy = path.join(space, 'native', 'transcripts', path.basename(cwd), `${sessionId}.jsonl`);
     expect(await mirrorIn({ localJsonlPath: transcriptPath, spaceTranscriptPath: spaceCopy })).toEqual({ copied: true });
     expect(fs.readFileSync(spaceCopy, 'utf8')).not.toContain(SENTINEL);
     const meta = await readSessionTranscriptMeta(transcriptPath, true);
     expect(JSON.stringify(meta)).not.toContain(SENTINEL);
 
-    // ---- Reader 5: the chatsearch index writer's input ---------------------
-    // chatsearch-index/index-service.ts reads ONLY
-    // `<nativeHome>/sessions/<slug>/<id>.jsonl` and feeds it to these two pure
-    // parsers, so the JSONL check above already covers it — this exercises the
-    // parsers over the real file to prove nothing is recovered from it. The
-    // conversation preview pages the same file with readTranscriptPage.
+    // ---- Reader 5: the chatsearch parsers and the conversation preview, over the same file ----------
     expect(JSON.stringify(extractNativeUserTurns(jsonl, sessionId, 0, true))).not.toContain(SENTINEL);
     expect(JSON.stringify(await readTranscriptPage({ jsonlPath: transcriptPath, sessionId, endOffset: null, format: 'native' }))).not.toContain(SENTINEL);
 
-    // Reader 6 (the bug-report / diagnostics attachment collector's structural
-    // pin — "private-continuation named in exactly one module" and "dev-tools
-    // never names userData") moved to ast-grep: rules
-    // private-continuation-dir-single-owner and its -tsx, -present and
-    // -devtools companions (scripts/ast-grep/rules/), Plan B 2026-09-16. Those run on every commit
-    // instead of only when this file happens to run, and don't false-fail on
-    // whitespace or line-ending changes to dev-tools.ts.
+    // Reader 6 (diagnostics must not name userData) is the ast-grep rules private-continuation-dir-single-owner
+    // and its companions.
   });
 });

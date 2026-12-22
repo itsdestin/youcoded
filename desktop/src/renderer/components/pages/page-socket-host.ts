@@ -1,32 +1,20 @@
-// The host side of a page's live socket (spec 2026-10-04, Part 1): what
-// PageHost does between the page's `youcoded.socket(...)` and main.
-//
-// One hub per FRAME INSTANCE (PageHost creates one when a page's frame starts
-// and disposes it when the frame goes away or its document changes). The hub:
-//   · shape-checks everything the page says (strings only, at most 64 KB);
-//   · keeps the page's own socket ids apart from main's — the page never
-//     learns, and can never name, a main id; an event naming an id the hub has
-//     no mapping for resolves nothing;
-//   · closes every socket when disposed (frame unmount / srcDoc change);
-//   · pauses while the window is hidden: closes in main, tells the page
-//     'paused', and opens again when visible (one rate-gate slot). Pings (the
-//     lease) run only while visible, so a throttled background tab is never
-//     mistaken for a dead page and a hidden one holds nothing open.
+// The host side of a page's live socket. One hub per FRAME INSTANCE: it shape-checks what the
+// page says, keeps the page's socket ids apart from main's (a page never learns or names a
+// main id), closes everything on dispose, and pauses while the window is hidden. Pings run
+// only while visible.
 import type { PageSocketCall, PageSocketEvent, PageSocketState, PagesBridge } from '../../../shared/pages-types';
 import {
   PAGE_SOCKET_CLOSE_MESSAGE, PAGE_SOCKET_EVENT_MESSAGE, PAGE_SOCKET_OPEN_MESSAGE, PAGE_SOCKET_SEND_MESSAGE,
 } from './page-theme';
 
-/** The lease ping: main closes a socket nobody pinged for 60 s. */
+/** Main closes a socket unpinged for 60s. */
 export const SOCKET_PING_MS = 20_000;
 const MAX_SEND_BYTES = 64_000;
 const MAX_URL_CHARS = 2048;
 const MAX_ID_CHARS = 64;
-/** Main caps a page at 2; a few more here is only so the page gets a plain
- *  refusal from main rather than the hub silently ignoring it. */
+/** Above main's cap of 2, so the page gets main's plain refusal. */
 const MAX_LOCAL = 8;
-/** A refusal when a hidden window shows again (the rate gate may be full after quick hide/show
- *  cycles) is not the end: stay 'paused' and ask again after this wait, a few times. */
+/** A refused resume (rate gate) stays 'paused' and retries. */
 export const RESUME_RETRY_MS = 15_000;
 const RESUME_RETRIES = 4;
 
@@ -34,17 +22,16 @@ interface Entry {
   url: string;
   mainId: string | null;
   state: PageSocketState;
-  /** Bumped on every open and close, so an answer for an older attempt is dropped. */
+  /** Bumped on open and close, so late answers drop. */
   attempt: number;
-  /** Reopen-after-hidden refusals so far, and the timer for the next try. */
   retries: number;
   retryTimer: ReturnType<typeof setTimeout> | null;
 }
 
 export interface PageSocketHub {
-  /** This frame instance's id (the video hub of the same frame uses it too). */
+  /** Shared with the video hub. */
   readonly frame: string;
-  /** Returns true when the message was a socket message (consumed). */
+  /** True when consumed. */
   handleFrameMessage(data: { type?: unknown; [k: string]: unknown }): boolean;
   dispose(): void;
 }
@@ -52,12 +39,10 @@ export interface PageSocketHub {
 export function createPageSocketHub(opts: {
   pageId: string;
   bridge: () => PagesBridge | undefined;
-  /** Post one event to the page's frame (the frame instance this hub belongs to). */
   post: (message: unknown) => void;
   isHidden?: () => boolean;
 }): PageSocketHub {
-  // WHY unguessable-enough and per hub: main checks it with the page id and
-  // its own record of the caller, so a frame instance can use only its sockets.
+  // Main checks it, so a frame can use only its own sockets.
   const frame = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `f${Math.random().toString(36).slice(2)}${Date.now()}`;
   const local = new Map<string, Entry>();
   const byMain = new Map<string, string>();
@@ -65,9 +50,7 @@ export function createPageSocketHub(opts: {
   let disposed = false;
   let pinger: ReturnType<typeof setInterval> | null = null;
   let unsubscribe: (() => void) | null = null;
-  // WHY (same as the video hub): main can push an event for a socket (a quick 'closed' after a refused
-  // login or ECONNREFUSED) BEFORE the open call's own reply tells us its id. Dropping it left the page's
-  // handle 'connecting' for good. Kept only while an open is in flight, a few per id, and replayed once mapped.
+  // A push can beat the open call's reply; keep it while an open is in flight and replay.
   const early = new Map<string, PageSocketEvent[]>();
   let opening = 0;
 
@@ -87,14 +70,13 @@ export function createPageSocketHub(opts: {
       const b = opts.bridge();
       for (const [id, e] of [...local]) {
         if (e.mainId === null) continue;
-        // WHY the answer is read: main answers {ok:false} for a socket it already ended without a push we saw,
-        // and ignoring that left the page's handle 'open' for good. Same as the video hub.
+        // Main answers {ok:false} for a socket it ended silently; ignoring that leaves it 'open'.
         void b?.socketPing?.({ ...call(), socket: e.mainId })?.then((r) => {
           if (r && r.ok === false && local.get(id) === e && e.mainId !== null && !disposed) {
             byMain.delete(e.mainId); e.mainId = null; e.state = 'closed'; local.delete(id); syncPinger();
             opts.post({ type: PAGE_SOCKET_EVENT_MESSAGE, id, kind: 'state', state: 'closed', why: 'The live connection ended.' });
           }
-        }).catch(() => { /* the next ping tries again */ });
+        }).catch(() => { /* the next ping retries */ });
       }
     }, SOCKET_PING_MS);
   };
@@ -102,8 +84,7 @@ export function createPageSocketHub(opts: {
   const ensureSubscribed = () => {
     if (unsubscribe) return;
     unsubscribe = opts.bridge()?.onSocketEvent?.((ev: PageSocketEvent) => {
-      // Only an id this hub made a mapping for: anything else (another frame's
-      // socket, a stale one, a forged one) is not ours and resolves nothing.
+      // An unmapped id resolves nothing.
       if (disposed) return;
       const id = byMain.get(ev?.socket);
       if (!id) {
@@ -125,7 +106,7 @@ export function createPageSocketHub(opts: {
     }
   };
 
-  /** Ask main for the connection. Used on the page's open and after a hidden pause (`resume`). */
+  /** `resume` = after a hidden pause. */
   const connect = async (id: string, resume = false) => {
     const e = local.get(id);
     if (!e) return;
@@ -141,16 +122,13 @@ export function createPageSocketHub(opts: {
     catch { result = { ok: false as const, message: 'The live connection could not be started.' }; }
     try {
       const now = local.get(id);
-      // The page closed it, the frame went away, or a newer attempt began while we waited:
-      // the socket main just made belongs to nobody, so it is closed again at once.
+      // Closed or superseded while waiting: close what main just made.
       if (disposed || !now || now.attempt !== attempt) {
         if (result.ok) void b.socketClose?.({ ...call(), socket: result.socket })?.catch(() => { /* gone */ });
         return;
       }
       if (!result.ok) {
-        // WHY not closed on a resume: this socket worked before the window was hidden, and a refusal now
-        // (the opening-rate limit after a few quick hide/show cycles) is usually momentary. Stay paused and
-        // try again; only a first open, or several refusals in a row, is the end.
+        // A resume refusal is usually momentary: stay paused and retry.
         if (resume && ++now.retries <= RESUME_RETRIES) {
           tell(id, 'paused', result.message);
           now.retryTimer = setTimeout(() => { now.retryTimer = null; if (!disposed && local.get(id) === now && now.state === 'paused' && !hidden()) void connect(id, true); }, RESUME_RETRY_MS);
@@ -162,7 +140,7 @@ export function createPageSocketHub(opts: {
       now.mainId = result.socket;
       byMain.set(result.socket, id);
       syncPinger();
-      // Replay what main pushed before we knew this socket's id (it may include its 'closed').
+      // May include its 'closed'.
       const pending = early.get(result.socket);
       early.delete(result.socket);
       for (const ev of pending ?? []) applyEvent(id, ev);
@@ -183,7 +161,6 @@ export function createPageSocketHub(opts: {
   const onVisibility = () => {
     if (disposed) return;
     if (hidden()) {
-      // Hidden: nothing stays open behind a window nobody can see.
       for (const [id, e] of local) {
         if (e.state === 'closed') continue;
         closeMain(e);
@@ -203,13 +180,11 @@ export function createPageSocketHub(opts: {
       if (type !== PAGE_SOCKET_OPEN_MESSAGE && type !== PAGE_SOCKET_SEND_MESSAGE && type !== PAGE_SOCKET_CLOSE_MESSAGE) return false;
       if (disposed) return true;
       const id = d.id;
-      // Shape checks: the page's own script wrote these, so nothing is assumed.
+      // The page's script wrote these: assume nothing.
       if (typeof id !== 'string' || !id || id.length > MAX_ID_CHARS) return true;
       if (type === PAGE_SOCKET_OPEN_MESSAGE) {
-        // A reused id is the page repeating itself: its live handle already hears the answer, so it is ignored.
         if (local.has(id)) return true;
-        // WHY answered: ignoring these left the page's handle 'connecting' for good, waiting on an event
-        // that would never come. Every other refused open is answered the same way (as 'closed', with why).
+        // Answer every refusal, or the handle stays 'connecting' forever.
         if (local.size >= MAX_LOCAL) { tell(id, 'closed', `A page may keep at most ${MAX_LOCAL} live connections open.`); return true; }
         if (typeof d.url !== 'string' || d.url.length > MAX_URL_CHARS) { tell(id, 'closed', 'That page asked for a live connection the app could not read.'); return true; }
         local.set(id, { url: d.url, mainId: null, state: 'connecting', attempt: 0, retries: 0, retryTimer: null });
@@ -217,14 +192,13 @@ export function createPageSocketHub(opts: {
         return true;
       }
       const e = local.get(id);
-      if (!e) return true; // an id this frame never opened resolves nothing
+      if (!e) return true; // an id this frame never opened
       if (type === PAGE_SOCKET_CLOSE_MESSAGE) {
         local.delete(id);
         closeMain(e);
         syncPinger();
         return true;
       }
-      // send: only when open, only a string, at most 64 KB.
       if (e.state !== 'open' || e.mainId === null || typeof d.text !== 'string' || new TextEncoder().encode(d.text).length > MAX_SEND_BYTES) return true;
       void opts.bridge()?.socketSend?.({ ...call(), socket: e.mainId, text: d.text })?.catch(() => { /* main refuses what it must; the page learns from state */ });
       return true;
@@ -232,9 +206,7 @@ export function createPageSocketHub(opts: {
     dispose() {
       if (disposed) return;
       disposed = true;
-      // WHY the page is told: the hub can end while the page's document lives on (a hidden-but-mounted
-      // frame, a view that closes and reopens), and a handle left 'open' sends into nothing for good.
-      // Posting into a frame that is already gone does nothing.
+      // Tell the page: the document can outlive the hub.
       for (const [id, e] of local) if (e.state !== 'closed') opts.post({ type: PAGE_SOCKET_EVENT_MESSAGE, id, kind: 'state', state: 'closed', why: 'This page is not on screen any more, so its live connection was closed.' });
       stopPinger();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);

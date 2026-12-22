@@ -1,11 +1,6 @@
 #!/usr/bin/env node
-// Marks this checkout as an OFFICIAL release before it is built, so the app sends
-// its anonymous daily check-in (src/main/official-build.ts says why). Run ONLY by
-// desktop-release.yml and android-release.yml, after the version sync and before
-// `npm run build` / build-web-ui.sh. Test-build workflows never run it.
-//
-// WHY it fails loudly: a release that silently stayed unstamped would vanish from
-// every analytics count, and nobody would notice for weeks.
+// Marks an official build so it sends the daily check-in (src/main/official-build.ts). Release
+// workflows only. Fails loudly: an unstamped release would vanish from the counts unnoticed.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

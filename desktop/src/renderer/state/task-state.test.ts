@@ -185,10 +185,8 @@ describe('buildTasksById (extended)', () => {
   });
 });
 
-// WHY (Open tasks investigation, 2026-10-13): the native harness's only task tool is TodoWrite
-// (desktop/src/main/harness/tools/todo-write.ts), and Claude Code uses TodoWrite instead of
-// TaskCreate in some modes — but buildTasksById ignored it, so a native session's Open tasks
-// chip never appeared. Each TodoWrite replaces the whole list, so the latest one is the truth.
+// TodoWrite is the native harness's only task tool and Claude Code uses it in some modes.
+// Each call replaces the whole list.
 describe('buildTasksById — TodoWrite (native harness and Claude Code todo lists)', () => {
   const todoWrite = (toolUseId: string, todos: Array<{ content: string; status: string; activeForm?: string }>, status: ToolCallState['status'] = 'complete') =>
     makeCall({ toolUseId, toolName: 'TodoWrite', input: { todos: todos.map((t) => ({ activeForm: `${t.content}…`, ...t })) }, status });
@@ -249,9 +247,7 @@ describe('buildTasksById — TodoWrite (native harness and Claude Code todo list
   });
 });
 
-// WHY (Open tasks investigation, 2026-10-13): TaskStop is Claude Code's "stop a background
-// command or helper" tool, not a to-do tool. When Claude called it with `taskId` (seen in real
-// transcripts: {"taskId":"bwo1mm03m"}) a nameless "pending" task appeared and never went away.
+// TaskStop stops a background command, not a to-do: it must not create a task.
 describe('buildTasksById — tools that are not to-dos', () => {
   it('never makes a task from TaskStop', () => {
     const toolCalls = new Map<string, ToolCallState>();
@@ -273,7 +269,6 @@ describe('buildTasksById — tools that are not to-dos', () => {
   });
 });
 
-// Final review F6: what counts as "before the clear".
 describe('toolIdsBeforeLastClear', () => {
   const turn = (turnId: string) => ({ kind: 'assistant-turn', turnId });
   const marker = (variant: string) => ({ kind: 'system-marker', marker: { variant } });
@@ -303,7 +298,7 @@ describe('toolIdsBeforeLastClear', () => {
   });
 });
 
-// Perf: N expanded task cards + the app hook used to re-scan the whole tool history each, per tool event.
+// The shared cache: N readers must not each re-scan the tool history.
 describe('buildTasksByIdShared', () => {
   const calls = () => new Map([['t1', makeCall({ toolUseId: 't1', toolName: 'TodoWrite', input: { todos: [{ content: 'A', status: 'pending' }] } })]]);
 

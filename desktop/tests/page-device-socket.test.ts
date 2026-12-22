@@ -1,10 +1,6 @@
-// A page's one-shot socket exchange with its allowed home device
-// (home-page-v2 deck, Q-where: renames and room moves happen in Home Assistant
-// itself, which offers them only over its websocket).
-//
-// A real `ws` server stands in for the device; the injected `connect` points
-// the app's socket at it, while every rule (which connection, which address,
-// the home check, the key) runs on the address the page asked for.
+// A page's one-shot socket exchange with its allowed device (Home Assistant offers renames and room
+// moves only over its websocket). A real `ws` server stands in; `connect` points the socket at it,
+// while every rule runs on the address the page asked for.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'node:net';
@@ -15,7 +11,7 @@ import type { PageConnection, PageFetchRequest } from '../src/shared/pages-types
 
 const KEY = 'ha-long-lived-token-value';
 const HELLO = '{"type":"auth","access_token":"{{key}}"}';
-const DEVICE = '192.168.4.54:8123';
+const DEVICE = '192.168.0.50:8123';
 
 function device(over: Record<string, unknown> = {}): PageConnection {
   const [c] = parseConnections([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: DEVICE, access: 'full', socketHello: HELLO, ...over }]);
@@ -139,7 +135,7 @@ describe('only the allowed device, only at its address', () => {
   });
 
   it('refuses another port on the same box', async () => {
-    const r = await performPageSocket(ask([], 1, 'http://192.168.4.54:8124/api/websocket'), ctx([device()]));
+    const r = await performPageSocket(ask([], 1, 'http://192.168.0.50:8124/api/websocket'), ctx([device()]));
     expect(r).toMatchObject({ ok: false, reason: 'not-approved' });
   });
 

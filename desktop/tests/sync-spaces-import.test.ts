@@ -13,13 +13,8 @@ import { SIDECAR_SCHEMA_VERSION } from '../src/shared/artifacts/types';
 
 let tmp: string;
 beforeEach(() => {
-  // Canonicalize: import-project.ts realpaths the destination before computing
-  // the CC slug dir (that's the dir CC will actually write to — see the
-  // "CC slugs realpath(cwd)" comment there). On macOS os.tmpdir() is a symlink
-  // (/var/folders/… -> /private/var/…) and on Windows CI it can resolve
-  // through an 8.3 short name, so every path this file derives from `tmp`
-  // must already be canonical or ccProjectSlug(dest) computed here won't
-  // match the slug dir the code under test actually creates.
+  // Canonicalize: import-project.ts realpaths the destination before computing CC's slug, and
+  // os.tmpdir() is a symlink on macOS (8.3 name on some Windows).
   tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-import-')));
 });
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
@@ -97,12 +92,8 @@ describe('countFilesBounded', () => {
   });
 
   it('treats a walk deeper than MAX_DEPTH (100) as over-limit', async () => {
-    // Build a 120-level-deep chain of single-char dirs with one file at the
-    // bottom. This stands in for the junction-cycle hazard: isSymbolicLink()
-    // misses NTFS junctions, so an unbounded walk would recurse forever. The
-    // depth cap must fire and return the over-limit signal (> limit) even
-    // though only one real file exists. Short segment names keep us under
-    // Windows MAX_PATH (modern Node uses the \\?\ long-path prefix anyway).
+    // A 120-deep chain stands in for a junction cycle (isSymbolicLink() misses NTFS junctions):
+    // the depth cap must report over-limit.
     let deep = path.join(tmp, 'deep');
     for (let i = 0; i < 120; i++) deep = path.join(deep, 'd');
     fs.mkdirSync(deep, { recursive: true });
@@ -110,9 +101,7 @@ describe('countFilesBounded', () => {
     expect(await countFilesBounded(path.join(tmp, 'deep'), 100)).toBeGreaterThan(100);
   });
 
-  // main-blocking-calls B6 (2026-09-24): the walk is async now. Pin that it
-  // really yields — a timer queued before the walk must get to run while the
-  // walk is still going (a sync walk would finish first, then the timer).
+  // The walk must yield: a timer queued first has to run while it is still going.
   it('yields to other work while it walks (does not hold the main thread)', async () => {
     const root = path.join(tmp, 'wide');
     for (let i = 0; i < 30; i++) {
@@ -343,9 +332,7 @@ describe('importProjectFolder', () => {
     expect(fs.existsSync(path.join(newSlugDir, 'session1.jsonl'))).toBe(true);
     expect(fs.existsSync(path.join(newSlugDir, 'existing.jsonl'))).toBe(true);
   });
-  // main-blocking-calls B6 (2026-09-24): the cross-drive branch is async now
-  // (fs.promises.cp / rm). EXDEV can't be produced inside one tmp dir, so fake
-  // the rename refusal and check the copy-then-delete MOVE still happens.
+  // EXDEV cannot be produced in one tmp dir, so fake the rename refusal.
   it('cross-drive (EXDEV) import copies then deletes the source — still a MOVE', async () => {
     const s = await setup();
     const realRename = fs.promises.rename;
@@ -402,10 +389,8 @@ describe('importProjectFolder', () => {
     expect(fs.existsSync(path.join(s.source, 'docs', 'plan.md'))).toBe(true);
   });
 
-  // WHY: check + move used to be one synchronous step, so two imports to the
-  // same name in this process could never interleave. Now both await; without
-  // the in-flight claim both could pass the check, and on Linux/macOS rename()
-  // silently replaces an EMPTY destination folder.
+  // Check and move both await, so without an in-flight claim two imports could both pass;
+  // rename() silently replaces an EMPTY destination on Linux/macOS.
   it('two overlapping imports to the same name: exactly one moves, the other is refused', async () => {
     const s = await setup();
     const other = path.join(tmp, 'other-budget');

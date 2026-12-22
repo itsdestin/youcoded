@@ -1,12 +1,12 @@
-// R-4: open and close 50 chats through the real SessionManager and the real per-chat owners; nothing may be left behind.
-// WHY (L-3, Destin 2026-11-18): this test blocks merging (it runs in verify.sh like every other test). It counts items,
-// never milliseconds, so a loaded machine cannot make it flaky.
+// Open and close 50 chats through the real SessionManager and per-chat owners; nothing may be left. It
+// counts items, never milliseconds, so load cannot make it flaky.
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'fs';
 import os from 'os';
 import { SessionManager } from '../src/main/session-manager';
 import { SessionCleanup } from '../src/main/session-cleanup';
 import { makeRig } from './helpers/screens-rig';
-import { sizesOf, growth, activeResources } from './helpers/leak-probe';
+import { sizesOf, growth, activeResources, settledResources } from './helpers/leak-probe';
 
 const tmpDir = os.tmpdir();
 const handlers: Record<string, (...a: any[]) => void> = {};
@@ -49,6 +49,24 @@ describe('cleanup registry unit behaviour', () => {
   });
 });
 
+describe('the leak check itself', () => {
+  it('waits out file work still in flight, and still reports a timer that never ends', async () => {
+    const before = activeResources();
+    const reading = new Promise<void>((r) => { fs.stat(__filename, () => r()); });
+    expect(activeResources()).not.toEqual(before); // really in flight at the first look
+    expect(await settledResources(before)).toEqual({});
+    await reading;
+    // Twenty timers, not one: the runner's own timers are in the count and one ending could hide a single leak.
+    const other = new Promise<void>((r) => { setTimeout(r, 5); });
+    const withOther = activeResources();
+    const leaked = Array.from({ length: 20 }, () => setInterval(() => {}, 60_000));
+    try {
+      await other;
+      expect((await settledResources(withOther, 50)).Timeout).toBeGreaterThan(10);
+    } finally { leaked.forEach(clearInterval); }
+  });
+});
+
 describe(`open and close ${CHATS} chats`, () => {
   it('leaves the session manager, record, live-facts and screens owners at their starting size', async () => {
     const manager = new SessionManager();
@@ -88,13 +106,9 @@ describe(`open and close ${CHATS} chats`, () => {
     expect(grew).toEqual({});
     // no event listener piled up on the manager, and no new timers or handles are left running
     expect(manager.eventNames().map((e) => [String(e), manager.listenerCount(e)])).toEqual(listenersBefore);
-    // WHY waitFor: a file write started by the last closes can still be in flight (FSReqPromise) — on Windows CI 77
-    // were, with nothing leaked. An in-flight request finishes; a leaked timer or handle never does, so waiting for
-    // the count to come back still fails a real leak (after the waitFor budget).
-    await vi.waitFor(() => {
-      const res = activeResources();
-      for (const [k, n] of Object.entries(res)) expect(n, `leftover ${k}`).toBeLessThanOrEqual((resourcesBefore[k] ?? 0));
-    });
+    // WHY wait: a file write started by the last closes can still be in flight (FSReqPromise) — on Windows CI 77 were,
+    // with nothing leaked. An in-flight request finishes; a leaked timer or handle never does, so this still fails on one.
+    expect(await settledResources(resourcesBefore), 'left running').toEqual({});
     manager.destroyAll();
   });
 

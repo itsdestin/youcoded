@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 
 const { tmp } = vi.hoisted(() => {

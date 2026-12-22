@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { errorCardCopy, retryWaitLine, providerName, billingUrl } from '../src/renderer/components/error-card-copy';
 
-// The decisions this pins: docs/active/design/2026-10-21-error-card/
-// error-card.questions.answers.json (Q-1 … Q-5).
+// Decisions: docs/active/design/2026-10-21-error-card/error-card.questions.answers.json.
 describe('errorCardCopy — one plain sentence and the right way forward per kind', () => {
   it('temporary: names the provider, says the app already tried, offers Switch model + Try again (Q-1)', () => {
     const c = errorCardCopy('temporary', 'overloaded', 'Overloaded (provider error 529)', 'anthropic')!;

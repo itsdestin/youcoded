@@ -680,7 +680,6 @@ export class NewDevice {
   readonly #merge?: MergeDeclaration;
   #offer?: MergeOffer;
   readonly #id: DeviceIdentity;
-  readonly #invite: NewDeviceInvite;
   readonly #me: { name: string; platform: string };
   readonly #hooks?: { revealNonce?: Buffer };
   readonly #cp: CPace;
@@ -698,7 +697,6 @@ export class NewDevice {
   constructor(id: DeviceIdentity, invite: NewDeviceInvite, me: { name: string; platform: string }, testHooks?: { revealNonce?: Buffer }, merge?: MergeDeclaration) {
     this.#id = id;
     this.#merge = merge;
-    this.#invite = invite;
     // WHY cleaned on the way OUT too: the same functions guard every path, and a name the other side
     // would refuse for length should not abort a pairing the user started.
     this.#me = { name: sanitizeDeviceName(me.name), platform: sanitizePlatform(me.platform) };

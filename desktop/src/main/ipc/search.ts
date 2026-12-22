@@ -1,10 +1,5 @@
-// search.ts — WebSearch keys (Settings → Providers → Search): the two keyed backends (Tavily, Exa), whether a
-// key is saved, save / remove one, and test one. One table entry each, served to windows and to a phone.
-//
-// WHY (2026-09-30 one-core R3-6): written twice; both doors reach the SAME SearchKeyStore and SearchService
-// through the runtime. A key goes IN (set-key, test) and is NEVER in an answer: set-key and remove-key answer
-// `true`, list says only {id, label, hasKey}. WHAT A PHONE SEES, before -> now: the same, except a key save
-// or removal with no runtime yet now says "not ready" instead of "saved" for a change that never happened.
+// WebSearch keys (Settings → Providers → Search), served to windows and phones.
+// A key goes in (set-key, test) and is NEVER in an answer.
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 

@@ -1,21 +1,10 @@
-// GGUF downloader: fetches quant file sets from HF resolve URLs
-// into the llama.cpp cache dir. Contracts:
-//   - files land FLAT under cacheDir with their BASENAME (subfolder paths in
-//     the repo are collapsed) — that is what Plan B's cache-scan/router
-//     discovery reads; probe-download.mjs pins the equivalence.
-//   - EXCEPT a model that ships a vision projector, which lands in a folder of
-//     its own, `<cacheDir>/<id>/`, with the projector beside it and the manifest
-//     inside (design §E2). The engine only pairs the two when they share one
-//     subdirectory. Both files are fetched by ONE job, under one downloadId,
-//     with totalBytes summed over the pair, so the percentage covers both.
-//   - in-flight bytes live in <name>.partial; publish is an atomic rename, so
-//     a crash/cancel never leaves a half-file the router could try to load.
-//   - resume: an existing .partial continues via a Range request.
-//   - sha256 (from HF lfs.oid) verifies each part when available; a mismatch
-//     deletes the bad bytes and errors — never publishes.
-//   - cancel keeps .partial files (resume later); a later delete cleans up.
-//   - the manifest sidecar SURVIVES completion, stamped with completedAt — see
-//     download-manifest.ts for why a finished model still needs it.
+// Downloads quant file sets from Hugging Face into the llama.cpp cache dir.
+//   - files land FLAT under cacheDir by basename (probe-download.mjs pins it),
+//     except vision models, which get `<cacheDir>/<id>/` with projector and
+//     manifest, as one job with one progress total.
+//   - `.partial` then atomic rename; resumed by Range; cancel keeps it.
+//   - sha256 is verified when known; a mismatch deletes and errors.
+//   - the manifest survives completion, stamped completedAt.
 import * as fs from 'fs';
 import * as path from 'path';
 import { ulid } from 'ulid';
@@ -26,7 +15,7 @@ import { fetchToFile, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
 
 interface ActiveDownload {
-  key: string;                       // repo::quant — concurrency guard
+  key: string; // repo::quant file: concurrency guard
   abort: AbortController;
   promise: Promise<void>;
   cancelled: boolean;
@@ -38,23 +27,19 @@ export class ModelDownloader {
   constructor(
     private cacheDir: string,
     private fetchImpl: typeof fetch = fetch,
-    // Test seam (see OpenWrite): lets a test make the write stream fail on its own.
+    // Test seam (see OpenWrite).
     private openWrite: OpenWrite = fs.createWriteStream,
   ) {}
 
-  /** Kick off a download; progress arrives via onProgress; await wait(id) for
-   *  the outcome. Rejects if this repo+quant is already running. ASYNC since card #333 (code review F3): the
-   *  folder may be on an external drive, and every file call here used to be a blocking one on the main thread
-   *  - a drive that stalls or is pulled mid-download froze every window inside it. */
+  /** Progress via onProgress; await wait(id) for the outcome. Rejects if already
+   *  running. All file calls are async: a stalled drive must not freeze the app. */
   async start(repo: string, quant: QuantOption, onProgress: (p: DownloadProgress) => void): Promise<string> {
-    // WHY the first file and not the quant name: two options of one repo can
-    // share a quant name (QuantOption.variant), and keying by it refused the
-    // second download as "already downloading".
+    // Keyed by first file: two options can share a quant name.
     const key = `${repo}::${quant.files[0]}`;
     for (const d of this.active.values()) {
       if (d.key === key) throw new Error('That model is already downloading.');
     }
-    // The checks below now await, so claim the key first: two starts of the same model must not both pass.
+    // Claim the key before awaiting, so two starts can't both pass.
     if (this.starting.has(key)) throw new Error('That model is already downloading.');
     this.starting.add(key);
     try {
@@ -65,52 +50,26 @@ export class ModelDownloader {
 
   private async begin(key: string, repo: string, quant: QuantOption, onProgress: (p: DownloadProgress) => void): Promise<string> {
     const firstFile = path.basename(quant.files[0]);
-    // A vision model's files go in a folder of their own; everything else stays
-    // flat. Resolved ONCE here and passed down, so the manifest, the .partial
-    // files and the published files can never end up in different places.
+    // Resolved once so manifest, .partial and published files stay together.
     const dir = downloadDirFor(this.cacheDir, quant);
-    // NEVER let `<cacheDir>/X.gguf` and `<cacheDir>/X/` both exist. They are one
-    // model id to the engine, which serves exactly ONE of the two and silently
-    // drops the other — and WHICH ONE IS NOT PREDICTABLE. Measured on b10665
-    // (2026-09-05) on a single server: a dir holding `ACOLL-Q4_K_M.gguf` beside
-    // `ACOLL-Q4_K_M/ACOLL-Q4_K_M.gguf` served the FLAT file, while `BCOLL` — the
-    // same pair created in the opposite order — served the FOLDER. It follows
-    // directory-entry order, which belongs to the filesystem, not to us.
-    //
-    // READ THIS BEFORE MOVING A MODEL INTO ITS FOLDER (T17): do not order that
-    // move on an assumption that the half-populated folder is ignored while the
-    // flat file is still there. It may shadow the working model instead, and
-    // the user's model stops loading with nothing on screen to explain it.
-    //
-    // Both directions are refused, because the pair can be created from either
-    // end. This one: a vision download whose model is already installed flat.
+    // NEVER let `X.gguf` and `X/` both exist: one model id, and which the engine
+    // serves follows directory order, so a half-filled folder can shadow a working
+    // model. Both directions are refused. This one: vision download over a flat model.
     if (dir !== this.cacheDir && await pathExists(path.join(this.cacheDir, firstFile))) {
       throw new Error(refuseCollision(firstFile, 'flat'));
     }
-    // And this one: a TEXT-ONLY download of a filename that is already a vision
-    // model's folder. Publisher A ships the filename with an mmproj (folder),
-    // publisher B ships the same filename without one (flat) — and the flat path
-    // cannot even see the folder's manifest, which lives inside the folder, so
-    // the different-publisher guard below never fires for it.
+    // Text-only download over a vision model's folder; the other publisher's manifest
+    // is inside it, so the guard below would not see it.
     if (dir === this.cacheDir && await isDirectory(path.join(this.cacheDir, firstFile.replace(/\.gguf$/i, '')))) {
       throw new Error(refuseCollision(firstFile, 'folder'));
     }
-    // The manifest is what makes this download resumable after a crash — write
-    // it BEFORE any bytes, so a crash one second from now still leaves a trail.
-    // mkdir here (not only in run()) because the manifest lands in the same dir.
+    // Manifest before any bytes, so a crash leaves a trail.
     await fs.promises.mkdir(dir, { recursive: true });
     const prior = await readManifestAsync(dir, firstFile);
-    // WHY isManifestComplete: a manifest now stays behind after the download
-    // finishes, and a FINISHED download is not "partly downloaded" — only an
-    // unstamped manifest means there are half-fetched bytes on disk to protect.
-    // prior.repo === null is an untraceable record (§E3's "not found" marker),
-    // never a rival publisher — it must not block anything.
+    // Only an UNFINISHED download blocks; `repo: null` is never a rival publisher.
     if (prior && !isManifestComplete(prior) && prior.repo !== null && prior.repo !== repo) {
-      // Same filename, different publisher: the .partial on disk holds ANOTHER
-      // build's bytes, and Range-continuing it would fail the integrity check
-      // only after the whole remainder was fetched. The prior download has a
-      // row in Local Models (its manifest alone makes one), so the user can
-      // delete it there.
+      // Same filename, other publisher: resuming its .partial would fail the hash only
+      // at the end.
       throw new Error(
         `${firstFile} is already partly downloaded from ${prior.repo}. `
         + `Delete that download in Local Models before downloading it from ${repo}.`
@@ -148,21 +107,15 @@ export class ModelDownloader {
     entry: ActiveDownload, onProgress: (p: DownloadProgress) => void
   ): Promise<void> {
     const vision = quant.visionFile ?? null;
-    // The projector is its own LEG of this job, never a member of `quant.files`
-    // — that list means "the split parts of this quant, complete 1..N", and
-    // several readers judge a download finished from it alone. Counting it as
-    // one more part here is only about what the user is shown: the bar and the
-    // "part 2 of 2" line have to cover the bytes actually being fetched.
+    // The projector is its own leg, never in `quant.files` (readers treat that as the
+    // complete split set). Counted only for the progress shown.
     const parts = quant.files.length + (vision ? 1 : 0);
     const base: Omit<DownloadProgress, 'state' | 'receivedBytes' | 'currentPart'> = {
       downloadId, repo, quant: quant.quant, ...(quant.variant ? { variant: quant.variant } : {}), parts,
       totalBytes: quant.totalSizeBytes + (vision?.size ?? 0),
     };
     let doneBytes = 0; // completed parts
-    // Set the moment every WEIGHT file is published: from here on the model
-    // itself works, so a failure in the projector leg is reported as that and
-    // nothing else (design §E2 — "a failed projector leg leaves the model
-    // complete, in the 'available' state").
+    // Once true, a projector failure must not be reported as the model failing.
     let weightsPublished = false;
     try {
       await fs.promises.mkdir(dir, { recursive: true });
@@ -193,22 +146,14 @@ export class ModelDownloader {
             throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
           }
         }
-        // Publish atomically — the router only ever sees whole files.
+        // Atomic publish.
         await fs.promises.rename(partialPath, finalPath);
         doneBytes += received;
       }
       weightsPublished = true;
-      // Clean completion of the WHOLE set. The manifest is STAMPED, not deleted:
-      // the finished model still needs its repo and its vision projector, and
-      // `completedAt` is what tells every reader this is a record rather than an
-      // interrupted download. Deliberately NOT in a finally: cancel and error
-      // must leave it unstamped, because that is exactly when the user will
-      // want to resume.
-      //
-      // Stamped BEFORE the projector leg, on purpose: the weights are on disk
-      // and the model is usable now, and a projector that never arrives is not
-      // an interrupted download to resume — it is the `vision: 'available'`
-      // state, whose recovery is "Add vision" (design §E2/§E4).
+      // Stamp, don't delete. Not in a finally: cancel/error must stay unstamped so they
+      // can resume. Done BEFORE the projector leg: the model is usable, and a missing
+      // projector is recovered by "Add vision", not Resume.
       await markManifestCompleteAsync(dir, path.basename(quant.files[0]), Date.now());
       if (vision) {
         const fileName = path.basename(vision.path);
@@ -242,13 +187,8 @@ export class ModelDownloader {
         throw new Error('Download cancelled.');
       }
       const detail = e?.message ?? String(e);
-      // The real failure, forwarded — never a guessed cause. The only thing
-      // added is the fact this code KNOWS and the user cannot see: the weights
-      // are already on disk, so the model works and only its eye is missing.
-      // The forwarded detail is another system's sentence and may end without
-      // punctuation ("socket hang up"), which would run straight into the next
-      // sentence. Close it rather than reword it — the real cause must survive
-      // verbatim.
+      // Forward the real cause verbatim (only close the sentence), plus what the user
+      // can't see: the weights are fine.
       const closed = /[.!?]$/.test(detail.trim()) ? detail.trim() : `${detail.trim()}.`;
       const message = weightsPublished
         ? `The model downloaded, but its vision file did not: ${closed} `
@@ -259,12 +199,8 @@ export class ModelDownloader {
     }
   }
 
-  /** One file → .partial with Range resume. Returns total bytes of the file.
-   *  WHY a thin wrapper: Range/416/restart/cancel-check/disk-full handling is shared
-   *  (download-stream.ts); what stays here is Hugging Face's sentences and the progress
-   *  callback, and `run()` owns verify, 'verifying' and the publishing rename. A cancel
-   *  still stops the stream and keeps the .partial (the signal is passed through AND
-   *  checked every read turn inside fetchToFile — K3). */
+  /** Range/416/restart/cancel/disk-full live in download-stream.ts; `run()` owns
+   *  verify and the rename. Cancel keeps the .partial. */
   private async downloadFile(
     url: string, partialPath: string, signal: AbortSignal,
     emit: (receivedInFile: number) => void,
@@ -283,31 +219,21 @@ export class ModelDownloader {
   }
 }
 
-/** Is this path a directory? False for "absent" and for "a file". */
 async function isDirectory(p: string): Promise<boolean> {
   try { return (await fs.promises.stat(p)).isDirectory(); } catch { return false; }
 }
 
-/** Does anything exist at `p`? (async - never blocks the main thread on a slow drive) */
+/** Async so a slow drive cannot block the main thread. */
 async function pathExists(p: string): Promise<boolean> {
   try { await fs.promises.stat(p); return true; } catch { return false; }
 }
 
-/** Size of the file at `p`, or null when it is absent. */
 async function statSize(p: string): Promise<number | null> {
   try { return (await fs.promises.stat(p)).size; } catch { return null; }
 }
 
-/** The refusal for a flat/folder name collision, in both directions.
- *
- *  It leads with DELETE, not with "Add vision": the Add-vision link only appears
- *  on a row whose manifest names a projector, and every download made before
- *  this feature has no manifest at all — Destin's own `gemma-4-E2B-it-Q8_0` is
- *  exactly that case, and unsloth's repo for it does ship an mmproj. Telling him
- *  to click a link that is not on the row would be a misleading instruction, and
- *  §E3's backfill can permanently record `repo: null` for a model it cannot
- *  identify, which would leave the link missing forever. So the action that
- *  always works comes first, and the better one is offered conditionally. */
+/** Lead with DELETE: the "Add vision" link needs a manifest naming a projector,
+ *  which older downloads lack, so it is only offered conditionally. */
 function refuseCollision(firstFile: string, existing: 'flat' | 'folder'): string {
   const what = existing === 'flat'
     ? `${firstFile} is already downloaded without its vision file.`

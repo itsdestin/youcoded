@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // An empty device asks "any past chats?" again when the Mesh says chats changed (a chat arriving from another device), and only while it is empty.
-import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { useAskAgainOnMeshChange } from '../src/renderer/hooks/useAskAgainOnMeshChange';

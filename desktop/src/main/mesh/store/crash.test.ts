@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { ChatStore, type StoreOptions } from './store';
 import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
 import { ccConversation, cc } from '../../../../tests/mesh/support/store/fixtures';
-import { CHAT, V, refChains, tmpRoot, listFiles } from '../../../../tests/mesh/support/store/testkit';
+import { CHAT, V, refChains, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { analyseLine, initialReplyState, replyEndStep } from './classify';
 
 // WHY the two shadow variants (review "crash sweep honesty"): the shim now also models an unlink and a rename-over-existing
@@ -125,7 +125,7 @@ async function expectPrefixState(s: ChatStore, minLines: number): Promise<number
 const HANG_ONLY_TIMEOUT_MS = 300_000;
 describe('kill at every disk operation', () => {
   it('registering a version and appending batches (with chunk roll-over)', async () => {
-    const r = await sweep({
+    await sweep({
       name: 'append',
       storeOpts: { chunkBytes: 600 },
       run: async (s, p) => {
@@ -205,7 +205,7 @@ describe('kill at every disk operation', () => {
     const id = (n: number) => createHash('sha256').update('opaque' + n).digest('hex'); // an entry id is the SHA-256 of its body
     const entries = [1, 2, 3, 4].map((n) => ({ id: id(n), chat: CHAT, seen: n > 1 ? [id(n - 1)] : [], body: Buffer.from('opaque' + n) }));
     const order = [entries[2], entries[3], entries[0], entries[1]]; // out of causal order on purpose
-    const r = await sweep({
+    await sweep({
       name: 'control',
       setup: (root) => plainSetup(root),
       run: async (s, p) => { for (const e of order) { await s.appendControl(e); p.acked++; } },
@@ -227,7 +227,7 @@ describe('kill at every disk operation', () => {
   it('putExtra: absent or complete, never half', async () => {
     const bytes = Buffer.from('synthetic extra body');
     const hash = createHash('sha256').update(bytes).digest('hex');
-    const r = await sweep({
+    await sweep({
       name: 'extra',
       setup: (root) => plainSetup(root),
       run: async (s) => { await s.putExtra(hash, bytes); },
@@ -248,7 +248,7 @@ describe('kill at every disk operation', () => {
 // operation, in every failure mode above, and the folder must reopen to a state that lost no acknowledged byte.
 const R100 = Array.from({ length: 100 }, (_, i) => cc.user(`row ${i} ${'z'.repeat(20)}`));
 const RREF = refChains(R100);
-const AFTER = cc.user('after');   // one fixed line: cc.user numbers its lines, so two calls give two different lines
+cc.user('after');   // one fixed line: cc.user numbers its lines, so two calls give two different lines
 const vdirOf = (root: string) => path.join(root, 'versions', V(1).toString('hex'));
 async function buildRows(root: string, rows: Buffer[], o: StoreOptions = {}): Promise<void> {
   const s = await ChatStore.open(root, o);

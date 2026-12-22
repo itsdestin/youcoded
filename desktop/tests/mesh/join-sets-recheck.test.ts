@@ -1,7 +1,6 @@
 // The four problems an independent re-review found in joining two sets (the findings are named in each title), through REAL services over the stand-in relay.
 // Roster-level tests for the prompt data (F2/F3) are in join-sets-crypto.test.ts.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { entryToValue, makeGenesisEntry, seenForNextEntry, verifyRosterLog, type SignedEntry } from '../../src/main/mesh/crypto/roster';
 import { signApproval } from '../../src/main/mesh/crypto/join-approval';
 import { makeMergeEntry, makeMovedEntry } from '../../src/main/mesh/join-sets';

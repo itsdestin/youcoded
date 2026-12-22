@@ -38,11 +38,9 @@ import { newSetSecret } from './crypto/keys';
 import { encodeStatement, signStatement } from './crypto/generation';
 import { DeviceCore, GenBook, type Out } from './device-core';
 import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
-import { deriveRootId } from './replicator/directory';
 import { clampAt } from './control/clock';
 import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, makeRenameEntry, makeSuperHostEntry, sanitizeDeviceName, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
 import { asMap, type CborValue } from './crypto/cbor';
-import { MeshCryptoError } from './crypto/errors';
 import { JoinFlow } from './join-flow';
 import { JoinRefused, legacySetIds, readFeedBase, writeFeedBase, type SwitchStep } from './join-sets';
 import { summarize, type HoldingCounts, type MergeOffer, type JoiningInfo } from './crypto/pairing';
@@ -101,7 +99,6 @@ import { githubProjectId, olderGitHubHistory, repositoryName } from './files/git
 import { setCarrierPrograms } from './files/git-run';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
-import { overlapsProject } from './files/fetch-place';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
@@ -1363,14 +1360,6 @@ export class MeshService {
   // ---------------------------------------------------------------- how much this device holds (design 2.2, 5.8): engine only, no screen yet
   private startStorageNow(link: Link, store: import('./store').ChatStore): void {
     const rep = this.#rep; if (!rep) return;
-    const selfHex = toHex(this.id.deviceId);
-    const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
-  }
-  /** Does this device host any version of the chat according to the control decision AS IT STANDS NOW (read fresh, never from a list made earlier). */
-  private async hostedHereNow(chatId: string): Promise<boolean> {
-    const hc = this.#hostChange; if (!hc) return false; const selfHex = toHex(this.id.deviceId);
-    const dec = await hc.decision(chatId);
-    return dec.control.host === selfHex || Object.values(dec.versions).some((v) => v.host === selfHex);
   }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. A device never hosts a chat it cannot read (host-change.ts refuses until the lines are here). */
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {

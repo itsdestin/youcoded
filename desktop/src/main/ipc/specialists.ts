@@ -1,10 +1,8 @@
 // specialists.ts — the specialists roster, the two model tiers and the card's Steer / Stop, one table
 // entry each, served to the computer's windows and to a phone.
 //
-// WHY (2026-09-30 one-core R3-5): written twice before. Not gated on native.supported: a phone must still
-// be able to see the roster and answer a hire's ask. With no runtime a phone gets the same plain
-// "isn't connected" answers it always did (error-message-standards.md: general, no guessed cause).
-// specialists:event is a push, driven by the delegation ledger; it is not an entry.
+// Not gated on native.supported: a phone must still see the roster and answer a hire's ask.
+// specialists:event is a push, not an entry.
 import { IPC } from '../../shared/backend-contract';
 import { toListResult } from '../harness/specialists/catalog';
 import { defineChannel, type MainChannelDef } from './channel-def';

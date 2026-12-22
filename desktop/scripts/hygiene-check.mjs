@@ -1,20 +1,10 @@
-// Keeps stale notes from creeping back in (hygiene audit 2026-12-09, "Proposed fixes" item 8).
-//
-// Three checks, one tool, no network:
-//   refs   a file path or "Pinned by <test>" named in a CODE COMMENT must exist
-//   links  a relative markdown link or a backticked repo path in the app repo's *.md must exist
-//   hooks  every ~/.claude/<file> a hook script READS must have a writer in the app (or be Claude Code's own)
-//
-// Usage: node scripts/hygiene-check.mjs [refs|links|hooks|all] [--json]
-//        exit 1 when anything is missing; every miss prints as file:line.
-//
-// WHY it lives here and not in the workspace: the app repo's own CI has no workspace beside it, so the
-// check has to run from the app repo alone. A path that only the workspace can answer (docs/..., scripts/...,
-// .claude/..., cards/...) is checked when the workspace sits next to the app repo and SKIPPED, with a count,
-// when it does not — never failed, because the app CI could not have known.
-//
-// Misses that are deliberate (an example name, a path inside a test fixture, a file Claude Code owns) go in
-// desktop/scripts/hygiene-allowlist.json, each with a written reason. An entry with no reason is itself a failure.
+// Fails on stale notes, offline:
+//   refs   a file path or "Pinned by <test>" in a code comment must exist
+//   links  a relative markdown link or backticked repo path in *.md must exist
+//   hooks  every ~/.claude/<file> a hook reads must have a writer
+// Usage: node scripts/hygiene-check.mjs [refs|links|hooks|all] [--json]; exit 1 on any miss.
+// Workspace paths are skipped, with a count, when no workspace sits beside this repo.
+// Deliberate misses go in hygiene-allowlist.json, each with a reason.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -38,11 +28,8 @@ const BUILT_DIRS = /(^|\/)(node_modules|dist|build|release|out|coverage|\.gradle
 // folders, the updater's cache, and bare-domain URLs (a scheme-less raw.githubusercontent.com/... in prose).
 const USER_MACHINE = /^(toolkit-state|superpowers|update-cache|plugins|marketplaces)\/|^[a-z0-9-]+(\.[a-z0-9-]+)+\.(com|io|org|net|dev)\//i;
 
-// A line that says the file is gone (retired, deleted, replaces, no longer exists...) names it AS HISTORY: the
-// note is already telling the reader it is dead, so reporting it would only force the history out of the comment.
-// WHY only these words, and only on the SAME line (review, 2026-12-09): broad words like "old",
-// "moved" or "legacy" on a neighbouring line exempted live-looking dead pointers ("see gone.ts for
-// the old behaviour"), defeating the check. A history note must say plainly the file is gone.
+// A line saying the file is gone names it as history. Only plain words on the SAME line, or live
+// dead pointers slip through.
 export const HISTORY_WORDS = /\b(retired|deleted|former(?:ly)?|replaces|replaced|supersedes|superseded|removed|no longer exists?|shut down)\b/i;
 
 // ---------- file index ----------
@@ -429,7 +416,7 @@ export function checkHooks({ appRoot = APP_ROOT, files = listFiles(appRoot), all
   for (const rel of hookFiles) {
     const text = safeRead(path.join(appRoot, rel));
     const refs = claudeFileRefs(text);
-    // Written by this script, or by a sibling hook script (statusline.sh writes the log the shared preamble rotates).
+    // Written by this script, or by a sibling hook script (statusline.sh both writes and trims its own log).
     const writtenHere = new Set(hookFiles.flatMap((f) => claudeFileRefs(safeRead(path.join(appRoot, f))).filter((r) => r.writes).map((r) => r.name)));
     for (const r of refs) {
       if (r.writes || writtenHere.has(r.name)) continue; // this script is the writer
@@ -454,6 +441,9 @@ function writerSeen(writerText, name, exceptFile) {
       if (!lines[i].includes(name) || /^\s*(\/\/|\*|#)/.test(lines[i])) continue;
       const win = lines.slice(Math.max(0, i - 6), i + 7).join('\n');
       if (WRITE_VERBS.test(win) || />\s*["']?\$?/.test(lines[i])) return true;
+      // A file-level `const CACHE_PATH = …name`, written further down. A function's own `const p` proves nothing.
+      const held = /^(?:export )?(?:const|let)\s+(\w+)\s*=/.exec(lines[i])?.[1];
+      if (held && new RegExp(String.raw`(?:${WRITE_VERBS.source})\w*\(\s*${held}\b`, 'i').test(t)) return true;
     }
   }
   return false;

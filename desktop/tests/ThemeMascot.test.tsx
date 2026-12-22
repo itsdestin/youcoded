@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 
-// WHY one switchable fake: the two sections need different themes (the default
-// look vs Meadow Mist with a picture mascot), and a file-wide vi.mock can hold
-// only one fake per module. Each section sets the values it used to hard-code.
+// One switchable fake (a vi.mock holds one per module); each section sets the theme it needs.
 const fake = vi.hoisted(() => ({
   theme: null as unknown as { theme: string; reducedEffects: boolean; activeTheme: unknown },
   mascotUrl: null as string | null,
@@ -33,10 +30,8 @@ describe('default mascot rim by size', () => {
   });
 });
 
-// A theme's mascot picture is a file on the computer, addressed as theme-asset://,
-// which a browser connected over remote access cannot load (it showed a broken-image
-// box on "No active session"). It happened only "sometimes" because the built-in
-// themes draw their own mascot and need no file.
+// A theme's mascot picture is a theme-asset:// file, which a remote browser cannot load (broken image).
+// Built-in themes draw their own.
 describe('a theme mascot picture that cannot be reached', () => {
   beforeEach(() => {
     fake.theme = { theme: 'meadow-mist', reducedEffects: true, activeTheme: { mascot: { welcome: 'theme-asset://meadow-mist/assets/mascot-welcome.svg' } } };

@@ -1,4 +1,4 @@
-// Pins the 2026-11-01 finding: the Android app must stay 'android' after its backend handshake.
+// The Android app must stay 'android' after its backend handshake.
 import { describe, it, expect } from 'vitest';
 import { platformAfterHandshake } from '../src/renderer/platform';
 

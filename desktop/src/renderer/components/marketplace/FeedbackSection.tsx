@@ -1,11 +1,6 @@
-// Feedback — the section that replaced "Reviews" on the detail page
-// (design 2026-08-27, decision #4): one-tap 👍/👎 plus an open comment
-// thread. Thumbs still require install + sign-in (the server enforces the
-// same rule ratings had, so strangers can't game the number); comments
-// require sign-in only. The star widget and the review modal are gone.
-//
-// Copy rule (G-19): "Helpful 92%" then a muted "402 votes" — never "92% (402)".
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+// Feedback: 👍/👎 (needs install + sign-in, as the server enforces) plus comments (sign-in
+// only). Copy rule: "Helpful 92%" then a muted "402 votes".
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccount } from '../../state/account-context';
 import { useMarketplaceStats } from '../../state/marketplace-stats-context';
 import { forgetHeldComments, readHeldComments, rememberHeldComment, type HeldComment } from '../../state/held-comments';
@@ -16,9 +11,7 @@ import CommentList from './CommentList';
 import SignInPromptModal from './SignInPromptModal';
 import { Tooltip } from '../ui';
 
-/** This device's localStorage, or null where it is unavailable (some WebView
- *  privacy modes throw on the accessor itself). Without it a held comment is
- *  remembered for this mount only — the old behaviour, never a broken page. */
+/** Null where localStorage is unavailable (some WebViews throw on the accessor). */
 function heldStorage(): Storage | null {
   try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
 }
@@ -32,8 +25,7 @@ export function ThumbIcon({ down = false }: { down?: boolean }) {
   );
 }
 
-/** The one-line summary used on cards and in the section header. Returns
- *  null when there are no votes yet, so nothing renders instead of "0%". */
+/** Null with no votes, so nothing renders instead of "0%". */
 export function thumbsSummary(up?: number, down?: number): { pct: number; total: number; up: number } | null {
   const u = up ?? 0; const d = down ?? 0;
   const total = u + d;
@@ -41,18 +33,10 @@ export function thumbsSummary(up?: number, down?: number): { pct: number; total:
   return { pct: Math.round((u / total) * 100), total, up: u };
 }
 
-/** Below this many votes a percentage is theatre: one up-vote is not "100%",
- *  and "1 votes" is not English. */
+/** Below this a percentage misleads. */
 export const MIN_VOTES_FOR_PCT = 5;
 
-/** Cards show only the percentage (the vote count sat between the % and the
- *  install count and read as one run of digits); the detail page shows both.
- *
- *  EXCEPT below MIN_VOTES_FOR_PCT, where a percentage is a lie the card cannot
- *  qualify: one like rendered "100%", which reads as "everyone loved this"
- *  rather than "one person clicked". Under the threshold the card shows the raw
- *  count instead — "1" next to a thumb is honest and unmistakably not a
- *  percentage. */
+/** Cards show the percentage only; below MIN_VOTES_FOR_PCT the raw count ("1", not "100%"). */
 export function ThumbsSummary({ up, down, size = 'sm', showTotal = false }: { up?: number; down?: number; size?: 'sm' | 'md'; showTotal?: boolean }) {
   const s = thumbsSummary(up, down);
   if (!s) return null;
@@ -74,10 +58,7 @@ export function ThumbsSummary({ up, down, size = 'sm', showTotal = false }: { up
 
 const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
 
-/** The LOW-COUNT summary only. At or above MIN_VOTES_FOR_PCT this returns null
- *  and the caller renders the approved G-19 markup instead ("Helpful 92%" then a
- *  muted "402 votes") — this helper never competes with it. null also when there
- *  are no votes at all, so nothing renders rather than "0%". */
+/** Low-count words only: null at or above MIN_VOTES_FOR_PCT and with no votes. */
 export function thumbsLabel(up?: number, down?: number): string | null {
   const u = up ?? 0, d = down ?? 0, total = u + d;
   if (total === 0 || total >= MIN_VOTES_FOR_PCT) return null;
@@ -89,15 +70,12 @@ type FeedbackPart = 'all' | 'votes' | 'comments';
 type FeedbackProps = {
   pluginId: string;
   installed: boolean;
-  /** The detail page draws the votes and the comments as two cards (Destin picked "two
-   *  cards", marketplace-detail-2#M2-2): two instances, each one part. */
+  /** The detail page draws votes and comments as two instances. */
   part?: FeedbackPart;
 };
 
-// WHY keyed by plugin: the detail page can jump pack <-> member without remounting this
-// section, so an unposted comment draft and in-flight vote/post replies from the old plugin
-// leaked onto the new one. A fresh mount per plugin drops all of that; late replies from the
-// old instance land on an unmounted component and do nothing.
+// WHY keyed by plugin: navigating pack <-> member without a remount would leak drafts and
+// in-flight replies onto the new plugin.
 export default function KeyedFeedbackSection(props: FeedbackProps) {
   return <FeedbackSection key={props.pluginId} {...props} />;
 }
@@ -109,19 +87,14 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
   const [vote, setVote] = useState<'up' | 'down' | null>(null);
   const [saving, setSaving] = useState(false);
   const [voteError, setVoteError] = useState<string | null>(null);
-  // Totals from the last write. POST /thumbs returns them, so the number moves
-  // the instant the vote lands. Falls back to /stats until you vote.
+  // POST /thumbs returns totals, so the number moves at once; /stats until you vote.
   const [localTotals, setLocalTotals] = useState<{ up: number; down: number } | null>(null);
   const [draft, setDraft] = useState('');
   const [posting, setPosting] = useState(false);
   const [commentNote, setCommentNote] = useState<{ kind: 'held' | 'error'; text: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [signIn, setSignIn] = useState<null | 'vote' | 'comment'>(null);
-  // The account's own comments the Worker is holding for review, for THIS
-  // plugin. The public list never returns them, so they come from this
-  // device's record (state/held-comments.ts) and are shown in the thread
-  // marked as held — otherwise the "held for review" toast is the last the
-  // author ever sees of what they wrote.
+  // This account's held-for-review comments: the public list omits them, so they come from this device's record.
   const [held, setHeld] = useState<HeldComment[]>([]);
   const userId = auth.signedIn ? auth.user?.id ?? null : null;
 
@@ -131,12 +104,8 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
   const summary = thumbsSummary(up, down);
   const lowCountLabel = thumbsLabel(up, down);
 
-  // Load the vote this account already cast. Without it the buttons forget you:
-  // vote, leave, come back, and neither thumb is lit — which reads as "it didn't
-  // save" and gets you voting a second time. Skipped when not installed, because
-  // then no vote can exist and the round-trip would be pure waste on every open.
+  // Load the vote already cast, or the buttons read as "didn't save". No vote without install.
   useEffect(() => {
-    // The comments-only half never shows a vote, so it never asks for one.
     if (!auth.signedIn || !installed || part === 'comments') { setVote(null); return; }
     let live = true;
     void window.claude.marketplaceApi
@@ -144,32 +113,25 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
       .then((r) => {
         if (!live || !r.ok) return;
         setVote(r.value.vote);
-        // Cards read plugins[id] from the stats context, so push it there too —
-        // otherwise the card behind this page keeps its app-start number.
+        // Push into the stats context too, so the card behind updates.
         stats.applyThumbs(pluginId, r.value.thumbs_up, r.value.thumbs_down);
-        // Take the TOTALS from this read too. Seeding only the vote is what
-        // produced a lit thumb beside "No votes yet" on reopen: the vote was
-        // fresh from the server while the count still came from the /stats
-        // snapshot taken at app start, which predates the vote. /stats is
-        // max-age=300, so it cannot be refreshed into agreeing.
+        // Take the totals too: /stats (max-age=300) predates the vote, giving a lit thumb beside
+        // "No votes yet".
         setLocalTotals({ up: r.value.thumbs_up, down: r.value.thumbs_down });
       })
-      .catch(() => undefined);   // a failed read just leaves the buttons unlit
+      .catch(() => undefined);   // a failed read leaves the buttons unlit
     return () => { live = false; };
   }, [pluginId, auth.signedIn, installed, part]);
 
-  // Reset per-plugin UI state when the page switches plugins.
   useEffect(() => { setLocalTotals(null); setVoteError(null); setCommentNote(null); }, [pluginId]);
 
-  // Held comments belong to (account, plugin): signing out or switching pages
-  // swaps the list, and a signed-out reader never sees anyone's held comments.
+  // Held comments belong to (account, plugin).
   useEffect(() => {
     const storage = heldStorage();
     setHeld(userId && storage ? readHeldComments(storage, userId, pluginId) : []);
   }, [userId, pluginId]);
 
-  // Rows for CommentList: the author is this account, so its name and avatar
-  // are ours to fill in — the Worker never returned the row at all.
+  // The Worker never returned these rows, so fill in the author.
   const heldRows = useMemo<CommentEntry[]>(() => held.map((c) => ({
     id: c.id,
     user_id: userId ?? '',
@@ -179,20 +141,14 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
     created_at: c.created_at,
   })), [held, userId, auth.user]);
 
-  // The public list now carries one of these ids (approved since) — drop the
-  // local copy so it is not shown twice.
+  // Now approved and listed: drop the local copy.
   const onHeldListed = useCallback((ids: string[]) => {
     const storage = heldStorage();
     setHeld((prev) => userId && storage ? forgetHeldComments(storage, userId, pluginId, ids) : prev.filter((c) => !ids.includes(c.id)));
   }, [userId, pluginId]);
 
-  // Through window.claude.marketplaceApi because the sign-in token lives in the
-  // MAIN process (same path as theme likes). A renderer-side HTTP client cannot
-  // authenticate — the old one was built with `getToken: () => null`, so every
-  // vote 401'd and the error was swallowed while the thumb stayed lit.
-  //
-  // `saving` is a real guard, not politeness: without it rapid clicks fire
-  // overlapping writes and the last RESPONSE wins rather than the last click.
+  // Through marketplaceApi: the token lives in main. `saving` stops overlapping writes, where
+  // the last RESPONSE would win instead of the last click.
   const castVote = (v: 'up' | 'down') => {
     if (saving) return;
     if (!auth.signedIn) { setSignIn('vote'); return; }
@@ -204,20 +160,14 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
       .thumb({ plugin_id: pluginId, value: next })
       .then((r) => {
         if (r.ok) {
-          // Move the number from THIS response. Deliberately no stats.refresh():
-          // /stats is served Cache-Control max-age=300 and refresh() only bypasses
-          // the app's own in-memory cache, so the count would not budge for five
-          // minutes — plus it raises a global loading flag every card reads and
-          // re-downloads the whole marketplace's totals on every click.
+          // Use this response. No stats.refresh(): /stats is max-age=300, and refresh raises a global
+          // loading flag.
           setLocalTotals({ up: r.value.thumbs_up, down: r.value.thumbs_down });
-          // …and into the shared stats, so the CARD you just voted on changes
-          // too. Without this the detail page and its own card disagree: the
-          // header says 0% while the card still says 100%. refresh() cannot fix
-          // it — /stats is Cache-Control max-age=300.
+          // Push to shared stats so the card matches.
           stats.applyThumbs(pluginId, r.value.thumbs_up, r.value.thumbs_down);
           return;
         }
-        // Never swallow: a vote that did not save must not look like it did.
+        // A vote that did not save must not look saved.
         failed(r.status === 403
           ? 'Install it first — only people who have used it can vote.'
           : "Couldn't save your vote. Try again.");
@@ -236,20 +186,16 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
       .comment({ plugin_id: pluginId, text })
       .then((r) => {
         if (!r.ok) {
-          // Keep the draft — the difference between "try again" and "retype it".
+          // Keep the draft.
           setCommentNote({ kind: 'error', text: "Couldn't post your comment. Try again." });
           return;
         }
         setDraft('');
         setRefresh((n) => n + 1);
-        // A held comment is never returned by the public list, so without saying
-        // so the user posts, the box clears, and nothing appears — which is
-        // indistinguishable from a bug.
+        // A held comment is never listed: say so, or it looks like a bug.
         if (r.value.hidden) {
           setCommentNote({ kind: 'held', text: "Posted. It's held for review." });
-          // …and keep it in the thread, marked as held, so reopening the page
-          // still shows what was written. The POST response carries no
-          // timestamp, so the moment it returned stands in for one.
+          // Keep it in the thread as held; the response has no timestamp.
           const entry: HeldComment = { id: r.value.id, text, created_at: Math.floor(Date.now() / 1000) };
           const storage = heldStorage();
           setHeld((prev) => userId && storage
@@ -265,10 +211,8 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
     ? 'Install it first — only people who have used it can vote'
     : !auth.signedIn ? 'Sign in to vote' : undefined;
 
-  // The vote line's words: the percentage and the count, or plain words under
-  // MIN_VOTES_FOR_PCT (a percentage of one vote lies — G-19 below that).
-  // WHY (error inventory 2026-09-10, Marketplace row 14): when the totals could not be read, "No votes yet"
-  // was false. Nothing is claimed in that spot; the failure is shown under the row with Try again.
+  // Percentage and count, or plain words under the minimum. If totals failed to load, claim
+  // nothing: "No votes yet" would be false.
   const statsFailed = !!stats.error && !s && !localTotals;
   const voteSummary = lowCountLabel
     ? <span className="text-fg-2">{lowCountLabel}</span>
@@ -277,7 +221,6 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
       : statsFailed ? null : <span className="text-fg-dim">No votes yet</span>;
 
   const voteButtons = (
-    // Both `secondary sm` — the page's one filled button is Install (G-4).
     <div className="flex items-center gap-1.5 shrink-0" role="group" aria-label="Was this helpful?">
       <Button variant="secondary" size="sm" onClick={() => castVote('up')} disabled={!installed || saving} title={voteReason ?? 'Helpful'} aria-pressed={vote === 'up'} className={vote === 'up' ? 'ring-1 ring-accent' : ''}>
         <ThumbIcon /> Helpful
@@ -288,16 +231,11 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
     </div>
   );
 
-  // WHY the reason sits UNDER the words on the left, not under the buttons on the right
-  // (round 2, MD-6: "text kinda all running together"): in round 1 it hung right-aligned
-  // under the buttons and read as a third column. Visible, not a `title` — Android has no
-  // hover and several engines hide title on a disabled button.
+  // The reason sits under the words and is visible: Android has no hover.
   const reasonLine = voteError
     ? <FieldError as="p" className="mt-1">{voteError}</FieldError>
     : voteReason ? <p className="text-xs text-fg-muted mt-0.5">{voteReason}</p> : null;
 
-  // Text left, buttons right, on one line when they fit (guide "Buttons" → text and
-  // buttons in one box; decisions NB-2).
   const votes = (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-x-3 gap-y-2 flex-wrap">
@@ -316,15 +254,12 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
   const comments = (
     <div className="flex flex-col gap-3">
       <CommentList pluginId={pluginId} refreshKey={refresh} held={heldRows} onHeldListed={onHeldListed} />
-      {/* WHY the action INSIDE the box, small and filled (guide "Buttons": a text box with
-          its own action keeps it inside, at the right — like the message box; decisions
-          G-8, P-5). Round 1 kept a two-line box with an outlined button under it — two
-          boxes and a button for one job (MD-6: "cluttered buttons/boxes"). Enter posts. */}
+      {/* The box's action sits inside it. Enter posts. */}
       <InputGroup>
         <InputGroup.Field
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          // WHY isComposing (final review F39): Enter that confirms an IME word (Japanese, Chinese…) must not post.
+          // isComposing: Enter that confirms an IME word must not post.
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); post(); } }}
           placeholder={auth.signedIn ? 'Ask a question or say how it went…' : 'Sign in to comment'}
           aria-label="Write a comment"
@@ -342,9 +277,7 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
   );
 
   return (
-    // WHY no label or card of its own: the detail page puts this inside its "Feedback"
-    // (and, split, "Comments") card — a group is a small label then one card (guide
-    // "Spacing" → nothing bare), so a second label here would read as a card in a card.
+    // No label or card: the detail page already supplies both.
     <div data-feedback={part} className="flex flex-col gap-4">
       {part !== 'comments' && votes}
       {part !== 'votes' && comments}

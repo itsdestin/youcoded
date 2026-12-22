@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// The guard for perf cycle 3's prerequisite fix.
-//
-// THE POINT OF THIS FILE: an IntersectionObserver holds a STRONG reference to
-// every element it observes. ChatView attaches an observer ref to EVERY timeline
-// entry, so an entry removed from the DOM without an `unobserve` stays reachable
-// from the live observer. Nothing removes a timeline entry today, which is
-// exactly why this is dangerous: the leak is dormant, and the first change that
-// removes an entry frees NOTHING while every other test still passes. The only
-// symptom is a memory measurement that does not move.
+// An IntersectionObserver holds its elements strongly, and ChatView observes every timeline entry: an
+// entry removed without `unobserve` leaks. Nothing removes entries today, so only this would catch it.
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useObservedRef } from './use-observed-ref';
@@ -51,13 +44,8 @@ describe('useObservedRef', () => {
   });
 
   it('still returns a cleanup when there is no observer yet', () => {
-    // REGRESSION (caught by five existing ChatView tests): React 19 picks the
-    // detach convention per call. Returning `undefined` here — which happens on
-    // the first render, because the observer is built in an effect that runs
-    // after refs attach — puts that ref on the "call me with null" convention.
-    // The next detach then re-entered this callback with el === null, passed it
-    // to observe(), and the observer callback read `.classList` off null.
-    // One convention, always.
+    // React 19 picks the detach convention per call: returning `undefined` on the first render (the observer
+    // does not exist yet) would get this ref called with null later, reaching observe(null).
     const ref: React.RefObject<IntersectionObserver | null> = { current: null };
     const { result } = renderHook(() => useObservedRef(ref));
     const cleanup = result.current(document.createElement('div'));
@@ -75,10 +63,7 @@ describe('useObservedRef', () => {
   });
 
   it('keeps a stable identity across renders', () => {
-    // A ref callback whose identity changes is detached and re-attached by React
-    // on EVERY render. For a long conversation that is thousands of
-    // observe/unobserve pairs per frame — a performance bug introduced by the
-    // performance fix.
+    // An unstable ref callback re-attaches on every render: thousands of observe/unobserve pairs per frame.
     const ref: React.RefObject<IntersectionObserver | null> = { current: fakeObserver() };
     const { result, rerender } = renderHook(() => useObservedRef(ref));
     const first = result.current;

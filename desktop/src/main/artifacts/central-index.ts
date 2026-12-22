@@ -27,12 +27,7 @@ export async function readIndex(claudeDir: string): Promise<CentralIndex> {
   }
 }
 
-// The index has no per-entry version field, so the lost-update guard is a
-// read-modify-write performed entirely INSIDE the file lock (mutateFileUnderLock).
-// The previous shape — read outside the lock, then a CAS-less casWrite — let two
-// interleaved writers (two async tasks, or the dev + built app sharing
-// ~/.claude) both read v0 and have the second write clobber the first's project
-// entry. Retries only cover lock-acquisition timeouts now.
+// The index has no version field, so the whole read-modify-write runs inside the file lock.
 async function mutateIndex(
   claudeDir: string,
   mutate: (idx: CentralIndex) => void
@@ -71,11 +66,7 @@ export async function listProjects(claudeDir: string): Promise<CentralIndexProje
   return idx.projects;
 }
 
-/** Rewrite a project entry's path (and optionally name) when its folder is
- *  MOVED on disk (the sync-spaces import flow). Matching is by canonical path
- *  — the store key — so the entry keeps its ULID id and stats, which is what
- *  keeps artifact history attached to the project across the move. No-op when
- *  no entry matches (a never-indexed folder has nothing to remap). */
+/** For a MOVED project folder: keeps the entry's id and stats so artifact history follows it. */
 export async function remapProjectPath(
   claudeDir: string,
   oldCanonicalPath: string,
@@ -85,8 +76,7 @@ export async function remapProjectPath(
   await mutateIndex(claudeDir, (idx) => {
     const p = idx.projects.find((x) => x.path === oldCanonicalPath);
     if (!p) return;
-    // Fix: don't create two entries sharing a path — drop any stale entry
-    // already sitting at the destination before we move this one onto it.
+    // Never two entries on one path.
     idx.projects = idx.projects.filter((x) => x === p || x.path !== newCanonicalPath);
     p.path = newCanonicalPath;
     if (newName) p.name = newName;

@@ -14,11 +14,11 @@ export default function LinkableText({ text }: Props) {
 
   URL_REGEX.lastIndex = 0;
   while ((match = URL_REGEX.exec(text)) !== null) {
-    // Text before the URL
+    // Text before the URL.
     if (match.index > lastIndex) {
       parts.push(text.slice(lastIndex, match.index));
     }
-    // The URL as a clickable link
+    // The link.
     const url = match[0];
     parts.push(
       <a

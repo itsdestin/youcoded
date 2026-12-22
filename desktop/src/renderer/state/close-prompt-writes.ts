@@ -1,11 +1,8 @@
 import { isUnsupportedHere } from '../utils/ipc-error';
 import { reportFailure } from '../utils/report-failure';
 
-// Writes what the person chose in the Close session prompt (lists, tags, note) and says which parts did not land.
-//
-// WHY it exists (R-1 batch 1, code review 2026-11-18): App.tsx fired each write and swallowed a failure, then closed
-// the chat. A tag, pin or note the person chose was lost with no word. Now every write is awaited; the caller keeps the
-// prompt open and shows a notice when any failed, so nothing is lost silently.
+// Writes what the person chose in the Close session prompt and says which parts did not
+// land, so the caller can keep the prompt open: nothing may be lost silently.
 export interface CloseChoices {
   flags: Record<string, boolean | undefined>;
   addTagIds: string[]; removeTagIds: string[]; note: string; noteChanged: boolean;
@@ -17,7 +14,7 @@ export async function applyCloseChoices(id: string, result: CloseChoices): Promi
   const failed = new Set<string>();
   const run = (part: string, call: () => unknown) =>
     Promise.resolve().then(call).catch((cause: unknown) => {
-      // A phone that cannot do this at all has already said so itself (remote shim); that is not a failure to report.
+      // A phone that cannot do this at all has already said so (remote shim).
       if (isUnsupportedHere(cause)) return;
       failed.add(part);
       reportFailure({ what: `save the ${part} you chose`, cause, where: 'CloseSessionPrompt.confirm', show: 'log-only' });

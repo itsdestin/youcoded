@@ -305,7 +305,6 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
   // Review fixes (2026-11-14): rename, removal in two steps, killed backends, a failed pairing, a long roster. Devices P (host), Q, R, T, U, V, W.
   // ---------------------------------------------------------------------------------------------------------------------
   const roster = (d: Device) => status(d);
-  const names = (s: any): string[] => s.activeDevices;
 
   it('after a rename the relay still takes a pairing and a removal (it used to refuse both, silently)', async () => {
     await Promise.all(['P', 'Q', 'R', 'T'].map((n) => startDevice(devs[n], opts[n])));

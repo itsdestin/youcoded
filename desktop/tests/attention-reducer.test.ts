@@ -212,13 +212,8 @@ describe('stalled turn', () => {
   });
 
   it('repeat stalled heartbeats do NOT restart the elapsed clock', () => {
-    // Load-bearing fake clock: two synchronous Date.now() calls can land in the
-    // same millisecond, which makes this assertion pass even against a broken
-    // reducer that restamps stalledSince unconditionally (dropping the
-    // `session.stalledSince ?? Date.now()` guard) — proven empirically by
-    // temporarily removing that guard and watching this test still pass.
-    // Advancing fake time between dispatches forces a real elapsed gap so the
-    // test can only pass if the guard is actually holding the original stamp.
+    // The fake clock is load-bearing: two Date.now() calls can share a millisecond, passing even a reducer that
+    // restamps stalledSince.
     vi.useFakeTimers();
     try {
       vi.setSystemTime(1_000_000);
@@ -233,11 +228,8 @@ describe('stalled turn', () => {
     }
   });
 
-  // Fix (M8, whole-branch review 2026-08-16). The "hold the stamp" rule used to
-  // be unconditional, so any path that put the session back to 'ok' WITHOUT
-  // clearing stalledSince (nine of the fourteen sites in the reducer do exactly
-  // that — a tool call arriving is the common one) left a second park counting
-  // from the first one's timestamp.
+  // Paths that return to 'ok' without clearing stalledSince must not make the next park count from the
+  // first one.
   it('park -> resume -> park restarts the elapsed clock', () => {
     vi.useFakeTimers();
     try {
@@ -246,10 +238,7 @@ describe('stalled turn', () => {
       const firstPark = state.get(SESSION)!.stalledSince;
       expect(firstPark).toBe(1_000_000);
 
-      // The stream wakes up with a TOOL CALL rather than text — a real un-park
-      // shape (the 2026-08-12 incident stalled mid-tool-arguments). This case
-      // sets attentionState back to 'ok' and does NOT touch stalledSince, which
-      // is precisely the gap being closed.
+      // The stream wakes with a TOOL CALL, which sets 'ok' without touching stalledSince.
       vi.setSystemTime(1_030_000);
       state = dispatch(state, {
         type: 'TRANSCRIPT_TOOL_USE', timestamp: 1, sessionId: SESSION, uuid: 'u1',
@@ -279,8 +268,7 @@ describe('stalled turn', () => {
   });
 
   it('a stall warning does NOT assert health — the dot must not go green', () => {
-    // Regression: the warning heartbeat used to set attentionState 'ok', so the
-    // dot stayed GREEN for the whole countdown while the UI said it may be hanging.
+    // The warning heartbeat must not set 'ok', or the dot stays green while the UI says it may be hanging.
     state = dispatch(state, {
       type: 'TRANSCRIPT_THINKING_HEARTBEAT', sessionId: SESSION,
       stallWarning: { retryInMs: 15_000, willRetry: false },
@@ -304,13 +292,8 @@ describe('stalled turn', () => {
     expect(turn.segments).toHaveLength(1);
   });
 
-  // Regression (defect found in cross-task review): the AI SDK's part id
-  // falls back to the literal 'text-0' when the provider omits one, and a
-  // turn can contain multiple steps (each tool call starts a new step) that
-  // each reuse that same fallback id. NATIVE_PARTS_DROPPED must only erase
-  // the ABANDONED attempt's trailing segments, never an earlier, finished
-  // step's text that happens to share the same id. This test fails against
-  // the whole-list `.filter()` implementation, which deletes both.
+  // The AI SDK part id falls back to 'text-0', reused across steps: NATIVE_PARTS_DROPPED drops only the
+  // abandoned attempt's trailing run.
   it('NATIVE_PARTS_DROPPED drops only the trailing run, even when an earlier finished step reused the same partId', () => {
     // Step 1: a finished text segment using the fallback partId.
     state = dispatch(state, {

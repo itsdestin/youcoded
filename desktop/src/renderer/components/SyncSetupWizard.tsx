@@ -1,42 +1,14 @@
-/**
- * SyncSetupWizard.tsx — Guided backend setup for non-technical users.
- *
- * Walks through prerequisite detection, tool installation, OAuth sign-in,
- * and configuration for Google Drive, GitHub, or iCloud. Renders as a
- * sub-view inside the SyncPopup modal (same view-swap pattern as SettingsExplainer).
- *
- * No technical jargon — "rclone" is called "cloud sync tool", "gh" is
- * "GitHub tools", etc. The user just clicks buttons and signs in via browser.
- */
+/** Guided backup setup for Google Drive, GitHub or iCloud, a sub-view of the Backup & sync popup. No jargon. */
 
 import { createContext, useContext, useRef, useState, useEffect, useCallback } from 'react';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, CloseButton, ErrorState, FieldError, FieldRow, LoadingState, Pill, SectionLabel, SettingRow, TextInput, Toggle, Radio, RadioGroup, Callout } from './ui';
-import { isAndroid as checkIsAndroid, isRemoteMode } from '../platform';
+import { isAndroid as checkIsAndroid } from '../platform';
+import { backupTypeOffered, detectDesktopOS, type DesktopOS } from './backup-availability';
 
-/** Whether a GitHub backup copies anything on the backend this screen talks to. Only the phone
- *  app's own backup service still pushes one; a computer's (or a phone paired to a computer)
- *  removed it. Shared with Backup & sync's rows. */
-export function githubBackupWorks(): boolean {
-  return checkIsAndroid() && !isRemoteMode();
-}
 import { useEscClose } from '../hooks/use-esc-close';
 import { BackupLogo } from './BackupLogo';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { plainMessage } from '../utils/ipc-error';
-
-// Detect desktop OS so prereq warnings can show install steps specific to the
-// user's machine (iCloud setup on Windows differs from macOS, gh install varies, etc.)
-type DesktopOS = 'mac' | 'windows' | 'linux' | 'other';
-function detectDesktopOS(): DesktopOS {
-  const ua = (navigator.userAgent || '').toLowerCase();
-  const platform = (navigator.platform || '').toLowerCase();
-  if (platform.includes('mac') || ua.includes('mac os')) return 'mac';
-  if (platform.includes('win') || ua.includes('windows')) return 'windows';
-  if (platform.includes('linux') || ua.includes('linux')) return 'linux';
-  return 'other';
-}
-
-// --- Types ---
 
 type BackendType = 'drive' | 'github' | 'icloud';
 type WizardStep = 'type' | 'prereqs' | 'auth' | 'configure';
@@ -51,33 +23,19 @@ interface PrereqStatus {
   icloudPath: string | null;
 }
 
-// --- Constants ---
-
 const BACKEND_LABELS: Record<BackendType, string> = {
   drive: 'Google Drive',
   github: 'GitHub',
   icloud: 'iCloud',
 };
 
-// (The emoji discs and coloured ✓ / ✗ glyphs that lived here went with small-fixes-3: the
-// picker is setting rows and each requirement shows a status pill.)
-
-// --- Sub-view header (reused from SyncPanel) ---
-
-/** What a wizard step puts in the popup's own header: its title and, when it has one, its way back.
- *
- *  WHY (small-fixes-3, Destin on the sign-in step: "weird spacing at the top"): every step drew
- *  its own header — a 14px bold title over a full-width line — inside Backup & sync's popup, the one
- *  hand-built header left in Settings. Now each step hands its title and back to the shared popup
- *  (guide "Popups and side panels": the shared title, the tapered line, the ✕; the back arrow is the
- *  popup's own, as Backup & sync's explainer and Edit views already use). */
+/** What a step puts in the popup's header. Steps draw no header of their own. */
 export type WizardHeaderInfo = { title: string; onBack?: () => void };
 export const WizardHeaderContext = createContext<((h: WizardHeaderInfo | null) => void) | null>(null);
 
 function WizardHeader({ title, onBack, onClose }: { title: string; onBack?: () => void; onClose: () => void }) {
   const report = useContext(WizardHeaderContext);
-  // The step's back changes identity every render; the popup gets a stable caller, so reporting
-  // the header never loops.
+  // Stable back callback: the step's changes every render and reporting it would loop.
   const backRef = useRef(onBack);
   backRef.current = onBack;
   const hasBack = !!onBack;
@@ -104,67 +62,40 @@ function WizardHeader({ title, onBack, onClose }: { title: string; onBack?: () =
   );
 }
 
-// --- Main wizard component ---
-
-/**
- * What became of the new destination's first backup, as the done step reports it.
- *
- * WHY four outcomes (error inventory 2026-09-10, false message 2): the done step used to
- * say "Your first backup is syncing now" whatever happened — after a failed backup, and
- * even with auto-backup off, when nothing was uploaded at all. Each outcome below is a
- * different true sentence, so each is a different value.
- *   finished — the backend confirmed the upload.
- *   failed   — the backend answered that it did not finish; `error` is its own words.
- *   unknown  — no answer came back (e.g. a remote timeout); it may or may not have run.
- *   paused   — auto-backup is off for this destination, so no upload was attempted.
- */
-export type FirstBackup =
-  | { kind: 'finished' }
-  | { kind: 'failed'; error: string }
-  | { kind: 'unknown' }
-  | { kind: 'paused' };
-
 interface SyncSetupWizardProps {
-  /** Pre-selected backend type from the type picker (skips step 1) */
+  /** Skips the type picker. */
   initialType?: BackendType;
-  /** Existing backend instances — used for "N already connected" hint and duplicate-destination warning */
   existingBackends: Array<{ type: BackendType; config: Record<string, string> }>;
   /**
-   * Called when setup completes — passes the assembled backend instance.
-   * REJECT when the destination could not be saved: rejection is the only thing that
-   * keeps the wizard open on its error box. Resolve with the first backup's outcome.
+   * REJECT if the destination could not be saved (keeps the wizard open on its error). Resolve once SAVED: the
+   * first upload runs in the background.
    */
   onComplete: (instance: {
     type: BackendType;
     label: string;
     syncEnabled: boolean;
     config: Record<string, string>;
-  }) => Promise<FirstBackup>;
+  }) => Promise<void>;
   onClose: () => void;
-  /**
-   * When set, skip the provider picker and land directly on the reconnect
-   * step for this backend. Used when invoked from a push-failure warning's
-   * "Fix it" button so the user doesn't have to re-pick Google Drive.
-   */
+  /** Jump straight to reconnecting this backend (a push-failure warning's "Fix it"). */
   preselectedBackendId?: string;
-  /** Must be set when preselectedBackendId is set; determines which auth flow to jump to. */
+  /** Required with preselectedBackendId. */
   preselectedBackendType?: 'drive' | 'github' | 'icloud';
+  /** Reconnect, Drive: the saved connection to sign in again, repaired in place rather than duplicated. */
+  reconnectRemote?: string;
+  /** Reconnect, Drive: repair the EXISTING backup entry, never add one. REJECT to show why. */
+  onReconnect?: (remoteName: string) => Promise<void>;
 }
 
-// Normalize a GitHub repo URL for duplicate comparison (strip trailing slash and .git)
 function normalizeRepoUrl(url: string): string {
   return url.trim().replace(/\.git$/, '').replace(/\/+$/, '').toLowerCase();
 }
 
-export default function SyncSetupWizard({ initialType, existingBackends, onComplete, onClose, preselectedBackendId, preselectedBackendType }: SyncSetupWizardProps) {
-  // Always mounted when open (parent conditionally renders this component) — so open=true is correct here.
+export default function SyncSetupWizard({ initialType, existingBackends, onComplete, onClose, preselectedBackendId, preselectedBackendType, reconnectRemote, onReconnect }: SyncSetupWizardProps) {
   useEscClose(true, onClose);
-  // The GitHub repo this wizard has already created, so Try again reuses it (see handleStartBackup).
+  // Reused by Try again (see handleStartBackup).
   const createdRepo = useRef<{ name: string; url: string } | null>(null);
-  // If a specific backend needs reconnecting, jump straight to auth for that type.
-  // iCloud has no auth step (no OAuth flow), so land at 'prereqs' for it instead.
-  // Falls back to the initialType behavior (skip type-picker → prereqs) if set,
-  // or the default 'type' picker if neither preselect nor initialType is provided.
+  // iCloud has no auth step, so a reconnect lands on 'prereqs'.
   const [step, setStep] = useState<WizardStep>(() => {
     if (preselectedBackendId && preselectedBackendType) {
       return preselectedBackendType === 'icloud' ? 'prereqs' : 'auth';
@@ -174,14 +105,8 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
   const [backendType, setBackendType] = useState<BackendType | null>(
     preselectedBackendType ?? initialType ?? null
   );
-  // WHY: `prereqs` state removed — the PrereqCheckStep's onAllReady callback
-  // destructures the fields it needs (remoteName, ghUsername, icloudPath)
-  // directly; the outer prereqs object was stored but never read. Found in
-  // the 2026-08-06 unused-code sweep.
   const [error, setError] = useState<string | null>(null);
 
-  // Config fields — pre-populate label when jumping straight to auth/reconnect
-  // so the Configure step has a sensible default even though selectType() was skipped.
   const [label, setLabel] = useState(
     preselectedBackendType ? `My ${BACKEND_LABELS[preselectedBackendType]}` : ''
   );
@@ -194,37 +119,25 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
   const [icloudPath, setIcloudPath] = useState<string | null>(null);
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
-  // Separate refs per step — only one scroll region mounts at a time,
-  // and useScrollFade's observer needs to bind to that mounted element.
-  // PrereqCheckStep is a separate component and owns its own scroll ref.
+  // One ref per step: useScrollFade must bind to the mounted element.
   const typeStepRef = useScrollFade<HTMLDivElement>();
   const configureStepRef = useScrollFade<HTMLDivElement>();
 
   const claude = (window as any).claude;
 
-  // When backend type is selected, start prereq check
   const selectType = useCallback((type: BackendType) => {
     setBackendType(type);
     setLabel(`My ${BACKEND_LABELS[type]}`);
     setStep('prereqs');
   }, []);
 
-  // --- Step: Type Picker ---
   if (step === 'type') {
     const types: { type: BackendType; desc: string }[] = [
-      { type: 'drive', desc: 'Stores your data in a Google Drive folder. Works on any device.' },
-      // GitHub only where it still backs anything up: the phone app (githubBackupWorks()).
-      // WHY (small-fixes-2, Destin "yes, proceed"): on a computer the
-      // GitHub backup was removed (sync-service.ts, sync-legacy-demolition), so the option made a
-      // backup that copied nothing. A computer's GitHub copy is cross-device sync, above.
-      ...(githubBackupWorks()
-        ? [{ type: 'github' as BackendType, desc: 'Stores your data in a private GitHub repository. Includes full version history.' }]
+      // backupTypeOffered hides kinds that cannot work on this platform (Drive tool missing, no iCloud client).
+      ...(backupTypeOffered('drive')
+        ? [{ type: 'drive' as BackendType, desc: 'Stores your data in a Google Drive folder. Works on any device.' }]
         : []),
-      // iCloud only where an iCloud Drive client exists: macOS, and
-      // iCloud-for-Windows on Windows. Linux has no iCloud client at all and
-      // Android has no iCloud Drive support — offering it there gave users a
-      // dead option that silently failed prereq detection.
-      ...(!checkIsAndroid() && detectDesktopOS() !== 'linux'
+      ...(backupTypeOffered('icloud')
         ? [{ type: 'icloud' as BackendType, desc: 'Stores your data in iCloud Drive. Best for Mac and iPhone users.' }]
         : []),
     ];
@@ -234,16 +147,10 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
         <WizardHeader title="Add a backup" onClose={onClose} />
         <div ref={typeStepRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1">
           <div className="px-4 py-4 space-y-3">
-          {/* WHY the round-2 cards again, with logos (small-fixes-3#SF3-1 "this is worse" about
-              setting rows; #SF3-6 pick "logos"): each choice is its own first-level card — mark,
-              name, one line, the arrow — as Destin had approved before, and the emoji in a coloured
-              circle (SF2-8: "i dont like the icon") is the service's own logo, like the sign-in
-              choices carry their provider logos (guide "Sign-in and setup screens"). */}
+          {/* Each choice is its own card with the service's logo. */}
           {types.map(({ type, desc }) => {
             const existing = existingBackends.filter(b => b.type === type).length;
-            // Only Drive supports multiple accounts — rclone gives each its own remote.
-            // GitHub shares a single global `gh auth` identity, and iCloud uses a single
-            // auto-detected path, so both are limited to one backend each.
+            // Only Drive supports several accounts (one rclone remote each).
             const supportsMultiple = type === 'drive';
             const disabled = existing > 0 && !supportsMultiple;
             return (
@@ -251,7 +158,6 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
                 key={type}
                 onClick={() => !disabled && selectType(type)}
                 disabled={disabled}
-                // Card-levels sweep (2026-09-27): LEVEL-1 choice card.
                 className={`w-full ${CARD_LEVEL_1} p-4 flex items-center gap-3 text-left transition-colors ${
                   disabled
                     ? 'opacity-50 cursor-not-allowed'
@@ -286,7 +192,6 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
     );
   }
 
-  // --- Step: Prerequisite Check ---
   if (step === 'prereqs' && backendType) {
     return (
       <PrereqCheckStep
@@ -295,17 +200,13 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
           setRemoteName(prereqStatus.gdriveRemoteName);
           setGhUsername(prereqStatus.ghUsername);
           setIcloudPath(prereqStatus.icloudPath);
-          // For Drive, if there's already a Drive backend connected we force the
-          // auth step to run again — that triggers authGdrive() which auto-picks
-          // a fresh remote name (gdrive2, gdrive3, ...) and opens the browser so
-          // the user can sign into a DIFFERENT Google account (e.g., work vs school).
+          // With Drive already connected, force auth so a fresh remote is picked and another account can sign in.
           const hasExistingDrive = existingBackends.some(b => b.type === 'drive');
           if (backendType === 'drive' && (!prereqStatus.gdriveConfigured || hasExistingDrive)) {
             setStep('auth');
           } else if (backendType === 'github' && !prereqStatus.ghAuthenticated) {
             setStep('auth');
           } else {
-            // Everything ready — skip auth, go to configure
             setStep('configure');
           }
         }}
@@ -315,12 +216,8 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
     );
   }
 
-  // --- Step: OAuth / Sign-In ---
   if (step === 'auth' && backendType) {
-    // Reconnect mode: preselectedBackendId is set when the user arrived via
-    // a push-failure warning's "Fix it" button. Copy must steer them to
-    // sign in with the SAME Google account — not a different one, and not
-    // the "add another account" flow.
+    // Reconnect copy must steer to the SAME Google account.
     const isReconnect = !!preselectedBackendId;
     const isAdditionalDrive = !isReconnect
       && backendType === 'drive'
@@ -330,7 +227,14 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
         backendType={backendType}
         isAdditionalDrive={isAdditionalDrive}
         isReconnect={isReconnect}
-        onSuccess={(authResult) => {
+        existingRemote={isReconnect && backendType === 'drive' && onReconnect ? (reconnectRemote || 'gdrive') : undefined}
+        onSuccess={async (authResult) => {
+          // A Drive reconnect repairs the existing connection and entry, then closes: saving a new one leaves the broken one failing.
+          if (isReconnect && backendType === 'drive' && onReconnect) {
+            await onReconnect(authResult.remoteName || reconnectRemote || 'gdrive');
+            onClose();
+            return;
+          }
           if (backendType === 'drive') {
             setRemoteName(authResult.remoteName || 'gdrive');
           }
@@ -345,7 +249,6 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
     );
   }
 
-  // --- Step: Configure ---
   if (step === 'configure' && backendType) {
     const handleStartBackup = async () => {
       setSaving(true);
@@ -354,11 +257,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
       try {
         let finalRepoUrl = repoUrl;
 
-        // If GitHub + create mode, create the repo first.
-        // WHY remembered per name (final review F34): when the repo was created but saving the backup
-        // then failed, Try again created the same repo again — GitHub refuses a name that exists, and
-        // the person saw a raw error for a repo that was already theirs. A repo this wizard already
-        // made under this name is reused; changing the name makes a new one.
+        // A repo this wizard already created under this name is reused, so Try again does not fail on "name exists".
         if (backendType === 'github' && repoMode === 'create') {
           const made = createdRepo.current?.name === repoName ? createdRepo.current.url : null;
           if (made) {
@@ -375,7 +274,6 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
           }
         }
 
-        // Assemble the backend config
         const config: Record<string, string> = {};
         if (backendType === 'drive') {
           config.DRIVE_ROOT = driveFolder;
@@ -388,19 +286,9 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
 
         await onComplete({ type: backendType, label, syncEnabled, config });
 
-        // Restore-from-backup was removed in Plan 2c (2026-07-14) — the dated
-        // Drive/iCloud snapshot reshape orphaned the flat-path readers, so
-        // there is no "we found existing data → restore vs start fresh" gate
-        // anymore. New backends always start fresh; a redesigned restore will
-        // land later around the local-models/accounts/platform work.
-        // No Done page (small-fixes-3#SF3-5): back to Backup & sync, where the new backup's row
-        // and, if its first upload didn't finish, the error box under it say how it went.
         onClose();
         return;
       } catch (e: unknown) {
-        // WHY plainMessage: a rejected save arrives as "Error invoking remote method
-        // 'sync:add-backend': Error: <reason>" — forty characters of machinery in front
-        // of the one part a person can act on.
         setError(plainMessage(e));
       }
       setSaving(false);
@@ -415,12 +303,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
         />
         <div ref={configureStepRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1">
           <div className="px-4 py-4 space-y-4">
-          {/* WHY one labelled card (small-fixes-3): the fields, the switch and the duplicate note sat
-              bare on the popup at their own spacing. The guide: nothing bare on the popup — a group
-              is a small label and a card; a text box is a wide control (its title and hint above,
-              full width below — FieldRow, Remote access's password); a switch sits beside its
-              title and hint (the setting row); a note about the card is a notice inside it. The one
-              main button goes under the card, full width (Submit a ticket's "Review ticket"). */}
+          {/* Fields sit in one labelled card with the main button under it (guide: nothing bare on a popup). */}
           <div>
           <SectionLabel className="mb-2">Your backup</SectionLabel>
           <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
@@ -447,10 +330,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
             </FieldRow>
           )}
 
-          {/* GitHub: create or existing. Change 39: native radios → the Radio
-              primitive in a RadioGroup. Each option's body holds its own
-              TextInput, so selecting is a row click and the group only
-              arrow-navigates when a Radio is focused (guarded in RadioGroup). */}
+          {/* The Radio group only arrow-navigates when a Radio is focused, so the text boxes keep their keys. */}
           {backendType === 'github' && (
             <RadioGroup
               options={['create', 'existing']}
@@ -459,7 +339,6 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
               aria-label="Repository mode"
               className="space-y-3"
             >
-              {/* Create new repo option */}
               <div className="flex items-start gap-2 cursor-pointer" onClick={() => setRepoMode('create')}>
                 <Radio
                   checked={repoMode === 'create'}
@@ -472,10 +351,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
                   <div className="text-xs text-fg font-medium">Create a new private repository</div>
                   {repoMode === 'create' && (
                     <div className="mt-1.5">
-                      {/* Shared FIELD surface (spec change 20). The box is a sibling of the
-                          radio, not inside its label (so clicking into it no longer flips
-                          the radio — sync.md, closed 2026-09-16); the explicit aria-label
-                          stays so a screen reader names it rather than the radio's sentence. */}
+                      {/* The box is outside the radio's label so clicking it does not flip the radio; aria-label names it. */}
                       <TextInput
                         value={repoName}
                         onChange={(e) => setRepoName(e.target.value)}
@@ -493,7 +369,6 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
                 </div>
               </div>
 
-              {/* Use existing repo option */}
               <div className="flex items-start gap-2 cursor-pointer" onClick={() => setRepoMode('existing')}>
                 <Radio
                   checked={repoMode === 'existing'}
@@ -506,8 +381,6 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
                   <div className="text-xs text-fg font-medium">Use an existing repository</div>
                   {repoMode === 'existing' && (
                     <div className="mt-1.5">
-                      {/* Shared FIELD surface (spec change 20). Same nested-label
-                          reason as above for the explicit aria-label. */}
                       <TextInput
                         value={repoUrl}
                         onChange={(e) => setRepoUrl(e.target.value)}
@@ -538,9 +411,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
             const dupes = existingBackends.filter(b => b.type === backendType);
             let isDup = false;
             if (backendType === 'drive') {
-              // Two Drive backends are only truly duplicates when BOTH the rclone
-              // remote (→ Google account) AND the folder match. Different remotes
-              // mean different accounts (e.g., work vs school) even with same folder.
+              // Duplicate only if BOTH the rclone remote (account) and the folder match.
               const thisRemote = (remoteName || 'gdrive').toLowerCase();
               isDup = dupes.some(b =>
                 (b.config.rcloneRemote || '').toLowerCase() === thisRemote &&
@@ -564,18 +435,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
           </div>
           </div>
 
-          {/* The failed save, said where Start backup was, with Try again inside it (small-fixes-1:
-              this box had nothing to press; guide "A failed action replaces the buttons it came
-              from", Submit a ticket's failed send). The fields above stay editable, and Try again
-              uses what they say now. */}
-          {/* Start backup button */}
-          {/* Was a hardcoded bg-blue-600 family (spec change 55 — the last survivors of a
-              blue that ignored the user's theme). `primary` paints it in the theme accent.
-              The three-way saving/empty/ready className is gone: both the saving and the
-              empty-label states are just `disabled` now (spec decision 72), and the spinner
-              goes with the shared busy state later rather than being re-hardcoded here. */}
-          {/* Only while the fields are complete: emptied after a failure, the plain (disabled)
-              button comes back, as before. */}
+          {/* Shown only while the fields are complete; otherwise the disabled button comes back. */}
           {error && !saving && label.trim() && !(backendType === 'github' && repoMode === 'existing' && !repoUrl.trim()) ? (
             <ErrorState mode="recoverable" message={error} onRetry={() => void handleStartBackup()} />
           ) : (
@@ -585,10 +445,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
             disabled={!label.trim() || saving || (backendType === 'github' && repoMode === 'existing' && !repoUrl.trim())}
             className="w-full"
           >
-            {/* Spinner uses currentColor so it tracks the variant's label color on
-                every theme — the old one hardcoded blue-300, which change 55 kills.
-                It stays because setting up a backup takes several seconds: a
-                disabled button with changed text and no motion reads as hung. */}
+            {/* Setup takes seconds; a disabled button with no motion reads as hung. */}
             {saving && (
               <span className="w-3 h-3 border-2 border-current/30 border-t-current rounded-full animate-spin" />
             )}
@@ -601,11 +458,8 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
     );
   }
 
-  // Fallback
   return null;
 }
-
-// --- Prerequisite Check Step ---
 
 function PrereqCheckStep({
   backendType,
@@ -625,7 +479,6 @@ function PrereqCheckStep({
   const claude = (window as any).claude;
   const bodyRef = useScrollFade<HTMLDivElement>();
 
-  // Run prereq check on mount
   const runCheck = useCallback(async () => {
     setChecking(true);
     setInstallError(null);
@@ -633,7 +486,6 @@ function PrereqCheckStep({
       const result = await claude.sync.setup.checkPrereqs(backendType);
       setPrereqs(result);
 
-      // If all prereqs met, auto-advance
       if (backendType === 'drive' && result.rcloneInstalled) {
         onAllReady(result);
       } else if (backendType === 'github' && result.ghInstalled) {
@@ -642,7 +494,6 @@ function PrereqCheckStep({
         if (result.icloudPath) {
           onAllReady(result);
         }
-        // If iCloud not found, stay on this step to show the message
       }
     } catch {}
     setChecking(false);
@@ -650,14 +501,12 @@ function PrereqCheckStep({
 
   useEffect(() => { runCheck(); }, [runCheck]);
 
-  // Install handler
   const handleInstall = async () => {
     setInstalling(true);
     setInstallError(null);
     try {
       const result = await claude.sync.setup.installRclone();
       if (result.success) {
-        // Re-check prereqs after install
         await runCheck();
       } else {
         setInstallError(result.error || 'Installation failed');
@@ -668,7 +517,6 @@ function PrereqCheckStep({
     setInstalling(false);
   };
 
-  // Derive what to show
   const needsRclone = backendType === 'drive' && prereqs && !prereqs.rcloneInstalled;
   const needsGh = backendType === 'github' && prereqs && !prereqs.ghInstalled;
   const icloudMissing = backendType === 'icloud' && prereqs && !prereqs.icloudPath;
@@ -679,11 +527,7 @@ function PrereqCheckStep({
       <div ref={bodyRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1">
         <div className="px-4 py-4 space-y-4">
 
-        {/* WHY one labelled card of rows (small-fixes-3): each requirement was a card of its own
-            with a coloured ✓ / ✗ glyph and lowercase words, and the install sat bare under them.
-            The guide: a list of short names is plain rows inside ONE box (decisions "device list",
-            L-3); a state is a status pill in its colour, normal words (the Local engine's
-            Running / Stopped); a lone button is full width; text about the card lives inside it. */}
+        {/* One labelled card of rows, each with a status pill. */}
         <div>
         <SectionLabel className="mb-2">What this needs</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
@@ -699,14 +543,12 @@ function PrereqCheckStep({
           <PrereqRow label="iCloud Drive found" status={checking ? 'checking' : prereqs?.icloudPath ? 'ready' : 'missing'} />
         )}
 
-        {/* Action: install rclone */}
         {needsRclone && !checking && (
           <div className="pt-1 space-y-2">
             <p className="text-2xs text-fg-muted">
               YouCoded needs a small helper tool to connect to Google Drive. Installing it usually takes about a minute.
             </p>
-            {/* Hidden once the install failed: its notice below carries Try again (small-fixes-1).
-                The spinner stays: a minute of a motionless disabled button reads as hung. */}
+            {/* Hidden once install failed: the error box has Try again. */}
             {!installError && (
               <Button size="lg" className="w-full" onClick={handleInstall} disabled={installing}>
                 {installing && (
@@ -718,20 +560,14 @@ function PrereqCheckStep({
           </div>
         )}
 
-        {/* Action: install gh (similar pattern) */}
         {needsGh && !checking && (
           <GhInstallHelp onRecheck={runCheck} />
         )}
 
-        {/* iCloud not found — platform-specific guidance since setup differs per OS */}
         {icloudMissing && !checking && (
           <IcloudMissingHelp onRecheck={runCheck} />
         )}
 
-        {/* Install error. WHY ErrorState (small-fixes-1): the box offered only an underlined
-            "Install manually" link — no way to try the install again, and underlined text is not
-            a button (guide "Buttons"). Now the shared error box: Install manually (outlined) and
-            Try again (filled) inside it, in place of the Install now button. */}
         {installError && (
           <ErrorState mode="recoverable" message={installError} onRetry={() => void handleInstall()}
             moreActions={[{ label: 'Install manually', onClick: () => claude.openExternal('https://rclone.org/install/') }]} />
@@ -743,10 +579,6 @@ function PrereqCheckStep({
     </div>
   );
 }
-
-// --- Platform-specific prereq help blocks ---
-// Split out so each OS gets the right install path (Windows users often don't
-// realize iCloud needs a separate app, Linux doesn't support it at all, etc.)
 
 function IcloudMissingHelp({ onRecheck }: { onRecheck: () => void }) {
   const claude = (window as any).claude;
@@ -789,7 +621,6 @@ function IcloudMissingHelp({ onRecheck }: { onRecheck: () => void }) {
         </div>
       )}
       {os !== 'linux' && (
-        /* Filled-grey (bg-inset) becomes the outline `secondary` — spec decision 60. */
         <Button variant="secondary" className="w-full" onClick={onRecheck}>
           Check again
         </Button>
@@ -804,24 +635,16 @@ function GhInstallHelp({ onRecheck }: { onRecheck: () => void }) {
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
 
-  // The app installs gh itself (user-local, no sudo/Homebrew) — the manual
-  // per-OS instructions below are the FALLBACK, shown only once an automated
-  // attempt has actually failed. Leading with a terminal command is what this
-  // whole flow exists to avoid: a stock macOS has no gh and no brew, so the
-  // old instructions-first version dead-ended non-developers (2026-07-20).
+  // The app installs gh itself; manual per-OS steps show only after that fails, so non-developers need no terminal.
   const handleInstallGh = async () => {
     setInstalling(true);
     setInstallError(null);
     try {
-      // Reuses the Connect-GitHub modal's install path (`github:install-gh`)
-      // rather than a sync-specific one — same binary, same installer, and it
-      // already rides all four IPC parity surfaces.
       const result = await claude.github.installGh();
       if (result.ok) {
         await onRecheck();
       } else if (result.restartRequired) {
-        // Windows: gh is on disk but this process's PATH predates it. Restart
-        // is the deterministic fix (same contract as installClaude).
+        // Windows: this process's PATH predates gh, so a restart is needed.
         setInstallError(
           result.error ||
             "GitHub CLI was installed, but this app can't see it yet. Quit and reopen YouCoded, then tap Check again.",
@@ -835,8 +658,7 @@ function GhInstallHelp({ onRecheck }: { onRecheck: () => void }) {
     setInstalling(false);
   };
 
-  // Android has no desktop prerequisite installer to call — keep it on the
-  // manual path rather than offering a button that cannot work.
+  // Android has no prerequisite installer.
   const canAutoInstall = !checkIsAndroid();
 
   return (
@@ -847,8 +669,6 @@ function GhInstallHelp({ onRecheck }: { onRecheck: () => void }) {
 
       {canAutoInstall && !installError && (
         <div className="space-y-2">
-          {/* Spinner matches the rclone install button: this advertises "about a
-              minute" right below it, and a motionless disabled button reads as hung. */}
           <Button size="lg" className="w-full" onClick={handleInstallGh} disabled={installing}>
             {installing && (
               <span className="w-3 h-3 border-2 border-current/30 border-t-current rounded-full animate-spin" />
@@ -865,8 +685,6 @@ function GhInstallHelp({ onRecheck }: { onRecheck: () => void }) {
         </FieldError>
       )}
 
-      {/* Manual instructions: only after an automated attempt failed (or on a
-          platform where we can't run one). */}
       {(installError || !canAutoInstall) && os === 'mac' && (
         <div className="text-3xs text-fg-muted space-y-1">
           <div>On macOS, the easiest way is Homebrew. In Terminal, run:</div>
@@ -897,16 +715,12 @@ function GhInstallHelp({ onRecheck }: { onRecheck: () => void }) {
       {(installError || !canAutoInstall) && (
         <div className="text-3xs text-fg-muted">After installing, come back and tap "Check again".</div>
       )}
-      {/* Filled-grey (bg-inset) becomes the outline `secondary` — spec decision 60. */}
-      {/* Full width: a follow-up action under a group (guide "Buttons"). */}
       <Button variant="secondary" className="w-full" onClick={onRecheck}>
         Check again
       </Button>
     </div>
   );
 }
-
-// --- Prereq checklist row ---
 
 function PrereqRow({ label, status }: { label: string; status: 'checking' | 'ready' | 'missing' }) {
   return (
@@ -920,27 +734,24 @@ function PrereqRow({ label, status }: { label: string; status: 'checking' | 'rea
   );
 }
 
-// --- Auth Step ---
-
-// Said only when the sign-in gave no reason of its own: nothing about why (never a guess).
+// Used only when sign-in gave no reason: never guess one.
 const SIGN_IN_NO_REASON = "The sign-in didn't finish.";
 
 function AuthStep({
   backendType,
   isAdditionalDrive = false,
   isReconnect = false,
+  existingRemote,
   onSuccess,
   onBack,
   onClose,
 }: {
   backendType: BackendType;
   isAdditionalDrive?: boolean;
-  // True when the user arrived via a push-failure warning's "Fix it" button.
-  // In that case we want them to sign in with the SAME account they used
-  // before (we don't yet store the email — that's a follow-up) rather than
-  // seeing the "connect another account" copy intended for a second Drive.
+  // "Fix it" reconnect: ask for the SAME account, not the second-Drive copy.
   isReconnect?: boolean;
-  onSuccess: (result: { remoteName?: string; username?: string }) => void;
+  existingRemote?: string;
+  onSuccess: (result: { remoteName?: string; username?: string }) => void | Promise<void>;
   onBack: () => void;
   onClose: () => void;
 }) {
@@ -954,9 +765,9 @@ function AuthStep({
 
     try {
       if (backendType === 'drive') {
-        const result = await claude.sync.setup.authGdrive();
+        const result = await claude.sync.setup.authGdrive(existingRemote);
         if (result.success) {
-          onSuccess({ remoteName: result.remoteName });
+          await onSuccess({ remoteName: result.remoteName });
         } else {
           setError(result.error || SIGN_IN_NO_REASON);
         }
@@ -986,13 +797,7 @@ function AuthStep({
   return (
     <div className="flex flex-col h-full">
       <WizardHeader title={title} onBack={onBack} onClose={onClose} />
-      {/* WHY rebuilt (small-fixes-3, Destin: "this page sucks. weird spacing at the top, spacing
-          between cards is weird, i dont like the icon"): it centred a coloured emoji disc and
-          loose lines in the middle of the popup, the tip box at its own spacing. Now it is
-          Settings → Account's sign-in card (decisions "Games: signed-out card"): a small label,
-          one card, a left-aligned line, any tip as a notice inside the card, and one full-width
-          filled button — top-aligned, the guide's 16px between groups. Waiting replaces the
-          button with the shared loading line; a failure replaces it with the error box. */}
+      {/* Laid out as Settings → Account's sign-in card. Waiting and failure replace the button. */}
       <div className="flex-1 px-4 py-4 space-y-4">
         <div>
           <SectionLabel className="mb-2">{backendType === 'drive' ? 'Google account' : 'GitHub account'}</SectionLabel>
@@ -1013,8 +818,6 @@ function AuthStep({
             {waiting ? (
               <LoadingState variant="inline" verb="Waiting for" what="you to finish signing in, in your browser" />
             ) : error ? (
-              /* The sign-in's own reason, or only what is certain (small-fixes-2#SF2-8), with
-                 Try again, in the button's place. */
               <ErrorState mode="recoverable" variant="inline" message={error} onRetry={() => void handleAuth()} />
             ) : (
               <Button size="lg" className="w-full" onClick={handleAuth}>

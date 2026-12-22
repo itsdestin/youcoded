@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Connect-to-Desktop card used to leave its connection-mode listener behind on unmount (the unsubscribe was
-// returned from a .then callback, which React ignores). Every open/close grew the module-level list.
-import React from 'react';
+// The Connect-to-Desktop card must remove its connection-mode listener on unmount (React ignores an
+// unsubscribe returned from .then).
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
 
@@ -19,7 +18,7 @@ vi.mock('../src/renderer/platform', async (orig) => {
 });
 vi.mock('../src/renderer/remote-shim', () => ({ connectToHost: async () => {}, disconnectFromHost: async () => {} }));
 
-import { ConnectToDesktopButton } from '../src/renderer/components/SettingsPanel';
+import ConnectToDesktopButton from '../src/renderer/components/ConnectToDesktop';
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 

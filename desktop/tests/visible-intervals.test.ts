@@ -3,21 +3,8 @@ import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { RENDERER, readStripped, assertScopeIsPopulated, assertPatternMatches } from './helpers/guard-scope';
 
-// Timers that tick while the window is hidden are CPU for nobody: a minimised
-// or covered YouCoded should do no rendering work, and a `setInterval` that
-// keeps firing setState while nobody can see the result is exactly that work.
-// This guard is the INVENTORY (2026-09-16, simplification audit §7 G3): every
-// renderer file that calls `setInterval(` must either gate on visibility itself
-// (document.hidden / visibilityState / visibilitychange, or a
-// `useVisibleInterval`-style hook) or sit in the allowlist below with a reason.
-//
-// The allowlist is populated with today's offenders and is meant to SHRINK: a
-// file converted to a visibility-gated hook must delete its line (the guard
-// fails on a stale entry, so the list stays an honest inventory rather than a
-// blanket exemption). Most entries are legitimately cheap — a 1s elapsed
-// counter that only mounts while something is in flight — which is why this is
-// an allowlist and not a ban. Adding a NEW entry should take the same thought as
-// gating the timer instead.
+// Inventory of renderer `setInterval(` callers: each must gate on visibility itself or be in
+// the allowlist with a reason. The list is meant to shrink, and a stale entry fails.
 const TIMER = /\bsetInterval\(/;
 // watchParticleGate (components/particle-gate.ts) checks visibilityState itself, plus window focus on desktop.
 const GATED = /document\.hidden|visibilityState|visibilitychange|useVisibleInterval|watchParticleGate/;
@@ -29,17 +16,18 @@ const ALLOWLIST: Record<string, string> = {
   'components/mesh/CameraScan.tsx': 'the code-scan tick runs only while the camera view of the Join screen is open',
   'components/ExpiredApprovalActions.tsx': '2s terminal re-read only while a kept (hook-closed) permission card is on screen — the menu it offers must track the live terminal',
   'components/BrailleSpinner.tsx': 'shared 40ms spinner tick; runs only while a spinner is mounted (interval-driven by design, see animation-frame-budget.test.ts)',
+  'components/read-aloud/ReadAloudChip.tsx': 'workbench-only photo helper (card #267): polls for at most 10s, and only with ?readAloudDemo=1; the real reading uses no timer',
   'components/guide/GuideRing.tsx': '250ms anchor re-measure while a first-run tour ring is shown',
   'components/guide/GuideTour.tsx': '300ms anchor-presence check while a first-run tour is running',
-  'components/LocalModelsSection.tsx': '2s settings re-read while a local-model dialog is open',
+  'components/LocalModelSettingsDialog.tsx': '2s settings re-read while a local-model dialog is open',
   'components/ThinkingIndicator.tsx': 'word rotation (2.5s), retry countdown (1s) and prefill tick (250ms), each only while a reply is in flight',
-  'hooks/useAttentionClassifier.ts': '1s PTY buffer read only while Claude is thinking; stall detection must keep working when the window is hidden',
   'hooks/usePlanMenu.ts': "500ms plan-menu re-read only while a plan-approval card is on screen; its \"can't read the options\" fallback is time-based and a static terminal sends no updates",
   'hooks/useVoiceInput.ts': '500ms seconds counter only while the microphone is listening',
+  'recording/mic.ts': "the workbench's FAKE microphone only (a design review never opens a real one): a 100 ms tick while a made-up recording is being photographed",
   'voice-capture.ts': '1s "has the microphone stopped sending sound?" check, only while the microphone is open and no render work; it must keep running when the window is hidden, since dictation can continue there',
   'state/account-context.tsx': 'account refresh every 15 minutes — negligible',
-  'dev/workbench/compare/registry.tsx': 'workbench-only, never in the shipped app',
-  'dev/workbench/mock-shim.ts': 'workbench-only fake backend, never in the shipped app',
+  'dev/workbench/mock/models.ts': 'workbench-only fake backend, never in the shipped app',
+  'dev/workbench/fixtures/kit-pieces-page.ts': 'workbench-only, never in the shipped app: says its demo menu is open, only while it is',
 };
 
 function walk(dir: string): string[] {

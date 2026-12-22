@@ -1,13 +1,12 @@
 import type { SessionChatState, SystemMarker, TimelineEntry } from './chat-types';
 
-/** WHY: the sender draws pending bubbles before the transcript confirms them.
- * Confirmed events must stay above that tail on every watching screen. */
+/** The sender draws pending bubbles before the transcript confirms them; confirmed events
+ *  stay above that tail on every screen. */
 export function appendAbovePending(timeline: TimelineEntry[], entry: TimelineEntry): TimelineEntry[] {
   let at = timeline.length;
   while (at > 0) {
     const prev = timeline[at - 1];
-    // WHY a stale bubble ends the tail (2026-11-18): one the screen gave up waiting for (stale-sends.ts) is no longer held
-    // at the bottom — otherwise a lost or unmatched send sat under every later reply forever.
+    // A stale (given-up) bubble no longer counts as tail.
     if (prev.kind !== 'user' || prev.pending !== true || prev.sendStale) break;
     at--;
   }
@@ -22,7 +21,7 @@ export function hasMarker(session: Pick<SessionChatState, 'timeline' | 'assistan
 
 type MarkerAnchor = { turnId: string; index: number; timelineIndex?: number; toolCut?: { groupId: string; count: number } };
 
-/** Exact page predecessor identity wins over clocks (including equal timestamps). */
+/** Page predecessor identity wins over clocks (timestamps can be equal). */
 export function markerAnchor(session: SessionChatState, uuid: string, toolUseId?: string): MarkerAnchor | undefined {
   const row = session.timeline.findIndex(entry => (entry.kind === 'user' && entry.uuid === uuid)
     || (entry.kind === 'skill-invocation' && entry.id === `skill-${uuid}`)
@@ -44,7 +43,7 @@ export function markerAnchor(session: SessionChatState, uuid: string, toolUseId?
   }
 }
 
-/** WHY: a divider changes presentation, never the tools/usage-owning logical turn. */
+/** A divider changes presentation, never which logical turn owns tools and usage. */
 export function appendSystemMarker(session: SessionChatState, marker: SystemMarker, recorded = false, anchor?: MarkerAnchor): Pick<SessionChatState, 'timeline' | 'assistantTurns' | 'toolGroups' | 'currentGroupId'> {
   if (anchor?.timelineIndex !== undefined) {
     const at = anchor.timelineIndex + 1;
@@ -55,7 +54,7 @@ export function appendSystemMarker(session: SessionChatState, marker: SystemMark
     : session.currentTurnId ? session.assistantTurns.get(session.currentTurnId) : undefined;
   let index = anchor?.index;
   if (recorded && !anchor) {
-    // WHY: late delivery is not source order; renderer wall time cannot locate a cut.
+    // Delivery order isn't source order, and renderer time can't locate a cut.
     for (const candidate of session.assistantTurns.values()) {
       const newer = candidate.segments.findIndex(segment => (segment.type === 'text' || segment.type === 'reasoning')
         && segment.sourceTimestamp !== undefined && segment.sourceTimestamp > marker.timestamp);
@@ -74,7 +73,7 @@ export function appendSystemMarker(session: SessionChatState, marker: SystemMark
     const { groupId, count } = anchor.toolCut;
     const group = toolGroups.get(groupId);
     if (group && count < group.toolIds.length) {
-      // WHY: recover a late boundary by splitting grouping, not tool/permission IDs.
+      // A late boundary splits grouping, not tool or permission ids.
       continuationGroup = `${groupId}:after:${marker.id}`;
       toolGroups = new Map(toolGroups);
       toolGroups.set(groupId, { ...group, toolIds: group.toolIds.slice(0, count) });
@@ -87,7 +86,7 @@ export function appendSystemMarker(session: SessionChatState, marker: SystemMark
     segments: [...turn.segments.slice(0, index), { type: 'system-marker', marker }, ...following] });
   let timeline: TimelineEntry[];
   if (following.length || (anchor && turn.id !== session.currentTurnId)) {
-    // WHY: a completed older turn's boundary must precede the newer live turn.
+    // A finished older turn's boundary goes before the newer live turn.
     const preceding = turn.segments.slice(0, index).reverse().find(segment => segment.type === 'system-marker');
     const row = session.timeline.reduce((found, entry, i) => entry.kind === 'assistant-turn' && entry.turnId === turn!.id
       && entry.afterMarkerId === (preceding?.type === 'system-marker' ? preceding.marker.id : undefined) ? i : found, -1);
@@ -102,9 +101,8 @@ export function appendSystemMarker(session: SessionChatState, marker: SystemMark
   return { timeline, assistantTurns, toolGroups, currentGroupId };
 }
 
-/** WHY: Shift+Space steps through every model to reach one, so three quick presses wrote three lines
- * in a row. Back-to-back switches with nothing between them keep only where the user landed: the new
- * line replaces a model line directly above it (pending sends aside). Null when there is none. */
+/** Back-to-back model switches (Shift+Space steps through models) keep one line: the new one
+ *  replaces a model line directly above, pending sends aside. Null when there is none. */
 export function replaceTrailingModelMarker(session: SessionChatState, marker: SystemMarker): TimelineEntry[] | null {
   let at = session.timeline.length - 1;
   while (at >= 0 && session.timeline[at].kind === 'user' && (session.timeline[at] as { pending?: boolean }).pending === true) at--;
@@ -119,7 +117,7 @@ export function matchingCompaction(session: SessionChatState, operationId: strin
   const pending = session.compactionPending;
   if (!pending) return false;
   if (operationId !== undefined) return operationId === pending.id;
-  // WHY: restoring an old summary must not retire a newer identified operation.
-  // Anonymous legacy local outcomes remain supported only outside host ownership.
+  // Restoring an old summary must not retire a newer identified operation; anonymous outcomes
+  // are only for hosts without ownership.
   return !pending.id || (!recorded && !pending.hostOwned);
 }

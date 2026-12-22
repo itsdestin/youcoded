@@ -1,18 +1,6 @@
-// windows-taskbar-icon.ts — make the Windows TASKBAR button wear the theme's icon.
-//
-// WHY this is not just BrowserWindow.setIcon(): YouCoded runs under the same AppUserModelID as its
-// Start-menu shortcut (main.ts), so Windows draws the taskbar button from that SHORTCUT's icon and
-// ignores the window's own — setIcon only reaches Alt+Tab and the title bar. Tested on Windows 11
-// (2026-10-04, brand round 32): setAppDetails' relaunch icon, editing the shortcut and refreshing the
-// shell icon cache all left the button unchanged. What works:
-//   1. point YouCoded's own shortcuts (Start menu, desktop, a taskbar pin) at the theme's icon, copied
-//      to a file whose NAME is unique per icon — Windows caches shortcut icons by path, so reusing one
-//      name would show the old picture;
-//   2. when YouCoded is NOT pinned, briefly give the window another AppUserModelID and straight back,
-//      so Windows rebuilds the button and re-reads the shortcut — the icon changes on the spot.
-// A PINNED button keeps the picture Explorer saved when it was pinned; it changes at the next sign-in
-// (or re-pin). We skip step 2 then: it would only flash a second button beside the pin. Destin
-// accepted that trade-off (2026-10-04) over restarting Explorer, which would close the user's windows.
+// Theme icon on the Windows taskbar button. Windows draws it from the Start-menu shortcut (same
+// AppUserModelID), not setIcon(): rewrite our shortcuts, then flip the id so an unpinned button rebuilds.
+// A pinned button updates only at the next sign-in or re-pin (accepted over restarting Explorer).
 import { app, shell, type BrowserWindow } from 'electron';
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -21,8 +9,7 @@ import path from 'path';
 const AUMID = 'com.youcoded.desktop';
 const ICON_DIR_NAME = 'taskbar-icons';
 
-/** The copied icon's name: the hash of its bytes, so each different picture gets its own path
- *  (a fresh icon-cache key) while re-applying the same theme reuses the file. Exported for tests. */
+/** Named by content hash: Windows caches shortcut icons by path, so a reused name shows the old picture. */
 export function taskbarIconName(bytes: Buffer): string {
   return `theme-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.ico`;
 }

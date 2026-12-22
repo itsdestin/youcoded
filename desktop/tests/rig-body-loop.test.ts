@@ -1,7 +1,5 @@
-// The mascot's idle body loops moved from CSS keyframes into MascotRig's 30 fps
-// update (2026-09-26: smooth CSS loops drew at the panel's full 180 Hz). These
-// pin that the motion itself did not change: same keyframe values at the same
-// moments, the same ease-in-out, the same periods and origins.
+// The mascot's idle loops run in MascotRig's 30 fps update (CSS loops draw at the panel's full rate):
+// same keyframe values, easing, periods and origins.
 import { describe, it, expect } from 'vitest';
 import { bodyLoopAt, easeInOut } from '../src/renderer/components/mascot/rig-body-loop';
 

@@ -7,11 +7,8 @@ import os from 'os';
 vi.mock('fs');
 vi.mock('os');
 
-// child_process.execFile is required() inside detectTailscale. We intercept
-// it so each test can deterministically simulate the tailscale CLI's behavior.
-// vi.hoisted is required because vi.mock factories run before normal `const`
-// declarations are initialized — without hoisting, the closure would capture
-// an undefined execFileMock and the real binary would run.
+// execFile is required() inside detectTailscale, so it is mocked; vi.hoisted because mock factories
+// run before normal consts, or the real binary would run.
 const { execFileMock } = vi.hoisted(() => ({ execFileMock: vi.fn() }));
 vi.mock('child_process', () => ({
   execFile: (file: string, args: string[], cb: (err: Error | null, result?: { stdout: string; stderr: string }) => void) => {
@@ -307,10 +304,8 @@ describe('RemoteConfig', () => {
   });
 });
 
-// Dev-profile config isolation. Before this, every profile shared the built
-// app's ~/.claude/youcoded-remote.json, so save() had to be a hard no-op —
-// which meant remote access could never be enabled from a dev instance and
-// remote features were untestable outside a production install.
+// A dev profile has its own remote config, so remote access can be enabled without touching the built
+// app's youcoded-remote.json.
 describe('RemoteConfig dev-profile isolation', () => {
   const ORIGINAL_PROFILE = process.env.YOUCODED_PROFILE;
 
@@ -347,8 +342,9 @@ describe('RemoteConfig dev-profile isolation', () => {
     config.save();
 
     expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
-    const [writePath, body] = vi.mocked(fs.writeFileSync).mock.calls[0];
-    expect(writePath).toBe(path.join('/mock/home', '.claude', 'youcoded-remote.dev.json'));
+    const body = vi.mocked(fs.writeFileSync).mock.calls[0][1];
+    // Written beside the target, then renamed over it.
+    expect(vi.mocked(fs.renameSync).mock.calls[0][1]).toBe(path.join('/mock/home', '.claude', 'youcoded-remote.dev.json'));
     expect(JSON.parse(body as string).enabled).toBe(true);
   });
 

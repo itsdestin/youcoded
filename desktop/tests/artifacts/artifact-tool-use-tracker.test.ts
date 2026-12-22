@@ -2,15 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createArtifactToolUseTracker } from '../../src/renderer/state/artifact-tool-use-tracker';
 import { ev, malformedEv } from '../helpers/transcript-events';
 
-/**
- * Pins the renderer half of the 2026-08-15 "YouCoded dies 16–21 s after
- * opening one big conversation" fix. Opening a conversation replays its whole
- * transcript through this handler — the events are byte-identical to live ones
- * — so a long session hands it ~1,000 Write/Edit/Read tool calls at once.
- * Before: one appendVersion AND one listSession per event. After: appends still
- * go out per event (main coalesces them; each carries the toolUseId main dedupes
- * on) and the drawer refresh runs ONCE per session after the burst settles.
- */
+/** Opening a conversation replays its transcript through this handler, ~1,000 tool calls at once: appends
+ *  go out per event (main dedupes on toolUseId) and the drawer refresh runs ONCE per session. */
 
 const ROOT = '/home/u/proj';
 
@@ -111,10 +104,8 @@ describe('artifact tool-use tracker', () => {
     expect(listSession).not.toHaveBeenCalled();
   });
 
-  // App frees a closed tab's file list (SESSION_REMOVED). A refresh already in
-  // flight when the tab closed must not load it back for a tab that is gone —
-  // but a conversation resumed under the SAME id (native resume) is back in
-  // the session list, and its refresh is real and must load.
+  // A refresh in flight when a tab closes must not reload it; a conversation resumed under the same id must
+  // still load.
   it('a refresh that lands after its tab closed is dropped; a resumed tab with the same id still loads', async () => {
     let sessions = [{ id: 'sess-1', cwd: ROOT }];
     const { tracker, listSession, onSessionArtifacts } = makeTracker({ getSessions: () => sessions });
@@ -190,30 +181,9 @@ describe('artifact tool-use tracker', () => {
     });
 
     it('refreshes the drawer ONCE after a multi-file delivery', async () => {
-      // A naive implementation that schedules the refresh inside the
-      // per-file .map() (one scheduleRefresh call per file) still collapses
-      // to a single listSession call here, because the mocked appendVersion
-      // resolves instantly — all three per-file "schedule" calls land in the
-      // same microtask and re-arm/cancel the same debounce timer before it
-      // ever fires. That made the old version of this test unable to fail
-      // for the bug it's named for.
-      //
-      // To actually discriminate "schedule once, after every file settles"
-      // from "schedule once per file", give each file's appendVersion call
-      // its own controllable promise and resolve them one at a time with a
-      // gap LARGER than the debounce window. The correct implementation
-      // (Promise.all(...).finally(() => scheduleRefresh(...))) does not
-      // schedule anything until every append has resolved, so listSession
-      // still fires exactly once regardless of how spread out those
-      // resolutions are. A per-file implementation would instead re-arm (and
-      // let fire) the debounce timer on each resolution, producing multiple
-      // listSession calls when the gaps exceed the debounce window.
-      // LOAD-BEARING INVARIANT: GAP_MS must stay > REFRESH_DELAY_MS. The gap is what
-      // lets each file's refresh timer FIRE and clear before the next file resolves,
-      // so a once-per-FILE implementation books three separate listSession calls.
-      // Flip the inequality and each call merely cancel-and-rearms the same pending
-      // timer, both implementations collapse to one call, and this test silently
-      // reverts to the blind spot it was written to close (review 2026-08-25).
+      // Each file's append gets its own promise, resolved one at a time: with instant mocks a once-per-file
+      // implementation also debounces to one listSession call.
+      // GAP_MS must stay > REFRESH_DELAY_MS, or the test silently goes blind again.
       const REFRESH_DELAY_MS = 50;
       const GAP_MS = 100;
       const resolvers: Array<() => void> = [];

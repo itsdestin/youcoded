@@ -1,33 +1,11 @@
 // @vitest-environment jsdom
-// permissions-section.test.tsx
-// Render tests for Settings → Permissions (PermissionsSection.tsx) — the screen
-// that explains the three permission modes, names what a native session will
-// never stop asking about, lists every "Always allow" it remembered, and lets
-// the user take each one back.
-// Plan: docs/archive/plans/2026-08-11-native-permissions-management-ui-plan.md
-//
-// The screen was designed in the workbench as one of three candidates and then
-// promoted into this file. These tests pin the behaviour that had to survive the
-// promotion, plus the two things the owner rejected earlier drafts for:
-//
-//   · the folder rows are an OVERVIEW, not a log — collapsed on arrival, count
-//     on the band, rows two levels down;
-//   · the modes block is REFERENCE CONTENT, not a control. Every selector shape
-//     tried there read as a live setting, and nothing on this screen can change
-//     a mode (it is per-conversation state set from the status-bar chip). The
-//     "no interactive element" test below is the pin for that.
-//
-// The jsdom docblock on line 1 is mandatory — vitest.config.ts runs the suite in
-// the `node` environment and the per-glob override for .tsx was removed in
-// Vitest 4, so without it this file dies on `document is not defined`.
-//
-// Cleanup is explicit for the same reason: `globals` is off, so
-// @testing-library/react never finds a global afterEach to auto-register its
-// unmount hook, and every render would otherwise stack in one document — which
-// turns the single-match getByRole queries below into ambiguous-match failures.
+// Settings → Permissions: the three modes, what is always asked, and every saved "Always allow" with
+// a way to take it back. Folder rows start collapsed (an overview, not a log), and the modes block is
+// reference text, not a control: a mode is per-conversation state set from the status-bar chip.
+// The jsdom line 1 is required (node is the default), and cleanup is explicit (`globals` is off).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import PermissionsSection from '../src/renderer/components/PermissionsSection';
 import { CROSS_PROJECT_SLUG } from '../src/shared/permission-types';
 import { PERMISSIONS_EXPLAINER_SECTIONS } from '../src/renderer/components/permissions/permissions-explainer';
@@ -50,14 +28,7 @@ function commands(n: number) {
   return Array.from({ length: n }, (_, i) => ({ tool: 'Bash', pattern: `cmd-${i}`, action: 'allow' }));
 }
 
-/**
- * Open a folder card by its visible name.
- *
- * EVERY folder starts collapsed now — the default-open heuristic was cut,
- * because a screen whose height depends on how much you happened to approve is a
- * different screen every time you open it. So any test that looks at a rule row
- * has to open its folder first, and that is the point rather than boilerplate.
- */
+/** Open a folder card by its visible name. Every folder starts collapsed. */
 async function openFolder(name: RegExp | string) {
   const header = await screen.findByRole('button', { name });
   fireEvent.click(header);
@@ -83,9 +54,32 @@ describe('PermissionsSection — the overview', () => {
     expect(screen.getByText('cmd-0')).toBeTruthy();
   });
 
+  it('lists what Antigravity chats may do apart from native ones, under the same folder\'s name and path', async () => {
+    list.mockResolvedValue([
+      { slug: '-a', cwd: '/home/d/alpha', rules: commands(1) },
+      { slug: 'agy', cwd: 'antigravity:0123456789abcdef:/home/d/alpha', rules: commands(2) },
+    ]);
+    render(<PermissionsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: /^alpha \(Antigravity\)/ }));
+    expect(screen.getByRole('button', { name: /^alpha(?! \()/ })).toBeTruthy();
+    expect(document.body.textContent).not.toContain('0123456789abcdef');
+  });
+
+  // A saved bare shell is not honoured in either kind of chat, and Antigravity's row must say so.
+  it('says on an Antigravity row for a bare shell that it is no longer used, and on no other row', async () => {
+    list.mockResolvedValue([{ slug: 'agy', cwd: 'antigravity:0123456789abcdef:/home/d/alpha', rules: [
+      { tool: 'Bash', pattern: 'bash', action: 'allow', match: 'exact' }, { tool: 'Bash', pattern: 'npm test', action: 'allow', match: 'exact' },
+    ] }]);
+    render(<PermissionsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: /^alpha \(Antigravity\)/ }));
+    const note = 'No longer used. This runs whatever it is given, so it now asks each time.';
+    const rowOf = (subject: string) => screen.getByText(subject).closest('li') ?? screen.getByText(subject).parentElement!.parentElement!;
+    expect(rowOf('bash').textContent).toContain(note);
+    expect(rowOf('npm test').textContent).not.toContain(note);
+  });
+
   it('starts every folder collapsed, however small the list', async () => {
-    // A single tiny folder used to open itself. That heuristic was cut: the
-    // count on the band already says how much is inside without opening it.
+    // Even a single tiny folder stays collapsed: the band's count says how much is inside.
     list.mockResolvedValue([{ slug: '-a', cwd: '/home/d/alpha', rules: commands(3) }]);
     render(<PermissionsSection />);
     const header = await screen.findByRole('button', { name: /alpha/i });
@@ -93,10 +87,7 @@ describe('PermissionsSection — the overview', () => {
     expect(screen.queryByText('cmd-0')).toBeNull();
   });
 
-  // An earlier draft put the folder NAME through the section-label recipe, so it
-  // rendered as YOUCODED-DEV/YOUCODED and a legacy no-cwd slug read as shouting.
-  // A folder name is user data: the family renders data in rows and reserves
-  // labels for authored strings.
+  // A folder name is user data: render it as a row, never as an uppercase section label.
   it('renders folder names as rows, never as section labels', async () => {
     list.mockResolvedValue([
       { slug: '-home-d-MyNotes', cwd: '/home/d/MyNotes', rules: commands(3) },
@@ -117,11 +108,7 @@ describe('PermissionsSection — the overview', () => {
     const header = screen.getByRole('button', { name: /MyNotes/ });
     expect(header.textContent).toContain('/home/d/MyNotes');
 
-    // Kind headings inside an open folder ARE genuine labels — the shared
-    // `SectionLabel` primitive now, not the old uppercase eyebrow recipe.
-    // WHY updated, not deleted (fix batch 1, 2026-09-24): design guide small
-    // label — normal case, no letter-spacing (decisions.md heading-ladder
-    // rule); this assertion encoded the retired rule.
+    // Kind headings inside an open folder are real labels (`SectionLabel`: normal case, no letter-spacing).
     fireEvent.click(header);
     const commandsHeading = screen.getAllByRole('heading', { name: 'Commands' })[0];
     expect(commandsHeading.className).toContain('text-fg-muted');
@@ -179,16 +166,8 @@ describe('PermissionsSection — the overview', () => {
 });
 
 describe('PermissionsSection — the modes block is reference content', () => {
-  // THE DEFECT THE OWNER REJECTED TWICE. Three selector shapes were tried in the
-  // modes block — a radio list, a segmented control, and a "state first" row
-  // with a Change button — and each one read as a live setting. Nothing on this
-  // screen can set a mode: it is per-conversation state owned by
-  // NativeSessionHost and changed from the status-bar chip at the bottom of the
-  // chat. A control that sets nothing is a lie in the shape of a control, so the
-  // block must stay definitions and nothing else.
-  //
-  // Asserted structurally rather than by naming the shapes that were rejected,
-  // so a FOURTH shape nobody has thought of yet fails this too.
+  // Nothing on this screen can set a mode, so the modes block stays definitions with no interactive
+  // element. Asserted structurally, so any new selector shape fails too.
   const INTERACTIVE = [
     'button',
     'input',
@@ -256,11 +235,8 @@ describe('PermissionsSection — the modes block is reference content', () => {
   });
 
   it('hangs the always-asks list off Full auto and nowhere else', async () => {
-    // The four items are all commands, and Ask first and Auto edit already stop
-    // before every command — under those two the list is a restatement, not an
-    // exception. Under Full auto it is the whole exception, so it sits directly
-    // under that definition and the sentence above it points at the next thing
-    // on screen.
+    // The items are all commands, which Ask first and Auto edit already stop before, so the list is the
+    // exception only under Full auto and sits under that definition.
     list.mockResolvedValue([]);
     render(<PermissionsSection />);
     const fullAuto = await screen.findByText('Full auto');
@@ -274,6 +250,33 @@ describe('PermissionsSection — the modes block is reference content', () => {
     for (const label of ['Ask first', 'Auto edit']) {
       const other = screen.getByText(label).closest('p')!.parentElement as HTMLElement;
       expect(other.querySelectorAll('li')).toHaveLength(0);
+    }
+  });
+
+  // Antigravity's Auto is its own mode: in agy 1.6.0 it deleted a folder and pushed without a card (second real test).
+  // Antigravity decides itself whether a look-only command asks (it asked for `git status -b`); YouCoded's list is not applied there.
+  // Both are said only where Antigravity is set up: for everyone else they are about chats they cannot have.
+  const AUTO_NOTE = 'In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.';
+  const LOOK_NOTE = 'Antigravity chats ask by Antigravity\'s own rules.';
+  it('with Antigravity set up, says under Full auto that its Auto asks about none of these, and that look-only commands follow its rules', async () => {
+    (window as any).claude.antigravity = { status: vi.fn(async () => ({ state: 'signed-in' })) };
+    list.mockResolvedValue([]);
+    render(<PermissionsSection />);
+    const fullAuto = await screen.findByText('Full auto');
+    const modeBlock = fullAuto.closest('p')!.parentElement as HTMLElement;
+    await vi.waitFor(() => expect(modeBlock.textContent).toContain(AUTO_NOTE));
+    expect(document.body.textContent).toContain(LOOK_NOTE);
+  });
+
+  it('says nothing about Antigravity where it is not set up', async () => {
+    for (const antigravity of [undefined, { status: vi.fn(async () => ({ state: 'not-installed' })) }, { status: vi.fn(async () => ({ state: 'signed-out' })) }]) {
+      (window as any).claude.antigravity = antigravity;
+      list.mockResolvedValue([]);
+      const view = render(<PermissionsSection />);
+      await screen.findByText('Full auto');
+      await act(async () => { await Promise.resolve(); }); // settle: the status answer has arrived
+      expect(document.body.textContent).not.toContain('Antigravity');
+      view.unmount();
     }
   });
 });
@@ -310,11 +313,8 @@ describe('PermissionsSection — behavioural contracts', () => {
     expect(screen.getByText(/every file/i)).toBeTruthy();
   });
 
-  // Task 11: a specialist-keyed rule must read as what it actually is — a
-  // grant a SPECIALIST holds, not the assistant itself — and it must be a
-  // DISTINCT row from a root grant that happens to share the same tool/
-  // pattern/action (ruleKey's identity axis; a React key collision would drop
-  // one of the two rows silently instead of failing loudly).
+  // A specialist-keyed rule reads as the SPECIALIST's grant and is a distinct row from an identical root
+  // grant (a React key collision would silently drop one).
   it('renders a specialist-keyed rule with its own row, distinct from the identical root grant', async () => {
     list.mockResolvedValue([
       { slug: '-p', cwd: '/p', rules: [
@@ -473,11 +473,8 @@ describe('PermissionsSection — behavioural contracts', () => {
   it('renders an empty state rather than an error when nothing is granted', async () => {
     list.mockResolvedValue([]);
     render(<PermissionsSection />);
-    // First-run, not a failure — and the same sentence names the one action
-    // that fills the list. Asserted on the empty state's own text rather than
-    // with a page-wide query: the section's explanatory band says "Always
-    // allow" too, so a loose match would pass without the empty state saying
-    // anything at all.
+    // First run, not a failure. Asserted on the empty state's own text: the explanatory band also says
+    // "Always allow".
     const empty = await screen.findByText(/nothing yet/i);
     expect(empty.textContent).toMatch(/always allow/i);
     expect(screen.queryByRole('alert')).toBeNull();
@@ -539,12 +536,8 @@ describe('PermissionsSection — when the list is re-read', () => {
   });
 });
 
-// D2 (2026-08-26) — permissions.json grew ONE key that is not a folder: the
-// bucket holding grants on the user's own file-defined specialists, which are
-// in force wherever they are working. It arrives from permissions:list looking
-// like any other StoredProject, and everything about how it READS has to say it
-// is not a place — or the screen goes back to filing an everywhere-grant under
-// one folder's name, which is the false claim this whole fix exists to end.
+// Grants on the user's own file-defined specialists apply wherever they work. permissions:list returns
+// that bucket like a folder, but the screen must not present it as a place.
 describe('PermissionsSection — the "All projects" card', () => {
   const taskRule = { tool: 'Task', pattern: 'read-write:file:docs-writer@a1b2c3d4e5f6', action: 'allow', match: 'exact' };
   const otherTaskRule = { tool: 'Task', pattern: 'read-only:file:notes@0f1e2d3c4b5a', action: 'allow', match: 'exact' };
@@ -597,14 +590,8 @@ describe('PermissionsSection — the "All projects" card', () => {
   });
 });
 
-// Destin's 2026-08-26/27 copy review found a CORRECTNESS bug in the (i)
-// explainer, not just a wording one: it claimed every approval belongs to the
-// folder it was given in. A grant on a helper from your own specialists folder
-// is minted with no work dir (tools/task.ts permissionSubject), stored under
-// CROSS_PROJECT_SLUG, and rendered on this very screen under "All projects" —
-// so the old sentence contradicted the list right next to it. This pins the
-// correction, which is the one claim on that screen a user could act on and be
-// wrong about.
+// The (i) explainer must not claim every approval belongs to its folder: a grant on one of your own
+// helpers is stored under CROSS_PROJECT_SLUG and shown under "All projects".
 describe('the (i) explainer on where an approval reaches', () => {
   const section = () =>
     PERMISSIONS_EXPLAINER_SECTIONS.find((s) => s.heading === "Approvals you've already given");

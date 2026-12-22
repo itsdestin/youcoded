@@ -3,7 +3,6 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { execFileSync } from 'child_process';
 import { randomBytes } from 'crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { A_HEX, B_HEX, CHAT, jobRig, until } from './fetch-rig';

@@ -1,11 +1,6 @@
 // @vitest-environment node
-// A conversation the Resume browser can list but the search index has not
-// reached must still preview. The index is built by the bundled search plugin;
-// the Resume list is built from a scan of ~/.claude/projects plus the
-// Conversation Store, so the two disagree routinely — and on a fresh install
-// there is no index at all. Before the fallback in refs-service.ts, previewing
-// one of those answered errNotIndexed, which reads as "this conversation is
-// broken" while the transcript sits on disk.
+// A conversation the Resume browser lists (from a disk scan) but the search index has not reached must
+// still preview (refs-service.ts fallback): on a fresh install there is no index at all.
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';

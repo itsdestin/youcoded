@@ -1,6 +1,4 @@
-// A fake chatsearch:read answer in the shape the preview takes since
-// 2026-09-16: one page of transcript events, keyed to the preview. Each text
-// becomes a user message, so a test can find it on screen.
+// A fake chatsearch:read answer: one page of transcript events keyed to the preview; each text is a user message.
 import { previewSessionKey } from '../../src/shared/chatsearch-refs';
 import type { TranscriptEvent } from '../../src/shared/types';
 import { ev } from './transcript-events';

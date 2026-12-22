@@ -1,10 +1,6 @@
-// Nested CLAUDE.md and path-scoped rules are ONE mechanism: content the model
-// should see once work touches a matching path. prompt-assembly.ts takes only
-// the FIRST instructions file walking cwd -> git root, so a monorepo package's
-// own CLAUDE.md is invisible today.
-//
-// The root file stays in the system prompt (byte-stable, Global Constraint 1);
-// nested ones arrive as messages.
+// Nested CLAUDE.md and path-scoped rules are one mechanism: content the model sees once work touches a
+// matching path. The root instructions file stays in the system prompt (byte-stable); nested ones
+// arrive as messages.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -101,12 +97,7 @@ describe('nested project instructions', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Path-scoped rules (M3 item 3b). Same mechanism as nested instructions, fed by
-// <cwd>/.claude/rules/*.md with `paths:` frontmatter — the convention this
-// workspace already uses on Claude Code, so a repo set up for CC works natively
-// with no new configuration.
-// ---------------------------------------------------------------------------
+// Path-scoped rules: <cwd>/.claude/rules/*.md with `paths:` frontmatter, the Claude Code convention.
 describe('path-scoped rules', () => {
   const RULE = '---\npaths:\n  - "src/api/**"\n---\nAlways validate input.';
 
@@ -147,11 +138,8 @@ describe('path-scoped rules', () => {
   });
 
   it('a single * stays inside one path segment; ** crosses them', async () => {
-    // WHY this is pinned: shared/subject-glob.ts deliberately lets * cross
-    // separators (correct for bash command strings — "git push*" must match
-    // "git push origin x"). Reusing it here would make src/*.ts match
-    // src/deep/nested.ts and inject a rule into work it does not govern. This
-    // test is the reason path-triggers has its own matcher.
+    // shared/subject-glob.ts lets * cross separators (right for bash command strings), which would make
+    // src/*.ts govern src/deep/nested.ts, so path-triggers has its own matcher.
     const root = tmpRepo();
     write(root, '.claude/rules/shallow.md', '---\npaths:\n  - "src/*.ts"\n---\nShallow only.');
     write(root, '.claude/rules/deep.md', '---\npaths:\n  - "src/**"\n---\nAny depth.');
@@ -308,6 +296,16 @@ describe('path-scoped rules', () => {
 });
 
 describe('path-scoped rules with a bracket class', () => {
+  // With a regular expression, the many stars against one long name took longer than anyone would wait.
+  it('a name pattern with many stars and sets is read in one go', async () => {
+    const root = tmpRepo();
+    write(root, '.claude/rules/stars.md', `---\npaths:\n  - "src/${'*a'.repeat(30)}b.ts"\n  - "src/[!x]?[b-d]*.md"\n---\nStars.`);
+    const index = await buildTriggerIndex(root);
+    expect(index.match(path.join(root, 'src', `${'a'.repeat(200)}.ts`))).toEqual([]);
+    expect(index.match(path.join(root, 'src', `${'a'.repeat(200)}b.ts`)).length).toBe(1);
+    expect(['aac.md', 'xac.md', 'aae.md', 'aad-more.md'].map((name) => index.match(path.join(root, 'src', name)).length)).toEqual([1, 0, 0, 1]);
+  });
+
   it('an out-of-order range in paths: is matched literally instead of throwing', async () => {
     const root = tmpRepo();
     write(root, '.claude/rules/odd.md', '---\npaths:\n  - "src/[z-a]/**"\n---\nOdd rule.');

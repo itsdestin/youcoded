@@ -5,19 +5,9 @@ import { Button, Callout, InputGroup } from '../ui';
 import { EyeIcon, EyeOffIcon } from '../Icons';
 
 /**
- * The admin password card (design 2026-09-25, docs/archive/design/2026-09-25-admin-password/).
- * Shown on a RUNNING Bash card whose sudo is waiting for the computer password —
- * after the approval card for a visible `sudo`, or mid-command when a script
- * asks for admin partway through.
- *
- * WHY every word here is the app's own: a command can set sudo's prompt to
- * anything ("Enter your Google password"), so the card never shows it. The
- * command line shown is the admin step read from the real sudo process.
- *
- * Layout from Destin's review (R-3, 2026-09-26): a full-width field with a
- * show/hide eye inside it, and ONE Confirm button — no Skip; R3-1 moved
- * Confirm inside the field's right end. Backing out
- * at this step is the chat's Stop button, which ends the command.
+ * The admin password card, shown on a RUNNING Bash card whose sudo is waiting. Every word is
+ * the app's own: a command can set sudo's prompt to anything, so it is never shown, and the
+ * command line comes from the real sudo process. No Skip; the chat's Stop backs out.
  */
 export function AdminPasswordPrompt({ ask, onSubmit }: {
   ask: PasswordAsk;
@@ -28,19 +18,11 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // WHY focus the field: with focus left in the message box, a password typed
-  // there and sent with Enter would reach the assistant and the chat history —
-  // the one leak this card exists to prevent.
+  // Focus the field: a password typed into the message box would reach the assistant.
   useEffect(() => { inputRef.current?.focus(); }, [ask.requestId, ask.triesLeft]);
 
-  // A wrong try re-asks with the field emptied and hidden again. Review fix
-  // F4: keyed on `ask.triesLeft` alone, this never re-ran for a BRAND NEW
-  // ask (different requestId) that happens to carry the same triesLeft
-  // value as the one just resolved (e.g. two distinct top-level asks both
-  // at `triesLeft: undefined`, or a specialist's ask following the root
-  // session's at the same count) — the typed password and the shown/hidden
-  // toggle would persist into the new card. `ask.requestId` joins the
-  // dependency array, matching the sibling focus effect above.
+  // A new ask or a wrong try empties and hides the field. `requestId` too: two asks can share a
+  // triesLeft.
   useEffect(() => { setValue(''); setShown(false); setSending(false); }, [ask.requestId, ask.triesLeft]);
 
   const submit = (e?: React.FormEvent) => {
@@ -48,17 +30,10 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
     if (!value || sending) return;
     setSending(true);
     onSubmit?.(value);
-    // WHY clear at once: the text must not linger in React state after send.
     setValue('');
   };
 
-  // UX review 2, U1: Enter in the field did nothing — clicking Confirm
-  // visibly reacted but Enter didn't reach `submit()` at all. Rather than
-  // rely on the browser's own implicit-submission-on-Enter (which several
-  // window-level capture/bubble keydown listeners sit between this field
-  // and, and which test environments don't simulate at all), the field
-  // handles Enter directly and calls the SAME `submit()` the Confirm click
-  // uses — identical behaviour, one code path.
+  // Enter is handled here and calls the same submit().
   const onFieldKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
@@ -74,9 +49,7 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
         <p className="text-xs font-medium text-fg-2">Enter your computer password</p>
         <p className="text-2xs text-fg-dim leading-relaxed">To run this with full control of your computer:</p>
       </div>
-      {/* WHY a callout (UX review 1, U2; Destin R-6 "improve this visually"): a
-          script pausing to ask for admin partway through is the shape of an
-          attack, so who is asking and how to judge it stand out from the text. */}
+      {/* A script asking for admin partway is the shape of an attack, so who asks stands out. */}
       {ask.via && (
         <Callout tone="info" title={`Asked partway through ${ask.via}`}>
           Only type your password if you expected this step.
@@ -85,7 +58,6 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
       <p className="text-2xs leading-relaxed text-fg-2 bg-inset/70 px-2 py-1.5 rounded-sm break-all font-mono">
         {ask.command}
       </p>
-      {/* Destin R-4/R-5: a wrong try is a yellow warning banner, not a line of text. */}
       {wrong && (
         <div role="alert">
           <Callout tone="warning" title="Wrong password">
@@ -96,8 +68,7 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
         </div>
       )}
       <InputGroup size="sm" disabled={sending}>
-        {/* WHY these attributes: stop browsers and password managers offering to
-            save it (Destin: never saved), and stop spellcheck sending it anywhere. */}
+        {/* Keep browsers and password managers from saving it, and spellcheck from sending it. */}
         <InputGroup.Field
           ref={inputRef}
           type={shown ? 'text' : 'password'}
@@ -124,9 +95,6 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
         >
           {shown ? <EyeOffIcon className="w-3.5 h-3.5" /> : <EyeIcon className="w-3.5 h-3.5" />}
         </Button>
-        {/* Destin R3-1: Confirm is a small button nested at the field's right,
-            the app's field-with-its-action shape (InputGroup, change 77). Same
-            status-colour carve-out as PermissionButtons (spec §11, change 61). */}
         <button
           type="submit"
           disabled={sending || !value}

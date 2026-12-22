@@ -11,6 +11,23 @@ import {
 
 interface Particle {
   x: number; y: number; speed: number; opacity: number; length: number; size: number;
+  sprite?: HTMLCanvasElement; spriteOf?: HTMLImageElement;
+}
+
+// Each particle keeps a bitmap of the theme's image: drawing SVG straight to canvas re-rasterizes it every frame.
+function spriteFor(p: Particle, img: HTMLImageElement): CanvasImageSource {
+  if (p.sprite && p.spriteOf === img) return p.sprite;
+  const px = Math.max(1, Math.ceil(p.size));
+  const sprite = document.createElement('canvas');
+  sprite.width = px;
+  sprite.height = px;
+  const sctx = sprite.getContext('2d');
+  // No 2D context (out of memory, test DOM).
+  if (!sctx) return img;
+  sctx.drawImage(img, 0, 0, p.size, p.size);
+  p.sprite = sprite;
+  p.spriteOf = img;
+  return sprite;
 }
 
 function drawRain(
@@ -116,7 +133,9 @@ function drawCustom(
   const t = Date.now() * 0.001;
   for (const p of particles) {
     ctx.globalAlpha = p.opacity * getMul(p);
-    ctx.drawImage(img, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    const sprite = spriteFor(p, img);
+    if (sprite === img) ctx.drawImage(img, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    else ctx.drawImage(sprite, p.x - p.size / 2, p.y - p.size / 2);
     p.y -= p.speed * 0.5;
     p.x += Math.sin(t + p.length) * drift;
     if (p.y < -p.size) {
@@ -129,13 +148,7 @@ function drawCustom(
 
 const DEFAULT_PARTICLE_COUNT = 60;
 
-// Particle cadence. The draw loop was previously a requestAnimationFrame chain
-// that woke at the display's refresh rate (180/sec on a 180Hz panel) and
-// early-returned 5 of 6 wakeups to cap DRAWING at ~30fps — the cap saved the
-// paint cost but still paid the full-rate wakeup churn (2026-07-30 idle-CPU
-// investigation: the per-frame wakeup chain is the dominant animation cost).
-// A 33ms interval produces the same 30fps particle motion with the timer
-// matched to the work. Ambient particles don't need more.
+// A 33ms interval, not rAF: rAF wakes at the display's full refresh rate even when drawing is capped.
 const FRAME_MS = 33;
 
 export default function ThemeEffects() {
@@ -146,9 +159,7 @@ export default function ThemeEffects() {
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   const chromeRects = useChromeGeometry();
-  // Mirror the latest rects into a ref so the rAF closure (which is set
-  // up once per [preset, ...] change) can read fresh values without
-  // re-creating the animation loop on every chrome resize.
+  // Rects in a ref, so chrome resizes do not restart the animation loop.
   const chromeRectsRef = useRef<ChromeRect[]>([]);
   useEffect(() => {
     chromeRectsRef.current = chromeRects;
@@ -163,7 +174,6 @@ export default function ThemeEffects() {
   const sizeRange = effects?.['particle-size-range'] ?? [8, 16] as [number, number];
   const shapeSrc = effects?.['particle-shape'];
 
-  // Load custom SVG particle image
   useEffect(() => {
     if (preset !== 'custom' || !shapeSrc) {
       imgRef.current = null;
@@ -194,12 +204,10 @@ export default function ThemeEffects() {
         canvas.height = window.innerHeight;
       });
     };
-    // Initial size set synchronously (no throttle needed)
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
     window.addEventListener('resize', resize);
 
-    // Initialize particles
     particlesRef.current = Array.from({ length: particleCount }, () => ({
       x: Math.random() * canvas.width,
       y: Math.random() * canvas.height,
@@ -210,7 +218,7 @@ export default function ThemeEffects() {
     }));
 
     const rainColor = accent + '40';
-    const FADE_DISTANCE = 24; // px — soft falloff band around every chrome rect
+    const FADE_DISTANCE = 24; // soft falloff band around chrome rects
     let running = false;
     const draw = () => {
       const w = canvas.width;
@@ -228,7 +236,7 @@ export default function ThemeEffects() {
     const startAnim = () => {
       if (running) return;
       running = true;
-      draw(); // first frame after resume draws immediately
+      draw();
       animRef.current = setInterval(draw, FRAME_MS);
     };
     const stopAnim = () => {
@@ -236,11 +244,8 @@ export default function ThemeEffects() {
       running = false;
       if (animRef.current !== null) { clearInterval(animRef.current); animRef.current = null; }
     };
-    // Pause when the window is hidden (minimized / fully occluded) — themes that combine particles with chrome glass
-    // otherwise keep re-blurring the header, status bar and input bar 24/7 — AND, on desktop, while another app has
-    // focus (Destin, 2026-11-30: particles were ~a third of a core at idle; see particle-gate.ts).
-    // One still frame now, so a window opened behind another app (or a screenshot of an unfocused page) shows the
-    // particles held in place rather than none at all (fresh review, 2026-11-30).
+    // Pause when hidden, and on desktop when unfocused (particle-gate.ts): particles under glass cost CPU at idle. One
+    // still frame first, so they are not missing.
     draw();
     const stopGate = watchParticleGate((run) => (run ? startAnim() : stopAnim()), getCapabilities().nativeWindows);
 
@@ -254,9 +259,7 @@ export default function ThemeEffects() {
 
   if (preset === 'none' || reducedEffects) return null;
 
-  // Build the clip-path once per render (mask the chrome panels out of the
-  // canvas). Read window dimensions inline — useChromeGeometry's resize
-  // listener already triggers a re-render whenever chrome geometry changes.
+  // Clip the chrome panels out of the canvas.
   const chromeMaskPath = buildChromeClipPath(
     {
       width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -271,15 +274,11 @@ export default function ThemeEffects() {
       style={{
         position: 'fixed',
         top: 0, left: 0, right: 0, bottom: 0,
-        // Behind chat bubbles / chrome, above #theme-bg / #theme-pattern via DOM
-        // order. At z-index: 0 particles rendered IN FRONT of bubble text, hurting
-        // readability on wallpaper themes.
+        // Above the theme background, behind bubbles: in front they hurt readability.
         zIndex: -1,
         pointerEvents: 'none',
         opacity: 0.6,
-        // Mask out glassmorphism chrome regions so their backdrop-filter
-        // sees a static gradient (cached blur) instead of a per-frame
-        // canvas update (forced re-blur). See theme-effects-mask.ts.
+        // Masked so glass chrome keeps a cached blur instead of re-blurring per frame.
         clipPath: chromeMaskPath,
         WebkitClipPath: chromeMaskPath,
       }}
