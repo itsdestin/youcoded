@@ -59,6 +59,7 @@ import { summariseAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker } from './HistoryTopMarker';
 import { useOlderHistory } from './chat/use-older-history';
 import ErrorBoundary from './ErrorBoundary';
+import { ErrorState } from './ui';
 
 
 interface Props {
@@ -88,6 +89,8 @@ interface Props {
   onOpenProviderSettings?: () => void;
   /** Plan-limit card's Switch providers button: opens the model picker. Shown only for a plan-limit error. */
   onSwitchProviders?: () => void;
+  /** Try again for a reopened chat whose messages could not be read. */
+  onRetryHistory?: (sessionId: string) => void;
   /** The crash notice's Resume session button; the buddy leaves it off. */
   onResumeEnded?: (sessionId: string) => void;
   /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */
@@ -124,7 +127,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onResumeEnded, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onResumeEnded, onRetryHistory, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -806,7 +809,13 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}
-          {blank && !waitingForFill && (
+          {blank && !waitingForFill && state.history?.failed && onRetryHistory && (
+            // WHY instead of the hint: "Start a conversation" over a reopened chat reads as its history being gone.
+            <div className="absolute inset-x-0 flex items-center justify-center px-4" style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}>
+              <ErrorState variant="inline" message="Couldn't load this conversation's messages." onRetry={() => onRetryHistory(sessionId)} />
+            </div>
+          )}
+          {blank && !waitingForFill && !(state.history?.failed && onRetryHistory) && (
             <div
               // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"

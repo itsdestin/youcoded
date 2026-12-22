@@ -11,9 +11,10 @@ interface Setters {
   queueActions: ReturnType<typeof createConversationQueueActions>;
   removeSessionLocally: (id: string) => void;
   setResumeRequested: (open: boolean) => void;
+  firstPages: { retry: (id: string) => unknown };
 }
 
-export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, removeSessionLocally, setResumeRequested }: Setters) {
+export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, removeSessionLocally, setResumeRequested, firstPages }: Setters) {
   // State setters and queueActions are stable, so this object is built once per App mount.
   return useMemo(() => ({
     accountLinks: true,
@@ -23,8 +24,9 @@ export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, set
     onSwitchProviders: () => setModelPickerOpen(true),
     // The crash notice's button: the dead tab goes and the past chats open. Never automatic, so a crash cannot loop.
     onResumeEnded: (id: string) => { removeSessionLocally(id); setResumeRequested(true); },
+    onRetryHistory: (id: string) => { void firstPages.retry(id); },
     onCancelQueued: queueActions.cancel,
     onEditQueued: queueActions.edit,
     onSendQueuedNow: queueActions.sendNow,
-  }), [setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, removeSessionLocally, setResumeRequested]);
+  }), [setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, removeSessionLocally, setResumeRequested, firstPages]);
 }
