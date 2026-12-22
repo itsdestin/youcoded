@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// Pins the fix for "UnsavedChangesDialog Escape also fires the app ESC cascade
-// underneath" (ROADMAP 2026-07-22). The dialog used to register its own raw
-// capture-phase window keydown listener with stopPropagation() — but
-// stopPropagation cannot stop OTHER capture listeners on the same target, and
-// the EscCloseProvider's handler is exactly that. One Esc press therefore
-// cancelled the dialog AND popped the top of the shared Esc stack (closing a
-// drawer/popup the user didn't ask to close). The fix routes the dialog's Esc
-// through useEscClose so it joins the LIFO stack: one Esc = one close, topmost
-// consumer wins. These tests fail against the old raw-listener code.
+// UnsavedChangesDialog's Escape joins the useEscClose LIFO stack: a raw capture listener's
+// stopPropagation() cannot stop EscCloseProvider, so one press would also pop what is underneath.
 import { useRef } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, act, screen } from '@testing-library/react';

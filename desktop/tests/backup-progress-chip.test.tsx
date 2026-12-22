@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// The optional status-bar "Backing up…" chip (backup fixes 2026-11-18, B-1). Destin chose to ship it
-// (deck U-2); these tests pin that it is ON by default, and that when switched on it appears only while a
-// copy is really running and rides the existing sync switch.
+// The optional "Backing up…" status-bar chip: ON by default, shown only while a copy runs, under the sync
+// switch.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render as rtlRender, screen, cleanup } from '@testing-library/react';
 import type { ReactElement } from 'react';

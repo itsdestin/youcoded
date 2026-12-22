@@ -1,7 +1,5 @@
-// The Browser's pieces that need no real browser: finding one, saved choices,
-// where it may go, what counts as a final step, the untrusted frame, the worker
-// proxy, and how the tools reach both session kinds. The live browser is
-// assistant-browser-live.test.ts; the Claude Code relay is claude-code-browser-mcp.test.ts.
+// The Browser's parts that need no real browser. The live one is assistant-browser-live.test.ts; the Claude
+// Code relay is claude-code-browser-mcp.test.ts.
 import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

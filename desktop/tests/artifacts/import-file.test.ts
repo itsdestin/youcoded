@@ -139,11 +139,7 @@ describe('importFile', () => {
   });
 
   it('regression: refuses (does not report skipped) for an outside-root destDir even when a same-named file already exists there', async () => {
-    // Before the fix, exists(path.join(destDir, name)) ran BEFORE
-    // authorizeArtifactWrite, and onCollision: 'skip' returned success
-    // straight off that probe — reporting { ok: true, skipped: true } for a
-    // destDir that was never checked against projectRoot. That turned the
-    // function into an existence-oracle for arbitrary paths.
+    // onCollision: 'skip' must not answer before destDir is authorised, or it reveals which paths exist.
     const destOutside = path.join(tmp, 'outside-dest');
     fs.mkdirSync(destOutside, { recursive: true });
     fs.writeFileSync(path.join(destOutside, 'evil.md'), 'PRE-EXISTING OUTSIDE');
@@ -165,12 +161,8 @@ describe('importFile', () => {
     expect(r).toMatchObject({ ok: false, error: 'ENOENT' });
   });
 
-  // ── C1: importing a file ONTO ITSELF ────────────────────────────────────
-  // Reachable from the UI: browse to docs/ in Project Files → "+ Add file" →
-  // pick docs/notes.md. The collision is detected correctly; the question is
-  // what happens next. fs.copyFile short-circuits when both sides are the same
-  // inode, so the size verification stats one file twice and passes, and the
-  // move then unlinked the only copy — reporting { ok: true } over a deletion.
+  // Importing a file onto itself: copyFile short-circuits on the same inode, the size check passes, and the
+  // move would unlink the only copy.
   describe('self-import (source IS the destination file)', () => {
     it('move + replace onto itself leaves the file intact', async () => {
       const self = path.join(root, 'docs', 'notes.md');
@@ -229,10 +221,8 @@ describe('importFile', () => {
   // ── I2: 'replace' only applies to collisions the user was SHOWN ─────────
   describe('disclosedCollisions gates replace', () => {
     it('falls back to keep-both for a collision the dialog never named', async () => {
-      // The renderer builds its collision list from on-disk discovery, which
-      // skips noise files (package-lock.json, *.map, …) and truncates at its
-      // caps. A user who picked Replace to handle notes.md never consented to
-      // overwriting a package-lock.json they were not told about.
+      // The renderer's collision list skips noise files and is capped, so Replace for one file must not overwrite
+      // an unlisted one.
       fs.writeFileSync(path.join(root, 'package-lock.json'), 'ORIGINAL');
       const s = src('package-lock.json', 'NEW');
       const r = await importFile({
@@ -268,10 +258,8 @@ describe('importFile', () => {
 
   // ── I3: a failed copy must not destroy the destination ─────────────────
   describe('failed copy rollback', () => {
-    // Stand in for a real mid-write failure. fs.copyFile opens the destination
-    // with O_TRUNC and streams into it, so an ENOSPC/EIO partway through leaves
-    // a PARTIAL file behind — that half-written state is the whole point, and a
-    // plain mockRejectedValue would not reproduce it.
+    // copyFile opens the destination with O_TRUNC, so a mid-write failure leaves a PARTIAL file; a plain
+    // rejected mock would not reproduce it.
     const failMidWrite = (code: string) =>
       vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (_s: any, dest: any) => {
         fs.writeFileSync(dest as string, 'PART');
@@ -308,8 +296,7 @@ describe('importFile', () => {
     });
 
     it('leaves the destination intact when the copy comes up short', async () => {
-      // COPY_INCOMPLETE (a short write that did not throw) is the other path
-      // that used to return over an already-clobbered destination.
+      // A short write that did not throw must not return over a clobbered destination.
       fs.writeFileSync(path.join(root, 'notes.md'), 'ORIGINAL');
       const s = src('notes.md', 'A MUCH LONGER BODY');
       vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (_s: any, dest: any) => {
@@ -327,7 +314,7 @@ describe('importFile', () => {
   });
 
   it('imports a file whose name is near the filesystem name limit', async () => {
-    // WHY: the temp copy used to embed the full name and overflowed 255 bytes.
+    // The temp copy's name must not overflow 255 bytes.
     const name = 'a'.repeat(230) + '.pdf';
     const s = src(name);
     const r = await importFile({

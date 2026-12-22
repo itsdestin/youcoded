@@ -1,5 +1,5 @@
-// The one owner of the saved-backup-settings file (backup fixes 2026-11-18, B-2): a last-known-good copy on every
-// write, automatic restore of a damaged file, a salvage that never guesses, and a safe last resort.
+// The one owner of the backup-settings file: last-known-good copy per write, restore of a damaged file,
+// salvage that never guesses, safe last resort.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -217,7 +217,6 @@ describe('last resort: nothing readable', () => {
   });
 });
 
-// ---- review 2026-11-24 ----------------------------------------------------------------------------------------
 const backends = (c: any) => (c.storage_backends ?? []).map((b: any) => b.id);
 const seed = async (...ids: string[]) => { await updateBackupConfig(cfg, (c) => { c.setup_completed = true; c.storage_backends = ids.map(entry); }, { explicit: true }); };
 

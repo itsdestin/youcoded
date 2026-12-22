@@ -8,12 +8,8 @@ import { BashTool } from '../src/main/harness/tools/bash';
 import { ShellRegistry, MAX_EXPLICIT_RUNNING } from '../src/main/harness/shell-registry';
 import type { ToolContext } from '../src/main/harness/tools/types';
 
-// Per-process. Background shell logs land in
-// `os.tmpdir()/youcoded-harness-bash-output/<sessionId>/bash-<ms>-<shellId>.txt`
-// — a fixed path outside the vitest HOME sandbox, and `shellId` restarts at 1 in
-// every process, so two concurrent runs could mint the SAME filename within one
-// millisecond and write over each other. Same class as the shared spill dir
-// fixed in harness-tools-core.test.ts (2026-08-28).
+// Per-process: shell logs go to a fixed path outside the sandbox and shellId restarts at 1, so concurrent
+// runs could collide.
 const TEST_SESSION_ID = `bg-test-${process.pid}`;
 
 
@@ -207,10 +203,7 @@ describe.skipIf(!posix)('hand-off at the time limit', () => {
     expect(r.text).toMatch(/handed off to the background/);
     const run = reg.list()[0];
     await run.exited;
-    // `exited` means the PROCESS ended; onExit assigns run.logDone and resolves
-    // `exited` without waiting for it, so a RAW file read races the final
-    // flush. reg.read() awaits that internally — a direct readFileSync does
-    // not. Linux always won this race; macOS CI did not (2026-08-28).
+    // `exited` does not wait for the log flush; reg.read() does, a raw read would race it.
     await run.logDone;
     expect(run.exitCode).toBe(0);
     expect(tracked).toBeUndefined();

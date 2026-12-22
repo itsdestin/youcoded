@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Assistant settings → Default model: with nothing picked, the row shows what a new session will really open on.
-// An install set up through an API key remembers the app's own engine and its last model, and the new-session form
-// opens on those; the row used to say "Claude Code · Sonnet" regardless.
+// With nothing picked, "Default model" shows what a new session will really open on (an API-key install
+// opens on the app's engine and its last model).
 import { describe, it, expect, beforeEach, beforeAll } from 'vitest';
 import { startChoice, type AssistantDefaults } from '../src/renderer/components/assistant-settings/pages';
 

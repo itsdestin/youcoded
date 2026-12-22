@@ -29,12 +29,8 @@ interface FakeProc {
   comm: string | null;
 }
 
-/** A tiny, fully in-memory stand-in for /proc, keyed by pid. `statByPath`
- *  models the filesystem checks (sudo's own exe + the directory chain up to
- *  `/`). `mutateStartTimeAfterFirstRead` lets a test simulate a pid being
- *  recycled BETWEEN verify.ts's first read of that pid and its final
- *  re-check (design §3 item 0, review 2 E7) — the standard TOCTOU race this
- *  check exists to catch. */
+/** In-memory /proc by pid. `statByPath` models the filesystem checks on sudo's exe and its directory chain;
+ *  `mutateStartTimeAfterFirstRead` simulates a pid recycled between verify.ts's first and final read. */
 class FakeProcReader implements ProcReader {
   private readonly startTimeCalls = new Map<number, number>();
   constructor(
@@ -124,11 +120,8 @@ function goodProcs(): Map<number, FakeProc> {
       400,
       {
         ppid: 300,
-        // Deliberately null — a genuine setuid sudo's /proc/<pid>/exe and
-        // /environ are EACCES to us in reality (that was the whole bug);
-        // verify.ts's redesigned item 2 never reads either for sudoPid, so
-        // these being unreadable here must NOT stop the accept-path tests
-        // from passing.
+        // Null on purpose: a real setuid sudo's exe and environ are unreadable to us, and verify.ts must not need
+        // them.
         exePath: null,
         environ: null,
         cmdline: ['sudo', 'apt', 'update'],
@@ -160,10 +153,7 @@ function makeDeps(
   opts?: {
     registerRoot?: { pid: number; startTime: number };
     mutateAfterFirstRead?: Set<number>;
-    /** T5-6: defaults to 0 (retry disabled) so every EXISTING negative test
-     *  keeps refusing immediately rather than paying the real 1000ms
-     *  default retry window — tests that specifically exercise the retry
-     *  pass their own short values. */
+    /** Defaults to 0 (retry off) so negative tests refuse at once; retry tests pass their own. */
     registrationRetryMs?: number;
     registrationPollMs?: number;
     /** Skips the default pre-registration entirely — for tests that
@@ -228,10 +218,8 @@ describe('verifyAskpassPeer: accept path', () => {
 
   it('reports the OUTERMOST script when two layers of wrapper scripts sit between sudo and the call root', async () => {
     const procs = goodProcs();
-    // call root (300) -> install.sh (360) -> helper.sh (350) -> sudo (400).
-    // sudo's own immediate parent is helper.sh, the INNERMOST wrapper — the
-    // card should still name install.sh, the thing the user actually
-    // approved, not the implementation detail install.sh happens to run.
+    // root (300) -> install.sh (360) -> helper.sh (350) -> sudo (400): the card names install.sh, what the user
+    // approved, not the innermost wrapper.
     procs.get(400)!.ppid = 350;
     procs.set(350, {
       ppid: 360,
@@ -347,11 +335,8 @@ describe('verifyAskpassPeer: refusals', () => {
     expect(result).toEqual({ ok: false, reason: 'parent-not-sudo-basename' });
   });
 
-  // Coordinator, 2026-09-26: the real bug. sudo's own /proc/<pid>/exe and
-  // /environ are EACCES to us in reality (dumpable cleared on any
-  // privilege-elevating exec) — goodProcs() already fakes exactly that
-  // (both null for pid 400) and the WHOLE accept-path suite above already
-  // exercises this; these two are the negative side of the same redesign.
+  // The negative side: a real sudo has unreadable exe/environ (as goodProcs() fakes), so effective uid 0 is
+  // what proves it.
   it('refuses when the parent never actually reached effective uid 0', async () => {
     const procs = goodProcs();
     procs.get(400)!.uids = { real: OUR_UID, effective: OUR_UID }; // never elevated — not a genuine setuid exec
@@ -440,10 +425,7 @@ describe('verifyAskpassPeer: refusals', () => {
     expect(result).toEqual({ ok: false, reason: 'no-registered-ancestor' });
   });
 
-  // Review fix T5-6: bash.ts's foreground registerPid() is fire-and-forget
-  // async (a /proc/<pid>/stat start-time read) — a command whose very first
-  // statement is `sudo -A …` can reach verification before that read
-  // resolves. The chain must retry, not refuse a legitimate sudo outright.
+  // registerPid() is async, so `sudo -A` can reach verification first: the chain retries before refusing.
   it('accepts when the call root registers a little AFTER the ancestor walk starts, within the retry window', async () => {
     const procs = goodProcs();
     const deps = makeDeps(procs, baseFilesystem(), {
