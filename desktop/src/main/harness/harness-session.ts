@@ -65,8 +65,9 @@ const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
  *  reading changes nothing. Write and Edit stay gated. */
 const READ_ONLY_PATH_TOOLS = new Set(['Read', 'Grep', 'Glob']);
 /** Calls in one step that may run together: they change nothing and raise no card by default, so order cannot matter.
- *  Results are still recorded in the model's order. WebFetch is out: two fetches of a new site would show two cards. */
-const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch']);
+ *  Results are still recorded in the model's order. A WebFetch joins only when it needs no card (fetchNeedsNoCard):
+ *  two fetches of a new site would otherwise show two. */
+const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']);
 /** So 30 Greps do not start 30 processes. */
 const MAX_CONCURRENT_LOOKUPS = 8;
 /** Key-order-independent, so reordered keys count as one repeat. */
@@ -1681,6 +1682,8 @@ export class HarnessSession extends EventEmitter {
             for (let j = i; j < step.toolCalls.length && j - i < MAX_CONCURRENT_LOOKUPS && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
               const sig = `${step.toolCalls[j].toolName}:${stableJson(step.toolCalls[j].input)}`;
               if (seen.has(sig)) break;
+              if (step.toolCalls[j].toolName === 'WebFetch' && !(await this.fetchNeedsNoCard(step.toolCalls[j]))) break;
+              if (this.interrupted || this.abort.signal.aborted) break;   // Stop pressed during that look
               seen.add(sig);
               started.set(j, startTool(step.toolCalls[j]));
             }
@@ -2021,6 +2024,25 @@ export class HarnessSession extends EventEmitter {
     };
   }
 
+  private isApprovedSite(site: string | undefined): boolean {
+    return site !== undefined && (this.approvedSites.has(site) || (this.opts.parentApprovedSites?.().has(site) ?? false));
+  }
+
+  /** Whether this WebFetch will run without asking the person, judged before runOneTool so it may start beside the
+   *  calls around it. Any doubt answers no, which runs it in turn; runOneTool still makes the real decision. */
+  private async fetchNeedsNoCard(call: ToolCall): Promise<boolean> {
+    const tool = this.toolByName.get(call.toolName);
+    const parsed = tool && parseToolArgs(tool, call.input);
+    if (!tool || !parsed?.success || !this.opts.decide) return false;
+    const site = tool.permissionSubject(parsed.data);
+    try {
+      const d = await this.opts.decide(call.toolName, site);
+      return d.action === 'allow' || (d.action === 'ask' && !d.denyListed && this.isApprovedSite(site));
+    } catch {
+      return false; // benign: the call's own permission check runs next and reports the failure
+    }
+  }
+
   /** Run one tool call through the EXACT permission sequence (spec §2.1/§2.4):
    *  validate → doom-loop → guards → decide → (ask) → execute. Permission
    *  callbacks throw a tagged failure for the driver to finalize the group;
@@ -2165,8 +2187,7 @@ export class HarnessSession extends EventEmitter {
     // Ask first, websites: a site already approved in this chat (here, or by the parent
     // chat for a helper) turns the first-visit ask into an allow. Only an ASK is
     // softened: a deny rule the person set for the site still denies.
-    const siteApproved = call.toolName === 'WebFetch' && typeof subject === 'string'
-      && (this.approvedSites.has(subject) || (this.opts.parentApprovedSites?.().has(subject) ?? false));
+    const siteApproved = call.toolName === 'WebFetch' && this.isApprovedSite(subject);
     const configuredBase: PermissionDecision = siteApproved && decidedBase.action === 'ask' && !decidedBase.denyListed
       ? { action: 'allow', denyListed: false } : decidedBase;
     let skipUpfrontAdminPassword = isAdmin && (this.adminCommandsAllowed || configuredBase.passwordlessAdminAllowed === true);
