@@ -35,7 +35,7 @@ describe('a replayed announcement of a conversation the screen already has', () 
   });
 });
 
-// The hook itself, mounted (sync-fix3 review).
+// The hook itself, mounted.
 import { renderHook, act } from '@testing-library/react';
 import { vi, beforeEach } from 'vitest';
 import { useDropEndedSessionsOnReconnect } from '../src/renderer/state/session-list-sync';

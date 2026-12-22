@@ -1,5 +1,4 @@
-// Contract for SessionStore — native session JSONL persistence (Phase 1 Task 7).
-// Line 1 = header, lines 2+ = transcript events, per-partId delta coalescing.
+// SessionStore, native session JSONL: line 1 header, then transcript events, deltas coalesced per partId.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -163,8 +162,8 @@ describe('SessionStore', () => {
     expect((events[1] as any).data).toMatchObject({ text: 'Hello!', partId: 'p1' });
   });
 
-  // WHY persisted: a chat that ended in a provider error used to reopen looking cut off,
-  // because the error was display-only. Only the fields the red note already shows are saved.
+  // Persisted so a chat that ended in a provider error does not reopen looking cut off; only the fields the
+  // red note shows are saved.
   it('persists a session-error with only its user-facing fields (no secrets ride along)', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('session-error', {
@@ -298,15 +297,8 @@ describe('SessionStore', () => {
     expect((events[1] as any).data).toMatchObject({ text: 'keep me', partId: 'p1' });
   });
 
-  // Reproduces the LIVE defect verbatim: a manual Retry re-runs the stalled
-  // step, and the SDK's fallback partId ('text-0') means the re-run's first
-  // delta usually arrives with the SAME partId as the abandoned attempt. Before
-  // the fix, dropPart hit the display-only early return without clearing the
-  // buffer, so this same-partId delta matched the stale buffered entry and got
-  // CONCATENATED onto it — on this commit, that persisted
-  // "Now I will dispatchrecovered" to disk. The buffer must be gone by the
-  // time this delta arrives, so the new delta starts a fresh part instead of
-  // merging into the abandoned one.
+  // A manual Retry re-runs the step and the SDK's fallback partId ('text-0') repeats, so dropPart must clear
+  // the buffer or the new delta is appended to the abandoned one.
   it('a same-partId delta after dropPart persists only the new text, not the concatenation (live defect repro)', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'Now I will dispatch', partId: 'p1' }, 'a1') as any);
@@ -332,10 +324,8 @@ describe('SessionStore', () => {
   });
 
   it('never persists a toolPreparing heartbeat, and does not flush the open part', async () => {
-    // Partial tool arguments must not reach the JSONL — a resume would replay a
-    // half-written file. The filter this relies on keys off "assistant-thinking
-    // with no text and no partId", so ADDING A FIELD to that event is exactly
-    // how it would silently regress.
+    // Partial tool arguments must not reach the JSONL (a resume would replay a half-written file). The filter
+    // keys off "assistant-thinking with no text and no partId", so adding a field to that event breaks it.
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'Writing', partId: 'p1' }, 'u-1') as any);
     await store.append(HEADER.cwd, ev('assistant-thinking', {
@@ -477,11 +467,8 @@ describe('SessionStore', () => {
     expect((events[2] as any).data).toMatchObject({ text: 'more-think', partId: 'r2' });
   });
 
-  // Passthrough pin (Task 10): tool-use / tool-result are NON-delta events, so
-  // append persists them VERBATIM (no coalescing) — a resume rebuild depends on
-  // reading them back byte-for-byte, INCLUDING the Edit/MultiEdit structuredPatch
-  // hunks that the ToolCard diff view renders. This is the store half of the
-  // resume contract (rebuildHistory is the other half).
+  // tool-use / tool-result persist VERBATIM, including the structuredPatch hunks the diff view renders: a
+  // resume rebuild reads them back.
   it('round-trips a tool-use/tool-result pair through append→readEvents unchanged (incl. structuredPatch)', async () => {
     await store.create(HEADER);
     const useEvent = ev('tool-use', {
@@ -502,9 +489,7 @@ describe('SessionStore', () => {
     expect((events[1] as any).data.structuredPatch).toEqual(structuredPatch);
   });
 
-  // Clone-semantics pin (Task 7 self-review requirement): the buffered open
-  // part must be a CLONE — mutating the caller's event object after append()
-  // returns must not change what ends up on disk.
+  // The buffered open part must be a CLONE of the caller's event.
   it('buffered deltas are clones — caller mutation after append does not leak into the file', async () => {
     await store.create(HEADER);
     const delta = ev('assistant-text', { text: 'Hel', partId: 'p1' }, 'a1') as any;
@@ -517,11 +502,8 @@ describe('SessionStore', () => {
     expect((events[0] as any).data).toMatchObject({ text: 'Hello!', partId: 'p1' });
   });
 
-  // has() backs the phantom-record gate (2026-07-18): ipc-handlers asks "is this
-  // id native?" before letting a flag/note seed a conversation-store record.
-  // It must answer for PERSISTED sessions, not just live ones — a past native
-  // session opened from the Resume Browser is not live but must still be
-  // recognized, which is the case isNative()/this.live cannot answer.
+  // has() backs the phantom-record gate (is this id native before a flag or note seeds a record?), so it
+  // must find PERSISTED sessions, not only live ones.
   describe('has', () => {
     it('finds a persisted session regardless of which project it lives under', async () => {
       await store.create(HEADER);
@@ -569,11 +551,8 @@ describe('SessionStore', () => {
   });
 });
 
-// Task 3 (M2 plan) — pins the DELIBERATE divergence documented at the top of
-// slug-encoding.ts: native sessions use the FROZEN nativeStoreSlug, while the
-// CC mirror (ccProjectSlug) additionally uppercases a lowercase Windows drive
-// letter before slugifying. This is NOT a bug to unify — see that file's
-// comment for why (it would orphan existing native transcripts).
+// Native sessions use the FROZEN nativeStoreSlug; the CC mirror also uppercases a Windows drive letter.
+// Unifying them would orphan existing native transcripts (slug-encoding.ts).
 describe('native/CC slug divergence — FREEZE PIN, do not delete', () => {
   it('native uses the frozen rule; the CC mirror drive-normalizes', async () => {
     const { nativeStoreSlug, ccProjectSlug } = await import('../src/main/slug-encoding');

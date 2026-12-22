@@ -1,10 +1,5 @@
-// A page's device connection: one device in the home, at the address the
-// person allowed, and never anything on the internet.
-//
-// Home-device questions deck (2026-10-01): Q-kind "one kind for any home
-// device", Q-address "page suggests, you can change it", S-only-home "only that
-// one device, only home or Tailscale addresses", S-key-and-control "the key is
-// kept like every other saved key". Each describe block pins one of those.
+// A page's device connection: one device in the home, at the address the person allowed (only home or
+// Tailscale addresses), never anything on the internet. The key is kept like every other saved key.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -244,8 +239,7 @@ describe('reaching the device', () => {
     expect(await service.fetch('personal:home', { url: 'http://192.168.0.50:8123/api/x.png', as: 'picture' })).toMatchObject({ ok: true });
   });
 
-  // Recorded clips (spec 2026-10-04, Part 3): as:'video' answers a data: link
-  // for a <video>, and refuses anything that is not a real, small mp4.
+  // Recorded clips: as:'video' answers a data: link and refuses anything not a real, small mp4.
   describe('a recorded clip', () => {
     const URL_ = 'http://192.168.0.50:8123/api/nest/event_media/abc?authSig=x';
     /** A tiny valid-looking mp4: 4 size bytes, then 'ftyp'. */

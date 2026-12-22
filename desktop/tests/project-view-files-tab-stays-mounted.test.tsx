@@ -1,25 +1,9 @@
 // @vitest-environment jsdom
-// Pins the tab-thrash fix (perf-lab 2026-09-09): clicking Files → Conversations
-// → Files in Project View must NOT rebuild the Files tab.
-//
-// Before this, ProjectView rendered `tab === 'files' && <FilesTab …>`, so every
-// switch away unmounted the tab and every switch back re-ran the file list AND
-// dropped the main-process project watcher — whose rebuild re-walks the whole
-// project tree on the main thread. Eight rapid clicks cost 7.2-8.0 s of
-// main-process stall on a workspace-sized folder, worst single freeze 338 ms.
-//
-// Two halves, because one alone would pass while the bug is back:
-//   1. FilesTab honours `hidden` by hiding, not by unmounting or refetching.
-//   2. ProjectView actually passes it, instead of conditionally mounting.
-// WHY half 2 is not in this file (Plan B, 2026-09-16): it read ProjectView.tsx as
-// text; it is the ast-grep rule filestab-mounted-with-hidden-prop now
-// (youcoded-dev scripts/ast-grep/rules/). Half 1 is the case below.
-//
-// The redraw cases below (render-cost consolidation, 2026-09-18) pin the other
-// half of keeping it mounted: a HIDDEN tab must not redraw. It holds up to
-// 2,000 cards, and two things used to redraw all of them — every Project View
-// render (each tab click) handing it fresh inline callbacks, and its own read
-// of the app-wide file state, which changes on every file any session writes.
+// Project View keeps the Files tab mounted: unmounting it re-runs the file list and drops the project
+// watcher, whose rebuild re-walks the tree on the main thread. FilesTab hides by `hidden` without
+// refetching; the ast-grep rule filestab-mounted-with-hidden-prop holds ProjectView to passing it.
+// A HIDDEN tab must also not redraw (it holds up to 2,000 cards), whether from inline callbacks or its
+// own read of the app-wide file state.
 import React, { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
@@ -31,12 +15,8 @@ import { isRemoteMode } from '../src/renderer/platform';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 import { findByHint, queryByHint } from './helpers/hint-queries';
 
-// WHY the counter lives on useProjectWatch: FilesTab calls it unconditionally
-// at the top of its body, so every call is one render of the REAL component.
-// A counter wrapped around FilesTab from outside would sit outside its memo
-// boundary and never see a render driven by a context FilesTab reads itself —
-// the exact regression the second case guards. Nothing else Project View
-// renders calls this hook.
+// The render counter sits on useProjectWatch, which FilesTab calls once per render: a wrapper outside
+// its memo would miss renders driven by context FilesTab reads itself.
 const probe = vi.hoisted(() => ({ filesTabRenders: 0 }));
 vi.mock('../src/renderer/hooks/useProjectWatch', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/renderer/hooks/useProjectWatch')>();
@@ -52,8 +32,7 @@ vi.mock('../src/renderer/hooks/useProjectWatch', async (importOriginal) => {
 vi.mock('../src/renderer/components/ScreenBand', () => ({ ScreenBand: () => null }));
 
 const listAllFiles = vi.fn();
-// Folder browsing reads one folder at a time (artifacts:list-folder, Stage 1
-// 2026-09-18); the whole-project list is only fetched for a search.
+// Folder browsing reads one folder at a time (artifacts:list-folder); the whole list is only for search.
 const listFolder = vi.fn();
 
 const FILES = [

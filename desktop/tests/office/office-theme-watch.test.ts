@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// v0.1.39 (Destin: "scrollbars still aren't updating consistently" after theme switches): the
-// editor is told about a theme change by watchOfficeTheme. It used to notice only a change of the
-// colours a Page uses, so a change of the scrollbar colours, the wallpaper or the glass settings
-// alone never reached the editor.
+// watchOfficeTheme must tell the editor about every theme change, including one that alters only
+// scrollbar colours, wallpaper or glass settings.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { watchOfficeTheme } from '../../src/renderer/components/office/office-theme';
 

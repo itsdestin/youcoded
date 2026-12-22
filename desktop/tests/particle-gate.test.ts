@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Particles move only while the window is on screen and (desktop) the one in use — Destin's option A, 2026-11-30.
+// Particles move only while the window is on screen and (desktop) the one in use.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { watchParticleGate } from '../src/renderer/components/particle-gate';
 

@@ -1,6 +1,5 @@
-// phone-abilities.test.ts — the phone abilities Destin approved on 2026-09-30 / 2026-09-11 (one-core R6-1).
-// Each one was a refusal; each test shows the refusal is GONE (the handler runs for a phone). tests/phone-open-set.test.ts pins that
-// nothing ELSE opened. The instruction-file read gets the most care: it reads a file off the computer, so the phone deny list applies.
+// Phone abilities that are open to a phone (the handler runs for it); tests/phone-open-set.test.ts pins
+// that nothing ELSE is. The instruction-file read reads off the computer, so the phone deny list applies.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -49,7 +48,7 @@ describe('the theme marketplace from a phone: browse, install, remove, update an
     expect(out.payload).toEqual({ prUrl: 'https://x/pr/1', prNumber: 1 });
     expect(t.publishTheme).toHaveBeenCalledTimes(1);
     expect(t.publishTheme.mock.calls[0]).toEqual(['golden']);
-    // The state read the Publish sheet needs (already open for review, published, ready) answers too, so the phone shows what the computer shows.
+    // The Publish sheet's state read answers too, so the phone shows what the computer shows.
     expect(await phone('theme-marketplace:resolve-publish-state', { slug: 'golden' })).toEqual({ reply: true, payload: { kind: 'draft' } });
   });
   it('the real provider refuses every slug that is not a plain name, and a theme that is not already on the computer, for a publish from a phone', async () => {
@@ -238,7 +237,7 @@ describe('the instruction-file read for a phone (answer 9), under the R3-SEC pho
     it('only a regular file up to 1 MB: a named pipe and an oversize file are refused', async () => {
       const big = tmp(); mkSkill(big, 'mine', 'x'.repeat(1024 * 1024 + 1));
       expect(((await ask('skill', ctxFor({ s1: big }), 's1', 'mine')) as any).payload).toEqual({ error: 'too-large' });
-      // A named pipe: the computer's skill scan no longer opens it (it used to hang here), and the phone's own read refuses it.
+      // A named pipe: the skill scan must not open it (it would hang), and the phone's read refuses it.
       if (process.platform !== 'win32') {
         const pdir = tmp(); const psd = mkSkill(pdir);
         fs.rmSync(path.join(psd, 'SKILL.md'));

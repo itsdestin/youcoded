@@ -1,12 +1,6 @@
-// A page's LIVE connection to its home device (spec 2026-10-04, Part 1), main side.
-//
-// Two kinds of test, on purpose:
-//   · a real `ws` server stands in for the device (greeting, redaction, deny
-//     check, the login-refused answer), with real timers and no sleeps — each
-//     test waits for the thing it is about;
-//   · a scripted fake socket under FAKE timers for everything about time
-//     (reconnect schedule, the 10-minute give-up, lease, flood window, races),
-//     so no test waits in real time.
+// A page's LIVE connection to its home device, main side. A real `ws` server with real timers covers
+// protocol behaviour; a scripted fake socket under FAKE timers covers everything about time (reconnect,
+// give-up, lease, flood, races), so no test waits in real time.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import net, { type AddressInfo } from 'node:net';

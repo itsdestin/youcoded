@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Recordings (card 267 task 10, review 2026-12-13 item 6): a long recording must not stay in memory after it is sent.
+// A long recording must not stay in memory after it is sent.
 import { describe, it, expect } from 'vitest';
 import { rememberRecording, recentRecording } from '../src/renderer/recording/recent';
 

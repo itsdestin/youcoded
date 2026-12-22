@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Task 12: the note box's 2,000-character cap. The box gave no indication of
- * the limit until the send actually failed — this pins the honest counter
- * (reads the real length at every length, including past the cap) and the
- * disabled Send that gates it, plus that a backend refusal's error text is
- * shown verbatim (never paraphrased).
- */
+* The note box's 2,000-character cap: an honest counter, a disabled Send, and a backend refusal shown verbatim.
+*/
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -64,13 +60,7 @@ describe('SpecialistActions — note cap', () => {
     expect(err.textContent).toBe('The helper already finished — nothing to steer.');
   });
 
-  // The button's `disabled` attribute is what makes the cap VISIBLE, but it
-  // isn't what makes the cap TRUE — pressing Enter in the textarea bypassed
-  // it entirely (Enter's handler called send() unconditionally), so a user
-  // who pastes an over-cap note, sees the disabled button, and then presses
-  // Enter anyway (the natural instinct in a text box) still fired the
-  // request. These pin that send() itself refuses an over-cap note no
-  // matter how it's triggered.
+  // `disabled` only makes the cap visible; Enter in the textarea must not bypass it, so send() itself refuses.
   it('Enter on an over-cap note does not call the backend', () => {
     const steer = vi.fn();
     (window as any).claude = { specialists: { steer, interrupt: vi.fn() } };

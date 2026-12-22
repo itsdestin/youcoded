@@ -5,14 +5,10 @@ import { parseInkSelect, menuToButtons } from '../src/shared/ink-select-parser';
 import { sendPromptInput, answerPrompt, PROMPT_SUBMIT_DELAY_MS } from '../src/renderer/state/prompt-input';
 
 /**
- * The whole chain: PTY screen text → parsed menu → buttons → bytes on the PTY.
- *
- * This is where the 2026-07-26 bug lived end to end. The old buttons carried
- * `UP×(n+2) + DOWN×index + \r` as ONE write, and CC discards arrows that share a
- * write with the Enter — so whichever button the user clicked, the bytes that
- * landed were "confirm the highlighted option". On Resume Session that is option
- * 1, which runs /compact: every option compacted the session.
- */
+* The whole chain: PTY screen → parsed menu → buttons → bytes on the PTY. Arrows that share a write
+* with Enter are discarded by Claude Code, which would confirm the highlighted option (on Resume
+* Session, compacting).
+*/
 describe('prompt selection → PTY', () => {
   const RESUME_SCREEN = `Resume Session
 
@@ -60,11 +56,8 @@ Enter to confirm`;
   });
 
   it('still picks the right option after the menu re-renders with the cursor moved', () => {
-    // usePromptDetector does not re-emit SHOW_PROMPT when the menu id is
-    // unchanged, so the card can be holding buttons built from an EARLIER parse
-    // whose cursor position is now stale. The digit doesn't reference the cursor,
-    // so staleness stops mattering — this is what the old anchor trick was for,
-    // and it never actually worked.
+    // The menu id can be unchanged while the cursor position in an earlier parse is stale; a digit does not
+    // depend on the cursor.
     const before = parseInkSelect(RESUME_SCREEN);
     const after = parseInkSelect(`Resume Session
 

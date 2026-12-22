@@ -1,8 +1,5 @@
-// Review B1 (2026-09-23): pins the WIRING in social-handlers.ts that releases
-// the presence suspend latch — the input-type filter on webContents
-// 'input-event' and the poller's wakeEvidence() call. The pure pieces are
-// pinned in presence-socket.test.ts; this drives the real start-up with a
-// fake Electron (no windows, no network, no real sleep).
+// The WIRING that releases the presence suspend latch (input-event filter, poller wakeEvidence) through the
+// real start-up with a fake Electron; the pure pieces are in presence-socket.test.ts.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 
@@ -45,7 +42,7 @@ describe('presence suspend latch — social-handlers wiring', () => {
     vi.setSystemTime(1_000_000_000);
     for (const f of Object.values(h.sock)) (f as ReturnType<typeof vi.fn>).mockClear?.();
     startSocial({ getToken: () => 'tok' } as never);
-    // WHY the operations (2026-10-01 one-core R3-8): social:presence-connect is a channel-table entry that calls this.
+    // social:presence-connect is a channel-table entry that calls this.
     getSocialOps()!.presenceConnect();
     h.powerMonitor.emit('suspend');
     expect(h.sock.setSuspended).toHaveBeenLastCalledWith(true);

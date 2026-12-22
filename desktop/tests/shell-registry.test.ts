@@ -58,8 +58,7 @@ describe('formatElapsed / stateText / formatFinishedNotice', () => {
     expect(stripSentinelLines('plain')).toBe('plain');
   });
   it('normalizeNewlines turns a redrawing progress bar into lines, and leaves CRLF alone', () => {
-    // A \r-redrawn progress bar is ONE endless line otherwise — the ring never
-    // trims it and `partial` grows without bound (review 2026-08-28).
+    // A \r-redrawn progress bar must not be one endless line that grows `partial` without bound.
     expect(normalizeNewlines('10%\r50%\r100%\n')).toBe('10%\n50%\n100%\n');
     expect(normalizeNewlines('a\r\nb\r\n')).toBe('a\nb\n');
   });
@@ -150,9 +149,7 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
   });
 
   it('read: two reads of one shell at once never hand out the same output twice (B8)', async () => {
-    // WHY: read() is async since 2026-09-24 (blocking-calls B8). A parallel
-    // tool batch can issue two BashOutput calls for one shell; unserialized,
-    // both would read from the same cursor and the model would see it twice.
+    // read() is async: two parallel BashOutput calls must not read from the same cursor.
     const r = reg.start(startSpec('echo alpha; echo beta', dir));
     if (!r.ok) throw new Error('start failed');
     await r.run.exited;
@@ -247,10 +244,8 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
   });
 
   it("an adopted run's seeded head is ANSI-stripped like everything that follows it", async () => {
-    // bash.ts keeps headBuf RAW and strips only at write time (bash.ts's own
-    // spill does `stripAnsi(headBuf)`), so the registry must strip it too —
-    // otherwise the first half of a handed-off log is colour codes and the
-    // second half is clean, and BashOutput hands the model `\x1b[1m\x1b[30m RUN`.
+    // bash.ts keeps headBuf raw and strips at write time, so the registry strips too or half the log has colour
+    // codes.
     const child = spawnDetached('/bin/bash', ['-c', 'echo tail-part'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
     const run = reg.adopt({ toolUseId: 'tu-a', command: 'x', cwd: dir, child, startedAt: Date.now(), seedLog: '\x1b[1mBOLD\x1b[0m head\n', recent: '', logPath: null, logStream: null, captureEnv: false });
     await run.exited;
@@ -305,10 +300,8 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
   });
 
   it('a grandchild holding stdout open cannot hold the run open past the grace', async () => {
-    // `sleep 30 &` inherits the pipe; with a pure `close` settle the run would
-    // wait the full 30 s for it. WHY no clock assertion (test-suite-hygiene: never
-    // wall clock): the proof is that the run settled while the grandchild that
-    // holds the pipe is STILL alive — only the EXIT_DRAIN_GRACE_MS timer can do that.
+    // `sleep 30 &` inherits the pipe. The proof is that the run settles while that grandchild is still alive,
+    // which only the EXIT_DRAIN_GRACE_MS timer can do (no clock assertion).
     const r = reg.start(startSpec('sleep 30 & echo $!; echo done', dir, 'tu-grace'));
     if (!r.ok) throw new Error('start failed');
     await r.run.exited;
@@ -345,11 +338,7 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
   });
 });
 
-// admin-password design §2.3/§5/§6/§7, §11 task 5. `runningCalls` here is a
-// REAL RunningCalls instance (register()/onExit() call concrete methods on
-// it), but `recordSudoPath` is never called — so `forgetOnCallExit`'s own
-// `-K` branch always early-returns and no real `sudo` is ever invoked by
-// this suite (CI runs it on Windows/macOS too).
+// Admin-password wiring with a REAL RunningCalls; recordSudoPath is never called, so no real `sudo` runs.
 describe.skipIf(!posix)('ShellRegistry — admin-password wiring', () => {
   let dir: string;
   let rc: RunningCalls;
@@ -383,10 +372,8 @@ describe.skipIf(!posix)('ShellRegistry — admin-password wiring', () => {
     expect(wipeUpfront).toHaveBeenCalledWith('tu-1');
   });
 
-  // Review fix T5-4: admin must come ONLY from acceptance (markAdmin), never
-  // from a bare delivery — a delivered-but-wrong password is still "granted"
-  // in RunningCalls' own bookkeeping, and seeding from that would show
-  // "Running as admin" before sudo ever actually took the password.
+  // Admin comes ONLY from acceptance (markAdmin), never bare delivery: a wrong password is still "granted" in
+  // RunningCalls.
   it('seeds admin: true at registration when the password was already ACCEPTED (the up-front-then-background race)', async () => {
     reg = new ShellRegistry(`t-${path.basename(dir)}`, { runningCalls: rc });
     reg.markAdmin('tu-1'); // acceptance arrives BEFORE the run is registered
@@ -405,10 +392,8 @@ describe.skipIf(!posix)('ShellRegistry — admin-password wiring', () => {
     await reg.kill(r.run.shellId, 'user', { graceMs: 0 });
   });
 
-  // F2 (code review): the common case (a plain foreground admin command)
-  // never registers a ShellRun at all, so onExit's own clear never runs for
-  // it — clearAccepted() is the ONLY thing that removes that entry, and
-  // tools/bash.ts calls it directly on its own foreground exit path.
+  // A plain foreground admin command never registers a run, so clearAccepted() (called by tools/bash.ts) is
+  // the only thing that removes its entry.
   it('clearAccepted() removes an acceptance directly, for a call that never reaches ShellRegistry at all', async () => {
     reg = new ShellRegistry(`t-${path.basename(dir)}`, { runningCalls: rc });
     reg.markAdmin('tu-1'); // simulates the "accepted" signal for a plain foreground call
@@ -492,16 +477,10 @@ describe('spill retention sweep (moved out of bash.ts so background logs are swe
   });
 });
 
-// 2026-09-16 (docs/roadmap/native-harness.md → tools): the proactive half of
-// the anti-poll rule. A run still going at the 5- and 15-minute marks is
-// announced once per mark; the host turns the event into an idle-boundary
-// notice. Marks are a test seam here so the suite does not wait five minutes.
+// A run still going at the 5 and 15 minute marks is announced once per mark. Marks are a test seam.
 describe('still-running marks (LONG_RUN_NOTICE_MS)', () => {
-  // WHY a tolerance: a mark fires from a timer armed at `startedAt`, and the elapsed
-  // it reports is a second Date.now() read. libuv rounds timers to its own tick, so a
-  // 60 ms mark can report 59 (Ubuntu CI, 2026-09-16, run 35089626563). What the
-  // assertions pin is that each mark measures from the run's OWN start, not the
-  // adopt time — a few milliseconds of clock jitter does not touch that.
+  // Timers round to their own tick, so a mark can report a few ms early; each mark measures from the run's own
+  // start.
   const JITTER_MS = 5;
   let dir: string;
   let reg: ShellRegistry;
@@ -545,10 +524,8 @@ describe('still-running marks (LONG_RUN_NOTICE_MS)', () => {
     // The exit path clears the timers — the structural guard that nothing can
     // fire later for a run that is no longer running.
     expect(r.run.longRunTimers).toHaveLength(0);
-    // WHY measured, not assumed (2026-10-09): at load average ~45 even `echo` outlived the 60 ms
-    // mark, so a mark fired WHILE it ran — correct behaviour — and "no marks" failed a full run.
-    // The promise under test is "nothing fires after exit": wait past the last mark and check
-    // no mark arrived late. When the run did finish before the first mark, none fired at all.
+    // Under load even `echo` can outlive the mark, firing it while running (correct). The promise is that
+    // nothing fires after exit.
     const atExit = marks.length;
     // settle (negative assertion): no mark may fire after exit.
     await new Promise((res) => setTimeout(res, 200));
@@ -569,7 +546,7 @@ describe('still-running marks (LONG_RUN_NOTICE_MS)', () => {
   });
 });
 
-// ---- Audit 2026-10-22 D2-D5: what a card can say after the app restarted -----
+// ---- What a card can say after the app restarted -----
 import { NativeHome } from '../src/main/native-home';
 import { ShellSidecar, readPersistedShells, type PersistedShellRun } from '../src/main/harness/shell-sidecar';
 

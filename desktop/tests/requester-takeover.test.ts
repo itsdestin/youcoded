@@ -1,19 +1,13 @@
-// Plan 2b Task 9 — pins the requester-side takeover flow (createRequesterTakeover).
-// When the user resumes a conversation another device holds, THIS device asks the
-// holder to hand off, polls the lease until it frees (or times out at MAX_MS), then
-// pulls the peer's final turn; admission during creation acquires the lease. All collaborators are
-// injected fakes; the poll loop is driven with fake timers. The flow must NEVER
-// throw (spec §3 never-block) — errors surface as {outcome:'error'}/{ok:false}.
+// The requester side of takeover: resuming a conversation another device holds asks it to hand off,
+// polls the lease until free (or times out), then pulls the final turn. The flow must NEVER throw.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRequesterTakeover } from '../src/main/conversations/takeover';
 
 // Build a deps bundle whose success-path fakes push a label into a shared order
 // log so tests can assert BOTH which steps ran and in WHAT order.
 function makeDeps(opts: {
-  // query returns these results in sequence; the last one repeats forever.
-  // `self` is the deviceId-derived "held by US" flag the lease client computes —
-  // the requester keys on it, NOT on the `device` label (which collides across
-  // installs that share a hostname).
+  // Query results in sequence, the last repeating. `self` (from deviceId) is "held by US"; the `device`
+  // label collides across installs sharing a hostname.
   queryResults: Array<{ held: boolean; device?: string; self?: boolean }>;
   takeoverThrows?: boolean;
   // Undeliverable: leaseClient.takeover resolves null (hub had no delivery
@@ -94,16 +88,8 @@ describe('createRequesterTakeover', () => {
   });
 
   it('takeover: a DIFFERENT install with the SAME device label is NOT self — the requester waits, never short-circuits', async () => {
-    // Two installs share a hostname (the dev instance + built app dogfood gate,
-    // or two same-hostname machines). The holder's label equals ours but its
-    // per-install deviceId differs, so the lease client returns self:false. The
-    // requester MUST NOT treat this as free — it polls until a genuine release,
-    // here never happening, so it times out.
-    //
-    // Regression guard: the OLD label-based check (`q.device === selfDevice`)
-    // would see device 'This-Device' === selfDevice 'This-Device' → treat it as
-    // free → syncNow/materialize/acquire immediately → outcome 'acquired'. This
-    // test asserts the opposite, so it FAILS against the old label-based code.
+    // Two installs sharing a hostname: same label, different deviceId, so self:false. The requester must
+    // not treat it as free; it polls until a release that never comes and times out.
     const deps = makeDeps({ queryResults: [{ held: true, device: 'This-Device', self: false }] });
     const flow = createRequesterTakeover(deps as any);
     const p = flow.takeover('c1');
@@ -184,12 +170,7 @@ describe('createRequesterTakeover', () => {
   });
 
   it('takeover: materializeOne is NOT called until the syncNow promise RESOLVES (mirror-before-pull)', async () => {
-    // §3.2 regression guard. The requester pulls the peer's final turn via
-    // materializeOne right after syncNow. If syncNow is fire-and-forget (resolves
-    // before the git push/pull actually runs), materialize grabs the STALE copy —
-    // the lost-turns bug. The flow must AWAIT the injected syncNow before calling
-    // materializeOne. Today's real syncNow is syncSpacesSyncNowAwaited (resolves only
-    // after the push lands); this test pins that the flow honors the promise.
+    // The flow must AWAIT syncNow before materializeOne, or it copies the stale transcript and loses turns.
     const deps = makeDeps({ queryResults: [{ held: false }] });
     let releaseSync!: () => void;
     const syncGate = new Promise<void>((r) => { releaseSync = r; });

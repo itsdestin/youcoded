@@ -3,19 +3,10 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative, sep } from 'path';
 
-// Guard: the retired `youcoded-core` plugin name must not creep back into app code.
-//
-// WHY. youcoded-core was archived 2026-09-20 and the app's last live uses were
-// retired in session/retire-youcoded-core. What remains falls in two groups,
-// each pinned below with a hit COUNT per file (so a new use in an allowed file
-// still fails):
-//   - KEEPERS: code that cleans up after the old plugin on users who still have
-//     it (legacy-cleanup, the hook pruner) and history comments that explain it.
-//   - THEME VOCABULARY: `source: 'youcoded-core'` means "built-in theme". The
-//     live theme registries stamp that value and already-installed apps filter
-//     on it, so it can never be renamed from the app side.
-// Raw text is scanned on purpose (comments included): a stale comment naming
-// the plugin is also drift. To add a row you must give a reason.
+// The archived `youcoded-core` plugin name must not creep back into app code. Allowed, with a hit
+// count per file: cleanup of the old plugin on users' machines, and `source: 'youcoded-core'`, which
+// means "built-in theme" in the live registries and installed apps, so it cannot be renamed. Comments
+// are scanned too. A new row needs a reason.
 
 const DESKTOP = join(__dirname, '..');
 const ROOTS = [

@@ -1,8 +1,6 @@
-// The session, session-naming and transcript channels that moved into the channel table (one-core R3-4).
-// The generic checks in channel-table-families.test.ts already prove every entry runs ONE handler for both
-// doors and that no hand-written copy is left behind; the meta / browse / create behaviour is pinned in
-// remote-server.test.ts and ipc-handlers.test.ts. This file pins what those cannot see: who may call
-// what, the two hot channels, and the places the two doors legitimately differ.
+// The session, naming and transcript channels in the channel table: who may call what, the two hot
+// channels and where the two doors differ. One-handler checks are in channel-table-families.test.ts;
+// meta/browse/create behaviour in remote-server.test.ts and ipc-handlers.test.ts.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, registerDesktopChannels, serveRemoteChannel } from '../src/main/ipc/channel-table';
@@ -61,7 +59,7 @@ describe('session channels: what is in the table and who may call it', () => {
     const def = findChannel('session:set-flag')!;
     expect(def.desktopOnly).toBeFalsy();
     expect(def.remoteAllowed).not.toBe(false);
-    // An unknown flag name reaches the handler's own check, which the refusal used to hide.
+    // An unknown flag name must reach the handler's own check.
     bindSessionOps({ sessionIdMap: new Map(), nativeHost: { isNativeSessionId: () => false } } as any);
     const out: any = await serveRemoteChannel(def, { sessionId: 's', flag: 'bogus', value: true }, phoneCtx);
     expect(out.payload).toEqual({ ok: false, error: 'unknown flag: bogus' });
@@ -225,9 +223,8 @@ describe('a phone-side guard is table policy, not a check buried in a handler', 
   });
 });
 
-// WHY (2026-09-30 one-core R3-5, review F4): the phone's socket opens before registerIpcHandlers binds the
-// session operations. A call that arrives in that window waits for the bind and then runs, instead of being
-// answered "Sessions are not ready yet"; with no bind it ends in that same plain sentence.
+// A phone's call arriving before the session operations are bound waits for the bind, ending in "Sessions
+// are not ready yet" if it never comes.
 describe('a phone call that arrives before the sessions are bound waits for them', () => {
   it('runs once the bind lands, with the real answer', async () => {
     vi.useFakeTimers();
@@ -238,8 +235,7 @@ describe('a phone call that arrives before the sessions are bound waits for them
       expect(await out).toEqual({ reply: true, payload: [{ id: 'a' }] });
     } finally { vi.useRealTimers(); }
   });
-  // WHY (2026-09-30 one-core R3-6, R3-5 review): a request queued during the boot wait whose phone has
-  // disconnected by the time the bind lands must NOT run (a create would make a session nobody asked for).
+  // A request whose phone disconnected during that wait must NOT run.
   it('skips a queued request whose phone disconnected during the wait, and still runs one whose phone stayed', async () => {
     vi.useFakeTimers();
     try {

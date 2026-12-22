@@ -1,8 +1,7 @@
-// Where does a here-document, a quote or a `$( )` end? The permission checks guess; bash knows (2026-12-17). Each round of fixes
-// found another everyday shape where the guess was wrong and a line bash really runs went unjudged: a commit message that says
-// "case", then a note with an apostrophe. Here bash itself is the judge: generated commands of many lines, where the only command
-// on each line that matters is a harmless `echo MARK_n`. Bash runs them in an empty folder; every marker it prints must be a command
-// the checks have seen. Only `echo`, `cat` and `true` ever run.
+// Where a here-document, quote or `$( )` ends is guessed by the permission checks and known by bash,
+// so bash is the judge: generated multi-line commands where each line's only command is
+// `echo MARK_n`, run in an empty folder; every marker printed must be a command the checks saw. Only
+// `echo`, `cat` and `true` ever run.
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

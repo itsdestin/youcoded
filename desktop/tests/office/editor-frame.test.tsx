@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// EditorFrame's opening half (Task 5 fix round 1): what it says when main refuses, and that a
-// frame gone before main answered still hands its share of the document back.
+// EditorFrame's opening half: what it says when main refuses, and that a frame gone before main
+// answered still hands its share of the document back.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { EditorFrame } from '../../src/renderer/components/office/EditorFrame';

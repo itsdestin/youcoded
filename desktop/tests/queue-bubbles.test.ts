@@ -1,6 +1,5 @@
-// Destin, 2026-12-13 (v1.3.4): "sometimes after sending a message, it just disappears entirely for a few seconds before eventually
-// showing back up in the queue or sent". A strip row left the moment Claude Code took the message, and the chat drew nothing until
-// Claude Code recorded it. These pin the hand-over: the row becomes a waiting chat bubble at once (state/queue-bubbles.ts).
+// A message must not vanish between the queue strip and the transcript: the strip row becomes a waiting
+// chat bubble at once (state/queue-bubbles.ts).
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatState, ChatAction } from '../src/renderer/state/chat-types';

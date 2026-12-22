@@ -20,7 +20,7 @@ const KEY = 'chat-1111';
 const dirOf = async (key = KEY) => path.join(await fs.realpath(home), '.youcoded', 'recordings', key);
 const save = (over: Record<string, unknown> = {}) => saveRecording({ chatKey: KEY, homeDir: home, wav: wav(2), now: () => when, ...over } as any);
 
-// Owner, 2026-12-19: recordings live in the app's own folder, hidden from the project, deleted with the chat.
+// Recordings live in the app's own folder, hidden from the project, deleted with the chat.
 describe('saveRecording', () => {
   it('writes the file into the chat\'s own folder under the app\'s data (not the project) and says its name and length', async () => {
     const r = await save();
@@ -69,7 +69,7 @@ describe('saveRecording', () => {
   });
 });
 
-// Review 2026-12-13, item 9: a folder that is a link to somewhere else must not become a way to write outside the app's folder.
+// A folder that links elsewhere must not become a way to write outside the app's folder.
 describe('the chat\'s recordings folder', () => {
   it('is refused when it is a link', async () => {
     const elsewhere = path.join(root, 'elsewhere'); await fs.mkdir(elsewhere);
@@ -106,7 +106,7 @@ describe('deleteRecording', () => {
     expect(await fs.readFile(target, 'utf8')).toBe('x');
     expect((await deleteRecording({ chatKeys: [], homeDir: home, filePath: link })).ok).toBe(false);
   });
-  // Review 2026-12-19: a Claude Code chat recorded before its conversation id was known has a folder named for the session; later ones use the conversation id.
+  // A chat recorded before its conversation id was known has a folder named for the session.
   it('removes a recording from the folder it is really in, as long as that folder is one of this chat\'s keys (early session-id folder, then the conversation id)', async () => {
     const early = await save({ chatKey: 'session-aaaa' });
     const later = await save({ chatKey: 'claude-bbbb' });

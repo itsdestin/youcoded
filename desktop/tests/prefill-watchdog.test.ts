@@ -1,17 +1,5 @@
-// REGRESSION: a healthy local model declared dead while it was still reading the prompt.
-//
-// Found by Destin dogfooding 2026-07-26. Asking Qwen3.6-35B to summarize
-// ROADMAP.md fed it a ~25k-token prompt; llama.cpp was still doing prefill when
-// the streaming watchdog's 60s + 15s window expired, and the turn died with
-// "The model stopped responding — no data received for 75 seconds."
-//
-// The model had never STARTED responding. Time-to-first-token and a mid-stream
-// gap are different events with different normal durations, and the watchdog
-// treated them identically. Prefill on a local model scales with prompt size and
-// legitimately runs to minutes; a 60s gap AFTER tokens start really is a stall.
-//
-// Latent on master — Plan C doesn't touch the watchdog. Local models simply
-// violate the timing assumptions it was tuned to (fast cloud providers).
+// A local model still reading a long prompt is not stalled: time-to-first-token scales with prompt
+// size and runs to minutes, while a long gap AFTER tokens start is a real stall.
 import { describe, it, expect } from 'vitest';
 import { prefillBudgetMs, StreamStallError } from '../src/main/harness/step-stream';
 
@@ -24,13 +12,8 @@ describe('prefillBudgetMs — time-to-first-token scales with the prompt', () =>
   });
 
   it('the floor covers a large MODEL LOAD, which is silent and precedes prefill', () => {
-    // Raised 90s -> 240s on 2026-07-26: llama-server loads the model on the first
-    // request and a 122B Q4 is tens of gigabytes off disk. Nothing in the harness
-    // knows about residency, so that whole window counts against this budget and
-    // Destin tripped the watchdog while the model was still loading.
-    //
-    // A generous floor costs little now that any prefill PROGRESS re-arms the
-    // clock: the only genuinely silent window left is the load itself.
+    // The floor is generous because llama-server loads the model (tens of GB) on the first request, which
+    // counts against this budget; any prefill progress re-arms the clock.
     expect(prefillBudgetMs(0)).toBe(240_000);
     expect(prefillBudgetMs(500)).toBeLessThan(5 * 60_000);
   });
@@ -53,10 +36,7 @@ describe('prefillBudgetMs — time-to-first-token scales with the prompt', () =>
   });
 });
 
-// ---------------------------------------------------------------------------
-// Behavioral: the two silences must be judged by DIFFERENT budgets, and the
-// error must name which one actually happened.
-// ---------------------------------------------------------------------------
+// ── The two silences get DIFFERENT budgets, and the error names which happened ──
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { ASSISTANT_PRESET } from '../src/shared/harness-manifest';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -97,14 +77,10 @@ function slowFirstChunk(delayMs: number, thenEmit: boolean) {
 }
 
 describe('prefill vs mid-stream silence', () => {
-  // SCOPE NOTE: these two exercise the wiring end-to-end but do NOT discriminate
-  // which budget was applied — the AI SDK's own inter-part gaps are hundreds of
-  // milliseconds, so a budget small enough to tell them apart makes the test
-  // flaky rather than sharper. The SIZING is pinned by the prefillBudgetMs unit
-  // tests above and the phase wording by the StreamStallError tests below; these
-  // guard that a slow first token still completes and still announces itself.
+  // These check the wiring but cannot tell which budget applied (that would be flaky); sizing is pinned
+  // by the prefillBudgetMs tests above.
   it('a slow first token inside the prefill budget completes normally', async () => {
-    // The whole point: this exact shape used to die at 75s.
+    // A slow first token inside the prefill budget.
     const s = new HarnessSession(
       { ...OPTS, prefillWarningMs: 2_000, stallWarningMs: 5_000, stallCountdownMs: 5_000, retryDelays: [] } as any,
       async () => slowFirstChunk(700, true) as any,
@@ -119,10 +95,7 @@ describe('prefill vs mid-stream silence', () => {
   });
 
   it('announces prompt processing BEFORE the first token, so the UI can say so', async () => {
-    // Needs a prompt over the notice threshold — the point of the notice is a wait
-    // long enough to look like a hang, so a tiny prompt deliberately stays silent
-    // (see the "small prompt" case below). And a LOCAL profile: the notice is
-    // local-only (see the cloud case below).
+    // The notice needs a prompt over the threshold and a LOCAL profile.
     const s = new HarnessSession(
       { ...OPTS, profile: LOCAL_PROFILE, systemPrompt: 'S'.repeat(20_000), prefillWarningMs: 2_000, stallWarningMs: 5_000, stallCountdownMs: 5_000, retryDelays: [] } as any,
       async () => slowFirstChunk(700, true) as any,
@@ -137,13 +110,8 @@ describe('prefill vs mid-stream silence', () => {
     expect((prefill!.data as any).promptProcessing.promptTokens).toBeGreaterThan(0);
   });
 
-  // REGRESSION (Destin, 2026-08-16): the notice shipped on EVERY provider. A
-  // cloud/OpenRouter turn big enough to clear the token threshold rendered
-  // "Reading your prompt — N tokens" in place of the ordinary spinner, which is
-  // both noise and a half-truth: the whole affordance exists because llama.cpp
-  // prefill on the user's own hardware is a minutes-long silent wait, and only
-  // the local engine ever reports real progress to upgrade it with. A hosted
-  // model's time-to-first-token is seconds — nothing to explain.
+  // The notice is local-only: only llama.cpp has a minutes-long silent prefill; a hosted model's first
+  // token takes seconds.
   it('stays silent on a CLOUD profile however large the prompt', async () => {
     const s = new HarnessSession(
       { ...OPTS, profile: CLOUD_PROFILE, systemPrompt: 'S'.repeat(20_000), prefillWarningMs: 2_000, stallWarningMs: 5_000, stallCountdownMs: 5_000, retryDelays: [] } as any,
@@ -175,10 +143,7 @@ describe('prefill vs mid-stream silence', () => {
   });
 
   it('names the PREFILL phase honestly — a model that never started has not "stopped"', () => {
-    // Deterministic wording guard. The full end-to-end variant was dropped: it
-    // needed a provider that hangs forever, which makes the test itself hang
-    // rather than proving anything extra. The phase plumbing is exercised by the
-    // two cases above; this pins the copy the user actually reads.
+    // Pins the wording the user reads (an end-to-end version would need a provider that hangs forever).
     const prefill = new StreamStallError(600_000, 'prefill', 25_000);
     expect(prefill.message).not.toContain('stopped responding');
     expect(prefill.message).toContain("didn't begin responding");

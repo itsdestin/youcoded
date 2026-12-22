@@ -58,8 +58,7 @@ describe('seedCleanupPeriodInto', () => {
     expect(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).cleanupPeriodDays).toBe(7);
   });
 
-  // This file's old refusal became, on 2026-09-17, the shared rule in
-  // claude-settings.ts: back the corrupt file up beside itself, then write.
+  // A corrupt settings.json is backed up beside itself, then written (claude-settings.ts).
   it('backs up a corrupt settings.json beside itself and seeds a fresh one', async () => {
     fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
     fs.writeFileSync(settingsPath(), '{ not json');

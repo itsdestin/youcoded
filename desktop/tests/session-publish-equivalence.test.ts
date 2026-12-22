@@ -1,12 +1,7 @@
-// Equivalence: every session-scoped push that used to be a `sendForSession` + `remoteServer.broadcast` PAIR still
-// reaches exactly the same audiences with exactly the same payload now that it is one `publish` call (one-core R5-1).
-//
-// WHY behavioural and not a text scan: the test boots the real registerIpcHandlers with a REAL WindowRegistry (an owner,
-// a buddy subscriber, an unrelated window, a primary window) and a recording phone server, fires each family's real source
-// event, and reads what each window and the phone server were told. The expectations are the OLD pair's behaviour written
-// out: owner + subscriber get `(channel, ...args)`, nobody else does, the primary window only when the session has no
-// audience, and a phone gets exactly one `{type, payload}`. The first describe holds nothing about the record, so the same
-// assertions run unchanged against the r5-pre tree (the run is quoted in the R5-1 report).
+// Every session-scoped push reaches the same audiences with the same payload through `publish`: owner and
+// subscribers get `(channel, ...args)`, the primary window only when there is no audience, a phone exactly
+// one `{type, payload}`. Behavioural: real registerIpcHandlers, real WindowRegistry, recording phone
+// server.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'events';
 
@@ -119,7 +114,7 @@ interface Family {
   payload: any;
   windowArgs?: (payload: any) => any[];
   phonePayload?: (payload: any) => any;
-  /** Not a session's event stream: every phone gets it un-numbered and the record never holds it (one-core R5-3). */
+  /** Not a session's event stream: every phone gets it un-numbered and the record never holds it. */
   conversationLevel?: boolean;
 }
 
@@ -154,8 +149,7 @@ const FAMILIES: Family[] = [
     name: 'session meta changed', channel: IPC.SESSION_META_CHANGED, payload: { flag: 'tag:t1', value: true },
     fire: (w, p) => w.outbox.sessionMeta(SID, p),
     windowArgs: (p) => [SID, p], phonePayload: (p) => ({ sessionId: SID, ...p }),
-    // WHY (one-core R5-3): keyed by the conversation's Claude id, which no phone watches, so it goes to EVERY phone, un-numbered, and the
-    // session's record never holds it. Pinned by the per-session delivery test below.
+    // Keyed by the Claude id no phone watches, so it goes to every phone, un-numbered and unrecorded. Pinned by the per-session delivery test below.
     conversationLevel: true,
   },
 ];
@@ -178,7 +172,7 @@ describe('publish delivers what each sendForSession + broadcast pair delivered',
 
       it('reaches every phone once, as {type, payload} numbered with the record\'s {epoch, seq}', () => {
         f.fire(w, f.payload);
-        // WHY the numbers (one-core R5-2): publish numbers the event first, so a phone can say where it got to and be sent what it missed.
+        // publish numbers the event, so a phone can say where it got to and get what it missed.
         const message = { type: f.channel, payload: f.phonePayload ? f.phonePayload(f.payload) : f.payload };
         expect(phoneOf(w, f.channel)).toEqual([f.conversationLevel ? message : { ...message, epoch: expect.any(String), seq: 1 }]);
       });

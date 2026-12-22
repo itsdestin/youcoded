@@ -1,6 +1,5 @@
-// The device profile in a page's manifest (spec 2026-10-04) and the check on
-// every page-written socket message: profile cleaning, the fingerprint, the
-// deny list, and the one-shot exchange refusing a denied message.
+// The device profile in a page's manifest and the check on every page-written socket message:
+// cleaning, fingerprint, deny list, and the one-shot exchange refusing a denied message.
 import { describe, it, expect } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'node:net';

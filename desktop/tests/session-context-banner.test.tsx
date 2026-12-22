@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// The strip above a conversation. It is the ONLY way into the panel (review-5
-// Q-1 chose "never" for opening by itself), so how pressable it is matters more
-// here than on a control with a second route to the same place.
+// The strip above a conversation is the ONLY way into the panel, so how pressable it is matters.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -16,9 +14,7 @@ const fits: SessionContext = {
 };
 
 describe('the whole row opens the panel', () => {
-  // Destin, 2026-09-10: "i want the whole row thing to be a clickable button
-  // that opens the popup." Before this, only the small Details control was
-  // pressable — on a touchscreen, most of the strip did nothing.
+  // The whole row is the button.
   it('pressing the sentence opens it, not just the corner', () => {
     const onOpen = vi.fn();
     render(<SessionContextBanner context={fits} onOpen={onOpen} />);
@@ -27,10 +23,7 @@ describe('the whole row opens the panel', () => {
   });
 
   it('is ONE control, not a control inside a control', () => {
-    // A <button> may not contain another interactive element: browsers disagree
-    // about what a nested one does, and a screen reader announces two things
-    // where there is one. So "Details" wears the look and gives up the
-    // mechanism — if anyone makes it a real <Button> again, this fails.
+    // A <button> may not contain another interactive element, so "Details" only looks like one.
     render(<SessionContextBanner context={fits} onOpen={vi.fn()} />);
     expect(screen.getAllByRole('button')).toHaveLength(1);
   });

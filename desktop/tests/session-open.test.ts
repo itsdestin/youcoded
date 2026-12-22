@@ -1,4 +1,4 @@
-// session:open (main/session-open.ts): the ONE answer every screen is filled from (one-core R5-2).
+// session:open (main/session-open.ts): the ONE answer every screen is filled from.
 import { describe, it, expect } from 'vitest';
 import { SessionRecords } from '../src/main/session-record';
 import { openSession, type NativeLive, type OpenDeps } from '../src/main/session-open';

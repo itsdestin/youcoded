@@ -1,12 +1,7 @@
-// Coverage: every session-scoped push leaves the core through `publish` (one-core R5-1).
-//
-// WHY: a missed site is a silent gap later — the record would be missing that event, and (R5-3) a phone that only
-// receives what it watches would never hear it. Three source scans, each fed by the real tree:
-//  1. every push in SESSION_SCOPED_PUSHES is sent by a `publish(...)` call, and by nothing else on the windows' side;
-//  2. every phone-side send in src/main is either `publish`, a GLOBAL push (not about one session), or a listed
-//     split-delivery exception — so a NEW push has to be classified the day it is added;
-//  3. the exceptions are real (a stale entry fails too).
-// The ast-grep rule no-paired-session-send-and-broadcast is the same invariant in executable form for a new pair of calls.
+// Every session-scoped push leaves the core through `publish`: a missed site leaves a hole in the session
+// record. Source scans: each SESSION_SCOPED_PUSHES entry is sent only by publish; every phone send is
+// publish, a global push or a listed exception; stale exceptions fail. The ast-grep rule
+// no-paired-session-send-and-broadcast covers new pairs.
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative } from 'path';

@@ -72,9 +72,8 @@ describe('SkillConfigStore theme favorites', () => {
     expect(favs.filter(s => s === 'dark')).toHaveLength(1);
   });
 
-  // WHY: a profile seeded before v1.3.1 never showed YouCoded / YouCoded Night in the
-  // favorites-only Appearance panel (Destin, 2026-10-22). They are starred once; an
-  // older built-in the user had unstarred stays unstarred, and so does a new one later.
+  // A profile seeded before YouCoded / YouCoded Night existed gets them starred once; an older built-in the
+  // user unstarred stays unstarred.
   function writeOldProfile(themeFavorites: string[]) {
     const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
     fs.mkdirSync(path.dirname(p), { recursive: true });

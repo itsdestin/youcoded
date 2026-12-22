@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// Page start session (spec 2026-10-14, §2 and §4): PageHost between a page's
-// `youcoded.startSession({ prompt, project? })` and App's new-session window.
-// What is pinned is who may ask and where the conversation starts: only this
-// page's own frame, only with an approved `session` line, only a sane message;
-// a project page starts in its own project, a personal page on the saved
-// default unless it suggests one of the person's own project folders.
+// PageHost between a page's `youcoded.startSession` and the new-session window: only this page's
+// frame, an approved `session` line and a sane message. A project page starts in its project; a
+// personal page on the saved default unless it suggests one of the person's project folders.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, waitFor, renderHook } from '@testing-library/react';
@@ -46,8 +43,7 @@ function use(doc: ReturnType<typeof pageDoc>) {
 
 beforeEach(() => {
   onStartSession = vi.fn<(req: unknown) => boolean>(() => true);
-  // The person just clicked (review F2): the host checks its own window's
-  // activation, which a click inside the frame also sets. jsdom has none.
+  // The host checks its window's user activation, which jsdom lacks.
   Object.defineProperty(window.navigator, 'userActivation', { value: { isActive: true }, configurable: true });
   use(pageDoc(PROJECT_HOME, [SESSION]));
   (window as any).claude = {
@@ -65,11 +61,8 @@ async function mount() {
   // has run (the page loaded outside act); flush effects before the page asks.
   await act(async () => {});
   const answers: unknown[] = [];
-  // WHY the frame is looked up, focused and hooked at the moment of asking, not once at mount (2026-11-09): in a
-  // full run on a busy machine this test failed with the session never opened, and passed alone. The host refuses a
-  // request unless the focus is in the page's frame at that moment, and it can draw the frame again while the page
-  // loads — a frame focused at mount is then no longer the one on screen. The click being acted out happens when
-  // the page asks, so that is when the focus is put there.
+  // Look up, focus and hook the frame at the moment of asking, not at mount: the host refuses unless
+  // focus is in the page's frame, and it can redraw the frame while the page loads (fails under load).
   const ask = (data: Record<string, unknown>, source?: unknown, clickedInPage = true) => {
     const frame = document.querySelector('iframe') as HTMLIFrameElement;
     if (clickedInPage) frame.focus();

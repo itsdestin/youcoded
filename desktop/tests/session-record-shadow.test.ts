@@ -1,21 +1,8 @@
-// Shadow compare: the facts the computer's session record folds from a session's events equal the facts the renderer's
-// chat reducer derives from the SAME events (one-core R5-1).
-//
-// WHY this exists: R5-3 will draw a phone's session dots from the record's summary instead of from every session's own
-// events. That is only safe if the record reaches the reducer's answer. Each scripted session below feeds one event at a
-// time to BOTH — the record through `note` (what publish does) and the reducer through the same translators the screens
-// use (eventToAction, hookEventToAction) — and compares after EVERY step, not just at the end.
-//
-// Compared facts: working (= isThinking), attention (= attentionState), asks waiting (= cards awaiting an answer,
-// nested helper asks included), hasHistory (= the timeline is not empty).
-//
-// Deliberately NOT mirrored (each is a renderer-only input the record cannot see in R5-1; listed so the gap is on record):
-//  - USER_PROMPT: the sending screen marks itself "working" a beat before the transcript echoes the message.
-//  - SESSION_PROCESS_EXITED ('session-died') and the stuck check: they come from the window, not from events (the record
-//    holds the relayed value separately, `reportedAttention`; R5-4 moves the check itself).
-//  - COMPACTION_PENDING: a flag only the screen that typed /compact sets. It must not change any compared fact, and the
-//    compaction cases below pin exactly that.
-//  - A kept Claude Code ask settled by Dismiss or the menu leaving the terminal (PERMISSION_CARD_RESOLVED).
+// The session record's facts (from `note`) must equal the chat reducer's (same translators the screens use)
+// after EVERY step, so a phone can draw dots from the record's summary. Compared: working, attention, asks
+// waiting, hasHistory. Deliberately not mirrored (renderer-only): USER_PROMPT, session-died and the stuck
+// check, COMPACTION_PENDING (must not change a compared fact), and a kept Claude Code ask settled by
+// Dismiss or the menu leaving (PERMISSION_CARD_RESOLVED).
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { type ChatState, type SessionChatState, type ChatAction } from '../src/renderer/state/chat-types';

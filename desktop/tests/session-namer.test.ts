@@ -44,7 +44,7 @@ const userMessage = (text: string): TranscriptEvent =>
   ({ type: 'user-message', sessionId: SID, uuid: `u${++turn}`, timestamp: '', data: { text } } as any);
 const turnComplete = (uuid?: string): TranscriptEvent =>
   ({ type: 'turn-complete', sessionId: SID, uuid: uuid ?? `t${++turn}`, timestamp: '', data: {} } as any);
-// The namer fires review() detached from the synchronous listener.
+// The namer fires review() detached from the listener.
 const settle = () => new Promise<void>((r) => setTimeout(r, 0));
 
 describe('write-to-publication interleavings', () => {
@@ -177,7 +177,7 @@ describe('the opening message', () => {
     const resumed = effectiveName(JSON.parse(JSON.stringify(h.record)) as NamingRecord, legacyTitle);
     expect(resumed).toEqual({ name: legacyTitle, manual: false });
     expect(h.record.auto).toBe('');
-    // A legacy title blocks Basic's opening placeholder, not AI's scheduled review.
+    // A legacy title blocks Basic's opening placeholder, not AI's review.
     h.namer.noteEvent(turnComplete());
     await settle();
     expect(h.generated).toHaveLength(1);
@@ -492,8 +492,7 @@ describe('the AI review schedule', () => {
   });
 
   it('counts replies that land while a slow review is still running', async () => {
-    // A fifteen-second generation used to swallow every reply inside its
-    // window, so the schedule drifted longest on the busiest conversations.
+    // Replies arriving during a slow generation must not be swallowed, or the schedule drifts.
     let release: (v: string) => void = () => {};
     let calls = 0;
     const h = harness({ generate: () => { calls += 1; return new Promise<string>((r) => { release = r; }); } });

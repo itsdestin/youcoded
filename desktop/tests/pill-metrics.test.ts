@@ -13,11 +13,8 @@ describe('expandedPillWidth', () => {
   });
 
   it('is NOT rounded up and carries no slack — the label box max-width is a ceiling, not a size', () => {
-    // Measured 2026-09-03: a 151.2px name renders a 191.2px pill (text + tail +
-    // chrome) while the box's max-width sits at 166 (ceil + tail + slack). The
-    // packer used to reserve the ceiling's arithmetic, 2-3px more than the
-    // pill takes, and a drag judged against it parked every dot 2px off — all
-    // of them nudged back on release ("they still bug out a little on release").
+    // The pill's width is text + tail + chrome, not the max-width ceiling: reserving the ceiling parks
+    // dragged dots a few px off.
     expect(expandedPillWidth('a', (t) => t.length * 6.4)).toBe(6.4 + LABEL_TAIL_PX + PILL_CHROME_PX);
     const m = pillMetrics('a', (t) => t.length * 6.4);
     const boxCeiling = labelTargetWidth({ isActive: true, packExpanded: true, nameWidth: m.nameWidth });

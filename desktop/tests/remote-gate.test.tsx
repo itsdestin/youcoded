@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// What a phone's browser shows before the app: the password screen only when a password is
-// actually needed (Destin, 2026-09-11: "password screen occasionally flickering before
-// loading back into the thing without actually needing a password").
+// What a phone's browser shows before the app: the password screen only when a password is needed, with
+// no flicker.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteGate, type RemoteGateShim } from '../src/renderer/remote-gate';
@@ -61,8 +60,7 @@ describe('RemoteGate', () => {
     try {
       const f = fakeShim({ savedKey: true });
       await mount(f);
-      // Destin, 2026-09-11: "still flashes the password screen at me on refresh". The first moments
-      // look exactly like the page's own boot spinner: no title, no words, no box.
+      // The first moments look exactly like the page's own boot spinner: no title, words or box.
       expect(screen.getByRole('status', { name: 'Connecting to your computer' })).toBeTruthy();
       expect(screen.queryByText('YouCoded Remote')).toBeNull();
       expect(passwordBox()).toBeNull();
@@ -82,8 +80,7 @@ describe('RemoteGate', () => {
     // settle (negative assertion): past the grace timer the password box must still not appear.
     await act(async () => { await new Promise((r) => setTimeout(r, 1600)); });
     expect(passwordBox()).toBeNull();
-    // WHY waited for (final review F55): the "Connecting…" line comes from a 1.5 s timer, so
-    // seeing it after a 1.6 s sleep was a guess a busy machine could outrun.
+    // The "Connecting…" line comes from a timer, so wait for it rather than sleep.
     await waitFor(() => expect(screen.getByText('Connecting to your computer…')).toBeTruthy());
     f.setState('connecting');
     f.setState('authenticating');
@@ -157,7 +154,7 @@ describe('RemoteGate', () => {
     try {
       f.refuseCredential('unsupported-version');
       expect(screen.getByText('This page needs a refresh')).toBeTruthy();
-      // No password box: a password cannot fix an old page (review P-5).
+      // No password box: a password cannot fix an old page.
       expect(passwordBox()).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Reload this tab' }));
       expect(reload).toHaveBeenCalledTimes(1);

@@ -1,10 +1,5 @@
-// Camera video played by the app (spec 2026-10-04, Part 2), main side.
-//
-// Two kinds of test, like the live socket's:
-//   · a real `ws` server stands in for Home Assistant and speaks its shape
-//     (login, then result / session / answer / candidate events for the offer);
-//   · a scripted fake socket, under FAKE timers where time matters (lease,
-//     5-minute stop, waiting limits), for everything else — so nothing sleeps.
+// Camera video, main side. A real `ws` server speaks Home Assistant's shape; a scripted fake socket
+// under FAKE timers covers lease, stop and waiting limits, so nothing sleeps.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
@@ -308,7 +303,7 @@ describe('what is let through from the device\'s answer', () => {
     ['v6 link-local', 'a=candidate:1 1 udp 1 fe80::1 50000 typ host'],
     ['v4-mapped metadata', 'a=candidate:1 1 udp 1 ::ffff:169.254.169.254 50000 typ host'],
     ['v4-mapped metadata in hex', 'a=candidate:1 1 udp 1 ::ffff:a9fe:a9fe 50000 typ host'],
-    // Other spellings of the same addresses (step 3 review, finding 1): a text compare missed all of these.
+    // Other spellings of the same addresses, which a text compare misses.
     ['v6 loopback, fully written out', 'a=candidate:1 1 udp 1 0:0:0:0:0:0:0:1 50000 typ host'],
     ['v6 loopback with leading zeros', 'a=candidate:1 1 udp 1 ::0001 50000 typ host'],
     ['v6 loopback with a zero group', 'a=candidate:1 1 udp 1 0::1 50000 typ host'],

@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// Pages read and change chats, and run programs (spec 2026-10-16): PageHost between a page's
-// `youcoded.chats.*` / `youcoded.program.run` and the app. What is pinned is who may ask and what they get:
-// only this page's own frame, only with an APPROVED line, only the chats inside the line's scope, changes only
-// with access "full", opening a chat only right after a real click, and never a word that was said in a chat.
+// PageHost between a page's `youcoded.chats.*` / `program.run` and the app: only its own frame, only
+// with an APPROVED line, only chats in its scope, changes only with access "full", opening a chat only
+// after a real click, and never a word said in a chat.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, waitFor } from '@testing-library/react';

@@ -40,8 +40,7 @@ describe('page connection wording', () => {
 
 describe('reading an address', () => {
   it('names the site that actually receives the request, not the one it reads like', () => {
-    // The whole reason this exists: a legal hostname can wear another company's
-    // name (design review 1, finding 6).
+    // A legal hostname can wear another company's name.
     expect(splitAddress('api.openweathermap.org.evil.example')).toEqual({ prefix: 'api.openweathermap.org.', site: 'evil.example' });
     expect(splitAddress('api.openweathermap.org')).toEqual({ prefix: 'api.', site: 'openweathermap.org' });
   });

@@ -15,7 +15,7 @@ describe('Project detail overlay', () => {
     const header = container.querySelector('[role="dialog"] > header')!;
     expect(header.className).toContain('project-detail-header');
     expect(header.className).not.toContain('border-b');
-    // Semibold since 2026-10-13: the shared popup title (decisions "Popup and side-panel titles").
+    // Semibold: the shared popup title.
     expect(header.querySelector('span')!.className).toContain('text-base font-semibold');
     const css = readSource(join(__dirname, '..', 'src', 'renderer', 'components', 'project-view', 'ProjectDetailOverlay.css'));
     expect(css).toMatch(/\.project-detail-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*var\(--edge-card\) 8%, var\(--edge-card\) 92%/);

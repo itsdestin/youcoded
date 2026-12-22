@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Card #134 round 4 review: real-failure + no-false-alarm tests for the notices added in the last rounds. No sleeps.
+// Real-failure and no-false-alarm tests for the notices. No sleeps.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';

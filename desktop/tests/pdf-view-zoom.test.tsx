@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// pdf.js cannot run in jsdom (getContext('2d') is null and there is no worker),
-// so the library is mocked and what we assert is the ORCHESTRATION: one render
-// task per page, cancelled before the next one starts on the same canvas.
-// Rendering twice into one canvas without cancel() is the pdf.js
-// "Cannot use the same canvas during multiple render() operations" error, and
-// the pre-existing code never called cancel() anywhere.
+// pdf.js cannot run in jsdom (no 2d context, no worker), so it is mocked and the ORCHESTRATION is
+// asserted: one render task per page, cancelled before the next starts on the same canvas (pdf.js
+// refuses two renders into one canvas).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 

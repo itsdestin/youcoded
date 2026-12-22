@@ -6,25 +6,9 @@ import '@testing-library/jest-dom/vitest';
 import { SettingRow } from '../src/renderer/components/ui/SettingRow';
 import { inScopeFiles, stripComments, readSource } from './helpers/guard-scope';
 
-// Guard for K2 — the setting row.
-//
-// Two kinds of assertion here, for two different failure modes:
-//
-//   RENDER, for the shape. K2's whole prize is that "the drawer row and the
-//   in-menu row become the same object", and that the description ALWAYS lives
-//   in the left column under the title. Those are structural claims, so they
-//   are checked against a real render.
-//
-//   ADOPTION. The way this erodes is not a bad edit to SettingRow — it is the
-//   next popup hand-rolling `<div className="flex items-center
-//   justify-between">` with a label and a <Toggle> in it, which looks fine in
-//   isolation and only shows up as a fourth type size months later. Five
-//   separate shapes got in exactly that way. WHY mostly not here (Plan B,
-//   2026-09-16): those checks are ast-grep rules in youcoded-dev's
-//   scripts/ast-grep/rules/ — no-hand-rolled-setting-row (the retired
-//   recipes), no-hand-rolled-setting-row-toggle (a Toggle outside a control
-//   slot) and no-button-styled-as-field. Only the exemption COUNTS below stay a
-//   source read.
+// The setting row. Rendering checks its shape (description always in the left column under the title).
+// Hand-rolled rows are caught by ast-grep rules (no-hand-rolled-setting-row, -setting-row-toggle,
+// no-button-styled-as-field); only the exemption COUNTS below are a source read.
 
 afterEach(cleanup);
 
@@ -35,10 +19,7 @@ function row(): HTMLElement {
 }
 
 describe('SettingRow densities', () => {
-  // Both sizes below are Destin's, from looking at rendered UI: nav is change 51
-  // (2026-07-16, "at 11px the title/subtitle gap read as too loose"), item is the
-  // Sound preset list approved 2026-07-26. The spec asked for ONE size for every
-  // row, which would have silently reverted the first of those.
+  // The two sizes are deliberate: nav rows larger than item rows.
   it('nav rows navigate: larger type and a chevron', () => {
     render(<SettingRow title="Appearance" description="Midnight" onClick={() => {}} />);
     expect(screen.getByText('Appearance').className).toContain('text-sm');
@@ -70,10 +51,7 @@ describe('SettingRow densities', () => {
 
 describe('SettingRow structure', () => {
   it('the description sits under the title, in the same column', () => {
-    // THE one rule that retires all five shapes. The five were about placement,
-    // not size: below the whole row (Sound), after the row (Buddy), as a K1
-    // section label (Session Defaults, Skip permissions), and as a stray <p>
-    // outside the container (Buddy again — two placements in ONE popup).
+    // The description goes in one place only: under the title, inside the row.
     render(<SettingRow variant="item" title="Show buddy floater" description="A small mascot" control={<span />} />);
     const title = screen.getByText('Show buddy floater');
     const desc = screen.getByText('A small mascot');
@@ -92,10 +70,7 @@ describe('SettingRow structure', () => {
   });
 
   it('a control row can take a whole-row click without double-firing', () => {
-    // This is what the <label> wrappers around the Remote access toggles bought,
-    // and what PerformancePopup hand-rolled as a closest('[role="switch"]')
-    // guard. Without the stopPropagation, clicking the toggle would fire the
-    // row handler too and land straight back where it started.
+    // stopPropagation: clicking the toggle must not also fire the row handler.
     const onRow = vi.fn();
     const onControl = vi.fn();
     render(
@@ -135,18 +110,10 @@ describe('SettingRow structure', () => {
 
 describe('setting row adoption', () => {
   /**
-   * Every <Toggle> in scope that is NOT in a SettingRow's control slot, by file.
-   *
-   * A count rather than a bare file list, because SettingsPanel legitimately has
-   * both: eight of its toggles are SettingRow controls now and two are not. A
-   * file-level exemption would let a ninth hand-rolled toggle row in without a
-   * word. Adding one here should mean writing down why — and adding the file to
-   * the ignores: of the ast-grep rule no-hand-rolled-setting-row-toggle, which
-   * holds every OTHER in-scope file at zero (youcoded-dev's check.sh fails if
-   * the two lists differ).
-   *
-   * These are not oversights — each is a surface with a different job:
-   */
+  * Every <Toggle> in scope that is NOT in a SettingRow's control slot, counted per file (a file-level
+  * exemption would let a new hand-rolled toggle row in). Adding one means writing why and adding the file to
+  * the ignores: of ast-grep no-hand-rolled-setting-row-toggle (check.sh fails if the lists differ).
+  */
   const TOGGLES_OUTSIDE_A_ROW: Record<string, { count: number; why: string }> = {
     'NewSessionForm.tsx': { count: 1, why: "the new-chat forms' Skip permissions row — a form, not a settings list" },
     'SoundSettings.tsx': {
@@ -155,21 +122,13 @@ describe('setting row adoption', () => {
         + 'the only row in the family whose label lives OUTSIDE it (in the tab above), '
         + 'so it has no title for the description to sit under',
     },
-    // The Settings Toggle wrapper's definition moved here from SettingsPanel.tsx (2026-10-22 phone speed), so popups
-    // that use it no longer pull all of Settings into the startup download.
+    // The Settings Toggle wrapper lives in its own file so popups do not pull all of Settings into startup.
     'settings-toggle.tsx': { count: 1, why: "the Settings Toggle wrapper's own definition" },
-    // WHY count dropped 2 -> 1 (fix batch 1, 2026-09-24): the "Additional
-    // backups" master toggle moved into a SettingRow's control slot when that
-    // section was flattened out of its old border-dashed card (design guide
-    // "Groups are flat"). The one remaining exemption is the main sync status
-    // card's own enable toggle, which is not — the status card is a K6
-    // per-item surface, not a settings row.
+    // The main sync status card's enable toggle is a per-item status surface, not a settings row.
     'SyncMainBackup.tsx': { count: 1, why: 'K6 sync-space status card toggle — a per-item status surface, not a settings row' },
     'ProvidersSection.tsx': { count: 1, why: 'K6 provider list row' },
-    // SyncSetupWizard.tsx left the list 2026-10-13 (small-fixes-3): its switch is the setting row now.
     'ResumeBrowser.tsx': { count: 1, why: 'L1 drawer — out of the dialog family entirely' },
-    // The Resume browser's Skip permissions / new-window switches, moved into a
-    // shared file (2026-09-16) so the Projects preview draws the same block.
+    // The Resume browser's launch switches, shared with the Projects preview.
     'ResumeOptions.tsx': { count: 2, why: 'the Resume browser\'s launch switches, shared with the Projects preview — same drawer styling, not a settings menu' },
     'LighterEffectsOffer.tsx': { count: 1, why: 'dialog footer: "Don\'t ask again" beside the filled button, built like Close session (P-15; lighter-effects deck, 2026-12-12)' },
     'CloseSessionPrompt.tsx': { count: 1, why: 'dialog footer: "Don\'t show again" beside the confirm button — a footer convention, not a settings row (P-15, 2026-08-26)' },
@@ -190,13 +149,8 @@ describe('setting row adoption', () => {
   }
 
   it('every exemption still exists and still applies', () => {
-    // An exemption is a liability the moment it stops being true — the four in
-    // the dialog guard included two that were simply wrong, written off on a
-    // class string without reading the style object beneath it.
-    // WHY still a source read: "exactly N Toggles outside a row in THIS file"
-    // is a per-file count, which an ast-grep rule cannot express.
-    // WHY the rule named in the messages (review of u8): the same files are listed
-    // under that rule's ignores:, and youcoded-dev's check.sh fails when the two differ.
+    // An exemption is a liability once it stops being true. A per-file count is beyond an ast-grep rule; the
+    // message names that rule because its ignores: list must match this one.
     const RULE = "the rule's ignores: in youcoded-dev scripts/ast-grep/rules/no-hand-rolled-setting-row-toggle.yml";
     const byName = new Map(inScopeFiles().map((p) => [p.split(/[\\/]/).pop()!, p]));
     for (const [file, { count, why }] of Object.entries(TOGGLES_OUTSIDE_A_ROW)) {

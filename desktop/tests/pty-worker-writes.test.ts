@@ -1,23 +1,7 @@
-// How pty-worker actually writes to the PTY (2026-09-05).
-//
-// This exists because a fix aimed at ONE write changed every write. The shell
-// session's initial command carries no trailing `\r` (the user presses Enter),
-// so it takes the passthrough path — and chunking that path to protect the
-// command turned an ordinary 10 KB terminal paste into 179 writes 30 ms apart,
-// ~5.4 s with the input queue blocked behind it. A source-text pin would not
-// have caught that: the cost is in the NUMBER of writes, so the number of
-// writes is what this file counts.
-//
-// HOW: pty-worker.js is a plain CommonJS script with no exports — it just
-// registers process listeners. Rather than importing it (which attaches
-// listeners to the real process, and whose `require('node-pty')` escapes
-// vi.mock and spawns a REAL shell), the real file is read and evaluated with a
-// fake `require` and a fake `process`. Nothing is spawned, nothing global is
-// touched, and the code under test is the shipped file byte for byte.
-//
-// The loader itself lives in tests/helpers/pty-worker-harness.ts (extracted
-// for T7/compose-ref.test.ts, which reuses it for its own PTY-submit round
-// trip — test-suite-hygiene.md: shared setup lives in tests/helpers/).
+// How pty-worker actually writes to the PTY. The cost is in the NUMBER of writes (chunking a plain
+// paste turns it into hundreds, blocking input for seconds), so this counts them. pty-worker.js is a
+// script with no exports whose require('node-pty') escapes vi.mock and spawns a real shell, so the
+// shipped file is evaluated with a fake require and process (helpers/pty-worker-harness.ts).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { loadWorker, drain } from './helpers/pty-worker-harness';
 import fs from 'node:fs';
@@ -244,11 +228,8 @@ describe('pty-worker writes', () => {
     expect(writes).toEqual(['hello\r']);
   });
 
-  // 2026-09-16 (claude-code-integration.md): the thresholds are BYTES on the pipe,
-  // and the checks counted UTF-16 units. 30 CJK characters is 90 bytes — over the
-  // 64-byte paste threshold — so the atomic path would have turned its Enter into
-  // a literal newline. It must take the echo-driven path: the body goes first
-  // (chunked under 56 bytes apiece), and the `\r` waits for the echo.
+  // The thresholds are BYTES on the pipe, not UTF-16 units: a short non-ASCII submit over the paste
+  // threshold must take the echo-driven path, or its Enter becomes a literal newline.
   it('a short-looking non-ASCII submit that is over 56 BYTES is not written atomically', async () => {
     const body = '你好世界'.repeat(8);        // 32 chars, 96 bytes
     deliver({ type: 'input', data: body + '\r' });

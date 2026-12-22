@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { isAllowedWsOrigin } from '../src/main/remote-origin';
 
-// The WebSocket Origin allow-list (2026-09-10 security review, #5). A malicious
-// page cannot forge its Origin, so "does the Origin's host match the Host header
-// the socket arrived on" is the whole test.
+// The WebSocket Origin allow-list: a malicious page cannot forge its Origin, so "Origin's host matches
+// the Host header" is the whole test.
 describe('isAllowedWsOrigin', () => {
   it('allows a same-origin page (the remote UI we served), including a matching port', () => {
     expect(isAllowedWsOrigin('http://desktop.tailnet.ts.net:9900', 'desktop.tailnet.ts.net:9900')).toBe(true);
@@ -41,9 +40,8 @@ describe('isAllowedWsOrigin', () => {
   });
 
   it('allows an opaque origin — null / absent / "null" — because the Android file:// WebView sends it and auth is still required', () => {
-    // A file:// document's origin serializes to the header "null"; refusing it
-    // would 403 the real phone. Safe: no ambient credential, so the client must
-    // still send the password/secret. (2026-09-10 review caught this.)
+    // A file:// document's Origin is "null"; refusing it would 403 the real phone. Safe: there is no
+    // ambient credential, so the client must still send the password or secret.
     expect(isAllowedWsOrigin(undefined, 'desktop:9900')).toBe(true);
     expect(isAllowedWsOrigin(null, 'desktop:9900')).toBe(true);
     expect(isAllowedWsOrigin('', 'desktop:9900')).toBe(true);

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// A failed read of the model lists must say so, not look like "nothing is set up".
-// WHY (error inventory 2026-09-10, rows 33 and the new-session form): both surfaces turned a
-// failed read into two empty lists. The new-session form then kept Create greyed out with no
-// reason; Assistant settings' "Default model" row judged the saved default against empty lists.
+// A failed read of the model lists must say so, not look like "nothing is set up" (greyed Create with
+// no reason; a saved default judged against empty lists).
 import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';

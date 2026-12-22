@@ -3,11 +3,8 @@
 // events around a close. Run in node with fake WebSockets; see remote-shim.test.ts for the rest.
 import { describe, it, expect, beforeEach, afterEach, vi, beforeAll, afterAll } from 'vitest';
 
-// WHY each section starts with isolateGlobals(): every section below was its own file, so each
-// began with a clean global object and a fresh module graph. The sections install fakes on
-// globalThis (WebSocket, window, location, localStorage, document…) and not all of them remove
-// every one; putting the globals back after each section, and dropping the loaded shim, keeps
-// one section's fakes from leaking into the next.
+// Each section starts with isolateGlobals(): they install fakes on globalThis and do not all remove
+// them, so globals are restored and the loaded shim dropped after each.
 const ISOLATED_GLOBALS = ['WebSocket', 'window', 'location', 'localStorage', 'document', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'claude'];
 function isolateGlobals() {
   let saved: [string, PropertyDescriptor | undefined][] = [];
@@ -21,13 +18,8 @@ function isolateGlobals() {
   });
 }
 
-// Destin, 2026-09-11, phone pass of remote access batches 2/3: "password screen occasionally
-// flickering before loading back into the thing without actually needing a password".
-//
-// Two faults behind it, both older than the branch. The page drew the password screen for
-// as long as the saved key's sign-in took, and ANY failure of that sign-in — a phone that
-// just woke with no network yet, a computer restarting — deleted the saved key, so the next
-// page load really did need the password. Only the computer refusing the key may forget it.
+// The password screen is not drawn while a saved key is signing in, and only the computer REFUSING the
+// key may forget it (not a phone with no network or a restarting computer).
 describe('remote-shim — saved-key sign-in', () => {
   isolateGlobals();
 
@@ -258,11 +250,8 @@ describe('remote-shim — saved-key sign-in', () => {
   });
 });
 
-// Destin, 2026-09-11: "each sign in seems to create a new device entry in the remote access
-// menu? even though all the same device". The browser now remembers which row it has on each
-// computer, separately from its key, and names that row when it signs in with the password, so
-// losing the key never adds a row. The row id is kept per computer: another computer is never
-// told it.
+// The browser remembers its device row per computer, separately from its key, and names it on password
+// sign-in, so losing the key adds no row. One computer is never told another's row id.
 describe('remote-shim — device row', () => {
   isolateGlobals();
 
@@ -342,10 +331,8 @@ describe('remote-shim — device row', () => {
   });
 });
 
-// Remote access batch 2, design §1 A (T1): the shim sends `client:ready` once
-// per connection generation — the first time App's chat:hydrate listener exists
-// after auth:ok — with a seq that never restarts, and drops any frame from a
-// socket that is no longer the current one.
+// The shim sends `client:ready` once per connection generation, with a seq that never restarts, and
+// drops frames from a socket that is no longer current.
 describe('remote-shim — client:ready', () => {
   isolateGlobals();
 
@@ -473,8 +460,8 @@ describe('remote-shim — client:ready', () => {
       expect(readies[0].payload.reconnect).toBe(true);
     });
 
-    // A reopen waited for four answers in a row (~470 ms each on Destin's phone). A computer that said `pipelined` is sent the list
-    // and the conversation the page will open together with the sign-in, and the app's own calls get those answers.
+    // A computer that said `pipelined` gets the list and conversation requests with the sign-in, saving
+    // round trips on reopen.
     it('a browser page asks for the list and its last conversation with the sign-in, and the app reuses the answers', async () => {
       // The page came from the computer it talks to, so that computer holds early requests (remote-server: pipelined).
       const place = new Map<string, string>([['youcoded-remote-place:localhost', 's1']]);
@@ -545,7 +532,7 @@ describe('remote-shim — client:ready', () => {
     });
 
     it('is in remote mode the moment it is signed in, before the app mounts', async () => {
-      // The switch used to land after the app had mounted, and its local→remote listener flushed and refilled everything.
+      // The platform switch must not land after mount: its listener would flush and refill everything.
       const platform = await import('../src/renderer/platform');
       const p = shim.connect('pw', false);
       const ws = FakeWebSocket.instances[0];
@@ -571,8 +558,7 @@ describe('remote-shim — client:ready', () => {
       expect(seen.map((s) => s.id)).toEqual(['real']);
     });
 
-    // A long conversation's load used to arrive as one multi-MB frame; over a slow relay the page heard nothing until all of it
-    // was in, took that for a dead computer and reconnected. The computer now sends it in pieces, and the page puts them back.
+    // A large answer arrives in pieces (one huge frame over a slow relay looks like a dead computer).
     it('says it can take a large answer in pieces, and puts the pieces back together into the one message', async () => {
       const p = shim.connect('pw', false);
       const ws = FakeWebSocket.instances[0];
@@ -591,12 +577,8 @@ describe('remote-shim — client:ready', () => {
   });
 });
 
-// Destin, 2026-09-11: the phone's buttons "feel unresponsive", and the dev log showed his
-// phone's socket dying every 55-90 s. The computer notices a dead connection within about a
-// minute; the page noticed nothing until he switched away and back, so a tap went into a socket
-// that no longer existed and said nothing for the full 30 s request timeout. While the page is in
-// front it now watches for silence itself, and a page that was away longer than the computer
-// waits reconnects on sight instead of asking a connection that cannot answer.
+// A page in front watches for silence itself (a dead socket otherwise surfaces only as a 30 s request
+// timeout), and one away longer than the computer waits reconnects on sight.
 describe('remote-shim — heartbeat', () => {
   isolateGlobals();
 
@@ -745,7 +727,7 @@ describe('remote-shim — heartbeat', () => {
     });
 
     it('after minutes away the connection is replaced at once, without waiting for an answer', async () => {
-      // Destin: "very slow reconnects after leaving phone for a while and resuming"; he chose reconnecting right away.
+      // Back after a long absence: reconnect right away.
       const ws = await signedIn();
       hide();
       await vi.advanceTimersByTimeAsync(5 * 60_000);
@@ -785,11 +767,8 @@ describe('remote-shim — heartbeat', () => {
   });
 });
 
-// Destin, 2026-09-11, phone pass: the new-session project list was empty, then "randomly popped
-// back in". A phone that sleeps can wake holding a connection that is already dead, or sit out a
-// reconnect backoff of up to 30 s, while every screen it opens asks the computer for data that
-// never comes. So the phone now checks the moment it wakes: reconnect at once if it is down, and
-// if it thinks it is up, ask one quick question and replace the connection if nothing answers.
+// On wake: reconnect at once if down; if it looks up, ask one quick question and replace the connection
+// if nothing answers, since a sleeping phone can hold a dead one.
 describe('remote-shim — wake check', () => {
   isolateGlobals();
 
@@ -921,9 +900,8 @@ describe('remote-shim — wake check', () => {
   });
 });
 
-// Review of the 2026-09-11 remote reliability fixes (fresh reviewer, findings 1–4, 6, 11).
-// A browser's close() only STARTS closing; the close event arrives later. These tests keep that
-// order, which the other fakes in this folder collapse, because every bug here lives in the gap.
+// A browser's close() only STARTS closing and the close event arrives later; these fakes keep that
+// order, where the bugs live.
 describe('remote-shim — overlapping connections', () => {
   isolateGlobals();
 
@@ -1032,7 +1010,7 @@ describe('remote-shim — overlapping connections', () => {
     });
 
     it('keeps its computer through a long outage instead of falling back to its own runtime', async () => {
-      // A laptop asleep for 20 minutes used to cost the pairing after ten tries (3.5–6 min).
+      // A laptop asleep a long time must not lose its pairing.
       await setup({ protocol: 'file:', search: '?bridgeToken=bt&bridgePort=9901' });
       const pairing = shim.connectToHost('desk.tail1234.ts.net', 9900, 'pw');
       for (let i = 0; i < 200 && FakeWebSocket.instances.length === 0; i++) await new Promise((r) => setImmediate(r));
@@ -1079,9 +1057,8 @@ describe('remote-shim — overlapping connections', () => {
       return desk;
     }
 
-    // WHY (2026-10-14, Android clean rebuild): the saved computers are the Android app's own, so they go to the
-    // app through the host object its WebView injects — never over a socket, and the connection to the computer
-    // is never touched.
+    // The saved computers are the Android app's own, so they go through the host object its WebView
+    // injects, never a socket.
     const calls: Array<{ id: string; type: string; payload: unknown; token?: string }> = [];
     beforeEach(() => {
       calls.length = 0;
@@ -1123,10 +1100,8 @@ describe('remote-shim — overlapping connections', () => {
     });
   });
 
-  // The computer tells every client `platform: 'desktop'`. A phone browser adopted it and so
-  // was never treated as a touch device: its terminal took typing through xterm's own hidden
-  // box (the soft keyboard and scrolling misbehaved). The DEVICE decides; the host's word
-  // stays for a mouse-first screen, so a laptop browser behaves as it always has.
+  // The computer tells every client `platform: 'desktop'`, but the DEVICE decides for a touch screen, or a
+  // phone browser types through xterm's hidden box.
   describe('the platform a browser reports after signing in', () => {
     async function signInWithPointer(coarse: boolean) {
       await setup();
@@ -1294,8 +1269,7 @@ describe('remote-shim — overlapping connections', () => {
   });
 });
 
-// Destin, 2026-11-18 (release wording deck W-1): the phone app says "update your computer" only when the
-// computer answers a plain web request, and "unable to reach" otherwise.
+// "Update your computer" only when it answers a plain web request; "unable to reach" otherwise.
 describe('remote-shim — telling an out-of-date computer from an unreachable one', () => {
   isolateGlobals();
   const g = globalThis as any;
@@ -1327,8 +1301,7 @@ describe('remote-shim — telling an out-of-date computer from an unreachable on
   });
 });
 
-// iPhone lifecycle fix (backend F-2): the phone's OWN backend. After ~16 s of it being unreachable the page used to give up for
-// good, with no banner; wake and online were skipped for it. Now it keeps trying, retries at once on wake, and says "reconnecting".
+// The phone's OWN backend dropping: keep trying, retry at once on wake, and say "reconnecting".
 describe('remote-shim — the phone\'s own backend dropping', () => {
   isolateGlobals();
 

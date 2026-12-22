@@ -67,10 +67,7 @@ describe('buildSavedFolderProjects', () => {
     expect(out[0].description).toBe('my notes');
   });
 
-  // PRECEDENCE, not just overlay-when-absent: the indexed fixture carries its
-  // OWN conflicting description, so this fails if the overlay ever flips to
-  // "keep the indexed value when one exists". The saved-folders record is the
-  // source of truth for a local folder, exactly as nickname already is.
+  // The saved-folders record wins over an indexed entry's own description, not only fills a gap.
   it('prefers the saved folder description over an indexed entry', () => {
     const indexedWithDescription = {
       id: '/home/d/proj', name: 'proj', path: '/home/d/proj', lastIndexed: '',

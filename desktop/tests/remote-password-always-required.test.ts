@@ -4,13 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 /**
- * Contract R9: a device needs the password even on your own private network.
- *
- * WHY a source scan rather than a behavioural test: the removed bypass had ten sites in
- * SettingsPanel.tsx alone, plus main, preload, the shim, the workbench mock and Kotlin. A
- * behavioural test proves the branch is gone from the one path it exercises; only a scan
- * proves nobody reintroduced the setting somewhere else.
- */
+* A device needs the password even on your own private network. A source scan across main, renderer and
+* Kotlin, because a behavioural test cannot prove nobody reintroduced the bypass elsewhere.
+*/
 const ROOTS = ['src', '../app/src/main/kotlin'];
 const EXT = /\.(ts|tsx|kt)$/;
 const BANNED = /trustTailscale|isTailscaleIp|Skip password on Tailscale/;
@@ -26,9 +22,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 it('no code anywhere lets an address stand in for the password', () => {
-  // fileURLToPath, not `.pathname`: on Windows the pathname of a file URL is
-  // `/D:/a/…`, and joining that yields `D:\D:\a\…` → ENOENT (the red Windows
-  // CI leg, dev-workspace.md; fixed 2026-09-16).
+  // fileURLToPath, not `.pathname`: on Windows that is `/D:/a/…` and the join gives ENOENT.
   const base = fileURLToPath(new URL('..', import.meta.url));
   const offenders: string[] = [];
   for (const root of ROOTS) {

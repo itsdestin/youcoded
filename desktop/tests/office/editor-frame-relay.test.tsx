@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// EditorFrame as the editor's host (Task 6): it opens the document in main, frames the
-// editor on the document's own origin, relays the editor's requests to main and the answers
-// back, and decides when to save (design §3a, §4, §5).
+// EditorFrame as the editor's host: opens the document in main, frames the editor on the document's
+// own origin, relays requests and answers, and decides when to save.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
@@ -204,8 +203,8 @@ describe('EditorFrame hosting the editor', () => {
     expect(saveStateFor(FILE.path)).toEqual({ phase: 'saved' }); // the default: no entry was recreated
   });
 
-  // Fix round 5: a close lets go of a save still with main (the 5 s cap); main drains it. If it
-  // then fails, the tab is gone — the "An Office document couldn't be saved." toast says so.
+  // A close stops waiting on a slow save and main drains it; if it then fails the tab is gone, so a
+  // toast reports it.
   it('says so when a save the close let go of fails after the frame has gone', async () => {
     let fail!: (e: Error) => void;
     fakeBridge({ invoke: vi.fn((_t: string, cmd: string) => (cmd === 'save_file' ? new Promise((_r, rej) => (fail = rej)) : Promise.resolve(null))) });
@@ -234,8 +233,7 @@ describe('EditorFrame hosting the editor', () => {
     expect(alerts.result.current.closeFailed).toBeNull();
   });
 
-  // WHY (clean Windows 11 VM, 2026-10-02): a converter that couldn't start left the person on
-  // "Opening…" forever; the editor now says the open failed and the frame shows its error.
+  // A converter that cannot start must not leave the person on "Opening…" forever.
   it("shows the error with Retry when the editor says the file couldn't be opened", async () => {
     fakeBridge();
     const r = await mountFrame();
@@ -295,10 +293,8 @@ describe('EditorFrame autosave', () => {
     expect(saves()).toBe(1);
   });
 
-  // Finish plan Task 5 (measured 2026-09-30): a 20 MB workbook freezes ~2 s gathering its bytes,
-  // so saving 3 s into every pause put that freeze wherever the person paused. A document whose
-  // editor was slow to hand its bytes over waits ten times that long (at most 20 s); a quick one
-  // keeps 3 s.
+  // Handing a large workbook's bytes over freezes the editor, so a document that was slow to do it
+  // waits longer before autosaving; a quick one keeps 3 s.
   it('waits longer before autosaving a document whose editor froze long to hand its bytes over', async () => {
     fakeBridge();
     const { fromEditor, saves } = await mountFrame();
@@ -327,10 +323,8 @@ describe('EditorFrame autosave', () => {
     expect(saves()).toBe(3);
   });
 
-  // v0.1.31 (perf investigation 2026-10-01): the add-on now sends "modified" once per change of
-  // its value, not twice per typed character. The editor's batches of edits (save_changes, about
-  // once a second while typing) are what keep pushing the autosave back, so a long burst of typing
-  // is still one save after the person pauses, never a save in the middle of a sentence.
+  // Edit batches (save_changes, about once a second while typing) keep pushing the autosave back, so a
+  // long burst of typing is one save after the pause.
   it('keeps pushing the autosave back while edit batches arrive, then saves 3 s after the last', async () => {
     fakeBridge();
     const { fromEditor, saves } = await mountFrame();
@@ -592,7 +586,7 @@ describe('EditorFrame autosave', () => {
     }
     expect(saves()).toBe(1 + SAVE_RETRY_DELAYS_MS.length);
     expect(saveStateFor(FILE.path)).toMatchObject({ phase: 'failed', message: savedGiveUpMessage('This file is busy.') });
-    // WHY (Destin's W-2 wording): the real reason, then one "try again" ask — never two.
+    // The real reason, then one "try again" ask, never two.
     expect(savedGiveUpMessage('This file is busy.')).toBe('Not yet saved: This file is busy. Please try again in a moment.');
     expect(savedGiveUpMessage("If it's open in another program, close it there and try again."))
       .toBe("Not yet saved: If it's open in another program, close it there and try again.");
@@ -710,8 +704,8 @@ describe('EditorFrame autosave', () => {
   });
 });
 
-// Print (finish plan Task 3): main shows the print dialog. When it could not and the person
-// saved a PDF instead, main answers where it went; the editor is only told "ok".
+// Print: if main could not show the dialog and the person saved a PDF instead, the editor still only
+// hears "ok".
 describe('EditorFrame and Print', () => {
   it('tells the editor only "ok", and notes a PDF saved instead of printing', async () => {
     const bridge = fakeBridge({ invoke: vi.fn(async (_t: string, cmd: string) => (cmd === 'print_document' ? { saved: { name: 'memo.pdf', folder: 'out' } } : 'ok')) as never });
@@ -746,8 +740,8 @@ describe('EditorFrame and Print', () => {
   });
 });
 
-// Save As / Download as / Export to PDF (finish plan Task 2): main writes the copy and answers
-// where it went; the editor is told only "ok", and YouCoded's own strip says where.
+// Save As / Download as / Export to PDF: main writes the copy; the editor hears only "ok" and
+// YouCoded's strip says where.
 describe('EditorFrame and Save As', () => {
   it('tells the editor only "ok", and notes the copy\'s name and folder on the strip', async () => {
     const bridge = fakeBridge({ invoke: vi.fn(async (_t: string, cmd: string) => (cmd === 'save_file_as' ? { name: 'Report.pdf', folder: 'out' } : 'ok')) as never });
@@ -886,7 +880,7 @@ describe('EditorFrame and Save As', () => {
   });
 });
 
-// Task 2 fix round 1: a second note with the same text keeps its own full time.
+// A second note with the same text keeps its own full time.
 describe('the Save As note', () => {
   it('a second identical note is not cleared by the first one\'s timer', async () => {
     vi.useFakeTimers();

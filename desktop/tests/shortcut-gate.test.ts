@@ -1,6 +1,5 @@
-// The full-screen shortcut gate (utils/shortcut-gate.ts): while a page is
-// open the chat's window-level shortcuts must not fire; Escape, zoom and
-// typing into a field still pass.
+// The full-screen shortcut gate: while a page is open the chat's window shortcuts must not fire; Escape, zoom
+// and typing in a field still pass.
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
 import { setGlobalShortcutsBlocked, shortcutGateHandler } from '../src/renderer/utils/shortcut-gate';

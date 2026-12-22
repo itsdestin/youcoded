@@ -1,13 +1,8 @@
-// A phone that reconnects while sessions are live (one-core sync-fix2, Destin 2026-10-02: "on reconnect, the active sessions show up in the switcher but the remote
-// device can show them as stuck at 'session initializing' with a 'check terminal view' button even while the session is fine on desktop. terminal view doesn't work
-// until loading finishes").
-//
-// Three facts this pins, each of which was false before:
-//  1. A session announced as already started (`session:created` sent to a reconnecting phone, no `awaitingStart`) counts as started on the screen.
-//  2. The computer's per-session summary says whether a session has started, for EVERY session, so a phone that missed the first hook (it was away, or never watched
-//     that conversation) learns it from the summary.
-//  3. The terminal no longer waits for the chat page: a `ptyOnly` open is answered with the terminal's cut alone, and the phone is joined to the terminal stream
-//     (and only that) so frames after the cut reach it.
+// A phone reconnecting while sessions are live must not show them stuck initializing:
+//  1. a session announced as already started counts as started on screen;
+//  2. the per-session summary says whether EVERY session has started (a phone may miss the first hook);
+//  3. a `ptyOnly` open answers with the terminal's cut without waiting for the chat page, and joins the
+//     phone to that stream only.
 import { describe, it, expect, vi } from 'vitest';
 import { SessionRecords } from '../src/main/session-record';
 import { openPtyOnly } from '../src/main/session-open';

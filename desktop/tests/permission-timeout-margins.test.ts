@@ -2,13 +2,9 @@ import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 
-// A Claude Code permission ask is held by three clocks, each 30 minutes apart:
-// the app's own hold (2h) < the relay's backstop (2h30m) < Claude Code's hook
-// timeout (3h). If Claude Code's clock ever fires first it kills the hook with
-// NO decision, and AskUserQuestion then waits forever — the silent wedge the old
-// equal 5-minute values produced. This pins the SHIPPED LITERALS
-// (reading source, because the relays also honour an env override
-// that would make a runtime check pass vacuously).
+// A permission ask is held by three clocks: the app's hold < the relay's backstop < Claude Code's hook
+// timeout. If Claude Code's fires first it kills the hook with NO decision and AskUserQuestion waits
+// forever. Reads source literals because a relay env override would make a runtime check vacuous.
 const repoRoot = path.resolve(__dirname, '..', '..');
 const read = (p: string) => fs.readFileSync(path.join(repoRoot, p), 'utf8');
 
@@ -19,7 +15,7 @@ function literal(file: string, re: RegExp): number {
 }
 
 const RELAY_RE = /CLAUDE_RELAY_TIMEOUT \|\| '(\d+)'/;
-// Android clean rebuild (2026-10-14): the phone runs the desktop backend; its hold and relay are these same files.
+// The phone runs the desktop backend, so these same files cover it.
 const MARGIN_MS = 15 * 60 * 1000;
 
 const desktopRelay = () => literal('desktop/hook-scripts/relay-blocking.js', RELAY_RE);

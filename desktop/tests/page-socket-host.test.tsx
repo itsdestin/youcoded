@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// The host side of a page's live socket: what PageHost does between the page's
-// `youcoded.socket(...)` and main. Two layers — the hub on its own (shape checks,
-// id mapping, pause while hidden, lease pings), and PageHost itself (a frame going
-// away or its document changing closes every socket; a forged message resolves nothing).
+// Host side of a page's live socket: the hub (shape checks, id mapping, pause while hidden, lease
+// pings) and PageHost (a gone or changed frame closes every socket; a forged message resolves nothing).
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, waitFor } from '@testing-library/react';

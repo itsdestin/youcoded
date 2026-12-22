@@ -1,7 +1,5 @@
-// The desktop window's `session.play` is the REAL preload, run here as the window runs it: a filled window hears only what that
-// function hands its listeners. WHY this test exists: the earlier fix put an Antigravity chat's mode, model
-// and context size into the computer's fill (session-open.test.ts) and every renderer test stood in for `play` with "hand on everything",
-// so all passed while a reloaded or second window still showed no mode, model or limits: the preload's allow-list dropped the kind.
+// `session.play` as the REAL preload exposes it: a filled window hears only what that function hands
+// its listeners, and its allow-list can drop a kind that renderer tests with a fake `play` miss.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SessionRecords, SESSION_SCOPED_PUSHES } from '../src/main/session-record';
