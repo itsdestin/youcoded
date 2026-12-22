@@ -1091,3 +1091,72 @@ describe('ResumeBrowser — a slow load says so', () => {
     expect(screen.getByText(/Still loading/)).toBeInTheDocument();
   });
 });
+
+// The list from the last visit is shown at once; the newer one replaces it when it arrives.
+describe('reopening Resume', () => {
+  // Single column, so a card expands its own Resume button.
+  beforeAll(() => {
+    (window as any).matchMedia = (q: string) => ({ matches: q === '(max-width: 639.98px)', media: q, addEventListener: () => {}, removeEventListener: () => {} });
+  });
+  afterAll(restoreViewport);
+
+  const row = (id: string, name: string) => ({ sessionId: id, name, projectSlug: 'p', projectPath: '/tmp/p', lastModified: Date.now(), size: 200, provider: 'claude' });
+
+  /** Opens once with two rows, closes, and reopens with the second read still unanswered. */
+  async function reopen() {
+    let answer!: (rows: unknown[]) => void;
+    const browse = vi.fn()
+      .mockResolvedValueOnce([row('a', 'Alpha'), row('b', 'Beta')])
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    let metaChanged!: (sid: string, meta: unknown) => void;
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      session: { browse, setFlag: vi.fn() },
+      tags: { list: vi.fn().mockResolvedValue([]) },
+      providers: { catalog: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]) },
+      on: { sessionMetaChanged: (cb: typeof metaChanged) => { metaChanged = cb; return () => {}; } },
+    };
+    const onResume = vi.fn().mockResolvedValue(true);
+    const view = (open: boolean) => <ResumeBrowser open={open} onClose={() => {}} onResume={onResume} />;
+    const { rerender } = render(view(true));
+    await screen.findByText('Alpha');
+    rerender(view(false));
+    rerender(view(true));
+    return { onResume, answer: (rows: unknown[]) => act(async () => { answer(rows); }), metaChanged: (sid: string, meta: unknown) => act(async () => metaChanged(sid, meta)) };
+  }
+
+  const pressResume = async (name: string) => {
+    fireEvent.click(screen.getByText(name));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); });
+  };
+
+  it('shows the last list with no spinner while the new one loads', async () => {
+    await reopen();
+    expect(screen.getByText('Alpha')).toBeInTheDocument();
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
+  });
+
+  it('does not resume a row from the old list that has been opened since', async () => {
+    const { onResume, answer } = await reopen();
+    await pressResume('Alpha');
+    expect(onResume).not.toHaveBeenCalled();
+    await answer([row('b', 'Beta')]);
+    expect(onResume).not.toHaveBeenCalled();
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument();
+  });
+
+  it('resumes once the new list confirms the row', async () => {
+    const { onResume, answer } = await reopen();
+    await pressResume('Alpha');
+    await answer([row('a', 'Alpha'), row('b', 'Beta')]);
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps a change that arrived while the new list was loading', async () => {
+    const { answer, metaChanged } = await reopen();
+    await metaChanged('b', { flag: 'complete', value: true });
+    await answer([row('a', 'Alpha'), row('b', 'Beta')]);
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument();
+  });
+});

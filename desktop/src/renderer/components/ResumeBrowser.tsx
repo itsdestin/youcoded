@@ -443,18 +443,37 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return () => clearTimeout(t);
   }, [loading, loadGen]);
 
+  // The last list stays on screen while a newer one loads (`freshList`). Changes made meanwhile are replayed onto the
+  // answer, which was read before them.
+  const freshList = useRef<Promise<PastSession[] | null> | null>(null);
+  const editsWhileLoading = useRef<Array<(list: PastSession[]) => PastSession[]> | null>(null);
+  const editSessions = useCallback((edit: (list: PastSession[]) => PastSession[]) => {
+    editsWhileLoading.current?.push(edit);
+    setSessions(edit);
+  }, []);
+
   const loadSessions = useCallback(() => {
     setLoadGen((g) => g + 1);
     setLoading(true);
     setLoadError(null);
-    window.claude.session.browse()
-      .then((list: PastSession[]) => { setSessions(list); setLoadError(null); setLoadedOnce(true); })
+    editsWhileLoading.current ??= [];
+    const load: Promise<PastSession[] | null> = window.claude.session.browse()
+      .then((list: PastSession[]) => {
+        const next = (editsWhileLoading.current ?? []).reduce((l, edit) => edit(l), list);
+        setSessions(next); setLoadError(null); setLoadedOnce(true);
+        return next;
+      })
       .catch((err: any) => {
         setSessions([]);
         // The real message when there is one; never a guess about the cause.
         setLoadError(err?.message ? String(err.message) : '');
+        return null;
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        setLoading(false);
+        if (freshList.current === load) { freshList.current = null; editsWhileLoading.current = null; }
+      });
+    freshList.current = load;
   }, []);
 
   useEffect(() => {
@@ -816,7 +835,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // we revert. A meta-changed push from other tabs/devices also refreshes the
   // list — see the subscription effect below.
   const toggleFlag = async (sessionId: string, flag: FlagName, next: boolean) => {
-    const apply = (val: boolean) => setSessions((prev) => prev.map((s) =>
+    const apply = (val: boolean) => editSessions((prev) => prev.map((s) =>
       s.sessionId === sessionId ? { ...s, flags: { ...(s.flags || {}), [flag]: val } } : s,
     ));
     apply(next);
@@ -853,7 +872,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Mirrors toggleFlag's revert-on-ok:false — without it a refused write (native
   // session) left the tag showing until the next browse, which read as "saved".
   const toggleTag = async (sessionId: string, tagId: string, next: boolean) => {
-    const apply = (val: boolean) => setSessions((prev) => prev.map((s) =>
+    const apply = (val: boolean) => editSessions((prev) => prev.map((s) =>
       s.sessionId === sessionId
         ? { ...s, tags: val ? [...new Set([...(s.tags ?? []), tagId])] : (s.tags ?? []).filter((t) => t !== tagId) }
         : s));
@@ -866,7 +885,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
   const saveNote = async (sessionId: string, note: string) => {
     const prev = sessions.find((s) => s.sessionId === sessionId)?.note ?? '';
-    const apply = (text: string) => setSessions((list) =>
+    const apply = (text: string) => editSessions((list) =>
       list.map((s) => s.sessionId === sessionId ? { ...s, note: text } : s));
     apply(note);
     try {
@@ -881,7 +900,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const sub = window.claude?.on?.sessionMetaChanged;
     if (!sub) return;
     const off = sub((sid: string, meta: { flag?: string; value?: boolean; note?: string }) => {
-      setSessions((prev) => prev.map((s) => {
+      editSessions((prev) => prev.map((s) => {
         if (s.sessionId !== sid) return s;
         let next = s;
         if (meta.flag && meta.flag.startsWith('tag:')) {
@@ -974,9 +993,18 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const handleConfirmResume = async (s: PastSession) => {
     // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
     // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.
-    if (await resumeOptions.resume(s, onResume)) {
+    const resumeIfStillListed: ResumeHandler = async (...args) => {
+      // WHY: this row may be from the last visit. A chat opened since then must not get a second writer.
+      const pending = freshList.current;
+      if (pending && !(await pending)?.some((r) => r.sessionId === s.sessionId && !r.missingProject && !r.notSyncedYet)) return false;
+      return onResume(...args);
+    };
+    if (await resumeOptions.resume(s, resumeIfStillListed)) {
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId));
-      else onClose();
+      else {
+        setSessions((prev) => prev.filter((r) => r.sessionId !== s.sessionId)); // open now: not on the next visit's list
+        onClose();
+      }
     }
   };
 
@@ -1547,7 +1575,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               padded so the fade meets the list edge. */}
           <div ref={listRef} data-resume-list className={previewOn ? 'scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1' : 'scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none'}>
             <div className="py-2">
-              {loading ? (
+              {loading && sourceSessions.length === 0 ? (
                 <div className="flex flex-col items-center">
                   <LoadingState what="sessions" />
                   {/* A spinner alone never says whether anything is still happening; after a few seconds offer a
