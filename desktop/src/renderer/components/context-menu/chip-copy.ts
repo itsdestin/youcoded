@@ -1,6 +1,7 @@
 // A file chip shows only the file NAME, but copying it gives the FULL PATH, so what is pasted
-// can find the file. FilepathToken stamps the path; Ctrl/Cmd+C, right-click Copy and
-// whole-message Copy all go through this module.
+// can find the file. A typeset formula likewise copies as the text it was written as. FilepathToken
+// and MathFormula stamp the text; Ctrl/Cmd+C, right-click Copy and whole-message Copy all go through
+// this module.
 
 const CHIP_PATH_ATTR = 'data-copy-path';
 const CHIP_SELECTOR = `[${CHIP_PATH_ATTR}]`;
@@ -67,6 +68,8 @@ export function selectionTextWithChipPaths(sel: Selection | null): string | null
         out += textOf(seg);
       }
       out += chip.getAttribute(CHIP_PATH_ATTR) ?? '';
+      // A display formula is its own block, but the browser gives no line break AFTER a skipped one.
+      if (chip.dataset.math === 'display' && !chip.contains(original.endContainer)) out += '\n\n';
       segStart = document.createRange();
       segStart.setStartAfter(chip);
     }
@@ -87,7 +90,11 @@ export function selectionTextWithChipPaths(sel: Selection | null): string | null
 
 /** The selection as HTML with chips swapped for paths, so rich pastes keep formatting. */
 function selectionHtmlWithChipPaths(sel: Selection): string {
-  const frag = sel.getRangeAt(0).cloneContents();
+  const range = sel.getRangeAt(0);
+  // A selection wholly inside one chip clones only its inner pieces, never the chip itself.
+  const inside = chipPathOf(range.commonAncestorContainer);
+  const frag = inside ? document.createDocumentFragment() : range.cloneContents();
+  if (inside) frag.appendChild(document.createTextNode(inside.path));
   frag.querySelectorAll<HTMLElement>(CHIP_SELECTOR).forEach((c) => {
     c.replaceWith(document.createTextNode(c.getAttribute(CHIP_PATH_ATTR) ?? ''));
   });
