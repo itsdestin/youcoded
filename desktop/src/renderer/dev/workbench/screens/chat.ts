@@ -5,6 +5,15 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // The message box's "@" file list and the card a very long paste becomes.
+  chat('chat/at-files', 'view'),
+  { ...chat('chat/at-files/typed', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/none', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/typed#phone', 'view', 'narrow'), mark: 'chat/at-files', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted', 'view'), session: 'wb-1' },
+  { ...chat('chat/pasted#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted-open', 'dialog'), session: 'wb-1' },
+  { ...chat('chat/pasted-open#phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // Read aloud part-way through (readAloudDemo).
   { ...chat('chat#read-aloud', 'view'), session: 'wb-1', params: { readAloudDemo: '1' } },
   // Other Read aloud states (tts-mock.ts).
