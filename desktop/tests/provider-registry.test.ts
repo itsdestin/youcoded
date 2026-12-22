@@ -251,6 +251,17 @@ describe('ProviderRegistry', () => {
       await reg.upsert({ id, type: 'openai-compatible', label: 'Renamed', baseUrl: 'https://API.good.example/v2', enabled: true });
       expect(await reg.endpointKey(id)).toBe('sk-secret-1');
     });
+    // Rows written by an earlier version: a custom service switched to a direct one kept its old address.
+    it('renaming or switching off a direct service that still carries an old address keeps its key', async () => {
+      const id = await mk();
+      await new NativeHome(root).mutateJson('providers.json', (cur: any) => {
+        cur.providers.find((p: any) => p.id === id).type = 'anthropic';
+        return cur;
+      });
+      await reg.upsert({ id, type: 'anthropic', label: 'Renamed', enabled: false });
+      expect(await reg.endpointKey(id)).toBe('sk-secret-1');
+      expect((await reg.list()).find((p) => p.id === id)).toMatchObject({ hasKey: true, label: 'Renamed' });
+    });
     it('changing the service drops the saved key, so one company never receives another\'s', async () => {
       const custom = await mk();
       await reg.upsert({ id: custom, type: 'anthropic', label: 'Mine', enabled: true });

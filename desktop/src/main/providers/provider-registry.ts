@@ -148,7 +148,8 @@ export class ProviderRegistry {
       const nextBaseUrl = builtIn ? existing?.baseUrl : isDirectProvider(type) ? undefined : (input.baseUrl ?? existing?.baseUrl);
       let nextSecretRef = existing?.secretRef;
       if (existing?.secretRef && (type !== existing.type
-        || (nextBaseUrl !== existing.baseUrl && hostOf(nextBaseUrl) !== hostOf(existing.baseUrl)))) {
+        // A direct service never reads the address, so an old one left on its row moves nothing.
+        || (!isDirectProvider(type) && nextBaseUrl !== existing.baseUrl && hostOf(nextBaseUrl) !== hostOf(existing.baseUrl)))) {
         droppedKeyRef = existing.secretRef;
         nextSecretRef = undefined;
       }
