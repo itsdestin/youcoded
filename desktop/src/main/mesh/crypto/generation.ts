@@ -2,13 +2,14 @@
 //
 // A generation is one shared set secret. Its identity is a function of the exact state it was made for, never of a counter two devices
 // can both bump at once:
-//     label   = a number in [2, 2^31) taken from SHA-256( LABEL+"gen\0" || setId || sorted removed device ids || minter id )
+//     label   = a number in [2, 2^31) taken from SHA-256( LABEL+"gen\0" || setId || sorted removed device ids || minter id || commit )
 //               (the very first secret, made with the set, is label 1: removed set empty, minter = the creator)
 //     statement = { set, label, removed[], members[], minter, commit = SHA-256(secret) }  signed by the MINTER
 // `removed` is every device removed when the secret was made; `members` is every device that was a member then (the devices the secret was
 // sealed to). Both are sorted, so two devices that know the same removals compute the same removed set and the same label for the same
 // minter. A secret made for removed set R is "current" exactly when R equals the removed set a device now holds from its roster; a
 // device that learns of one more removal needs a new secret for the larger set. No removed device was ever sealed one.
+// The commitment is part of the label so that two secrets never share one (a minter that lost its first secret makes a second for the same removals).
 //
 // WHY `commit`: a secret can be handed on by ANY holder (to a member the minter missed, or that asked again); the signed commitment lets
 // the receiver check it got the minter's real secret and not a holder's invention.
@@ -37,10 +38,10 @@ const sortIds = (ids: readonly Bytes[]): Buffer[] => ids.map((i) => Buffer.from(
 export const removedKey = (removed: readonly Bytes[]): string => sortIds(removed).map((r) => toHex(r)).join(',');
 
 /** The label of the secret `minter` makes for removed set `removed`. */
-function genLabel(setId: Bytes, removed: readonly Bytes[], minter: Bytes): number {
+function genLabel(setId: Bytes, removed: readonly Bytes[], minter: Bytes, commit: Bytes): number {
   const r = sortIds(removed);
   if (r.length === 0) return GEN_LABEL_FIRST; // the secret made with the set (only its creator can make it, see verifyStatement)
-  const h = sha256(utf8(LABEL + 'gen\0'), setId, ...r, minter);
+  const h = sha256(utf8(LABEL + 'gen\0'), setId, ...r, minter, commit);
   return 2 + (h.readUInt32BE(0) % 0x7ffffffd);
 }
 
@@ -50,7 +51,8 @@ const sigMessage = (s: Omit<GenStatement, 'signature'>): Buffer => concat(utf8(L
 export function signStatement(minter: DeviceIdentity, f: { set: Bytes; removed: readonly Bytes[]; members: readonly Bytes[]; secret: Bytes }): GenStatement {
   const removed = sortIds(f.removed);
   const members = sortIds(f.members);
-  const base = { set: Buffer.from(f.set), label: genLabel(f.set, removed, minter.deviceId), removed, members, minter: minter.deviceId, commit: sha256(f.secret) };
+  const commit = sha256(f.secret);
+  const base = { set: Buffer.from(f.set), label: genLabel(f.set, removed, minter.deviceId, commit), removed, members, minter: minter.deviceId, commit };
   return { ...base, signature: signWith(minter, sigMessage(base)) };
 }
 export const encodeStatement = (s: GenStatement): Buffer => encode({ ...bodyValue(s), signature: s.signature });
@@ -74,7 +76,7 @@ export function verifyStatement(s: GenStatement, minterSignKey: Bytes, setId: By
   try {
     if (!ctEqual(s.set, setId)) return false;
     if (!ctEqual(deviceIdFor(minterSignKey), s.minter)) return false;
-    if (s.label !== genLabel(setId, s.removed, s.minter)) return false;
+    if (s.label !== genLabel(setId, s.removed, s.minter, s.commit)) return false;
     if (s.removed.length === 0 && setCreatorSignKey && !ctEqual(setCreatorSignKey, minterSignKey)) return false; // label 1 is the creator's alone
     if (s.members.length === 0 || !s.members.some((m) => ctEqual(m, s.minter))) return false; // the minter is one of the members
     if (s.removed.some((r) => ctEqual(r, s.minter) || s.members.some((m) => ctEqual(m, r)))) return false; // nobody is both

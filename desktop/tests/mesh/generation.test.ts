@@ -8,11 +8,13 @@ const a = generateIdentity(), b = generateIdentity(), c = generateIdentity(), d 
 const setId = setIdFor(a.signKey);
 
 describe('generation statements', () => {
-  it('the same removed set and minter give the same label however the removed list is ordered; another minter or another set gives another', () => {
+  it('the same secret gives the same label however the removed list is ordered; another minter, removed set or secret gives another', () => {
     const s = newSetSecret();
     const x = signStatement(b, { set: setId, removed: [c.deviceId, d.deviceId], members: [a.deviceId, b.deviceId], secret: s });
-    const y = signStatement(b, { set: setId, removed: [d.deviceId, c.deviceId], members: [b.deviceId, a.deviceId], secret: newSetSecret() });
+    const y = signStatement(b, { set: setId, removed: [d.deviceId, c.deviceId], members: [b.deviceId, a.deviceId], secret: s });
     expect(x.label).toBe(y.label);
+    // WHY: one minter can make a second secret for the same removals (it lost the first); under one label the two could not both be kept or told apart
+    expect(signStatement(b, { set: setId, removed: [c.deviceId, d.deviceId], members: [a.deviceId, b.deviceId], secret: newSetSecret() }).label).not.toBe(x.label);
     expect(signStatement(a, { set: setId, removed: [c.deviceId, d.deviceId], members: [a.deviceId, b.deviceId], secret: s }).label).not.toBe(x.label);
     expect(signStatement(b, { set: setId, removed: [c.deviceId], members: [a.deviceId, b.deviceId], secret: s }).label).not.toBe(x.label);
   });
