@@ -56,7 +56,8 @@ import { getOfficeSessions, quitOfficeSessions } from './office/office-session-r
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
-import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown } from './app-restart';
+import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown, reopenAfterExit } from './app-restart';
+import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
 import { createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
@@ -232,16 +233,12 @@ remoteServer.onStatusChange((status) => {
 
 setSyncSpacesWindowBroadcaster(sendSyncEventToWindows); // module load: no sync event can precede it
 
-// A set YOUCODED_PROFILE (any value, so a typo cannot install hooks) marks a dev instance with its own userData.
-// Must run before app.whenReady().
-const DEV_PROFILE = process.env.YOUCODED_PROFILE;
-// Read BEFORE the override below: the built app's folder holds the machine identity, which a dev profile reads
-// rather than minting its own (device-identity.ts).
-const BUILT_APP_USER_DATA = app.getPath('userData');
-if (DEV_PROFILE) {
-  app.setPath('userData', path.join(app.getPath('appData'), `youcoded-${DEV_PROFILE}`));
-  app.setName(DEV_PROFILE === 'dev' ? 'YouCoded Dev' : `YouCoded Dev (${DEV_PROFILE})`);
-}
+// Opening the app again reaches this copy (single-instance.ts); a dev profile's own folder is already set there.
+app.on('second-instance', () => handleSecondLaunch({
+  closing: () => !!shuttingDown,
+  reopenAfterExit,
+  window: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId),
+}));
 
 // Match the installer's AppUserModelID so the running app shares the pinned taskbar button; that button then wears
 // the shortcut's icon, so theme icons reach it through windows-taskbar-icon.ts. Before any window.
@@ -415,7 +412,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   // Installer launch check: did the main window render?
   if (isSmokeTest()) reportWhenRendered(mainWindow.webContents);
 
-  conversationLeases = createConversationLeases(app.getPath('userData'), BUILT_APP_USER_DATA);
+  conversationLeases = createConversationLeases(app.getPath('userData'), builtAppUserData());
   leaseClient = conversationLeases.leaseClient;
 
   // Built here, after the dev-profile userData override, never beside remoteServer: a dev instance would otherwise
