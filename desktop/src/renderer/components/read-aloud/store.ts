@@ -2,7 +2,7 @@
 // One reading at a time, in the whole window (design §9). The three tiers (this device's own voice, the YouCoded basic voice on the computer, a cloud
 // voice) are the same to the chip: they all end up as phase 'reading' with Pause / Play / Stop. Which tier is read from THIS device's saved choice.
 import React from 'react';
-import { BASIC_DEFAULT_VOICE, BASIC_VOICE_DOWNLOAD_MB, basicDefaultFor, basicLangOf, clampSpeed, parseTier } from '../../../shared/tts-types';
+import { BASIC_DEFAULT_VOICE, BASIC_PACK_MB, BASIC_VOICE_DOWNLOAD_MB, basicDefaultFor, basicLangOf, clampSpeed, parseTier } from '../../../shared/tts-types';
 import type { BasicLang, TtsBridge, TtsEvent, DeviceTtsEvent, TtsStatus, ReadAloudSettings, ReadAloudTier } from '../../../shared/tts-types';
 import type { DeviceVoice } from './device-voice';
 import { CODE_NOTE, TABLE_NOTE, notesIn, sentencesOf } from './speakable';
@@ -190,7 +190,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
         if (which.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: which.reason }); return; }
         if (which.state !== 'ready') {
           pending = { key, sessionId, sentences: list, asWritten }; sentences = list;
-          set({ ...IDLE, phase: 'offer', key, sessionId, offer: { engine: 'basic', lang, sizeMb: which.state === 'needs-download' ? which.sizeMb : BASIC_VOICE_DOWNLOAD_MB, instead: lang !== own && stateOf(own)?.state === 'ready' ? ownVoice : null } });
+          set({ ...IDLE, phase: 'offer', key, sessionId, offer: { engine: 'basic', lang, sizeMb: which.state === 'needs-download' ? which.sizeMb : lang === 'en' ? BASIC_VOICE_DOWNLOAD_MB : BASIC_PACK_MB, instead: lang !== own && stateOf(own)?.state === 'ready' ? ownVoice : null } });
           return;
         }
       }
@@ -204,7 +204,8 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       const p = pending; if (!p) return;
       set({ phase: 'downloading', percent: 0, error: null, downloadFailed: false }); // `offer` stays, so the card keeps saying which voice
       const r = await bridge.download(state.offer?.lang ?? 'en').catch((e: Error) => ({ ok: false, error: e.message }));
-      if (state.phase !== 'downloading') return; // Not now was pressed meanwhile
+      // WHY `pending !== p` too (review, 2026-12-22): another message may have asked for another language meanwhile; this finish must not start or fail that one.
+      if (pending !== p || state.phase !== 'downloading') return; // Not now was pressed meanwhile
       if (!r.ok) { set({ phase: 'offer', error: r.error ?? 'The voice download did not finish.', downloadFailed: true }); return; }
       pending = null;
       route = 'basic';

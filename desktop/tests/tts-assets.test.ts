@@ -77,6 +77,15 @@ describe('two voices at once, and a last step', () => {
     fs.rmSync(path.join(other.rootDir, 'second', 'made.bin'));
     expect(assets.fileSetInstalled(other)).toBe(false);
   });
+  it('a download that goes silent gives up, says so, and lets the next voice through', async () => {
+    const silent: VoiceFetch = async (url) => (url.endsWith('dead') ? new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([1])); } }), { status: 200 }) : fetchStub(url));
+    const assets = new VoiceAssets(userData, silent, undefined, undefined, 50);
+    const dead: VoiceFileSet = { ...set, id: 'dead', rootDir: path.join(userData, 'voice', 'dead'), files: [{ ...set.files[0], url: 'https://m.test/dead', bytes: 100 }] };
+    const first = assets.installFileSet(dead, () => {}); const second = assets.installFileSet(set, () => {});
+    await expect(first).rejects.toThrow(/nothing arrived/);
+    await second;
+    expect(assets.fileSetInstalled(set)).toBe(true);
+  });
   it('a last step that fails installs nothing and does not block the next download', async () => {
     const assets = new VoiceAssets(userData, fetchStub);
     const bad: VoiceFileSet = { ...set, id: 'bad', rootDir: path.join(userData, 'voice', 'bad'), finish: { run: async () => { throw new Error('not as pinned'); }, makes: [] } };

@@ -22,6 +22,8 @@ const NEIGHBOURS = [
   've bir bu için ile da de ne o çok daha gibi var ama olarak en mi ben sen senin', // Turkish
 ];
 const SETS = [...Object.entries(WORDS), ...NEIGHBOURS.map((w) => [null, w] as const)].map(([lang, w]) => ({ lang: lang as BasicLang | null, set: new Set(w!.split(' ')) }));
+/** English's little words, and the ones other languages share with everyday English. */
+const ENGLISH = new Set(`${WORDS.en} no me so in as do on he use set per con come die son sin more no-op via`.split(' '));
 /** WHY a cut: a few hundred words settle it, and a long reply is not worth reading twice. */
 const LOOK_AT = 4000;
 
@@ -33,9 +35,13 @@ export function messageLanguage(text: string): BasicLang | null {
   // Two alphabets settle it by themselves. Ukrainian and Belarusian letters mean it is not Russian; Marathi and Nepali share Hindi's alphabet and are read as Hindi.
   if ((s.match(/\p{Script=Cyrillic}/gu)?.length ?? 0) > letters / 2) return /[іїєґў]/.test(s) ? null : 'ru';
   if ((s.match(/\p{Script=Devanagari}/gu)?.length ?? 0) > letters / 2) return 'hi';
-  const words = s.match(/[\p{L}]+/gu) ?? [];
-  const scores = SETS.map(({ lang, set }) => ({ lang, n: words.reduce((n, w) => n + (set.has(w) ? 1 : 0), 0) })).sort((a, b) => b.n - a.n);
+  // WHY single letters never count: "e.g.", "i.e.", "-o" and "npm i" are ordinary in English messages, and e, i, o, a are whole words in Portuguese and Italian.
+  const words = (s.match(/\p{L}+/gu) ?? []).filter((w) => w.length > 1);
+  const scores = SETS.map(({ lang, set }) => ({ lang, set, n: words.reduce((n, w) => n + (set.has(w) ? 1 : 0), 0) })).sort((a, b) => b.n - a.n);
   const [first, second] = scores;
+  // WHY a smaller lead over a neighbour: Spanish and Catalan share most little words, and Catalan read as Spanish is a small mistake.
   // At least three little words, a fifth of the text, and a clear lead: Spanish and Portuguese share many, and Dutch or Swedish must not pass for German.
-  return first.n >= 3 && first.n >= words.length * 0.2 && first.n >= second.n * 1.3 ? first.lang : null;
+  // Another language must also show two different words English does not have ("no", "me", "in" prove nothing).
+  if (first.lang !== 'en' && new Set(words.filter((w) => first.set.has(w) && !ENGLISH.has(w))).size < 2) return null;
+  return first.n >= 3 && first.n >= words.length * 0.2 && first.n >= second.n * (second.lang ? 1.3 : 1.1) ? first.lang : null;
 }

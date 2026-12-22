@@ -84,6 +84,8 @@ export function parseBasicByLang(v: unknown): Partial<Record<BasicLang, string>>
 export function parseBasicVoice(v: unknown): string | null { return BASIC_LANGS.some((l) => BASIC_VOICES_BY_LANG[l].some((x) => x.id === v)) ? (v as string) : null; }
 /** What the basic voice's one-time download is, in MB (the archive is 63.8 MB). Pinned to the real archive by tests/tts-assets.test.ts. */
 export const BASIC_VOICE_DOWNLOAD_MB = 64;
+/** About what one other language weighs, for the moment its exact size is not known (it is already downloading). Pinned by tests/kitten-pack.test.ts. */
+export const BASIC_PACK_MB = 20;
 
 /** What the page needs to know about this device's own voice. `voices` may be empty while `available` is true (an engine with only its default). */
 export interface DeviceVoiceStatus {

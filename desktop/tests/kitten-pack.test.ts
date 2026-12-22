@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
 import { convertKittenPack, onnxMetadata, readSpeakers, tokensText } from '../src/main/voice/kitten-pack';
 import { packFileSet, packMb, modelDirFor, basicModelDir } from '../src/main/voice/tts-pin';
-import { BASIC_LANGS, BASIC_VOICES_BY_LANG, basicSpeaker, parseBasicByLang, parseBasicVoice } from '../src/shared/tts-types';
+import { BASIC_PACK_MB, BASIC_LANGS, BASIC_VOICES_BY_LANG, basicSpeaker, parseBasicByLang, parseBasicVoice } from '../src/shared/tts-types';
 
 const BYTES = 510 * 256 * 4;
 function npy(fill: number, bytes = BYTES, descr = '<f4'): Buffer {
@@ -58,7 +58,7 @@ describe('the language packs', () => {
       const s = packFileSet('/u', l);
       expect(s.rootDir.endsWith(`basic-voice-${l}`)).toBe(true);
       expect(s.files.every((f) => /^[0-9a-f]{64}$/.test(f.digest.digest) && f.url.includes('/resolve/0843ae6'))).toBe(true);
-      expect(packMb(l, false)).toBeLessThanOrEqual(20); expect(packMb(l, true)).toBeLessThanOrEqual(27);
+      expect(Math.abs(packMb(l, false) - BASIC_PACK_MB)).toBeLessThanOrEqual(1); expect(packMb(l, true)).toBeLessThanOrEqual(27);
     }
   });
   it('a voice id names its language and speaker, and nothing outside the list gets through', () => {

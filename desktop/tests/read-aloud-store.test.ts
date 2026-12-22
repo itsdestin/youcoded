@@ -459,6 +459,18 @@ describe('a message in another language (owner, 2026-12-22: automatic)', () => {
     expect(sent(t).sentences.at(-1)).toBe('Code skipped.');
     expect(t.bridge.download).not.toHaveBeenCalled();
   });
+  it('a download that ends after another message asked for another language starts nothing in its place (review, 2026-12-22)', async () => {
+    const t = setup(status({ basicLangs: { en: { state: 'ready' }, es: { state: 'needs-download', sizeMb: 20 }, fr: { state: 'needs-download', sizeMb: 20 } } }));
+    const ends: Array<() => void> = [];
+    (t.bridge.download as any).mockImplementation(() => new Promise((r) => ends.push(() => r({ ok: true }))));
+    await t.store.start('m1', ES); const first = t.store.download();
+    await t.store.start('m2', "J'ai vérifié ton budget et j'ai trouvé trois dépenses que tu peux réduire ce mois-ci."); const second = t.store.download();
+    ends[0](); await first;
+    expect(t.bridge.speak).not.toHaveBeenCalled();
+    expect(t.store.get()).toMatchObject({ phase: 'downloading', key: 'm2' });
+    ends[1](); await second;
+    expect(sent(t)).toMatchObject({ basicVoice: 'fr/juliette' });
+  });
   it('a sample is always the voice that was pressed', async () => {
     const t = setup(langs({ state: 'ready' })); await t.store.start('s', ES, null, { mode: 'basic', basicVoice: '5' });
     expect(sent(t).basicVoice).toBe('5');

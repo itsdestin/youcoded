@@ -30,6 +30,12 @@ describe('messageLanguage', () => {
   ])('is not sure about %s', (_n, text) => expect(messageLanguage(text)).toBeNull());
 });
 
+describe('short English with letters and flags in it (review, 2026-12-22)', () => {
+  it.each(['Yes — use a flag, e.g. -i or -o.', 'Set it in vite.config.ts, i.e. under server.', 'It is a no-op, so no change.', 'Run `npm i` in a folder, e.g. src.', 'No, a or e, i or o, no.', 'Come in, die son, me no per se.'])('%s', (t) => {
+    expect([null, 'en']).toContain(messageLanguage(t));
+  });
+});
+
 describe('sentences in other alphabets', () => {
   it('cuts before accented and Cyrillic capitals, Spanish opening marks, and after the Hindi bar', () => {
     expect(sentencesOf('Es tarde. ¿Vienes? Él no.')).toEqual(['Es tarde.', '¿Vienes?', 'Él no.']);

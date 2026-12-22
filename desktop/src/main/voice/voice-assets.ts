@@ -137,6 +137,8 @@ export class VoiceAssets {
     private unpack: UnpackFn = unpackInWorker,
     /** Test seam only — see OpenWrite. WHY after `unpack`: tts-assets tests already pass the unpacker third. */
     private openWrite: OpenWrite = fs.createWriteStream,
+    /** Test seam only. */
+    private stallMs = 60_000,
   ) {
     this.fetchImpl = fetchImpl ?? defaultFetch;
   }
@@ -486,6 +488,8 @@ export class VoiceAssets {
     // re-fetched silently, not surface as a "did not download correctly" error.
     await fetchToFile({
       fetchImpl: this.fetchImpl, url: archive.url, dest, openWrite: this.openWrite,
+      // WHY: voice downloads take turns, so one that died silently would hold every later one until the app restarts.
+      stall: { ms: this.stallMs, message: `Could not download ${archive.label}: nothing arrived for a minute. Try again; it carries on from where it stopped.` },
       errors: {
         http: (status) => `Could not download ${archive.label}: the server responded with HTTP ${status}.`,
         empty: () => `Could not download ${archive.label}: the server sent an empty response.`,

@@ -62,7 +62,7 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
         </>
       )}
       {s.phase === 'offer' && s.downloadFailed && (
-        <ErrorState message="The voice download didn't finish." onRetry={() => { void store.download(); }} moreActions={[{ label: 'Not now', onClick: () => store.dismissOffer() }]} details={s.error ?? undefined} />
+        <ErrorState message="The voice download didn't finish." onRetry={() => { void store.download(); }} moreActions={[{ label: 'Not now', onClick: () => store.dismissOffer() }, ...(s.offer?.instead ? [{ label: `Use ${voiceName(s.offer.instead)}`, onClick: () => { void store.readWithOwnVoice(); } }] : [])]} details={s.error ?? undefined} />
       )}
       {s.phase === 'downloading' && (
         <>
