@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/** How long the panel slides in; refreshes wait for it (bridge calls during the slide visibly stuttered it). */
+/** Panel slide duration; refreshing during it stutters the animation. */
 const SLIDE_MS = 350;
 
-/** The phone app's version and build for About. Read while Settings is still closed so it does not flash
- * "Loading..."; later opens refresh quietly. */
+/** The phone app's version and build for About, read while Settings is closed to avoid a "Loading..." flash. */
 export function usePhoneAbout(open: boolean) {
   const [loading, setLoading] = useState(true);
   const [about, setAbout] = useState<{ version: string; build: string } | null>(null);

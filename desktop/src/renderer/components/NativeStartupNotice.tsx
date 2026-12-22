@@ -7,7 +7,6 @@ import { StatusStrip } from './ui/StatusStrip';
 import { ErrorState } from './ui/states';
 import { ScreenMark } from '../shoot-mode';
 
-/** Same status/error recipes as setup downloads and other composer bands. */
 export function StartupStatus({ state, onAction, busy = false, actionError = false }: {
   state: NativeStartupState; onAction: (action: NativeStartupAction) => void; busy?: boolean; actionError?: boolean;
 }) {
@@ -45,8 +44,7 @@ export function NativeStartupNotice({ sessionId, enabled = true }: { sessionId: 
     if (busy || latest?.phase !== 'failed' || state.phase !== 'failed' || latest.attemptId !== state.attemptId) return;
     const ticket = ++generation.current;
     setBusy(true); setActionError(false);
-    // WHY: the exact failed attempt owns this consent. A retry/close/new generation
-    // cannot apply an old Continue choice, and neither choice ever submits a draft.
+    // Consent belongs to this exact attempt; neither choice submits a draft.
     void window.claude.native.startupAction(sessionId, state.attemptId, action).then(result => {
       if (generation.current !== ticket) return;
       if (result.state) setNativeStartup(sessionId, result.state);
@@ -56,7 +54,6 @@ export function NativeStartupNotice({ sessionId, enabled = true }: { sessionId: 
     }).finally(() => { if (generation.current === ticket) setBusy(false); });
   };
   return <div className="px-2 sm:px-3 pb-1.5">
-    {/* WHY: captures must prove the requested readiness notice, not just the chat underneath. */}
     <ScreenMark name={`chat/native-startup-${state.phase}`} />
     <StartupStatus state={state} onAction={act} busy={busy} actionError={actionError} />
   </div>;

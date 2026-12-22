@@ -7,38 +7,29 @@ import { useSaveNotice } from '../hooks/useSaveNotice';
 import { announce } from '../utils/announce';
 import { Button, CARD_LEVEL_1, Dialog, Toggle, TextInput, Textarea, LoadingState, RadioGroup, SegmentedTabs, SectionLabel, SettingRow } from './ui';
 
-// Native replacement for Claude Code's /config TUI. Reads/writes fields in
-// ~/.claude/settings.json via the settings:* IPC bridge.
-// Opens from:
-//   • Typing /config in chat view (SlashCommandDispatcher)
-//   • "Claude Code preferences" button in Assistant settings
-// In terminal view, /config passes through to the PTY instead (see dispatcher).
-//
-// Scope: the most-used ~5 options. "Advanced" button at the bottom switches
-// to terminal view and sends /config to open Claude Code's full native TUI
-// for anything not covered here.
+// Native replacement for Claude Code's /config, over ~/.claude/settings.json. Opened by /config in chat view or
+// from Assistant settings. "Advanced" opens Claude Code's own /config in the terminal.
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  onOpenAdvanced: () => void; // Switches to terminal view and sends /config to PTY
-  showAdvanced?: boolean;     // Hide Advanced button for native sessions (no /config support)
+  onOpenAdvanced: () => void;
+  showAdvanced?: boolean;     // native sessions have no /config
 }
 
 type PermissionDefault = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
 type EditorMode = 'normal' | 'vim';
 
-// Fields stored in ~/.claude/settings.json. Field names match Claude Code's schema.
+// Field names match Claude Code's settings.json.
 interface PrefsState {
   defaultMode: PermissionDefault;
   editorMode: EditorMode;
   showTurnDuration: boolean;
   preferReducedMotion: boolean;
-  outputStyle: string;        // Claude Code supports arbitrary strings here
-  systemPrompt: string;       // Multiline — appended to all sessions
+  outputStyle: string;
+  systemPrompt: string;       // appended to all sessions
 }
 
-/** Words for each setting in a "Couldn't save …" notice. */
 const LABELS: Record<keyof PrefsState, string> = {
   defaultMode: 'the default permission mode',
   editorMode: 'the editor mode',
@@ -48,7 +39,7 @@ const LABELS: Record<keyof PrefsState, string> = {
   systemPrompt: 'the system prompt',
 };
 
-/** The longest a reopening popup waits for the previous close-time write before it loads anyway. */
+/** How long a reopening popup waits for the previous close-time write. */
 const CLOSE_WRITE_WAIT_MS = 2500;
 
 const DEFAULTS: PrefsState = {
@@ -71,18 +62,14 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
   useEscClose(open, onClose);
   const [prefs, setPrefs] = useState<PrefsState>(DEFAULTS);
   const [loaded, setLoaded] = useState(false);
-  // N1: failed saves are said beside their control; `saved` is each field's last value known to be on disk (what a failure snaps back to).
+  // `saved` is each field's last value known on disk: what a failure snaps back to.
   const { run, notice } = useSaveNotice(open);
   const saved = useRef<PrefsState>(DEFAULTS);
-  // Per-turn metadata toggle is a theme-context preference (localStorage-backed),
-  // not a Claude Code settings.json field — source state from useTheme(), not prefs.
   const { showTurnMetadata, setShowTurnMetadata } = useTheme();
 
-  // Load all fields in parallel when opening. Fields missing from settings.json
-  // return undefined; we fall back to DEFAULTS so the UI always has values.
   useEffect(() => {
     if (!open) return undefined;
-    // A later load wins: a slow earlier one must not overwrite it (and a close-time write is waited for, so reopening reads what was just saved).
+    // A later load wins, and waits for a close-time write.
     let cancelled = false;
     setLoaded(false);
     const api = window.claude.settings;
@@ -91,7 +78,7 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
       setLoaded(true);
       return;
     }
-    // Wait for a close-time write, but not forever: a write that never settles must not leave "Loading preferences" up.
+    // A write that never settles must not leave "Loading preferences" up.
     let giveUp: ReturnType<typeof setTimeout> | undefined;
     Promise.race([closing.current, new Promise<void>((r) => { giveUp = setTimeout(r, CLOSE_WRITE_WAIT_MS); })]).then(() => (cancelled ? undefined : Promise.all([
       api.get('permissions.defaultMode'),
@@ -124,8 +111,7 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
     return () => { cancelled = true; clearTimeout(giveUp); };
   }, [open]);
 
-  // Write-through: every change is persisted. No "save" button - matches Claude Code's own /config TUI behavior.
-  // `latest` is what the person has CHOSEN right now (Try again re-sends this, never the value that failed); `saved` is what is known to be on disk.
+  // Write-through, no save button. `latest` is what the person chose (Try again sends it); `saved` is on disk.
   const latest = useRef<PrefsState>(DEFAULTS);
   const timers = useRef<Partial<Record<keyof PrefsState, ReturnType<typeof setTimeout>>>>({});
   const TEXT_KEYS: ReadonlyArray<keyof PrefsState> = ['outputStyle', 'systemPrompt'];
@@ -133,19 +119,16 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
   const TEXT_WORDS: Record<string, string> = { outputStyle: 'your output style', systemPrompt: 'your system prompt' };
 
   const saveRef = useRef<(key: keyof PrefsState, value: never) => void>(() => {});
-  /** Bumped whenever the popup closes; a save that finishes under a newer number finished after the popup was gone. */
+  /** Bumped on close: a save finishing under a newer number finished after the popup was gone. */
   const openGen = useRef(0);
-  /** Every text write still running (from a blur, the pause timer, the close, or pagehide); a reopening popup waits for all of them. */
   const inflight = useRef<Set<Promise<unknown>>>(new Set());
   const wSeq = useRef<Record<string, number>>({});
   const wRunning = useRef<Record<string, number>>({});
   const wNewestFailed = useRef<Record<string, boolean>>({});
   const wClosed = useRef<Record<string, boolean>>({});
   /**
-   * One text write, tracked per field. The toast for a failure after the popup closed follows the SAME rule as the inline notice:
-   * the NEWEST write of a field decides, once every write of that field has settled, so an older write failing while a newer one
-   * reached the disk says nothing (that would be a false alarm), and two failing writes of one field say it exactly once.
-   * `quiet`: pagehide, where nothing can be shown. `afterClose`: the write itself starts at close.
+   * One tracked text write. After close, a failure is toasted once, and only if the NEWEST write of the field failed
+   * after all its writes settled. `quiet`: pagehide, nothing can be shown.
    */
   const trackText = useCallback(async (key: keyof PrefsState, doWrite: () => Promise<unknown>, opts: { quiet?: boolean; afterClose?: boolean }) => {
     const gen = openGen.current;
@@ -163,10 +146,9 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
     await settled;
     inflight.current.delete(settled);
     wRunning.current[key] -= 1;
-    if (openGen.current !== gen) wClosed.current[key] = true; // the popup closed at some point while this was running
+    if (openGen.current !== gen) wClosed.current[key] = true;
     if (mine === wSeq.current[key]) wNewestFailed.current[key] = failed;
     if (wRunning.current[key] === 0) {
-      // No invented cause: only the plain fact that it did not save.
       if (wClosed.current[key] && wNewestFailed.current[key] && !opts.quiet) announce(`Couldn't save ${TEXT_WORDS[key] ?? 'that setting'}.`);
       wClosed.current[key] = false; wNewestFailed.current[key] = false;
     }
@@ -185,20 +167,16 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
       systemPrompt: 'systemPrompt',
     };
     const value = latest.current[key];
-    // The UI already shows the value (optimistic). `settings:set` answers false (or rejects) when the write did not happen: then a
-    // notice appears beside the control. A choice control goes back to the last value known saved; a TEXT field keeps what the person
-    // typed (snapping back would wipe their writing), and Try again sends the text as it is now. A slow write shows nothing.
+    // `settings:set` false or rejected = not written. A choice control snaps back; a TEXT field keeps the typed text.
     void run(
       key, LABELS[key],
       async () => {
         const write = async () => { const r = await api.set(fieldMap[key], value); if (r !== false) saved.current = { ...saved.current, [key]: value }; return r; };
-        // Text goes through the shared tracker so a failure after the popup is gone is toasted by the same rule from every path.
         return TEXT_KEYS.includes(key) ? trackText(key, write, {}) : write();
       },
       () => { if (TEXT_KEYS.includes(key)) return; latest.current = { ...latest.current, [key]: saved.current[key] }; setPrefs((p) => ({ ...p, [key]: saved.current[key] })); },
       () => {
-        // Try again re-does the failed choice - unless the person has chosen something else for this control since it snapped back,
-        // in which case what they have chosen NOW is what is sent (never a stale value).
+        // Try again sends the current choice if it changed since the snap-back.
         const changedSince = latest.current[key] !== saved.current[key];
         if (TEXT_KEYS.includes(key) || changedSince) persist(key);
         else saveRef.current(key, value as never);
@@ -210,7 +188,7 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
     latest.current = { ...latest.current, [key]: value };
     setPrefs((p) => ({ ...p, [key]: value }));
     if (TEXT_KEYS.includes(key)) {
-      // Text is saved when the person pauses or leaves the field, not on every keystroke (a failure per keystroke would be noise).
+      // Text saves on pause or blur, not per keystroke.
       clearTimeout(timers.current[key]);
       timers.current[key] = setTimeout(() => { delete timers.current[key]; persist(key); }, 800);
       return;
@@ -222,8 +200,7 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
     if (timers.current[key] === undefined) return;
     clearTimeout(timers.current[key]); delete timers.current[key]; persist(key);
   }, [persist]);
-  // Text with a pause still pending (typed, not yet sent). Written straight to settings, with no popup notice, by the three paths below.
-  /** Send every pending text now. `report` says a failure in the app's toast (the popup is gone, so its own notice cannot). */
+  // Sends pending text straight to settings. `report` toasts a failure (the popup's notice is gone).
   const writePending = useCallback((report: boolean): Promise<void> => {
     const keys = Object.keys(timers.current) as (keyof PrefsState)[];
     const api = window.claude.settings;
@@ -232,18 +209,15 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
       try { await trackText(k, () => api?.set?.(TEXT_FIELD[k] ?? k, latest.current[k]), { quiet: !report, afterClose: report }); } catch { /* reported by trackText */ }
     })).then(() => undefined);
   }, [trackText]);
-  /** The close-time write still running, so a reopening popup can wait for it before it reads the settings back. */
   const closing = useRef<Promise<void>>(Promise.resolve());
-  // Closing (or unmounting) with a pause still pending sends it once, so a typed line is not lost; a failure is toasted.
   useEffect(() => () => {
-    openGen.current += 1; // writes still running now finish "after close": trackText toasts a failure if the newest one failed
+    openGen.current += 1; // writes still running now finish "after close"
     if (Object.keys(timers.current).length) void writePending(true);
-    // ALL running text writes (earlier ones and the one just started) are waited for. Only assigned when there is something running:
-    // the same cleanup also runs when the popup OPENS, and must not replace a real wait with a finished one.
+    // Wait for ALL running writes. Assigned only when there are some: this cleanup also runs on open.
     const waits = [...inflight.current];
     if (waits.length) closing.current = Promise.all(waits).then(() => undefined);
   }, [open, writePending]);
-  // The window going away inside the pause: the page is hidden, so fire the write (no toast possible, no waiting). Listens only while open.
+  // The window going away: fire the pending write (no toast possible).
   useEffect(() => {
     if (!open) return undefined;
     const onHide = () => { if (Object.keys(timers.current).length) void writePending(false); };
@@ -260,15 +234,8 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
           <LoadingState what="preferences" />
         ) : (
           <>
-            {/* Permission default */}
             <section>
-              {/* WHY SectionLabel, sentence case (fix batch 2, 2026-09-26): the design
-                  guide's small label — 12px, grey, normal case, no spaced-out
-                  capitals (decisions.md "Heading ladder"). Same for the three below. */}
               <SectionLabel className="mb-2">Default permission mode</SectionLabel>
-              {/* Change 39: native radios → the Radio primitive inside a
-                  RadioGroup (one tab stop + arrow-key nav via roving tabindex).
-                  The row stays fully clickable; the Radio is the visual mark. */}
               <RadioGroup
                 options={Object.keys(PERMISSION_LABELS) as PermissionDefault[]}
                 value={prefs.defaultMode}
@@ -291,10 +258,8 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
               {notice('defaultMode', 'mt-2')}
             </section>
 
-            {/* Editor mode */}
             <section>
               <SectionLabel className="mb-2">Editor mode</SectionLabel>
-              {/* K3: <=4 short options with no description -> segmented. */}
               <SegmentedTabs
                 variant="contained"
                 aria-label="Editor mode"
@@ -308,14 +273,8 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
               {notice('editorMode', 'mt-2')}
             </section>
 
-            {/* Output style */}
             <section>
               <SectionLabel className="mb-2">Output style</SectionLabel>
-              {/* Shared FIELD surface (change 20) — was its own rounded/px-3 py-1.5
-                  recipe. The label above has no htmlFor, so the field
-                  carries its own accessible name. */}
-              {/* WHY a card round the field and its line (final-review#ST-21/#PR-7, the one popup
-                  rule): they sat bare under the label. Same for System prompt and Advanced. */}
               <div className={`${CARD_LEVEL_1} p-3 space-y-1.5`}>
               <TextInput
                 value={prefs.outputStyle}
@@ -330,7 +289,6 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
               </div>
             </section>
 
-            {/* Toggles */}
             <section className="space-y-2">
               <ToggleRow
                 label="Show turn duration"
@@ -354,11 +312,8 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
               {notice('preferReducedMotion')}
             </section>
 
-            {/* System prompt */}
             <section>
               <SectionLabel className="mb-2">System prompt</SectionLabel>
-              {/* Same FIELD surface as the input above (change 20). resize-none was
-                  already the behavior here and is the Textarea default. */}
               <div className={`${CARD_LEVEL_1} p-3 space-y-1.5`}>
               <Textarea
                 value={prefs.systemPrompt}
@@ -374,12 +329,8 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
               </div>
             </section>
 
-            {/* Advanced escape hatch — opens Claude Code's native TUI for any option not covered here */}
-            {/* /config drives Claude Code's own terminal config UI — native sessions have no such surface, ever (program §2.5). */}
+            {/* Native sessions have no /config surface. */}
             {showAdvanced !== false && (
-            // Card-levels sweep (2026-09-27): dropped the `border-t` — no full-width
-            // line inside a popup; the Dialog body's own `space-y-5` already
-            // separates this from the section above.
             <section className={`${CARD_LEVEL_1} p-3 space-y-1.5`}>
               <Button
                 variant="secondary"
@@ -405,24 +356,16 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
   );
 }
 
-// K2: was the app's only text-sm/text-xs row — a third density between the two
-// approved ones, and the outlier that made "settings rows" mean three different
-// sizes. These are settings being scanned, so they take the `item` density that
-// every other in-menu toggle row already used.
 function ToggleRow({ label, desc, checked, onChange }: { label: string; desc: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <SettingRow
       variant="item"
       title={label}
       description={desc}
-      // Was a hand-rolled 32x16 track with a green-600 on-state; one geometry and
-      // the app accent now (changes 15/16). role="switch"/aria-checked come from
-      // the primitive; aria-label gives it the name the row text couldn't.
       control={<Toggle checked={checked} onChange={onChange} aria-label={label} />}
     />
   );
 }
 
-// WHY (2026-10-05): mounted by the shell all the time, so every session switch rebuilt this closed popup.
-// memoWhileClosed ignores prop changes until `open` flips (memo-while-closed.ts).
+// The shell keeps this mounted; memoWhileClosed ignores prop changes until `open` flips.
 export default memoWhileClosed(PreferencesPopup);

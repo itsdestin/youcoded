@@ -1,13 +1,6 @@
-// The phone layout's places (built 2026-12-06, youcoded-dev docs/archive/design/2026-11-04-narrow-screens/).
-//
-// Why this exists: on a phone the header can't fit the settings cog, Projects, Pages, the gamepad and
-// pinned pages beside the chat's name. They used to collapse into a small ||| dropdown; in the phone
-// layout they are the phone's tab bar and its pull-up drawer instead (ScreenMenuFooter), and Session
-// files and Browser sit on the bar itself. Never hide one of these without another way in: Games was
-// once `hidden sm:block` with no other caller, so a challenge could not be answered on a phone
-// (narrow-viewport rule). OverflowMenu.test.tsx pins every place.
-//
-// WHY the file keeps its old name: useOverflowRows is still the one list of places and their badges.
+// The phone layout's places: a tab bar and pull-up drawer (ScreenMenuFooter).
+// Never hide one of these without another way in (OverflowMenu.test.tsx pins
+// every place). useOverflowRows is the one list of places and their badges.
 
 import { browserSupported, toggleBrowserPane, useBrowserButton } from '../state/browser-store';
 import { guardDirtyEditor } from './artifact-views/dirty-editor-guard';
@@ -38,27 +31,22 @@ interface Props {
 }
 
 
-/** The phone's tab bar (phone-tabs.ts; 2026-12-10, Destin: "the main 4 options would be sessions projects pages settings,
- *  then make the whole thing a drawer of sorts that i can swipe upwards to access games and my pinned pages"). The same
- *  tiles as before (D-2: "match our usual card styling"), four across, on every phone screen: the ☰ menu (Sessions),
- *  Projects, Pages, Settings and Games. Session files and Browser are NOT here: they sit on the chat's bar (U-8).
- *  Badges move with their tiles (narrow-viewport rule): Settings' warning on its tab, the challenge on Games, and a
- *  challenge also on the drawer's handle while the drawer is shut. `current` lights the tab this screen is. */
+/** The phone's tab bar: ☰ (Sessions), Projects, Pages, Settings, Games. Badges
+ *  move with their tiles; a challenge also marks the shut drawer's handle.
+ *  `current` lights this screen's tab. */
 export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   const { rows } = useOverflowRows(props, (fn) => fn);
   const { pages } = usePages();
   const pick = (k: string) => rows.find((r) => r.key === k)!;
   const tile = (k: string, dest: PhoneDest): PlaceTile => {
     const r = pick(k);
-    // "Games — challenge!" keeps its word on the dot; the tile shows one word.
+    // The tile shows one word; the challenge stays on the dot.
     return { key: r.key, label: r.label.split(' — ')[0], icon: r.icon, dot: r.dot, onOpen: () => goPhone(dest), current: props.current === k };
   };
   const tabs: PlaceTile[] = [
     { key: 'sessions', label: 'Sessions', icon: <ChatIcon />, onOpen: () => goPhone('sessions'), current: props.current === 'sessions' },
     tile('projects', 'projects'),
-    // WHY Marketplace takes Pages' place where Pages are not offered (pages-offered.ts: the iPhone's first App Store
-    // version). Destin, 2026-12-13: "we should add a separate marketplace button for now if we're removing the page
-    // button so its still 4". The bar stays four tabs of the same size.
+    // Where Pages are not offered, Marketplace takes its tab so there are still four.
     pagesOffered()
       ? tile('pages', 'pages')
       : { key: 'marketplace', label: 'Marketplace', icon: <MarketplaceIcon />, onOpen: () => goPhone('marketplace'), current: props.current === 'marketplace' },
@@ -67,7 +55,7 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   const games = tile('games', 'games');
   const more: PlaceTile[] = [
     { ...games, current: props.gamePanelOpen },
-    // Pinned pages open focused, as their wide-header buttons do (PinnedPageButtons).
+    // Pinned pages open focused, as their header buttons do.
     ...(pagesOffered() ? pages : []).filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES).map((p) => ({
       key: `page:${p.id}`, label: p.name, icon: <PageGlyph icon={p.icon} customIcon={p.customIcon} />,
       onOpen: () => goPhone({ page: p.id }),
@@ -76,19 +64,11 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   return <PhoneTabBar tabs={tabs} more={more} moreDot={props.challengePending ? games.dot : null} />;
 }
 
-/** The ☰ inside the phone bar's name button (D-1, Destin: "remove the separate
- *  status dot from the 3-line menu, the backup/other error status dot should go on the specific
- *  settings … button"). No badge here: Settings' dot sits on its tile in the menu, the games
- *  challenge on the Games tile, the Browser's on its own top-right button. */
+/** The ☰ inside the phone bar's name button. No badge: each dot sits on its own tile. */
 export interface MenuGlyph { w: number; h: number; stroke: number; tone: 'muted' | 'name' }
 export function ScreenMenuGlyph({ glyph }: { glyph: MenuGlyph }) {
-  // WHY its own drawing of the ☰ (Destin, 2026-12-09, on the phone bar: "i want the text to better look like
-  // its part of/similar to the 3-line menu ... slightly reduce gap between 3-line and text, then make text and
-  // 3-liine look more aligned/balanced"): the bars are drawn at an exact height and stroke in screen pixels, so
-  // they can match the name's letters.
-  // WHY a drawing, not its own button (Destin, 2026-12-09: the ☰ and name "still doesn't feel polished or like a proper
-  // button"): the ☰, the name and the dots are ONE button (HeaderBar), so one press lights the whole thing; a second
-  // button inside it pressed on its own and was a button inside a button.
+  // Drawn at exact screen pixels to match the name's letters. A drawing, not a
+  // button: ☰, name and dots are ONE button (HeaderBar).
   const { w, h, stroke } = glyph;
   const y = [stroke / 2, h / 2, h - stroke / 2];
   return (
@@ -105,19 +85,12 @@ function useOverflowRows({
   onToggleGamePanel, gamePanelOpen, gameConnected, challengePending,
 }: Props, choose: (fn: () => void) => () => void) {
   const dispatch = useArtifactDispatch();
-  // Session files joined this menu on narrow (Destin, 2026-07-20; renamed from
-  // "Session artifacts" 2026-07-23) — the header's right cluster is now the
-  // chat/terminal toggle's home.
   // Narrow selector: only the active session's drawer flag redraws this menu.
   const drawerOpen = useArtifactSelector((s) => (activeSessionId ? (s.drawerOpenBySession[activeSessionId] ?? false) : false));
   const artifactCount = useArtifactCount(activeSessionId, projectRoot);
 
-  // Any badge on a collapsed item has to surface on the ||| button itself,
-  // otherwise collapsing the header silently swallows the notification that
-  // something needs attention. Danger (red) outranks challenge (orange)
-  // outranks info (blue) — same precedence the cog uses on its own.
-  // The Browser (2026-10-13): its row is here on narrow (the header button is
-  // wide-only), so its "needs a look" dot surfaces on ||| too.
+  // A collapsed item's badge must surface on the ||| button: danger outranks
+  // challenge outranks info, as the cog does. The Browser's dot too.
   const browser = useBrowserButton(activeSessionId);
   const showBrowser = browserSupported();
   const badgeColor = settingsDangerBadge ? 'bg-red-500'
@@ -153,10 +126,7 @@ function useOverflowRows({
         </svg>
       ),
     },
-    // Pages — the wide header's permanent button between Settings and
-    // Projects; narrow reaches it here (narrow-viewport rule: never hide a
-    // control without another entry point). Absent where Pages are not offered
-    // (pages-offered.ts), like the header button, so nothing is left with no way in.
+    // Pages: never hide a control without another way in; absent where not offered.
     ...(pagesOffered() ? [{
       key: 'pages',
       label: 'Pages',
@@ -170,7 +140,7 @@ function useOverflowRows({
       label: artifactCount > 0 ? `Session files (${artifactCount})` : 'Session files',
       onClick: choose(() => {
         if (!activeSessionId) return;
-        // Same D3 guard as the HeaderBar toggle — closing can discard a draft.
+        // Closing can discard a draft.
         guardDirtyEditor(() =>
           dispatch({ type: drawerOpen ? 'DRAWER_CLOSED' : 'DRAWER_OPENED', sessionId: activeSessionId }));
       }),
@@ -193,8 +163,7 @@ function useOverflowRows({
     }] : []),
     {
       key: 'games',
-      // §4.1: names the pane, not one of its four games. Matches HeaderBar's
-      // button title so the phone and desktop entry points read the same.
+      // Names the pane, not one game; matches HeaderBar's title.
       label: challengePending ? 'Games — challenge!' : 'Games',
       onClick: choose(onToggleGamePanel),
       active: gamePanelOpen,

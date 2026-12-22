@@ -1,21 +1,7 @@
-// AttachmentChip — one attached file in the composer's row above the input
-// box: a 128×96 card, preview on top, the file
-// name in a 12px strip along the bottom with its type glyph, the ✕ ALWAYS
-// visible top-right (the old 48px chip hid it until hover — invisible on a
-// phone, where there is no hover).
-//
-// Preview per kind (shared/artifacts/categorization.ts → previewKind):
-//   image    → the picture (file://, as the old chip); a load failure falls
-//              back to the glyph, never the browser's broken-image icon
-//   markdown → the first ~600 bytes RENDERED (MarkdownHeadPreview)
-//   text     → the first ~600 bytes in a mono block (MonoHeadPreview)
-//   glyph    → big type icon + extension in caps (pdf, office, media, …)
-// The head is read once per path over fs:read-head and cached module-wide, so
-// re-renders of the composer (every keystroke) never re-read a file.
-//
-// The mock-up page renders THIS component for its section C so the page
-// cannot drift from what shipped; `imageSrc` exists so that page (a browser
-// tab, where file:// cannot load) and the tests can hand it a data URI.
+// One attached file above the composer: a 128×96 card with preview, name strip and an always
+// visible ✕ (phones have no hover). Preview by kind (previewKind): image, rendered markdown head,
+// mono text head, else a type glyph. `imageSrc` lets the mock-up page and tests pass a data URI,
+// since a browser tab can't load file://.
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from './ui/Button';
 import { FileKindIcon } from './project-view/icons';
@@ -27,12 +13,10 @@ import { Tooltip } from './ui';
 import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
-// Keyed by path; holds the in-flight promise so two chips for the same file
-// (or a re-mount) share one IPC round trip. Attachments are short-lived and
-// user-picked, so a stale entry costs at most one out-of-date preview.
+// Keyed by path, holding the promise so chips share one read.
 const headCache = new Map<string, Promise<ReadHeadResult>>();
 
-/** Tests only — the cache is module state and would leak between cases. */
+/** Tests only. */
 export function clearFileHeadCache(): void {
   headCache.clear();
 }
@@ -46,10 +30,7 @@ function readHead(path: string): Promise<ReadHeadResult> {
     p = typeof fn === 'function'
       ? fn(path, READ_HEAD_DEFAULT_BYTES).catch((e: unknown) => ({ ok: false as const, error: String(e) }))
       : Promise.resolve({ ok: false as const, error: 'fs.readHead unavailable' });
-    // WHY a failure leaves the cache: it was kept for the page's life, so a preview whose
-    // read was lost (a phone's connection dropping) stayed failed until the page reloaded
-    // (2026-09-11 phone pass sweep). Only a successful read is shared; a failed one is
-    // asked again by the next chip, or by this one after a remote reconnect.
+    // Drop failed reads from the cache, so a lost read (dropped connection) is asked again.
     const settled = p;
     void settled.then((res) => { if (!res.ok && headCache.get(path) === settled) headCache.delete(path); });
     headCache.set(path, p);
@@ -59,10 +40,10 @@ function readHead(path: string): Promise<ReadHeadResult> {
 
 type HeadState = { status: 'loading' } | { status: 'ready'; text: string } | { status: 'failed' };
 
-/** The file head for a text-like preview. `enabled=false` never reads. */
+/** File head for a text preview. `enabled=false` never reads. */
 function useFileHead(path: string, enabled: boolean): HeadState {
   const [state, setState] = useState<HeadState>({ status: 'loading' });
-  // A failed preview reads again after a remote reconnect (see readHead's WHY).
+  // Re-read after a remote reconnect.
   const [retry, setRetry] = useState(0);
   const failedRef = useRef(false);
   failedRef.current = state.status === 'failed';
@@ -89,15 +70,13 @@ function fileUrl(path: string): string {
   return `file://${path.replace(/\\/g, '/')}`;
 }
 
-/** Big type glyph + extension in caps — the preview for anything the card
- *  can't cheaply render, and the fallback when a preview fails. */
+/** Fallback preview: type glyph and extension. */
 function GlyphPreview({ path }: { path: string }) {
   const ext = fileExtension(path);
   return (
     <div className="h-full flex flex-col items-center justify-center gap-0.5 text-fg-muted" data-testid="glyph-preview">
       <FileKindIcon kind={fileKind(path)} size={28} />
-      {/* WHY: sentence case, no spaced capitals (design guide); kept text-3xs — a
-          data-label caption under a 28px glyph, no room for 12px. */}
+      {/* Sentence case. */}
       <span className="text-3xs">{ext || 'file'}</span>
     </div>
   );
@@ -111,13 +90,12 @@ function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
   if (kind === 'image' && !imgFailed) {
     return (
       <img
-        // Card #194: a picture a phone browser picked shows from the browser's own copy (file:// cannot be followed there).
+        // A phone-picked picture shows from the browser's own copy.
         src={imageSrc ?? attachmentPreviewFor(path) ?? fileUrl(path)}
         alt=""
         loading="lazy"
         className="w-full h-full object-cover"
-        // A path the renderer origin can't load must not leave a broken-image
-        // icon behind — swap to the glyph instead.
+        // Never show a broken-image icon.
         onError={() => setImgFailed(true)}
       />
     );
@@ -131,11 +109,10 @@ function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
 
 interface Props {
   path: string;
-  /** Display name; derived from the path when absent. */
+  /** Derived from the path when absent. */
   name?: string;
   onRemove: () => void;
-  /** Override for the image source (tests, and the mock-up page in a browser
-   *  tab where file:// can't load). Shipping callers leave it unset. */
+  /** Image source override (tests, mock-up page). */
   imageSrc?: string;
 }
 
@@ -155,15 +132,8 @@ export function AttachmentChip({ path, name, onRemove, imageSrc }: Props) {
           <span className="text-fg-dim shrink-0"><FileKindIcon kind={kind} size={12} /></span>
           <span className="truncate min-w-0">{label}</span>
         </div>
-        {/* In-chip remover, NOT a panel closer — CloseButton's 28px would cover a
-            third of the card. Destin's call (spec §11.8 F): keep the 16px
-            geometry, the accessible name and the focus ring. Always visible
-            (no hover-only opacity) with a panel fill + border so it stays
-            legible over a photo. Still owed a `.coarse-hit` pass: 16px is well
-            under the ~44dp touch guideline and this renderer is the Android UI. */}
-        {/* WHY variant/size instead of a className restyle (2026-09-16): the design
-            check flagged this as a ghost button rebuilt by hand. raised + icon-xs are
-            the same look as shared styles; icon-xs keeps the touch-size hit area. */}
+        {/* In-card remover (CloseButton's 28px would cover too much), always visible with a fill so
+            it reads over a photo. Shared raised + icon-xs variants keep the touch hit area. */}
         <Button
           variant="raised"
           size="icon-xs"

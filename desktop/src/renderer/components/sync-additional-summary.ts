@@ -1,5 +1,4 @@
-// The one-line summary of Backup & sync's "Additional backups" when it is folded into a row on a phone
-// (card #213, density-review D-4). WHY its own file: SyncPanel.tsx is at its line budget.
+// The one-line summary of Backup & sync's "Additional backups" when folded on a phone.
 type Backend = { label: string; syncEnabled: boolean; lastError?: string | null; lastPushEpoch?: number | null };
 
 /** What the closed row says: where the extra copy goes and how it is doing, "Off", or which destination has a problem. */
@@ -12,7 +11,7 @@ export function additionalBackupsSummary(list: readonly Backend[], masterOn: boo
   return `${first.label}${list.length > 1 ? ` + ${list.length - 1} more` : ''}${first.lastPushEpoch ? `, backed up ${timeAgo(first.lastPushEpoch)}` : ''}`;
 }
 
-/** "5m ago" — moved here from SyncPanel.tsx (line budget) with the summary that also uses it. */
+/** "5m ago". */
 export function timeAgo(epoch: number): string {
   const seconds = Math.floor(Date.now() / 1000 - epoch);
   if (seconds < 60) return 'just now';

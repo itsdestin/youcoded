@@ -26,7 +26,7 @@ export function TerminalIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
-/** A robot head with ears: the Subagents / Specialists chip at rest (Destin picked it from drawn options, 2026-12-19). */
+/** A robot head with ears: the Subagents / Specialists chip at rest. */
 export function SubagentsIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -38,8 +38,7 @@ export function SubagentsIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
-/** A prompt in a window: the Commands chip at rest. WHY not TerminalIcon: that one is drawn for the 16px view buttons, and
- *  its thinner lines fade at the chip's 12px beside SubagentsIcon. */
+/** A prompt in a window: the Commands chip at rest. Not TerminalIcon, whose thin lines fade at 12px. */
 export function CommandsIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -64,10 +63,7 @@ export function ChatIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
-/** A chat bubble with a play triangle inside — "continue this conversation".
- *  Destin (2026-08-27 gate, M-narrow): at phone width the Resume button drops
- *  its word, and a bare arrow said "go somewhere", not "carry on talking".
- *  Same bubble outline as ChatIcon so the two read as one family. */
+/** A chat bubble with a play triangle: "continue this conversation" (Resume at phone width). */
 export function ChatResumeIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -201,9 +197,7 @@ export function EndedIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
-/** Status: awaiting approval — subtle rounded ? */
-/** Specialists 1c: a helper that was stopped (interrupted) — circle + square,
- *  the universal "stop" glyph, at the same weight as Check/Fail. */
+/** A stopped (interrupted) helper: circle + square. */
 export function StoppedIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" opacity="0.6">
@@ -223,11 +217,7 @@ export function QuestionIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
-/** Note — page with folded top-right corner and three wavy "scribble"
- * lines representing handwritten text. Shown in place of the check icon
- * on a successfully invoked Skill tool card so skills read distinctly in
- * the chat timeline. Same opacity and stroke weight as the status icons
- * (Check/Fail/Question) so it sits in the same visual slot. */
+/** Note: a written page, shown instead of the check on a successful Skill card. */
 export function NoteIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" opacity="0.6">
@@ -353,8 +343,7 @@ export function AppIcon({ className = 'w-6 h-6' }: IconProps) {
 }
 
 interface ThemeMascotProps {
-  /** WHY: the 24px silhouette rim must not scale up on hero/gate artwork.
-   * Large callers explicitly opt out; CSS class names are not a size API. */
+  /** The 24px silhouette rim must not scale up on big artwork; large callers opt out. */
   small?: boolean;
   variant: MascotVariant;
   fallback: React.ComponentType<IconProps>;
@@ -365,8 +354,7 @@ interface ThemeMascotProps {
   scene?: boolean;
 }
 
-// Static motion for non-buddy surfaces — never dragging, so the rig's limb
-// springs stay parked and only the pose transforms + blink loop are active.
+// Never dragging here, so only pose transforms and blink run.
 const STATIC_MOTION: { current: RigMotion } = { current: { vx: 0, vy: 0, dragging: false } };
 
 // The app's four flat variants → rig pose names ('inquisitive' predates the
@@ -383,27 +371,20 @@ const VARIANT_POSE: Record<MascotVariant, PoseName> = {
 export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6', scene = false, small = true }: ThemeMascotProps) {
   const { theme, activeTheme, reducedEffects } = useTheme();
   const overrideSrc = useThemeMascot(variant);
-  // Rig rendering is Electron-desktop-only for now: it fetches theme-asset://
-  // URLs, which don't exist in the Android WebView or the remote-browser shim.
-  // Those platforms keep the flat path until rig asset delivery is ported.
-  // R4-1: the host says whether rigs can draw here (`themeRigs`); only the computer's own window does.
+  // Rigs fetch theme-asset:// URLs, so only the computer's own window can draw
+  // them (`themeRigs`); elsewhere the flat image is used.
   const desktop = getCapabilities().themeRigs;
   const rigSrc = desktop ? activeTheme?.mascot?.rig ?? null : null;
   const companions = scene && desktop ? activeTheme?.companions ?? [] : [];
-  // A picture this page cannot show gets the default mascot, never a broken-image box (Destin,
-  // 2026-09-11: a screenshot of "No active session" with one where Meadow Mist's mascot belongs).
-  // A browser connected over remote access cannot load theme-asset:// at all: the files are on the
-  // computer. The Android app serves them from the phone, so it still tries. Any picture that fails
-  // to load falls back too; keyed on the address, so switching theme tries the new picture.
+  // A picture this page can't load shows the default mascot, not a broken image.
+  // A remote browser can't load theme-asset://; Android can. Keyed on the address.
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
   const unreachable = !!overrideSrc && overrideSrc.startsWith('theme-asset://') && isRemoteMode() && !isAndroid();
   const pictureCanLoad = !unreachable && failedSrc !== overrideSrc;
 
   let mascot: React.ReactNode;
   if (rigSrc) {
-    // Inline rig render — the whole reason rigs exist: the <img> path below
-    // can't resolve CSS variables (currentColor renders black) and can't
-    // swap faces. MascotRig sanitizes the SVG before inlining it.
+    // Inline rig: an <img> can't resolve CSS variables or swap faces. MascotRig sanitizes the SVG.
     mascot = (
       <div
         className={className}
@@ -427,7 +408,7 @@ export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6'
   } else if (overrideSrc && pictureCanLoad) {
     mascot = <img src={overrideSrc} className={className} alt="" aria-hidden="true" draggable={false} onError={() => setFailedSrc(overrideSrc)} />;
   } else {
-    // WHY: scope art paint to the fallback, never a theme's authored rig/image.
+    // Scope art paint to the fallback, never a theme's rig or image.
     const paint = defaultMascotPaint(theme, small);
     mascot = <span data-default-mascot="icon" data-soft-palette={!!paint['--default-icon-body']} style={{ display: 'contents', ...paint }}><Fallback className={className} /></span>;
   }
@@ -442,8 +423,7 @@ export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6'
   return mascot;
 }
 
-// Voice prompting (2026-09-05): the composer's mic. Same 24-box, 1.8 stroke and
-// round caps as AttachIcon so the two read as one family at 20px.
+// The composer's mic; matches AttachIcon.
 export function MicIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -454,7 +434,7 @@ export function MicIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
-/** Show / hide a password field's text (admin password card, 2026-09-26). */
+/** Show / hide a password field's text. */
 export function EyeIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

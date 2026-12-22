@@ -1,21 +1,17 @@
-// deferred-screen.tsx — a screen whose code loads apart from the app's startup code (2026-10-22 phone speed).
-//
-// WHY not React.lazy: these screens are mounted all the time (closed) so they keep their state, and React.lazy would
-// load them on that first, closed render — the very download this exists to move. A deferred screen renders nothing
-// until `load` is true (the screen is opened, or state/screens-ready.ts says the phone has drawn its conversation), then
-// loads its code once and stays. A failed load (a phone offline) is tried again the next time `load` turns true, instead
-// of being remembered as React.lazy would, so a screen is never lost for the rest of the session.
+// A screen whose code loads apart from startup. Not React.lazy: these screens are
+// mounted closed to keep state, which would load them at once, and lazy remembers
+// a failed load forever. Nothing renders until `load` is true; a failure is retried
+// the next time it turns true.
 import { useEffect, useState, type ComponentType } from 'react';
 import ErrorBoundary from './ErrorBoundary';
 import { ErrorState } from './ui';
 
-/** What every deferred screen also takes (iPhone lifecycle fix, webkit-code W2). All optional: a screen without them behaves as before
- *  except that a crash inside it is now contained to that screen. */
+/** What every deferred screen also takes; a crash is contained to the screen. */
 interface ScreenSafety {
   /** What the person calls this screen, for "<name> stopped working". */
   crashName?: string;
-  /** True while the person has this screen open (as opposed to `load`, which is also true when it is only being fetched ahead). A failed
-   *  load is shown only then, and closing then reopening the screen tries again. */
+  /** True while the person has it open (`load` is also true when only fetching ahead).
+   *  A failed load shows only then. */
   wanted?: boolean;
   /** How to leave this screen if it crashes. */
   crashClose?: () => void;
@@ -34,8 +30,7 @@ export function deferredScreen<P extends object>(importScreen: () => Promise<Com
   function Deferred(props: P & { load: boolean } & ScreenSafety) {
     const { load, crashName, wanted, crashClose, ...rest } = props;
     const [Screen, setScreen] = useState<ComponentType<P> | null>(() => loaded);
-    // WHY (webkit-code W2): a screen whose code failed to load used to do nothing at all when tapped. `failed` is shown (only while
-    // the person wants the screen) as a notice with Try again; `attempt` makes Try again run the effect once more.
+    // `failed` shows a notice with Try again; `attempt` re-runs the effect.
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
@@ -60,9 +55,7 @@ export function deferredScreen<P extends object>(importScreen: () => Promise<Com
         </div>
       );
     }
-    // WHY overlay only while wanted (2026-12-19 review): a screen pre-loaded but never opened (wanted false) that crashed
-    // drew a full-screen notice over whatever the person was doing; now it draws nothing until they open it, and opening
-    // it (resetOn) gives it a fresh try.
+    // Overlay only while wanted: a pre-loaded screen that crashed must not cover others.
     return Screen ? (
       <ErrorBoundary name={crashName ?? 'This screen'} overlay={wanted === true} quiet={wanted === false} onClose={crashClose} resetOn={wanted}>
         <Screen {...(rest as unknown as P)} />

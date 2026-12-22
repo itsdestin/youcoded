@@ -1,6 +1,6 @@
 // The list of settings rows, one list for every kind of screen (computer, phone app, browser).
 declare const __APP_VERSION__: string;
-// Baked in by Vite from YOUCODED_BUILD_CHANNEL: '' for release builds, 'BETA' for test builds (src/shared/version-line.ts).
+// Vite define: '' for release builds, 'BETA' for test builds (src/shared/version-line.ts).
 declare const __BUILD_CHANNEL__: string;
 import { useState } from 'react';
 import { isAndroid, getCapabilities } from '../platform';
@@ -28,8 +28,7 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import { ContributePopup } from './development/ContributePopup';
 import { SettingRow } from './ui';
 
-// Both are Vite `define` substitutions, so they're constants at module scope.
-// The typeof guard covers paths where the define isn't applied (unit tests).
+// The typeof guard covers unit tests, where the define isn't applied.
 const desktopVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 const desktopChannel = typeof __BUILD_CHANNEL__ !== 'undefined' ? __BUILD_CHANNEL__ : '';
 
@@ -51,7 +50,7 @@ export interface SettingsBodyProps {
 }
 
 export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
-  // The phone app (Android and iPhone): no sound, remote access or shortcuts of its own; it connects to a computer instead.
+  // Phone apps have no sound, remote access or shortcuts of their own.
   const phoneApp = isAndroid();
   const { defaults, setDefaults, loaded } = useEditableSessionDefaults(open);
   const handleDefaultsChange = useDefaultsSaver(defaults, setDefaults, (updates) => window.claude.defaults?.set?.(updates));
@@ -61,22 +60,19 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
-  // WHY the context object doubles as the open flag: two states that must agree
-  // (is it open / what is it about) drift; one cannot.
+  // The context doubles as the open flag, so the two can't drift.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
   const [showContribute, setShowContribute] = useState(false);
-  // Photo-only build: `shoot` opens these by name (shoot-mode.tsx). The two
-  // development sub-screens open the way their menu rows do — the menu closes
-  // and the popup takes its place.
+  // Photo-only build: `shoot` opens these by name.
   useScreenOpen('settings/help', () => setShowHelp(true));
-  // `?reportFrom=error` (practice app only) opens it the way an error's Report bug does.
+  // `?reportFrom=error` (practice app only) opens it as an error's Report bug does.
   useScreenOpen('settings/development/bug-report', () => setReportContext(workbenchReportContext() ?? {}));
   useScreenOpen('settings/development/contribute', () => setShowContribute(true));
   useScreenOpen('settings/shortcuts', () => setShowShortcuts(true));
   useScreenOpen('settings/donate', () => setShowDonateConfirm(true));
   useScreenOpen('settings/about', () => setShowAbout(true));
 
-  // The phone waits for its first readings, so it never draws a default or a version it has not been told.
+  // Never draw a default or version the phone has not been told.
   if (phoneApp && (!loaded || phoneAbout.loading)) {
     return (
       <div className="flex-1 flex items-center justify-center text-fg-muted text-sm">
@@ -89,12 +85,12 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
 
   return (
     <>
-      <div className="flex-1 px-4 pt-2 pb-4 space-y-2">{/* WHY pt-2: header-line gap = the 8px between rows (Destin, surface-levels#SL-13) */}
+      <div className="flex-1 px-4 pt-2 pb-4 space-y-2">{/* 8px header gap, as between rows. */}
 
-        {/* Account first: who you are. GitHub and other providers are on its Connected accounts page. */}
+        {/* Account first. */}
         <AccountSection />
 
-        {/* Claude Code's own preferences popup is offered on a computer only. */}
+        {/* Computer only. */}
         <AssistantSettingsRow
           defaults={defaults}
           onDefaultsChange={handleDefaultsChange}
@@ -107,22 +103,20 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
 
         <ThemeButton onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} />
 
-        {/* The floater is a separate always-on-top computer window, so ask the screen's `buddy` ability rather than
-            guessing from the kind of device. */}
+        {/* The floater is a computer window: ask the `buddy` ability. */}
         {getCapabilities().buddy && <BuddyButton />}
 
         {!phoneApp && <SoundButton />}
 
         <PerformanceButton />
 
-        {/* Hidden where `cloudSync` is false (iPhone): GitHub sync and Drive backup need programs iOS cannot start. */}
+        {/* cloudSync is false on iPhone: these need programs iOS cannot start. */}
         {getCapabilities().cloudSync && <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />}
 
         {phoneApp
           ? <ConnectToDesktopButton />
           : <RemoteAccessSettings open={open} onReportIssue={(c) => setReportContext(c ?? {})} />}
 
-        {/* Help & feedback: the tour, tips, community, bug reports, version. */}
         <div data-guide-anchor="help">
         <SettingRow
           icon={
@@ -133,11 +127,10 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
             </svg>
           }
           title="Help & feedback"
-          // No tour or tips on a phone (guide-state.ts guideOffHere), so the line does not offer them.
+          // Phones have no tour or tips.
           description={phoneApp ? 'Feedback, contributing' : 'Tour, tips, feedback, contributing'}
           onClick={() => setShowHelp(true)}
-          // data-guide-anchor (on the wrapper above): the tour's last stop presses this row to open the page it
-          // talks about. SettingRow forwards no data attributes, hence the wrapper.
+          // The data-guide-anchor is on the wrapper: SettingRow forwards no data attributes.
         />
         </div>
         <HelpPopup
@@ -150,7 +143,7 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
         <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
         <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} />
 
-        {/* WHY hidden on touch screens (the phone app and phone browsers): no physical keyboard, so a hotkey list is noise. */}
+        {/* No physical keyboard on touch screens. */}
         {!prefersTouchInput() && (<>
         <SettingRow
           icon={

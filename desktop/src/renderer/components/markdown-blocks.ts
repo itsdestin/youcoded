@@ -1,63 +1,33 @@
 /**
- * Split a STREAMING markdown message into pieces, so the chat bubble can draw
- * each finished piece once and re-draw only the piece still being typed.
+ * Split a STREAMING markdown message into pieces, so only the piece still being
+ * typed is re-parsed and re-drawn.
  *
- * WHY (smoothness sweep A5, 2026-09-23): while a reply streamed, the bubble ran
- * the WHOLE message through react-markdown — parse, GFM, highlight.js on every
- * code block — on every frame. Cost grew with the reply, so a long answer with a
- * few code blocks got steadily jerkier as it typed. Parsing alone was ~70% of that
- * cost (47 of 65 ms for a 16 KB reply, measured), so this module also avoids
- * re-PARSING the finished part: each update parses only the live tail.
+ * A PIECE is a run of top-level blocks with no blank line between them. Cut at
+ * blank lines only: a block right under a paragraph can read differently alone
+ * ("para\n* *") or be pulled into it (lazy continuation).
  *
- * A PIECE is a run of top-level blocks with no blank line between them, cut at a
- * blank line. WHY at blank lines and not at every block: a block that starts right
- * under a paragraph (no blank line) is read differently than the same text on its
- * own — micromark refuses an empty list item there ("para\n* *" makes a list whose
- * item is the text "*"; alone, "* *" is a list inside a list), and the block may
- * still be pulled into the paragraph ("#foo", "===", lazy continuation). After a
- * blank line nothing is open but a list, an indented code block or a fence — and
- * those are, by definition, the same block — so a piece that starts there reads
- * exactly as it does inside the whole message. A seeded fuzz in
- * markdown-blocks.test.ts found the per-block version of this wrong; per piece it
- * holds.
+ * Every piece except the last is frozen. The last one's FIRST line can still
+ * become a list marker and join the list before it (`startIsFinal`).
  *
- * THE "FINISHED" RULE — every piece except the LAST one is frozen (never
- * re-parsed, never re-drawn). Markdown is parsed line by line and only the newest
- * block can still be open, and a blank line closes everything a later line could
- * reach into. The one exception is the last piece's own FIRST line while it
- * could still become a list item marker ("2" → "2."): it may yet join the list
- * in the piece before, so that piece stays live too (`startIsFinal`).
+ * Cross-block effects:
+ *  - link definitions: each group gets, in front, only the definitions it names.
+ *    Footnotes and nested definitions fall back to whole-message rendering,
+ *    sticky for the rest of the stream.
+ *  - rehypeSafeDisclosures pairs `<details>` with a later `</details>` across
+ *    blocks; `planStream` mirrors it. Other raw HTML only affects itself.
  *
- * CROSS-BLOCK EFFECTS — two things make one block's drawing depend on another:
- *   - link DEFINITIONS (`[x]: url`) turn a `[x]` in any other block into a link.
- *     Top-level definitions are collected, and each group is handed, in front
- *     of it (they draw nothing), only the definitions whose labels it names
- *     (`labelsOf`), so a definition being typed re-draws only the blocks that
- *     use it. Footnotes (numbered across
- *     the whole message, listed at its end) and definitions nested in a quote or
- *     list still fall back to the exact whole-message render, sticky for the rest
- *     of the stream.
- *   - rehypeSafeDisclosures pairs a top-level `<details>` block with a later
- *     `</details>` block ACROSS sibling blocks. `planStream` mirrors its pairing
- *     and draws a paired run as one piece; any other raw HTML (a comment, `<br>`)
- *     only affects itself, so it no longer holds anything live.
- *
- * DRAWN CONTENT KEEPS ITS ELEMENTS (review F1) — see `advanceStream`: pieces are
- * keyed by where they start in the message, and whatever was already drawn as one
- * document stays in that document, so nothing on screen is replaced by a fresh
- * copy (a tapped picture, an opened disclosure, a selection all survive).
+ * Drawn content keeps its elements: see `advanceStream`.
  */
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 
-// The same parser react-markdown builds internally (remark-parse + our only remark
-// plugin, remark-gfm), so block boundaries here are the boundaries it will see.
+// The parser react-markdown builds internally (remark-parse + remark-gfm), so
+// block boundaries match what it will see.
 const parser = unified().use(remarkParse).use(remarkGfm).freeze();
 
-// The raw-HTML shapes rehypeSafeDisclosures (MarkdownContent.tsx) pairs into a
-// real <details>. WHY they live here and the plugin imports them: `planStream`
-// must predict exactly which blocks the plugin will pair, so both read one copy.
+// The raw-HTML shapes rehypeSafeDisclosures pairs into a <details>. It imports
+// them so `planStream` predicts its pairing from the same copy.
 export const DETAILS_OPEN_WITH_SUMMARY = /^\s*<details(\s+open)?\s*>\s*<summary>\s*([^<>]*?)\s*<\/summary>\s*$/i;
 export const DETAILS_OPEN = /^\s*<details(\s+open)?\s*>\s*$/i;
 export const DETAILS_SUMMARY = /^\s*<summary>\s*([^<>]*?)\s*<\/summary>\s*$/i;
@@ -142,18 +112,14 @@ const normalizeIdentifier = (value: string) =>
   value.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '').toLowerCase().toUpperCase();
 
 /**
- * A label with every space, tab, line ending and `>` removed. WHY looser than
- * the real match: a reference's label can span lines inside a quote or list
- * item, where the `> ` or indent at the start of the next line is not part of
- * it. Removing those characters from BOTH sides can only find more matches,
- * never miss one — and an extra definition in front of a group draws nothing.
+ * A label without whitespace or `>`: a reference can span lines inside a quote
+ * or list. Looser on both sides only finds extra matches, which draw nothing.
  */
 const labelKey = (folded: string) => folded.replace(/[\t\n\r >]+/g, '');
 
 /**
- * Every label `text` could name as a reference: the text inside each innermost
- * `[...]` (labels never hold an unescaped bracket), case-folded as micromark
- * folds it, then loosened by labelKey. A superset of what it really references.
+ * Every label `text` could name (innermost `[...]`), folded and loosened by
+ * labelKey. A superset of what it really references.
  */
 function labelsOf(text: string): string[] {
   if (!text.includes('[')) return [];
@@ -163,19 +129,15 @@ function labelsOf(text: string): string[] {
 }
 
 /**
- * The text a piece is drawn from once the message has link definitions: the
- * definitions in front (they draw nothing), then a blank line, then the piece.
- * WHY in FRONT: at the end they could be swallowed by a code fence or HTML block
- * the piece leaves open; in front, the blank line after them closes everything,
- * and a piece already starts after a blank line in the whole message.
+ * The piece with the definitions in FRONT: at the end an open fence or HTML
+ * block could swallow them.
  */
 export function withDefinitions(text: string, defs: string): string {
   return defs ? `${defs}\n\n${text}` : text;
 }
 
-// A definition nested in a quote or list, or any footnote, forces the whole-
-// message render: footnotes are numbered across the message and listed at its
-// end, and a nested definition's text cannot be lifted out cleanly.
+// Footnotes (numbered across the message) and nested definitions (cannot be
+// lifted out cleanly) force the whole-message render.
 function needsWhole(node: MdNode, topLevel: boolean): boolean {
   if (node.type === 'footnoteDefinition') return true;
   if (node.type === 'definition' && !topLevel) return true;
@@ -188,9 +150,7 @@ function lineStart(text: string, offset: number): number {
   return i;
 }
 
-// A line ending, optional spaces/tabs, another line ending: one blank line.
-// Line endings are normalised first — a regex alternation would happily read the
-// two halves of one CRLF as two line endings (the fuzz found it).
+// One blank line. Normalise line endings first, or one CRLF reads as two.
 const hasBlankLine = (gap: string) => /\n[ \t]*\n/.test(gap.replace(/\r\n?/g, '\n'));
 
 function isIndentedCode(text: string, block: MdNode): boolean {
@@ -214,11 +174,8 @@ function blockInfo(text: string, block: MdNode, base: number): BlockInfo {
   if (block.type === 'definition') {
     const at = block.position?.start.offset ?? 0;
     const source = text.slice(at, block.position?.end.offset ?? text.length);
-    // WHY the RAW label, not mdast's `label` (review 3, F2): mdast decodes
-    // escapes and entities ("my\\_file" -> "my_file", "a&amp;" -> "a&"), but
-    // micromark matches a reference to a definition on the raw text between
-    // the brackets — and labelsOf reads references raw. The label runs from the
-    // first "[" to the first unescaped "]" (a label holds no bare bracket).
+    // The RAW label, not mdast's: mdast decodes escapes and entities, but micromark
+    // (and labelsOf) match on the raw text between the brackets.
     const id = normalizeIdentifier(rawLabel(source) ?? block.label ?? '');
     return { kind: 'def', id, key: labelKey(id), text: source, at: base + at };
   }
@@ -233,32 +190,24 @@ function blockInfo(text: string, block: MdNode, base: number): BlockInfo {
   };
 }
 
-// A line that could close a code fence: up to three spaces, then three or more
-// backticks or tildes, then nothing but spaces. Checked loosely (any length, any
-// fence character) so a line that might close the fence always counts.
+// A line that could close a code fence; loose on purpose.
 const FENCE_CLOSE_LINE = /(?:^|[\r\n]) {0,3}(?:`{3,}|~{3,})[ \t]*(?=[\r\n]|$)/;
 
-// The first line of a piece that could still turn into a list item marker
-// ("-", "2", "2.", "  *"). Such a piece can still JOIN the list before it:
+// A first line that could still become a list marker and join the list before:
 // "1. a\n\n2" is a list and a paragraph, "1. a\n\n2." is one list.
 const MAYBE_LIST_MARKER = /^[ \t]*(?:[-+*]|\d{1,9}[.)]?)?[ \t]*$/;
 
 /**
  * Whether the piece starting `text` can no longer join the piece before it.
- * WHY only the first line matters: a piece starts after a blank line, where
- * nothing is open but a list (and indented code, which is never cut). A later
- * line cannot pull it into that list; only its own first line, while it could
- * still become a list item marker, can.
+ * Only its first line can (indented code is never cut).
  */
 function startIsFinal(text: string): boolean {
   const end = text.search(/[\r\n]/);
   return end !== -1 || !MAYBE_LIST_MARKER.test(text);
 }
 
-// A line starting (after any quote or list markers) with `<` or with a `[`
-// that may be a link definition's label ("[x]:", or no closing "]" yet).
-// Anything that could make a top-level raw-HTML block, a definition or a
-// footnote — the only blocks the splitter records — begins such a line.
+// A line starting (after quote or list markers) with `<` or a possible
+// definition label: the only blocks the splitter records begin this way.
 function mayHoldDefinitionOrHtml(text: string): boolean {
   for (const m of text.matchAll(/(?:^|\r\n?|\n)[ \t>*+\-0-9.)]*([<[])/g)) {
     if (m[1] === '<') return true;
@@ -272,14 +221,10 @@ function mayHoldDefinitionOrHtml(text: string): boolean {
 }
 
 /**
- * Whether the text appended to the last piece COMPLETES a code fence's opening line: some line of the grown
- * piece (from the line the old text ended in, onward) is a fence opener and its line ending lies in the
- * appended part. WHY (2026-10-04, perf fix 5): the fence's start is only recorded by a parse of a text whose
- * opening line is complete (openFenceBody). Extending the piece without parsing at that moment keeps "no fence
- * start" for the whole fence, so it is never drawn in chunks and every word re-reads it all (the original
- * O(n^2)). Deliberately NOT conditional on how the old text looked: the opener can arrive whole in one update
- * after "Here is the file:\n", after a line of spaces, as "``" then "`ts\n", or as a second fence after a
- * closed one — the only reliable signal is "an opener line just got its line ending".
+ * Whether the appended text COMPLETES a code fence's opening line. The fence
+ * start is only recorded by a parse at that moment; miss it and the whole fence
+ * is re-read per word. Do not condition on the old text: the opener can arrive
+ * in any split.
  */
 function completesFenceOpener(last: string, text: string): boolean {
   const from = Math.max(last.lastIndexOf('\n'), last.lastIndexOf('\r')) + 1;
@@ -290,30 +235,18 @@ function completesFenceOpener(last: string, text: string): boolean {
 }
 
 /**
- * The previous pieces with only the LAST one grown by the appended text — or
- * null when that is not certain, and the tail must be parsed.
- *
- * WHY (review 2, F2): a reply that ends in one long block with no blank line in
- * it (a 300-item list, a long table or quote, a long code block) was parsed by
- * the splitter AND by react-markdown on every word — twice today's cost. The
- * pieces can only change where a blank line is, or where a block the splitter
- * records (definition, raw HTML, footnote) starts, so when neither can have
- * happened the previous split still holds and nothing is parsed:
- *   - an open top-level code fence swallows every line (blank or not) until a
- *     line that could close it;
- *   - otherwise, a last piece with no blank line and no line that could start
- *     a definition or HTML block stays one piece of plain blocks.
- * In both cases the piece's first line must be final (`startIsFinal`), or the
- * piece could still merge into the list before it.
+ * The previous pieces with only the LAST one grown by the appended text, or null
+ * when the tail must be parsed. Safe when:
+ *  - an open top-level fence: no appended line could close it;
+ *  - otherwise: no blank line and no line that could start a definition or HTML.
+ * Either way the piece's first line must be final (`startIsFinal`).
  */
 function extendLastPiece(prev: MarkdownBlocks, content: string): MarkdownBlocks | null {
   const last = prev.live[prev.live.length - 1];
   if (!last) return null;
   const text = content.slice(last.start);
-  // WHY the OLD text too (review 3, F1): when the last piece's first line was
-  // still unfinished ("2"), the split kept the piece before it live because it
-  // could still join that list; the appended text (". x") may be exactly what
-  // joins it. Only a piece whose first line was already final can be extended.
+  // The OLD text too: an unfinished first line ("2") left the piece before live,
+  // and the appended text (". x") may be what joins them.
   if (!startIsFinal(last.text) || !startIsFinal(text)) return null;
   if (last.fenceBody !== undefined) {
     // Lines of the fence before the old text's last line were already checked.
@@ -322,7 +255,7 @@ function extendLastPiece(prev: MarkdownBlocks, content: string): MarkdownBlocks 
   } else if (hasBlankLine(text) || mayHoldDefinitionOrHtml(text)) {
     return null;
   } else if (completesFenceOpener(last.text, text)) {
-    // One parse of the tail, once per fence, so the piece records where the fence's code starts.
+    // One parse per fence, so the piece records where the code starts.
     return null;
   }
   const live = prev.live.slice();
@@ -331,15 +264,9 @@ function extendLastPiece(prev: MarkdownBlocks, content: string): MarkdownBlocks 
 }
 
 /**
- * When the one live piece starts with link definitions that are FINISHED — each
- * ends a line and the next line starts with `[`, so no title can still follow —
- * where the parse can resume after them, and the definitions it skips.
- *
- * WHY (review 2, F1): a reply ending in a list of definitions keeps them all in
- * one piece (no blank lines between), so every word re-parsed the whole list.
- * Definitions are read one after another from the start of a paragraph-like
- * run, so once one is finished the text after it reads exactly as it would on
- * its own; only the definition still being typed needs parsing.
+ * When the one live piece starts with FINISHED link definitions (the next line
+ * starts with `[`, so no title can follow): where parsing can resume, and the
+ * definitions skipped. Without it a trailing definition list is re-parsed per word.
  */
 function finishedDefinitions(prev: MarkdownBlocks, content: string) {
   if (prev.whole || prev.live.length !== 1) return null;
@@ -392,10 +319,8 @@ export function splitMarkdownBlocks(content: string, prev?: MarkdownBlocks | nul
   const root = parser.parse(tail) as MdNode;
   if (needsWhole(root, false)) return wholeOf(content);
 
-  // Group the tail's top-level blocks into pieces. A piece starts at offset 0 (so
-  // leading blank lines ride with it) or at the line start of a block that has a
-  // blank line above it; its text runs to the next piece's start, so trailing
-  // blank lines ride with it and the pieces join back into exactly `tail`.
+  // A piece starts at offset 0 or at a block with a blank line above it, and runs
+  // to the next piece's start, so the pieces join back into exactly `tail`.
   const blocks = root.children ?? [];
   const pieceStarts: number[] = [];
   const pieceBlocks: BlockInfo[][] = [];
@@ -407,13 +332,8 @@ export function splitMarkdownBlocks(content: string, prev?: MarkdownBlocks | nul
       const at = lineStart(tail, block.position?.start.offset ?? 0);
       const before = blocks[i - 1];
       const gap = tail.slice(before.position?.end.offset ?? at, at);
-      // WHY indented code never sits at a piece edge: micromark reads the lines
-      // around an indented code block differently depending on what came before
-      // it — it keeps the block "possibly continuing" across blank lines
-      // ("    code\n\n-" gives the paragraph "-", while "-" alone is a list), and
-      // after a list the same code block lets an empty item start a list that it
-      // would not allow on its own. Found by the fuzz; no other top-level block
-      // does this, and models almost always fence code, so gluing costs little.
+      // Never cut beside indented code: micromark reads the lines around it
+      // differently depending on what came before.
       if (hasBlankLine(gap) && !isIndentedCode(tail, before) && !isIndentedCode(tail, block)) {
         pieceStarts.push(at);
         pieceBlocks.push([]);
@@ -440,21 +360,12 @@ export function splitMarkdownBlocks(content: string, prev?: MarkdownBlocks | nul
     }
     return p;
   };
-  // WHY HTML no longer holds anything live here (review F2): which blocks a
-  // <details> pairs with is a DRAWING question, answered by planStream over the
-  // pieces' BlockInfo. Parsing a piece never depends on HTML elsewhere, so the
-  // splitter freezes by the plain two-live-pieces rule and each update parses
-  // only the tail — a comment or <br> near the top used to make every update
-  // parse (and draw) everything below it twice.
-  // WHY one live piece, not two (review 2, F3): the second-to-last piece was
-  // kept live as margin, so a long block followed by a new paragraph (typically
-  // the text already on screen when a bubble opens mid-reply) was re-parsed on
-  // every word. The only way the last piece can still reach back is its first
-  // line joining a list, which startIsFinal rules out.
+  // One live piece: the only way it can reach back is its first line joining a
+  // list, which startIsFinal rules out.
   const liveFrom = n >= 2 && startIsFinal(tail.slice(pieceStarts[n - 1])) ? n - 1 : Math.max(0, n - 2);
 
-  // Copy the frozen list only when something new freezes, so an update that
-  // freezes nothing does no work proportional to the reply (performance rule 4).
+  // Copy the frozen list only when something new freezes (no per-word work
+  // proportional to the reply).
   let frozen = appended ? prev!.frozen : [];
   let frozenDefs = appended ? prev!.frozenDefs : [];
   if (liveFrom > 0) {
@@ -552,45 +463,21 @@ export function startStream(content: string): StreamView {
 /**
  * The next view for `content`.
  *
- * WHY the grouping is shaped around what is ALREADY ON SCREEN (review F1): React
- * keeps an element only while it stays in the same document at the same place.
- * Content that moves from one group to another is torn down and rebuilt — a
- * tapped-to-load picture goes back to its placeholder, an opened disclosure snaps
- * shut, a selection vanishes. So:
- *   - groups are keyed by where they START in the message, never by position in
- *     the list, so a group keeps its identity however many groups precede it;
- *   - when a message drawn as one document (a bubble that mounted mid-reply —
- *     switching back to a session — or a history message) starts to grow, all
- *     of that drawn text stays in group 0 (`floor`) and only NEW text is split
- *     off. Group 0 is redrawn in full until its last block is finished — exactly
- *     today's cost — and is then frozen like any other group;
- *   - link definitions are handed to each group rather than collapsing the pieces.
- * The remaining rebuilds: a footnote or nested definition arriving mid-reply
- * (whole-message fallback, once); a content REPLACEMENT (not an append; the app
- * only appends); and (review 3, F3, accepted) one update that both finishes the
- * last block's unfinished line so the block changes kind ("--" -> "---", "<b"
- * -> "<br>", a paragraph -> a definition) AND starts a new block after a blank
- * line — today's render reuses the old element for whatever lands in its place,
- * this draws both afresh. That block was still being typed, so nothing the
- * person did to it is lost.
- *
- * COST — never above today's whole-message render per update, with ONE
- * accepted exception (review 3, F4): the update that first splits a message
- * drawn as one document (a bubble opened mid-reply) parses that message once.
- * It redraws nothing already on screen, and parsing is well under a full draw,
- * but in characters parsed + drawn that one update can exceed today's.
+ * Grouping is shaped around what is ALREADY ON SCREEN: content that moves between
+ * documents is rebuilt, losing a loaded picture, an open disclosure, a selection.
+ *  - groups are keyed by where they START in the message, never list position;
+ *  - a message drawn as one document that starts to grow keeps that text in
+ *    group 0 (`floor`); only new text is split off;
+ *  - link definitions are handed to groups rather than merging pieces.
+ * Rebuilds remain for a late footnote or nested definition, a content
+ * replacement, and a last line changing block kind as a new block starts.
  */
 export function advanceStream(view: StreamView, content: string): StreamView {
   if (content === view.drawn) return view;
   if (!content.startsWith(view.drawn)) return oneDocument(content);
-  // WHY (review 2, F3): a message drawn as one document (a bubble opened
-  // mid-reply, or any reply before its first blank line) stays ONE document —
-  // exactly today's render, no parse — until new text could start a piece of
-  // its own. Splitting earlier parsed the whole message and then redrew all of
-  // it anyway as group 0, on top of today's cost, every word.
-  // WHY also split when the text ends in an open code fence: a bubble that mounted after the fence
-  // began has no blank line to wait for (code often has none for hundreds of lines), so it stayed one
-  // document and redrew the whole fence per word. One parse here, then the cheap extend path.
+  // A message drawn as one document stays one until new text could start a piece.
+  // Also split inside an open fence: code may have no blank line for hundreds of
+  // lines, and would be redrawn whole per word.
   if (!view.blocks && !mayStartPiece(content, view.drawn.length) && !mayEndInOpenFence(content)) return oneDocument(content);
   const floor = view.blocks ? view.floor : view.drawn.length;
   const blocks = splitMarkdownBlocks(content, view.blocks);
@@ -601,13 +488,8 @@ export function advanceStream(view: StreamView, content: string): StreamView {
   // document computed no labels or definitions for its group.
   const split = view.blocks && !view.blocks.whole ? view : null;
 
-  // WHY per-group definitions (review 2, F1): handing EVERY definition to EVERY
-  // group holding a `[` meant each word of a trailing definition list changed
-  // the shared list and re-drew (re-parsed, re-highlighted) every such group
-  // with the whole list in front — pieces × definitions per word. Now a group
-  // gets only the winning definitions of the labels it names, and a group
-  // already drawn is recomputed only when one of THOSE labels changed winner.
-  // Frozen definitions are final and come first, so their winners never change.
+  // Each group gets only the winning definitions of the labels it names, and is
+  // recomputed only when one of those changes. Frozen winners never change.
   const frozenIndex = indexDefs(split?.frozenIndex ?? null, blocks.frozenDefs);
   const liveWinners = new Map<string, DefInfo>();
   for (const d of liveDefs(blocks)) if (!frozenIndex.winners.has(d.id) && !liveWinners.has(d.id)) liveWinners.set(d.id, d);
@@ -670,9 +552,8 @@ export function advanceStream(view: StreamView, content: string): StreamView {
 }
 
 /**
- * The winners among `defs` (frozen, append-only), built on `prev` when `defs`
- * only extends the list it was built from. Copied only when something new
- * froze, never per word (performance rule 4).
+ * The winners among the frozen `defs`, built on `prev` when `defs` only extends
+ * it. Copied only when something new froze, never per word.
  */
 function indexDefs(prev: DefIndex | null, defs: DefInfo[]): DefIndex {
   if (prev && prev.from === defs) return prev;
@@ -724,22 +605,16 @@ function mayStartPiece(content: string, floor: number): boolean {
 }
 
 /**
- * `text` without its trailing blank lines. WHY (review 2, F3): a group that is
- * followed by another ends at a blank line, and those blank lines draw nothing —
- * every block in it is closed by the piece after it. Drawing it without them
- * keeps its string the same as when it was still the last group ("para" then
- * "para\n\n" once the next paragraph starts), so the memoised drawing is
- * reused instead of being redone once per finished block. Never applied to the
- * LAST group: an open code fence keeps its trailing blank lines as code.
+ * `text` without its trailing blank lines, so a group's string is unchanged when
+ * the next one starts and the memoised drawing is reused. Never for the LAST
+ * group: an open fence keeps trailing blanks as code.
  */
 function trimTrailingBlank(text: string): string {
   const m = /(?:\r\n|\r|\n)[ \t\r\n]*$/.exec(text);
   if (!m) return text;
   const trimmed = text.slice(0, m.index);
-  // Raw HTML and a trailing definition line read differently at the very end of
-  // a document ("1. one\n<br>" is a list and an HTML block; with a line ending
-  // after it, one list item) — a render fuzz found it. Those groups keep their
-  // blank lines; a fuzz of 12,000 other endings drew the same either way.
+  // Raw HTML and a trailing definition line read differently at the very end of a
+  // document, so those keep their blank lines.
   if (/(?:^|[\r\n])[ \t>*+\-0-9.)]*</.test(trimmed)) return text;
   if (/^[ \t>*+\-0-9.)]*\[/.test(trimmed.slice(lineStart(trimmed, trimmed.length)))) return text;
   return trimmed;
@@ -747,9 +622,8 @@ function trimTrailingBlank(text: string): string {
 
 const groupOf = (pieces: Piece[], last: boolean): DrawnGroup => {
   const source = pieces.length === 1 ? pieces[0].text : pieces.map((p) => p.text).join('');
-  // WHY only the last group, and from the splitter's own `fenceBody`: it is the one place that
-  // has already decided (by parsing) that the message ends in a TOP-LEVEL open fence — scanning
-  // the text for a backtick line cannot tell that from one inside a quote, a list or another fence.
+  // Only from the splitter's parsed `fenceBody`: a text scan cannot tell a
+  // top-level fence from one inside a quote, list or other fence.
   const tail = pieces[pieces.length - 1];
   let fenceAt: number | undefined;
   if (last && tail.fenceBody !== undefined) {
@@ -799,16 +673,13 @@ function planStream(blocks: MarkdownBlocks, floor: number, settledPiecesIn: numb
       paired = true;
       contentStart = i + 2;
     }
-    // WHY (review 2, F4): a bare opener whose next drawn block is FROZEN and is
-    // not a <summary> can never pair — it is text for good. Treating it as
-    // undecided held every later group unsettled forever, re-walked per word.
-    // Only an opener that could still pair waits for its closing block.
+    // A bare opener followed by a FROZEN non-<summary> block can never pair; only
+    // one that could still pair holds later groups unsettled.
     const next = flat[i + 1];
     const mayPair = h.opener === 'with-summary' || !next || next.piece >= frozenCount || !!next.info?.summary;
     let closing = -1;
     for (let k = i + 1; k < flat.length; k++) if (flat[k].info?.close) { closing = k; break; }
-    // Decided for good only when a FROZEN closing block follows (a live one can
-    // still grow into something else — "</details>\nmore").
+    // Decided only by a FROZEN closing block; a live one can still change.
     if (mayPair && (closing === -1 || flat[closing].piece >= frozenCount)) unsettledFrom = Math.min(unsettledFrom, flat[i].piece);
     if (!paired || closing === -1 || closing < contentStart) continue;
     let nested = false;
@@ -860,21 +731,11 @@ export interface OpenFenceSplit {
 }
 
 /**
- * Cut a message piece that is ONE still-open code fence into a frozen head and a
- * small live tail, or null when it is not that (or is still too short to bother).
+ * Cut a piece that is ONE still-open code fence into a frozen head and a small
+ * live tail (so a long fence is not redrawn per word), or null.
  *
- * WHY (perf-lab 2026-10-04, "D7"): a reply writing one 500-line fence redrew the
- * whole fence — parse, syntax-colour, element tree — on every streamed word, so
- * the cost per word grew with the fence and the screen's thread sat at 100%.
- * Lines of an open fence are final the moment their line ending arrives (nothing
- * typed later can change them: only a closing fence line ends the block, and we
- * refuse to split when any line could be one), so the head is drawn once, in
- * chunks, and only the tail is redrawn per word.
- *
- * Only the plain, common shape is split — a fence at column 0, LF line endings,
- * nothing before it — everything else keeps today's whole-block drawing. The tail
- * is always at least one chunk long (20-39 lines) so a line is coloured with plenty
- * of context before it is frozen.
+ * Only a fence at column 0 with LF endings and nothing before it. The tail keeps
+ * at least one chunk so a line is coloured with context before it freezes.
  */
 export function splitOpenFence(whole: string, fenceAt = 0): OpenFenceSplit | null {
   const source = whole.slice(fenceAt);
@@ -898,15 +759,9 @@ export function splitOpenFence(whole: string, fenceAt = 0): OpenFenceSplit | nul
 }
 
 /**
- * Size limit for syntax colouring of ONE code fence.
- *
- * WHY (freeze hunt 2026-10-22, item 2): highlight.js is the whole cost of a
- * labelled fence, runs in one synchronous step, and grows with size - measured
- * 5,000 lines 0.83 s, 20,000 lines 7.5 s, a 718 KB JSON fence 8 s (a fence with no
- * language: 0.18 s). At 1,500 lines / 100 KB the pass costs ~0.2 s, so anything
- * bigger is drawn like a fence with no language: same box, same Copy button, no
- * colours. The decision is made on the WHOLE fence, never on a 20-line streaming
- * chunk, so a fence is never coloured while it streams and grey once it ends.
+ * Size limit for syntax colouring of one code fence: highlight.js runs
+ * synchronously and takes seconds on big input. Decide on the WHOLE fence, never
+ * a streaming chunk, so colour does not change when it ends.
  */
 export const HIGHLIGHT_MAX_LINES = 1500;
 export const HIGHLIGHT_MAX_CHARS = 100_000;
@@ -915,11 +770,8 @@ export const HIGHLIGHT_MAX_CHARS = 100_000;
  * True when the code made of `parts` joined (a streaming fence is its frozen head plus its live tail;
  * a finished one is a single text) is over the colour limit.
  *
- * WHY ONE function for both (review 2026-10-22): the streaming count and the finished count must agree
- * EXACTLY at the limit, or a block coloured while streaming turns plain when it ends. Both ignore one
- * trailing line ending (the finished block's text carries one the open fence's last line does not yet)
- * and count a half-typed last line as a line. It stops as soon as the answer is known, so a huge fence
- * is never scanned past the limit.
+ * The streaming and finished counts must agree EXACTLY at the limit, so both
+ * ignore one trailing line ending and count a half-typed last line.
  */
 export function fenceOverHighlightLimit(...parts: string[]): boolean {
   let total = 0;
@@ -942,35 +794,24 @@ export function fenceOverHighlightLimit(...parts: string[]): boolean {
 // Drawing a big FINISHED document a slice at a time (the file viewer).
 
 /**
- * WHY (freeze hunt 2026-10-22, item 4): a 1 MB .md / .txt went through ONE
- * synchronous draw - 5-8 s frozen. Above PROGRESSIVE_MIN_CHARS the viewer hands the
- * renderer a GROWING PREFIX of the file - the first PROGRESSIVE_FIRST_CHARS, then about
- * PROGRESSIVE_BATCH_CHARS more per animation frame - exactly as a streaming reply grows,
- * so it reuses the streaming path's rule that finished blocks are drawn once and only the
- * new tail is parsed. (Cutting the finished text into blocks up front instead costs
- * about as much as drawing it: measured 3.3 s for 1 MB.) The page ends identical.
+ * One synchronous draw of a huge .md/.txt freezes the screen, so the viewer
+ * feeds the streaming path a growing prefix, one slice per frame.
  */
 export const PROGRESSIVE_MIN_CHARS = 60_000;
 export const PROGRESSIVE_FIRST_CHARS = 12_000;
 export const PROGRESSIVE_BATCH_CHARS = 6_000;
 
 /**
- * Whether a text may be drawn as a growing prefix. Footnotes and link definitions are the two
- * things a block can depend on from FAR below it: a `[x]` above its definition would show as
- * plain text until the slice holding the definition arrives, and a footnote makes the
- * stream path redraw everything at once. Any line that looks like one (loosely, also inside a
- * quote or list, also a false alarm inside a code block) sends the file down the whole-draw
- * path it used before - the page is then identical, only not sliced.
+ * Whether a text may be drawn as a growing prefix. Not with link definitions or
+ * footnotes, which a block can depend on from far below. Loose on purpose.
  */
 export function canDrawInSlices(text: string): boolean {
   return !/^[ \t>]*\[[^\]\n]+\]:/m.test(text);
 }
 
 /**
- * Every offset where a growing prefix of `text` may end: just after a blank line that is not inside a
- * code fence. WHY blank lines: a prefix cut there reads, block for block, exactly as the whole text does,
- * and WHY not in a fence: a fence cut open would be redrawn whole at every slice. Ascending; ends
- * before `text.length` (the caller adds the end itself). One linear pass, no parsing.
+ * Offsets where a growing prefix may end: after a blank line outside a code fence
+ * (a fence cut open is redrawn whole each slice). Ascending, below `text.length`.
  */
 export function sliceCuts(text: string): number[] {
   const cuts: number[] = [];
@@ -1027,10 +868,8 @@ export function fenceChunks(frozen: string): string[] {
 export const OPEN_LIST_CHUNK_ITEMS = 20;
 
 /**
- * Where a scan of a growing list has got to. Kept between updates so each update
- * reads only the lines that arrived since the last one (performance rule 4).
- * Everything here is a pure function of `source`: handing in no previous scan, or
- * a stale one, gives the same answer, only slower.
+ * Where a scan of a growing list has got to, so each update reads only new lines.
+ * A missing or stale scan gives the same answer, only slower.
  */
 export interface ListScan {
   /** The text scanned so far (the new text must start with this to resume). */
@@ -1045,10 +884,8 @@ export interface ListScan {
   /** First item's number (ordered lists; react-markdown's `start`). */
   start: number;
   /**
-   * Offset of each item's marker line, from complete lines only. Shared between the scans of one
-   * growing list and appended to in place; only the first `itemCount` entries are this scan's own.
-   * WHY: a render React throws away must not leave a later scan reading entries of text that
-   * never reached the screen.
+   * Offsets of item marker lines. Shared and appended in place; only the first
+   * `itemCount` are this scan's own, so a discarded render cannot leak entries.
    */
   itemStarts: number[];
   itemCount: number;
@@ -1072,12 +909,9 @@ const LIST_ITEM_NOT_PLAIN = /^(?:[`~]{3}|#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|\d{1,9}[
 const LAZY_START = /^[A-Za-z -￿]/;
 
 /**
- * Where a list that ENDS `source` starts, or -1: 0 when the text begins with a list marker, else the line
- * after the last blank line, provided that line begins a list and the block before it cannot be a list
- * (a blank line between two lists' items would join them into one loose list, which changes the page).
- * WHY a prefix at all: a bubble that mounts part-way through a reply (the renderer was busy, a hidden
- * chat) draws everything it was given as ONE group, so the list has the reply's first paragraphs in
- * front of it (perf-lab pathlist-stream, 2026-10-22: 5000-item rungs).
+ * Where a list that ENDS `source` starts, or -1. Text may precede it (a bubble
+ * that mounted mid-reply is one group); the block before must not be a list, or
+ * a blank line would merge the two into one loose list.
  */
 export function openListStart(source: string): number {
   // Complete lines, last to first, as [start, end) offsets; the line still being typed is not looked at.
@@ -1085,7 +919,7 @@ export function openListStart(source: string): number {
   const lineBefore = (): [number, number] | null => {
     if (lineEnd < 0) return null;
     const end = lineEnd;
-    // WHY the end===0 case: lastIndexOf with a negative start still looks at index 0, which would loop forever on a text that begins with a blank line.
+    // end===0: lastIndexOf with a negative start still looks at index 0 and would loop.
     const start = end === 0 ? 0 : source.lastIndexOf('\n', end - 1) + 1;
     lineEnd = start - 1;
     return [start, end];
@@ -1117,9 +951,8 @@ export function openListStart(source: string): number {
     }
   }
   if (open) return -1;
-  // ...and no link definition or footnote definition: it would define words INSIDE the finished chunks,
-  // which are drawn as documents of their own and would show the literal "[foo]" (the group's other
-  // definitions are handed to the chunk as `defs`, but these sit in the same group).
+  // ...and no definitions: the finished chunks are separate documents and would
+  // show a literal "[foo]".
   if (/(?:^|\n)[ \t>*+\-0-9.)]*\[[^\]\n]*\]:/.test(before)) return -1;
   return at;
 }
@@ -1129,7 +962,7 @@ export function scanOpenList(source: string, prev?: ListScan | null): ListScan |
   let s: ListScan;
   if (prev && source.startsWith(prev.source)) {
     if (prev.bad) return prev; // a bad line is final, whatever follows it
-    // WHY: the start was checked for line endings other than \n once; text that arrives later is not.
+    // Line endings were checked once; text arriving later was not.
     if (source.indexOf('\r', prev.source.length) !== -1) return { ...prev, source, bad: true };
     s = { ...prev, source };
     s.itemStarts.length = s.itemCount;
@@ -1206,11 +1039,8 @@ export interface OpenListSplit {
  * paragraph items) into finished chunks and a small live tail, or null when it is not that
  * or is still short.
  *
- * WHY (perf-lab 2026-10-22, pathlist-stream): a 2000-5000 item list with no blank line is one
- * piece, so every streamed word re-parsed and re-drew the whole list - the renderer was busy
- * 28-38 s of a 45 s reply. An item is final once the next item's marker line has arrived (no
- * blank line means the list can only get longer, never looser), so its chunk is drawn once.
- * `prev` is the scan from the previous update, so the cost per update is the new text only.
+ * Re-drawing a long list with no blank line per word stalls the renderer. An item
+ * is final once the next marker arrives. `prev` makes the cost the new text only.
  */
 export function splitOpenList(whole: string, prev?: ListScan | null): OpenListSplit | null {
   return listSplitOf(whole, scanOpenList(whole, prev));

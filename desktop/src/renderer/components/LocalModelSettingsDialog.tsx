@@ -1,13 +1,10 @@
-// Local models → a model's own Settings dialog.
 import { useEffect, useRef, useState } from 'react';
 import { CARD_LEVEL_1, FieldError, Callout, AnchorTip, Toggle, TextInput, Select, SettingRow, Dialog, FoldRow } from './ui';
 import type { ModelSettingsWrite, StoredModelSettings } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
 
 
-// Per-model settings.
-
-/** How often an open dialog re-asks main (ms). Settable only so tests need not wait two seconds. */
+// How often an open dialog re-asks main. Settable so tests need not wait.
 const POLL = { ms: 2000 };
 export function setModelSettingsPollMs(ms: number): number {
   const previous = POLL.ms;
@@ -17,35 +14,26 @@ export function setModelSettingsPollMs(ms: number): number {
 
 const GPU_LAYER_CHOICES = ['auto', '0', '8', '16', '24', '32', '48', '64', 'all'] as const;
 
-/** Every setting is a SettingRow; less common ones sit under Advanced. Saves on blur or toggle and applies from the
- * next message. */
+/** Saves on blur or toggle; applies from the next message. */
 export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: boolean; modelId: string; name: string; onClose: () => void }) {
-  // The stored record: main also keeps why the model last failed to load and whether a save is still waiting for a
-  // reply to finish.
+  // Also carries why the model last failed to load and whether a save is pending.
   const [settings, setSettings] = useState<StoredModelSettings | null>(null);
-  // Two error slots: a save failure stays until retried, a read failure clears with the next good read. Save failures
-  // are a list, so two refusals both show.
+  // A save failure stays until retried; a read failure clears on the next good read.
   const [saveErrors, setSaveErrors] = useState<string[]>([]);
   const [readError, setReadError] = useState<string | null>(null);
   const [ctxDraft, setCtxDraft] = useState('');
   const [flagsDraft, setFlagsDraft] = useState('');
   const [advanced, setAdvanced] = useState(false);
-  // How many saves are running right now — a COUNT, not a flag: two overlapping
-  // saves would otherwise have the first one's cleanup announce that nothing is
-  // saving while the second is still in the air.
+  // A count, not a flag: saves can overlap.
   const savesInFlight = useRef(0);
-  // Bumped when a save starts, so a read asked before it is dropped.
   const saveTick = useRef(0);
-  // Every read is numbered, and an answer older than one already accepted is
-  // dropped. Two reads are in the air whenever one takes longer than the poll
-  // interval, and without this the slower of the two wins by finishing last.
+  // Reads are numbered so a slow one cannot overwrite a newer answer.
   const readSeq = useRef(0);
   const acceptedRead = useRef(0);
 
   useEffect(() => {
     let alive = true;
-    // Mounted only while open (the row gates it), so this fetch happens on demand —
-    // an older bridge without the channel shows the error line instead of throwing.
+    // An older bridge lacks the channel: show the error line.
     const api = window.claude.models as { settings?: (id: string) => Promise<StoredModelSettings> };
     const fetchSettings = api.settings;
     if (typeof fetchSettings !== 'function') { setReadError('This version cannot read per-model settings.'); return; }
@@ -57,55 +45,45 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
       fetchSettings(modelId)
         .then((st) => {
           if (!alive) return;
-          // Over a remote link the host may have no engine yet and answer nothing; say that rather than throw.
+          // Over remote the host may have no engine yet.
           if (!st) { setReadError('This model\u2019s settings are not available yet. Try again in a moment.'); return; }
-          // Checked inside the answer too: a read already in flight carries the values from before a save and would
-          // flip the toggle back.
+          // A read in flight carries pre-save values and would flip the toggle back.
           if (seq <= acceptedRead.current) return;                              // a newer answer already landed
           if (savesInFlight.current > 0 || saveTick.current !== askedAt) return; // a save overtook this read
           acceptedRead.current = seq;
           setReadError(null);
           setSettings(st);
-          // The two text drafts are seeded ONCE. Re-seeding them on every poll
-          // would wipe whatever the user is halfway through typing.
+          // Text drafts are seeded ONCE, or a poll wipes what is being typed.
           if (first) {
             first = false;
             setCtxDraft(st.contextLength == null ? '' : String(st.contextLength));
             setFlagsDraft(st.extraFlags);
-            // Open Advanced when the load failed: the usual cause (extra flags) is in there.
+            // The usual cause of a load failure (extra flags) is under Advanced.
             if (st.lastLoadError) setAdvanced(true);
           }
         })
         .catch((e) => { if (alive && first) setReadError(plainMessage(e, 'Could not read this model\u2019s settings.')); });
     };
     read();
-    // Polled because there is no push: a pending save lands and load failures arrive on their own.
+    // Polled: there is no push.
     const timer = setInterval(read, POLL.ms);
     return () => { alive = false; clearInterval(timer); };
   }, [modelId]);
 
   const save = async (patch: ModelSettingsWrite) => {
-    // A fresh attempt clears what the last one said; failures accumulate only
-    // within one round of attempts.
     setSaveErrors([]);
     savesInFlight.current += 1;
     const myTick = ++saveTick.current;
     try {
       const next = await window.claude.models.setSettings(modelId, patch);
-      // Saves are ordered like reads: a slow one (flags run the engine) must not repaint over a newer toggle. A null
-      // answer is ignored so the dialog does not return to "Loading".
+      // Saves are ordered like reads; a null answer is ignored.
       if (!next) throw new Error('That did not save \u2014 the engine is not ready yet. Try again in a moment.');
       if (saveTick.current === myTick) setSettings(next);
     }
-    // A failure is shown whichever save it came from: the user pressed that,
-    // and it did not work.
     catch (e) {
       const message = plainMessage(e, 'Could not save.');
       setSaveErrors((prev) => (prev.includes(message) ? prev : [...prev, message]));
     }
-    // `finally`, so a save that THROWS still lets the poll run again. Left
-    // suppressed, one failed save would freeze every live value in the dialog
-    // for as long as it stayed open.
     finally { savesInFlight.current -= 1; }
   };
 
@@ -120,21 +98,17 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
 
   const gpuValue = settings ? (settings.gpuLayers === 'auto' ? 'auto' : String(settings.gpuLayers)) : 'auto';
 
-  // Layer 3: this sits on top of the Model Providers dialog (layer 2). `panel`
-  // width — the settings-screen width, so a row title, its hint and a Select fit
-  // side by side (at `prompt` width the GPU-layers title wrapped one word per line).
+  // Layer 3: above Model Providers. `panel` width fits title, hint and Select.
   return (
-    // WHY the conditional screen: the dialog opens on "Loading settings…"
-    // until the poll's first answer lands — the mark must wait for it too.
+    // The screen mark waits for the first load.
     <Dialog open={open} onClose={onClose} title="Model settings" subtitle={name} size="panel" layer={3} screen={settings ? 'settings/assistant/local/model-settings' : undefined}>
       {readError && !settings && <FieldError as="p">{readError}</FieldError>}
       {!settings && !readError && <p className="text-3xs text-fg-muted">Loading settings…</p>}
       {settings && (
     <div className="space-y-1.5" data-testid="model-settings">
-      {/* The engine's own words for why the model last failed to load, never a guessed cause, at the top where it
-          will be read. */}
+      {/* The engine's own words, never a guessed cause. */}
       {settings.lastLoadError && (
-        // "last time": main clears this only on a successful load. break-words for long paths.
+        // main clears this only on a successful load.
         <Callout tone="danger">
           <p className="break-words">This model failed to load last time: <span className="break-words">{settings.lastLoadError}</span></p>
         </Callout>
@@ -187,8 +161,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
             )}
             description="Auto fits as many as the chip holds."
             control={(
-              // The Select stretches to its container, so the container fixes the width —
-              // without this the row's title column collapsed to one word per line.
+              // A fixed width, or the Select stretches and squeezes the title.
               <span className="block w-24 shrink-0">
                 <Select
                   size="sm"
@@ -199,7 +172,6 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
               </span>
             )}
           />
-          {/* A level-1 field card on its own page. */}
           <div className={`${CARD_LEVEL_1} px-3 py-2`}>
             <p className="text-xs text-fg font-medium flex items-center gap-1">
               Extra engine flags
@@ -223,7 +195,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
           </div>
         </div>
       </FoldRow>
-      {/* A save does not reach a model mid-reply; it is held until the model goes quiet, and this line says why. */}
+      {/* A save is held until the model is idle; this says why. */}
       {settings.pendingApply && (
         <p className="text-3xs text-fg-muted pt-1" data-testid="model-settings-pending">
           Applies after the current reply.

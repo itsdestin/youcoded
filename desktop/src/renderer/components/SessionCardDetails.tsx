@@ -1,10 +1,5 @@
-// The parts a past-conversation card is made of: the tag row, the dotted
-// details line (project · model · size … date) and the Complete button. Shared
-// by the Resume browser, Project View's Conversations tab and its preview.
-//
-// WHY one file (2026-09-16): Destin asked for the Projects page's conversation
-// cards to look like the Resume browser's. Copying these lines would give two
-// cards that agree today and drift the first time one is touched.
+// Parts of a past-conversation card (tags, details line, Complete button), shared by the Resume
+// browser and Project View so the two cards can't drift.
 import type { PastSession } from '../../shared/types';
 import type { TagRecord } from '../../shared/tags';
 import { TagChip, TagStack } from './tags/TagChip';
@@ -26,41 +21,26 @@ export function formatRelativeTime(epochMs: number): string {
   return new Date(epochMs).toLocaleDateString();
 }
 
-// WHY shared card surface + title (render-cost consolidation 2026-09-18): the
-// Resume browser and the Projects → Conversations tab draw the same card, and
-// both spelled these classes out by hand — two copies that agree today and
-// drift the first time one is touched. The BASE is split out because the Resume
-// card swaps its border colour (accent when selected, no hover when inert), so
-// it cannot take the resting border + hover pair; everything else it shares.
-// WHY card-raised (decisions "Card look" K-4, "Card shadow" F-3): a conversation card (Resume,
-// Projects → Conversations) is a raised card with the one medium shadow.
+// Shared raised-card surface. BASE is separate because the Resume card swaps its border colour.
 export const SESSION_CARD_SURFACE_BASE = 'rounded-lg border bg-inset card-raised transition-colors';
 export const SESSION_CARD_SURFACE = `${SESSION_CARD_SURFACE_BASE} border-edge-dim hover:border-edge`;
 
-/** The card's bold one-line title (Conversations tab). */
+/** One-line title. */
 export function SessionCardTitle({ title }: { title: string }) {
   return <span className="block py-1 text-sm-tight font-semibold text-fg truncate">{title}</span>;
 }
 
 function formatSize(bytes: number): string {
-  return formatBytes(bytes, { kbDecimals: 0, compact: true }); // 1000-based (card #143, Destin 2026-11-12)
+  return formatBytes(bytes, { kbDecimals: 0, compact: true }); // 1000-based
 }
 
-// Claude Code model ids carry a release date — `claude-sonnet-4-5-20250929`.
-// The date is noise on a card that already shows when the conversation last
-// ran, and it is the difference between the chip fitting and truncating. Only a
-// TRAILING 8-digit group is stripped, so a native id that happens to contain
-// digits (`gpt-5.6-sol`, `qwen3-coder-30b-a3b-instruct`) is untouched. The full
-// id stays in the chip's title attribute.
+// Strip only a TRAILING 8-digit release date from Claude ids; other digits stay.
 function formatModelId(id: string): string {
   return id.replace(/-\d{8}$/, '');
 }
 
-/** Tag chips after the name. Pinned (the Priority flag) is not a chip — it is the pin
- *  among the Resume card's corner icons (pick-menus-4#PM4-3). Complete has no chip:
- *  its state is the hide icon on the Resume card. Renders nothing when there is nothing to show.
- *  `tagsById` is passed in, not read from useTagRegistry here: that hook loads
- *  the registry, and one load per card would be one per row. */
+/** Tag chips. Pinned and Complete are icons on the Resume card, not chips. `tagsById` is passed
+ *  in: useTagRegistry loads the registry, one load per card otherwise. */
 export function SessionCardTags({ session: s, tagsById, className = '' }: {
   session: PastSession;
   tagsById: ReadonlyMap<string, TagRecord>;
@@ -70,7 +50,7 @@ export function SessionCardTags({ session: s, tagsById, className = '' }: {
   const tags = (s.tags ?? []).map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t);
   return (
     <div className={`flex items-center gap-1 mt-0.5 flex-wrap ${className}`}>
-      {/* Three or more tags: one stacked-icons button that rolls out on hover (pick-menus-6#PM6-1). */}
+      {/* Three or more: one stacked button that rolls out on hover. */}
       {tags.length >= 3 ? <TagStack tags={tags} /> : tags.map((t) => <TagChip key={t.id} tag={t} />)}
       {s.note && <Tooltip text={s.note}>
         <span className="text-4xs text-fg-muted">📝 note</span>
@@ -80,31 +60,21 @@ export function SessionCardTags({ session: s, tagsById, className = '' }: {
 }
 
 /**
- * Bottom line: one dotted trail of context on the left — project, model, size —
- * then the timestamp on the right.
- * The model sits INSIDE that trail rather than floating right beside the date:
- * it is another fact ABOUT the conversation, and pinning it to the right edge
- * grouped it with the timestamp instead (reported 2026-07-31 with a screenshot).
- * Built as segments joined by "·" rather than a template string, because two of
- * the three are conditional — a grouped list or a single project's page drops
- * the project, and a conversation with no recorded model drops that — and a
- * literal separator would leave stray dots on either.
+ * Bottom line: project · model · size on the left, time on the right. Built as segments because
+ * project and model are optional, so no stray dots.
  */
 export function SessionCardMeta({ session: s, showProject }: { session: PastSession; showProject: boolean }) {
   return (
     <div className="flex items-center gap-1.5 text-3xs text-fg-muted">
       {s.missingProject || s.notSyncedYet ? (
-        // Plain words, no glyphs (house rule). Resume needs the project folder
-        // AND its transcript present on this device — the two notes say which
-        // one is missing.
+        // Resume needs the project folder AND transcript on this device; the notes say which is missing.
         <span className="truncate flex-1 min-w-0">
           {s.notSyncedYet ? 'Not synced to this device yet' : 'Project folder not on this device'}
         </span>
       ) : (
         <span className="flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden">
           {[
-            // Same folder glyph as the project picker (FolderSwitcher.tsx) so
-            // "which project" looks the same wherever it is answered.
+            // Same folder glyph as the project picker.
             showProject ? (
               <span key="project" className="flex items-center gap-1 min-w-0">
                 <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
@@ -113,18 +83,13 @@ export function SessionCardMeta({ session: s, showProject }: { session: PastSess
                 <span className="truncate">{s.projectPath.replace(/\\/g, '/').split('/').pop()}</span>
               </span>
             ) : null,
-            // Last model this conversation actually RAN on. Rendered only when
-            // the record has one — showing the app default here would be a
-            // guess dressed as history (see PastSession.lastUsedModel).
+            // Only the recorded model; the app default would be a guess.
             s.lastUsedModel ? (
               <Tooltip key="model" text={`Last used ${s.lastUsedModel.modelId} (${s.lastUsedModel.providerLabel})`}>
                 <span
                   className="flex items-center gap-1 min-w-0"
                 >
-                  {/* Company mark instead of the generic glyph. The mark carries
-                      the brand colour; the model NAME stays muted like the rest
-                      of the line, so the model is not promoted above the project
-                      and the date. */}
+                  {/* Company mark carries the colour; the name stays muted. */}
                   {(() => {
                     const b = resolveModelBrand(s.lastUsedModel.modelId, s.lastUsedModel.providerType);
                     return b?.icon
@@ -135,13 +100,11 @@ export function SessionCardMeta({ session: s, showProject }: { session: PastSess
                 </span>
               </Tooltip>
             ) : null,
-            // Size only when known: the side panel's conversation comes from the
-            // search index, which does not record it (0), and "0B" would be a lie.
+            // The side panel's search index records no size (0).
             s.size > 0 ? <span key="size" className="shrink-0">{formatSize(s.size)}</span> : null,
           ]
             .filter(Boolean)
-            // Separators go between surviving segments, so a missing project or
-            // model never leaves a dangling dot.
+            // No dangling dot.
             .flatMap((node, i) => (i === 0
               ? [node]
               : [<span key={`sep-${i}`} className="shrink-0">·</span>, node]))}
@@ -152,16 +115,14 @@ export function SessionCardMeta({ session: s, showProject }: { session: PastSess
   );
 }
 
-/** Mark a conversation complete, or undo it. The Resume card and the Projects
- *  preview both carry it. Hover copy is a question ("Mark this session
- *  complete?") so the icon reads as an action, not a status badge. */
+/** Mark complete or undo, on the Resume card and Projects preview. Hover copy is a question so it
+ *  reads as an action. */
 export function CompleteToggle({ done, name, onToggle, className = '', titles }: {
   done: boolean;
   name: string;
   onToggle: (next: boolean) => void;
   className?: string;
-  /** Hover copy for another kind of "done" (a resolved doc comment reuses
-   *  this control). Omitted = the conversation wording below, unchanged. */
+  /** Other hover copy (resolved doc comments reuse this). */
   titles?: { set: string; unset: string };
 }) {
   return (
@@ -173,23 +134,16 @@ export function CompleteToggle({ done, name, onToggle, className = '', titles }:
         onClick={(e) => { e.stopPropagation(); onToggle(!done); }}
         aria-pressed={done}
         aria-label={done ? `Mark ${name} not complete` : `Mark ${name} complete`}
-        // cursor-pointer is explicit (Destin, dev instance: cursor
-        // flicker/stutter sweeping the doc-comments Resolve/Edit/Delete row) —
-        // a bare <button>'s UA default is `cursor: default`, not inherited
-        // pointer, so without this it disagreed with its neighbors (and with
-        // the card background around it) on every button/gap crossing. See
-        // CommentActions.tsx's ICON_BUTTON WHY for the full mechanism.
+        // Explicit cursor-pointer: a bare button defaults to `cursor: default` and flickers beside
+        // neighbours (see CommentActions.tsx).
         className={`rounded-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
           done ? 'text-accent' : 'text-fg-faint hover:text-fg-2'
         } ${className}`}
       >
-        {/* Check-in-a-circle: "done" is what the user is saying; hiding the row is
-            a consequence the Show complete toggle already explains. Filled when
-            set so the state reads at a glance. */}
+        {/* Filled when set. */}
         <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <circle cx="12" cy="12" r="9" fill={done ? 'currentColor' : 'none'} />
-          {/* Knocked out of the fill when set — var(--canvas), not a hardcoded
-              white, so it survives a dark or community theme. */}
+          {/* var(--canvas), not white, to survive dark themes. */}
           <path d="M8 12.5l2.5 2.5L16 9.5" stroke={done ? 'var(--canvas)' : 'currentColor'} />
         </svg>
       </button>

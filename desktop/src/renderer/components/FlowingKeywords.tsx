@@ -1,9 +1,7 @@
 import React from 'react';
 
-// Keywords that get the animated "flowing" gradient treatment in the chat
-// input and in user bubbles. Longer alternatives come first so "ultraplan"
-// wins over "plan" at the same position. \b ensures we only match whole
-// words — "planner" and "subplan" are left alone.
+// Keywords with the "flowing" gradient in the input and user bubbles. Longer alternatives
+// first so "ultraplan" wins over "plan".
 const FLOWING_KEYWORD_RE = /\b(ultrathink|ultraplan|brainstorm|plan)\b/gi;
 
 export interface FlowingSegment {
@@ -25,7 +23,6 @@ export function splitFlowingKeywords(text: string): FlowingSegment[] {
   return parts;
 }
 
-/** Plain-text renderer with keyword spans. No URL linking. */
 export default function FlowingKeywordsText({ text }: { text: string }) {
   const parts = splitFlowingKeywords(text);
   return (

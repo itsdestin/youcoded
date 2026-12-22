@@ -34,8 +34,7 @@ interface Props {
 
 export default function BrailleBurst({ children, onTrigger, disabled, className, title }: Props) {
   const [particles, setParticles] = useState<Particle[]>([]);
-  // WHY (round 4 review): the 500 ms clean-up timer was never cleared, so leaving the screen (or a test ending) inside that window
-  // ran setParticles on nothing, and a test torn down first threw "window is not defined" as an unhandled error. Invisible to users.
+  // Clear the timer on unmount, else it fires after teardown.
   const cleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (cleanupTimer.current) clearTimeout(cleanupTimer.current); }, []);
 

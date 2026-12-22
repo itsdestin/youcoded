@@ -11,29 +11,24 @@ import type { SyncStatus } from './sync-backup-types';
 import type { FailAction } from './use-sync-action-failure';
 import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, SectionLabel, Toggle } from './ui';
 
-// Last session.browse() result, kept across popup openings so the Conversations count does not flash 0 while it is
-// fetched again.
+// Survives popup openings so the Conversations count does not flash 0.
 let conversationsCache: PastSession[] | null = null;
 
 /** The card's state, held by the popup: it starts loading as the popup opens and survives a visit to the wizard. */
 export function useMainBackup(failAction: FailAction, clearFailure: () => void) {
   const claude = (window as any).claude;
-  // Count-tabs (Devices/Projects/Conversations) — which pill's list shows below the header.
+  // Which count tab's list shows below the header.
   const [countTab, setCountTab] = useState<'dev' | 'proj' | 'conv'>('dev');
-  // Devices in the synced registry — lifted out of the old YourDevices component so
-  // the "Devices" count tab and its list share ONE fetch. null = not loaded yet.
+  // null = not loaded; the count tab and its list share one fetch.
   const [devices, setDevices] = useState<DeviceRow[] | null>(null);
   // For the Conversations count and list (there is no count call). Seeded from the module cache; null means never
   // loaded.
   const [conversations, setConversations] = useState<PastSession[] | null>(conversationsCache);
-  // Local "a syncNow() is in flight" flag — drives the blue "Syncing…" header while the
-  // box's Sync now / Try again runs (spacesStatus carries no live in-progress signal).
+  // spacesStatus has no live in-progress signal, so track our own syncNow().
   const [spacesSyncing, setSpacesSyncing] = useState(false);
   // Cross-device sync spaces, separate from the backups. Refetched on every engine event.
   const [spacesStatus, setSpacesStatus] = useState<any>(null);
-  // Local error from the enable toggle itself (a rejected invoke — e.g. bridge
-  // timeout on Android, which has no syncspaces handlers yet). Rendered in the
-  // same red note slot as engine error events below.
+  // Error from the enable toggle itself; shown where engine errors are.
   const [spacesError, setSpacesError] = useState<string | null>(null);
   // The first enable creates GitHub repos and takes seconds. The direction is kept so "Setting up…" shows only for an
   // enable.
@@ -41,16 +36,11 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   // GitHub sign-in state. "Connect GitHub…" follows github:status, never a parse of the engine's error strings.
   const [githubStatus, setGithubStatus] = useState<{ installed: boolean; authed: boolean; login?: string } | null>(null);
   const [showConnectGithub, setShowConnectGithub] = useState(false);
-  // When an enable attempt fails on a GitHub problem, remember it so a
-  // successful connect can re-kick enable automatically ("everything appears"
-  // without a second click).
+  // An enable that failed on GitHub is re-run after a successful connect.
   const wasMidEnableRef = useRef(false);
-  // Latest handleSpacesEnable, so handleGithubConnected can re-invoke it without
-  // a declaration-order / stale-closure problem (the callback is defined below).
+  // A ref so handleGithubConnected can call it (defined below) without a stale closure.
   const handleSpacesEnableRef = useRef<((enabled: boolean) => Promise<void>) | null>(null);
-  // Live "sync is enabled" fact for handleGithubConnected's reconnect-heal —
-  // a ref (not spacesStatus in the closure) for the same stale-closure reason
-  // as handleSpacesEnableRef above.
+  // A ref for the same reason.
   const spacesEnabledRef = useRef(false);
   useEffect(() => { spacesEnabledRef.current = !!spacesStatus?.enabled; }, [spacesStatus]);
 
@@ -65,8 +55,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     return () => { off?.(); };
   }, [refreshSpacesStatus]);
 
-  // GitHub connection status. Method-exists guard so an older shim / Android
-  // (no handler) degrades to null (unknown → no affordance) instead of throwing.
+  // No handler on older shims: unknown, so no affordance.
   const refreshGithubStatus = useCallback(async () => {
     const fn = (window as any).claude?.github?.status;
     if (typeof fn !== 'function') { setGithubStatus(null); return; }
@@ -90,9 +79,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     }
   }, [refreshGithubStatus]);
 
-  // Enable/disable toggle. try/catch: on rejection, surface the message in the
-  // red note slot and re-fetch status so the checkbox reflects reality instead
-  // of silently staying out of sync with the engine.
+  // On rejection show the message and re-fetch, so the checkbox reflects reality.
   const handleSpacesEnable = useCallback(async (enabled: boolean) => {
     // Without GitHub, open the connect flow instead of letting enable fail. Read fresh: the post-connect resume re-
     // enters through a stale closure and would reopen the modal. No handler: skip.
@@ -122,13 +109,10 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
       // plainMessage: a refusal from the phone's bridge arrives as
       // "remote-unsupported: syncspaces:enable"; the user reads the sentence, not the id.
       setSpacesError(plainMessage(err));
-      // Remember an enable-turn-on that failed so a subsequent GitHub connect
-      // can re-kick it automatically. (Enable also emits a provisioning error
-      // event when gh is missing / not signed in — same recovery target.)
+      // A later GitHub connect re-runs this enable.
       if (enabled) wasMidEnableRef.current = true;
       await refreshSpacesStatus();
-      // A failed enable is very often a GitHub problem — refresh github:status
-      // so the "Connect GitHub…" affordance next to the error note is accurate.
+      // Often a GitHub problem, so keep "Connect GitHub…" accurate.
       await refreshGithubStatus();
     }
     setEnabling(false);
@@ -171,26 +155,22 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     }
     // Re-fetch first so a refused remove doesn't lie about the list.
     const after = await loadDevices();
-    // Surface the handler's OWN reason when it gave one (the self-guard does);
-    // otherwise stay non-committal — we genuinely don't know why it failed, and
-    // guessing a cause here would be a misleading error.
+    // The handler's own reason if any; never guess one.
     if (!res?.ok) return res?.error || 'Could not remove this device.';
     // ok:true is not proof: a peer's sync can bring the row back. Trust the refetched list, and claim no cause.
     if (after.some(d => d.id === id)) return 'This device is still listed. The remove did not take.';
     return null;
   }, [loadDevices]);
-  // Load devices on mount and whenever sync flips on — the first enable provisions the
-  // Personal space that backs the registry, so the list can go empty -> populated.
+  // Also on flipping sync on: first enable provisions the space behind the registry.
   useEffect(() => { void loadDevices(); }, [loadDevices, spacesStatus?.enabled]);
 
-  // Conversations for the count tab. session.browse() can be a touch slow, so this is
-  // fire-and-forget and non-blocking; [] on failure keeps the count at zero.
+  // session.browse() can be slow, so fire-and-forget.
   useEffect(() => {
     (async () => {
       try {
         const list = await claude.session?.browse?.();
         const fresh = Array.isArray(list) ? list : [];
-        // Keep the module cache current so the NEXT popup open starts from this value.
+        // For the next popup open.
         conversationsCache = fresh;
         setConversations(fresh);
       } catch {
@@ -200,9 +180,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     })();
   }, [claude]);
 
-  // Wrap syncNow() so the header shows the blue "Syncing…" state while it runs. .catch
-  // routes a rejected invoke into the same red note slot as before; .finally clears the
-  // flag whether it resolved or failed. Used by the box's "Sync now" and "Try again".
+  // Shows "Syncing…" while syncNow() runs; a rejection goes to the same error slot.
   const runSpacesSyncNow = useCallback(() => {
     setSpacesSyncing(true);
     // Clear the previous error first, or a successful retry would still read "Couldn't sync".
@@ -268,9 +246,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     hk === 'syncing' ? 'Syncing…' :
     'All synced';
 
-  // Instant-sync phrase (reuses the syncHub logic) + relative last-sync.
-  // lastSyncEpoch is the app-wide sync marker (seconds) — the only relative
-  // time we have — so it's shown only when present ("if available").
+  // lastSyncEpoch (seconds) is the only relative time we have.
   const instant =
     spacesStatus?.syncHub === 'connected' ? 'instant sync on' :
     (spacesStatus?.syncHub && spacesStatus.syncHub !== 'off') ? 'reconnecting' : null;
@@ -299,9 +275,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     ? (errorSummary?.summary ?? 'Sync hit an unexpected problem.')
     : offError;
 
-  // Toggle reflects the pending direction when a toggle is in flight
-  // (so a disable click flips it off immediately instead of holding
-  // "on" until the round-trip settles), else the real enabled state.
+  // The pending direction while a toggle is in flight, else the real state.
   const toggleOn = enabling ? enabling === 'on' : enabled;
 
   // Count tabs only when enabled & healthy (not off/setup/error/waiting).
@@ -315,9 +289,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     { key: 'conv' as const, count: convCount, word: convCount === 1 ? 'Conversation' : 'Conversations' },
   ];
 
-  // CTA row — tucked directly under the sub (aligned past the dot, no
-  // divider). Only the not-yet-connected state has one now: the error
-  // state's buttons live INSIDE its danger box (errorActions below).
+  // Only the not-yet-connected state has a row here; error buttons are in the box.
   const cta =
     hk === 'waiting-github' ? (
       <Button size="sm" onClick={() => setShowConnectGithub(true)}>
@@ -343,7 +315,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
           Connect GitHub…
         </Button>
       )}
-      {/* Try again reuses syncNow() with the existing .catch error routing. */}
+      {/* Try again reuses syncNow()'s error routing. */}
       {hk === 'error' && (
         <Button size="sm" onClick={runSpacesSyncNow}>
           Try again
@@ -354,8 +326,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
 
   const conflict = enabled && visibleSpaceEvents.some((e: any) => e.type === 'conflict');
   const notice = enabled ? [...visibleSpaceEvents].reverse().find((e: any) => e.type === 'notice') : null;
-  // Files too big to sync. Named by conversation title where the file is
-  // a transcript (<id>.jsonl) the conversation list knows; else by path.
+  // Named by conversation title when the file is a known transcript, else by path.
   const oversizeLine = enabled ? oversizeNotice(spacesStatus as unknown as SyncStatusData | null) : null;
   const oversizeNames = ((spacesStatus?.oversize ?? []) as Array<{ files: string[] }>)
     .flatMap(o => o.files)
@@ -364,9 +335,9 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
       return conversations?.find(c => c.sessionId === id)?.name ?? f;
     });
 
-  // A level-1 card like the other top-level boxes.
+  // A level-1 card like the others.
   return (<div>
-    <SectionLabel className="mb-2">Main backup</SectionLabel>{/* WHY: a label, never a card, first under the title (nothing-bare NB-3) */}
+    <SectionLabel className="mb-2">Main backup</SectionLabel>{/* A label, never a card, first under the title. */}
     <div className={`${CARD_LEVEL_1} overflow-hidden`}>
       <div className="p-3 space-y-2.5">
         <div className="flex items-start justify-between gap-3">
@@ -386,7 +357,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
             title={enabled ? 'Cross-device sync on — click to turn off' : 'Cross-device sync off — click to turn on'}
           />
         </div>
-        {/* Action tucked under the reason — same box, no divider. */}
+        {/* Same box, no divider. */}
         {cta && (
           <div className="flex items-center justify-end gap-2">{cta}</div>
         )}
@@ -400,8 +371,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
             )}
           </Callout>
         )}
-        {/* Count tabs + list (enabled & healthy only). No `border-t` —
-            the wrapper's own `space-y-2.5` separates sections. */}
+        {/* Count tabs + list, when enabled and healthy. */}
         {showTabs && (
           <div className="space-y-2">
             <div
@@ -441,7 +411,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
               {countTab === 'proj' && (() => {
                 const projects = ((spacesStatus?.spaces ?? []) as any[]).filter(s => s.kind === 'project');
                 if (projects.length === 0) return <p className="text-2xs text-fg-muted">Turn on sync for a project folder to add it here.</p>;
-                // One shared level-2 list, bare rows — matches Devices above.
+                // One shared level-2 list, bare rows, like Devices.
                 return (
                   <ul className={`${CARD_LEVEL_2} p-1.5 space-y-0.5`}>
                     {projects.map((s: any) => (

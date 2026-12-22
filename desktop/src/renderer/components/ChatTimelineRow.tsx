@@ -1,23 +1,7 @@
-// One entry of ChatView's timeline: its `.timeline-entry` wrapper, the entry's
-// body, and (for an archived entry) its hint sibling.
-//
-// WHY a memoised component of its own (perf, 2026-09-24): ChatView re-renders
-// once per streamed word in the chat on screen — it must, the live reply is
-// growing. It used to build every row inline in its own render, so each word
-// re-rendered every card that is not itself memoised (markers, prompt / usage /
-// skill / copy cards, and the archived-entry hints) and re-reconciled every
-// wrapper, in a conversation of any length. Measured with 24 entries and 40
-// words: 40 renders of each of those, where only the live reply changed.
-// As a memoised row with stable props, a word re-renders only the row whose
-// entry actually changed — the reply being written.
-// Guard: tests/ChatView-render-cost.test.tsx ("a streamed word re-renders…").
-//
-// Stable props are the whole trick (renderer-lists.md → "A memoised row gets
-// stable props"): the reducer keeps every unchanged entry, turn, toolCalls and
-// toolGroups by reference; callbacks arrive as ChatView's stable callbacks or
-// through `actionsRef` (latest-handlers ref), and nothing here receives a fresh
-// object from ChatView's render. The markup is exactly what ChatView rendered
-// inline before, so the DOM is unchanged.
+// One entry of ChatView's timeline. Memoised because ChatView re-renders on every streamed
+// word: with stable props (unchanged entries keep their references; callbacks are stable or
+// read through `actionsRef`) a word re-renders only the reply being written.
+// Guard: tests/ChatView-render-cost.test.tsx.
 import { announceFailed } from '../utils/announce';
 import { copyText } from './context-menu/clipboard';
 import React from 'react';
@@ -41,41 +25,34 @@ import type { PromptAnswerResult } from '../state/prompt-input';
 import { sendAgain, discardUnsent } from '../state/submit-outgoing';
 import { isClaudeCode } from '../../shared/session-capabilities';
 
-/** What a row may call back into ChatView. Read through a ref at call time so
- *  a row that skipped rendering never holds a stale handler. */
+/** Callbacks into ChatView, read through a ref so a skipped row never holds a stale one. */
 export interface TimelineRowActions {
-  // WHY it returns the answer's promise (merge with master 2026-09-24): PromptCard
-  // shows "Claude Code didn't take that" from it; dropping it here would hide failures.
+  // Keep the returned promise: PromptCard shows its failure.
   promptSelect: (promptId: string, button: PromptCardButton, label: string, promptTitle?: string) => void | Promise<PromptAnswerResult> | undefined;
   dispatch: (action: ChatAction) => void;
-  /** This chat's live state, for notices that leave when their reason is gone (review F9). */
+  /** This chat's live state, for notices that leave when their reason is gone. */
   getSession?: (id: string) => SessionChatState | undefined;
 }
 
 interface Props {
   entry: TimelineEntry;
-  /** The `data-entry-key` (and React key) ChatView resolved for this entry. */
   entryKey: string;
-  /** Assistant-turn rows only — undefined for every other kind, so a tool
-   *  event (a new toolCalls Map) does not re-render marker/card rows. */
+  /** Assistant turns only, so a tool event does not re-render other rows. */
   turn?: AssistantTurn;
   toolGroups?: Map<string, ToolGroupState>;
   toolCalls?: Map<string, ToolCallState>;
   sessionId: string;
   provider?: SessionProvider;
   showTimestamps: boolean;
-  /** Phone only (state/message-time-marks.ts): this message keeps its time; the others show it when tapped.
-   *  Undefined on a computer, where every time shows. */
+  /** Phone only: this message keeps its time; others show it on tap. Undefined on a computer. */
   keepTime?: boolean;
-  /** Assistant-turn rows: this turn is the one being written right now (a primitive, so the row's memo holds). */
+  /** This turn is being written now (a primitive, so the memo holds). */
   streaming?: boolean;
-  /** Assistant-turn rows: the conversation's most recent reply (card #236 — only its sign-in card is live). */
+  /** The most recent reply (only its sign-in card is live). */
   latest?: boolean;
-  /** Above the last /compact or /clear: faded, with a hint beside it. */
   archived: boolean;
   archiveKind: 'compact' | 'clear' | null;
-  /** Folded (use-entry-folding): the wrapper keeps this height, body omitted.
-   *  Undefined when the entry is not folded. */
+  /** Folded height: the wrapper keeps it and the body is omitted. */
   foldHeight: number | undefined;
   attachEntry: (el: HTMLDivElement | null) => (() => void) | void;
   getEntryEl: (key: string) => HTMLElement | undefined;
@@ -86,9 +63,8 @@ function renderContent(p: Props): React.ReactNode {
   const { entry, sessionId, showTimestamps } = p;
   switch (entry.kind) {
     case 'user':
-      // A host-injected user-role turn (a delivered specialist report) is an
-      // EVENT for the assistant, not anyone's words — a compact collapsed card,
-      // see SpecialistReportCard. MUST mirror useBuddyFeed.ts.
+      // A host-injected user turn (specialist report) is an event, not anyone's words.
+      // MUST mirror useBuddyFeed.ts.
       return entry.injected ? (
         <SpecialistReportCard
           message={entry.message}
@@ -102,17 +78,16 @@ function renderContent(p: Props): React.ReactNode {
           message={entry.message}
           sessionId={sessionId}
           showTimestamps={showTimestamps}
-          // A note only while the computer's record leaves a doubt about this message (one-core R5-4b). The handler is built only then, so an
-          // ordinary row keeps the memoised bubble's props identical across renders.
+          // Built only when a send is in doubt, so ordinary bubbles keep identical props.
           sendNote={entry.sendNote}
           onSendAgain={entry.sendNote && entry.sendId ? (() => {
             const act = p.actionsRef.current;
-            // WHY named providers: a shell has no sends to retry, and a provider added later falls out here instead of taking Claude's retry path.
-            // Antigravity retries through native:send like native (a new send; never an automatic resend - sendAgain is the person's own button).
+            // Named providers, so a new one does not take Claude's retry path. Antigravity retries through
+            // native:send; never an automatic resend.
             const retryProvider = p.provider === 'native' ? 'native' : p.provider === 'antigravity' ? 'antigravity' : isClaudeCode(p.provider) ? 'claude' : null;
             if (act && retryProvider) sendAgain({ sessionId, sendId: entry.sendId!, provider: retryProvider, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
           }) : undefined}
-          // Discard only for a message the computer provably never got; Dismiss only for "not sure". Both are the person's own press, neither sends.
+          // Discard only for a provably undelivered message; Dismiss only for "not sure". Neither sends.
           onDiscard={entry.sendNote === 'not-sent' && entry.sendId ? (() => {
             const act = p.actionsRef.current;
             if (act) discardUnsent({ sessionId, sendId: entry.sendId!, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
@@ -123,7 +98,6 @@ function renderContent(p: Props): React.ReactNode {
         />
       );
     case 'assistant-turn':
-      // ChatView only builds this row after shouldRenderAssistantTurn(turn).
       return (
         <AssistantTurnBubble
           turn={p.turn!}
@@ -142,19 +116,16 @@ function renderContent(p: Props): React.ReactNode {
         <PromptCard
           prompt={entry.prompt}
           sessionId={sessionId}
-          // Built once per row render (not per ChatView render), and reads the
-          // live handler through the ref when clicked.
+          // Reads the live handler through the ref at click time.
           onSelect={(button, label) => p.actionsRef.current?.promptSelect(promptId, button, label, title)}
         />
       );
     }
-    // /cost and /usage snapshot.
     case 'usage-card':
       return <UsageCard snapshot={entry.snapshot} />;
-    // /clear and /compact dividers
     case 'system-marker':
       return <SystemMarker marker={entry.marker} />;
-    // /skill-name — a compact card, never the instructions themselves.
+    // A compact card, never the instructions themselves.
     case 'skill-invocation':
       return (
         <SkillInvocationCard
@@ -165,10 +136,8 @@ function renderContent(p: Props): React.ReactNode {
           sessionId={sessionId}
         />
       );
-    // /compact spinner (and resume-from-summary)
     case 'compacting':
       return <CompactingCard startedAt={entry.startedAt} />;
-    // /copy multi-block picker
     case 'copy-picker': {
       const pickerId = entry.id;
       const dismiss = () => p.actionsRef.current?.dispatch({ type: 'DISMISS_COPY_PICKER', sessionId, id: pickerId });
@@ -177,7 +146,7 @@ function renderContent(p: Props): React.ReactNode {
           id={pickerId}
           options={entry.options}
           onCopy={(text, label) => {
-            // The picker closes either way; a failed copy is said in the toast (announce needs no prop path).
+            // The picker closes either way; a failed copy shows a toast.
             void copyText(text).then((ok) => { if (!ok) announceFailed('copy'); });
             dismiss();
             void label;
@@ -186,7 +155,6 @@ function renderContent(p: Props): React.ReactNode {
         />
       );
     }
-    // "Couldn't compact / clear" — on screen only; Try again is wired here from the entry's `op`.
     case 'control-failure': {
       const op = entry.op;
       return (
@@ -202,7 +170,7 @@ function renderContent(p: Props): React.ReactNode {
       );
     }
     default: {
-      // WHY: a new timeline kind must be drawn (or deliberately skipped) above; the compiler fails here until it is.
+      // A new timeline kind must be handled above; the compiler fails here until it is.
       const unhandled: never = entry;
       void unhandled;
       return null;
@@ -212,16 +180,11 @@ function renderContent(p: Props): React.ReactNode {
 
 function ChatTimelineRow(p: Props) {
   const { entryKey, archived, foldHeight } = p;
-  // Folded: render the wrapper at exactly the height its body last occupied
-  // and omit the body. The wrapper stays in the DOM so the scroll height, the
-  // observers and captureScrollAnchor's `.timeline-entry` query all see an
-  // unchanged list.
+  // Folded: the wrapper stays at its last height so scroll height, observers and the
+  // `.timeline-entry` anchor query see an unchanged list.
   const folded = !!foldHeight;
-  // WHY the hint is a SIBLING, and only for archived entries: a wrapping
-  // <Tooltip> per entry ran its state and effects for every message on every
-  // streamed word, with empty text almost always. The entry element stays first
-  // in the fragment either way, so archiving it never rebuilds it — see
-  // TimelineEntryHint.tsx.
+  // The hint is a SIBLING on archived entries only (a Tooltip per entry is costly); the entry
+  // stays first in the fragment so archiving never rebuilds it (TimelineEntryHint.tsx).
   return (
     <>
       <div
@@ -241,12 +204,8 @@ function ChatTimelineRow(p: Props) {
   );
 }
 
-/**
- * A tap on a phone message whose time is hidden shows it; another tap hides it again (density-review D-5). Written
- * straight onto the row's element as `data-time-shown` rather than React state: it is a look, not data, and a
- * re-render of the row must not be spent on it. A tap that lands on something with its own action (a link, a button,
- * a field) or that ends a text selection is left alone.
- */
+/** Tap a phone message to show or hide its time. Written to the DOM, not React state, to
+ *  avoid a re-render. Taps on controls or ending a text selection are ignored. */
 function toggleTime(e: React.MouseEvent<HTMLDivElement>) {
   const target = e.target as HTMLElement;
   if (target.closest('a, button, input, textarea, select, summary, [role="button"]')) return;

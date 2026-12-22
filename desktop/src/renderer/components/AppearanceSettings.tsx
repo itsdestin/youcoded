@@ -11,7 +11,7 @@ import { Dialog, SettingRow } from './ui';
 export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTheme }: { onSendInput?: (text: string) => void; onRunCommand?: (command: string) => void; onOpenMarketplace?: () => void; onPublishTheme?: (slug: string) => void }) {
   const { activeTheme } = useTheme();
   const [open, setOpen] = useState(false);
-  useScreenOpen('settings/appearance', () => setOpen(true)); // photo-only build: `shoot` opens it by name
+  useScreenOpen('settings/appearance', () => setOpen(true));
   // The first-run tour moving on closes this dialog (guide-events.ts).
   useGuideReset(useCallback(() => setOpen(false), []));
   // ThemeScreen fills this Dialog but cannot reach its header, so the view flags live here and drive title and
