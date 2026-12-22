@@ -56,8 +56,8 @@ function countFileSystemWork(): void {
   }).enable();
 }
 
-export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[]; /** every device speaks the keeper path (offers over the relay's live lane) */ keeperPath?: boolean; /** how often the storage policy sweeps by itself (default: the service's 6 hours) */ sweepEveryMs?: number } = {}) {
-  countFileSystemWork();
+export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean; /** false: do not watch for file-system requests (a world whose file system answers at once, tests/mesh/sim-fs.ts) */ countFs?: false; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[]; /** every device speaks the keeper path (offers over the relay's live lane) */ keeperPath?: boolean; /** how often the storage policy sweeps by itself (default: the service's 6 hours) */ sweepEveryMs?: number } = {}) {
+  if (o.countFs !== false) countFileSystemWork();
   const hub = new MemoryHub();
   const clock = new Virtual();
   const devs: Record<string, SDev> = {};
