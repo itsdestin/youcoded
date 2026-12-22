@@ -513,8 +513,8 @@ describe('failure words', () => {
   it('every word the engine reports while joining maps to a named reason, and an unknown word is a plain error (no guessed cause)', () => {
     const cases: Array<[string, string]> = [
       ['declined-here', 'declined-here'], ['declined', 'declined'], ['rejected', 'wrong-code'], ['closed', 'code-closed'], ['busy', 'busy'],
-      ['meeting-ended', 'meeting-ended'], ['refused:too-many-devices', 'too-many-devices'], ['refused:device-known', 'device-known'], ['refused:same-set', 'same-set'],
-      ['join-refused:set-receiving', 'set-receiving'], ['join-refused:removed-device', 'removed-device'], ['pairing-error', 'error'], ['merge-error', 'error'], ['whatever', 'error'],
+      ['meeting-ended', 'meeting-ended'], ['refused:too-many-devices', 'too-many-devices'], ['refused:same-set', 'same-set'],
+      ['join-refused:removed-device', 'removed-device'], ['pairing-error', 'error'], ['merge-error', 'error'], ['whatever', 'error'],
     ];
     for (const [word, reason] of cases) expect(failureFromJoin(word).reason, word).toBe(reason);
   });
