@@ -106,6 +106,10 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
     preselectedBackendType ?? initialType ?? null
   );
   const [error, setError] = useState<string | null>(null);
+  // Whether sign-in was actually on screen (it is skipped when already signed in): where Back goes.
+  const sawAuth = useRef(step === 'auth');
+  const stepRef = useRef(step);
+  stepRef.current = step;
 
   const [label, setLabel] = useState(
     preselectedBackendType ? `My ${BACKEND_LABELS[preselectedBackendType]}` : ''
@@ -124,6 +128,10 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
   const configureStepRef = useScrollFade<HTMLDivElement>();
 
   const claude = (window as any).claude;
+
+  // Back never targets the check page: it moves itself forward again. A reconnect has no choice of
+  // backup to return to, so it closes.
+  const leaveType = () => { if (preselectedBackendId) onClose(); else setStep('type'); };
 
   const selectType = useCallback((type: BackendType) => {
     setBackendType(type);
@@ -202,15 +210,12 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
           setIcloudPath(prereqStatus.icloudPath);
           // With Drive already connected, force auth so a fresh remote is picked and another account can sign in.
           const hasExistingDrive = existingBackends.some(b => b.type === 'drive');
-          if (backendType === 'drive' && (!prereqStatus.gdriveConfigured || hasExistingDrive)) {
-            setStep('auth');
-          } else if (backendType === 'github' && !prereqStatus.ghAuthenticated) {
-            setStep('auth');
-          } else {
-            setStep('configure');
-          }
+          const needsAuth = (backendType === 'drive' && (!prereqStatus.gdriveConfigured || hasExistingDrive))
+            || (backendType === 'github' && !prereqStatus.ghAuthenticated);
+          sawAuth.current = needsAuth;
+          setStep(needsAuth ? 'auth' : 'configure');
         }}
-        onBack={() => setStep('type')}
+        onBack={leaveType}
         onClose={onClose}
       />
     );
@@ -235,6 +240,8 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
             onClose();
             return;
           }
+          // Backed out while the browser was still open: a late success must not pull them forward.
+          if (stepRef.current !== 'auth') return;
           if (backendType === 'drive') {
             setRemoteName(authResult.remoteName || 'gdrive');
           }
@@ -243,7 +250,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
           }
           setStep('configure');
         }}
-        onBack={() => setStep('prereqs')}
+        onBack={leaveType}
         onClose={onClose}
       />
     );
@@ -298,7 +305,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
       <div className="flex flex-col h-full">
         <WizardHeader
           title={`Set up ${BACKEND_LABELS[backendType]}`}
-          onBack={() => setStep(backendType === 'icloud' ? 'prereqs' : 'auth')}
+          onBack={() => { if (sawAuth.current) setStep('auth'); else leaveType(); }}
           onClose={onClose}
         />
         <div ref={configureStepRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1">
