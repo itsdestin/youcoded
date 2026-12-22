@@ -73,17 +73,9 @@ function escapeQuote(q: string): string {
   return escapeText(q, /"/g);
 }
 
-function unescapeQuote(q: string): string {
-  return unescapeText(q);
-}
-
 
 function escapePath(p: string): string {
   return escapeText(p, /[_"]/g);
-}
-
-function unescapePath(p: string): string {
-  return unescapeText(p);
 }
 
 /** True when `s[i]` follows an ODD run of backslashes. */
@@ -137,7 +129,7 @@ function extractQuote(payload: string): { quote: string; rest: string } | null {
   if (!payload.startsWith('"')) return null;
   const end = findClosingQuote(payload);
   if (end < 0) return null;
-  return { quote: unescapeQuote(payload.slice(1, end)), rest: payload.slice(end + 1) };
+  return { quote: unescapeText(payload.slice(1, end)), rest: payload.slice(end + 1) };
 }
 
 /** Splits at the first UNESCAPED `_`, the only one `pathSuffix` inserts. */
@@ -153,14 +145,14 @@ function splitEscapedPathAndSuffix(rem: string): { escapedPath: string; suffix: 
 /** Form 1's `<path>[suffix]`, with the path unescaped. */
 function splitPathSuffix(rem: string): { path: string; lineRange?: [number, number]; cell?: string; sheet?: string } {
   const { escapedPath, suffix } = splitEscapedPathAndSuffix(rem);
-  const path = unescapePath(escapedPath);
+  const path = unescapeText(escapedPath);
   if (suffix == null) return { path };
   const cellMatch = /^cell_([A-Za-z]+[0-9]+)(?:_(.*))?$/.exec(suffix);
   if (cellMatch) return { path, cell: cellMatch[1], sheet: cellMatch[2] || undefined };
   const lineMatch = /^L(\d+)-(\d+)$/.exec(suffix);
   if (lineMatch) return { path, lineRange: [Number(lineMatch[1]), Number(lineMatch[2])] };
   // Unrecognized suffix (hand-edited marker): treat it all as path rather than lose text.
-  return { path: unescapePath(rem) };
+  return { path: unescapeText(rem) };
 }
 
 /** Reverses `encodeRefPayload`; null (kept as plain text) if it matches none of the forms.
@@ -169,7 +161,7 @@ function decodeRefPayload(payload: string): ComposeRef | null {
   const summary = /^(\d+)_open_comments_(.+)_use_ReadFileComments_to_read_them$/.exec(payload);
   if (summary) {
     const count = Number(summary[1]);
-    const path = unescapePath(summary[2]);
+    const path = unescapeText(summary[2]);
     if (path && count > 0) {
       const fileName = baseName(path);
       return {
@@ -191,7 +183,7 @@ function decodeRefPayload(payload: string): ComposeRef | null {
     const commentId = afterKind.slice(0, qStart);
     const parsed = extractQuote(afterKind.slice(qStart + 1));
     if (!commentId || !parsed || !parsed.rest.startsWith('_')) return null;
-    const path = unescapePath(parsed.rest.slice(1));
+    const path = unescapeText(parsed.rest.slice(1));
     if (!path) return null;
     const fileName = baseName(path);
     return {

@@ -45,16 +45,15 @@ const ICON_BUTTON =
   'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch-reveal transition-opacity';
 
 // Not exported (knip): only CommentRowActions uses it.
-function EditDeleteButtons({ onEdit, onDelete, editLabel, deleteLabel, className = '' }: {
+function EditDeleteButtons({ onEdit, onDelete, editLabel, deleteLabel }: {
   onEdit: () => void;
   onDelete: () => void;
   editLabel: string;
   deleteLabel: string;
-  className?: string;
 }) {
   return (
     // cursor-pointer on the row too: the gaps between buttons are this <div> (see ICON_BUTTON).
-    <div className={`flex items-center gap-0.5 shrink-0 cursor-pointer ${className}`.trim()}>
+    <div className="flex items-center gap-0.5 shrink-0 cursor-pointer">
       <Tooltip text={editLabel}>
         <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(); }} aria-label={editLabel} className={ICON_BUTTON}>
           <EditGlyph />

@@ -103,23 +103,21 @@ export function GitReviewView({
   // Separate from expandCommit so Try again doesn't fold the card.
   const loadCommitDiff = (entry: GitLogEntry) => {
     const sha = entry.sha;
-    {
-      setCommitDiffs((m) => new Map(m).set(sha, 'loading'));
-      // pathAtCommit: `git log --follow` crosses renames, and the current path gives an empty
-      // diff for older commits. renamedFrom pairs the rename commit (-M).
-      gitApi()?.commitFileDiff?.(projectRoot, sha, entry.pathAtCommit ?? relPath, entry.renamedFrom)
-        .then((d: { ok: boolean; hunks: StructuredPatchHunk[]; error?: string }) => {
-          if (!aliveRef.current) return;
-          // ok:false is a failure, not "no changes".
-          if (!d.ok) { setCommitDiffs((m) => new Map(m).set(sha, { error: d.error ?? 'git show failed' })); return; }
-          setCommitDiffs((m) => new Map(m).set(sha, d.hunks.length > 0 ? d.hunks : 'empty'));
-        })
-        .catch((e: unknown) => {
-          if (aliveRef.current) {
-            setCommitDiffs((m) => new Map(m).set(sha, { error: e instanceof Error ? e.message : String(e) }));
-          }
-        });
-    }
+    setCommitDiffs((m) => new Map(m).set(sha, 'loading'));
+    // pathAtCommit: `git log --follow` crosses renames, and the current path gives an empty
+    // diff for older commits. renamedFrom pairs the rename commit (-M).
+    gitApi()?.commitFileDiff?.(projectRoot, sha, entry.pathAtCommit ?? relPath, entry.renamedFrom)
+      .then((d: { ok: boolean; hunks: StructuredPatchHunk[]; error?: string }) => {
+        if (!aliveRef.current) return;
+        // ok:false is a failure, not "no changes".
+        if (!d.ok) { setCommitDiffs((m) => new Map(m).set(sha, { error: d.error ?? 'git show failed' })); return; }
+        setCommitDiffs((m) => new Map(m).set(sha, d.hunks.length > 0 ? d.hunks : 'empty'));
+      })
+      .catch((e: unknown) => {
+        if (aliveRef.current) {
+          setCommitDiffs((m) => new Map(m).set(sha, { error: e instanceof Error ? e.message : String(e) }));
+        }
+      });
   };
 
   // Dedupe by sha instead of clearing extraLog: refresh runs on this view's own stage and

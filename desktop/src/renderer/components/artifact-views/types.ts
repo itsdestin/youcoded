@@ -12,18 +12,13 @@ export interface ArtifactViewProps {
   content: string | null;
   absolutePath: string;
   isEditable: boolean;
-  onEdit?: (newContent: string) => void;
   /** Save the file with one markdown task-list item ticked/unticked (the viewer's checkboxes). Only passed when the file can be saved. */
   onToggleTask?: (nextContent: string) => void;
   // Controlled edit props, owned by ActiveArtifactView; non-editing viewers ignore them.
   editing?: boolean;
   draft?: string;
   onDraftChange?: (draft: string) => void;
-  onStartEdit?: () => void;
-  onSaveEdit?: () => void;
   onCancelEdit?: () => void;
-  // The host draws Edit / Save / Cancel; the viewer renders content only.
-  hideControls?: boolean;
   /** The host's Ctrl+F bar occupies the top-right corner: move floating controls out of it. */
   findBarOpen?: boolean;
   // Reading mode (highlights, full width) vs Comments mode (margin rail). ActiveArtifactView

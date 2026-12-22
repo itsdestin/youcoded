@@ -85,14 +85,6 @@ export function CodeGlyphIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function CheckIcon({ size = 15, strokeWidth = 2 }: IconProps) {
-  return (
-    <svg {...base(size, strokeWidth)}>
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
-  );
-}
-
 // "Remove from the list" on the project switcher's rows. Not the ✕, which everywhere means close.
 export function TrashIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
@@ -134,7 +126,7 @@ export function CogIcon({ size = 15, strokeWidth = 2 }: IconProps) {
 
 // ── File-kind glyphs: one per FileKind (shared/artifacts/categorization.ts) ──
 
-export function TextLinesIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function TextLinesIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />
@@ -143,7 +135,7 @@ export function TextLinesIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function PdfIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function PdfIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />
@@ -152,7 +144,7 @@ export function PdfIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function AudioIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function AudioIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
@@ -160,7 +152,7 @@ export function AudioIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function VideoIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function VideoIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <rect x="2" y="4" width="20" height="16" rx="2" />
@@ -169,7 +161,7 @@ export function VideoIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function ArchiveIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function ArchiveIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <rect x="2" y="3" width="20" height="5" rx="1" />
@@ -178,7 +170,7 @@ export function ArchiveIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function UnknownFileIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function UnknownFileIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />

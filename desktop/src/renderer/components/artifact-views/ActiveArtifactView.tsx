@@ -5,7 +5,7 @@ import { plainMessage } from '../../utils/ipc-error';
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, forwardRef, useImperativeHandle, Suspense } from 'react';
 import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, isCodeEditorViewer, isCommentableBinaryViewer } from './RendererRegistry';
 import { PartialFileBanner } from './PartialFileBanner';
-import { canEditArtifact, draftFileStatus } from './edit-permission';
+import { canEditArtifact, draftFileStatus, absoluteArtifactPath } from './edit-permission';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import type { ArtifactRecord } from '../../../shared/artifacts/types';
 import { editTier, EDIT_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
@@ -30,12 +30,6 @@ import { useNarrowByRef } from '../../hooks/use-container-narrow';
 // when there is no ArtifactProvider (tests), where the plain hooks would throw.
 import { useArtifactSelectorOptional, useArtifactDispatchOptional } from '../../state/ArtifactContext';
 
-/** Absolute on-disk path: the same join SessionDrawer and FilesTab make for Copy path. */
-function absoluteArtifactPath(projectRoot: string, a: ArtifactRecord): string {
-  return a.kind === 'internal'
-    ? `${projectRoot.replace(/\\/g, '/').replace(/\/+$/, '')}/${a.path.replace(/\\/g, '/')}`
-    : (a.absolutePath ?? a.path);
-}
 import { openEditorSearch, revealLineIn } from './cm/editor-registry';
 import { draftKey, stashDraft, takeDraft, clearDraft, settleDraft, rememberDraft } from './draft-store';
 import { ScreenMark } from '../../shoot-mode';
@@ -84,9 +78,7 @@ export async function saveParkedDraft(p: {
 }): Promise<import('../../state/unsaved-editors').ParkedSaveResult> {
   // The write tier is judged on the RESOLVED path (a link may lead into a settings folder);
   // a settings file asks first, inline.
-  const abs = p.resolvedPath ?? (p.artifact.kind === 'internal'
-    ? `${p.projectRoot.replace(/\\/g, '/').replace(/\/+$/, '')}/${p.artifact.path.replace(/\\/g, '/')}`
-    : (p.artifact.absolutePath ?? p.artifact.path));
+  const abs = p.resolvedPath ?? absoluteArtifactPath(p.projectRoot, p.artifact);
   const needsConfirm = editTier(canonicalize(abs, null)) === 'needs-confirm';
   if (needsConfirm && !p.confirmed) return { needsConfirm: true };
   if (!p.force && p.baseMtimeMs === null) return { conflict: true, unknown: true };
@@ -198,8 +190,6 @@ export interface ActiveArtifactViewProps {
   projectName: string;
   sessionId: string;
   onContentChange: (content: string | null) => void;
-  // The host renders Edit/Save/Cancel itself; the viewer hides its own.
-  controlsInHeader?: boolean;
   // Fires whenever editability / edit-mode changes so the host header can update.
   onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean }) => void;
   /** Fires when the Comments button's state changes; the host draws the
@@ -215,15 +205,12 @@ export interface ActiveArtifactViewProps {
 
 export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifactViewProps>(function ActiveArtifactView({
   artifact, content, contentInfo, contentState, onRetryRead, projectRoot, projectId, projectName, sessionId, onContentChange, onDiskRead,
-  controlsInHeader = false, onEditStateChange, onCommentsStateChange, commentsActionsInPane, findBarOpen = false,
+  onEditStateChange, onCommentsStateChange, commentsActionsInPane, findBarOpen = false,
 }, ref) {
   // A caller without contentState treats null content as missing.
   const readState: ArtifactContentState = contentState
     ?? (content === null ? { phase: 'missing' } : { phase: 'ready' });
-  // Forward slashes throughout: a backslash projectRoot + '/' gives mixed separators on Windows.
-  const absolutePath = contentInfo?.resolvedPath ?? (artifact.kind === 'internal'
-    ? `${projectRoot.replace(/\\/g, '/').replace(/\/+$/, '')}/${artifact.path.replace(/\\/g, '/')}`
-    : (artifact.absolutePath ?? artifact.path));
+  const absolutePath = contentInfo?.resolvedPath ?? absoluteArtifactPath(projectRoot, artifact);
 
   // Mirror of main's write policy, only to hide the Edit button; main enforces it on
   // artifacts:save (after resolving symlinks, so a miss here is still rejected).
@@ -822,11 +809,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
               editing={editing}
               draft={draft}
               onDraftChange={changeDraft}
-              onStartEdit={handleStartEdit}
-              onSaveEdit={handleSave}
               onToggleTask={isEditable ? handleToggleTask : undefined}
               onCancelEdit={handleCancel}
-              hideControls={controlsInHeader}
               findBarOpen={findBarOpen}
               commentsMode={commentsMode}
               onOpenComments={openComments}

@@ -7,7 +7,6 @@ import { HtmlView } from './HtmlView';
 import { BinaryFallback } from './BinaryFallback';
 import type { ArtifactViewProps } from './types';
 
-export type { ArtifactViewProps } from './types';
 
 type ViewSpec = ComponentType<ArtifactViewProps>;
 

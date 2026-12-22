@@ -43,9 +43,6 @@ function artifactAbsPath(projectPath: string, a: ArtifactRecord): string {
 // ProjectView, which reads it and passes it down.
 export const PV_SESSION = 'project-view';
 
-// From the same groups as the type filter, so label and filter agree.
-const kindLabel = fileTypeLabel;
-
 // File sort order (folders always by name).
 export type FileSortKey = 'name' | 'recent';
 
@@ -146,7 +143,6 @@ function FilesTabImpl({
   view,
   onViewChange,
   refreshKey,
-  onMutated,
   onCurrentDirChange,
   onClearSearch,
   hidden,
@@ -166,8 +162,6 @@ function FilesTabImpl({
     // The view switch is drawn here, so the setter comes too.
   onViewChange: (v: FileViewMode) => void;
   refreshKey: number;  // bumped after "+ Add file" to reload
-    // Nothing calls this now (no in-tab mutation changes counts); ProjectView still passes it.
-  onMutated?: () => void;
     // Reports the browsed folder to ProjectView, the "+ Add file" destination.
   onCurrentDirChange?: (relDir: string) => void;
     // Clears the shared search box from the no-results state.
@@ -577,7 +571,7 @@ function FilesTabImpl({
           <span className="px-2.5 pb-2.5 text-3xs text-fg-muted shrink-0 truncate">
             {flat && a.path.includes('/')
               ? a.path.slice(0, a.path.lastIndexOf('/'))
-              : kindLabel(a.path)}
+              : fileTypeLabel(a.path)}
           </span>
         </button>
       </Tooltip>
@@ -599,7 +593,7 @@ function FilesTabImpl({
         // Flat: the folder instead of the kind.
     const secondary = flat && a.path.includes('/')
       ? a.path.slice(0, a.path.lastIndexOf('/'))
-      : kindLabel(a.path);
+      : fileTypeLabel(a.path);
     return (
       <Tooltip key={a.id} text={isDeleted ? `${a.path}\nDeleted (file is no longer on disk)` : a.path}>
         <button
@@ -1125,7 +1119,6 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           sessionId="project-view"
           onContentChange={setContent}
           onDiskRead={applyDiskRead}
-          controlsInHeader
           onEditStateChange={setEditState}
           onCommentsStateChange={setCommentsState}
                         // Ask Your Assistant leaves Projects for the chat.

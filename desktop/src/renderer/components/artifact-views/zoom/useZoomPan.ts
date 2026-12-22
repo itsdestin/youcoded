@@ -6,7 +6,7 @@ import {
 
 /** A press only becomes a pan after this much travel, so a slightly shaky click
  *  is still a click and never nudges the picture. */
-export const DRAG_THRESHOLD_PX = 4;
+const DRAG_THRESHOLD_PX = 4;
 
 /**
  * Zoom + pan state for a picture-like artifact, from container and content sizes. Scale is

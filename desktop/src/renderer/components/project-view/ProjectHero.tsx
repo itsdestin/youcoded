@@ -168,8 +168,6 @@ export function ProjectHero({
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
   };
-    // A ref callback: runs once the node exists and can be measured.
-  const autoGrowDesc = (el: HTMLTextAreaElement | null) => fitDescHeight(el);
 
   const commitDescription = async () => {
     const d = descDraft.trim();
@@ -340,7 +338,7 @@ export function ProjectHero({
                       // A Textarea so the editor wraps like the text it replaces and the card does not
                       // jump. Enter still commits.
           <Textarea
-            ref={autoGrowDesc}
+            ref={fitDescHeight}
             value={descDraft}
             rows={1}
             autoFocus

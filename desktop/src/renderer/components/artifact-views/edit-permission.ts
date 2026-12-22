@@ -5,6 +5,13 @@ import { rendersFromBytesOnly } from './RendererRegistry';
 import { describeReadError } from './read-error-copy';
 import type { ArtifactContentInfo } from './ActiveArtifactView';
 
+/** Forward slashes throughout: a backslash projectRoot + '/' gives mixed separators on Windows. */
+export function absoluteArtifactPath(projectRoot: string, a: Pick<ArtifactRecord, 'kind' | 'path' | 'absolutePath'>): string {
+  return a.kind === 'internal'
+    ? `${projectRoot.replace(/\\/g, '/').replace(/\/+$/, '')}/${a.path.replace(/\\/g, '/')}`
+    : (a.absolutePath ?? a.path);
+}
+
 /**
  * The ONE answer to "may this artifact be edited?" (button, entering edit, restoring a draft,
  * save). Judged on SIZE, not a "truncated" flag that could go stale: above EDIT_MAX_BYTES the
@@ -40,9 +47,7 @@ export async function draftFileStatus(projectRoot: string, artifact: ArtifactRec
   // A protected location can never take the draft.
   if (res?.error === 'protected-path') return 'protected';
   if (!res || res.ok !== true) return { error: describeReadError(res?.error, res?.code) };
-  const absolutePath = typeof res.resolvedPath === 'string' ? res.resolvedPath : artifact.kind === 'internal'
-    ? `${projectRoot.replace(/\\/g, '/').replace(/\/+$/, '')}/${artifact.path.replace(/\\/g, '/')}`
-    : (artifact.absolutePath ?? artifact.path);
+  const absolutePath = typeof res.resolvedPath === 'string' ? res.resolvedPath : absoluteArtifactPath(projectRoot, artifact);
   const info = { binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes };
   return canEditArtifact(info, typeof res.content === 'string' ? res.content : null, editTier(canonicalize(absolutePath, null))) ? 'editable' : 'gone';
 }

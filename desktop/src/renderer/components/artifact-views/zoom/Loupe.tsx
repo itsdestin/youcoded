@@ -4,7 +4,7 @@ import { pointInRect } from './zoom-math';
 
 /** Lens diameter in CSS pixels. Also the floor for showing it at all: a source
  *  smaller than the lens has nothing to reveal. */
-export const LOUPE_DIAMETER = 180;
+const LOUPE_DIAMETER = 180;
 
 /** Crosshair at the lens centre marking the exact point magnified (the OS cursor alone is
  *  ambiguous). Dark under light so it reads on any picture. */
@@ -32,7 +32,7 @@ function scrimIsUp(): boolean {
   return false;
 }
 
-export interface LoupeSource { el: CanvasImageSource & Element }
+interface LoupeSource { el: CanvasImageSource & Element }
 
 export interface LoupeProps {
   /** The element under this point, or null to hide the lens. A callback because a PDF is one

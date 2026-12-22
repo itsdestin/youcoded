@@ -223,8 +223,6 @@ export function ProjectView(props: ProjectViewProps) {
   const [countsKey, setCountsKey] = useState(0);
     // The folder FilesTab is showing: "+ Add file" imports there. FilesTab resets it on project switch.
   const [currentRelDir, setCurrentRelDir] = useState('');
-    // Stable: FilesTab is memoised.
-  const onFilesMutated = useCallback(() => setCountsKey((k) => k + 1), []);
   // Try again for a failed conversations / context list: the same re-read a file change triggers.
   const retryProjectLists = useCallback(() => setCountsKey((k) => k + 1), []);
   const onFilesClearSearch = useCallback(() => setArtifactSearch(''), []);
@@ -841,7 +839,7 @@ export function ProjectView(props: ProjectViewProps) {
                         {/* Files stays MOUNTED when hidden: it holds the project watcher, and rebuilding it
                             froze the app. It also keeps your folder and open file. */}
             {activeProject && (
-              <FilesTab hidden={tab !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={setFileView} refreshKey={refreshKey} onMutated={onFilesMutated} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
+              <FilesTab hidden={tab !== 'files'} project={activeProject} search={artifactSearch} types={types} sortBy={fileSort} showHidden={showHidden} view={fileView} onViewChange={setFileView} refreshKey={refreshKey} onClearSearch={onFilesClearSearch} onCurrentDirChange={setCurrentRelDir} pvActiveId={pvActiveId} artifactDispatch={dispatch} />
             )}
                         {/* Keyed by project: a fresh 50-card window at the top. */}
             {activeProject && tab === 'conversations' && (
