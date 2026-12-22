@@ -40,7 +40,7 @@ import { RemoteServer } from '../src/main/remote-server';
 import { __resetProjectWatchersForTest } from '../src/main/artifacts/project-watcher';
 import { isPhoneDeniedPath, isCredentialPath } from '../src/main/harness/tools/credential-paths';
 import { normalizeTypedPath, isPhoneDeniedFile } from '../src/main/phone-read-deny';
-import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, UPLOAD_FOLDER_FULL_SENTENCE, MAX_UPLOAD_FOLDER_BYTES, sweepOldUploads, uploadDir } from '../src/main/upload-store';
+import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, MAX_UPLOAD_FOLDER_BYTES, sweepOldUploads, uploadDir } from '../src/main/upload-store';
 
 const canSymlink = (() => {
   const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-deny-probe-'));
@@ -371,15 +371,32 @@ describe('search roots, upload ceiling and Windows names', () => {
     expect(await isPhoneDeniedFile(path.join(project, 'nope', 'id_rsa::$DATA'))).toBe(true);
     expect(await isPhoneDeniedFile(path.join(project, 'nope', 'notes.md'))).toBe(false);
   });
-  it('file:upload: when the upload folder is over its total ceiling a new upload is refused with a sentence', async () => {
+  it('file:upload: a full upload folder makes room by deleting its oldest attachment, and keeps newer ones', async () => {
     fs.mkdirSync(uploadDir(), { recursive: true });
-    const filler = path.join(uploadDir(), `deny-test-filler-${process.pid}`);
-    const fd = fs.openSync(filler, 'w'); fs.ftruncateSync(fd, MAX_UPLOAD_FOLDER_BYTES); fs.closeSync(fd);
+    const older = path.join(uploadDir(), `deny-test-filler-${process.pid}`);
+    const newer = path.join(uploadDir(), `deny-test-newer-${process.pid}`);
+    const fd = fs.openSync(older, 'w'); fs.ftruncateSync(fd, MAX_UPLOAD_FOLDER_BYTES); fs.closeSync(fd);
+    fs.writeFileSync(newer, 'kept');
+    const yesterday = new Date(Date.now() - 24 * 3600_000);
+    fs.utimesSync(older, yesterday, yesterday);
+    let uploaded: string | undefined;
     try {
-      expect(await phone('file:upload', { name: 'x.txt', data: Buffer.from('hello').toString('base64') })).toEqual({ error: UPLOAD_FOLDER_FULL_SENTENCE });
-    } finally { fs.rmSync(filler, { force: true }); }
-    const ok = await phone('file:upload', { name: 'x.txt', data: Buffer.from('hello').toString('base64') });
-    expect(typeof ok.path).toBe('string');
-    fs.rmSync(ok.path, { force: true });
+      const ok = await phone('file:upload', { name: 'x.txt', data: Buffer.from('hello').toString('base64') });
+      uploaded = ok.path;
+      expect(typeof uploaded).toBe('string');
+      expect(fs.existsSync(older)).toBe(false);
+      expect(fs.existsSync(newer)).toBe(true);
+    } finally { for (const f of [older, newer, uploaded]) if (f) fs.rmSync(f, { force: true }); }
+  });
+
+  it('keeps an attachment for a week', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-upload-age-'));
+    try {
+      const file = path.join(dir, 'a.txt');
+      fs.writeFileSync(file, 'x');
+      const day = 24 * 3600_000;
+      expect(await sweepOldUploads(dir, undefined, Date.now() + 6 * day)).toBe(0);
+      expect(await sweepOldUploads(dir, undefined, Date.now() + 8 * day)).toBe(1);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

@@ -17,7 +17,7 @@ export const MAX_UPLOAD_FOLDER_BYTES = 200 * 1024 * 1024;
 export const UPLOAD_FOLDER_FULL_SENTENCE = 'The computer’s space for attachments is full right now. Try again in a little while, or attach fewer files.';
 
 /** Total size of the regular files directly inside the upload folder. */
-export async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
+async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
   let total = 0;
   for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
     const st = await fs.promises.lstat(path.join(dir, name)).catch(() => null);
@@ -26,7 +26,29 @@ export async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
   return total;
 }
 
-const UPLOAD_MAX_AGE_MS = 3600_000;
+/** A week, as the phone app keeps its own picks: an attachment is re-read, and a draft sent, long after it arrives. */
+const UPLOAD_MAX_AGE_MS = 7 * 24 * 3600_000;
+
+/** Make `incoming` bytes fit under the folder's ceiling: expired files go first, then the oldest. False when they
+ *  still do not fit. */
+export async function makeRoomForUpload(incoming: number, dir = uploadDir()): Promise<boolean> {
+  let total = await uploadFolderBytes(dir);
+  if (total + incoming <= MAX_UPLOAD_FOLDER_BYTES) return true;
+  await sweepOldUploads(dir);
+  const files: { full: string; size: number; mtimeMs: number }[] = [];
+  for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
+    const full = path.join(dir, name);
+    const st = await fs.promises.lstat(full).catch(() => null);
+    if (st?.isFile()) files.push({ full, size: st.size, mtimeMs: st.mtimeMs });
+  }
+  total = files.reduce((sum, f) => sum + f.size, 0);
+  for (const f of files.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+    if (total + incoming <= MAX_UPLOAD_FOLDER_BYTES) break;
+    // benign: a file already gone, or not ours to remove; the check below still decides.
+    await fs.promises.unlink(f.full).then(() => { total -= f.size; }).catch(() => {});
+  }
+  return total + incoming <= MAX_UPLOAD_FOLDER_BYTES;
+}
 
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */
 export function sanitizeUploadName(raw: unknown): string {
