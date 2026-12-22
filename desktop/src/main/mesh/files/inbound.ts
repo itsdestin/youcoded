@@ -13,7 +13,8 @@
 //   too-big           a file over the 50 MiB sync cap (the cap applies on IMPORT, not only on staging).
 //   too-many/too-deep the tree has more entries or deeper folders than a project this app would ever send.
 //   collision         two entries that the user's file system would treat as one name (only when the platform folds names).
-//   (kept, not refused) never-sync paths are DROPPED (stay in history, never written) and "executes" paths are HELD for confirmation: see classify().
+//   (kept, not refused) never-sync paths are DROPPED (stay in history, never written), and so are, on Windows only, names Windows cannot write. "executes" paths are only
+//                     listed: since 2026-12-11 files from a paired device are applied without asking.
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, isNeverSyncPath } from '../../sync-spaces/guards';
 
 type IssueCode = 'unsafe-name' | 'link' | 'too-big' | 'too-many' | 'too-deep' | 'collision';
