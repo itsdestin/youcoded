@@ -192,7 +192,9 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // WHY these two end in 'retry' for a reply or message still going: the running device said "not yet", which is not a failure but a wait (pending-move.ts)
   const continueHere = useCallback(async (): Promise<'retry' | 'finished'> => {
     const b = bridge();
-    if (!b || !watch) return 'finished';
+    if (!b) return 'finished';
+    // WHY shown: the watch view can have gone while the popup was open; a press must never do nothing at all
+    if (!watch) { setStep({ kind: 'failed', failure: { reason: 'error' }, again: 'move' }); return 'finished'; }
     setStep({ kind: 'busy' });
     let ack: MeshContinueResult;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).

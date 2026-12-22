@@ -22,6 +22,7 @@ import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
 import { moveHost } from './move-bridge';
+import { log } from '../logger';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -330,6 +331,14 @@ export class MeshDevicesUi {
   }
 
   async continueHere(req: MeshContinueRequest): Promise<MeshContinueResult> {
+    // WHY logged (two-computer run 19r): a tester's presses "did nothing" and nothing recorded whether the app ever got them. No chat words, no ids.
+    if (req.startedSession !== undefined) return this.continueHereNow(req);
+    log('INFO', 'Mesh', 'continue-here pressed');
+    const r = await this.continueHereNow(req);
+    log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }) });
+    return r;
+  }
+  private async continueHereNow(req: MeshContinueRequest): Promise<MeshContinueResult> {
     const svc = this.#svc;
     if (!svc.inSet()) return fail('off');
     let chatId = req.chatId;
@@ -518,8 +527,9 @@ export class MeshDevicesUi {
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
+    log('INFO', 'Mesh', 'move pressed');
     const t = await this.moveTarget(req);
-    if ('failure' in t) return { ok: false, failure: t.failure };
+    if ('failure' in t) { log('INFO', 'Mesh', 'move answered', { ok: false, reason: t.failure.reason }); return { ok: false, failure: t.failure }; }
     // WHY only a plain short alias reaches the engine: it is a model name typed into a request frame, never a path or a command
     const model = req.model && /^[A-Za-z0-9._:[\]-]{1,80}$/.test(req.model) ? req.model : undefined;
     const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model);

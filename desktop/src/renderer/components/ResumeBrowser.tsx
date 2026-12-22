@@ -1323,7 +1323,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const [signInStop, setSignInStop] = useState(false);
   const handleMeshContinue = async () => {
     const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
-    if (!p || !s) return;
+    if (!p) return;
+    // WHY shown: the row can leave the list while the popup is open (a quiet re-read); the press must not do nothing
+    if (!s) { setMeshPrompt({ ...p, busy: false, failure: continueFailure({ reason: 'error' }, p.fact.deviceName) }); return; }
     setMeshPrompt({ ...p, busy: true, failure: undefined });
     // WHY the sign-in stop before taking the chat over (DECISIONS §4; two-computer test: a device with no Claude sign-in took the chat and stalled at Claude's theme chooser). The same question the other "Continue here" asks.
     try {
