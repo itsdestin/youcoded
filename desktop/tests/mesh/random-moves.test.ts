@@ -22,7 +22,7 @@ const KEPT: Array<[string, Sequence]> = [
   ['a chat is not moved away from under a waiting message', seq(2, [step('queue'), move(-1, 1), step('say')])],
 ];
 const KNOWN: Array<[string, Sequence]> = [
-  ['refused-but-owner-changed', seq(3, [{ k: 'move', by: 0, to: 1, fault: 'old-wont-end', settle: false }, step('continue'), step('say')])],
+  ['refused-but-owner-changed', seq(3, [{ k: 'move', by: 0, to: 1, fault: 'old-wont-end', settle: false }, step('continue')])],
   ['continue-beaten', seq(4, [step('offline', 3, false), step('continue', 3), move(-1, 2)])],
   ['started-before-old-exited', seq(2, [move(-1, 1)])],
   ['closing-lines-left-behind', seq(2, [move(-1, 1, 'slow-exit')])],
