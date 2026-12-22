@@ -149,7 +149,7 @@ describe('setting row adoption', () => {
    */
   const TOGGLES_OUTSIDE_A_ROW: Record<string, { count: number; why: string }> = {
     'NewSessionForm.tsx': { count: 1, why: "the new-chat forms' Skip permissions row — a form, not a settings list" },
-    'SessionStrip.tsx': { count: 1, why: "the session menu's \"Launch in new window\" row, part of the new-chat form" },
+    'SessionMenuFooter.tsx': { count: 1, why: "the session menu's \"Launch in new window\" row, part of the new-chat form" },
     'SoundSettings.tsx': {
       count: 1,
       why: "Sound's category switch — "
