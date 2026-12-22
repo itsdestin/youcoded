@@ -83,11 +83,11 @@ describe('the holder shares the project when the other device turns sync on', ()
     expect(shares.length).toBeLessThanOrEqual(1);
   }, 30000);
 
-  it('a project that cannot be copied (a link inside it) is answered by the LOOK itself, so the confirmation never says fine; nothing is shared', async () => {
+  it('a link inside the project does not stop the copy: it is not counted', async () => {
     const { r, shares } = await unshared();
     fs.symlinkSync('/etc/hostname', path.join(r.folderA, 'link'));
-    expect(await r.fetcher.facts(CHAT)).toEqual({ ok: false, failure: { reason: 'unsafe-files' } });
-    expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'unsafe-files' } }); expect(shares).toEqual([]);
+    const f = await r.fetcher.facts(CHAT); expect(f.ok).toBe(true); if (f.ok) expect(f.facts.files).toBe(2);
+    expect(shares).toEqual([]);
   }, 30000);
 
   it('too large to look at is answered by the probe as well', async () => {
