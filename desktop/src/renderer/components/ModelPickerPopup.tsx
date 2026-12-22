@@ -10,6 +10,7 @@ import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } 
 import type { NativeSwitchResult, SessionProvider } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
+import { plainMessage } from '../utils/ipc-error';
 import { useAgySide } from '../state/agy-side-store';
 import { useNativeEffort } from '../hooks/useNativeSessionUsage';
 import { REASONING_LEVELS, type ChatEffort } from '../../shared/reasoning-types';
@@ -252,7 +253,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       setNativeSwapping(true);
       // The same channel native uses (native:switch-model); main routes an Antigravity chat to set_config_option (the FAMILY; the level is left to agy). Allowed mid-turn.
       const done: NativeSwitchResult = await window.claude.native.switchModel(sid, { providerId: 'antigravity', modelId: c.modelId }, false)
-        .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
+        .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: plainMessage(err) }));
       setNativeSwapping(false);
       // Moved chats: report a success for the chat switched; leave the popup alone.
       if (movedAway(sid)) { if (done.status === 'switched') onNativeModelChanged?.(c.modelId, sid); return; }
@@ -294,7 +295,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     try {
       return await window.claude.native.switchModel(sid, { providerId: c.providerId, modelId: c.modelId }, summarize);
     } catch (err: any) {
-      return { status: 'failed', reason: 'error', detail: err?.message ?? String(err) };
+      return { status: 'failed', reason: 'error', detail: plainMessage(err) };
     }
   };
 
@@ -429,7 +430,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     setNativeError(null);
     setPickedAgyLevel(level);
     const done: NativeSwitchResult = await window.claude.native.switchModel(sid, { providerId: 'antigravity', modelId: '', effort: level }, false)
-      .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
+      .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: plainMessage(err) }));
     // The popup moved to another chat meanwhile: this answer is not about the chat on screen (its own pick was reset with the switch).
     if (movedAway(sid)) return;
     // Stay open on success: agy's update already shows the level. The pick ends

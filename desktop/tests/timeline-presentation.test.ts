@@ -3,6 +3,7 @@ import type { AssistantTurn, TimelineEntry, ChatAction } from '../src/renderer/s
 import { projectTimeline } from '../src/renderer/state/timeline-presentation';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { ev } from './helpers/transcript-events';
+import { reconcilePageSources } from '../src/renderer/state/page-source-anchors';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import type { TranscriptEvent } from '../src/shared/types';
 
@@ -67,6 +68,52 @@ describe('source-positioned boundaries', () => {
     }
     page();
     expect(visible(state)).toEqual(['before', 'compact-done-cut', 'after']);
+  });
+
+  // Counts work, not time: a saved reply is one line holding a record per streamed piece.
+  it('keeps a saved reply whole when the screen shows none of it, and ends up where replaying each piece would', () => {
+    const pieces = (kind: 'assistant-text' | 'assistant-thinking', id: string, texts: string[], timestamp: number) => {
+      const uuids = texts.map((_, i) => `${id}-${i}`);
+      let end = 0;
+      const deltaReferences = texts.map((text, i) => {
+        const start = end;
+        end += text.length;
+        return { eventUuid: uuids[i], start, end };
+      });
+      return {
+        disk: ev(kind, { text: texts.join(''), partId: 'p', deltaReferences }, { sessionId: sid, uuid: uuids[0], timestamp }),
+        live: texts.map((text, i) => ev(kind, { text, partId: 'p' }, { sessionId: sid, uuid: uuids[i], timestamp })),
+      };
+    };
+    const parts = [
+      // The empty last piece is a heartbeat to the reducer and must not become the paragraph's last piece.
+      pieces('assistant-thinking', 'think', ['\n\n', 'weigh', ' it', ''], 5),
+      pieces('assistant-text', 'one', ['\n', ' ', 'be', '\n\n', 'fore'], 10),
+      pieces('assistant-text', 'two', ['after', ' words'], 30),
+    ];
+    const disk = [parts[0].disk, parts[1].disk, summary(), parts[2].disk];
+    expect(reconcilePageSources(initial().get(sid)!, [parts[2].disk]).events).toHaveLength(1);
+
+    const load = (state: ReturnType<typeof initial>, events: TranscriptEvent[]) =>
+      chatReducer(state, { type: 'HISTORY_PAGE_LOADED', sessionId: sid, events, cursor: null, hasMore: false });
+    const shape = (state: ReturnType<typeof initial>) => {
+      const s = state.get(sid)!;
+      const p = projectTimeline(s.timeline, s.assistantTurns);
+      return {
+        rows: p.timeline.map(entry => entry.kind !== 'assistant-turn' ? entry.kind
+          : p.assistantTurns.get(entry.turnId)!.segments.map(segment => segment.type !== 'text' && segment.type !== 'reasoning'
+            ? segment.type : [segment.type, segment.content, segment.sourceUuid, segment.lastSourceUuid])),
+        seen: [...s.seenUuids].sort(),
+      };
+    };
+    const whole = load(initial(), disk);
+    const eachPiece = load(initial(), [...parts[0].live, ...parts[1].live, summary(), ...parts[2].live]);
+    expect(shape(whole)).toEqual(shape(eachPiece));
+    // Every piece is remembered, so a late live copy of any of them adds nothing.
+    let again = whole;
+    for (const part of parts) for (const event of part.live) again = play(again, event);
+    expect(shape(again)).toEqual(shape(whole));
+    expect(shape(load(whole, disk))).toEqual(shape(load(eachPiece, disk)));
   });
 
   it('places a delayed live summary between its source text events', () => {

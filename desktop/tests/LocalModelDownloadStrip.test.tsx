@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The setup-download strip is in every chat for the app's life and each read blocks main on a file, so it
 // polls only while a setup download shows.
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LocalModelDownloadStrip, type SetupDownloadStatus } from '../src/renderer/components/LocalModelDownloadStrip';
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
@@ -78,4 +78,20 @@ it('coming back on screen re-reads once, so a quiet strip is not final', async (
   expect(screen.getByText('Downloading Qwen')).toBeTruthy();
   await seconds(1);
   expect(read).toHaveBeenCalledTimes(3); // polling again while it is showing
+});
+
+it('shows the real reason, and a refused Resume says why', async () => {
+  answer = { state: 'stopped', modelLabel: 'Qwen', percent: 40, minutesLeft: null, problem: 'No space left on the disk.' };
+  (window as any).claude.firstRun.resumeLocalDownload = vi.fn(async () => { throw new Error('There is nothing to resume.'); });
+  render(strip()); await settle();
+  expect(screen.getByText('No space left on the disk.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Resume download' }));
+  await settle();
+  expect(screen.getByText('There is nothing to resume.')).toBeTruthy();
+});
+
+it('a runner that could not be installed offers Try again', async () => {
+  answer = { state: 'stopped', modelLabel: 'Qwen', percent: 100, minutesLeft: null, problem: 'Download stalled', runnerFailed: true };
+  render(strip()); await settle();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
 });

@@ -15,7 +15,7 @@ interface YouCodedHostObject {
   invoke(id: string, type: string, payloadJson: string, token: string): void;
 }
 
-type HostPending = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
+type HostPending = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> | undefined };
 const hostPending = new Map<string, HostPending>();
 let hostCounter = 0;
 let hostEventSink: ((type: string, payload: unknown) => void) | null = null;
@@ -33,12 +33,15 @@ export function hasAndroidHost(): boolean {
 }
 
 /** Rejects in a browser or if unanswered. */
-export function invokeAndroidHost(type: string, payload?: unknown, timeoutMs = HOST_TIMEOUT_MS): Promise<any> {
+export function invokeAndroidHost(type: string, payload?: unknown): Promise<any> {
   const host = hostObject();
   if (!host) return Promise.reject(new Error('This is only available in the Android app.'));
   const id = `host-${Date.now()}-${++hostCounter}`;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, timeoutMs);
+    // Choosing files, or where to save one, is the person browsing, for as long as they like: a deadline would
+    // throw away the choice, or call a save that then happens a failure.
+    const timer = type === 'android:pick-files' || type === 'android:save-text-file' ? undefined
+      : setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, HOST_TIMEOUT_MS);
     hostPending.set(id, { resolve, reject, timer });
     try {
       // Android exposes this object to EVERY frame (previews, Pages), so calls carry this run's
@@ -82,8 +85,7 @@ export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';
 
 /** The phone's own "save as" box for a text the page built; false when the person cancels. */
 export async function saveTextOnPhone(name: string, text: string): Promise<boolean> {
-  // Choosing a folder takes as long as the person likes; an hour only stops a lost reply waiting for ever.
-  const r = await invokeAndroidHost('android:save-text-file', { name, text }, 60 * 60_000);
+  const r = await invokeAndroidHost('android:save-text-file', { name, text });
   return r?.saved === true;
 }
 
