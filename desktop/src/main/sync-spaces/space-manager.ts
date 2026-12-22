@@ -7,6 +7,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { getGithubClient, GITHUB_AUTH_ERROR_CODE, type GithubClient } from '../github-client';
 import type { SyncSpace } from './types';
+import { atomicWrite } from '../atomic-write';
 
 /** The one client method provisioning needs — injectable for tests. */
 type RepoCreator = Pick<GithubClient, 'createPrivateRepo'>;
@@ -116,7 +117,7 @@ function parseState(raw: string): SpacesState {
 //     time — at sync startup — and then refreshed in the background);
 //   - writes are queued and written by ONE async writer per manager, which
 //     re-reads the file, applies every queued change in order, and writes the
-//     result with temp-file + rename. Changes that arrive while a write is in
+//     result atomically. Changes that arrive while a write is in
 //     flight go into the next write, so two syncs finishing close together
 //     cost one or two writes, never overlap, and never drop either change.
 // The public methods stay synchronous on purpose — their callers (service.ts)
@@ -192,15 +193,7 @@ export class SpaceManager {
   }
 
   private async writeDisk(s: SpacesState): Promise<void> {
-    await fs.promises.mkdir(path.dirname(this.stateFile), { recursive: true });
-    // Temp-file + rename: the dev instance and the built app share ~/.claude,
-    // and rename is atomic — a concurrent reader never sees a half-written file.
-    // pid-suffixed temp name: two processes must not race the same .tmp. One
-    // temp name per process is safe ONLY because runFlush never lets two writes
-    // overlap — two at once would interleave into the same temp file.
-    const tmp = `${this.stateFile}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify(s, null, 2));
-    await fs.promises.rename(tmp, this.stateFile);
+    await atomicWrite(this.stateFile, JSON.stringify(s, null, 2));
   }
 
   /** Apply a change now (reads see it at once) and queue it for disk. */
