@@ -710,6 +710,17 @@ function insertCommentRangeMarkers(doc: Document, leaves: WriteLeaf[], start: nu
   startAnchor.parent.insertBefore(startMarker as unknown as Node, startAnchor.before as unknown as Node);
 }
 
+/** Removes a reference mark, and its run only when nothing but the run's properties would be left: the
+ *  run can also hold the person's text, a tab, a drawing or a field. */
+function removeReference(ref: Element): void {
+  const run = nearestAncestor(ref, 'w:r');
+  ref.parentNode?.removeChild(ref as unknown as Node);
+  if (!run) return;
+  const holdsMore = Array.from(run.childNodes as unknown as ArrayLike<Node>).some((n) =>
+    n.nodeType === 1 ? (n as Element).tagName !== 'w:rPr' : !!n.textContent?.trim());
+  if (!holdsMore) run.parentNode?.removeChild(run as unknown as Node);
+}
+
 /** False, removing nothing, unless all three pieces are there: a half-missing range is not guessed at. */
 function removeCommentRangeAndReference(doc: Document, id: string, tolerateMissing = false): boolean {
   const start = findByAttr(doc, 'w:commentRangeStart', 'w:id', id);
@@ -720,17 +731,13 @@ function removeCommentRangeAndReference(doc: Document, id: string, tolerateMissi
   if (tolerateMissing) {
     if (!start && !end && !ref) return false;
     for (const el of [start, end]) el?.parentNode?.removeChild(el as unknown as Node);
-    if (ref) {
-      const refRun = nearestAncestor(ref, 'w:r') ?? ref;
-      refRun.parentNode?.removeChild(refRun as unknown as Node);
-    }
+    if (ref) removeReference(ref);
     return true;
   }
   if (!start || !end || !ref) return false;
   (start.parentNode as unknown as Element)?.removeChild(start as unknown as Node);
   (end.parentNode as unknown as Element)?.removeChild(end as unknown as Node);
-  const refRun = nearestAncestor(ref, 'w:r') ?? ref;
-  (refRun.parentNode as unknown as Element)?.removeChild(refRun as unknown as Node);
+  removeReference(ref);
   return true;
 }
 

@@ -63,12 +63,12 @@ const marked = (id: number) =>
   `<w:commentRangeStart w:id="${id}"/>${RUN}<w:commentRangeEnd w:id="${id}"/><w:r><w:commentReference w:id="${id}"/></w:r>`;
 
 // Comment 0 has one reply (comment 1); both are marked in `part`, an unrelated header is not.
-async function threadIn(part: string, root: string) {
+async function threadIn(part: string, root: string, body = marked(0) + marked(1)) {
   const dir = await mkdtemp(join(tmpdir(), 'ycd-delete-marks-'));
   const zip = new JSZip();
   zip.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/><Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml"/></Types>');
   zip.file('word/document.xml', `<w:document ${NS}><w:body><w:p>${RUN}</w:p></w:body></w:document>`);
-  zip.file(part, `<${root} ${NS}><w:p>${marked(0)}${marked(1)}</w:p></${root}>`);
+  zip.file(part, `<${root} ${NS}><w:p>${body}</w:p></${root}>`);
   zip.file('word/header9.xml', `<w:hdr ${NS} ><w:p>${RUN}</w:p></w:hdr>`);
   const comment = (id: number, pid: string) =>
     `<w:comment w:id="${id}" w:author="P" w:date="2026-01-01T00:00:00Z"><w:p w14:paraId="${pid}"><w:r><w:t>Text.</w:t></w:r></w:p></w:comment>`;
@@ -106,5 +106,40 @@ describe.each(OTHER_PARTS)('deleting a comment marked in %s', (part, root) => {
     const { after } = await finish();
     expect(after.part).not.toMatch(/w:id="1"/);
     expect(after.part.match(/comment(RangeStart|RangeEnd|Reference) w:id="0"/g)).toHaveLength(3);
+  });
+});
+
+// The run holding a reference mark may also hold the person's own words.
+describe('deleting a comment whose reference shares its run with content', () => {
+  const PROPS = '<w:rPr><w:rStyle w:val="CommentReference"/></w:rPr>';
+  const MARK = '<w:commentReference w:id="0"/>';
+  const KEPT = [
+    ['text', '<w:t>Keep me.</w:t>'],
+    ['a tab', '<w:tab/>'],
+    ['a break', '<w:br/>'],
+    ['a drawing', '<w:drawing/>'],
+    ['a field', '<w:fldChar w:fldCharType="begin"/>'],
+    ['a footnote reference', '<w:footnoteReference w:id="2"/>'],
+  ];
+  const squash = (xml: string) => xml.replace(/\s+\/>/g, '/>');
+
+  it.each(KEPT)('keeps %s in the body and removes only the mark', async (_name, content) => {
+    const { result, documentXml } = await deleteFrom(`<w:r>${PROPS}${content}${MARK}</w:r>`);
+    expect(result).toEqual({ ok: true });
+    expect(squash(documentXml)).toContain(`<w:r>${PROPS}${content}</w:r>`);
+    expect(documentXml).not.toContain('commentReference w:id');
+  });
+
+  it.each(KEPT)('keeps %s in a footnote and removes only the mark', async (_name, content) => {
+    const { target, finish } = await threadIn('word/footnotes.xml', 'w:footnotes', `<w:r>${PROPS}${content}${MARK}</w:r>`);
+    expect(await deleteDocxComment({ absolutePath: target, path: 'f.docx', id: 'w-0' })).toEqual({ ok: true });
+    const { after } = await finish();
+    expect(squash(after.part)).toContain(`<w:r>${PROPS}${content}</w:r>`);
+    expect(after.part).not.toContain('commentReference w:id');
+  });
+
+  it('removes a run that holds only its properties and the mark', async () => {
+    const { documentXml } = await deleteFrom(`${RUN}<w:r>${PROPS}${MARK}</w:r>`);
+    expect(documentXml).not.toContain('CommentReference');
   });
 });
