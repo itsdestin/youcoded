@@ -407,7 +407,7 @@ describe('native /compact focus propagation', () => {
       expect(compact.mock.calls).toEqual([['s', 'remember tests'], ['s', undefined]]);
     } finally { (globalThis as any).window = previous; }
     const compactNow = vi.fn(async () => ({ ok: true }));
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow } }]]), publishAcceptedHistory: vi.fn(), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow } }]]), publishAcceptedHistory: vi.fn(), deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     await NativeSessionHost.prototype.compact.call(fake as any, 's', 'remember tests');
     await NativeSessionHost.prototype.compact.call(fake as any, 's');
     expect(compactNow.mock.calls).toEqual([['remember tests', undefined], [undefined, undefined]]);
@@ -507,7 +507,7 @@ describe('native /compact focus propagation', () => {
     let finish!: (result: { ok: true }) => void;
     const compactNow = vi.fn(() => new Promise<{ ok: true }>(resolve => { finish = resolve; }));
     const entry = { inFlight: false, queue: [], session: { compactNow } };
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, startTurns: (NativeSessionHost.prototype as any).startTurns, emit: vi.fn(), live: new Map([['s', entry]]), publishAcceptedHistory: vi.fn(), runTurns: vi.fn(async () => {}), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, startTurns: (NativeSessionHost.prototype as any).startTurns, emit: vi.fn(), live: new Map([['s', entry]]), publishAcceptedHistory: vi.fn(), runTurns: vi.fn(async () => {}), deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     const pending = NativeSessionHost.prototype.compact.call(fake as any, 's');
     expect(NativeSessionHost.prototype.send.call(fake as any, 's', 'a new message')).toEqual({ status: 'failed', reason: 'compacting' });
     expect(await NativeSessionHost.prototype.compact.call(fake as any, 's')).toEqual({ ok: false, reason: 'turn-in-flight' });
@@ -522,7 +522,7 @@ describe('native /compact focus propagation', () => {
   it('does not let clear, a skill or idle delivery enter a manual summary', async () => {
     let finish!: (result: { ok: true }) => void;
     const entry = { inFlight: false, queue: [], session: { compactNow: vi.fn(() => new Promise<{ ok: true }>(resolve => { finish = resolve; })), clearHistory: vi.fn() } };
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', entry]]), publishAcceptedHistory: vi.fn(), pendingDeliveryParents: new Set(['s']), pendingHostNotices: new Map(), kickIdleDeliveryPass: vi.fn() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', entry]]), publishAcceptedHistory: vi.fn(), deliveries: { hasWaiting: () => true, kickIdle: vi.fn() } };
     const pending = NativeSessionHost.prototype.compact.call(fake as any, 's');
     expect(NativeSessionHost.prototype.clear.call(fake as any, 's')).toEqual({ ok: false, reason: 'turn-in-flight' });
     expect(entry.session.clearHistory).not.toHaveBeenCalled();
@@ -531,7 +531,7 @@ describe('native /compact focus propagation', () => {
     expect(NativeSessionHost.prototype.isIdle.call(fake as any, 's')).toBe(false);
     finish({ ok: true });
     await pending;
-    expect(fake.kickIdleDeliveryPass).toHaveBeenCalledWith('s');
+    expect(fake.deliveries.kickIdle).toHaveBeenCalledWith('s');
   });
 
   it('publishes no lifecycle when a real reply is in flight', async () => {
@@ -541,7 +541,7 @@ describe('native /compact focus propagation', () => {
   });
 
   it.each(['interrupted', 'summary-failed'])('ends only the operation it started on %s', async reason => {
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow: async () => ({ ok: false, reason }) } }]]), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow: async () => ({ ok: false, reason }) } }]]), deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     await NativeSessionHost.prototype.compact.call(fake as any, 's');
     const calls = fake.emit.mock.calls.map(([, e]) => e);
     expect(calls).toEqual([
@@ -552,7 +552,7 @@ describe('native /compact focus propagation', () => {
 
   it('does not publish accepted history when manual compaction refuses without a rewrite', async () => {
     const compactNow = vi.fn(async () => ({ ok: false, reason: 'summary-failed' }));
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow } }]]), publishAcceptedHistory: vi.fn(), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow } }]]), publishAcceptedHistory: vi.fn(), deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     expect(await NativeSessionHost.prototype.compact.call(fake as any, 's')).toEqual({ ok: false, reason: 'summary-failed' });
     expect(fake.publishAcceptedHistory).not.toHaveBeenCalled();
   });

@@ -487,9 +487,9 @@ describe('subagent-usage — the producer half', () => {
     // the child's live entry disappears the instant the run RESOLVES — after
     // throwIfEnded's last check, before the spend is priced. That is the exact
     // window destroy() opens by tearing children down ahead of the parent.
-    const runSpecialist = (host as any).runSpecialist.bind(host);
+    const runSpecialist = (host as any).delegations.runSpecialist.bind((host as any).delegations);
     let childId = '';
-    (host as any).runSpecialist = async (cid: string, prompt: string) => {
+    (host as any).delegations.runSpecialist = async (cid: string, prompt: string) => {
       const result = await runSpecialist(cid, prompt);
       childId = cid;
       (host as any).live.delete(cid);   // the child goes; the parent stays live
@@ -535,9 +535,9 @@ describe('subagent-usage — the producer half', () => {
     // The same post-return hook the test above uses, dropping BOTH entries: the
     // window opens after throwIfEnded's last check and before the spend is
     // priced, which is the only place this arm can be observed.
-    const runSpecialist = (host as any).runSpecialist.bind(host);
+    const runSpecialist = (host as any).delegations.runSpecialist.bind((host as any).delegations);
     let childId = '';
-    (host as any).runSpecialist = async (cid: string, prompt: string) => {
+    (host as any).delegations.runSpecialist = async (cid: string, prompt: string) => {
       const result = await runSpecialist(cid, prompt);
       childId = cid;
       (host as any).live.delete(cid);        // the child goes...

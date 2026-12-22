@@ -22,7 +22,7 @@ describe('native host per-chat memory', () => {
     for (let i = 0; i < 50; i++) {
       const id = `chat-${i}`;
       await host.create({ sessionId: id, cwd: root, binding: { providerId: 'openrouter', modelId: 'offline-mock' } });
-      h.pendingDeliveryParents.add(id); // a finished helper's report is waiting for this chat
+      h.deliveries.pendingDeliveryParents.add(id); // a finished helper's report is waiting for this chat
       await host.destroy(id);
     }
     const grew = growth(before, sizesOf('host', h));
