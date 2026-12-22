@@ -19,7 +19,7 @@
 import * as os from 'os';
 import * as path from 'path';
 import {
-  tokenize, expandHome, commandIndex, fromHere, splitHeredocs, inlineShellScript, baseName, readAs, readingsOf,
+  tokenize, expandHome, commandIndex, fromHere, splitHeredocs, inlineShellScript, windowsScript, baseName, readAs, readingsOf,
   runsUnreadText, tooHardToRead, wordTail, SHELL_FEEDERS, type Op, type Reading, type Word,
 } from '../../../shared/shell-words';
 import { homeForms, isProtectedConfigPath, isProtectedConfigDir, mentionsProtectedConfig, PROTECTED_PLACES } from './protected-config';
@@ -211,8 +211,10 @@ function analyse(source: string, startBase: Folders, ctx: Run, found: { write: b
 
     const script = inlineShellScript(name, args);
     if (script !== null) { analyse(script, bases, ctx, found); return; }
+    const inner = process.platform === 'win32' ? windowsScript(name, args) : null;
+    if (inner !== null) { analyse(inner, bases, ctx, found); if (found.write) return; }
     if (CHANGE_DIR.has(name)) {
-      const dest = args.find((a) => !a.value.startsWith('-') || a.value === '-');
+      const dest = args.find((a) => (!a.value.startsWith('-') || a.value === '-') && !(process.platform === 'win32' && /^\/d$/i.test(a.value)));
       if (name === 'popd' || dest?.value === '-') bases = [];
       else bases = dest ? foldersAfter(dest, bases, ctx.home, ctx.onTheWay, ctx.dotglob) : [ctx.home];
       markDir();

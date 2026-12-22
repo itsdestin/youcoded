@@ -142,7 +142,9 @@ export const onTheWayTo = (places: readonly Place[]): Place[] =>
 export function foldersAfter(dest: Word, from: readonly string[], home: string, places: WildcardPlaces, dotglob: boolean, P: path.PlatformPath = path): string[] {
   const typed = expandHome(fromHere(dest.value, dest.tilde), dest.tilde, home);
   if (/[$`]/.test(typed)) return [];
-  const bases = P.isAbsolute(typed) ? ['/'] : from;
+  // On Windows `cd \x` starts at the top of the drive the command is on, so it still needs the folder it came from.
+  const onThisDrive = P.sep === '\\' && from.length > 0 && /^[\\/](?![\\/])/.test(typed);
+  const bases = P.isAbsolute(typed) && !onThisDrive ? ['/'] : from;
   for (const base of bases) spend(60 + (base.length + typed.length) / 2);
   const all = bases.flatMap((base) => [P.resolve(base, typed), ...wildcardPaths(dest, base, home, places, dotglob).map((p) => P.resolve(p))]);
   return [...new Set(all)].filter((folder) => knownFolder(folder) !== null);
