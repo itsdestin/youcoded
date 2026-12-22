@@ -302,7 +302,7 @@ describe('DailyBackup.runNow', () => {
   };
 
   it('copies even though today\'s marker says the day is done, and leaves the marker alone', async () => {
-    const { space, root, base, markerPath } = setup();
+    const { space, base, markerPath } = setup();
     fs.writeFileSync(markerPath, today()); // the daily timer already finished today
     const job = new DailyBackup({ markerPath });
     await job.runIfDue([space], [{ type: 'icloud', base }], () => {});

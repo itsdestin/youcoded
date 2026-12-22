@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { useSkills } from '../state/skill-context';
 import { useEscClose } from '../hooks/use-esc-close';
 import { Button, Dialog, FieldError } from './ui';

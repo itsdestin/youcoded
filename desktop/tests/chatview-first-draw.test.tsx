@@ -3,7 +3,6 @@
 // the older ones are blank spacers (use-entry-folding.ts) until the observer reports them near the
 // viewport. Real scroll stability is proven in real layout by desktop/scripts/first-draw-scroll-probe.mjs
 // (jsdom has no layout); this pins the part jsdom CAN see: how much is drawn, and that a short one is whole.
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render } from '@testing-library/react';
 

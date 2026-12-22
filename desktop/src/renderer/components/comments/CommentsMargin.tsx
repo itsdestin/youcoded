@@ -4,7 +4,7 @@ import { CommentCard } from './CommentCard';
 import { EmptyState } from '../ui/states';
 import { CommentsPaneFrame } from './CommentsPaneFrame';
 import { revealSheet } from './sheet-reveal';
-import { useDocComments, type DocComment } from '../../state/doc-comments-store';
+import { useDocComments } from '../../state/doc-comments-store';
 // Highlights come from the hook ReadingHighlights also uses; the two are never mounted together.
 import { useQuoteMarks, ACTIVE_CLASSES } from './use-quote-marks';
 

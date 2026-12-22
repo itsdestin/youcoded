@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Card #267 task 6: the media money card drawn from the `media-ask` fact, and what it sends back. The card never sends a price or a list of
 // makers/limits (main keeps those); a second window sees it clear once another answers.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';

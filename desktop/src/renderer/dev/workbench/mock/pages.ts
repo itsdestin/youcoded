@@ -9,7 +9,6 @@ import {
   type PageSummary,
   type SavedPageKey,
 } from '../../../../shared/pages-types';
-import { delay } from './latency';
 
 // Workbench fake: window.claude.pages.
 

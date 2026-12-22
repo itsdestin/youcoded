@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useIm
 import { announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
 import { useChatDispatch } from '../state/chat-context';
-import QuickChips, { QuickChip } from './QuickChips';
+import QuickChips from './QuickChips';
 import { useToastClearance } from '../hooks/useToastClearance';
 import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';

@@ -13,7 +13,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import SpecialistsSection from '../src/renderer/components/SpecialistsSection';
 // Read-only import — NOT_IMPLEMENTED_ON_MOBILE is the pinned machine string
 // SessionService.kt (and remote-shim, over a not-yet-upgraded peer) answers

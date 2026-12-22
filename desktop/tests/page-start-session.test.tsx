@@ -5,7 +5,6 @@
 // page's own frame, only with an approved `session` line, only a sane message;
 // a project page starts in its own project, a personal page on the saved
 // default unless it suggests one of the person's own project folders.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, waitFor, renderHook } from '@testing-library/react';

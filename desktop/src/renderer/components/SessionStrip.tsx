@@ -19,7 +19,6 @@ import { pillLabelStyle } from './header/pill-label-style';
 import { pillSurfaceClass } from './header/control-states';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
 import { isTypingTarget } from '../utils/is-typing-target';
-import { useTagRegistry } from '../hooks/useTagRegistry';
 import { ContextMenu } from './context-menu/ContextMenu';
 import SessionRenameDialog from './SessionRenameDialog';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
@@ -105,10 +104,6 @@ export default function SessionStrip({
   const previewNames = useRenamedSessions(sourceNames);
   const sessions = useMemo(() => sourceSessions.map((s) => previewNames[s.id] === undefined
     ? s : { ...s, name: previewNames[s.id] }), [sourceSessions, previewNames]);
-  // One registry read for the whole menu: the rows need tag COLOURS, and a hook
-  // per row would be one tags.list() per row.
-  const tagsById = useTagRegistry().byId;
-
   // Artifact dispatch — SessionStrip renders only in the main window, inside
   // the ArtifactContext provider, so calling the hook at top level is safe.
   // Used by the FolderSwitcher "Manage projects…" footer to open Project View.
@@ -132,7 +127,7 @@ export default function SessionStrip({
   // The popover at z-9000 sits above a first-time warning, and its outside-click closer reads a click in the dialog as
   // "outside", so the popover hides while one is up. Only `menuOpen` flips: the form keeps every field.
   const form = useNewSessionForm({ active: showNewForm, warning: { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) } });
-  const { load, create, willSkip } = form;
+  const { load, create } = form;
   // The New session button's body, shared with the phone header's + button.
   const openNewForm = useCallback(() => {
     // WHY "No folder" on a phone (iPhone sweep F-7): the phone's first session opens on "No folder" (App.tsx openWelcomeForm); this form
@@ -271,12 +266,12 @@ export default function SessionStrip({
   phoneRef.current = phone;
   // The pack on screen, for the drag's event handlers (set by usePackedRow).
   const packRef = useRef<PackResult>({ expanded: new Set(), collapsed: sessions.map(s => s.id), overflow: [], pillBudget: 0 });
-  const { hasPills, metrics, measurementsOf, font, themeApplied } = usePillMetrics(sessions, pillBarRef);
-  const { twinMount, frozenPackRef, suppressClick, grabOffsetInPill, hoverLock, handleEnter, handleLeave, tearOffModel, handlePointerDown, handlePointerMove, handlePointerUp, carriedEl, carriedPos, handleDragStart, handleDragEnd, handleDragOver, handleDrop, handleClick, pillElement, flow, dragOffsets, veiledRef, hoveredId, dragActive, postDropHold, setPostDropHold, dragId, dragLeft, settle, setSettle, reorderQuiet, incomingDropActive, carried, dragging, dotIdsRef } = usePillDrag({
+  const { metrics, measurementsOf } = usePillMetrics(sessions, pillBarRef);
+  const { twinMount, frozenPackRef, suppressClick, grabOffsetInPill, hoverLock, handleEnter, handleLeave, tearOffModel, handlePointerDown, handlePointerMove, handlePointerUp, carriedEl, carriedPos, handleDragStart, handleDragEnd, handleDragOver, handleDrop, handleClick, pillElement, dragOffsets, veiledRef, hoveredId, dragActive, postDropHold, setPostDropHold, dragId, dragLeft, settle, setSettle, reorderQuiet, incomingDropActive, carried, dragging, dotIdsRef } = usePillDrag({
     sessions, activeSessionId, sessionStatuses, onSelectSession, onReorderSessions, viewer, phoneRef, pillBarRef, packRef, metrics, measurementsOf,
   });
   const { handlePillContextMenu, pillMenuEntries, renameId, setRenameId, pillMenu, setPillMenu } = usePillMenu({ sessions, windowDirectory, myWindowId, viewer });
-  const { expandArmed, displayPack, peekRoom, pack } = usePackedRow({
+  const { expandArmed, displayPack, peekRoom } = usePackedRow({
     sessions, activeSessionId, metrics, measurementsOf, pillBarRef, packRef, frozenPackRef, dragId, dragLeft, postDropHold,
   });
   dotIdsRef.current = new Set(displayPack.collapsed); // which pills are dots, for the drag's frame loop
@@ -399,7 +394,6 @@ export default function SessionStrip({
           // A HOVER PEEK: the name is showing only because the cursor is on it.
           // The packer reserved no room for this pill, so the name is capped
           // (pill-label-style.ts).
-          const hoverPeek = !isActive && !displayPack.expanded.has(s.id);
           const isDot = !displayPack.expanded.has(s.id);
 
           // WHY pr-0 (2026-09-27): a dot ends in the 6px gap, a name in its 7px tail —

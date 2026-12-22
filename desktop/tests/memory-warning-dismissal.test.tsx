@@ -6,7 +6,7 @@
 // wrong looks identical on screen — the box moves either way. Mutating the
 // value sent to always-`true` (so unticking never clears the dismissal) left
 // the whole suite green before this file existed.
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { useNativeBinding, NativeExtras } from '../src/renderer/components/RuntimeBinding';

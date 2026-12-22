@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The real App with one Antigravity chat open: the plan's limits on the status bar and on the usage card, for the group the chat's model is in.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';

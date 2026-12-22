@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { chatsearchDir, metaPath } from './index-store';
-import { asMetaFile, readMetaFile, resolveShortIds } from './meta-reader';
+import { asMetaFile, resolveShortIds } from './meta-reader';
 import { readTranscriptSlice, type SliceCacheEntry } from './transcript-reader';
 import type { ChatsearchMetaFile } from './index-format';
 import { buildLocalProjectResolver } from '../conversations/service';

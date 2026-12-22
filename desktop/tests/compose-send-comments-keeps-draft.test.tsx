@@ -7,7 +7,6 @@
  * also send the unfinished words); an empty box still sends in one click.
  */
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

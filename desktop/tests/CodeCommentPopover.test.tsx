@@ -5,7 +5,6 @@
 // WHY and ActiveArtifactView.tsx's old call site. This pins the new
 // contract: a fresh draft on a code file renders the popover (not a panel),
 // and typing into it persists the note.
-import React from 'react';
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';

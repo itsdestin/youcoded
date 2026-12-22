@@ -39,13 +39,6 @@ import { createRemoteTtsBridge } from './remote-tts-bridge';
 import { wavToText } from './recording/wav-text';
 import { withStartSize } from './components/terminal-hidden-size';
 import { computerAnswers, PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from './computer-answers';
-interface MarketplaceUser {
-  id: string;       // github:<numeric id>
-  login: string;
-  avatar_url: string;
-}
-
-type ApiResult<T> = { ok: true; value: T } | { ok: false; status: number; message: string };
 
 type Callback = (...args: any[]) => void;
 
@@ -433,7 +426,7 @@ function setConnectionState(state: RemoteConnectionState) {
 /** Requests sent on a dropped connection can never be answered, so fail them now, marked "may have run", for
  * the reconnect's sign-in to ask about. The Android bridge cannot answer that, so there they are dropped. */
 function failRequestsCutOffByDrop(): void {
-  for (const [id, entry] of pending) {
+  for (const entry of pending.values()) {
     if (entry.outcomeUnknown) continue;
     clearTimeout(entry.timeout);
     entry.outcomeUnknown = true;

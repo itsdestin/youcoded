@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, TextInput, LoadingState, ErrorState, OneJobCard, OneJobLabel, OneJobHint } from './ui';
 import { namingApi } from './assistant-settings/naming-api';
 

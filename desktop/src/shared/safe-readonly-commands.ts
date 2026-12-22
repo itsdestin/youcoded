@@ -443,7 +443,6 @@ const GIT_LOG_LONG = {
 };
 // Absent everywhere below: output, ext-diff, textconv, show-signature, exec, paginate, open-files-in-pager; no-index is
 // left out of diff to keep it to repo content.
-const noDash = (p: string[]) => p.every((w) => !w.startsWith('-'));
 
 const GIT_SUB: Record<string, Spec> = {
   status: { short: 'sbvz', long: { ...L('short branch verbose null show-stash no-renames ahead-behind no-ahead-behind'), ...L('porcelain untracked-files ignored', 'o') } },

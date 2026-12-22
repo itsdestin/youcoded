@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 // Every step of the simulation ends the run at once with 3 pipes, so the end-of-run card shows without real play.

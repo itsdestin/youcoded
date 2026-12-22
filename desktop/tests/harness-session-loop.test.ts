@@ -41,7 +41,7 @@ import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { HARNESS, makeOpts, fakeTool, makeSession, scriptModel, drainTurn, FAKE_SESSION_CWD } from './helpers/harness-fakes';
 import { CLOUD_DEFAULT, resolveProfile, IMAGE_LIMITS_OPENAI } from '../src/main/harness/capability-profile';
 import { looseData } from '../src/shared/transcript-event-types';
-import { FAKE_SUMMARY, SHORT_FAKE_SUMMARY, TINY_FAKE_SUMMARY } from './helpers/harness-fakes';
+import { FAKE_SUMMARY, TINY_FAKE_SUMMARY } from './helpers/harness-fakes';
 
 function collect(session: HarnessSession): TranscriptEvent[] {
   const events: TranscriptEvent[] = [];

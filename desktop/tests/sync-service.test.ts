@@ -555,14 +555,7 @@ describe('SyncService push marker only moves on a successful backup', () => {
 // Backup fixes 2026-11-18 — the backup lock (D-18 / B-3), phone handling (item 2), and the
 // saved-settings file never being wiped by a failed read (D-5).
 // ---------------------------------------------------------------------------
-import { spawnSync } from 'child_process';
 import { setRunningOnPhone } from '../src/main/backup-platform';
-
-/** A process id that belonged to a process that has ended — certain to be dead. */
-function deadPid(): number {
-  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
-  return parseInt(r.stdout, 10);
-}
 
 describe('SyncService warning clearing', () => {
   const tmpHome = path.join(os.tmpdir(), `sync-service-lock-${process.pid}-${Date.now()}`);

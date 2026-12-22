@@ -4,7 +4,6 @@
 // file:upload: a phone's attachment, written to the computer's own temp folder, never a project.
 // Phone only: the computer's windows must not gain a write-to-disk channel.
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { readFileHead } from '../fs-read-head';

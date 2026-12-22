@@ -2,7 +2,6 @@
 // Remote access batch 2, design §7: a card whose ask the computer answered
 // while this phone could not see it shows a neutral note — not a failure, not
 // a claim about a socket — and only while the tool is still running.
-import React from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';

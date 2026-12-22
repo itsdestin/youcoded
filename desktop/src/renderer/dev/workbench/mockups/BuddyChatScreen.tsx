@@ -1,7 +1,7 @@
 // The buddy's chat window with a conversation, rendering the shipping <BuddyChatApp/>. Photograph it at
 // CHAT_SIZE (320x480). ?mode=workbench&child=1&view=buddy-chat[&theme=<slug>].
 
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { BuddyChatApp } from '../../../components/buddy/BuddyChatApp';
 import { useChatDispatch } from '../../../state/chat-context';
 

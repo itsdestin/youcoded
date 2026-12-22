@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { EventEmitter } from 'events';
-import { TranscriptEvent, StampableEvent } from '../shared/types';
+import { StampableEvent } from '../shared/types';
 import type { CompactBoundary } from '../shared/transcript-event-types';
 import { SubagentIndex } from './subagent-index';
 import { SubagentWatcher } from './subagent-watcher';

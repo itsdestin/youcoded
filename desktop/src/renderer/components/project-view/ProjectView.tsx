@@ -16,7 +16,7 @@ import { ScreenBand } from '../ScreenBand';
 import { ProjectsIcon } from '../screen-icons';
 import { workbenchScreenFrame } from '../../workbench-mode';
 import { formatRelativeTime } from '../../utils/format-time';
-import type { CentralIndexProject, ArtifactRecord } from '../../../shared/artifacts/types';
+import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import type { PastSession } from '../../../shared/types';
 import type { ContextFile, ContextGroup, ContextScope } from '../../../shared/project-context-types';
 import type { FileTypeGroup } from '../../../shared/artifacts/categorization';

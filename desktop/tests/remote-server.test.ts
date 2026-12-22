@@ -1363,12 +1363,6 @@ describe('RemoteServer specialist run + native hook replay', () => {
     return { frames, ws: { readyState: 1, send: (raw: string) => frames.push(JSON.parse(raw)) } as any };
   }
 
-  // The restore replays PTY/hook/run buffers in the same pass as the hydrate
-  // (batch 2 removed the 500 ms guess — the phone says when it is ready).
-  async function replayAndWait(server: any, ws: any) {
-    await restore(server, ws);
-  }
-
 
 
   it('G-1: native:kill-shell over WS answers with the host result, and not-live without a runtime', async () => {

@@ -12,7 +12,6 @@
 //      Since Plan B (2026-09-16) point 2 is the ast-grep rules
 //      no-local-filter-chip-recipe and -command-drawer, not a case here.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import React from 'react';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { FilterChip } from '../src/renderer/components/ui/FilterChip';
 

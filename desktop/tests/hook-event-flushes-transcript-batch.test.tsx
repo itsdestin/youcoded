@@ -17,7 +17,6 @@
 // ordering it exists to guarantee was wrong. Modeled on
 // tests/remote-snapshot-cut-line.test.tsx, which pins the same module for a
 // different caller (the remote snapshot exporter).
-import React from 'react';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
 import { ChatProvider, useChatStore, type ChatStore } from '../src/renderer/state/chat-context';

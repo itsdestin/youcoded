@@ -1,4 +1,3 @@
-import React from 'react';
 import { AnchorTip, CARD_LEVEL_1, SegmentedTabs, SettingRow } from '../ui';
 
 import type { ContextPreferences } from '../../../shared/context-preferences';

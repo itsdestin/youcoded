@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // "Install updates automatically" store (#183): what the switch shows when the host says no, fails,
 // or answers out of order.
-import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { useAutoInstall, resetAutoInstallStoreForTests, BetaChannelRow } from '../src/renderer/components/BetaChannelToggle';

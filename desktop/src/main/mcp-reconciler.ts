@@ -131,10 +131,6 @@ export async function readClaudeJsonFrom(filePath: string): Promise<ClaudeJson |
   }
 }
 
-function readClaudeJson(): Promise<ClaudeJson | null> {
-  return readClaudeJsonFrom(CLAUDE_JSON);
-}
-
 async function writeClaudeJsonAtomic(data: ClaudeJson): Promise<void> {
   // atomicWrite uses a unique temp name (runs can overlap). 0600: holds decrypted MCP env vars and headers.
   await atomicWrite(CLAUDE_JSON, JSON.stringify(data, null, 2), { mode: 0o600 });

@@ -1,6 +1,6 @@
 // Renders the active tip on the buddy's bubble. Never while the tour is up. Holds a NEW tip
 // while busy, but leaves a visible one until dismissed.
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import GuideBubble from './GuideBubble';
 import { dismissTip, stopAllTips, useActiveTip } from './tips';
 

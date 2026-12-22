@@ -7,7 +7,6 @@
 // now tries the theme library's copy of the preview before giving up.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, fireEvent, cleanup } from '@testing-library/react';
-import React from 'react';
 import { ThemeCard } from '../src/renderer/components/appearance/ThemeCard';
 import type { LoadedTheme } from '../src/renderer/themes/theme-types';
 

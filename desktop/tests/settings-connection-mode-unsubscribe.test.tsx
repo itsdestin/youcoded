@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Connect-to-Desktop card used to leave its connection-mode listener behind on unmount (the unsubscribe was
 // returned from a .then callback, which React ignores). Every open/close grew the module-level list.
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
 

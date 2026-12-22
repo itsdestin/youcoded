@@ -4,7 +4,6 @@
 //  - Android plan tier ("Couldn't change the plan tier.")
 //  - Remote access password ("Couldn't set the password.", typed text kept; closing the panel clears it)
 // Each failure has a no-false-alarm partner (success, and an "unsupported here" rejection).
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';

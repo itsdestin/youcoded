@@ -4,7 +4,6 @@
 // model / permission choices, so it is read before Create Session. And when the
 // chat opens, the caret sits at the START of that message, so a long one shows
 // its beginning rather than its tail. Normal new-session windows are unchanged.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, act, renderHook, waitFor } from '@testing-library/react';

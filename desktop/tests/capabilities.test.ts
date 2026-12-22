@@ -7,7 +7,6 @@ import {
   ANDROID_LOCAL_CAPABILITIES, DESKTOP_WINDOW_CAPABILITIES, PROTOCOL_VERSION, REMOTE_SCREEN_CAPABILITIES,
   normalizeCapabilities, normalizeProtocolVersion,
 } from '../src/shared/capabilities';
-import { readSource } from './helpers/guard-scope';
 import { bootPreload } from './helpers/preload-vm';
 
 const root = path.resolve(__dirname, '..');

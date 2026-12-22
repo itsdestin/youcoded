@@ -10,7 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { SessionStore } from '../src/main/harness/session-store';
 import { NativeHome } from '../src/main/native-home';
-import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf } from '../src/shared/types';
+import type { TranscriptEventType, DataOf, EventOf } from '../src/shared/types';
 import { ev as mkEv } from './helpers/transcript-events';
 
 describe('native session record completeness', () => {

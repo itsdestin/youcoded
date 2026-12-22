@@ -11,7 +11,6 @@
  *
  * Same provider tree as library-empty-state.test.tsx, which pins the REAL empty state.
  */
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';

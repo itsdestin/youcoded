@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // ChatView — the chat pane, rendered against a quiescent session.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, cleanup, screen, waitFor } from '@testing-library/react';
 

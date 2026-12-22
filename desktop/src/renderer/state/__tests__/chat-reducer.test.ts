@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../chat-reducer';
 import { createSessionChatState } from '../chat-types';
 import type { ChatState } from '../chat-types';

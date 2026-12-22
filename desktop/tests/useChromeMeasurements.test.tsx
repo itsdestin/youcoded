@@ -2,7 +2,7 @@
 // useChromeMeasurements publishes the header/bottom-bar sizes as CSS vars on <html>.
 // Every write there restyles the whole page, so a resize that rounds to the same
 // pixel height must not write again.
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, act, waitFor } from '@testing-library/react';
 import { useChromeMeasurements } from '../src/renderer/hooks/useChromeMeasurements';

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Freeze hunt 2026-10-22, item 4: a big finished document is drawn a slice per frame, ending identical.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import MarkdownContent from './MarkdownContent';

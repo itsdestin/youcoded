@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // Antigravity create flow (slice 2b): the chooser row, the create payload, and the words for each stable error code.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';

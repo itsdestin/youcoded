@@ -6,7 +6,6 @@
 // #ST2-Q1): the opened content used to be a sibling under the boxed row, so it read as loose
 // text or a second card — About's Privacy and Licenses, Performance, Backup & sync's Sync log
 // and the status bar's Theme cycle all showed it.
-import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { FoldRow } from '../src/renderer/components/ui';

@@ -3,7 +3,6 @@
 // URL.createObjectURL (jsdom ships neither). No existing test gets ImageView
 // past the byte read — ActiveArtifactView.test.tsx asserts the
 // 'unavailable' error state instead.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { ImageView } from '../src/renderer/components/artifact-views/ImageView';

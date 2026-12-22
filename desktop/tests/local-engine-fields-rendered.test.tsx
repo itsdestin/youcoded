@@ -8,7 +8,6 @@
 // kind of test: types pass, main's own tests pass, and the user simply never
 // finds out. Each guard therefore comes in a PAIR — the text appears when the
 // field is set, and it is ABSENT when the field is not there at all.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import EngineCard from '../src/renderer/components/EngineCard';

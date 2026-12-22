@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Recordings (card 267 task 10): the menu on the microphone (approved: right-click or long-press; Speech to text, Attach a recording).
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import { VoiceButton } from '../src/renderer/components/VoiceButton';

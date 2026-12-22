@@ -3,7 +3,6 @@
 // conversation with the main window's ChatView (buddy rebuild, 2026-10-25), so drawing and folding are covered by ChatView's own
 // tests; this file pins the FEED: the session:open fill, the live listeners, asks, refills and the shared event translator.
 // Mounted as a tiny harness, with the chat store replaced by a dispatch spy so the assertions are the actions the feed applies.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { MATRIX } from './helpers/transcript-event-matrix';

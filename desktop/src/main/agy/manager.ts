@@ -23,7 +23,7 @@ import { atMost, failureKind } from './helpers';
 import { AgyAppTools, type AttachAppTools } from './app-tools';
 import type { AgyChatTools } from './mcp-calls';
 import { AUTO_NAME_MAX, shortenPathTokens, stripLeadingAttachmentPaths } from '../conversations/naming-core';
-import { AgyModelCache, parseAgyModels, type AgyModelCacheData } from './model-cache';
+import { AgyModelCache, type AgyModelCacheData } from './model-cache';
 import type { AcpContentBlock, AcpSessionSetup } from './acp-types';
 import type { AgyStore, AgyStoreEntry } from './store';
 import type { AgyOrphanGroups } from './orphan-groups';

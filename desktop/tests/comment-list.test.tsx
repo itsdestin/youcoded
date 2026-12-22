@@ -3,7 +3,6 @@
 // 2026-09-01) sends `total` beside it. These pin that the cut is SAID when it
 // happens, and that nothing is said when it does not — including against an
 // older Worker that sends no `total` at all (the two deploy independently).
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, waitFor } from '@testing-library/react';
 import type { CommentEntry } from '../src/renderer/state/marketplace-api-client';

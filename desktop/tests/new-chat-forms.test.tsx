@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // What each of the three new-chat forms asks for, given the same choices: the main window's session menu, the Welcome screen
 // (in the real App over the workbench fake backend) and the buddy/Pages form.
-import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mountAgyApp } from './helpers/mount-agy-app';

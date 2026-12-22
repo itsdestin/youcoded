@@ -15,9 +15,8 @@
 // host nulls content before the read resolves, so HtmlView renders its Loading
 // state (no iframe at all) and the eventual iframe gets exactly one srcDoc.
 
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, act } from '@testing-library/react';
 import { ArtifactContext } from '../../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../../src/renderer/state/artifact-tracker';
 import type { ArtifactRecord, ArtifactStatus } from '../../src/shared/artifacts/types';

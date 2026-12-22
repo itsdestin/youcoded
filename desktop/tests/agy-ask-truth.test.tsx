@@ -2,7 +2,6 @@
 // Nothing an Antigravity approval asks for may be hidden from the person answering it. Tool names, keys and values here that are not in
 // a recording are made up on purpose: agy updates weekly, and what matters is what the card does with something it has not met.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toolShape } from '../src/main/agy/acp-translator';

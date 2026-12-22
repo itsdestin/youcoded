@@ -16,7 +16,6 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, waitFor, renderHook, act } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { SpecialistEnvelope } from '../src/renderer/components/SpecialistEnvelope';
 import { ChatProvider } from '../src/renderer/state/chat-context';

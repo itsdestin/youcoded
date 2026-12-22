@@ -12,7 +12,6 @@
 // Scaffolding mirrors ChatView.test.tsx (the established
 // ChatView mounting pattern): chat-context and app-wide contexts are mocked,
 // jsdom gets an IntersectionObserver stub.
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 

@@ -2,7 +2,7 @@
 // The model picker's Effort row for a built-in chat: only the levels the model supports, no Auto option,
 // Off only when the model can be switched off, the chat's own choice (or its default) selected, and a pick
 // saved through native.setEffort.
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';

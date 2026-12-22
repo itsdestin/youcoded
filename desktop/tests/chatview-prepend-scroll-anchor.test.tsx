@@ -9,7 +9,6 @@
 //  2. The view was restored with height arithmetic captured before the fetch.
 //     It is now anchored to the topmost visible ENTRY, and re-applied as late
 //     content lays out.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 

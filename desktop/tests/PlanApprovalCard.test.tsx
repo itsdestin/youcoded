@@ -5,7 +5,6 @@
 // What it must do: show exactly the rows Claude Code shows, type only the
 // clicked row's own number, release the hook socket WITHOUT a decision once the
 // menu has gone, and show no buttons at all when the menu can't be read.
-import React from 'react';
 import fs from 'fs';
 import path from 'path';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';

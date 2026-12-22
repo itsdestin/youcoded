@@ -1,6 +1,5 @@
 // Removing a synced project stops syncing but never deletes its GitHub backup;
 // this note says so, with a link. One component so both places word it alike.
-import React from 'react';
 import { Button, Callout } from './ui';
 
 export function GithubBackupNote({ url }: { url: string | null }) {

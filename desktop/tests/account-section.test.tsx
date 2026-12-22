@@ -8,7 +8,6 @@
 // The signed-in popup is a view/edit split (2026-07-08 UX rework): read-only
 // summary by default, "Edit account" toggles the editors + danger zone in.
 
-import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { AccountProvider } from "../src/renderer/state/account-context";

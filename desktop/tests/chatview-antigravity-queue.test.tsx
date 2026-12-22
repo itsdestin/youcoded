@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // ChatView's queue strip, rendered for an Antigravity chat (its waiting rows are renderer-local; no queue controls). Scaffolding mirrors
 // chatview-empty-response-gate.test.tsx.
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 

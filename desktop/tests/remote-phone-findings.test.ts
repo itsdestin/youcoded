@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { hasFeatureName, remoteUnsupportedMessage } from '../src/renderer/remote-unsupported';
+import { hasFeatureName } from '../src/renderer/remote-unsupported';
 import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 import { readStripped } from './helpers/guard-scope';

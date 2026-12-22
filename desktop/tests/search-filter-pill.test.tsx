@@ -4,7 +4,6 @@
 // chips beside it). Pins: no onToggleFilter → no trigger button rendered at
 // all; with it → the trigger, its label, and the active-count badge as before.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import React from 'react';
 import { render, cleanup } from '@testing-library/react';
 import { SearchFilterPill } from '../src/renderer/components/ui/SearchFilterPill';
 

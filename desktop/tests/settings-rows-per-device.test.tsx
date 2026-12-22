@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The Settings list each kind of screen gets: which rows, in what order, with what second line.
-import React from 'react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';

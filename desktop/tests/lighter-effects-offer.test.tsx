@@ -2,7 +2,6 @@
 // The Reduce visual effects offer (card #351, lighter-effects deck W-3 / D-4, all ticked by Destin 2026-12-12):
 // shows once when the computer draws without its graphics chip, never with the chip, never when the setting is
 // already on, never again after Don't ask again; Enable turns the setting on; the background is dimmed, never blurred.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

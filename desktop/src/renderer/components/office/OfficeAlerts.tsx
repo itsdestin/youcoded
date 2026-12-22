@@ -2,7 +2,7 @@
 //   · a quit (or last window's close) refused for unsaved files: their list (UnsavedBeforeQuit);
 //   · a tab closed while the page was hidden could not save, so it came back: a toast says so.
 // reach its recovery journal as they are made, so a closing window never has to wait on its saves.)
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { announce } from '../../utils/announce';
 import { clearCloseFailed, useOfficeAlerts, watchUnsavedPrompt } from './office-store';
 import { UnsavedBeforeQuit } from '../UnsavedBeforeQuit';

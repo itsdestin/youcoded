@@ -1,5 +1,4 @@
 import type { SessionProvider } from '../../shared/types';
-import React from 'react';
 import { Button } from './ui/Button';
 import { useOptionalChatStore } from '../state/chat-context';
 import { stopTurn, turnWatchOf } from '../state/phone-actions';

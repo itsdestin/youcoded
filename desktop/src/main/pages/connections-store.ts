@@ -53,8 +53,6 @@ export const UNKNOWN_VERSION_MESSAGE =
 /** The file cannot be honoured as written; the caller shows the message. */
 export class ConnectionsUnreadableError extends Error {}
 
-const EMPTY: ConnectionsFile = { version: VERSION, pages: {}, keys: {} };
-
 /** A project page is keyed by its canonical path, not its folder name. */
 export function approvalKey(home: PageHome, slug: string): string {
   return home.kind === 'project' ? `project@${canonicalize(home.path, null)}:${slug}` : `personal:${slug}`;

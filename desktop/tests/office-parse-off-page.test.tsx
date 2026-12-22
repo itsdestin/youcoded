@@ -8,7 +8,6 @@
 //      with styles, merges, formulas, dates, hidden sheets, wide columns, wrapped text and more rows than shown.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
-import React from 'react';
 import { Workbook } from 'exceljs';
 import JSZip from 'jszip';
 

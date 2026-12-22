@@ -1,6 +1,6 @@
 // The tour: walks GUIDE_STOPS on the buddy's bubble, opens each stop's screen, rings its
 // control, offers "Do it now". It owns only the index; App.tsx opens screens via callbacks.
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import GuideBubble, { type GuideBubbleButton } from './GuideBubble';
 import GuideRing, { findGuideAnchor } from './GuideRing';
 import { useGuideAdvance } from './guide-events';

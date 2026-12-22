@@ -2,7 +2,6 @@
 // The strip above a conversation. It is the ONLY way into the panel (review-5
 // Q-1 chose "never" for opening by itself), so how pressable it is matters more
 // here than on a control with a second route to the same place.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

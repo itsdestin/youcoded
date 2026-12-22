@@ -8,7 +8,7 @@
 // drawer/popup the user didn't ask to close). The fix routes the dialog's Esc
 // through useEscClose so it joins the LIFO stack: one Esc = one close, topmost
 // consumer wins. These tests fail against the old raw-listener code.
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, act, screen } from '@testing-library/react';
 import { EscCloseProvider, useEscClose } from '../../src/renderer/hooks/use-esc-close';

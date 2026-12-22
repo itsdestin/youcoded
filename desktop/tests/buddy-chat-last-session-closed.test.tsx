@@ -2,7 +2,6 @@
 /** Closing the last session must send the buddy back to its welcome screen, not leave it on the dead chat. */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act } from '@testing-library/react';
-import React from 'react';
 
 vi.mock('../src/renderer/components/InputBar', () => ({ default: () => <div data-testid="input" /> }));
 vi.mock('../src/renderer/components/ChatView', () => ({ default: () => <div data-testid="chatview" /> }));

@@ -3,7 +3,6 @@
 // Tests for the LikeButton component — optimistic update, server reconciliation,
 // and signed-out guard behavior.
 
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 

@@ -2,7 +2,6 @@
 // Assistant settings → Browser: where the page lives, the two plain questions (which
 // browser, show a window), the things a person may want to undo, and the confirm
 // before signing out.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';

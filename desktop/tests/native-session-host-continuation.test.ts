@@ -22,7 +22,6 @@ const TINY_SUMMARY_TEXT = '## Objective\nSafe memory.';
 /** The identity string the registry would build for a signed-in ChatGPT account
  *  (`provider\0model\0sha256(accountId)\0credentialEpoch`) — the host never
  *  builds it itself, it asks `continuationIdentityFor`. */
-const IDENTITY = 'chatgpt\u0000gpt-test\u0000acct-hash\u0000epoch-1';
 const BINDING = { providerId: 'chatgpt', modelId: 'gpt-test' } as const;
 const NO_CONTEXT = async () => ({ contextLength: null, totalSlots: null });
 /** The shape ProviderRegistry.continuationIdentity builds for ChatGPT, so a

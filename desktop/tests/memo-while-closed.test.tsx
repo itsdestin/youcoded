@@ -2,7 +2,6 @@
 // memoWhileClosed: a surface that is mounted all the time but only visible while `open`.
 // While closed it ignores every prop change (the shell hands it fresh callbacks on every
 // render); the moment `open` flips either way it renders with the current props.
-import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render } from '@testing-library/react';
 import { memoWhileClosed } from '../src/renderer/components/memo-while-closed';

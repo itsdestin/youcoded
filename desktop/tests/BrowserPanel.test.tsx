@@ -2,7 +2,6 @@
 // The Browser panel, its header button and its place in the right slot: what a
 // person sees per state, and that the live picture only streams while the panel
 // is showing (performance rule 2: hidden means idle).
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';

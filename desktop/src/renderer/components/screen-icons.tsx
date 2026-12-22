@@ -1,5 +1,4 @@
 // The full screens' icons, shared by ScreenBand and the buttons that open them.
-import React from 'react';
 
 type IconProps = { className?: string };
 

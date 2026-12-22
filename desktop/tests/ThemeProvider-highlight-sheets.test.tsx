@@ -6,7 +6,6 @@
 // loaded. Both highlight.js stylesheets used to be
 // static imports in the entry bundle; a module mock records when each one is
 // actually evaluated.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Discard / Dismiss on the "didn't send" / "not sure" note (sync-fix4, Destin: "there doesn't seem to be any way to dismiss if I don't want to send.
 // Just a send again button"). Neither button ever sends anything.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import UserMessage from '../src/renderer/components/UserMessage';

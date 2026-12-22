@@ -15,7 +15,6 @@
 //
 // Every test here renders with NO query string, i.e. the screen a user gets.
 
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react';

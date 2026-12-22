@@ -4,7 +4,6 @@
 // and a long finished list drawn a chunk at a time.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent, within } from '@testing-library/react';
-import React from 'react';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
 import BackgroundCommandsChip from '../src/renderer/components/BackgroundCommandsChip';
 import type { ChatAction } from '../src/renderer/state/chat-types';

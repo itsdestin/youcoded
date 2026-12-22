@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The Performance popup's "Restart now": a restart is an ordinary quit now, which an unsaved
 // Office document can hold (Review cancels it), so the button comes back when the call returns.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';

@@ -3,7 +3,7 @@
 // artifact state directly, or count the drawer's own renders.
 // WHY a separate file from SessionDrawer.test.tsx: the vi.mock below replaces
 // ArtifactContext for the whole file, and those cases need the real one.
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import { NARROW_VIEWPORT_QUERY } from '../src/renderer/hooks/use-narrow-viewport';

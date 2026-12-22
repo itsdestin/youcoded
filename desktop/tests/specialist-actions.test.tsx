@@ -9,7 +9,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { SpecialistActions } from '../src/renderer/components/specialists/SpecialistActions';
 import type { ToolCallState } from '../src/shared/types';
 

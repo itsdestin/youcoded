@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The first-use notice for Antigravity: asking it, its words wherever they are shown, and the plugin on the Settings card.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';

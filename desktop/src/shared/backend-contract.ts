@@ -1003,7 +1003,6 @@ export type RemoteBridge = Omit<SharedBridge, 'session' | 'on'> & {
 // ── window.claude, as the renderer sees it ─────────────────────────────────────
 // Some namespaces are still loosely typed; `session` and `on` come from the checked bridge types above.
 type Shared = ReturnType<typeof import('./bridge-methods').bridgeMethods>;
-type Answer<N extends keyof ChannelTypes> = Promise<ChannelTypes[N]['response']>;
 type Ask<N extends keyof ChannelTypes> = ChannelTypes[N]['request'];
 type Push<T> = (cb: (payload: T) => void) => () => void;
 

@@ -4,7 +4,6 @@
 // half-downloaded) model, its size breakdown bubble, and each model's own
 // Settings dialog. Same jsdom + fireEvent shape throughout: this repo has no
 // @testing-library/user-event.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { SizeLine, FitPill } from '../src/renderer/components/local-model-fit';

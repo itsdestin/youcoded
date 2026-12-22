@@ -3,7 +3,6 @@
 // The shared seconds clock (simplification audit W19): one interval for every
 // mounted seconds counter, none while nothing is counting, paused while the
 // window is hidden and caught up the moment it is visible again.
-import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import { useSecondsTick } from '../src/renderer/hooks/useSecondsTick';

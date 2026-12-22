@@ -3,7 +3,7 @@
 // WHY (error inventory 2026-09-10, rows 33 and the new-session form): both surfaces turned a
 // failed read into two empty lists. The new-session form then kept Create greyed out with no
 // reason; Assistant settings' "Default model" row judged the saved default against empty lists.
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { useNativeBinding, NativeExtras } from '../src/renderer/components/RuntimeBinding';

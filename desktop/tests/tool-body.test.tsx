@@ -4,7 +4,6 @@
 // height-capped scroller that fills 200 lines at a time — never the whole file.
 // An expanded command-output / written-file block is height-capped too, so a
 // long output no longer pushes the chat down by its full length.
-import React from 'react';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import ToolBody from '../src/renderer/components/tool-views/ToolBody';

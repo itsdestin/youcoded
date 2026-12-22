@@ -1,6 +1,6 @@
 // Feedback: 👍/👎 (needs install + sign-in, as the server enforces) plus comments (sign-in
 // only). Copy rule: "Helpful 92%" then a muted "402 votes".
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccount } from '../../state/account-context';
 import { useMarketplaceStats } from '../../state/marketplace-stats-context';
 import { forgetHeldComments, readHeldComments, rememberHeldComment, type HeldComment } from '../../state/held-comments';

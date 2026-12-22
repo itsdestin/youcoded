@@ -1,4 +1,3 @@
-import React from 'react';
 import { Button } from '../ui';
 import { formatFileSize, REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../shared/remote-file-limits';
 import { downloadFile } from './download-file';

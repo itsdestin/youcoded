@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ShellRunView } from '../../../shared/types';
 import { Button, StatusStrip } from '../ui';
 import { useElapsed } from '../tool-views/ToolBody';

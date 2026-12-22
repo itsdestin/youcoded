@@ -7,7 +7,6 @@
 // from INSIDE each card — SessionCardMeta is wrapped to count, the same probe
 // status-bar-memo.test.tsx uses — because a Profiler around a memo'd row fires
 // whenever the parent re-creates the element, bail-out or not.
-import React from 'react';
 import { render, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 

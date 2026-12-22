@@ -6,7 +6,6 @@
 // "Expand" click barely moved anything. `fill` must suppress BOTH the cap and
 // the button so the host is the sole scroll surface — this test is the guard
 // against that regressing back to the nested-scroll jank Destin reported.
-import React from 'react';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { diffLines } from 'diff';
 

@@ -4,7 +4,6 @@
 // invited a second click on a helper that was already winding down.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
-import React from 'react';
 import { SpecialistActions } from '../src/renderer/components/specialists/SpecialistActions';
 import type { SpecialistRunView } from '../src/shared/types';
 

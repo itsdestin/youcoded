@@ -2,7 +2,7 @@
 // Second review round for the windowed spreadsheet viewers: a merged cell's value stays readable, Find stays marked
 // while scrolling and works without the CSS Highlight API, wrapped rows are measured both ways, builds are cheap to
 // start and possible to stop, and the selection / copy edge cases.
-import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 import { Workbook } from 'exceljs';
 import { CsvView } from '../src/renderer/components/artifact-views/CsvView';

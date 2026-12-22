@@ -8,7 +8,6 @@
 // `detail.handled` must be set ONLY when this listener actually opened
 // something, so a summary chip whose file is genuinely closed still falls
 // through to `jumpToRef`'s own `openFile` path (compose-ref.ts).
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { createRef } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, it, expect, vi } from 'vitest';

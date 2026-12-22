@@ -12,7 +12,6 @@
 // (installMock()), using its 'welcome-back' scenario (sessions: [],
 // reopen: [...] — built for exactly this) for the empty-strip cases, and
 // overrides the store's `sessions` directly for the non-empty case.
-import React from 'react';
 import { beforeAll, describe, it, expect, vi, afterEach } from 'vitest';
 import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

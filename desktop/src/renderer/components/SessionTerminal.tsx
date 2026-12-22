@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import TerminalView from './TerminalView';
 import type { SessionProvider } from '../../shared/types';
 import { hasNoPty } from '../../shared/session-capabilities';

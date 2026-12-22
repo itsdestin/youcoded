@@ -22,12 +22,11 @@
 // begins only after the assistant has SPOKEN: reasoning → text → [split] →
 // reasoning again.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
-import type { ChatState, ChatAction, AssistantTurn } from '../src/renderer/state/chat-types';
+import type { ChatState, ChatAction } from '../src/renderer/state/chat-types';
 
 vi.mock('../src/renderer/components/MarkdownContent', () => ({
   default: ({ content }: { content: string }) => <div data-md>{content}</div>,

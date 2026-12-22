@@ -3,7 +3,6 @@
 // On a phone a 240px dropdown beside the text squeezed the title and description to one or two words per line, so
 // on narrow screens it sits under the text, full width; on a computer it stays beside the text.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import React from 'react';
 import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 

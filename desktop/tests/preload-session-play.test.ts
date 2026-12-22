@@ -3,7 +3,7 @@
 // and context size into the computer's fill (session-open.test.ts) and every renderer test stood in for `play` with "hand on everything",
 // so all passed while a reloaded or second window still showed no mode, model or limits: the preload's allow-list dropped the kind.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { SessionRecords, SESSION_SCOPED_PUSHES } from '../src/main/session-record';
 import { openSession, type OpenDeps } from '../src/main/session-open';
 import { bootPreload } from './helpers/preload-vm';

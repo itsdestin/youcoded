@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // Card #267 task 6: results by media id — the picture box, "not on this computer", each failure notice, the maybe-charged line, and the picture menu.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';

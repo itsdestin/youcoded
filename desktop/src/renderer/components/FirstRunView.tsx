@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FirstRunState, PrerequisiteState } from '../../shared/first-run-types';
+import type { FirstRunState } from '../../shared/first-run-types';
 import BrailleSpinner from './BrailleSpinner';
 import { describeStep, isStopped, stoppedSentence } from './first-run/describe-step';
 import { rememberSetupChoice, setupEndedOn } from './first-run/remember-setup-choice';
-import { Button, CARD_LEVEL_1, ErrorState, FieldError, FoldRow } from './ui';
+import { Button, FieldError } from './ui';
 import { BrandWordmark } from './brand/BrandLockup';
 import { SignInChoices, type WayIn } from './first-run/SignInChoices';
 import { StatusStrip } from './ui/StatusStrip';

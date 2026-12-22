@@ -20,7 +20,6 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
-import React from 'react';
 import PromptCard from '../src/renderer/components/PromptCard';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { Dialog } from '../src/renderer/components/ui/Dialog';

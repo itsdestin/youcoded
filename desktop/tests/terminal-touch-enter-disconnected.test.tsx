@@ -10,7 +10,6 @@
  * "Not connected — your message is still here." This Enter path skipped that check.
  */
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

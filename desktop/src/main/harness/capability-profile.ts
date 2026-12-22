@@ -85,8 +85,10 @@ export type ProfileProviderType =
 // ProviderType (shared) and ProfileProviderType must name the same providers: these type-only
 // lines make tsc fail otherwise, forcing a yes/no in every set below.
 type AssertNever<T extends never> = T;
-type _HarnessKnowsEveryProvider = AssertNever<Exclude<ProviderType, ProfileProviderType>>;
-type _SharedKnowsEveryHarnessProvider = AssertNever<Exclude<ProfileProviderType, ProviderType>>;
+void (0 as unknown as [
+  AssertNever<Exclude<ProviderType, ProfileProviderType>>,
+  AssertNever<Exclude<ProfileProviderType, ProviderType>>,
+]);
 
 // Layer 1: discovered facts.
 export interface DiscoveredModel {

@@ -4,7 +4,6 @@
 // per row, each landing mid-animation as chips popping in.)
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act, cleanup } from '@testing-library/react';
-import React from 'react';
 import { useSessionMetaView, resetSessionMetaViewForTests } from '../src/renderer/state/session-meta-view';
 
 let metaChanged: (() => void) | null = null;

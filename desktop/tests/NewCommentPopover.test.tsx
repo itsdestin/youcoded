@@ -5,7 +5,6 @@
 // CommentCard's draft box use. Enter-sends, Escape-cancels and the
 // click-away-commits behaviour are unchanged — see the file's own WHY.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { NewCommentPopover } from '../src/renderer/components/comments/NewCommentPopover';

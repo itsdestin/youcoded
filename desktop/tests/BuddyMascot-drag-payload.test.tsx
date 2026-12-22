@@ -11,7 +11,6 @@
 // the screen", Destin 2026-09-04). This file pins that ONLY window-local
 // numbers leave the renderer — the screen ones can be nonsense and the drag is
 // unaffected.
-import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/react';
 

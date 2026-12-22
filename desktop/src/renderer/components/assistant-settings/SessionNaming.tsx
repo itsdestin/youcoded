@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import ModelPicker from '../model/ModelPicker';
 import { AnchorTip, Button, CARD_LEVEL_1, ErrorState, LoadingState, SegmentedTabs } from '../ui';
 import { namingApi, type NamingPreferences } from './naming-api';

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ErrorState, Select, SettingRow } from '../ui';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 

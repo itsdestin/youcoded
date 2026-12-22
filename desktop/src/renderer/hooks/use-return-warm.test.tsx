@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Coming back to a local chat whose model went to sleep (review deck Q-6, 2026-11-12).
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/react';
 import { useReturnWarm, type ReturnWarmInput } from './use-return-warm';

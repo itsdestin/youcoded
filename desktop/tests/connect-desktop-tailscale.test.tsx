@@ -2,7 +2,6 @@
 // The phone's Connect to Desktop screen and Tailscale (Destin, 2026-11-10): the warning used to be always on (it asked
 // the backend, which cannot see the phone's Tailscale) and let a doomed connection be tapped anyway. It now follows the
 // phone app's own answer: off → a firm notice alone (the saved computers and add buttons are hidden), with a way past it; on or unknown → no notice.
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import ConnectToDesktopButton from '../src/renderer/components/ConnectToDesktop';

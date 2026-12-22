@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // Round 4 review: BrailleBurst's 500 ms particle clean-up timer is cleared when the button goes away.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 import BrailleBurst from '../src/renderer/components/BrailleBurst';

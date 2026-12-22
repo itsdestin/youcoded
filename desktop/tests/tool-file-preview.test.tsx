@@ -3,7 +3,6 @@
 // Its folder line read "home/destin/youcoded-dev/youcoded/" (no leading slash, as if inside the project) and its picture square was
 // blank. Same card for every kind of chat (Claude Code, built-in, Antigravity), so the tool here is a plain Read.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';

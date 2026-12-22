@@ -1,7 +1,6 @@
 // Settings → Backup & sync → "Removed projects". Removing a synced project never deletes its
 // GitHub copy; this is where to find it and how to delete it. Closed fold, shown only when
 // non-empty.
-import React from 'react';
 import { Button, CARD_LEVEL_2, FoldRow } from './ui';
 import { GithubBackupNote } from './GithubBackupNote';
 import type { SyncStatusData } from './sync-dot-state';

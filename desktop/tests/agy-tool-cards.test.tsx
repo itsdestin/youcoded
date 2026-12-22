@@ -3,7 +3,6 @@
 // translator, the real permission publisher, the chat reducer and the real ToolCard. Shapes marked "not recorded" are from the tool's
 // name and agy's own program text only.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toolShape } from '../src/main/agy/acp-translator';

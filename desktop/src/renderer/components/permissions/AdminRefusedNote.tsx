@@ -1,4 +1,3 @@
-import React from 'react';
 import type { ToolCallState } from '../../../shared/types';
 import { Callout } from '../ui';
 import { ADMIN_REFUSED_CARD_LINE, ADMIN_REFUSED_MODEL_MARKER } from '../../../shared/admin-password-copy';

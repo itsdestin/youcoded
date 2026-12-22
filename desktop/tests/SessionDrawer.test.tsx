@@ -2,7 +2,6 @@
 // SessionDrawer — the per-session file pane, rendered inside the REAL ArtifactContext.
 // WHY a second file: SessionDrawer-scripted-state.test.tsx replaces ArtifactContext
 // with a file-wide vi.mock, and a vi.mock cannot be scoped to part of a file.
-import React from 'react';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';

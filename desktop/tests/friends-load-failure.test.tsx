@@ -5,7 +5,6 @@
 // so we can drive game state + signed-in status directly; window.claude.social is
 // a vi.fn mock so we observe exactly which social IPC calls the UI makes.
 
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 

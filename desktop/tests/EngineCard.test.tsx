@@ -8,7 +8,6 @@
 // is hidden the moment ANY engine is present. A user whose model needs a newer
 // llama.cpp (qwen4exp did) had no way to get one from the UI. If this test goes
 // red, a pin bump has silently become a no-op again.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import EngineCard from '../src/renderer/components/EngineCard';

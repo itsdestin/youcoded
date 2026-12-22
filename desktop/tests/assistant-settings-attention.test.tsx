@@ -11,7 +11,6 @@
  * A dot that cannot be cleared is worse than no dot: it is the one signal this
  * row has, and it only works if it is rare and true.
  */
-import React from 'react';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { act, render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

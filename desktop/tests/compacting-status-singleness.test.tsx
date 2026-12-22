@@ -9,7 +9,6 @@
 // the model reasoning about the conversation, which is not what a summarize
 // step is doing — and its spinner duplicates the card's own pulse + elapsed
 // counter. The bubble half is pinned in chat-reducer.test.ts.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 

@@ -13,7 +13,6 @@
  * Tags card (TagCloud — the Manage tags popup and the tag picker were folded into it,
  * pick-menus-14, 2026-10-04) against both that answer and a rejected call.
  */
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';

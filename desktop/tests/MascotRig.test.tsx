@@ -2,7 +2,6 @@
 //
 // MascotRig — the SVG rig that draws the buddy: poses, faces, the springs that
 // move between them, and the cursor-following pupils.
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { MascotRig, type RigMotion } from '../src/renderer/components/mascot/MascotRig';
@@ -79,7 +78,6 @@ describe('body pose', () => {
   }
 
   const bodyOf = (c: HTMLElement) => c.querySelector<SVGGElement>('#rig-body');
-  const rootOf = (c: HTMLElement) => c.querySelector<SVGGElement>('#rig-root');
 
   describe('a pose that moves the body', () => {
     it('writes the body transform the pose asks for', async () => {
@@ -139,9 +137,6 @@ describe('body pose', () => {
       const t = c.querySelector<SVGGElement>('#rig-arm-left')!.style.transform;
       return Number(/translate\([^,]+,\s*(-?[\d.]+)px/.exec(t)?.[1] ?? NaN);
     };
-
-    const transformOf = (c: HTMLElement) =>
-      c.querySelector<SVGGElement>('#rig-arm-left')!.style.transform;
 
     // The clock is DRIVEN, not waited on. The first version of this waited for the
     // idle loop to write a transform different from the one it started with — but

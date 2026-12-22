@@ -2,7 +2,6 @@
 // Paged history (perf cycle 2): ChatView fetches the next OLDER page when the
 // top of the list scrolls into view. Scaffolding mirrors
 // chatview-empty-response-gate.test.tsx (the established ChatView pattern).
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 

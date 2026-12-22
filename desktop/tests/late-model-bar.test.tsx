@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // A screen that opens LATE on a local-model chat whose model loaded and then went to sleep shows the Reload button, not a permanent "loading" bar
 // (one-core sync-fix3 review). Real record -> real openSession -> real reducer -> real ModelLoadingBar.
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { SessionRecords } from '../src/main/session-record';

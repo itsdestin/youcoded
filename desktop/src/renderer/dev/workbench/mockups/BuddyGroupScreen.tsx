@@ -2,7 +2,7 @@
 // (shared/buddy-geometry.ts) over a plain gradient, the chat being the shipping one in an iframe.
 // ?mode=workbench&child=1&view=buddy-group[&point=N].
 
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { MascotRig, type RigMotion } from '../../../components/mascot/MascotRig';
 import { BuddyBarButtons } from '../../../components/buddy/BuddyBarApp';
 import { CHAT_SIZE, MASCOT_SIZE, computeGroupLayout, computeBarContentRect } from '../../../../shared/buddy-geometry';

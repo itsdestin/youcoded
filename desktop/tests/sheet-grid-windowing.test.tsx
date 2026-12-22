@@ -8,9 +8,6 @@ import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 import { Workbook } from 'exceljs';
 import { CsvView, csvColumnWidths } from '../src/renderer/components/artifact-views/CsvView';
-import { ContentFindBar } from '../src/renderer/components/ContentFindBar';
-import { getSheetFind } from '../src/renderer/components/artifact-views/artifact-find-bridge';
-import { formatCellNumber } from '../src/renderer/components/artifact-views/exceljs-cell';
 import { SheetGrid } from '../src/renderer/components/artifact-views/SheetGrid';
 import { buildSheet } from '../src/renderer/components/artifact-views/XlsxView';
 import {

@@ -882,7 +882,6 @@ describe('InputBar — voice prompting (T9)', () => {
   });
 
   async function renderComposer(props: Record<string, any> = {}) {
-    const provider = props.provider ?? 'native';
     render(
       <ChatProvider>
         <SkillProvider>

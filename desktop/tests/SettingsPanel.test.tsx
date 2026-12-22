@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Settings → Remote access: the panel's controls, the setup banner and the end-of-setup check; and the phone's Disconnect.
 import { afterEach, expect, it, vi, describe } from 'vitest';
-import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import RemoteAccessSettings from '../src/renderer/components/RemoteAccessSettings';
 import { renderPrerequisite, renderSetupProgress, type SetupCheck, type TailscaleInfo } from '../src/renderer/components/remote-access-setup';

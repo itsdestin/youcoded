@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, screen, webContents, dialog, net } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, webContents, dialog, net } from 'electron';
 import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
@@ -50,7 +50,7 @@ import {
 } from './launch-chores';
 import { registerThemeProtocol } from './theme-protocol';
 import { safeOpenExternal } from './window-hardening';
-import { officeIpc } from './ipc/office'; // the table's Office channels reach the modules below through this (ipc/office.ts)
+ // the table's Office channels reach the modules below through this (ipc/office.ts)
 import { startOffice } from './office/office-boot';
 import { getOfficeSessions, quitOfficeSessions } from './office/office-session-registry';
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';

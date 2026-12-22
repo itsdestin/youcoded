@@ -7,7 +7,6 @@ import { isAgyLimitMessage } from '../../shared/agy-usage';
 import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL, isChatGptAppLimitMessage, isChatGptLimitMessage } from '../../shared/chatgpt-types';
 import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
-import { FoldRow } from './ui/FoldRow';
 import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-copy';
 import { BugReportPopup } from './development/BugReportPopup';
 import { ChatNoticeBubble } from './ChatNoticeBubble';

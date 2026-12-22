@@ -1,5 +1,4 @@
 // The buddy's "Minimize to tray" switch in Settings → Buddy Floater.
-import React from 'react';
 import { SettingRow, Toggle } from './ui';
 import type { BuddyStyle } from '../../shared/types';
 

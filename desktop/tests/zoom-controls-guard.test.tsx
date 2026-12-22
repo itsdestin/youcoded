@@ -4,7 +4,6 @@
 // pinch over a picture zooms the whole app AND the picture at once, with two
 // different percentages showing in two corners. That double-zoom is what this
 // pins against.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import { useZoomControls } from '../src/renderer/hooks/useZoomControls';

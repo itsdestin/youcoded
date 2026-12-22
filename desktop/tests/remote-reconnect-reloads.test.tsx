@@ -3,7 +3,6 @@
 // failure stayed empty or wrong after one request was lost during a drop ("No skills installed
 // yet", "Sign in" for a signed-in user, no default project). Each now asks again after a remote
 // reconnect, and a failure is no longer remembered as the answer.
-import React from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';

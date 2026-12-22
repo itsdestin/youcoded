@@ -5,19 +5,17 @@ import os from 'os';
 import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
-import { pluginInstallDir, YOUCODED_PLUGINS_DIR, listInstalledPluginDirs } from './claude-code-registry';
+import { pluginInstallDir, YOUCODED_PLUGINS_DIR } from './claude-code-registry';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
 import { reconcileHooks } from './hook-reconciler';
 import { reconcileMcp } from './mcp-reconciler';
 import { log } from './logger';
 import { BUNDLED_PLUGIN_IDS, isBundledPlugin } from '../shared/bundled-plugins';
 import { getBundledPin, planBundledSync } from './bundled-plugin-sync';
-import { isNewerVersion } from '../shared/version-compare';
 // The host the catalog is served from.
 import { MARKETPLACE_API_HOST } from '../renderer/state/marketplace-api-client';
 import type {
   SkillEntry, SkillFilters, ChipConfig,
-  MetadataOverride,
 } from '../shared/types';
 
 const CLAUDE_PLUGINS_ROOT = path.join(os.homedir(), '.claude', 'plugins');

@@ -4,7 +4,6 @@
 //   item 2  Google Drive backup is hidden on a phone running its own backend (but kept on a phone paired to a
 //           computer, which drives the computer's backup); iCloud is not offered where it cannot work.
 //   item 4  "Sign in again" repairs the SAME Drive entry instead of making a second one.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

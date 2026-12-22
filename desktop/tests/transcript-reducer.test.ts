@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
-import { ChatState, ChatAction, createSessionChatState } from '../src/renderer/state/chat-types';
+import { ChatState, ChatAction } from '../src/renderer/state/chat-types';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import type { TranscriptEvent, DataOf } from '../src/shared/types';
 import { ev as mkEv } from './helpers/transcript-events';

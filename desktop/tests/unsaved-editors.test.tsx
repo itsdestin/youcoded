@@ -3,7 +3,6 @@
 // office-no-lost-edits.test.tsx): the window tells main their file
 // names so a quit — or the last window's close — can be refused before anything is torn down,
 // and the refused prompt lists them with a way to open each parked draft or discard them all.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';

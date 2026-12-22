@@ -2,7 +2,6 @@
 // The shared slider: a round handle at the end of a fill whose end wraps it.
 // WHY (Destin, submit-ticket-5#ST5-5): one slider look everywhere — Appearance's glass
 // sliders and Sound's volume used the browser's thin default range.
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Slider } from '../src/renderer/components/ui';

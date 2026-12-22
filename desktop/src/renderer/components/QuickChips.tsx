@@ -4,7 +4,7 @@ import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react'
 import { createPortal } from 'react-dom';
 import { useSkills } from '../state/skill-context';
 import type { ChipConfig } from '../../shared/types';
-import { Button, CARD_LEVEL_1, Dialog, FieldError, InputGroup, SectionLabel, SettingRow, TextInput, Textarea, Toggle, Tooltip } from './ui';
+import { Button, CARD_LEVEL_1, Dialog, FieldError, InputGroup, SectionLabel, SettingRow, TextInput, Textarea, Toggle } from './ui';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useScreenOpen } from '../shoot-mode';

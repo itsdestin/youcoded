@@ -1,7 +1,7 @@
 // What a failed Office save offers: main's reason, Retry, "Save a copy…" and "Close without
 // saving" (confirmed) — so a file that can never save never leaves an editor that cannot close,
 // and never loses changes without the person choosing to.
-import React, { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import { Button, Dialog, ErrorState } from '../ui';
 import type { EditorFrameHandle } from './EditorFrame';
 import { useCopying } from './office-store';

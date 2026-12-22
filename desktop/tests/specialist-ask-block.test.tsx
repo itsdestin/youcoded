@@ -6,7 +6,6 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
-import React from 'react';
 import { SpecialistAskBlock } from '../src/renderer/components/specialists/SpecialistAskBlock';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { SubagentSegment } from '../src/shared/types';

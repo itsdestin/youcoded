@@ -150,7 +150,7 @@ function hasWings(svgText: string): boolean {
 }
 
 export default function FlappyGame({ onEnd, best, onExit, onlineBestUnknown }: SoloGameProps) {
-  const { theme, activeTheme, reducedEffects } = useTheme();
+  const { theme, reducedEffects } = useTheme();
   const rigUrl = useWingedRig();
 
   // A ref: it changes every frame and needs no re-render.

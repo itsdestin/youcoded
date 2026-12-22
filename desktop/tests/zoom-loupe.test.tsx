@@ -2,7 +2,6 @@
 // jsdom ships NO canvas 2D context: getContext('2d') returns null and logs
 // "Not implemented". The lens must survive that — which is also a real
 // production defense on a context-starved device, so it is worth pinning.
-import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';

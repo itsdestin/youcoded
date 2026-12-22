@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { validateDownloadUrl, deriveDownloadFilename, createUpdateInstaller, cleanupStaleDownloads, findCachedDownload, makeLaunchInstaller, isAllowedUpdateHost } from '../src/main/update-installer';
-import type { UpdateLaunchResult } from '../src/shared/update-install-types';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

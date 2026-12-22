@@ -18,7 +18,7 @@ import type { DigestPin, VoiceArchive } from './voice-pin';
 import { fetchToFile, type OpenWrite } from '../download-stream';
 import { fileDigest } from '../file-digest';
 import {
-  SHERPA_VERSION, VOICE_MODEL_FILES, VOICE_MODEL_BYTES, VOICE_MODEL_ID,
+  SHERPA_VERSION, VOICE_MODEL_FILES, VOICE_MODEL_ID,
   MODEL_REQUIRED_REL_PATHS, VOICE_WRAPPERS, MODEL_DIR_NAME,
   pickRuntime, unsupportedReason, totalDownloadBytes,
   voiceRoot, runtimeDir, addonPath, wrapperEntryPath, modelDir,

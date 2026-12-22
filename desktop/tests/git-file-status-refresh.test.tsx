@@ -17,7 +17,6 @@
 //   6. an ignore-rule file is never "another file" — it decides whether THIS
 //      file is untracked, which the footer's counts branch on
 //   7. switching files drops a pending refresh for the file that just closed
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
 import { useGitFileStatus } from '../src/renderer/hooks/useGitFileStatus';

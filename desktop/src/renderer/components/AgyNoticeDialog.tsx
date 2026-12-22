@@ -1,4 +1,4 @@
-import React, { useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { FirstTimeWarning } from './FirstTimeWarning';
 import { AgyTermsLink } from './AgyTermsLink';
 import { agyNoticeWords } from '../../shared/agy-notice';

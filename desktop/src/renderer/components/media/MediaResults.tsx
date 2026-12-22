@@ -9,7 +9,7 @@ import { Button, Callout } from '../ui';
 import { ErrorState } from '../ui/states';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useMediaFile } from './media-file';
-import { mediaOutcome, type MediaFailure, type MaybeCharged } from './media-result';
+import { mediaOutcome, type MediaFailure } from './media-result';
 import { formatUsd } from './media-copy';
 import { shortMakerName } from '../../../shared/media-names';
 import { useOpenButtons } from './MediaOpenButtons';

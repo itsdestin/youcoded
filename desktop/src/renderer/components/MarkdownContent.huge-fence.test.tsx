@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Freeze hunt 2026-10-22, item 2: a code fence over the size limit is not coloured.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import MarkdownContent from './MarkdownContent';

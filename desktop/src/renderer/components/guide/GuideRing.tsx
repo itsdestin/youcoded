@@ -1,6 +1,6 @@
 // An accent ring around the control carrying `data-guide-anchor`. Nothing when it is off
 // screen; re-measured on an interval, since no event says a dialog finished opening.
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CONTENT_Z } from '../overlays/Overlay';
 

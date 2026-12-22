@@ -20,20 +20,6 @@ const previewExists = fs.existsSync(PREVIEW_PATH);
 const globals = readSource(GLOBALS_PATH);
 const preview = previewExists ? readSource(PREVIEW_PATH) : '';
 
-/** Extract all selectors from a CSS string (rough but sufficient for sync checking). */
-function extractSelectors(css: string): string[] {
-  const results: string[] = [];
-  const regex = /([^{}@]+)\{[^}]*\}/g;
-  let match;
-  while ((match = regex.exec(css)) !== null) {
-    const sel = match[1].trim();
-    if (sel && !sel.startsWith('/*') && !sel.startsWith('from') && !sel.startsWith('to') && !sel.includes('%')) {
-      results.push(sel);
-    }
-  }
-  return results;
-}
-
 // Canary: in a workspace checkout (sibling wecoded-marketplace repo present),
 // the preview file must exist at PREVIEW_PATH. Without this, moving the file
 // turns the whole suite into a permanent silent skip instead of a failure —

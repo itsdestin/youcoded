@@ -1,4 +1,3 @@
-import React from 'react';
 import { AGY_TERMS_PAGE } from '../../shared/agy-notice';
 import { openExternalUrl } from './DeliverablesCard';
 

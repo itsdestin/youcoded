@@ -1,6 +1,6 @@
 // The <ErrorState> for an Antigravity chat that would not start. Not signed in is
 // fixable on the spot, so it gets the sign-in itself.
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import { Callout, ErrorState } from './ui';
 import { BugReportPopup } from './development/BugReportPopup';

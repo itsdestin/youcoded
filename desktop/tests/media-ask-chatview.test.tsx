@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // Card #267 R10: the money card as the CHAT draws it — gone when another window answers, and kept per chat when the person switches chats.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';

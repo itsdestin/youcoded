@@ -3,7 +3,6 @@
 // default, the terminal-view hint after a wait, and — the moment Claude Code
 // shows a dialog the app cannot turn into buttons — "Claude Code is asking
 // something" with that dialog's own heading.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { InitializingCover, INIT_SLOW_WARNING_MS, INIT_SLOW_WARNING_ANDROID_MS } from '../src/renderer/components/InitializingCover';

@@ -18,7 +18,7 @@
 //  - A kept Claude Code ask settled by Dismiss or the menu leaving the terminal (PERMISSION_CARD_RESOLVED).
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
-import { createSessionChatState, type ChatState, type SessionChatState, type ChatAction } from '../src/renderer/state/chat-types';
+import { type ChatState, type SessionChatState, type ChatAction } from '../src/renderer/state/chat-types';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import { SessionRecords } from '../src/main/session-record';

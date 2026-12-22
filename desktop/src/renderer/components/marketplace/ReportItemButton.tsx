@@ -1,6 +1,6 @@
 // The flag on a marketplace item's page: report it, or hide everything its maker lists (app
 // store rule). Reporting needs an account; hiding is local (hidden-makers.ts).
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, FieldError, SettingRow, Textarea } from '../ui';
 import { useAccount } from '../../state/account-context';
 import { REPORT_REASON_MAX } from '../../state/marketplace-constants';

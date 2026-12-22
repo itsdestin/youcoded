@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // This device's own voice (card 267, read-aloud tiers): the page's engine over speechSynthesis (computer, phone/tablet browser, iPhone Safari)
 // and the host engine over the speech:* calls (Android today, iOS the same way). Fakes only.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 
 const host = vi.hoisted(() => ({ has: false, calls: [] as Array<[string, any]>, answers: {} as Record<string, any> }));
 vi.mock('../src/renderer/android-local-bridge', () => ({

@@ -5,7 +5,6 @@
 // HandlePrompt reads state via useAccount(), so we wrap it in a real
 // AccountProvider and drive state through a mocked window.claude.account.
 
-import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, cleanup, fireEvent } from "@testing-library/react";
 import { AccountProvider } from "../src/renderer/state/account-context";

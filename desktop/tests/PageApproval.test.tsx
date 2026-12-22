@@ -4,7 +4,6 @@
 // reads as somebody else's website (design review 1, finding 6), and an Allow
 // that failed while the screen said nothing (finding 11 — on a computer with no
 // keychain the secrets store refuses by design and NO approval is recorded).
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';

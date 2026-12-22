@@ -2,7 +2,6 @@
 // The "Custom sound" picker opens the computer's own file dialog; on the iPhone it answered nothing (dead button).
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup, screen } from '@testing-library/react';
-import React from 'react';
 import { SoundCategorySection } from '../src/renderer/components/SoundSettings';
 import { DESKTOP_WINDOW_CAPABILITIES, IOS_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
 

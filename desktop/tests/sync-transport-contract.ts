@@ -3,7 +3,6 @@
 // Called from a concrete transport's .test.ts with a factory.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import type { SyncSpace, SyncTransport } from '../src/main/sync-spaces/types';
 
@@ -139,7 +138,7 @@ export function describeTransportContract(name: string, makeHarness: () => Promi
       expect(bPull.conflictCopies.length).toBe(1);
       // After B pushes, A converges to the identical tree.
       await h.transport.push(b, 'B merge');
-      const aPull = await h.transport.pull(a);
+      await h.transport.pull(a);
       expect(fs.readFileSync(path.join(a.root, 'shared.md'), 'utf8')).toBe('A content\n');
       expect(fs.existsSync(path.join(a.root, 'b-only.md'))).toBe(true);
     });

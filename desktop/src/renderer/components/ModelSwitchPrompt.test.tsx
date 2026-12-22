@@ -4,7 +4,6 @@
 // Contract rows R2/R3: a model that fits switches directly; an overfull chat
 // asks, summarizing on the current model and switching only if that works;
 // X or Esc leaves the chat and model unchanged.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor, act } from '@testing-library/react';

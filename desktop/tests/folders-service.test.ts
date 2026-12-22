@@ -228,7 +228,7 @@ describe('folder order: synced projects', () => {
   it('a synced project used most recently sorts first, and the saved-folders file is untouched by using it', async () => {
     const { b } = setup();
     const before = fs.readFileSync(file, 'utf8');
-    const { noteFolderUsed, listPickerFolders, loadFolderUsage, flushFolderUsage } = await load();
+    const { noteFolderUsed, listPickerFolders, loadFolderUsage } = await load();
     await loadFolderUsage(file);
     expect(listPickerFolders(file).map((f) => f.nickname)).toEqual(['saved', 'alpha', 'beta']);
     noteFolderUsed(b, file);
@@ -238,7 +238,7 @@ describe('folder order: synced projects', () => {
   it('a saved folder used later than a project goes above it, and the project keeps its row as a synced one', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const { a, saved } = setup();
-    const { noteFolderUsed, listPickerFolders, loadFolderUsage, flushFolderUsage } = await load();
+    const { noteFolderUsed, listPickerFolders, loadFolderUsage } = await load();
     await loadFolderUsage(file);
     noteFolderUsed(a, file);
     vi.setSystemTime(Date.now() + 10); // the clock moves on by itself, so a later use always stamps later (no real waiting)
@@ -249,7 +249,7 @@ describe('folder order: synced projects', () => {
   });
   it('a one-off folder that is neither saved nor a project is not added and leaves no stamp', async () => {
     setup();
-    const { noteFolderUsed, listPickerFolders, loadFolderUsage, flushFolderUsage } = await load();
+    const { noteFolderUsed, flushFolderUsage } = await load();
     const before = fs.readFileSync(file, 'utf8');
     noteFolderUsed(path.join(dir, 'elsewhere'), file);
     expect(fs.readFileSync(file, 'utf8')).toBe(before);
@@ -286,7 +286,7 @@ describe('folder order: synced projects', () => {
   });
   it('stamps survive a restart: the file written by one run is loaded by the next', async () => {
     const { b } = setup();
-    const { noteFolderUsed, listPickerFolders, loadFolderUsage, flushFolderUsage } = await load();
+    const { noteFolderUsed, loadFolderUsage, flushFolderUsage } = await load();
     await loadFolderUsage(file);
     noteFolderUsed(b, file);
     await flushFolderUsage(file);
@@ -298,7 +298,7 @@ describe('folder order: synced projects', () => {
   });
   it('a failing or slow write never throws or blocks noteFolderUsed, and the in-memory order is still right', async () => {
     const { b } = setup();
-    const { noteFolderUsed, listPickerFolders, loadFolderUsage, flushFolderUsage } = await load();
+    const { noteFolderUsed, listPickerFolders, loadFolderUsage } = await load();
     await loadFolderUsage(file);
     // The write never finishes (a very slow disk): noteFolderUsed must still return at once.
     const slow = vi.spyOn(fs.promises, 'writeFile').mockImplementation(() => new Promise(() => {})); // never finishes
@@ -310,7 +310,7 @@ describe('folder order: synced projects', () => {
   });
   it('a write that fails is swallowed', async () => {
     const { b } = setup();
-    const { noteFolderUsed, listPickerFolders, loadFolderUsage, flushFolderUsage } = await load();
+    const { noteFolderUsed, loadFolderUsage, flushFolderUsage } = await load();
     await loadFolderUsage(file);
     const fail = vi.spyOn(fs.promises, 'rename').mockRejectedValue(new Error('disk full'));
     expect(() => noteFolderUsed(b, file)).not.toThrow();

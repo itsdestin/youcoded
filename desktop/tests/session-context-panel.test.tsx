@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The panel's own rendering rules — the ones a person would notice.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

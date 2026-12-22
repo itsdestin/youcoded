@@ -9,7 +9,7 @@
 // rearrange the nesting, and the inner button can stop receiving its own
 // presses — which would take the size breakdown (contract R20/R21, and two
 // sentences Destin signed off) with it.
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, waitFor, fireEvent } from '@testing-library/react';
 import { RepoCard } from '../src/renderer/components/LocalModelBrowser';

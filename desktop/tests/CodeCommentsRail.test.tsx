@@ -5,7 +5,7 @@
 // can't anchor against the live CodeMirror document is grouped after every
 // anchored one (not wherever its stale creation-time line number happens to
 // land it), and gets no click-to-jump wiring since there is no line to jump to.
-import React, { Profiler } from 'react';
+import { Profiler } from 'react';
 import { describe, it, expect, afterEach, beforeAll } from 'vitest';
 import { act, render, cleanup, waitFor, renderHook } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';

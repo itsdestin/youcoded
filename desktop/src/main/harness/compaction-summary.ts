@@ -23,8 +23,6 @@ export interface SummaryTurn {
   interrupted(): boolean;
 }
 
-type SummaryResult = { text: string; usage?: StepUsage; threw?: boolean };
-
 export class CompactionSummary {
   /** The last request found no room for its input: a retry cannot help. */
   inputCannotFit = false;

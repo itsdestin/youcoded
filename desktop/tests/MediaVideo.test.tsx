@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The video job card (card #267 task 7): making (with and without progress), Stop, the finished small card, and what a video that never arrived looks like.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

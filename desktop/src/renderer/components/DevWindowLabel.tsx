@@ -1,6 +1,5 @@
 // The dev window's name on the welcome screen (null in the built app), since the
 // status bar only names it once a session is open.
-import React from 'react';
 
 export function DevWindowLabel() {
   const label = window.claude?.devLabel;

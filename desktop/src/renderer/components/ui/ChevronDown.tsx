@@ -1,4 +1,3 @@
-import React from 'react';
 
 /** The app's one "this opens a list" glyph. */
 export function ChevronDown({ className = 'w-3 h-3 shrink-0', strokeWidth = 2 }: { className?: string; strokeWidth?: number }) {

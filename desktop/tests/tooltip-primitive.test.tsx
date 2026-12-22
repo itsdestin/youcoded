@@ -23,7 +23,6 @@
 //
 // jsdom has no layout, so nothing here proves what a browser PAINTS — position
 // and clamping belong to anchor-position.ts and were checked in the real app.
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, screen, act } from '@testing-library/react';
 import { Tooltip } from '../src/renderer/components/ui/Tooltip';

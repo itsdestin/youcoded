@@ -1,7 +1,6 @@
 // Renderer half of the hitch recorder, which lives inside preload.ts. Same approach as buddy-zoom.test.ts: transpile the real preload and run it in a
 // vm with fake browser objects, so what is tested is the code that ships.
 import vm from 'node:vm';
-import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { preloadJs } from './helpers/preload-vm';
 

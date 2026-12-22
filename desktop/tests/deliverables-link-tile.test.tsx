@@ -5,7 +5,6 @@
 // preview), and a visually-distinct label/url is shown. The model never
 // triggers navigation itself: only the user's click opens.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import type { ToolCallState } from '../src/shared/types';

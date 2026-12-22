@@ -5,7 +5,7 @@
 // history-rebuild.ts (the replay): if the two ever diverge on a COMPLETED turn,
 // one side is wrong. Interrupt partials are the one documented exception —
 // pinned as semantic (same text), not byte-identical, form (see that test).
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import * as fs from 'fs';
 import * as path from 'path';

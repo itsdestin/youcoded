@@ -2,7 +2,7 @@
 // visible ✕ (phones have no hover). Preview by kind (previewKind): image, rendered markdown head,
 // mono text head, else a type glyph. `imageSrc` lets the mock-up page and tests pass a data URI,
 // since a browser tab can't load file://.
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from './ui/Button';
 import { FileKindIcon } from './project-view/icons';
 import { fileExtension, fileKind, previewKind } from '../../shared/artifacts/categorization';

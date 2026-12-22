@@ -1,7 +1,6 @@
 // PTY-less exec: the ConPTY paste machinery is a CC-TUI constraint and does not apply.
 import { canRunPrograms } from '../../headless/host-bridge';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 // Static import (no types published) so tests can module-mock it and unit-test

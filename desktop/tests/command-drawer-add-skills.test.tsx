@@ -9,7 +9,6 @@
 // <EmptyState> with a "Browse the Marketplace" button covers the nothing case.
 import { createDrawerFilterStore } from '../src/renderer/state/drawer-filter-store';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
-import React from 'react';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import type { SkillEntry, CommandEntry } from '../src/shared/types';
 

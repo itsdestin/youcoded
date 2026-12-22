@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // WHY (error inventory 2026-09-10, Settings row 95): a failed read of the search options emptied the
 // list, so the Tavily and Exa rows quietly vanished with nothing said.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { SearchProvidersBlock } from '../src/renderer/components/ModelProviderBlocks';

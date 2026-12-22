@@ -1,8 +1,7 @@
 // A listing's two facts, kept separate so the reason is visible: ScanBadge (was it checked)
 // and SourceBadge (where it came from). Icon plus neutral text, never coloured text; the
 // amber shield is the one hardcoded colour.
-import React from 'react';
-import type { CatalogMeta, OriginTier, ScanStatus } from '../../../shared/catalog-types';
+import type { CatalogMeta, ScanStatus } from '../../../shared/catalog-types';
 import { OriginIcon } from './type-icons';
 import { Chip, CHIP } from '../ui';
 import { Tooltip } from '../ui';

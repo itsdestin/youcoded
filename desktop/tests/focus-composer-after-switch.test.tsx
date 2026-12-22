@@ -2,9 +2,8 @@
 // After the user switches session in chat view the message box takes focus (owner, 2026-10-05).
 // Lab finding: focus stayed on the pill button in 16/16 tries, so typing right after a switch went
 // nowhere. These pin when it must happen and every case where it must NOT.
-import React from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
 vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));

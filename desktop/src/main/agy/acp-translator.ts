@@ -7,7 +7,7 @@ import { AGY_NO_ANSWER } from '../../shared/agy-subagent-words';
 import type { AgySideUpdate } from '../../shared/agy-side-update';
 import {
   AgyProcessError, agentWords, isRecord, isSignedOut,
-  type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionOutcome, type AcpPermissionRequest,
+  type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest,
   type AcpPlanEntry, type AcpPromptResult, type AcpSessionNotification, type AcpToolCallFields, type AcpToolContent, type AcpTurnUsage,
 } from './acp-types';
 import { changedLines } from './changed-lines';

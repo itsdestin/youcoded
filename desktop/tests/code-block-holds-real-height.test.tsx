@@ -10,7 +10,6 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { join } from 'path';
 import { RENDERER, readSource } from './helpers/guard-scope';
-import React from 'react';
 import MarkdownContent, { codeLineCount, placeholderRem } from '../src/renderer/components/MarkdownContent';
 
 afterEach(cleanup);

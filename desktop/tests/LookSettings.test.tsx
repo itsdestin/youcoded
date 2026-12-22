@@ -2,7 +2,6 @@
 // The Appearance pickers' first choice — "keep whatever this theme does" — is named "Theme"
 // everywhere (Destin, final-review#ST-22: "replace "auto" with "theme""): the layout tiles, the
 // glass strip, the particles strip and its hint. "Auto" suggested the app picks for you.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';

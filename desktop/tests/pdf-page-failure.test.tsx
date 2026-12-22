@@ -3,7 +3,6 @@
 // apostrophe is the component's own). A render that was CANCELLED (zoom change, closing) is the
 // expected path and must show nothing. pdf.js is mocked as in pdf-view-zoom.test.tsx; the real PdfView renders.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 

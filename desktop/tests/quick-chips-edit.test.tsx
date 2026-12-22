@@ -17,7 +17,6 @@
 //      row must stay empty in BOTH of those states, which is exactly what the
 //      fallback made impossible.
 
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent, waitFor } from '@testing-library/react';

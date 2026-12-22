@@ -3,7 +3,6 @@
 // what an unconfirmed answer leaves on screen, which cards a stray Enter may answer,
 // and the deny-listed Always-allow confirm. Each section keeps its own window.claude
 // fake and hooks.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';

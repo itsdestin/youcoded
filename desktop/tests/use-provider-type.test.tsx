@@ -15,7 +15,6 @@
 //     reported as unknown rather than guessed;
 //   - a read that started before a sign-in cannot overwrite the fresh lists;
 //   - a destroyed session stops listening.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, renderHook, screen, act, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

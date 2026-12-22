@@ -6,7 +6,7 @@
 //  - a project whose folder is gone just leaves the list.
 // No folder or user file is deleted; the one opt-in is YouCoded's history record
 // (.youcoded/artifacts.json).
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Button, ConsentRow, Dialog, FieldError, OneJobCard, OneJobText } from '../ui';
 import { GithubBackupNote } from '../GithubBackupNote';
 

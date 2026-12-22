@@ -11,7 +11,7 @@ import { createHolderTakeover } from '../src/main/conversations/takeover';
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore } from '../src/main/harness/session-store';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
-import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
+import { MockLanguageModelV4 } from 'ai/test';
 
 // A slow trickling stream so a native turn is genuinely mid-flight when the
 // takeover lands — the exact window quiesce() has to close (mirrors the

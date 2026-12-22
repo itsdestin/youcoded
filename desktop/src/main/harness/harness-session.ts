@@ -14,11 +14,9 @@ import { judgeToolCall } from './tool-loop-guard';
 import { boostedOutputCap } from '../providers/output-cap';
 import { cacheTokensForStep } from './cache-usage';
 import { SessionReasoning, type SessionReasoningWiring } from './reasoning/session-policy';
-import type { EffortLevel } from '../../shared/reasoning-types';
 import { EventEmitter } from 'events';
 import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
-import * as path from 'path';
 import type { LanguageModel, ModelMessage } from 'ai';
 import { ai } from './ai-sdk';
 import { SessionTools } from './session-tools';
@@ -27,7 +25,7 @@ import { TurnUsageMeter } from './turn-usage';
 import { CompactionSummary } from './compaction-summary';
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
-  keptStepContent, holdsThinking, withoutThinkingMessage, withoutThinking, tagThinkingRoute, thinkingRouteOf,
+  keptStepContent, holdsThinking, withoutThinkingMessage, tagThinkingRoute, thinkingRouteOf,
   routeKey as thinkingRouteKey, thinkingRefusal, carryableReasoning, rememberThinkingRefusal, thinkingRefusedFor, type ThinkingRoute,
 } from './reasoning-history';
 import {
@@ -36,7 +34,7 @@ import {
   type AcceptedHistoryTransformation,
   type AttemptId,
 } from './accepted-history-capture';
-import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf, TranscriptUsage, InjectedMeta, FloorStop } from '../../shared/types';
+import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf, InjectedMeta, FloorStop } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
 import type { HarnessManifest } from '../../shared/harness-manifest';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
@@ -134,23 +132,18 @@ import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capab
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
 import { StepStreams, STALL_RETRY, validParallelToolCall } from './step-stream';
-import { summarizePrompt, estimateTokens, contextBudget, planContextBudget, selectCompactionCut, isJunkSummary, summaryOrStandIn, summaryProvenanceNote, markAppGenerated, fitSummaryToolOutputs, validateCompactionCandidate, hasSummaryHeadings, withoutReasoning, SUMMARY_NUDGE } from './compaction';
+import { summarizePrompt, estimateTokens, contextBudget, planContextBudget, selectCompactionCut, summaryOrStandIn, markAppGenerated, validateCompactionCandidate } from './compaction';
 import { type PrefillProgress } from '../providers/prefill-progress';
-import { messageTokens, messagesTokens, requestOccupancy, requestFixedTokens, type UsageAnchor, APPROX_CHARS_PER_TOKEN } from './message-size';
-import { createSkillTool } from './tools/skill';
-import { createTaskTool } from './tools/task';
-import { ModelSearchTool } from './tools/model-search';
-import { BUILTIN_ROSTER, type SpecialistRoster } from './specialists/registry';
+import { messageTokens, messagesTokens, requestOccupancy, type UsageAnchor, APPROX_CHARS_PER_TOKEN } from './message-size';
+import { type SpecialistRoster } from './specialists/registry';
 import type { ShellRegistry } from './shell-registry';
 import type { RunningCalls } from './askpass/running-calls';
 import type { AdminPasswordServiceLike } from './admin-password-service';
-import { createSkillCatalog, type SkillCatalog } from './skills/skill-catalog';
-import { fitInjection } from './injection/injection-budget';
+import { type SkillCatalog } from './skills/skill-catalog';
 import { pendingRules, deliverRules } from './injection/rule-delivery';
 import type { PathTrigger } from './injection/path-triggers';
 import type { TriggerIndex } from './injection/path-triggers';
 import { retainedRuleMessages } from './injection/retained-rule-visibility';
-import { mcpToolsFor, estimateToolSchemaTokens } from './mcp/mcp-tools';
 import type { ReadyServer } from './mcp/mcp-manager';
 import {
   costForUsage, providerCostFromMetadata, servedByFromMetadata,

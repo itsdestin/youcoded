@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // What the app offers for each provider type: order, labels, addresses, sign-in kind, which keys are remembered,
 // which get a model count and catalog rows, and the output caps.
-import React from 'react';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';

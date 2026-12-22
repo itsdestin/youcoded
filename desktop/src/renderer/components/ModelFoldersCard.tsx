@@ -2,7 +2,7 @@
 // ones, and where downloads go. It only changes the LIST; no model is copied,
 // moved or deleted (engine/model-folders.ts). A phone sees rows but no buttons:
 // the host refuses those writes.
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, ErrorState, Pill, SectionLabel, Select } from './ui';
 import type { ModelFolderInfo } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';

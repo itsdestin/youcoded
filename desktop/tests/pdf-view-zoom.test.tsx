@@ -5,7 +5,6 @@
 // Rendering twice into one canvas without cancel() is the pdf.js
 // "Cannot use the same canvas during multiple render() operations" error, and
 // the pre-existing code never called cancel() anywhere.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 

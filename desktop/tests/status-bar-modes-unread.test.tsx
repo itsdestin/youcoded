@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // WHY (card #134 round 4, Destin Q-1): until the saved Effort/Fast values are read, the effort label and
 // the Fast chip are hidden instead of showing "Auto effort" / fast-off as if the user had chosen them.
-import React from 'react';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

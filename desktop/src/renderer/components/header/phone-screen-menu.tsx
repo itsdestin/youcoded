@@ -13,7 +13,6 @@ import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { ThemeWordmark } from '../brand/theme-wordmark';
-import { formatRelativeTime } from '../../utils/format-time';
 
 // ── The search box's text ──────────────────────────────────────────────────
 // WHY a tiny store, not state in SessionStrip: the box (top of the menu), the open-session

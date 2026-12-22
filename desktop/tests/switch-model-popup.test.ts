@@ -34,9 +34,6 @@ const screen = () => {
 };
 const cards = (s: SessionChatState) => s.timeline.filter((e: any) => e.kind === 'prompt') as any[];
 
-// A usage-limit menu as Claude Code draws it (the parser titles it from the body's "limit to reset" sentence).
-const USAGE_MENU = ['You have hit your usage limit. Wait for the limit to reset, or upgrade.', 'What do you want to do?', '', '❯ 1. Stop and wait', '  2. Upgrade your plan', '', 'Enter to confirm · Esc to cancel'].join('\r\n');
-
 function rig(onInputBlocked?: (id: string, b: boolean) => void) {
   const registry = new WindowRegistry();            // NO window registered at all: the computer has none open
   registry.registerSocket(PHONE);

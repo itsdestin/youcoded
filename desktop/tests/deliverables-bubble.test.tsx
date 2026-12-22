@@ -3,7 +3,6 @@
 // group, prose padding for a card-only bubble, multi-call merge) and §5
 // (friendlyToolDisplay + ToolBody fallbacks never show raw JSON).
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

@@ -1,7 +1,6 @@
 // Dev-only catalog of real tool components over reducer-backed fixtures (?mode=workbench&view=tools).
 // ChatProvider is needed because ToolCard dispatches expand and approval actions.
 
-import React from 'react';
 import { ChatProvider } from '../../state/chat-context';
 import ToolCard from '../../components/ToolCard';
 import { CollapsedToolGroup } from '../../components/AssistantTurnBubble';

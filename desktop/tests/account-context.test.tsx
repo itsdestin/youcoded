@@ -10,7 +10,7 @@
 // 15min) — the poll loop's short setTimeout fires, the revalidation interval
 // never does. pollIntervalMs is set to 10ms so the poll loop resolves quickly.
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, cleanup } from "@testing-library/react";
 import {

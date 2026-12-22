@@ -1,6 +1,5 @@
 // What an item can do to your computer, computed from its files; shown above Install. Cards
 // show only the risky kinds.
-import React from 'react';
 import type { CatalogMeta, Capability } from '../../../shared/catalog-types';
 import { RISKY_CAPABILITY_KINDS } from '../../../shared/catalog-types';
 import { CapabilityIcon } from './type-icons';

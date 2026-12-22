@@ -5,7 +5,6 @@
 // separator a tool card header does, and a failed tile shows the TOOL's own
 // error text — never a hard-coded guess (error-message rule).
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import type { ToolCallState } from '../src/shared/types';

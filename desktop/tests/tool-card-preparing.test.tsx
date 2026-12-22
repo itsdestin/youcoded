@@ -10,7 +10,6 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { ChatProvider } from '../src/renderer/state/chat-context';

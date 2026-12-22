@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The REAL App: an Antigravity chat that could not start or reopen because nobody is signed in, and what runs again after the sign-in.
-import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

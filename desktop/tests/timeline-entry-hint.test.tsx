@@ -7,7 +7,6 @@
 // NOT rebuild its element — that would drop its fade to 60% and collapse any
 // card the reader had opened — so the hint sits beside the entry and forwards
 // onto it. See src/renderer/components/TimelineEntryHint.tsx.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, fireEvent, act, screen } from '@testing-library/react';
 import { UnmemoizedChatView as ChatView } from '../src/renderer/components/ChatView';

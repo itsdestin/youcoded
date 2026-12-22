@@ -7,7 +7,7 @@
 // set (use-quote-marks.test.tsx / use-code-comment-anchors.test.tsx already
 // pin that part).
 import '@testing-library/jest-dom/vitest';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { CommentCard } from '../src/renderer/components/comments/CommentCard';

@@ -12,7 +12,6 @@
 //   3. Loose files come before folders, matching the grid's order.
 //   4. The switch is per-app, not per-project: the chosen view is written to
 //      localStorage so the next project opens the same way.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
 import { FilesTab } from '../src/renderer/components/project-view/tabs/FilesTab';

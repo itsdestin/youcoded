@@ -1,5 +1,5 @@
 // Public demo copies of the installed pages, not alternate page implementations.
-import type { PageDocument, PageFetchResult } from '../../../../shared/pages-types';
+import type { PageDocument } from '../../../../shared/pages-types';
 import { seedPages } from './pages';
 
 export function seedSitePages(): PageDocument[] {

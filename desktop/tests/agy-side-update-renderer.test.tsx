@@ -2,7 +2,6 @@
 // The renderer side of `agy:side-update` (slice 2b): the store, the two chat notes, the command drawer's own list, the status-bar chips, the
 // context popup wording, the runtime label, and that no Antigravity chat shows PTY-only UI.
 import { createDrawerFilterStore } from '../src/renderer/state/drawer-filter-store';
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';

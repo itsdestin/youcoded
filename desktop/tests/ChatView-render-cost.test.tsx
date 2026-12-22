@@ -11,7 +11,6 @@
 // ChatView mounting pattern). The archive-boundary module is wrapped in a spy
 // around the REAL implementation so the render output is unchanged and only
 // the call count is observed.
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent, screen, act } from '@testing-library/react';
 import { FOLD_IDLE_MS, FOLD_ROOT_MARGIN } from '../src/renderer/hooks/use-entry-folding';

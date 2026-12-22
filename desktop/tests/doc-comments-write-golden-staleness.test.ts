@@ -370,7 +370,7 @@ describe('doc-comments write-golden staleness self-check — xlsx', () => {
 
   it("delete-last-comment-fresh: desktop's CURRENT writer still reproduces the committed golden, including part cleanup", async () => {
     const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'delete-last-comment-fresh.json'), 'utf8'));
-    const [addStep, deleteStep] = recipe.steps;
+    const [addStep] = recipe.steps;
     const originalBytes = await readFile(join(FIXTURES_DIR, recipe.fixture));
     const target = await scratchCopyOf(originalBytes, recipe.fixture);
 

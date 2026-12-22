@@ -3,7 +3,6 @@
  * gradient from the accent turned 40°, "coded" the theme's ink. A grey accent keeps the brand
  * purple-to-pink.
  */
-import React from 'react';
 import { useTheme } from '../../state/theme-context';
 
 const BRAND_PAIR: [string, string] = ['#9D5BD0', '#D25AA0'];

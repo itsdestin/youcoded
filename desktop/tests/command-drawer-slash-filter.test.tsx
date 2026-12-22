@@ -7,7 +7,7 @@
 // real InputBar and the real CommandDrawer, wired exactly the way App wires them,
 // next to a sentinel that stands in for "the rest of the App shell".
 import '@testing-library/jest-dom/vitest';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, act, within } from '@testing-library/react';
 import { join } from 'node:path';

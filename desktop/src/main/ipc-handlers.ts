@@ -9,12 +9,8 @@ import { NO_FOLDER_DIR_NAME } from '../shared/no-folder';
 import { trustAppOwnedFolder } from './mcp-reconciler';
 import os from 'os';
 import { resolveNoFolderCwd } from './no-folder';
-import { randomUUID } from 'crypto';
-import { readWholeContextFile } from './claude-code-context';
 import { sessionDiscovery } from './session-discovery';
 import { timeSessionSetup } from './session-setup-timing';
-import https from 'https';
-import { execFile } from 'child_process';
 import { SessionManager } from './session-manager';
 import { wireDocCommentsSessionLifecycle } from './doc-comments/session-lifecycle';
 import { snapshotResumeBoundary } from './transcript-page-source';
@@ -35,7 +31,6 @@ import { createKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // The first-party harness: providers and keys, the model catalog, and the live sessions it owns and persists.
-import { NativeHome } from './native-home';
 import type { NativeRuntime } from './create-runtime';
 import { bindAppearance, settleThemeDefault } from './ipc/appearance';
 import { bindWindow } from './ipc/window';
@@ -57,36 +52,25 @@ import { wireClaudeQueues } from './claude-queue-wiring';
 import { bindThemeMarketplace } from './ipc/theme-marketplace';
 import { bindFirstRunNative } from './ipc/first-run';
 import type { OutboxBroadcast } from './chatsearch-index/outbox-drain';
-import { ProviderRegistry } from './providers/provider-registry';
 // ChatGPT sign-in is built by main.ts (it needs userData after the dev profile is applied) and passed in.
-import { ClaudeAccount, noteAuthFailureFromEvent } from './providers/claude-account';
+import { noteAuthFailureFromEvent } from './providers/claude-account';
 // "Welcome back": the per-install list of chats open at last shutdown, built in main.ts and passed in.
 import type { WelcomeBackStore, WelcomeBackProvider } from './welcome-back-store';
 import { reapplyStoredTitle, type ResumeTitleDeps } from './native-resume-title';
 import { isRealSessionName, NEW_SESSION } from '../shared/session-title';
-import { EngineManager } from './engine/engine-manager';
 // Reads this machine only, so it needs no manager instance.
 import { wireLocalModelPushes } from './local-model-pushes';
-import { ModelManager } from './models/model-manager';
 // startSession makes sure Node exists before a Claude Code or Terminal session: setup does not install it for everyone.
 import { nodeRefusal } from './prerequisite-installer';
-import { firstRunStateDir, FirstRunManager, type FirstRunNativeDeps } from './first-run';
-import { clearSetupDownload, computeSetupDownloadStatus, readSetupDownload } from './first-run-local';
-import { SessionStore } from './harness/session-store';
-import { NativeSessionHost } from './harness/native-session-host';
+import { FirstRunManager, type FirstRunNativeDeps } from './first-run';
 import { adminCapabilityReady } from './harness/admin-capability';
-import { toListResult } from './harness/specialists/catalog';
 // Type-only: the payload the permissions:remove handler forwards to the host.
-import type { PermissionRule } from '../shared/permission-types';
 // The MCP servers ~/.youcoded/mcp.json configures, their per-session connection pool, and web search.
-import { SearchService } from './harness/search/search-service';
 import type { NativePermissionMode } from '../shared/permission-types';
 import { resolveMappingAction, findLiveSessionForConversation } from './session-id-mapping';
 import { readSessionTranscriptMeta } from './session-browser';
 import { startThemeWatcher } from './theme-watcher';
-import { isBundledPlugin } from '../shared/bundled-plugins';
 import { ThemeMarketplaceProvider } from './theme-marketplace-provider';
-import { generateThemePreview } from './theme-preview-generator';
 import { installHelper, removeHelper } from './kwin-helper';
 import { refreshBuddyHelperStatus, buddyShowRefusal } from './buddy-helper-status';
 // Cross-device sync spaces: the folder-based sync engine.
@@ -97,17 +81,15 @@ import {
 // createGithubConnect is the stateful orchestrator that owns the in-flight flow.
 import { createGithubConnect, setGithubConnect } from './github-connect';
 import { getGithubClient } from './github-client';
-import { readComponent, type ComponentKind } from './marketplace-file-reader';
 import { log } from './logger';
 import { attachStartupDialogLog } from './startup-dialog-log';
 // Analytics opt-out, the saved-folder store, and the description length cap shared with the synced project registry.
-import { PROJECT_DESCRIPTION_MAX } from '../shared/artifacts/types';
 import { setPermissionOverridesSink } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
 import { createPublish } from './publish';
-import { rendererGeneration, sendToRenderer } from './renderer-recovery';
+import { sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
 import { createMediaSupport } from './media/wiring';
 import { mediaOsActions } from './media/os-actions';
@@ -996,9 +978,9 @@ export function registerIpcHandlers(
 
   // The runtime is built once and shared with the phone door.
   const {
-    permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
-    chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
-    searchKeyStore, searchService, specialistCatalog, nativeHost, modelManager,
+    secretsStore, engineManager,
+    providerRegistry, openRouterSignIn, claudeAccount,
+    nativeHost, modelManager,
     sessionNamer, applyAutomaticTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes,
   } = runtime;
@@ -1327,7 +1309,7 @@ export function registerIpcHandlers(
   });
 
   // YouCoded Pages: one store over every Pages/ folder, one debounced push to windows and phones.
-  const pagesService = initPagesService({
+  initPagesService({
     personalRoot: () => getManagedRoots()?.personalRoot ?? null,
     listProjects: async () => (await listProjects(CLAUDE_DIR)).map((p) => ({ name: path.basename(p.path), path: p.path })),
     // The BUILT app's identity, like main.ts: a dev instance shares it and the

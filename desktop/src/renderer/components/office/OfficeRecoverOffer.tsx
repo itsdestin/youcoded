@@ -1,7 +1,7 @@
 // Edits kept from last time for a file that has since changed outside Office. A choice, not an
 // automatic replay, which would overwrite that change: Recover reopens with the kept edits (the
 // file as it is stays in Versions), Discard drops them.
-import React, { useState, type RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 import { Button } from '../ui';
 import type { EditorFrameHandle } from './EditorFrame';
 import { useRecoverOffer } from './office-store';

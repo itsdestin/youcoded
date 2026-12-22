@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The Browser's ask card in the chat: one card for both session kinds, with the
 // buttons each kind of ask offers and the answer each sends back.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';

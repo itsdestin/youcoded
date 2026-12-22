@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The REAL App with one Antigravity chat open: no Claude-only / PTY-only surface may be reachable for it
 // (terminal view via Ctrl+`, the permission-mode Shift+Tab). A Claude Code chat is the control for each.
-import React from 'react';
 import { beforeAll, describe, it, expect, vi, afterEach } from 'vitest';
 import { act, cleanup, screen, waitFor, fireEvent } from '@testing-library/react';
 import { formatAgyError } from '../src/shared/agy-errors';

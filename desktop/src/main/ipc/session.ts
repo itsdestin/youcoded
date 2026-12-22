@@ -18,7 +18,6 @@ import { isSendId, SEND_OUTCOMES_MAX_IDS } from '../../shared/send-outcome-types
 import { autoCompactSizes } from '../claude-auto-compact';
 import { AUTO_COMPACT_BUSY, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
 import type { SessionRecords } from '../session-record';
-import { readTranscriptPage } from '../transcript-page';
 import { menuAnswerLock } from '../menu-answer-lock';
 import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';

@@ -1,4 +1,3 @@
-import React from 'react';
 import { Button, SectionLabel } from '../ui';
 import { PagesIcon } from './page-icons';
 

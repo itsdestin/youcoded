@@ -1,13 +1,7 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent, webFrame, webUtils } from 'electron';
-import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
-import type { MarketplaceUser } from './marketplace-auth-store';
-import type { ApiResult } from './marketplace-api-handlers';
-import type { AttentionSummary, AttentionPresence, AttentionReport, PerformanceConfigSnapshot, ReopenEntry, SessionMetaResult, TranscriptEvent } from '../shared/types';
+import type { AttentionSummary, AttentionPresence, AttentionReport, TranscriptEvent } from '../shared/types';
 import type { FirstRunState } from '../shared/first-run-types';
 import type { ChatGptAccountStatus } from '../shared/chatgpt-types';
-import type { ClaudeAccountStatus } from '../shared/claude-account-types';
-import type { AgyAccountStatus } from '../shared/agy-account-types';
-import type { AgyReporterResult, AgyReporterStatus } from '../shared/agy-notice';
 import type { PreloadBridge } from '../shared/backend-contract';
 // WHY these may be runtime imports: scripts/build-preload.mjs bundles this file into one, because Electron's sandboxed
 // preload can require nothing but `electron`.
@@ -22,7 +16,6 @@ if (['buddy-mascot', 'buddy-chat', 'buddy-bar'].includes(buddyMode ?? '')) {
   webFrame.setZoomFactor(1);
 }
 
-type ChangelogIpcResult = import('../shared/update-install-types').UpdateChangelogResult;
 
 // The pushes `session.play` may replay. Security: a list, so a reply cannot make this window emit an arbitrary channel.
 const PLAYABLE_PUSHES = new Set<string>([
@@ -417,7 +410,6 @@ async function unwrap(p: Promise<any>): Promise<void> {
 
 // Every call sends ONE object, the same the phone sends (tests/wire-shape-parity.test.ts).
 // Browser namespace helpers.
-const browserInvoke = (ch: string, payload?: unknown) => ipcRenderer.invoke(ch, payload);
 const browserListen = (ch: string) => (cb: (v: any) => void) => {
   const h = (_e: IpcRendererEvent, v: any) => cb(v);
   ipcRenderer.on(ch, h);

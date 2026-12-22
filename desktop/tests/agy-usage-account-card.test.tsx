@@ -2,7 +2,6 @@
 // Antigravity's plan usage lives on its account card (Destin, 19 Dec): the status bar's usage chip in an Antigravity chat opens the
 // Cloud providers page the ChatGPT chip opens, and the Antigravity card there shows the plan's limits with the same bars as the
 // Claude Code and ChatGPT cards. Numbers come from the real `agy usage --json` recording (tests/fixtures/agy/usage.json).
-import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import '@testing-library/jest-dom/vitest';

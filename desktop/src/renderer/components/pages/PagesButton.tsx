@@ -2,7 +2,6 @@
 // PinnedPageButtons opens a pinned page full width. The open one is lit and a second press
 // returns to chat. Both use artifact hooks, so they need ArtifactProvider.
 import { pagesOffered } from './pages-offered';
-import React from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { Tooltip } from '../ui';
 import { MAX_PINNED_PAGES } from '../../../shared/pages-types';

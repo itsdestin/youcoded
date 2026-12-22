@@ -14,7 +14,6 @@
  * confirmed failure and says only that, without guessing "no response".
  */
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

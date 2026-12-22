@@ -249,7 +249,6 @@ describe('mock contract', () => {
   // the mock's RUN-TIME lists (HAND_WRITTEN, MOCK_ONLY) with what the two real
   // bridges declare — a cross-file check against values built at run time, which no
   // ast-grep rule or type can express. readSource strips Windows line endings first.
-  const preload = readSource(join(__dirname, '../src/main/preload.ts'));
   // remote-shim is the OTHER real implementation of window.claude — a handful of
   // channels can exist only there (a remote-only push). "Mirrors something real" has to mean
   // either file, or the mock would be forced to declare a real channel MOCK_ONLY.

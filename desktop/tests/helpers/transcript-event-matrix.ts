@@ -15,7 +15,6 @@ export interface MatrixCase {
   ctx?: { compactionPending?: boolean; statuslineContextTokens?: number | null };
 }
 
-const SID = 's1';
 // WHY two builders (M5): `ev` is the typed one — a payload with a field the event
 // type does not carry is a compile error. `bad` is for the cases that are malformed
 // ON PURPOSE (a missing field, a wrong type): they pin that a screen copes with a

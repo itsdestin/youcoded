@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // Settings → Remote access, driven through the real Settings panel: what it reads, what setup does and what it says.
-import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent, within } from '@testing-library/react';
 import SettingsPanel from '../src/renderer/components/SettingsPanel';

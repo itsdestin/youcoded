@@ -3,7 +3,6 @@
 // MutationObserver and fake PerformanceObservers. Same approach as hitch-preload.test.ts: the REAL preload source is transpiled and run
 // in a vm, so what is tested is the code that ships.
 import vm from 'node:vm';
-import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { preloadJs } from './helpers/preload-vm';
 

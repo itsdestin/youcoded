@@ -2,7 +2,6 @@
 //
 // The phone menu's "Previous sessions" list, and the words typed in the past-chat reader.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act, waitFor, fireEvent } from '@testing-library/react';
 import { ScreenMenuPrevious, PhoneTabBar } from './phone-screen-menu';

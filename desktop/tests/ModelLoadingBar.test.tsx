@@ -4,7 +4,6 @@
 // WHY: on a GPU build the byte reading used to sit near zero for a whole load,
 // and the "stopped growing" rule then said "finishing up" for 10-30 s while
 // almost nothing had loaded. A pause early in a load must stay "Loading".
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, act, screen } from '@testing-library/react';
 import ModelLoadingBar from '../src/renderer/components/ModelLoadingBar';

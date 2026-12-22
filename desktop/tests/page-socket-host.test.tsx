@@ -3,7 +3,6 @@
 // `youcoded.socket(...)` and main. Two layers — the hub on its own (shape checks,
 // id mapping, pause while hidden, lease pings), and PageHost itself (a frame going
 // away or its document changing closes every socket; a forged message resolves nothing).
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, waitFor } from '@testing-library/react';

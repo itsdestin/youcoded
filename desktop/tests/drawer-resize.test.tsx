@@ -6,7 +6,6 @@
 // (useDrawerResize.ts — why), so the height it shows is its full height minus how far it is slid down.
 import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent, act } from '@testing-library/react';
-import React from 'react';
 import { useDrawerResize } from '../src/renderer/hooks/useDrawerResize';
 
 function Drawer({ open, onClose }: { open: boolean; onClose: () => void }) {

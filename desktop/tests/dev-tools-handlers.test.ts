@@ -1,5 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import * as os from 'os';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readLogTail } from '../src/main/dev-tools';
 
 // WHY: dev-tools.ts now imports app from electron to call app.getVersion() when
@@ -77,7 +76,7 @@ describe('readLogTail', () => {
   });
 });
 
-import { execFile, spawn } from 'child_process';
+import { spawn } from 'child_process';
 import { summarizeIssue } from '../src/main/dev-tools';
 
 // Helper: build a fake spawned process for summarizeIssue tests.

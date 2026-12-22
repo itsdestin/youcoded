@@ -6,7 +6,6 @@
 // These pin the shipped draft: sync is a named pill (not a bare dot), the project you are in
 // is a "Current" pill (no check mark), every row — synced ones too — has a visible Remove, and
 // a project whose folder is gone says so.
-import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ProjectSwitcher } from '../src/renderer/components/project-view/ProjectSwitcher';

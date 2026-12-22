@@ -15,7 +15,6 @@
  * note controls, and confirming writes nothing to either. A conversation that simply has
  * no note yet still offers "+ Add a note".
  */
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';

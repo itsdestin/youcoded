@@ -7,7 +7,6 @@
 // the old prompt's DISMISS_PROMPT never fired (dismissal only targets whatever
 // id the ref currently points at). The orphaned timeline entry stayed at
 // completed:false forever and hasPendingInteraction() blocked all sends.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 

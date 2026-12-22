@@ -1,6 +1,5 @@
 import { describe, test, it, expect } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
-import fs from 'fs';
 import path from 'path';
 // WHY: readSourceFile aliases guard-scope's readSource (CRLF-normalising) — the
 // local `readSource` name below is this file's own long-standing wrapper.
@@ -748,7 +747,6 @@ describe('search:* channel parity', () => {
     'search:remove-key': 'IPC.SEARCH_REMOVE_KEY',
     'search:test': 'IPC.SEARCH_TEST',
   };
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {
     const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
@@ -768,7 +766,6 @@ describe('search:* channel parity', () => {
 // React UI works identically on desktop (preload/Electron IPC), remote
 // browsers (remote-shim/WebSocket); the phone runs the desktop backend.
 describe('custom tags + notes channel parity', () => {
-  const read = (rel: string) => readSourceFile(path.join(__dirname, rel));
   const preload = bridgeSource('preload');
   const remoteShim = bridgeSource('shim');
   const channels = [
@@ -837,7 +834,6 @@ describe('window:close-request / window:answer-close / window:close-request-canc
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   const preload = bridgeSource('preload');
   const sharedTypes = read('src', 'shared', 'backend-contract.ts');
-  const remoteShim = bridgeSource('shim');
   const ipcHandlers = read('src', 'main', 'ipc-handlers.ts');
   const main = read('src', 'main', 'main.ts');
 
@@ -1343,7 +1339,6 @@ describe('specialists:* channel parity', () => {
 // silently turn every preview into the glyph on remote or Android.
 describe('fs:* channel parity', () => {
   const NEW_TYPES = ['fs:read-head'];
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {
     const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);

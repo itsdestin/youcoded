@@ -6,7 +6,6 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { NativeHome } from '../native-home';
 import { EngineAcquisition, InstalledEngine, EngineInstallDeferred } from './engine-acquisition';
-import type { EngineDevice } from './engine-acquisition';
 import { EngineSupervisor, SLEEP_IDLE_SECONDS, requestModelId } from './engine-supervisor';
 import type { EngineSpawnConfig } from './engine-supervisor';
 import { ENGINE_VERSION, pickAsset, defaultBackend } from './engine-pin';

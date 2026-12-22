@@ -21,7 +21,6 @@
 import '@testing-library/jest-dom/vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { VoiceButton } from './VoiceButton';

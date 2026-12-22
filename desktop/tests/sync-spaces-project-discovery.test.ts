@@ -3,7 +3,7 @@
 // 2026-07-12). Two ManagedRoots + real bare remotes, mirroring
 // the two-device case in sync-spaces-engine.test.ts. Exercises the registry + planner + transport
 // directly (no service/Electron layer) so convergence is provable against git.
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

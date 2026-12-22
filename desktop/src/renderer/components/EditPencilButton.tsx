@@ -1,5 +1,4 @@
 import { fingerSized } from '../device';
-import React from 'react';
 import { Tooltip } from './ui';
 
 export function PencilIcon({ size = 10 }: { size?: number }) {

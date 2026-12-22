@@ -2,7 +2,6 @@
 // they must run. A step both need goes here; each side passes its own differences in.
 import os from 'os';
 import path from 'path';
-import fs from 'fs';
 import { app } from 'electron';
 import type { SessionManager } from './session-manager';
 import type { HookRelay } from './hook-relay';

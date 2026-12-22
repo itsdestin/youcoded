@@ -150,7 +150,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   // The phone's notification counts working and waiting sessions. The backend decides; the app says when it is on
   // screen, so a reply that lands meanwhile counts as unseen.
   if (hasHost() && nativeRuntime) {
-    const bg = startBackgroundStatus({
+    startBackgroundStatus({
       records: nativeRuntime.records,
       nameOf: (id) => sessionManager.listSessions().find((s) => s.id === id)?.name || 'A session',
       send: (status) => hostNotify('status', status as unknown as Record<string, unknown>),

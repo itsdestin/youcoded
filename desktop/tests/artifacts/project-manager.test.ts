@@ -46,7 +46,7 @@ describe('ensureProject', () => {
         artifacts: [], manualExcludes: [], manualIncludes: [],
       })
     );
-    const result = await ensureProject(claudeDir, projectRoot, 'sess-1');
+    await ensureProject(claudeDir, projectRoot, 'sess-1');
     const idx = await readIndex(claudeDir);
     expect(idx.projects[0].id).toBe('pre-existing');
   });

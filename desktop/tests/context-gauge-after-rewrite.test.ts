@@ -17,7 +17,7 @@ import { buildUsageSnapshot } from '../src/renderer/state/usage-snapshot';
 import { pageEventToActions } from '../src/renderer/state/transcript-page-actions';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import { emptyTotals } from '../src/renderer/state/session-totals';
-import type { TranscriptEvent, TranscriptEventType, DataOf } from '../src/shared/types';
+import type { TranscriptEventType, DataOf } from '../src/shared/types';
 import { ev as mkEv } from './helpers/transcript-events';
 
 const SESSION = 'gauge-session';

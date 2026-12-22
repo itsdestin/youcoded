@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // CommentsMargin with a comment whose text/cell cannot be found, and its render cost at high counts.
-import React from 'react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, afterEach, vi } from 'vitest';

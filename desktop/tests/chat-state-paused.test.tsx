@@ -8,7 +8,6 @@
 // the reader neither re-renders nor sees new state; the render that un-pauses
 // already carries the LIVE state (no stale frame to catch up from); and the
 // store itself kept every event the whole time.
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
 import { ChatProvider, useChatStore, useChatState, PAUSED_REFRESH_MS, type ChatStore } from '../src/renderer/state/chat-context';

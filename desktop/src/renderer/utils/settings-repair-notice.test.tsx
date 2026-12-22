@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { APP_NOTICE_EVENT, type AppNoticeDetail } from './announce';

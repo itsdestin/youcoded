@@ -2,7 +2,6 @@
 // What a phone's browser shows before the app: the password screen only when a password is
 // actually needed (Destin, 2026-09-11: "password screen occasionally flickering before
 // loading back into the thing without actually needing a password").
-import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteGate, type RemoteGateShim } from '../src/renderer/remote-gate';

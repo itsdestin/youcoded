@@ -1,4 +1,3 @@
-import React from 'react';
 import { Radio, RadioGroup } from '../ui';
 
 import type { AdminApprovalScope } from '../../../shared/admin-approval';

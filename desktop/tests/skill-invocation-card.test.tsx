@@ -6,7 +6,6 @@
 // most natural thing to click; a file chip beside it repeated the same thing.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
-import React from 'react';
 import SkillInvocationCard from '../src/renderer/components/SkillInvocationCard';
 
 beforeEach(() => { (window as any).claude = { artifacts: {} }; });

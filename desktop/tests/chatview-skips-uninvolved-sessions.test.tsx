@@ -13,7 +13,7 @@
 // Scaffolding mirrors chatview-archive-boundary-memo.test.tsx. The per-session
 // render count is read off the mocked useChatState, which ChatView calls exactly
 // once per render with its own sessionId.
-import React, { useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 

@@ -1,6 +1,6 @@
 import type { UsageSnapshot } from '../state/chat-types';
 import { ProgressBar } from './ui';
-import { PlanWindows, formatResetsAt, utilizationColor } from './plan-windows';
+import { PlanWindows } from './plan-windows';
 import { selectCacheReuse } from '../state/cache-reuse';
 
 // Inline snapshot card for /cost and /usage; the status bar handles the live view.

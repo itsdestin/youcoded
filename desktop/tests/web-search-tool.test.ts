@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { WebSearchTool } from '../src/main/harness/tools/web-search';
 import { SearchUnavailableError } from '../src/main/harness/search/search-service';
 

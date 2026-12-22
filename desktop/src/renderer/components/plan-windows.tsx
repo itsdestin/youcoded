@@ -1,6 +1,5 @@
 // A subscription's usage windows (5-hour, 7-day), drawn one way for the usage card and the
 // Model Providers rows.
-import React from 'react';
 import { ProgressBar } from './ui';
 
 /** `utilization` null = limit without a number: "Unknown" and no bar (empty would read unused). */

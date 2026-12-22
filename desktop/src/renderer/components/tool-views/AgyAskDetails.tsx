@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { SectionLabel } from '../ui';
 import type { ToolCallState } from '../../../shared/types';
 

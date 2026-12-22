@@ -8,7 +8,6 @@ import os from 'os';
 import path from 'path';
 import { deployClaudeCodeLinkMcp, CLAUDE_CODE_MCP_DIR, LINK_SERVER_JS } from '../src/main/claude-code-mcp';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID, SEND_USER_LINK_TOOL } from '../src/shared/send-user-link';
-import { readSource } from './helpers/guard-scope';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_ANSWER_DESCRIPTION, NOTIFY_LABEL_DESCRIPTION, NOTIFY_USER_DESCRIPTION, NOTIFY_USER_TOOL } from '../src/shared/notify-user';
 import { deployClaudeCodePagesMcp } from '../src/main/claude-code-pages-mcp';
 import { deployClaudeCodeDocCommentsMcp } from '../src/main/claude-code-doc-comments-mcp';

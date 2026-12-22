@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // WHY: The first-run explanation belongs on the Pages landing screen, not behind Manage pages.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';

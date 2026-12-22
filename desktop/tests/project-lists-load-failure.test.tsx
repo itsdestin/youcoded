@@ -3,7 +3,7 @@
 // context files used to be turned into an empty list, so the tabs said "No conversations in this
 // project yet." / "No context files found for this project." - false. They now say it could not load.
 import React, { useState } from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
 import { folderPageFromRecords } from '../src/shared/artifacts/folder-page';
 import { ProjectView } from '../src/renderer/components/project-view/ProjectView';

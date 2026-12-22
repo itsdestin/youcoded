@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { ccProjectSlug, nativeStoreSlug, ccHash, CC_SLUG_MAX } from '../src/main/slug-encoding';
+import { ccProjectSlug, nativeStoreSlug, ccHash } from '../src/main/slug-encoding';
 
 const fixture = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'fixtures', 'cc-slug-pairs.json'), 'utf8'),

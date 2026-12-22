@@ -2,7 +2,6 @@
 /** The buddy's screenshot button: the picture the host saves must show up as an attachment in the buddy's chat box. */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act } from '@testing-library/react';
-import React from 'react';
 
 vi.mock('../src/renderer/components/ChatView', () => ({ default: () => <div /> }));
 vi.mock('../src/renderer/components/SessionStrip', () => ({ default: () => <div /> }));

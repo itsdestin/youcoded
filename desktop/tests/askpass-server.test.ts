@@ -455,7 +455,7 @@ describe.skipIf(NOT_LINUX)('AskpassServer: the helper pin stays open through the
     runningCalls.register(222, 1, { sessionId: 'sess-1', toolCallId: 'tool-1' });
     setVerifyResult(OK_VERIFY_RESULT());
 
-    const { client, ask } = await driveToAsk(server, server.socketPath!);
+    const { client } = await driveToAsk(server, server.socketPath!);
     const withdrawnPromise = new Promise<string>((resolve) => server.once('withdrawn', resolve));
     client.destroy();
     await withdrawnPromise;

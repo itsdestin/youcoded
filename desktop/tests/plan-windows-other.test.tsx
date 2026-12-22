@@ -14,7 +14,6 @@
 // The clock is fixed and TZ pinned to UTC so the reset strings are literal.
 process.env.TZ = 'UTC';
 
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render as rtlRender, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { ANDROID_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';

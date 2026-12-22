@@ -1,6 +1,5 @@
 // HeadPreview — how a small tile previews a text file, shared by every tile.
 // Markdown is shown RENDERED, never raw, by the chat's own renderer.
-import React from 'react';
 import MarkdownContent from './MarkdownContent';
 
 interface MarkdownProps {

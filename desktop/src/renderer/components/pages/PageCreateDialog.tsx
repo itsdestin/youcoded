@@ -1,6 +1,6 @@
 // "Create a page" / "Make a page" / a card's pencil: the shared new-session form in a dialog,
 // with the page-builder command waiting in the composer. App adopts the created session.
-import React, { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Dialog } from '../ui/Dialog';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { SectionLabel } from '../ui/SectionLabel';

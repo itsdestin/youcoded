@@ -4,7 +4,6 @@
 // WHY a second file: TerminalView-pty-reset.test.tsx drives the REAL useIpc /
 // hooks through window.claude.on, which this file replaces with a
 // file-wide vi.mock; a vi.mock cannot be scoped to part of a file.
-import React from 'react';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
 

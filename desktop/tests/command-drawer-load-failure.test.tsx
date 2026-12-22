@@ -11,7 +11,6 @@
  * Drives the REAL SkillProvider and CommandDrawer (command-drawer-add-skills.test.tsx
  * stubs the context, so it cannot see this).
  */
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';

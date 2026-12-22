@@ -6,7 +6,7 @@
 // and the viewer was replaced by an error. Separately, the old undo called
 // `normalize()` on the whole document, merging React's own neighbouring text
 // nodes, so later updates to a file went missing even with no comments.
-import React, { useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach } from 'vitest';
 import { act, render } from '@testing-library/react';

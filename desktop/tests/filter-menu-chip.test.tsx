@@ -16,7 +16,6 @@
 //      arrows, no hand-drawn check boxes. (Since Plan B, 2026-09-16, point 3 is
 //      two ast-grep rules — see the note at the bottom of this file.)
 import { describe, it, expect, afterEach } from 'vitest';
-import React from 'react';
 import { render, cleanup, screen } from '@testing-library/react';
 import { FilterMenuChip } from '../src/renderer/components/ui/FilterMenuChip';
 import { FilterChip, FILTER_CHIP_BASE, FILTER_CHIP_ACTIVE, FILTER_CHIP_INACTIVE } from '../src/renderer/components/ui/FilterChip';

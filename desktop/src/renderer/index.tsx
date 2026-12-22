@@ -4,7 +4,6 @@ import './dev/workbench/clock-shim';
 // Must precede component imports: sets window.__PLATFORM__ for module-level
 // isAndroid()/isRemoteMode() reads.
 import './platform';
-import React from 'react';
 import { isAndroidAppPage, phoneOs } from './android-page';
 import { installLongPressMenus } from './ios-long-press';
 import { createRoot } from 'react-dom/client';

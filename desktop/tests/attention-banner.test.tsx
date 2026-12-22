@@ -7,7 +7,6 @@
 
 import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL } from '../src/shared/chatgpt-types';
 import { OPENROUTER_CREDITS_URL } from '../src/shared/provider-types';
-import React from 'react';
 import { beforeEach, describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/react';
 

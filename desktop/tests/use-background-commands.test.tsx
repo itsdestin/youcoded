@@ -4,7 +4,6 @@
 // unrelated chat traffic (perf rule 3).
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
-import React from 'react';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
 import { useBackgroundCommands } from '../src/renderer/hooks/useBackgroundCommands';
 import type { ChatAction } from '../src/renderer/state/chat-types';

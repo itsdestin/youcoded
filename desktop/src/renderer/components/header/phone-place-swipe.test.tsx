@@ -110,7 +110,7 @@ describe('swipe a phone screen away to the left, back to the chat (usePhonePlace
 
   it('works on the Games list, and still leaves a game that is open alone', () => {
     renderHook(() => usePhonePlaceSwipe(true));
-    const { el, row } = screen();
+    const { el } = screen();
     const panel = document.createElement('div'); panel.className = 'game-panel'; el.appendChild(panel);
     swipe(panel, 100); // the list: no data-game-open
     expect(nav).toHaveBeenCalledWith('chat');

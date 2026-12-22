@@ -2,7 +2,6 @@
 // "Show theme background behind pages" (ux review 2, 2026-10-05, U3/U4/U5): when it cannot apply the switch SHOWS off and is
 // disabled (never a greyed ON), with a readable note; the saved choice is untouched; and the Pages list pane gets the same glass
 // as the page pane while see-through applies.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';

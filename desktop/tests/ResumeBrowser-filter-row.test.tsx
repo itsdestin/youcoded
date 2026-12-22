@@ -12,7 +12,6 @@
 //   * A tap outside an open menu closes only that menu; the browser and its
 //     filters stay (UX review 2, U2 → contract R21).
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import React from 'react';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 

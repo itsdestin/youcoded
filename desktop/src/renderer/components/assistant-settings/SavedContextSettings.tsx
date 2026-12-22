@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ContextPreferences } from '../../../shared/context-preferences';
 import ContextSettings from './ContextSettings';
 import { ErrorState, LoadingState } from '../ui';

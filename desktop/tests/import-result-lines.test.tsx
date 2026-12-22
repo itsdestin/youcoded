@@ -5,7 +5,7 @@
 import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, act, fireEvent, screen } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen } from '@testing-library/react';
 import { folderPageFromRecords } from '../src/shared/artifacts/folder-page';
 import { ProjectView } from '../src/renderer/components/project-view/ProjectView';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
