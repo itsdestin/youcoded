@@ -808,6 +808,12 @@ export interface PackageInfo {
   commit?: string;
   // Themes: stamp of the store's file list at install, so an edit without a version bump shows Update. Absent = quiet.
   themeFingerprint?: string;
+  // The plugin folder's git tree hash as listed when installed: moves exactly when its files do.
+  tree?: string;
+  // Fingerprint of the files as installed, so an update can tell the person's own changes and keep them.
+  filesHash?: string;
+  // Themes: the files the install wrote, so an update can remove the ones the new version dropped.
+  themeFiles?: string[];
   // Plugin off-switch: turned off as unsafe; folder held aside and settings kept (plugin-blocklist.ts).
   turnedOff?: boolean;
   // 'pending': synced in config but not installed on this device.
