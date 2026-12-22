@@ -42,7 +42,7 @@ const MIN_FRAME_GAP_MS = 100;
  *  picture trail their hands). */
 const PERSON_FAST_MS = 3000;
 
-import type { BrowserFrame, BrowserInputEvent, BrowserPrompt, BrowserRunState, BrowserSessionState, PromptAnswer } from '../../shared/browser-types';
+import type { BrowserDownload, BrowserFrame, BrowserInputEvent, BrowserPrompt, BrowserRunState, BrowserSessionState, PromptAnswer } from '../../shared/browser-types';
 export type { BrowserPrompt, BrowserSessionState, PromptAnswer, BrowserRunState } from '../../shared/browser-types';
 export type FrameEvent = BrowserFrame;
 
@@ -55,6 +55,8 @@ interface LaunchConfig {
 export interface BrowserServiceOptions {
   /** userData/assistant-browser — profile, shots, downloads live under it. */
   rootDir: string;
+  /** The computer's Downloads folder, for files the PERSON downloads in the panel. */
+  downloadsDir?: string;
   chromium: typeof ChromiumType;
   /** Read at every (re)start. */
   getLaunchConfig: () => Promise<LaunchConfig>;
@@ -117,6 +119,9 @@ interface SessionEntry {
   active: Page | null;
   used: boolean;
   busy: number;
+  /** Who drove this conversation's browser last: decides whose a download is. */
+  lastBy: 'person' | 'assistant';
+  download: BrowserDownload | null;
   prompt: BrowserPrompt | null;
   promptResolve: ((answer: PromptAnswer | 'cancelled' | 'timeout') => void) | null;
   completedHandoff?: { message: string; answer: 'done' | 'cant' };
@@ -142,6 +147,7 @@ interface SessionEntry {
 }
 
 let promptSeq = 0;
+let downloadSeq = 0;
 
 /** The text Chromium prints when it cannot build its sandbox on this computer. */
 const SANDBOX_START_FAILURE = /no usable sandbox|sandbox is not supported|failed to move to new namespace|namespace.*(not permitted|operation not permitted)|setuid sandbox|zygote.*sandbox|running as root without --no-sandbox/i;
@@ -205,7 +211,7 @@ export class BrowserService extends EventEmitter {
   private entry(sessionId: string): SessionEntry {
     let e = this.sessions.get(sessionId);
     if (!e) {
-      e = { pages: [], active: null, used: false, busy: 0, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
+      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
       this.sessions.set(sessionId, e);
     }
     return e;
@@ -230,6 +236,7 @@ export class BrowserService extends EventEmitter {
       used: e?.used ?? false,
       busy: (e?.busy ?? 0) > 0,
       downloadPercent: this.downloadPercent,
+      download: e?.download ?? null,
       zoom: this.canZoom() ? { percent: Math.round((e ? this.zoomOf(e) : 1) * 100), auto: (e?.zoom ?? null) === null } : null,
     };
   }
@@ -295,6 +302,7 @@ export class BrowserService extends EventEmitter {
         if (expired()) { interrupt('deadline'); return; }
         admitted = true;
         e.busy++;
+        e.lastBy = 'assistant';
         e.used = true;
         this.lastActor = { sessionId, at: Date.now() };
         this.clearSessionIdle(e);
@@ -750,11 +758,14 @@ export class BrowserService extends EventEmitter {
     void page.setViewportSize(size).catch(() => undefined);
   }
 
+  private byPerson(sessionId: string): void { this.entry(sessionId).lastBy = 'person'; }
+
   /** The person typed an address in the panel. Returns quickly; the assistant's permission cards do not
    *  apply to the person. */
   async personOpen(sessionId: string, url: string): Promise<void> {
     const page = await this.activePage(sessionId, true);
     if (!page) return;
+    this.byPerson(sessionId);
     this.markUsed(sessionId);
     this.addNote(sessionId, `The person opened ${url} themselves in this conversation's browser.`);
     this.lastActor = { sessionId, at: Date.now() };
@@ -766,6 +777,7 @@ export class BrowserService extends EventEmitter {
   async personNav(sessionId: string, nav: 'back' | 'forward' | 'reload' | 'stop'): Promise<void> {
     const page = await this.activePage(sessionId, false);
     if (!page) return;
+    this.byPerson(sessionId);
     this.lastActor = { sessionId, at: Date.now() };
     if (nav === 'stop') {
       await page.evaluate(() => window.stop()).catch(() => undefined);
@@ -782,6 +794,7 @@ export class BrowserService extends EventEmitter {
   /** The panel's tab strip: a new empty tab, switching tabs, or closing one.
    *  The assistant hears about it with its next result, as with addresses. */
   async personTab(sessionId: string, action: 'new' | 'select' | 'close', index?: number): Promise<void> {
+    this.byPerson(sessionId);
     this.markUsed(sessionId);
     if (action === 'new') {
       await this.newPage(sessionId);
@@ -804,7 +817,7 @@ export class BrowserService extends EventEmitter {
     const e = this.sessions.get(sessionId);
     const page = e?.active;
     if (!e || !page || page.isClosed()) return;
-    if (ev.type !== 'wheel' && !(ev.type === 'mouse' && ev.action === 'move')) this.lastActor = { sessionId, at: Date.now() };
+    if (ev.type !== 'wheel' && !(ev.type === 'mouse' && ev.action === 'move')) { this.byPerson(sessionId); this.lastActor = { sessionId, at: Date.now() }; }
     this.watchers.get(sessionId)?.goFast(PERSON_FAST_MS);
     // A touchpad sends a step per screen refresh, faster than the browser takes them: a step joins the one
     // already waiting.
@@ -958,17 +971,33 @@ export class BrowserService extends EventEmitter {
 
   private async saveDownload(sessionId: string, dl: import('playwright-core').Download): Promise<void> {
     const e = this.entry(sessionId);
+    // The person's own download goes where their browser would put it, and the panel says so. In a shown window
+    // their clicks are not seen here, so anything between assistant calls is theirs.
+    const theirs = !!this.opts.downloadsDir && !e.busy && (this.windowShown || e.lastBy === 'person');
+    const name = sanitizeFileName(dl.suggestedFilename() || 'download');
+    const id = ++downloadSeq;
+    const show = (status: BrowserDownload['status'], file?: string) => {
+      if (!theirs || (status !== 'saving' && e.download?.id !== id)) return; // a newer one owns the line
+      e.download = { id, name, status, ...(file ? { path: file } : {}) };
+      this.emitState(sessionId);
+    };
     let reserved: string | undefined;
     try {
-      const name = sanitizeFileName(dl.suggestedFilename() || 'download');
-      const dir = path.join(this.opts.rootDir, 'downloads', safeId(sessionId));
+      show('saving');
+      const dir = theirs ? this.opts.downloadsDir! : path.join(this.opts.rootDir, 'downloads', safeId(sessionId));
       const target = await uniquePath(dir, name);
       reserved = target;
       await dl.saveAs(target);
-      await this.capDownloads(dir);
+      if (!theirs) await this.capDownloads(dir); // never prune the person's own folder
+      show('done', target);
       const program = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|js|jar|app|dmg|pkg|sh|run|appimage|deb|rpm)$/i.test(name);
-      e.notes.push(`Downloaded a file to ${target}${program ? ' — this is a program; do not open or run it, and warn the person before handing it over' : ''}. Hand it to the person with the file-sharing tool if they want it.`);
+      const warning = program ? ' — this is a program; do not open or run it, and warn the person before handing it over' : '';
+      e.notes.push(theirs
+        ? `The person downloaded a file themselves to ${target}${warning}.`
+        : `Downloaded a file to ${target}${warning}. Hand it to the person with the file-sharing tool if they want it.`);
     } catch (err) {
+      show('failed');
+      this.log('WARN', 'Browser: a download did not finish', { error: firstLine(err) });
       e.notes.push(`A download didn't finish: ${firstLine(err)}`);
     } finally {
       // WHY: the file exists on disk now (or the download failed), so the name no longer needs holding.

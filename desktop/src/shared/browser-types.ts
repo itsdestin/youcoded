@@ -26,6 +26,9 @@ interface BrowserTabInfo {
   canGoBack: boolean; canGoForward: boolean;
 }
 
+/** A file the person downloaded from the panel; the newest one only. */
+export interface BrowserDownload { id: number; name: string; status: 'saving' | 'done' | 'failed'; path?: string }
+
 /** Everything a screen needs to draw one conversation's Browser panel and card. */
 export interface BrowserSessionState {
   sessionId: string;
@@ -45,6 +48,7 @@ export interface BrowserSessionState {
   busy: boolean;
   /** Browser download progress 0–100 while a download runs, else null. */
   downloadPercent: number | null;
+  download?: BrowserDownload | null;
   /** The page zoom the panel's − / + shows (the person and the assistant share
    *  it); `auto` = the default, which follows the panel's width. null when the
    *  pages can't be zoomed (a shown window or My Chrome). */

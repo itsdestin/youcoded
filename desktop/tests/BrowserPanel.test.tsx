@@ -100,6 +100,23 @@ describe('Browser panel', () => {
     expect(b.bridge.updateSettings).toHaveBeenCalledWith({ explainerSeen: true });
   });
 
+  it('shows the person\'s download with a way to find it, and says when one failed', () => {
+    installBrowserBridge();
+    const showItemInFolder = vi.fn();
+    (window as any).claude.shell = { showItemInFolder };
+    setBrowserState(browserState({ download: { id: 1, name: 'report.pdf', status: 'saving' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('Downloading report.pdf…')).toBeInTheDocument();
+    act(() => setBrowserState(browserState({ download: { id: 1, name: 'report.pdf', status: 'done', path: '/home/a/Downloads/report.pdf' } })));
+    expect(screen.getByText('Downloaded report.pdf')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show in folder' }));
+    expect(showItemInFolder).toHaveBeenCalledWith('/home/a/Downloads/report.pdf');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('Downloaded report.pdf')).toBeNull();
+    act(() => setBrowserState(browserState({ download: { id: 2, name: 'big.zip', status: 'failed' } })));
+    expect(screen.getByText('Couldn\'t download big.zip.')).toBeInTheDocument();
+  });
+
   it('says what the browser is doing, in plain words', () => {
     expect(browserStatusWord(null)).toBe('Idle');
     expect(browserStatusWord(browserState({ busy: true }))).toBe('Working');

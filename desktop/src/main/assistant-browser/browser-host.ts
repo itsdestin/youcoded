@@ -26,6 +26,8 @@ export interface BrowserHostOptions {
   cliPath?: string;
   /** The screens' pixel density, from the app (argv). */
   pixelRatio?: number;
+  /** The computer's Downloads folder, from the app (argv). */
+  downloadsDir?: string;
 }
 
 export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: BrowserHostOptions = {}) {
@@ -44,6 +46,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
     chromium,
     forceHeadless: hostOpts.forceHeadless,
     pixelRatio: hostOpts.pixelRatio,
+    downloadsDir: hostOpts.downloadsDir,
     log,
     findMyChrome: () => findMyChrome(),
     // The page-load check (home network / metadata), for every page and iframe.
@@ -192,5 +195,5 @@ const parentPort = (process as unknown as { parentPort?: HostPort }).parentPort;
 if (parentPort && process.argv[2]) {
   // argv[3]: the screens' pixel density (browser-electron.ts); unreadable → the default.
   const ratio = Number(process.argv[3]);
-  createBrowserHost(parentPort, process.argv[2], { pixelRatio: ratio >= 1 && ratio <= 2 ? ratio : undefined });
+  createBrowserHost(parentPort, process.argv[2], { pixelRatio: ratio >= 1 && ratio <= 2 ? ratio : undefined, downloadsDir: process.argv[4] || undefined });
 }

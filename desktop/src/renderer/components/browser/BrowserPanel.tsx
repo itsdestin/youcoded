@@ -16,6 +16,22 @@ import { ScreenMark } from '../../shoot-mode';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import BrowserAskCard from './BrowserAskCard';
 
+const dismissedDownloads = new Set<number>();
+
+/** The person's newest download: under way, saved (with where it is) or failed. */
+function DownloadNotice({ download: d }: { download: NonNullable<BrowserSessionState['download']> }) {
+  const [, redraw] = useState(0);
+  if (dismissedDownloads.has(d.id)) return null;
+  const file = d.status === 'done' ? d.path : undefined;
+  return (
+    <Callout tone={d.status === 'failed' ? 'danger' : 'info'} compact className="mx-3 my-2" role="status"
+      actions={file ? <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.showItemInFolder(file)}>Show in folder</Button> : undefined}
+      onDismiss={d.status === 'saving' ? undefined : () => { dismissedDownloads.add(d.id); redraw((n) => n + 1); }}>
+      <span className="break-all">{d.status === 'saving' ? `Downloading ${d.name}…` : d.status === 'done' ? `Downloaded ${d.name}` : `Couldn't download ${d.name}.`}</span>
+    </Callout>
+  );
+}
+
 // Not saved: hiding the notice lasts until the next launch, so "no extra protection" is never hidden for good.
 let sandboxNoticeDismissedThisLaunch = false;
 
@@ -667,6 +683,7 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
       </div>
       {/* The short error line (FieldError), never grey text that reads as a hint. */}
       {openError && <div className="px-3 py-1.5"><FieldError as="p">{openError}</FieldError></div>}
+      {state?.download && <DownloadNotice download={state.download} />}
       {info && !info.settings.explainerSeen && !explainerDismissed && (
         // The notice's button goes inside it through the shared box's actions.
         <Callout className="mx-3 my-2" title="The assistant's own browser" actionsPlacement="below"
