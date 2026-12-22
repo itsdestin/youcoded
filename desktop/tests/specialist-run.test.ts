@@ -1230,6 +1230,9 @@ describe('background execution + idle-boundary delivery', () => {
       const rec = (host as any).ledger.listFor(root, 'root-1').find((d: any) => d.childId === childId);
       expect(rec?.status).toBe('completed');
     });
+    // WHY (2026-12-21, failed once on a busy computer): the record says 'completed' a moment before the report is queued for the parent. Released in
+    // between, the parent ends its turn first and gets the report right after it, which is correct but not what this test is about.
+    await vi.waitFor(() => expect((host as any).pendingDeliveryParents.has('root-1')).toBe(true));
 
     // The child finished, but the PARENT is still mid-turn — nothing may be
     // injected yet.
