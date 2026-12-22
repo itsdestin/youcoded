@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// CommentList — the Worker caps the thread at the 50 most recent and (since
-// 2026-09-01) sends `total` beside it. These pin that the cut is SAID when it
-// happens, and that nothing is said when it does not — including against an
-// older Worker that sends no `total` at all (the two deploy independently).
+// CommentList: the Worker caps the thread at the 50 most recent and sends `total`. The cut is said when it
+// happens and only then, including with an older Worker that sends no `total` (they deploy independently).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, waitFor } from '@testing-library/react';
 import type { CommentEntry } from '../src/renderer/state/marketplace-api-client';
@@ -56,11 +54,7 @@ describe('CommentList', () => {
     await waitFor(() => expect(screen.getByText('comment 0')).toBeTruthy());
     expect(screen.getAllByText('now public')).toHaveLength(1);
     expect(screen.queryByText(/held for review/i)).toBeNull();
-    // waitFor, not a bare expect: onHeldListed fires from a passive EFFECT, one
-    // beat after the commit that puts 'comment 0' in the DOM. The wait above
-    // proves the render landed, which is NOT the same instant the effect ran —
-    // measured 2026-09-02, this line failed with "Number of calls: 0" once in
-    // eight concurrent full-suite runs and never when the suite ran alone.
+    // waitFor: onHeldListed fires from a passive effect, after the commit that renders 'comment 0'.
     await waitFor(() => expect(onHeldListed).toHaveBeenCalledWith(['h1']));
   });
 

@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// Pins the approved Deliverables card (spec §2) plus Destin's 2026-08-25
-// follow-up fixes: the card mounts CLOSED like a tool card (Ctrl+O still
-// seeds it open/closed in both directions), its header carries the same "|"
-// separator a tool card header does, and a failed tile shows the TOOL's own
-// error text — never a hard-coded guess (error-message rule).
+// The Deliverables card: mounts CLOSED like a tool card (Ctrl+O seeds both ways), its header has the same "|"
+// separator, and a failed tile shows the TOOL's own error text, never a guess.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
@@ -87,10 +84,8 @@ describe('DeliverablesCard', () => {
   });
 
   it('a failed tile with NO error text names the path and invents no cause', () => {
-    // The repo guard (ast-grep rule no-hardcoded-error-fallback) bans the SHAPE
-    // `someError || 'a guess'`. This pins the behaviour behind it: when the tool
-    // gave us no reason, the tooltip must say nothing about WHY. The overlay
-    // already tells the user it failed (docs/error-message-standards.md).
+    // With no reason from the tool, the tooltip says nothing about why. (ast-grep no-hardcoded-error-fallback
+    // bans the `error || 'guess'` shape.)
     setViewport(false);
     render(<DeliverablesCard tools={[call('t1', ['/tmp/out'], { status: 'failed' })]} sessionId="s" />);
     expect(screen.getByText('Couldn’t send')).toBeInTheDocument();
@@ -123,14 +118,8 @@ describe('DeliverablesCard', () => {
   });
 
   it('a failure arriving mid-flight (running -> failed on the SAME instance) opens the card with no click', () => {
-    // This is the live-delivery path, not replay: the card mounts while the
-    // call is still 'running' (hasFailure false at first render, so the
-    // mount-time seed alone would miss it), then the SAME tool entry flips to
-    // 'failed' on a later render — exactly what chat-reducer does when a
-    // result arrives. `rerender` keeps the component instance so this can
-    // only pass via the live effect, never the mount seed. A fresh `render`
-    // per status would reproduce the replay case and pass against the broken
-    // seed-only code — the trap the rest of this suite fell into.
+    // Live delivery: the card mounts while 'running', then the SAME instance flips to 'failed'. `rerender`
+    // keeps the instance, so only the live effect can pass; a fresh render would pass with a mount seed alone.
     setViewport(false);
     const err = 'SendUserFile failed — nothing was sent:\n- /tmp/out is a directory';
     const { rerender } = render(<DeliverablesCard tools={[call('t1', ['/tmp/out'], { status: 'running' })]} sessionId="s" />);
@@ -157,11 +146,7 @@ describe('DeliverablesCard', () => {
   });
 
   it('a SECOND call failing after the user collapsed the card (from the first failure) reopens it — an aggregate "any failed?" boolean cannot change value twice', () => {
-    // Reproduces the exact trace from the finding: one card merges every
-    // SendUserFile call in the bubble, so it routinely holds 2+ concurrent
-    // deliveries. call1 and call2 both start running, call1 fails and opens
-    // the card, the user reads it and collapses it, then call2 ALSO fails —
-    // that must reopen the card and show call2's error with no click.
+    // One card merges all calls in the bubble: a second failure after the user collapsed it must reopen it.
     setViewport(false);
     const err1 = 'SendUserFile failed — nothing was sent:\n- /tmp/out1 is a directory';
     const err2 = 'SendUserFile failed — nothing was sent:\n- /tmp/out2 is a directory';
@@ -194,13 +179,7 @@ describe('DeliverablesCard', () => {
   });
 
   it('a call RECOVERING (failed -> complete) while a sibling stays failed does not reopen a card the user collapsed', () => {
-    // Guards the ref gate itself: failedIdsKey changes value here too
-    // ("t1,t2" -> "t2"), since recovery removes an id from the failed list
-    // just as surely as a new failure adds one. Only the ref — which never
-    // "forgets" an id it already marked surfaced — knows this key change
-    // carries no NEW id, so it must not reopen the card. A version of this
-    // effect that fires on any key change (ignoring the ref) would reopen
-    // it here, which is exactly the bug this test exists to catch.
+    // A recovery changes failedIdsKey ("t1,t2" -> "t2") without a NEW failed id, so it must not reopen.
     setViewport(false);
     const err1 = 'SendUserFile failed — nothing was sent:\n- /tmp/out1 is a directory';
     const err2 = 'SendUserFile failed — nothing was sent:\n- /tmp/out2 is a directory';
@@ -222,11 +201,7 @@ describe('DeliverablesCard', () => {
     expect(screen.queryByTestId('deliverables-strip')).toBeNull();
   });
 
-  // Run LAST: broadcastCollapseAll/broadcastExpandAll flip a module-level flag
-  // in useExpandAllToggle.ts that persists for the rest of this file's test
-  // run (by design — see that file's header comment), so a test earlier in
-  // this list would silently inherit 'expanded' or 'collapsed' mode instead
-  // of the plain default this suite otherwise relies on.
+  // Run LAST: collapse/expand-all set a module-level flag (useExpandAllToggle.ts) that persists for the file.
   it('seeds CLOSED when Ctrl+O collapse-all is active at mount, and reopens on expand-all', () => {
     setViewport(false);
     broadcastCollapseAll();

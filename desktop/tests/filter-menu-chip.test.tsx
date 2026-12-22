@@ -1,20 +1,8 @@
 // @vitest-environment jsdom
-// FilterMenuChip + CheckboxMark — the Resume browser's filter row, 2026-09-10.
-//
-// Destin: the Projects / Tags / Most recent chips "feel very generic/unstyled,
-// the margins are odd, and the down/up chevrons/arrows do not feel native to
-// the app." What was there: a local 11px pill with a 9px "▾" text glyph in the
-// decorative-only fg-faint token, "↓"/"↑" characters inside the sort label, and
-// menu rows drawing a `w-3 h-3 rounded-sm border` box that turns into a circle
-// on a big-radius theme. Three things are pinned here:
-//   1. FilterMenuChip paints the app's ONE filter-pill recipe (FilterChip's
-//      strings, verbatim) and the Select field's chevron — it is not a fourth
-//      chip look.
-//   2. CheckboxMark shares the Checkbox control's paints and its literal 4px
-//      radius, so a menu row's box and a real Checkbox can never look different.
-//   3. ResumeBrowser uses them: no local pill, no text-glyph chevrons or
-//      arrows, no hand-drawn check boxes. (Since Plan B, 2026-09-16, point 3 is
-//      two ast-grep rules — see the note at the bottom of this file.)
+// FilterMenuChip + CheckboxMark, the Resume browser's filter row:
+//   1. FilterMenuChip paints FilterChip's recipe and the Select field's chevron.
+//   2. CheckboxMark shares the Checkbox control's paints and literal 4px radius.
+// That ResumeBrowser uses them is two ast-grep rules (see the bottom).
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup, screen } from '@testing-library/react';
 import { FilterMenuChip } from '../src/renderer/components/ui/FilterMenuChip';
@@ -95,9 +83,7 @@ describe('CheckboxMark', () => {
 });
 
 describe('chip labels (pickLabel — contract R4)', () => {
-  // Deck round 1, S-5: nothing picked → the category; one picked → its name;
-  // two or more → the category and a count, like "Tags 2". Never parentheses,
-  // never a comma-joined list of names.
+  // Nothing picked → the category; one → its name; two or more → category and count ("Tags 2").
   it('names the one pick and counts several', () => {
     expect(pickLabel('Projects', [])).toEqual({ text: 'Projects' });
     expect(pickLabel('Projects', ['youcoded'])).toEqual({ text: 'youcoded' });
@@ -106,10 +92,5 @@ describe('chip labels (pickLabel — contract R4)', () => {
   });
 });
 
-// WHY no ResumeBrowser source-text cases any more (Plan B, 2026-09-16): "is what
-// the Resume browser renders on both chips", "uses the shared chips, the shared
-// search pill and the checkbox mark" and "draws no text-glyph chevrons or arrows
-// and no hand-made check box" are now the ast-grep rules
-// resume-browser-uses-shared-filter-chips (presence, and pickLabel('Projects')
-// then pickLabel('Tags'), once each) and resume-browser-no-local-filter-chip-parts
-// (absence) in youcoded-dev scripts/ast-grep/rules/.
+// ResumeBrowser's side is the ast-grep rules resume-browser-uses-shared-filter-chips and
+// resume-browser-no-local-filter-chip-parts (youcoded-dev scripts/ast-grep/rules/).

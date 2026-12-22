@@ -87,7 +87,7 @@ describe('saved cloud budgets in native session lifecycle', () => {
   });
 
   it('a chat closed while its size is still being saved reopens at its own size, not the default', async () => {
-    // Slow only the size save, so the close always arrives first (seen by chance on CI, 2026-12-19).
+    // Slow only the size save, so the close always arrives first.
     const mutate = NativeHome.prototype.mutateJson;
     const slow = vi.spyOn(NativeHome.prototype, 'mutateJson').mockImplementation(async function (this: NativeHome, ...args: any[]) {
       if (args[0] === 'context-sizes.json') await new Promise((resolve) => setTimeout(resolve, 200));

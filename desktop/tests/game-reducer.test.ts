@@ -2,9 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { gameReducer } from '../src/renderer/state/game-reducer';
 import { createInitialGameState, GameState, OnlineUser } from '../src/renderer/state/game-types';
 
-// Accounts Phase 2 (Task 7): presence identity is the ACCOUNT now — keyed by id,
-// display name is the visible tag. These pin the account-keyed presence/challenge
-// reducer behavior and that the retired slow-connect action type is gone.
+// Presence identity is the ACCOUNT: keyed by id, display name is the visible tag.
 
 function withUsers(users: OnlineUser[]): GameState {
   return { ...createInitialGameState(), onlineUsers: users };
@@ -133,11 +131,9 @@ describe('gameReducer — retired action types', () => {
   });
 });
 
-// ── The state split (spec §3.1) ────────────────────────────────────────────
-// The shell used to hold `board`, `myColor: 'red'|'yellow'`, `turn`, `winner`
-// and `winLine` — Connect 4's own vocabulary, in the state chess and 2048 also
-// had to read. It now holds only a SEAT, whose turn it is, and an outcome; the
-// game's own state rides in `play`, opaque to everything outside that game.
+// ── The state split ──
+// The shell holds only a seat, whose turn it is and an outcome; each game's state rides in `play`, opaque to
+// everything outside it.
 describe('gameReducer — the state split', () => {
   it('GAME_START takes the game\'s own state whole and does not inspect it', () => {
     const weird = { anything: 'at all', nested: [1, 2, 3] };
@@ -209,16 +205,9 @@ describe('gameReducer — the state split', () => {
   });
 });
 
-// ── MATCH_RECORDED: a record only ever belongs to the match on screen ────────
-//
-// The bug these pin: the presence socket fans every frame to EVERY window and
-// every connected remote browser, and the Worker holds an unpaired report for
-// up to two minutes before settling. So a record for a different opponent, or
-// for the match before this one, genuinely arrives while another game is
-// showing — and the overlay printed it next to whoever was on screen. Your
-// Connect 4 record against Mira, captioned "You lead 5-1", under a chess win
-// over Jake. Wrong about ANOTHER PERSON is the failure this feature must not
-// have, so anything that does not match is dropped rather than guessed at.
+// ── MATCH_RECORDED: a record only belongs to the match on screen ──
+// The presence socket fans frames to every window and remote browser, and a report can settle minutes later,
+// so a record that does not match the shown match is dropped: a wrong claim about another person is worse.
 describe('gameReducer — MATCH_RECORDED', () => {
   // Mid-match: chess against Jake, second game in room AAAA.
   const playing: GameState = {
@@ -295,7 +284,7 @@ describe('gameReducer — CHAT_MESSAGE cap', () => {
   });
 });
 
-// Final review F4: why incognito is not connected is kept until a connection succeeds.
+// Why incognito is not connected is kept until a connection succeeds.
 describe('PRESENCE_HIDDEN_BLOCKED', () => {
   it('records the reason silently and a successful connect clears it', () => {
     const blocked = gameReducer({ ...createInitialGameState(), connected: true }, { type: 'PRESENCE_HIDDEN_BLOCKED', why: 'unreachable' });

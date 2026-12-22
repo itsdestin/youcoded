@@ -1,19 +1,6 @@
-// /clear must NOT wipe the visible conversation.
-//
-// Destin, 2026-07-28: "/clear is broken and seems to completely wipe the visible
-// timeline for both native and claude code sessions. we should ensure it works
-// like /compact and leaves the messages visible but faded in chat view."
-//
-// CLEAR_TIMELINE replaced the whole timeline with a single marker. That was
-// wrong on both providers and for the same reason: clearing resets the MODEL'S
-// context, not the user's ability to read what they said. /compact already had
-// the right shape — keep everything, mark the boundary, fade what is no longer
-// in context — and /clear is the same idea with a harder boundary.
-//
-// It also made the native path fragile: because the wipe was irreversible
-// (seenUuids survives it, so a transcript replay dedups to nothing), the
-// dispatcher had to defer the UI effect entirely rather than risk clearing on a
-// clear the runtime then refused.
+// /clear must NOT wipe the visible conversation, on either provider: it resets the model's context, not the
+// user's ability to read what was said. Like /compact, keep the messages, mark the boundary and fade what is
+// out of context.
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatState } from '../src/renderer/state/chat-types';

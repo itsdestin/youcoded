@@ -1,19 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The close prompt never shows "No note" for a note it could not read — and never lets
- * that blank overwrite the real one.
- *
- * Error inventory 2026-09-10, false message 12. When reading a conversation's tags and
- * note failed, BOTH hosts answered blanks (`catch { return { tags: [], note: '', ... } }`)
- * and the prompt's own `.catch` did the same. The prompt then showed "No tags / No note"
- * for a conversation that had them, and used that blank as the baseline for its delta —
- * so typing a note REPLACED the stored one the user was never shown.
- *
- * A read that failed now reaches the prompt as `unreadable` (or a rejection), and the
- * prompt uses its "can't be changed here" state: the notice box takes the cards' place
- * (close-session-1) with Try again, the operation's own words under Details, no tag or
- * note controls, and confirming writes nothing to either. A conversation that simply has
- * no note yet still offers "+ Add a note".
+ * The close prompt never shows "No note" for a note it could not read, and never lets that blank overwrite the
+ * real one: a failed read arrives as `unreadable` (or a rejection), the prompt shows its "can't be changed
+ * here" state with Try again, and confirming writes neither tags nor note.
  */
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -66,8 +55,7 @@ describe('CloseSessionPrompt — an unreadable note is not "No note"', () => {
     expect(screen.queryByText('No note')).toBeNull();
   });
 
-  // final-review#CH-11 ("this details box is weird/unique"): the notice and its Details fold sit
-  // inside the session's own name card, like a failed install inside a detail page's top card.
+  // Like a failed install inside a detail page's top card.
   it('the notice and its Details fold sit inside the session name card', async () => {
     mockWindowClaude(vi.fn().mockResolvedValue({ tags: [], note: '', supported: true, unreadable: 'EACCES: permission denied' }));
     mount();
@@ -98,7 +86,5 @@ describe('CloseSessionPrompt — an unreadable note is not "No note"', () => {
   });
 });
 
-// WHY no host source reads here any more (Plan B, 2026-09-16): "both hosts report a
-// failed read instead of answering blanks" is the workspace ast-grep rules
-// get-meta-marks-failed-read-unreadable (ipc-handlers.ts) and its -remote twin
-// (remote-server.ts).
+// Both hosts reporting a failed read (not blanks) is the ast-grep rules get-meta-marks-failed-read-unreadable
+// and its -remote twin.

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// Card #134 round 4: the open file's "Copy path" in the Project View Files tab says "Couldn't copy the path." when the copy fails
-// and stays quiet (ticks "Copied") when it works. The real FilesTab is rendered with a file already selected.
+// "Copy path" in the Project View Files tab says when the copy fails and ticks "Copied" when it works.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act, fireEvent, screen } from '@testing-library/react';

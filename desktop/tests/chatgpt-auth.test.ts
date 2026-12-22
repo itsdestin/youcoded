@@ -1,12 +1,6 @@
-// ChatGptAuth — the stateful half of Sign in with ChatGPT. Pins design §8's
-// row for tests/chatgpt-auth.test.ts: every arrow of the §3 state machine
-// with injected I/O — a REAL http listener on an ephemeral port (the callback
-// branches are exercised over real HTTP), a routed fake `fetch` standing in
-// for OpenAI, a hand-rolled clock/timer set, the real SecretsStore against the
-// electron mock's reversible safeStorage, and a tmp userData dir.
-//
-// Design: docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md
-// (workspace repo) §2, §3, §4.1, §4.3–4.6, §8.
+// ChatGptAuth, the stateful half of Sign in with ChatGPT: every state-machine transition with injected
+// I/O (a real HTTP listener for the callback, a fake `fetch`, a fake clock, the real SecretsStore on
+// the electron mock, a tmp userData dir).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -609,10 +603,8 @@ describe('ChatGptAuth: the sign-in round', () => {
     const u = usageCalls()[0].init.headers as Record<string, string>;
     expect(u.authorization).toMatch(/^Bearer /);
     expect(u['chatgpt-account-id']).toBe('acct-1');
-    // WHY a wait: the models request was KICKED above (modelsCalls has one entry), but
-    // its reply lands on its own tick — read too early the list is still empty, which
-    // is what Ubuntu CI saw under load (run 35094598795, 2026-09-16) and Windows CI on
-    // 2026-09-05. Waiting on the stored result is the signal; the count was not.
+    // WHY a wait: the models request is only kicked above and its reply lands on a later tick; read
+    // too early, the list is empty under load.
     await vi.waitFor(async () => {
       expect(await auth.models()).toEqual([expect.objectContaining({ id: 'gpt-5.5', providerId: 'chatgpt', label: 'GPT-5.5' })]);
     });
@@ -898,11 +890,8 @@ describe('ChatGptAuth: the account on disk', () => {
     expect(h.logs.filter((l) => /usage poll/.test(l.message))).toEqual([]);
   });
 
-  // Review T4 F1: the kill switch has to make the feature INERT. Before this,
-  // `YOUCODED_CHATGPT=0` still polled OpenAI at launch and every five minutes
-  // for a signed-in user — and because that poll refreshes the token, a
-  // rejection ran clearAccount() and DELETED the saved sign-in. Turning the
-  // feature off must never sign anyone out.
+  // The kill switch must make the feature inert: a usage poll refreshes the token, and a rejected
+  // refresh deletes the saved sign-in. Turning the feature off must never sign anyone out.
   it('pollUsage:false (the kill switch) starts no timer and makes no request, but still reads the account', async () => {
     await h.seedSignedIn();
     const auth = h.build({ pollUsage: false });
@@ -919,10 +908,7 @@ describe('ChatGptAuth: the account on disk', () => {
     expect(fs.existsSync(h.file)).toBe(true);
   });
 
-  // Task 1: an account file written before credentialEpoch existed has no
-  // such field on disk; signedInAccount() must not crash on it or read
-  // undefined — it reports the fixed sentinel 'legacy' until the next
-  // sign-in mints a real one.
+  // An account file without credentialEpoch reports the sentinel 'legacy' until the next sign-in.
   it('a legacy account file with no credentialEpoch reports \'legacy\'', async () => {
     await h.seedSignedIn();
     const auth = h.build();

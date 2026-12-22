@@ -1,11 +1,5 @@
-// compose-ref.ts's wire format (doc-comments build, T7): what an "Ask about
-// this" chip / the "Ask Your Assistant" summary chip actually sends to the
-// model. This used to be `${OPEN}${encodeURIComponent(JSON.stringify(ref))}${CLOSE}`
-// — unreadable percent-encoded JSON in the model's own turn. These tests pin
-// the replacement grammar: readable text, PTY-safe (no literal space in the
-// syntax this file invents), and still round-trips through the SAME
-// draft-token layer the composer uses (`makeDraftToken`/`expandDraftTokens`),
-// not just the encode/decode functions in isolation.
+// compose-ref.ts's wire format: what an "Ask about this" chip sends to the model. Readable text, PTY-safe (the
+// syntax adds no literal space), and round-trips through the composer's draft-token layer.
 import { describe, it, expect } from 'vitest';
 import {
   splitComposeRefs,
@@ -18,11 +12,7 @@ import {
 import { buildOutgoingMessage } from '../src/renderer/components/outgoing-message';
 import { loadWorker, drain } from './helpers/pty-worker-harness';
 
-/** Every round-trip test goes through the REAL send-time path a chip actually
- *  takes — `makeDraftToken` (what the composer holds while typing) then
- *  `expandDraftTokens` (what `InputBar.tsx` calls at send) — rather than a
- *  private encode function, so these tests also double as F11's "typed
- *  through as a draft token" pin for every case, not just one dedicated test. */
+/** The real send-time path a chip takes: `makeDraftToken` (held while typing) then `expandDraftTokens`. */
 function marker(ref: ComposeRef): string {
   return expandDraftTokens(makeDraftToken(ref));
 }
@@ -135,12 +125,8 @@ describe('Ask Your Assistant\'s summary chip (commentIds set)', () => {
     expect(wire).toBe('⦃3_open_comments_docs/plan.md_use_ReadFileComments_to_read_them⦄');
     const decoded = decodeOne(wire);
     expect(decoded).toMatchObject({ kind: 'doc', path: 'docs/plan.md', label: '3 comments · plan.md' });
-    // Deliberate: the wire form is a POINTER (§6.2 — "the comments themselves
-    // reach the assistant through its comment tools, not the chip"). A
-    // decoded chip cannot recover WHICH comments they were, only the count —
-    // hover-highlight-all/click-to-thread on this one chip kind is a known,
-    // accepted trade-off of the frozen grammar once the message has been
-    // sent, not a bug in this parser.
+    // The wire form is a POINTER: comments reach the assistant through its comment tools, so a decoded chip
+    // knows only the count. Accepted trade-off.
     expect(decoded.commentIds).toBeUndefined();
   });
 
@@ -182,11 +168,7 @@ describe('escaping (review 2, F7)', () => {
   });
 
   it('a raw ⦃/⦄ inside quoted text never crashes the render — it degrades to plain text', () => {
-    // compose-ref.ts's own header comment: the delimiters are chosen because
-    // they don't appear in ordinary text, so this grammar (unlike the old
-    // JSON+percent-encoding scheme) has no escape for them if one somehow
-    // shows up. The policy is the same one the old JSON parser's `catch` had:
-    // never throw over a mangled marker.
+    // The delimiters have no escape; never throw over a mangled marker.
     const text = 'before ⦃"a⦄weird"_x.md⦄ after';
     expect(() => splitComposeRefs(text)).not.toThrow();
   });
@@ -295,10 +277,8 @@ describe('wire-safety: readable text, no JSON, no PTY-hostile whitespace (review
   });
 
   it('never places a literal space in the structural syntax it invents', () => {
-    // Quote/path here carry no spaces of their own, so ANY space in the wire
-    // text would have to come from this grammar's own separators — which
-    // must never happen (F12: a PTY chunk boundary can drop/shift a literal
-    // space byte; underscore is inert single-byte ASCII).
+    // Quote and path carry no spaces, so any space would be the grammar's own. A PTY chunk boundary can drop
+    // or shift a literal space byte.
     const ref: ComposeRef = {
       id: genRefId(), kind: 'doc', commentId: 'c-1', commentIds: ['c-1', 'c-2'],
       path: 'a/b.md', fileName: 'b.md', label: '2 comments · b.md',
@@ -321,11 +301,8 @@ describe('the draft-token layer keeps working against the new wire format (revie
 
 describe('the sent bubble is confirmed by an exact content match (chat-reducer/outgoing-message.ts)', () => {
   it('a message containing a reference marker keeps content and ptyText identical', () => {
-    // WHY this matters here: the optimistic bubble is confirmed against the
-    // transcript by an EXACT string match (outgoing-message.ts). If the
-    // marker's own text were altered by the newline/tab sanitization that
-    // runs on the way to the PTY, content and ptyText would diverge and the
-    // bubble would stay "pending" forever (docs/PITFALLS.md → PTY Writes).
+    // WHY: the optimistic bubble is confirmed by EXACT string match (outgoing-message.ts), so PTY newline/tab
+    // sanitisation must not alter the marker (docs/PITFALLS.md → PTY Writes).
     const ref: ComposeRef = { id: genRefId(), kind: 'doc', path: 'docs/x.md', fileName: 'x.md', quote: 'ship it', label: '“ship it”' };
     const expanded = expandDraftTokens(`please review ${makeDraftToken(ref)} today`);
     const outgoing = buildOutgoingMessage(expanded, [])!;

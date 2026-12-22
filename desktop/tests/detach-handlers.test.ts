@@ -1,10 +1,6 @@
-// What the window-moving handlers DO (main/ipc/detach.ts): hand a conversation to another window, adopt a drag that
-// landed, and find which window a drop landed on.
-//
-// WHY (R4-1, a leftover from the R3-8 review): these bodies moved out of main.ts into the channel table unchanged, but
-// nothing exercised them, so a slip while moving them (or any later edit) would only show up as "my conversation went
-// to the wrong window" on a real desktop. These tests use the real ownership registry and the real hold-until-ready
-// queue, with stand-in windows that only record what they were told.
+// What the window-moving handlers (main/ipc/detach.ts) do: hand a conversation to another window, adopt a
+// landed drag, find the window a drop landed on. A slip here shows only as "my conversation went to the wrong
+// window". Real ownership registry and hold-until-ready queue; stand-in windows record what they are told.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // The cursor is wherever the test says. `screen` is the only part of Electron this file touches.
@@ -108,7 +104,7 @@ describe('detach: dragging a conversation into a window of its own', () => {
     registry.assignSession('s1', 1);
     call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
     const fresh = created[0].win;
-    // WHY (one-core R5-2): a push that reached the new window before its answer would be applied to a conversation with no history yet.
+    // WHY: a push reaching the new window before its answer would apply to a conversation with no history.
     expect(fills.filling(`w${fresh.id}`, 's1')).toBe(true);
     const got: number[] = [];
     fills.hold(`w${fresh.id}`, 's1', () => got.push(1));

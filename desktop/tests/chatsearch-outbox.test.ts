@@ -32,8 +32,7 @@ vi.mock('../src/main/conversations/tag-registry-service', () => ({
     create: async (label: string, color: string) => { const t = { id: `tag_${label}`, label, color, archived: false, createdAt: '' }; tags.push(t); created.push(t); return t; },
   }),
 }));
-// Finding 3: capture the tags-changed push too. WHY (2026-09-29 one-core R1): the drainer no longer
-// imports the broadcasters from ipc-handlers; the caller (main.ts) hands them in, so the test does too.
+// The drainer does not import the broadcasters; the caller (main.ts) hands them in.
 const testBroadcast = {
   sessionMeta: (id: string, p: any) => { broadcasts.push([id, p]); },
   tagsChanged: () => { tagsChanged++; },
@@ -122,10 +121,6 @@ describe('applyOutboxRequest', () => {
     const rc = await applyOutboxRequest(req([{ op: 'flag', targets: [{ provider: 'claude', id: 'zz' }, ...T], flag: 'priority', value: true }]) as any, deps);
     expect(rc.results.map((r) => r.status)).toEqual(['not-found', 'applied']);
   });
-  // Finding 5: pins the actual argument passed to noteFlagChanged — a target
-  // naming the 'native' provider must pass isNative=true. (The code was
-  // already correct; only a stale comment described it wrong. This test just
-  // makes sure it stays correct.)
   it('passes isNative=true to noteFlagChanged for a native-provider target', async () => {
     records.set('n1', { note: '', flags: {} });
     const rc = await applyOutboxRequest(req([{ op: 'flag', targets: [{ provider: 'native', id: 'n1' }], flag: 'complete', value: true }]) as any, deps);
@@ -148,11 +143,8 @@ describe('applyOutboxRequest', () => {
     const rc = await applyOutboxRequest(req([{ op: 'note', targets: T, mode: 'append', text: 'superseded' }]) as any, deps);
     expect(rc.results[0].status).toBe('already'); expect(noteCalls).toEqual([]);
   });
-  // Finding 1: the same regression, but for a multi-line close note — the bug
-  // this finding describes as "the common case" (a two-sentence note with a
-  // line break). Simulates persistence between the two applies (the mock
-  // store doesn't write back on its own) the same way a real retried `close`
-  // would see its own prior write on the second attempt.
+  // The mock store doesn't write back, so persistence between the two applies is simulated, as a
+  // retried `close` would see its own prior write.
   it('append is idempotent for multi-line text — applied then already, and writes only once', async () => {
     const text = 'first line\nsecond line';
     const rc1 = await applyOutboxRequest(req([{ op: 'note', targets: T, mode: 'append', text }]) as any, deps);
@@ -230,10 +222,7 @@ describe('drainOutboxOnce', () => {
     expect(fs.existsSync(path.join(outboxDir(home), '33333333-2222-3333-4444-555555555555.json'))).toBe(true);
     expect(flagCalls).toEqual([]);
   });
-  // Finding 4: the foreign-store message must log once per FILE, not once per
-  // poll pass — two passes over the same untouched orphan must produce one log
-  // line, or a single stuck orphan floods the trimmed 500-line log within
-  // minutes at the 5s poll interval.
+  // Once per FILE, not per 5 s poll pass, or one orphan floods the 500-line log.
   it('a request for another store logs once, not once per pass', async () => {
     write('99999999-2222-3333-4444-555555555555.json', req([{ op: 'flag', targets: T, flag: 'complete', value: true }], { storeRoot: '/store/B' }));
     await drainOutboxOnce(opts());
@@ -254,17 +243,8 @@ describe('drainOutboxOnce', () => {
     sweepOutbox(home); // the hourly housekeeping pass (audit W9), not the drain itself
     expect(await drainOutboxOnce(opts())).toBe(1);
   });
-  // Finding 2: rename() preserves mtime, so a request the CLI wrote 20 minutes
-  // ago (queued while the app was closed — a supported case) must NOT read as
-  // "claimed 20 minutes ago" the instant it's claimed. Proven by racing two
-  // overlapping drainOutboxOnce calls: the first claims the file synchronously
-  // (rename happens before any await) then suspends mid-apply; the second
-  // starts while the first is still in flight and runs recoverStaleProcessing
-  // over the now-claimed file. Before the fix, the claimed file still carries
-  // the CLI's old write-time mtime, so the second call's recoverStaleProcessing
-  // treats it as abandoned, renames it back to the outbox root, and re-claims
-  // + re-applies it — a double apply. After the fix, the claim re-stamps the
-  // mtime to "now", so the second call sees a fresh file and leaves it alone.
+  // rename() preserves mtime, so a request written long ago must be re-stamped when claimed; otherwise
+  // an overlapping pass's recoverStaleProcessing treats it as abandoned and applies it twice.
   it('a request claimed while old (queued while the app was closed) is not re-claimed by an overlapping pass', async () => {
     write('77777777-2222-3333-4444-555555555555.json', req([{ op: 'flag', targets: T, flag: 'complete', value: true }]));
     const src = path.join(outboxDir(home), '77777777-2222-3333-4444-555555555555.json');
@@ -283,21 +263,15 @@ describe('drainOutboxOnce', () => {
     sweepOutbox(home);
     expect(fs.existsSync(p)).toBe(false);
   });
-  // F1: a request for another store is left alone while it's still plausibly
-  // going to be claimed by the instance it belongs to (existing behaviour,
-  // covered above) — but must expire if it never will be. Recent mtime case:
-  // still just sits there, unchanged from before this fix.
+  // A foreign-store request is left alone while its own instance may still claim it.
   it('a foreign-store request with a recent mtime is still left alone, no receipt', async () => {
     write('88888888-2222-3333-4444-555555555555.json', req([{ op: 'flag', targets: T, flag: 'complete', value: true }], { storeRoot: '/store/B' }));
     expect(await drainOutboxOnce(opts())).toBe(0);
     expect(fs.existsSync(path.join(outboxDir(home), '88888888-2222-3333-4444-555555555555.json'))).toBe(true);
     expect(fs.existsSync(path.join(outboxDir(home), 'done', '88888888-2222-3333-4444-555555555555.ack.json'))).toBe(false);
   });
-  // F1: a foreign-store request older than FOREIGN_STORE_TTL_MS (3 days) can
-  // never be claimed by any instance — the CLI already told the user it was
-  // "Queued," so it must get an error receipt naming the store it was
-  // addressed to (not a guessed cause), and must be removed from the outbox
-  // so it doesn't sit there forever.
+  // Past FOREIGN_STORE_TTL_MS nobody will claim it, and the CLI already said "Queued": it gets an error
+  // receipt naming the store (not a guessed cause) and is removed.
   it('a foreign-store request past the expiry threshold gets an error receipt naming the foreign root, and is removed', async () => {
     write('aa111111-2222-3333-4444-555555555555.json', req([{ op: 'flag', targets: T, flag: 'complete', value: true }], { storeRoot: '/store/B' }));
     const src = path.join(outboxDir(home), 'aa111111-2222-3333-4444-555555555555.json');
@@ -342,17 +316,8 @@ describe('drainOutboxOnce', () => {
   });
 });
 
-// Finding 6: startOutboxDrain/liveOpts/drainSerialized were entirely
-// unexercised — nothing proved YOUCODED_PROFILE / YOUCODED_CHATSEARCH_OUTBOX
-// are read correctly, and a dev instance wrongly draining the user's REAL
-// conversation metadata is the exact failure the gate exists to prevent.
-//
-// liveOpts()/drainSerialized() resolve homeRoot from os.homedir(), which
-// vitest.config.ts redirects for the whole suite to a throwaway sandbox (see
-// tests/home-isolation.test.ts) — never the developer's real home — so it's
-// safe to let these calls touch the real filesystem here. No other test
-// touches <sandbox>/.youcoded/chatsearch/outbox, so there's nothing to
-// collide with; cleaned up below regardless.
+// The dev-instance gate as actually wired: a dev instance must not drain the user's REAL conversation
+// metadata. os.homedir() is redirected to a sandbox for the whole suite (home-isolation.test.ts).
 describe('liveOpts / drainSerialized (dev-instance gate, as actually wired)', () => {
   const origProfile = process.env.YOUCODED_PROFILE;
   const origOverride = process.env.YOUCODED_CHATSEARCH_OUTBOX;
@@ -396,10 +361,8 @@ describe('liveOpts / drainSerialized (dev-instance gate, as actually wired)', ()
       path.join(sandboxOutbox, name),
       JSON.stringify(req([{ op: 'flag', targets: [{ provider: 'claude', id }], flag, value: true }])),
     );
-    // c1: 'complete' unset -> will apply. c2: 'complete' already true (outer
-    // beforeEach default), so use 'priority' (unset) for it to also apply —
-    // otherwise it would report 'already' and never call noteFlagChanged,
-    // masking whether the rerun pass ran at all.
+    // Both c1 and c2 need a flag that is not already set, or 'already' skips noteFlagChanged and hides
+    // whether the rerun pass ran (c2 starts with 'complete' true, so it uses 'priority').
     writeReq('aaaaaaaa-2222-3333-4444-555555555555.json', 'c1', 'complete');
     const p1 = drainSerialized(); // claims + starts applying 'aaaaaaaa' synchronously, then suspends
     // Written DURING p1's in-flight pass — only the rerun pass triggered by p2
@@ -416,10 +379,8 @@ describe('liveOpts / drainSerialized (dev-instance gate, as actually wired)', ()
   });
 });
 
-// Simplification audit W9: the outbox used to do four directory listings every
-// 5 s beside a watcher on the same directory, three of them housekeeping. The
-// sweeps now run once at start and hourly; the 5 s poll exists only where the
-// watch cannot be trusted (Windows) or could not be attached.
+// The sweeps run at start and hourly; the 5 s poll exists only where the watch cannot be trusted
+// (Windows) or could not be attached.
 describe('startOutboxDrain timers', () => {
   const sandboxOutbox = outboxDir(os.homedir());
   const realPlatform = process.platform;

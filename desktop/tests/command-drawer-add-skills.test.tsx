@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
-// Skills drawer browse mode — "Add skills" placement and the empty states
-// (UI review P-9 #3, 2026-08-27), plus the chip row's shape (P-9 #1).
-//
-// Before: <AddSkillsCard/> always lived in its OWN grid after the two sections,
-// so it started a new row even when the row above had a spare slot — and when
-// nothing was installed, that lone dashed card at the far left WAS the empty
-// state. Now it is the last card of the last section that is showing, and an
-// <EmptyState> with a "Browse the Marketplace" button covers the nothing case.
+// Skills drawer browse mode: "Add skills" is the last card of the last visible section, and an <EmptyState>
+// with a "Browse the Marketplace" button covers the nothing case. Also the chip row's shape.
 import { createDrawerFilterStore } from '../src/renderer/state/drawer-filter-store';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';

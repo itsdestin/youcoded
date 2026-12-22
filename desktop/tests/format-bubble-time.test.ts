@@ -32,8 +32,7 @@ describe('formatFullDateTime', () => {
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-// The streaming bubble formats its timestamp on every redraw (60+/s while a reply streams). Building an Intl
-// formatter per call was ~1.5% of the window's time in the CPU profile (2026-10-04, perf fix 5).
+// The streaming bubble formats its timestamp on every redraw, so no Intl formatter may be built per call.
 describe('formatBubbleTime', () => {
   let tz: string | undefined;
   // Local noon on 2026-10-21 in New York (set once the zone is).

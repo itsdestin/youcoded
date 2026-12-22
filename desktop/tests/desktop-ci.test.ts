@@ -13,10 +13,8 @@ const step = (job: any, name: string) => {
   expect(value, `workflow declares ${name}`).toBeTruthy();
   return value;
 };
-// WHY parsed source: these are cross-workflow GitHub dependencies, not TS AST
-// shapes. Runtime evidence has its own executable Node contracts.
-// WHY (2026-10 security audit): third-party actions are pinned to a full commit SHA (tag kept as a comment),
-// so tests match the action by name and assert the pin instead of a movable tag like @v7.
+// WHY parsed source: these are cross-workflow GitHub dependencies. Third-party actions are pinned to a full
+// commit SHA, so tests match the action by name and assert the pin.
 const isAction = (item: any, name: string) => typeof item.uses === 'string' && item.uses.startsWith(`${name}@`);
 const PINNED_GRADLE = /^gradle\/actions\/setup-gradle@[0-9a-f]{40}$/;
 
@@ -140,7 +138,7 @@ describe('Desktop CI selected coverage', () => {
     expect(step(apk, 'Verify current scoped Android inputs and outputs').run).toBe('node scripts/ci-inputs.mjs "$CI_ANDROID_SCOPE"');
     expect(apk.steps.indexOf(assemble)).toBeLessThan(apk.steps.indexOf(step(apk, 'Verify current scoped Android inputs and outputs')));
     expect(step(apk, 'Upload scoped Android input evidence').with).toEqual({ name: 'android-scope-${{ matrix.scope }}', path: 'ci-android-evidence.json', 'if-no-files-found': 'error', 'retention-days': 7 });
-    // WHY: releaseTest was removed (2026-11-10); debug is the only APK scope and is itself R8-shrunk.
+    // WHY: debug is the only APK scope and is itself R8-shrunk.
     for (const [name, artifact, scope] of [['Upload debug APK', 'youcoded-debug', 'debug']]) {
       expect(step(apk, name).if).toBe(`matrix.scope == '${scope}'`);
       expect(step(apk, name).with).toEqual({ name: artifact, path: `app/build/outputs/apk/${scope}/*.apk`, 'if-no-files-found': 'error', 'compression-level': 0, 'retention-days': 14 });

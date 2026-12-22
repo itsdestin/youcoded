@@ -182,9 +182,8 @@ describe('summarizeIssue', () => {
 import { submitIssue } from '../src/main/dev-tools';
 import { setGithubClient } from '../src/main/github-client';
 
-// Phase 3 (2026-07-22): submitIssue posts through the shared github-client
-// (REST) instead of the gh CLI. Tests drive it by registering a FAKE client
-// singleton — the browser-prefill fallback remains the no-credential path.
+// submitIssue posts through the shared github-client (REST), so tests register a FAKE client singleton; with
+// no credential it falls back to a browser prefill.
 function fakeGithubClient(opts: {
   token?: string | null;
   issueStatus?: number;

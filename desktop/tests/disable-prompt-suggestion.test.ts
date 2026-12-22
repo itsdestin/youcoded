@@ -111,10 +111,7 @@ describe('applyPromptSuggestionDisabled', () => {
     expect(after.promptSuggestionEnabled).toBe(false);
   });
 
-  // The old module overwrote an unparseable file with just its own key, losing
-  // whatever the user had put there. Every writer now goes through
-  // claude-settings.ts (Destin, 2026-09-17): the corrupt file is kept beside
-  // itself as a backup and a fresh one is written.
+  // Every writer goes through claude-settings.ts, which keeps a corrupt file as a backup.
   it('backs up an unparseable settings.json and writes a fresh well-formed file', async () => {
     fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
     fs.writeFileSync(settingsFile(), '{not valid json');

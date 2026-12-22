@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
-// FilterChip — the app's one pick-any filter pill (UI review P-9 #1, 2026-08-27).
-//
-// Extracted from MarketplaceFilterBar's local Chip so the skills drawer could
-// stop drawing its own 12px chips. Two things are pinned here:
-//   1. The recipe is the Marketplace's ORIGINAL, verbatim — the extraction must
-//      not repaint the marketplace bar. The strings below were copied from the
-//      pre-extraction Chip; if they change, the marketplace changed with them.
-//   2. The skills drawer actually renders it (its chips AND its Favorites
-//      toggle), so no surface quietly grows its own chip recipe again. (The
-//      marketplace bar stopped using chips in the 2026-08-28 overhaul round 2.)
-//      Since Plan B (2026-09-16) point 2 is the ast-grep rules
-//      no-local-filter-chip-recipe and -command-drawer, not a case here.
+// FilterChip, the app's one pick-any filter pill. Pinned: its classes are the Marketplace's recipe, so a
+// change repaints it. That the skills drawer uses it is the ast-grep rules no-local-filter-chip-recipe and
+// -command-drawer.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { FilterChip } from '../src/renderer/components/ui/FilterChip';
@@ -62,11 +53,7 @@ describe('FilterChip', () => {
 });
 
 describe('MarketplaceFilterBar after the extraction', () => {
-  // Marketplace overhaul round 2 (Destin, 2026-08-28: "keep the container to a
-  // single row … collapse the other filter toggles into dropdowns"): the bar's
-  // Vibe and Meta chips became two pick-one dropdowns, so the marketplace no
-  // longer renders FilterChip at all. The recipe itself is still pinned above
-  // and the skills drawer still consumes it (test below).
+  // The marketplace bar uses two pick-one dropdowns, not chips; the skills drawer still uses FilterChip.
   it('draws no pick-any chips — Vibe and Show are dropdowns', () => {
     render(<MarketplaceFilterBar value={emptyFilter()} onChange={() => {}} />);
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
@@ -74,9 +61,4 @@ describe('MarketplaceFilterBar after the extraction', () => {
     expect(screen.getByLabelText('Show')).toBeTruthy();
   });
 
-  // WHY the two source-text cases that used to follow are gone (Plan B,
-  // 2026-09-16): "no longer carries a chip recipe of its own" and "the skills
-  // drawer draws its chips with FilterChip too, not a local recipe" are now the
-  // ast-grep rules no-local-filter-chip-recipe and its -command-drawer twin
-  // (youcoded-dev scripts/ast-grep/rules/).
 });

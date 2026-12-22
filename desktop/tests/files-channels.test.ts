@@ -1,9 +1,7 @@
-// The files group in the channel table (one-core R3-7): artifacts:*, project:*, git:*, chatsearch:*, pages:*,
-// fs:read-head and file:upload. Pinned here: which of them a phone may call (exactly what it
-// could before), that a phone is refused the rest without the handler running, the one-handler-for-both-doors
-// shape, what only one door does (the phone-only upload, the pages key rule), and that a change reaches the
-// same screens it always did. The folder gates, size ceilings and symlink cases are pinned end to end by
-// remote-files.test.ts and remote-download.test.ts, which drive both doors against real files.
+// The files group in the channel table (artifacts, project, git, chatsearch, pages, fs:read-head,
+// file:upload): which a phone may call, that the rest are refused without running, one handler for both doors,
+// what only one door does, and that changes reach the same screens. Folder gates, size ceilings and symlinks:
+// remote-files.test.ts and remote-download.test.ts.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
@@ -11,9 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// WHY a HOME of its own (2026-09-30 one-core R3-7): the folder gate reads the saved-folders file under HOME, and the
-// suite's one shared sandbox HOME is written by remote-files.test.ts and others running at the same time in other
-// workers. Set before any import, so every path the code under test resolves lands here, and put back afterwards.
+// WHY its own HOME: the folder gate reads the saved-folders file under HOME, which other workers write in the
+// shared sandbox. Set before any import.
 const ownHome = vi.hoisted(() => {
   const fsx = require('node:fs'); const osx = require('node:os'); const pathx = require('node:path');
   const dir: string = fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'yc-files-home-'));
@@ -163,7 +160,7 @@ describe('which of these a phone may call: exactly what it could before', () => 
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
       // A bank sign-in opens a browser on the computer, so a phone never reaches Plaid.
       'pages:plaid',
-      // A program runs with the computer account's full access; a phone is refused until Destin widens it (spec 2026-10-16).
+      // A program runs with the computer account's full access, so a phone is refused.
       'pages:run-program', 'pages:stop-programs',
       'project:write-context-file',
     ]);

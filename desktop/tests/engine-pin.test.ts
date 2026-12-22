@@ -62,9 +62,7 @@ describe('engine-pin', () => {
   });
 
   it('ARG_ALIASES resolves every spelling of one option to one long name', () => {
-    // llama-server's preset file accepts the short, long and env spelling of an
-    // option and treats them as the same key (probed on b10665, 2026-09-05), so
-    // anything reasoning about option names has to collapse them first.
+    // llama-server's preset accepts short, long and env spellings of an option as one key.
     const canonical = (k: string) => ARG_ALIASES[k] ?? k;
     expect(canonical('c')).toBe('ctx-size');
     expect(canonical('ctx-size')).toBe('ctx-size');

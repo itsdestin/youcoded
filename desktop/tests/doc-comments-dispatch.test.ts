@@ -1,10 +1,6 @@
-// Pins T3's docComments:* dispatch point (docs/active/specs/2026-09-26-doc-
-// comments-build-design.md §1.1, §3.2, §4.1), T11's docx write dispatch
-// (§3.3) AND T13's xlsx write dispatch (§4.3): a .docx/.xlsx target has no
-// sidecar — list() reads the file's OWN comments via T10/T12's readers, and
-// every mutation dispatches to docx-comments.ts's/xlsx-comments.ts's own
-// write functions through the SAME containment/untracked-source gate
-// `listNativeComments` already uses.
+// docComments:* dispatch (design §1.1, §3.2-§4.1): a .docx/.xlsx has no sidecar; list() reads the file's OWN
+// comments and mutations go to docx-comments.ts / xlsx-comments.ts through the same containment and
+// untracked-source gate as `listNativeComments`.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -34,10 +30,8 @@ describe('nativeFormatFor', () => {
     expect(nativeFormatFor('src/app.ts')).toBeNull();
   });
 
-  // T8 review F4: Windows' own filesystem API strips a trailing '.'/' ' off a
-  // path component when it resolves one, so `report.docx.`/`report.docx ` on
-  // disk really is `report.docx` there. Stubbing process.platform since this
-  // suite runs on Linux and the real behavior is platform-specific.
+  // Windows strips a trailing '.' or ' ' from a path component, so `report.docx.` is `report.docx` there.
+  // process.platform is stubbed: this suite runs on Linux.
   describe('a trailing dot/space (Windows filename normalization)', () => {
     const realPlatform = process.platform;
     afterEach(() => { Object.defineProperty(process, 'platform', { value: realPlatform }); });
@@ -80,12 +74,8 @@ describe('listNativeComments — reading a real .docx inside a project', () => {
 });
 
 describe('listNativeComments — reading a real .xlsx inside a project', () => {
-  // §4.1's threaded-comments-only redesign (2026-09-27): `q3-sales-by-rep.xlsx`
-  // carries only GENUINE legacy Notes, no threaded comments at all — this
-  // dispatch point reads through xlsx-comments.ts's own reader, which now
-  // never surfaces a genuine Note (the product has no write path for one any
-  // more). Confirms the dispatch layer passes that empty result through
-  // rather than a leftover legacy-Notes read succeeding underneath it.
+  // The fixture holds only legacy Notes, which the product never surfaces; dispatch must pass the empty result
+  // through, not read the Notes underneath.
   it('reads zero comments from a workbook with only genuine Notes, through the containment-checked source path', async () => {
     await fs.promises.mkdir(path.join(root, 'reports'), { recursive: true });
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'q3-sales-by-rep.xlsx'), path.join(root, 'reports', 'q3-sales-by-rep.xlsx'));
@@ -145,16 +135,8 @@ describe('a Word/Excel file outside any project, approved on the outside-file ca
 });
 
 describe('listNativeComments — fallback (no projectRoot) source-file gate (post-T3 review, F1 blocker)', () => {
-  // Gate 2 of the F1 fix: `resolveSourceFilePath`'s own no-projectRoot branch
-  // resolves ANY absolute path with no containment at all (it exists to serve
-  // §1.4's hashed loose-file *sidecar* lookup, which never exposes a file's
-  // content) — reading actual .docx/.xlsx BYTES through it must instead reuse
-  // the same authority the artifacts binary viewers use (`authorizeBytesRead`,
-  // read-binary-access.ts), never trust an arbitrary caller-named path.
-  //
-  // RED-BEFORE-GREEN: against the pre-fix commit (58ee463df) this whole
-  // describe block fails — the first case resolves ok:true and actually reads
-  // the untracked file's comments, because no gate existed at all.
+  // `resolveSourceFilePath` without a projectRoot resolves ANY absolute path (it serves sidecar lookup), so
+  // reading .docx/.xlsx bytes must go through `authorizeBytesRead` (read-binary-access.ts).
   it('refuses an untracked absolute .docx path with no projectRoot, even though the file is real and readable', async () => {
     const loose = path.join(root, 'untracked.docx');
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'launch-brief.docx'), loose);
@@ -163,10 +145,7 @@ describe('listNativeComments — fallback (no projectRoot) source-file gate (pos
   });
 
   it('the same path with projectRoot supplied is unaffected by Gate 2 — it is judged by the ordinary in-project containment check instead', async () => {
-    // Sanity that Gate 2 only applies to the NO-projectRoot fallback: the
-    // identical relative path, with a projectRoot, still reads normally (this
-    // is the pre-existing "reading a real .docx inside a project" case run
-    // once more here to pin that the new gate did not also start refusing it).
+    // The gate applies only to the no-projectRoot fallback.
     await fs.promises.mkdir(path.join(root, 'docs'), { recursive: true });
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'launch-brief.docx'), path.join(root, 'docs', 'in-project.docx'));
     const result = await listNativeComments('docx', { path: 'docs/in-project.docx', projectRoot: root });

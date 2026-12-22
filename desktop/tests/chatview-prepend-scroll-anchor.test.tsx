@@ -1,14 +1,7 @@
 // @vitest-environment jsdom
-// Perf cycle 2, Destin's verdict on the first attempt: "the scroll bar feels a
-// little jumpy ... when loading in the new content after scrolling to the top".
-//
-// Two independent causes, one test each:
-//  1. Prepending changes timeline.length, which re-armed the "sending a message
-//     re-arms auto-scroll" effect and YANKED the view to the bottom whenever the
-//     newest entry happened to be the user's.
-//  2. The view was restored with height arithmetic captured before the fetch.
-//     It is now anchored to the topmost visible ENTRY, and re-applied as late
-//     content lays out.
+// Loading older messages must not jump the scroll: prepending must not re-arm auto-scroll (it would
+// yank to the bottom when the newest entry is the user's), and the view is anchored to the topmost
+// visible ENTRY, re-applied as late content lays out.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 
@@ -24,7 +17,7 @@ vi.mock('../src/renderer/state/chat-context', () => ({
   useChatDispatch: () => mocks.dispatch,
 }));
 vi.mock('../src/renderer/state/ArtifactContext', () => {
-  // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
+  // ChatView reads the artifact store through narrow selectors.
   const state = { drawerOpenBySession: {}, drawerExpanded: false };
   return {
     useArtifactSelector: (select: (s: any) => unknown) => select(state),
@@ -172,11 +165,9 @@ describe('prepending older history does not disturb the reader', () => {
     expect(mocks.stickToBottom).not.toHaveBeenCalled();
   });
 
-  // --- the reader's own scrolling is never undone (freeze hunt 2026-10-23, item 1) ----------------
-  // A real-layout stand-in: each entry has a fixed place in the DOCUMENT (docY), and its place on
-  // screen is docY - scrollTop, exactly as a browser lays it out. So a test can scroll the way a
-  // scrollbar drag, touch fling or script does (assign scrollTop, no wheel/touch/key event) and
-  // change the layout above an entry, then let the view's resize callback run.
+  // --- the reader's own scrolling is never undone ---
+  // Real-layout stand-in: each entry has a fixed document position (docY), on screen at docY - scrollTop.
+  // A test can scroll without wheel/touch/key events, as a scrollbar drag or script does.
   async function prependHarness() {
     const docY = new Map<string, number>([['older-visible', 450], ['newest', 550]]);
     let scroller!: HTMLElement;
@@ -244,8 +235,8 @@ describe('prepending older history does not disturb the reader', () => {
     } finally { h.restore(); vi.useRealTimers(); }
   });
 
-  // Round 4 review: the "Couldn't load earlier messages" box above the messages holds the reader's place through the SAME element
-  // anchor (not a hand-rolled scrollTop nudge that double-corrected after the browser clamped on removal).
+  // The "Couldn't load earlier messages" box holds the reader's place through the same element anchor:
+  // a hand-rolled scrollTop nudge double-corrects after the browser clamps on removal.
   it('the failed-load notice appearing and going moves the view by exactly what the entries moved', async () => {
     const realRect = Element.prototype.getBoundingClientRect;
     let scroller!: HTMLElement;

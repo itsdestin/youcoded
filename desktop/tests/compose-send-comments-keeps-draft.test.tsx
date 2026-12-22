@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 /**
- * "Ask your assistant" (Comments mode) must never throw away a half-typed
- * message. 2026-09-28 PR review: its listener REPLACED the box's text with the
- * comments chip and sent at once, so a draft the user was typing vanished.
- * Now a waiting draft gets the chip added and nothing is sent (sending would
- * also send the unfinished words); an empty box still sends in one click.
+ * "Ask your assistant" (Comments mode) never throws away a half-typed message: a waiting draft gets the chip
+ * added and nothing is sent; an empty box sends in one click.
  */
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

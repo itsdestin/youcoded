@@ -1,7 +1,5 @@
-// The Claude Code half of the Browser: the deployed relay script, spoken to
-// exactly as Claude Code speaks to it (newline JSON-RPC on stdio), relaying to
-// the app's socket server. The browser itself is faked here; the live browser
-// path is assistant-browser-live.test.ts.
+// The Claude Code half of the Browser: the deployed relay script, spoken to as Claude Code does (JSON-RPC
+// lines on stdio), relaying to the app's socket server with a faked browser.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
@@ -154,7 +152,7 @@ describe('Browser relay for Claude Code', () => {
     r.child.kill();
   });
 
-  // WHY: a character split between two socket chunks used to come out as garbage on both the request and reply side.
+  // WHY: a character split between two socket chunks must not arrive garbled.
   it('keeps large non-English text intact in both directions', async () => {
     const big = 'あ😀é'.repeat(20000);
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
@@ -235,8 +233,8 @@ describe('Browser relay for Claude Code', () => {
   });
 });
 
-// 2026-10-22: every Claude Code session's config points at one socket path for the
-// whole run; a deleted file is re-created as sessions start (socket-repair.ts).
+// Every session's config points at one socket path for the whole run; a deleted file is re-created as
+// sessions start (socket-repair.ts).
 describe.skipIf(isWin)('BrowserRelayServer.ensureListening', () => {
   it('re-creates a deleted socket file, still private (0600)', async () => {
     const relay = new BrowserRelayServer({

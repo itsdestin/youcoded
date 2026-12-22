@@ -1,10 +1,6 @@
-// The families moved into the channel table (one-core R3-1: tags, folders, defaults, modes,
-// analytics, settings). Three kinds of check:
-//   1. EVERY real table entry is served by both doors through its ONE handler (generic, so the
-//      next run's families are covered the moment they are listed in the table).
-//   2. No hand-written registration or `case` is left behind for a table name.
-//   3. What the doors do that the handler does not: the phone's soft failure answers, refusals,
-//      the tag change reaching every screen, and settings refusing unsafe paths on both doors.
+// The channel-table families: every table entry is served by both doors through its ONE handler,
+// no hand-written registration or `case` remains for a table name, and the doors' own extras (the
+// phone's soft-failure answers, refusals, screen broadcasts, path refusals) hold.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import fs from 'fs';
@@ -57,7 +53,7 @@ import { foldersChannels } from '../src/main/ipc/folders';
 import { IPC } from '../src/shared/backend-contract';
 import { bindFirstRunManager } from '../src/main/ipc/first-run';
 
-// R3-3: the skills family runs through these (bound by registerIpcHandlers).
+// The skills family runs through these (bound by registerIpcHandlers).
 const broadcastReloadPlugins = vi.fn();
 const install = vi.fn(async () => ({ status: 'installed', type: 'plugin' }));
 const uninstall = vi.fn(async () => ({ type: 'plugin' }));
@@ -120,12 +116,11 @@ describe('every table entry is served by both doors through its one handler', ()
       const originalReply = def.remoteReply;
       const seen: string[] = [];
       def.handler = (_payload: any, ctx: any) => { seen.push(ctx.door); return { sentinel: def.name }; };
-      // WHY the phone-only policy is lifted HERE (2026-09-30 one-core R3-7): a file read's folder gate refuses this
-      // test's empty payload before any handler runs, and its size ceiling rewrites the payload. This test proves the
-      // two doors run ONE handler; files-channels.test.ts proves each gate still refuses.
+      // WHY the phone-only policy is lifted: a file read's folder gate would refuse this empty payload before
+      // any handler runs, and its size ceiling rewrites it. files-channels.test.ts proves each gate refuses.
       def.remoteGuard = undefined;
       def.remotePayload = undefined;
-      // WHY (2026-10-01 one-core R3-8): remote:devices:list reshapes a phone's answer; its own test pins the wrapped form.
+      // WHY: remote:devices:list reshapes a phone's answer; its own test pins the wrapped form.
       def.remoteReply = undefined;
       try {
         // A fire-and-forget entry has no answer on either door: it is called, and only that is visible.
@@ -165,7 +160,7 @@ describe('nothing hand-written is left behind for a table name', () => {
     it(`${def.name} has no remote-server case and no ipcMain.handle of its own`, () => {
       expect(remote).not.toContain(`case '${def.name}'`);
       expect(desktop).not.toContain(`ipcMain.handle('${def.name}'`);
-      // account:* used to be registered with double quotes in marketplace-api-handlers.ts.
+      // account:* may be registered with double quotes.
       expect(src('marketplace-api-handlers.ts')).not.toContain(`ipcMain.handle("${def.name}"`);
       expect(desktop).not.toMatch(new RegExp(`ipcMain\\.handle\\(IPC\\.${def.name.toUpperCase().replace(/[:-]/g, '_')}\\b`));
     });
@@ -263,9 +258,8 @@ describe('modes and defaults: same answer, same file, through either door', () =
 });
 
 describe('settings: an unsafe path is refused on BOTH doors (audit D6/B3)', () => {
-  // WHY a private home (CI, 2026-10-15): settings.json in the shared test home
-  // is written by test files in other workers at the same time; under load the
-  // write lock's 3 s wait ran out and the phone's save answered false.
+  // WHY a private home: other workers write settings.json in the shared test home, and under load
+  // the write lock's 3 s wait runs out, so the phone's save answers false.
   let home = '';
   let homeSpy: ReturnType<typeof vi.spyOn> | null = null;
   beforeAll(() => {
@@ -292,7 +286,6 @@ describe('settings: an unsafe path is refused on BOTH doors (audit D6/B3)', () =
   });
 });
 
-// WHY (2026-09-30 one-core R3-2): dev, update and account moved in.
 describe('dev, update and account: every channel is in the table, and phones are refused as before', () => {
   const PUSHES = new Set(['update:progress', 'update:install-progress', 'dev:install-progress']);
   it('every dev:*, update:* and account:* name in the contract has a table entry (pushes excepted)', () => {
@@ -332,7 +325,6 @@ describe('dev, update and account: every channel is in the table, and phones are
   });
 });
 
-// WHY (2026-09-30 one-core R3-3): skills, marketplace, theme-marketplace and first-run moved in.
 describe('skills, marketplace, theme-marketplace and first-run: every channel is in the table', () => {
   const PUSHES = new Set<string>();
   const FAMILY = /^(skills|marketplace|theme-marketplace|first-run):/;
@@ -345,18 +337,18 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
   it('exactly these are open to a phone (what a phone could do before, plus the abilities opened on request); everything else is refused', () => {
     const open = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && !d.desktopOnly && d.remoteAllowed !== false).map((d) => d.name).sort();
     expect(open).toEqual([
-      // R6-1: vote (plugin and theme), comment and the installed-packages read (what "update available" compares against)
+      // vote (plugin and theme), comment and the installed-packages read (what "update available" compares against)
       'marketplace:comment', 'marketplace:get-packages', 'marketplace:theme:like',
       'marketplace:thumb', 'marketplace:thumb:get',
-      // R6-3: the install-count report and the Report button
+      // the install-count report and the Report button
       'marketplace:install', 'marketplace:report-item',
       'skills:get-chips', 'skills:get-curated-defaults',
       'skills:get-favorites', 'skills:get-featured',
       'skills:install', 'skills:list', 'skills:list-marketplace', 'skills:publish',
       'skills:search', 'skills:set-chips', 'skills:set-favorite', 'skills:uninstall',
-      // R6-3: the Update button
+      // the Update button
       'skills:update',
-      // R6-1: browsing the theme marketplace; R6-3: install, remove, update, publish (and the state read the Publish sheet needs)
+      // browsing the theme marketplace; install, remove, update, publish (and the state read the Publish sheet needs)
       'theme-marketplace:detail', 'theme-marketplace:install', 'theme-marketplace:list', 'theme-marketplace:publish',
       'theme-marketplace:resolve-publish-state', 'theme-marketplace:uninstall', 'theme-marketplace:update',
     ].sort());

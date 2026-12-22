@@ -1,7 +1,6 @@
-// Finish plan Task 6: while Office has a Word/Excel file open, comment reads and changes go
-// through its editor (live-comments.ts), because a write to the file would be erased by the
-// editor's next autosave. When no editor holds the file, the file is read and written as before.
-// The editor here is a stand-in for the add-on's yc-comments.js (its own tests pin that side).
+// While Office has a Word/Excel file open, comment reads and changes go through its editor (live-comments.ts):
+// the editor's next autosave would erase a write to the file. The editor here is a stand-in for the add-on's
+// yc-comments.js, which has its own tests.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
