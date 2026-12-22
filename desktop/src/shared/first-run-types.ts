@@ -49,8 +49,13 @@ export type NativeKeyService = 'anthropic' | 'openai' | 'google' | 'openrouter';
 
 /** What the band above the message box shows about the download setup finished on. */
 export interface SetupDownloadStatus {
-  state: 'downloading' | 'stopped' | 'done';
+  /** 'engine' = the model is here but the engine that runs it is not. */
+  state: 'downloading' | 'stopped' | 'engine' | 'done';
   modelLabel: string;
   percent: number;
   minutesLeft: number | null;
+  /** 'stopped' by the person's own Pause. Neither this nor `message` = the app closed mid-download. */
+  paused?: boolean;
+  /** Why it stopped, or why the engine did not install. */
+  message?: string;
 }

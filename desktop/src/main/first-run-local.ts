@@ -50,21 +50,32 @@ export type { SetupDownloadStatus };
 const pct = (received: number, total: number | null | undefined) =>
   total && total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
 
-/** Null = show nothing. Only the first download, while nothing else can answer; never one from Settings. */
+/** Null = show nothing. 'gone' = the setup model was deleted, so the record should go too.
+ *  Only the first download, while nothing else can answer; never one from Settings. */
 export function computeSetupDownloadStatus(input: {
   record: SetupDownloadRecord | null;
   otherUsable: boolean;
   /** The newest progress event for the record's repo + quant this launch, and the first one seen. */
   live: { latest: DownloadProgress; first: { at: number; bytes: number } } | null;
-  installed: InstalledLocalModel[];
+  /** Null = the list could not be read, which says nothing about what was deleted. */
+  installed: InstalledLocalModel[] | null;
   now: number;
-}): SetupDownloadStatus | null {
-  const { record, otherUsable, live, installed, now } = input;
+  /** The engine that runs local models. Absent = taken as installed. */
+  engine?: { installed: boolean; installing: boolean; percent: number; error: string | null };
+}): SetupDownloadStatus | 'gone' | null {
+  const { record, otherUsable, live, installed, now, engine } = input;
   if (!record || otherUsable) return null;
   const base = { modelLabel: record.label };
+  const engineReady = engine?.installed !== false;
 
-  const row = installed.find((m) => m.repo === record.repo && m.quant === record.quant);
-  if (row?.status === 'complete' || live?.latest.state === 'done') return { ...base, state: 'done', percent: 100, minutesLeft: null };
+  const row = installed?.find((m) => m.repo === record.repo && m.quant === record.quant);
+  if (row?.status === 'complete' || live?.latest.state === 'done') {
+    if (engineReady) return { ...base, state: 'done', percent: 100, minutesLeft: null };
+    const failed = !engine!.installing && engine!.error ? { message: engine!.error } : {};
+    return { ...base, state: 'engine', percent: engine!.percent, minutesLeft: null, ...failed };
+  }
+  // Another model that is complete and can run answers instead.
+  if (engineReady && installed?.some((m) => m.status === 'complete')) return null;
 
   if (live && (live.latest.state === 'downloading' || live.latest.state === 'verifying')) {
     const { receivedBytes, totalBytes } = live.latest;
@@ -77,9 +88,12 @@ export function computeSetupDownloadStatus(input: {
     return { ...base, state: 'downloading', percent: pct(receivedBytes, totalBytes), minutesLeft };
   }
 
-  if (row?.status === 'unfinished' || live) {
-    return { ...base, state: 'stopped', percent: row ? pct(row.sizeBytes, row.totalSizeBytes) : 0, minutesLeft: null };
-  }
-  // Recorded, but nothing on disk and nothing moving yet: the download is starting.
-  return { ...base, state: 'downloading', percent: 0, minutesLeft: null };
+  // Nothing on disk and nothing moving: deleted (a pause or a failure mid-way leaves a part-file's row).
+  if (installed && !row && (!live || live.latest.state === 'cancelled')) return 'gone';
+  if (!installed && !live) return null;
+
+  const why = live?.latest.state === 'cancelled' ? { paused: true }
+    : live?.latest.state === 'error' && live.latest.message ? { message: live.latest.message }
+    : {};
+  return { ...base, state: 'stopped', percent: row ? pct(row.sizeBytes, row.totalSizeBytes) : 0, minutesLeft: null, ...why };
 }

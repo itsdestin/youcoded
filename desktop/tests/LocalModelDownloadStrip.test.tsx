@@ -79,3 +79,19 @@ it('coming back on screen re-reads once, so a quiet strip is not final', async (
   await seconds(1);
   expect(read).toHaveBeenCalledTimes(3); // polling again while it is showing
 });
+
+it('words each stop, and shows why Resume was refused', async () => {
+  answer = { state: 'stopped', modelLabel: 'Qwen', percent: 40, minutesLeft: null, message: 'The download kept failing.' };
+  (window as any).claude.firstRun.resumeLocalDownload = vi.fn().mockRejectedValue(new Error('Not enough space.'));
+  render(strip()); await settle();
+  expect(screen.getByText('The download kept failing.')).toBeTruthy();
+  await act(async () => { screen.getByText('Resume download').click(); });
+  expect(screen.getByText('Not enough space.')).toBeTruthy();
+});
+
+it('a failed engine install keeps the band, with Try again', async () => {
+  answer = { state: 'engine', modelLabel: 'Qwen', percent: 0, minutesLeft: null, message: 'Engine download failed.' };
+  render(strip()); await settle();
+  expect(screen.getByText('Engine download failed.')).toBeTruthy();
+  expect(screen.getByText('Try again')).toBeTruthy();
+});

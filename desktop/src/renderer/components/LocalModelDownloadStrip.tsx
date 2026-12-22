@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { useOnScreen } from '../state/on-screen-context';
 import { Button } from './ui';
+import { plainMessage } from '../utils/ipc-error';
 import { ProgressBar } from './ui/ProgressBar';
 import { StatusStrip } from './ui/StatusStrip';
 import type { SetupDownloadStatus } from '../../shared/first-run-types';
@@ -65,26 +66,35 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     return () => { alive = false; };
   }, [sessionId, readKey, wake]);
 
+  // A refusal (no space, say) is shown: the press must not do nothing.
+  const [refusal, setRefusal] = useState<string | null>(null);
   const resume = useCallback(() => {
-    void window.claude?.firstRun?.resumeLocalDownload?.();
+    setRefusal(null);
+    Promise.resolve(window.claude?.firstRun?.resumeLocalDownload?.())
+      .catch((e: unknown) => setRefusal(plainMessage(e, 'Could not resume the download.')));
   }, []);
 
   if (!status || status.state === 'done') return null;
 
-  if (status.state === 'stopped') {
+  const failedEngine = status.state === 'engine' && !!status.message;
+  if (status.state === 'stopped' || failedEngine) {
+    const why = refusal ?? status.message
+      ?? (status.paused ? 'The download is paused, so this chat can’t answer yet.'
+        : 'Setup closed before the download finished, so this chat can’t answer yet.');
     return (
       <div className="px-2 sm:px-3 pb-1.5">
         <StatusStrip
           tone="warn"
-          detail="Setup closed before the download finished, so this chat can’t answer yet."
-          action={<Button variant="secondary" size="sm" onClick={resume}>Resume download</Button>}
+          detail={why}
+          action={<Button variant="secondary" size="sm" onClick={resume}>{failedEngine ? 'Try again' : 'Resume download'}</Button>}
         >
-          {status.modelLabel} isn’t downloaded yet
+          {status.modelLabel} {failedEngine ? 'can’t run yet' : 'isn’t downloaded yet'}
         </StatusStrip>
       </div>
     );
   }
 
+  const verb = status.state === 'engine' ? `Installing the engine for ${status.modelLabel}` : `Downloading ${status.modelLabel}`;
   const left = status.minutesLeft == null
     ? 'Your assistant can answer once this finishes.'
     : `About ${status.minutesLeft} ${status.minutesLeft === 1 ? 'minute' : 'minutes'} left. Your assistant can answer once this finishes.`;
@@ -93,8 +103,8 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     <div className="px-2 sm:px-3 pb-1.5">
       <StatusStrip tone="busy" detail={left}>
         <span className="flex items-center gap-3">
-          <span className="shrink-0">Downloading {status.modelLabel}</span>
-          <ProgressBar percent={status.percent} showLabel className="flex-1 min-w-0" aria-label={`Downloading ${status.modelLabel}`} />
+          <span className="shrink-0">{verb}</span>
+          <ProgressBar percent={status.percent} showLabel className="flex-1 min-w-0" aria-label={verb} />
         </span>
       </StatusStrip>
     </div>

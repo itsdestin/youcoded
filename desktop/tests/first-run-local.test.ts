@@ -60,7 +60,40 @@ describe('computeSetupDownloadStatus', () => {
       record, otherUsable: false, installed: [], now: 2_000,
       live: { latest: progress({ receivedBytes: GiB }), first: { at: 0, bytes: 0 } },
     });
-    expect(s?.minutesLeft).toBeNull();
+    expect(s).toMatchObject({ minutesLeft: null });
+  });
+
+  const engine = (over: Partial<{ installed: boolean; installing: boolean; percent: number; error: string | null }> = {}) =>
+    ({ installed: true, installing: false, percent: 0, error: null, ...over });
+
+  it('stays until the engine is in, with the reason when its install failed', () => {
+    const done = [row({ status: 'complete' })];
+    expect(computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: done, now: 0, engine: engine({ installed: false, installing: true, percent: 30 }) }))
+      .toEqual({ state: 'engine', modelLabel: 'Qwen3.5 9B', percent: 30, minutesLeft: null });
+    expect(computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: done, now: 0, engine: engine({ installed: false, error: 'No space.' }) }))
+      .toEqual({ state: 'engine', modelLabel: 'Qwen3.5 9B', percent: 0, minutesLeft: null, message: 'No space.' });
+    expect(computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: done, now: 0, engine: engine() })).toMatchObject({ state: 'done' });
+  });
+
+  it('a stopped download says whether it was paused or why it failed', () => {
+    const at = (over: Partial<DownloadProgress>) => computeSetupDownloadStatus({
+      record, otherUsable: false, installed: [row({})], now: 0, live: { latest: progress(over), first: { at: 0, bytes: 0 } },
+    });
+    expect(at({ state: 'cancelled' })).toMatchObject({ state: 'stopped', paused: true });
+    expect(at({ state: 'error', message: 'No space.' })).toMatchObject({ state: 'stopped', message: 'No space.' });
+  });
+
+  it('a deleted setup model ends the band; an unreadable list does not', () => {
+    const cancelled = { latest: progress({ state: 'cancelled' }), first: { at: 0, bytes: 0 } };
+    expect(computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [], now: 0 })).toBe('gone');
+    expect(computeSetupDownloadStatus({ record, otherUsable: false, live: cancelled, installed: [], now: 0 })).toBe('gone');
+    expect(computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: null, now: 0 })).toBeNull();
+  });
+
+  it('another complete local model counts as something that can answer', () => {
+    const other = row({ repo: 'other/repo', status: 'complete' });
+    expect(computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [row({}), other], now: 0, engine: engine() })).toBeNull();
+    expect(computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [row({}), other], now: 0, engine: engine({ installed: false }) })).not.toBeNull();
   });
 
   it('says stopped for a half-downloaded model after a restart (Q-7)', () => {
@@ -70,11 +103,11 @@ describe('computeSetupDownloadStatus', () => {
 
   it('says done once the model is complete', () => {
     const s = computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [row({ status: 'complete' })], now: 0 });
-    expect(s?.state).toBe('done');
+    expect(s).toMatchObject({ state: 'done' });
   });
 
   it('ignores another model downloading', () => {
     const s = computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [row({ repo: 'other/repo' })], now: 0 });
-    expect(s).toEqual({ state: 'downloading', modelLabel: 'Qwen3.5 9B', percent: 0, minutesLeft: null });
+    expect(s).toBe('gone');
   });
 });
