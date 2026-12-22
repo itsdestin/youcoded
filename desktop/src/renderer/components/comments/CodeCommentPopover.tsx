@@ -9,6 +9,7 @@ import { visibleEditorFor } from '../artifact-views/cm/editor-registry';
 interface Props {
   path: string;
   /** Forwarded to `useDocComments`. */
+  projectRoot?: string;
 }
 
 // A document position, not a rect: the box reads its anchor live, so it follows the code on scroll.
