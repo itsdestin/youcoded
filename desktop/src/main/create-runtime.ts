@@ -42,7 +42,7 @@ import { StepGuardSettings } from './harness/step-guard-settings';
 import { ContextSettingsStore } from './harness/context-settings-store';
 import { McpRegistry } from './harness/mcp/mcp-registry';
 import { McpManager } from './harness/mcp/mcp-manager';
-import { createConnection } from './harness/mcp/mcp-client';
+import { McpConnections } from './harness/mcp/mcp-connections';
 import { SearchKeyStore } from './harness/search/search-key-store';
 import { SearchService } from './harness/search/search-service';
 import { SearchChain } from './harness/search/search-chain';
@@ -104,7 +104,7 @@ export interface CreateRuntimeDeps {
 export type RemoteNativeRuntime = Pick<NativeRuntime,
   'nativeHost' | 'agy' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
   | 'searchService' | 'permissionStore' | 'stepGuardSettings' | 'contextSettings' | 'specialistCatalog'
-  | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel'
+  | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel' | 'mcpConnections'
   // sessionState: artifact channels match a session's files to its conversation through the one id map.
   | 'sessionState'
   // records, fills: the phone fills a screen from the record (session:open), holding its pushes meanwhile.
@@ -134,6 +134,8 @@ export interface NativeRuntime {
   chatgptAuth: ChatGptAuth | null;
   providerRegistry: ProviderRegistry;
   openRouterSignIn: OpenRouterSignIn;
+  /** Settings → Connections: what chats' tool connections are made through. */
+  mcpConnections: McpConnections;
   modelCatalog: ModelCatalog;
   claudeAccount: ClaudeAccount;
   searchKeyStore: SearchKeyStore;
@@ -244,7 +246,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // Construction is side-effect-free: servers connect only in acquire(), per session, so an install
   // without mcp.json creates and spawns nothing.
   const mcpRegistry = new McpRegistry(nativeHome, secretsStore);
-  const mcpManager = new McpManager({ registry: mcpRegistry, connectionFactory: createConnection });
+  const mcpConnections = new McpConnections({ registry: mcpRegistry, secrets: secretsStore, openExternal: (url) => platform.openExternal(url) });
+  // Through mcpConnections, so a chat sends the sign-in made on the Connections screen.
+  const mcpManager = new McpManager({ registry: mcpRegistry, connectionFactory: (server) => mcpConnections.connectionFor(server) });
   // One instance for the app: its per-source state lets only a changed folder be re-read.
   const specialistCatalog = new SpecialistCatalog({ home: nativeHome });
   // Accepted-history continuation is profile-private: userData, never the syncable NativeHome.
@@ -550,13 +554,14 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
 
   return {
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
-    chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
+    chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, mcpConnections, modelCatalog, claudeAccount,
     searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
     sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes, sessionState, records, fills, replyAttention, replyScreens,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
       openRouterSignIn.dispose();
+      mcpConnections.dispose();
       offRegistry();
       skillsSync.dispose();
       agyReports.stop();

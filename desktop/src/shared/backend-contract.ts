@@ -4,6 +4,7 @@
 // are type-only, so nothing crosses the process boundary.
 
 import type { VoiceBridge, VoiceVocabularyBridge } from './voice-types';
+import type { McpBridge, McpChannelTypes } from './mcp-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control-types';
 import type { PagesBridge } from './pages-types';
 import type { OfficeBridge } from './office-types';
@@ -475,6 +476,16 @@ export const IPC = {
   CHATGPT_CANCEL_SIGN_IN: 'chatgpt:cancel-sign-in',
   CHATGPT_SIGN_OUT: 'chatgpt:sign-out',
   // Sign in with OpenRouter: status → OpenRouterSignInStatus; sign-in / cancel → boolean or a THROWN sentence.
+  // Tool connections (main/ipc/mcp.ts). Saved keys are never answered back.
+  MCP_LIST: 'mcp:list',
+  MCP_CHECK: 'mcp:check',
+  MCP_SAVE: 'mcp:save',
+  MCP_SET_ENABLED: 'mcp:set-enabled',
+  MCP_REMOVE: 'mcp:remove',
+  MCP_SIGN_IN: 'mcp:sign-in',
+  MCP_CANCEL_SIGN_IN: 'mcp:cancel-sign-in',
+  MCP_SIGN_OUT: 'mcp:sign-out',
+  MCP_SIGN_IN_STATUS: 'mcp:sign-in-status',
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
@@ -821,7 +832,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
 
 /** Every table channel's request and response, read by both the table entry and window.claude, so no side can disagree.
  *  `request` is the ONE object sent (void = none). */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, McpChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1038,6 +1049,7 @@ interface ClaudeApi {
   antigravity: Shared['antigravity'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
   claudeCode: Shared['claudeCode'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
   chatgpt: { supported: boolean; status: () => Promise<import('./chatgpt-types').ChatGptAccountStatus>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
+  mcp: McpBridge;
   openrouter: { supported: boolean; status: () => Promise<any>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
   zoom: { zoomIn: () => Promise<number>; zoomOut: () => Promise<number>; reset: () => Promise<number>; get: () => Promise<number> };
   getPlatform: () => Promise<'darwin' | 'win32' | 'linux' | 'android'>;

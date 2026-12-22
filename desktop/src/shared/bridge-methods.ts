@@ -342,6 +342,18 @@ export function bridgeMethods(wire: BridgeWire) {
       refreshCatalog: () => call('provider:refresh-catalog'),
       agySkillsStatus: () => call('provider:agy-skills-status'),
     },
+    mcp: {
+      list: () => call('mcp:list'),
+      // A first run may download the program, so both waits outlast the ordinary one.
+      check: (id: string) => call('mcp:check', { id }, { timeoutMs: 60_000 }),
+      save: (input: Req<'mcp:save'>) => call('mcp:save', input),
+      setEnabled: (id: string, enabled: boolean) => call('mcp:set-enabled', { id, enabled }),
+      remove: (id: string) => call('mcp:remove', { id }),
+      signIn: (id: string) => call('mcp:sign-in', { id }, { timeoutMs: 2 * 60_000 }),
+      cancelSignIn: () => call('mcp:cancel-sign-in'),
+      signOut: (id: string) => call('mcp:sign-out', { id }),
+      signInStatus: () => call('mcp:sign-in-status'),
+    },
     antigravity: {
       status: (opts?: { refresh?: boolean }): Promise<AgyAccountStatus> => call('antigravity:status', opts),
       // Google's own installer (main/agy/install.ts); a failure is answered, never thrown.
