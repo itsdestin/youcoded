@@ -1,6 +1,6 @@
 // The marketplace's Pages tab: every page other people have published, read from the marketplace's own list.
 // Page install and listing parts stay under components/pages/ (the sharing work owns them); this only mounts them.
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import MarketplaceCard from './MarketplaceCard';
 import MarketplaceGrid from './MarketplaceGrid';
 import { EmptyState, ErrorState, LoadingState } from '../ui';
