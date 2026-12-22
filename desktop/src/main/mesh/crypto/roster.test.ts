@@ -420,24 +420,18 @@ describe('roster state is a function of the SET of entries (convergence by const
     return out;
   }
   const digest = (v: RosterVerifier): string => JSON.stringify({ act: v.active().map((d) => `${hex(d.deviceId)}:${d.name}`).sort(), rem: [...v.removed].sort(), voided: [...v.voided].sort() });
-  it('any causal order, with repeats, gives the same state, for both mutual-removal rules', () => {
-    for (const rule of ['both', 'first-admitted'] as const) {
-      const ref = digest(verifyRosterLog(causalShuffle(1), rule));
-      for (let seed = 2; seed < 40; seed++) {
-        const v = new RosterVerifier(rule);
-        for (const e of causalShuffle(seed)) v.add(e);
-        expect(digest(v), `${rule} seed ${seed}`).toBe(ref);
-      }
+  it('any causal order, with repeats, gives the same state', () => {
+    const ref = digest(verifyRosterLog(causalShuffle(1)));
+    for (let seed = 2; seed < 40; seed++) {
+      const v = new RosterVerifier();
+      for (const e of causalShuffle(seed)) v.add(e);
+      expect(digest(v), `seed ${seed}`).toBe(ref);
     }
   });
-  it('mutual removal: the legacy both-out rule puts both out; the DEFAULT (first-admitted) leaves exactly the earlier-admitted device', () => {
-    const both = verifyRosterLog([g, addB, addC, rBA, rAB], 'both');
-    expect(both.removed.has(hex(A.deviceId)) && both.removed.has(hex(B.deviceId))).toBe(true);
-    const first = verifyRosterLog([g, addB, addC, rBA, rAB], 'first-admitted');
-    expect(first.removed.has(hex(B.deviceId))).toBe(true);
-    expect(first.removed.has(hex(A.deviceId))).toBe(false);
-    const dflt = verifyRosterLog([g, addB, addC, rBA, rAB]);
-    expect(dflt.removed.has(hex(B.deviceId)) && !dflt.removed.has(hex(A.deviceId))).toBe(true);
+  it('mutual removal leaves exactly the earlier-admitted device', () => {
+    const v = verifyRosterLog([g, addB, addC, rBA, rAB]);
+    expect(v.removed.has(hex(B.deviceId))).toBe(true);
+    expect(v.removed.has(hex(A.deviceId))).toBe(false);
   });
   it('a ghost admitted by a member at the moment it is removed is not a member', () => {
     const v = verifyRosterLog([g, addB, addC, ghost, rAC]);

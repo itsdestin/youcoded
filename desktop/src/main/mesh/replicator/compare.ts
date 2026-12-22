@@ -13,8 +13,8 @@ export interface HeadView {
   state: AdvertisedState;
 }
 
-/** What I know about my own chain at THEIR count: a value, null (I have fewer lines), or 'unknown' (the value was evicted with its index, so no comparison is possible there). */
-export type MineAtTheirs = string | null | 'unknown';
+/** What I know about my own chain at THEIR count: a value, or null (I have fewer lines). */
+export type MineAtTheirs = string | null;
 
 export type Verdict =
   | { do: 'in-sync' }
@@ -25,9 +25,7 @@ export type Verdict =
   /** Same history cannot be shown: same count with another value, or a prefix that does not match. Never settled by length. */
   | { do: 'diverged' }
   /** They say they cannot serve (refilling or damaged). Ignore their lines and acks; they may still need mine. */
-  | { do: 'ignore-theirs'; theyNeedMe: boolean }
-  /** I can not compare at their count (evicted): nothing to do until a later head or a restore. */
-  | { do: 'cannot-compare' };
+  | { do: 'ignore-theirs'; theyNeedMe: boolean };
 
 export function compareHeads(mine: HeadView, theirs: HeadView, mineAtTheirs: MineAtTheirs): Verdict {
   // A refilling or damaged peer advertises the point it can still vouch for; its acks and lines are worth nothing until it says `ok`.
@@ -36,8 +34,7 @@ export function compareHeads(mine: HeadView, theirs: HeadView, mineAtTheirs: Min
   if (mine.state !== 'ok') return theirs.lines > mine.lines ? { do: 'pull' } : { do: 'in-sync' };
   if (theirs.lines === mine.lines) return theirs.hash === mine.hash ? { do: 'in-sync' } : { do: 'diverged' };
   if (theirs.lines > mine.lines) return { do: 'pull' };
-  // They are shorter: I can say whether they are a prefix of me, only if I still have my chain value at their count.
-  if (mineAtTheirs === 'unknown') return { do: 'cannot-compare' };
+  // They are shorter: I can say whether they are a prefix of me, from my chain value at their count.
   if (mineAtTheirs === null) return { do: 'diverged' }; // cannot happen with theirs.lines < mine.lines unless my store disagrees with itself: loud, not quiet
   return mineAtTheirs === theirs.hash ? { do: 'wait-for-want' } : { do: 'diverged' };
 }

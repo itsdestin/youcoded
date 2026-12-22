@@ -16,14 +16,14 @@
 //  * P5 (the clock) is a source check (decide never reads `at`), since changing `at` changes entry ids.
 //  * Every T12b device duty and rule is ON (the prototype's FIXED profile); the LITERAL profile and the ablation switches are gone.
 import { createHash } from 'node:crypto';
-import { identityFromSecrets, type DeviceIdentity } from '../crypto/identity';
-import { RosterVerifier, makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, signEntry, type SignedEntry } from '../crypto/roster';
-import { MeshCryptoError } from '../crypto/errors';
-import { encodeEntry } from '../crypto/roster';
-import { makeEntry, readStored, type NewEntry } from './entries';
-import { decide as realDecide, rootVersionId, tailVersionId, type DecideRoster } from './decide';
-import type { ParsedEntry } from './fold';
-import { makeHeld, rosterView } from './roster-view';
+import { identityFromSecrets, type DeviceIdentity } from '../../../../src/main/mesh/crypto/identity';
+import { RosterVerifier, makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, signEntry, type SignedEntry } from '../../../../src/main/mesh/crypto/roster';
+import { MeshCryptoError } from '../../../../src/main/mesh/crypto/errors';
+import { encodeEntry } from '../../../../src/main/mesh/crypto/roster';
+import { makeEntry, readStored, type NewEntry } from '../../../../src/main/mesh/control/entries';
+import { decide as realDecide, rootVersionId, tailVersionId, type DecideRoster } from '../../../../src/main/mesh/control/decide';
+import type { ParsedEntry } from '../../../../src/main/mesh/control/fold';
+import { makeHeld, rosterView } from '../../../../src/main/mesh/control/roster-view';
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 const sk = (o: unknown): unknown => Array.isArray(o) ? o.map(sk) : (o && typeof o === 'object') ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, sk((o as any)[k])])) : o;
@@ -111,7 +111,7 @@ function rosterState(w: any, d: any): { verifier: RosterVerifier; list: SignedEn
   const ents = [...d.pool.values()].filter(isRoster).sort((a: any, b: any) => (a.id < b.id ? -1 : 1));
   const key = ents.map((e: any) => e.id).join(',');
   const hit = w.rcache.get(key); if (hit) return hit;
-  const verifier = new RosterVerifier('first-admitted');
+  const verifier = new RosterVerifier();
   const list: SignedEntry[] = []; const held = new Set<string>();
   let pending = ents.slice();
   for (let progress = true; progress && pending.length;) {

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { InjectedCrash } from '../../src/main/mesh/store/fault-fs';
+import { InjectedCrash } from './support/store/fault-fs';
 import { MeshKeyStore, insecureTestSealer } from '../../src/main/mesh/keystore';
 import { JoinWorld, until } from './join-world';
 

@@ -6,12 +6,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { ChatStore, type EvictionProof, type ProofVerifier } from './store';
+import { ChatStore } from './store';
 import { StoreError } from './errors';
 import { REC, recPos } from './records';
-import { cc, nl, ccConversation, nativeConversation } from './fixtures';
-import { CHAT, V, openWith, refChains, tmpRoot, listFiles } from './testkit';
-import { FaultFs } from './fault-fs';
+import { cc, nl, ccConversation, nativeConversation } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, openWith, refChains, tmpRoot, listFiles } from '../../../../tests/mesh/support/store/testkit';
+import { FaultFs } from '../../../../tests/mesh/support/store/fault-fs';
 import { encodeSide } from './sidefile';
 import { analyseLine, initialReplyState, replyEndStep } from './classify';
 import { defaultChainSeeds, hex } from './chain';
@@ -297,61 +297,6 @@ describe('H3: body bytes are checked against the chain', () => {
   });
 });
 
-// ---------------------------------------------------------------------------------------------- H4
-describe('H4: an eviction proof cannot be self-asserted', () => {
-  const ack = (holder: string, through: number, hash: string, version = vhex) => ({ holder, version, lines: through, hash, signature: 'sig' });
-  const proof = (through: number, hash: string, holders = ['dev-a']): EvictionProof => ({ kind: 'holders-confirmed', version: vhex, through, hash, acks: holders.map((h) => ack(h, through, hash)) });
-
-  it('the default store refuses every proof, including a fake holder plus the store\'s own hashAt', async () => {
-    const s = await openWith(t.dir); await s.append(V(1), 0, 0, rows(6));
-    const own = (await s.hashAt(V(1), 0, 4))!;
-    await rejects(s.evictBody(V(1), proof(4, own, ['nobody'])), 'bad-proof');
-    expect((await s.head(V(1))).evictedLines).toBe(0);
-    await s.close();
-  });
-
-  it('a supplied verifier decides; the store also checks the proof is bound to this version, line count and chain value', async () => {
-    const seen: string[] = [];
-    const verifier: ProofVerifier = (p, ctx) => { seen.push(`${ctx.version.slice(0, 4)}:${ctx.lines}`); return p.acks.every((a) => a.signature === 'sig'); };
-    const s = await openWith(t.dir, V(1), { proofVerifier: verifier }); await s.append(V(1), 0, 0, rows(8));
-    const h4 = (await s.hashAt(V(1), 0, 4))!; const h5 = (await s.hashAt(V(1), 0, 5))!;
-    const good = proof(4, h4);
-    for (const bad of [
-      { ...good, acks: [ack('dev-a', 4, h4, 'aa')] },                  // ack for another version
-      { ...good, acks: [ack('dev-a', 3, h4)] },                         // ack for another line count
-      { ...good, acks: [ack('dev-a', 4, h5)] },                         // ack for another chain value
-      { ...good, acks: [] },
-      { ...good, acks: [ack('a', 4, h4), ack('a', 4, h4)] },            // same holder twice
-      { ...good, version: 'aa' },
-    ]) await rejects(s.evictBody(V(1), bad as EvictionProof), 'bad-proof');
-    expect(seen).toEqual([]);                                           // the verifier is only asked about well-bound proofs
-    expect((await s.evictBody(V(1), good)).evictedLines).toBe(4);
-    expect(seen).toEqual([`${vhex.slice(0, 4)}:4`]);
-    expect(fs.existsSync(path.join(vdir(t.dir), 'evicted.json'))).toBe(false);   // review 5: the eviction record is the checkpoint's alone
-    await s.close();
-  });
-
-  it('a verifier that answers anything but true, or throws, refuses', async () => {
-    for (const v of [(() => 1) as unknown as ProofVerifier, (() => 'yes') as unknown as ProofVerifier, (() => { throw new Error('boom'); }) as ProofVerifier, (() => Promise.resolve(false)) as ProofVerifier]) {
-      const t2 = await tmpRoot();
-      try {
-        const s = await openWith(t2.dir, V(1), { proofVerifier: v }); await s.append(V(1), 0, 0, rows(4));
-        await rejects(s.evictBody(V(1), proof(3, (await s.hashAt(V(1), 0, 3))!)), 'bad-proof');
-        await s.close();
-      } finally { await t2.cleanup(); }
-    }
-  });
-
-  it('eviction refuses to drop a copy whose bytes no longer match the chain', async () => {
-    const L = rows(12); await build(t.dir, L);
-    flip(path.join(vdir(t.dir), 'body-0000000000000000.bin'), 30);
-    const s = await ChatStore.open(t.dir, { proofVerifier: () => true });
-    const h = (await s.hashAt(V(1), 0, 6))!;
-    await rejects(s.evictBody(V(1), proof(6, h)), 'corrupt');
-    await s.close();
-  });
-});
-
 // ---------------------------------------------------------------------------------------------- M1
 describe('M1: adapter detects a same-size edit in the middle of a big file (rolling scrub)', () => {
   const seeds = defaultChainSeeds({ chatId: 'm1', version: new Uint8Array(), segment: 0 });
@@ -440,14 +385,14 @@ describe('M3: control log', () => {
     flip(path.join(dir, 'log.bin'), firstLen + 20);               // inside record 2's payload
     const after = fs.readFileSync(path.join(dir, 'log.bin'));
     const s2 = await ChatStore.open(t.dir);
-    expect((await s2.controlLog(CHAT)).map((e) => e.id)).toEqual([e1.id, e3.id]);
+    expect((await s2.controlLog(CHAT)).map((e: any) => e.id)).toEqual([e1.id, e3.id]);
     const dmg = await s2.controlDamage(CHAT);
     expect(dmg).toHaveLength(1); expect(dmg[0].offset).toBe(firstLen); expect(dmg[0].why).toContain('checksum');
     expect(fs.readFileSync(path.join(dir, 'log.bin')).equals(after)).toBe(true);
     // appends still work, and e2's loss is recoverable: re-appending it (from a peer) is stored again
     expect(await s2.appendControl(mk(4, [e3.id]))).toBe('ok');
     expect(await s2.appendControl(e2)).toBe('ok');
-    expect((await s2.controlLog(CHAT)).map((e) => e.id).sort()).toEqual([e1.id, e2.id, e3.id, mk(4).id].sort());
+    expect((await s2.controlLog(CHAT)).map((e: any) => e.id).sort()).toEqual([e1.id, e2.id, e3.id, mk(4).id].sort());
     await s2.close();
     const s3 = await ChatStore.open(t.dir);                      // and it all survives a reopen
     expect((await s3.controlLog(CHAT)).length).toBe(4);
@@ -466,7 +411,7 @@ describe('M3: control log', () => {
     b[pos + 4 + 1] ^= 0x40;                                      // a bit in its length field
     fs.writeFileSync(lp, b);
     const s2 = await ChatStore.open(t.dir);
-    expect((await s2.controlLog(CHAT)).map((e) => e.id)).toEqual(es.filter((_, i) => i !== 2).map((e) => e.id));
+    expect((await s2.controlLog(CHAT)).map((e: any) => e.id)).toEqual(es.filter((_, i) => i !== 2).map((e) => e.id));
     expect((await s2.controlDamage(CHAT)).length).toBe(1);
     expect(fs.readdirSync(logDir()).filter((n) => n.startsWith('torn-'))).toEqual([]);   // nothing was cut away
     expect(fs.readFileSync(lp).equals(b)).toBe(true);
@@ -479,7 +424,7 @@ describe('M3: control log', () => {
     const dir = path.join(t.dir, 'control', createHash('sha256').update(CHAT).digest('hex'));
     const lp = path.join(dir, 'log.bin'); fs.truncateSync(lp, fs.statSync(lp).size - 3);
     const s2 = await ChatStore.open(t.dir);
-    expect((await s2.controlLog(CHAT)).map((e) => e.id)).toEqual([e1.id]);
+    expect((await s2.controlLog(CHAT)).map((e: any) => e.id)).toEqual([e1.id]);
     expect(fs.readdirSync(dir).some((n) => n.startsWith('torn-'))).toBe(true);
     await s2.close();
   });
@@ -500,36 +445,6 @@ describe('M3: control log', () => {
     for (let i = 0; i < 5; i++) expect(await s.appendControl(mk(10 + i, [missing]))).toBe('parked');
     await rejects(s.appendControl(mk(99, [missing])), 'parked-full');
     expect(await s.appendControl(mk(10, [missing]))).toBe('parked'); // an already-parked entry again is fine
-    await s.close();
-  });
-});
-
-// ---------------------------------------------------------------------------------------------- M4
-describe('M4: parked appends are bounded', () => {
-  it('thousands of parks stay fast (no per-park rescan of every parked file) and past the cap are refused loudly', async () => {
-    const s = await openWith(t.dir, V(1), { maxParkedFiles: 1500 });
-    const cpu0 = process.cpuUsage();
-    for (let i = 0; i < 1500; i++) expect(await s.append(V(1), 0, 10 + i, [nl({ type: 'user', i })])).toBe('parked');
-    const cpuSecs = (process.cpuUsage(cpu0).user + process.cpuUsage(cpu0).system) / 1e6; // CPU time, not wall clock (test-suite rules); the old per-park rescan took ~28 s for the second thousand
-    await rejects(s.append(V(1), 0, 99999, [nl({ type: 'user', i: 'x' })]), 'parked-full');
-    expect(cpuSecs).toBeLessThan(25);
-    expect(await s.append(V(1), 0, 10, [nl({ type: 'user', i: 0 })])).toBe('parked'); // the same park again
-    await s.close();
-  }, 60_000);
-
-  it('a line number absurdly far past the head is refused, not parked', async () => {
-    const s = await openWith(t.dir);
-    await rejects(s.append(V(1), 0, 2 ** 40, [cc.user('x')]), 'bad-argument');
-    await s.close();
-  });
-
-  it('parked lines still apply in order when the gap fills (file naming holds past 12 digits)', async () => {
-    const L = rows(6);
-    const s = await openWith(t.dir, V(1), { maxParkGap: 2 ** 41 });
-    expect(await s.append(V(1), 0, 3, L.slice(3))).toBe('parked');
-    expect(await s.append(V(1), 0, 2 ** 40, [cc.user('far')])).toBe('parked');
-    expect(await s.append(V(1), 0, 0, L.slice(0, 3))).toBe('ok');
-    expect((await s.head(V(1))).lines).toBe(6);
     await s.close();
   });
 });
@@ -631,7 +546,7 @@ describe('L2/L4/L5/L6/L8/L9', () => {
     let thrown = false; let p: Promise<unknown> | undefined;
     try { p = s.append(V(1), 0, 0, [Buffer.from('no newline')]); } catch { thrown = true; }
     expect(thrown).toBe(false); await rejects(p!, 'bad-line');
-    for (const f of [() => s.putExtra('00'.repeat(32), Buffer.from('x')), () => s.hasExtra('../x'), () => s.restoreBody(V(1), [Buffer.from('x')]), () => s.forkVersion(V(1), -1, V(2)), () => s.forkVersion(V(1), 0, Buffer.alloc(0)), () => s.evictBody(V(1), undefined as any)]) {
+    for (const f of [() => s.putExtra('00'.repeat(32), Buffer.from('x')), () => s.hasExtra('../x'), () => s.forkVersion(V(1), -1, V(2)), () => s.forkVersion(V(1), 0, Buffer.alloc(0))]) {
       let sync = false; let q: Promise<unknown> | undefined;
       try { q = f(); } catch { sync = true; }
       expect(sync).toBe(false); await expect(q).rejects.toBeInstanceOf(StoreError);
@@ -647,19 +562,6 @@ describe('L2/L4/L5/L6/L8/L9', () => {
     await expect((async () => { for await (const _ of s.conversationLines(V(1), -3)) { void _; } })()).rejects.toMatchObject({ code: 'bad-argument' });
     await s.close();
   });
-
-  it('L5: restoreBody verifies the supplied lines even when the first body chunk survived', async () => {
-    const L = rows(10);
-    const s = await openWith(t.dir, V(1), { proofVerifier: () => true }); await s.append(V(1), 0, 0, L);
-    const h = (await s.hashAt(V(1), 0, 4))!;
-    await s.evictBody(V(1), { kind: 'holders-confirmed', version: vhex, through: 4, hash: h, acks: [{ holder: 'd', version: vhex, lines: 4, hash: h, signature: 's' }] });
-    const wrong = L.map((l, i) => (i === 2 ? cc.user('forged') : l));
-    await rejects(s.restoreBody(V(1), wrong), 'bad-argument');
-    expect((await s.head(V(1))).evictedLines).toBe(4);
-    expect((await s.restoreBody(V(1), L)).restoredLines).toBe(10);
-    await s.close();
-  });
-
 
   it('L8: one append call above the size cap is refused with a typed error before anything is buffered', async () => {
     const s = await openWith(t.dir, V(1), { maxAppendBytes: 1000 });
@@ -716,7 +618,6 @@ describe('durability of acknowledged results under power loss (new directories, 
     const c1b = Buffer.from('c1'); const c2b = Buffer.from('c2');
     const run = async (s: ChatStore, p: Record<string, boolean>) => {
       await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' }); p.reg = true;
-      expect(await s.append(V(1), 0, 8, L.slice(8))).toBe('parked'); p.parked = true;
       expect(await s.append(V(1), 0, 0, L.slice(0, 5))).toBe('ok'); p.five = true;
       expect((await s.forkVersion(V(1), 3, V(2))).lines).toBe(3); p.tail = true;
       await s.putExtra(eh, body); p.extra = true;
@@ -737,12 +638,11 @@ describe('durability of acknowledged results under power loss (new directories, 
         if (p.reg) {
           const h = await s2.head(V(1));
           if (p.five) expect(h.lines, where).toBeGreaterThanOrEqual(3);
-          if (p.parked && !p.five) expect((await listFiles(r.dir)).some((x) => x.endsWith('.park')), where).toBe(true);
           if (p.tail) expect((await s2.head(V(2))).lines, where).toBe(3);
         }
         if (p.extra) expect(await s2.hasExtra(eh), where).toBe(true);
-        if (p.c1) expect((await s2.controlLog(CHAT)).map((e) => e.id), where).toEqual([idOf(c1b)]);
-        if (p.c2) expect((await s2.parkedControl(CHAT)).map((e) => e.id), where).toEqual([idOf(c2b)]);
+        if (p.c1) expect((await s2.controlLog(CHAT)).map((e: any) => e.id), where).toEqual([idOf(c1b)]);
+        if (p.c2) expect((await (s2 as any).control.parked(CHAT)).map((e: any) => e.id), where).toEqual([idOf(c2b)]);
         await s2.close();
       } finally { await r.cleanup(); }
     }

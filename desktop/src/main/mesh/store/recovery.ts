@@ -3,7 +3,7 @@
 // aside (torn/) instead of deleting them. Pure helpers over the Fs door; they hold no store state.
 import * as nodePath from 'node:path';
 import { writeFileAtomic, mkdirDurable, type Fs, type FileLike } from './fsio';
-import { readCheckpoint, writeCheckpoint, CHECKPOINT_FILE, type Boundary } from './checkpoint';
+import { readCheckpoint, writeCheckpoint, CHECKPOINT_FILE } from './checkpoint';
 import { writeSideFor } from './sidefile';
 import { setMarks, type PartialMark } from './marks';
 import { StoreError } from './errors';
@@ -224,17 +224,9 @@ export class BodyTools {
     // WHY the lenient layout (review 4): a crash in the middle of a cut leaves a truncated chunk next to chunk files that were about to be removed, a hole beyond the
     // lines the rebuild needs. Only a hole INSIDE the lines it has to read matters, and the cursor below reports exactly that (Damaged); the strict check refused the whole version.
     const layout = await this.layout(dir);
-    // eviction: the CHECKPOINT's record of it (hint) is the only candidate, and only when a prefix of valid records ends exactly there. WHY not "the first chunk file's
-    // start" any more (review 4, F4): a deleted first chunk looks exactly like an eviction, and must be reported as damage, never relabelled as one.
-    const candidates: { lines: number | null; bytes: number }[] = [];
     const ckpt = await readCheckpoint(this.fs, dir);
-    // the checkpoint's record of the eviction is the only candidate; its boundary state (review 5, F4) lets the prefix be synthesized when no copy of the prefix records survives
-    if (ckpt && ckpt.evLines > 0) candidates.push({ lines: ckpt.evLines, bytes: ckpt.evBytes });
     // a stale-conversation-chain bit in the checkpoint's stamp (replaces stale-conv.json)
     const convStale = ckpt !== null && ckpt.stamp === ((stamp ^ 0x80000000) >>> 0);
-    // The checkpoint's record can be STALE (an older copy, written before a restore): when the bodies it says are gone are in fact there (a chunk file starts at 0), the
-    // prefix records can be derived from them like any others, so a prefix nothing else supplies is not a reason to quarantine.
-    let ev: { lines: number | null; bytes: number } = { lines: 0, bytes: 0 };
     const oldPath = nodePath.join(dir, 'index.bin');
     const tmpPath = nodePath.join(dir, 'index.rebuild');
     const hadOld = await this.fs.exists(oldPath);
@@ -267,7 +259,7 @@ export class BodyTools {
           let buf = r.cache.get(first);
           if (!buf) { r.cache.clear(); buf = await r.f.read(recPos(first), Math.min(1024, r.slots - first) * REC); r.cache.set(first, buf); }
           const d = decodeRecord(buf, (slot - first) * REC);
-          if (d && !d.standIn) return { rec: d, ref: r, raw: buf.subarray((slot - first) * REC, (slot - first + 1) * REC) };
+          if (d) return { rec: d, ref: r, raw: buf.subarray((slot - first) * REC, (slot - first + 1) * REC) };
         }
         return null;
       };
@@ -275,69 +267,28 @@ export class BodyTools {
       let lastValid = -1;
       for (const r of refs) for (let first = 0; first < r.slots; first += 1024) {
         const buf = await r.f.read(recPos(first), Math.min(1024, r.slots - first) * REC);
-        for (let i = Math.min(1024, r.slots - first) - 1; i >= 0; i--) { const d = decodeRecord(buf, i * REC); if (d && !d.standIn) { lastValid = Math.max(lastValid, first + i); break; } }
+        for (let i = Math.min(1024, r.slots - first) - 1; i >= 0; i--) { const d = decodeRecord(buf, i * REC); if (d) { lastValid = Math.max(lastValid, first + i); break; } }
       }
       // WHY before the scratch file exists: refusing needs no free space, so a version nothing can vouch for is quarantined (typed `damaged`) even on a full disk
-      if (lastValid < 0 && !ckpt && !candidates.length && (await this.countWholeLines(dir, 0)) > 0) throw new Damaged('nothing stored vouches for the body (no valid index record and no checkpoint): refusing to accept it');
+      if (lastValid < 0 && !ckpt && (await this.countWholeLines(dir, 0)) > 0) throw new Damaged('nothing stored vouches for the body (no valid index record and no checkpoint): refusing to accept it');
       const nf = await open(tmpPath, true);
       // DESTRUCTIVE-OK(scratch): index.rebuild is a scratch file derived from the body and the old index; it is never the only copy of anything
       await nf.truncate(0);
       await nf.write(indexHeader(stamp, myTag), 0);
-      let start: BatchState = { count: 0, h: Buffer.from(seeds.raw), c: Buffer.from(seeds.conversation), convCount: 0, off: 0, rs: initialReplyState() };
-      let staleOut = false;
-      let prefixBuf: Buffer | null = null;
-      let evLines = 0; let synthesized = false;
-      if (candidates.length) {
-        // evicted bodies cannot be re-derived: their records come from the first copy of the index that has them all intact
-        let src: Ref | null = null;
-        for (const cand of candidates) {
-          for (const r of refs) {
-            const buf = await r.f.read(recPos(0), Math.min(cand.lines ?? r.slots, r.slots) * REC);
-            let n = 0; let prevEnd = 0; let found = false;
-            for (; (n + 1) * REC <= buf.length; n++) {
-              const d = decodeRecord(buf, n * REC);
-              if (!d || d.offset !== prevEnd) break;
-              prevEnd = d.offset + d.len;
-              if (cand.lines === null ? prevEnd === cand.bytes : n + 1 === cand.lines) { n++; found = prevEnd === cand.bytes; break; }
-            }
-            if (found) { src = r; prefixBuf = buf.subarray(0, n * REC); evLines = n; ev = cand; break; }
-          }
-          if (src) break;
-        }
-        if (!src || !prefixBuf) {
-          if (layout.chunks.length > 0 && layout.chunks[0] === 0) { ev = { lines: 0, bytes: 0 }; evLines = 0; }   // derived from the bodies below; the rebuilt checkpoint forgets the stale eviction record
-          else if (ckpt && ckpt.boundary && ckpt.evBytes < 0xffffffff) {
-            // WHY (review 5, F4): no copy of the evicted lines' index records survives (one deleted index.bin after an eviction). The checkpoint kept the chain state AT the boundary, so the
-            // KEPT lines can be re-derived from their bodies and confirmed against the checkpoint's head. The evicted lines' own chain values are gone for good (peers hold the lines): the
-            // slots before the boundary are zeros and slot evLines-1 is a stand-in carrying the boundary (`lostRecs` in the new checkpoint says so); nothing kept is hidden.
-            const bd = ckpt.boundary;
-            prefixBuf = Buffer.alloc(ckpt.evLines * REC);
-            encodeRecord({ offset: ckpt.evBytes - 1, len: 1, conversation: false, fact: false, standIn: true, kind: 'bookkeeping', confirms: NONE, candN: bd.candN < 0 ? NONE : bd.candN, candId: bd.candId, convCount: bd.convCount, h: bd.h, c: bd.c }, prefixBuf, (ckpt.evLines - 1) * REC);
-            evLines = ckpt.evLines; ev = candidates[0]; synthesized = true;
-            staleOut = ckpt.stamp !== stamp;
-            await nf.write(prefixBuf, recPos(0));
-            start = { count: evLines, h: Buffer.from(bd.h), c: Buffer.from(bd.c), convCount: bd.convCount, off: ckpt.evBytes, rs: { cand: bd.candN < 0 ? null : { n: bd.candN, id: bd.candId } } };
-          } else throw new Damaged('the index records of the evicted lines are damaged and no other copy of them exists');
-        } else {
-          staleOut = src.mode === 'changed';
-          await nf.write(prefixBuf, recPos(0));
-          const lr = decodeRecord(prefixBuf, (evLines - 1) * REC)!;
-          start = { count: evLines, h: lr.h, c: lr.c, convCount: lr.convCount, off: lr.offset + lr.len, rs: { cand: lr.candN === NONE ? null : { n: lr.candN, id: lr.candId } } };
-        }
-      }
-      let include = Math.max(lastValid + 1, ckpt ? ckpt.count : 0, evLines);
+      const start: BatchState = { count: 0, h: Buffer.from(seeds.raw), c: Buffer.from(seeds.conversation), convCount: 0, off: 0, rs: initialReplyState() };
+      let include = Math.max(lastValid + 1, ckpt ? ckpt.count : 0);
       const cursor = new BodyCursor(this.fs, dir, layout, handles);
       const s: BatchState = { ...start };
       const sum: SumFacts = { title: null, model: null, cwd: null };
       let gapStart = -1;                 // first slot of the current run of derived-only records, or -1
       let firstBad: number | null = null;
-      let convStaleNow = staleOut;
+      let convStaleNow = false;
       let pos = start.off;
-      let stopAt = include;              // slots [evLines, stopAt) end up in the new index
+      let stopAt = include;              // slots [0, stopAt) end up in the new index
       let ambiguous = false;
-      const out: Buffer[] = []; let outFrom = evLines;
+      const out: Buffer[] = []; let outFrom = 0;
       const flush = async (to: number) => { if (out.length) { await nf.write(Buffer.concat(out), recPos(outFrom)); out.length = 0; } outFrom = to; };
-      for (let i = evLines; i < include; i++) {
+      for (let i = 0; i < include; i++) {
         const o = await refRec(i);
         let line: Buffer | null;
         if (o) {
@@ -421,7 +372,7 @@ export class BodyTools {
         if (ckpt && ckpt.count === count + partial.lost) partial.endHash = hex(ckpt.h).slice(0, 16);
       }
       else if (!ckpt && surplusLines > 0) {
-        if (count === evLines && count === 0) throw new Damaged('nothing stored vouches for the body (no valid index record and no checkpoint): refusing to accept it');
+        if (count === 0) throw new Damaged('nothing stored vouches for the body (no valid index record and no checkpoint): refusing to accept it');
         partial = { fromLine: count, lost: surplusLines };
       }
       const ckStamp = convStaleNow ? (stamp ^ 0x80000000) >>> 0 : stamp;   // a stamp that never equals the real one: its `c` is not comparable
@@ -451,12 +402,8 @@ export class BodyTools {
         }
         await setMarks(this.fs, dir, { partial }); // DESTRUCTIVE-OK(hint): marks lines as set aside; replaces an older marker of the same kind
       }
-      const evBytesOut = evLines > 0 ? ev.bytes : 0;
-      // the boundary is read back from the new index (a real record or the stand-in), so the checkpoint and the index agree by construction
-      let boundary: Boundary | null = null;
-      if (evLines > 0) { const br = await this.recFromFile(nf, evLines - 1); if (br) boundary = { h: Buffer.from(br.h), c: Buffer.from(br.c), convCount: br.convCount, candN: br.candN, candId: br.candId }; }
       // DESTRUCTIVE-OK(verified-record): the new statement is the chain value of a verified record; an older, higher statement was copied to torn/ above whenever it is being lowered
-      await writeCheckpoint(this.fs, dir, { count, stamp: ckStamp, evLines: boundary ? evLines : 0, evBytes: boundary ? evBytesOut : 0, boundary, lostRecs: boundary && synthesized ? evLines : 0, staleBad: convStaleNow ? firstBad : null, h: lastRec ? lastRec.h : Buffer.from(seeds.raw), c: lastRec ? lastRec.c : Buffer.from(seeds.conversation) });
+      await writeCheckpoint(this.fs, dir, { count, stamp: ckStamp, staleBad: convStaleNow ? firstBad : null, h: lastRec ? lastRec.h : Buffer.from(seeds.raw), c: lastRec ? lastRec.c : Buffer.from(seeds.conversation) });
       await finishSwap();
       // scrub.json: the old mark described the old index. Point the scrub at the first bad line so the next open reports it at once.
       await writeSideFor(this.fs, nodePath.join(dir, 'scrub.json'), { role: 'scrub', key: keyOfDir(dir) }, { lines: firstBad ?? 0, passEnd: count }); // DESTRUCTIVE-OK(hint): a progress hint
@@ -476,12 +423,12 @@ export class BodyTools {
    * and loadOnce decides, from the checkpoint, whether the body lines after it were acknowledged. `tailDamaged` says there was such a region.
    * When the cut cannot be made (the keep-area is full or the disk is full) the index file is left alone and `tailDeferred` says so.
    */
-  async settleIndex(dir: string, ev: { lines: number; bytes: number }, layout: { chunks: number[]; phys: number }, stamp: number, lostRecs = 0): Promise<{ count: number; last: Rec | null; tailDamaged: boolean; tailDeferred: boolean; needsInit?: boolean }> {
+  async settleIndex(dir: string, layout: { chunks: number[]; phys: number }, stamp: number): Promise<{ count: number; last: Rec | null; tailDamaged: boolean; tailDeferred: boolean; needsInit?: boolean }> {
     const ip = nodePath.join(dir, 'index.bin');
-    const hasBodies = layout.chunks.length > 0 && layout.phys > ev.bytes;
+    const hasBodies = layout.chunks.length > 0 && layout.phys > 0;
     const none = { count: 0, last: null, tailDamaged: false, tailDeferred: false };
     if (!(await this.fs.exists(ip))) {
-      if (!hasBodies && ev.lines === 0) {
+      if (!hasBodies) {
         // WHY tolerate a full disk (N5): a version that was registered but never written to is empty, and "empty" can be served
         // without creating its index file; the file is created by the first append (which is then refused, typed, while the disk is full)
         try { await this.ensureIndex(dir, stamp); } catch (e) { if (!isDiskFull(e)) throw e; return { ...none, needsInit: true }; }
@@ -493,8 +440,8 @@ export class BodyTools {
     try {
       const size = await f.size();
       if (size < HDR) {
-        if (!hasBodies && ev.lines === 0) {
-          // DESTRUCTIVE-OK(scratch): a file shorter than its own header holds no record; with no bodies and nothing evicted there is nothing it could describe
+        if (!hasBodies) {
+          // DESTRUCTIVE-OK(scratch): a file shorter than its own header holds no record; with no bodies there is nothing it could describe
           try { await f.truncate(0); await f.write(indexHeader(stamp, tagOfDir(dir)), 0); await f.sync(); } catch (e) { if (!isDiskFull(e)) throw e; return { ...none, needsInit: true }; }
           return none;
         }
@@ -508,12 +455,9 @@ export class BodyTools {
       if (headerStamp(hdr) !== stamp) throw new NeedsRebuild('classifier stamp changed');
       let count = Math.floor((size - HDR) / REC);
       const partial = size - HDR - count * REC;
-      // WHY (review 5, fuzz seed 27188): an index shorter than the stand-in record the checkpoint says it holds (an older copy) cannot be walked from there: re-derive it
-      if (lostRecs > 0 && count < lostRecs) throw new NeedsRebuild('the index is shorter than the evicted prefix the checkpoint describes');
       // Verify only the window a crash could have damaged (the last VERIFY_WINDOW records); the rolling
       // scrub (scrubSome) walks the older part a bounded amount per open.
-      // WHY the lostRecs floor (review 5, F4): the slots before the stand-in record hold no real record by design; they are not damage
-      const from = Math.max(0, count - VERIFY_WINDOW, lostRecs > 0 ? lostRecs - 1 : 0);
+      const from = Math.max(0, count - VERIFY_WINDOW);
       const buf = await f.read(recPos(from), (count - from) * REC);
       let good = 0; let prev: Rec | null = null;
       for (; good < count - from; good++) {

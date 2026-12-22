@@ -8,7 +8,7 @@ import { encode, decode } from '../../src/main/mesh/crypto/cbor';
 import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import {
   MAX_ADMISSIONS_PER_SIGNER, MAX_ENTRIES_PER_DEVICE, MAX_KNOWN_KEYS, MAX_REMOVALS_PER_SIGNER, MAX_SET_DEVICES,
-  RosterVerifier, makeAddEntry, makeGenesisEntry, makeHelloEntry, makeRemoveEntry, makeRenameEntry, seenForNextEntry, type AdoptedRule, type MutualRule, type SignedEntry,
+  RosterVerifier, makeAddEntry, makeGenesisEntry, makeHelloEntry, makeRemoveEntry, makeRenameEntry, seenForNextEntry, type SignedEntry,
 } from '../../src/main/mesh/crypto/roster';
 import { parseStatement } from '../../src/main/mesh/crypto/generation';
 import { DeviceCore, GenBook, type Out } from '../../src/main/mesh/device-core';
@@ -19,16 +19,15 @@ const info = (d: DeviceIdentity, name = 'd') => ({ name, platform: 'linux', sign
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const ids = (n: number): DeviceIdentity[] => Array.from({ length: n }, () => generateIdentity());
 const activeNames = (v: RosterVerifier, names: Record<string, DeviceIdentity>): string => v.active().map((d) => Object.entries(names).find(([, i]) => i.deviceId.equals(d.deviceId))?.[0] ?? '?').sort().join('');
-const rules: MutualRule[] = ['both', 'first-admitted'];
 
 // ---------------------------------------------------------------------------------------------------------------- serious 1
 describe('serious 1: a senior hostile device cannot make itself unremovable with junk removals', () => {
-  for (const rule of rules) for (const spam of [0, 50, 95, 96, 120, 200]) {
-    it(`${rule}: X (first device) signs ${spam} junk removals, A removes X: X is removed and A is not`, () => {
+  for (const spam of [0, 50, 95, 96, 120, 200]) {
+    it(`X (first device) signs ${spam} junk removals, A removes X: X is removed and A is not`, () => {
       const X = generateIdentity(), A = generateIdentity();
       const g = makeGenesisEntry(X, 'X', 'linux', 1);
       const addA = makeAddEntry(X, info(A), [g.id], 2);
-      const v = new RosterVerifier(rule);
+      const v = new RosterVerifier();
       v.add(g); v.add(addA);
       let prev = addA;
       // junk removals against made-up ids (they can have no effect), within X's own quota
@@ -42,7 +41,7 @@ describe('serious 1: a senior hostile device cannot make itself unremovable with
     const X = generateIdentity(), A = generateIdentity();
     const others = ids(6);
     const g = makeGenesisEntry(X, 'X', 'linux', 1);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     v.add(g);
     let prev = g;
     for (const o of [A, ...others.slice(0, 3)]) { prev = makeAddEntry(X, info(o), [prev.id], 2); v.add(prev); }
@@ -54,9 +53,9 @@ describe('serious 1: a senior hostile device cannot make itself unremovable with
 });
 
 // ---------------------------------------------------------------------------------------------------------------- serious 2
-async function ghostWorld(adopted: AdoptedRule): Promise<{ A: DeviceIdentity; B: DeviceIdentity; X: DeviceIdentity; G: DeviceIdentity; roster: RosterStore; core: DeviceCore; entries: SignedEntry[] }> {
+async function ghostWorld(): Promise<{ A: DeviceIdentity; B: DeviceIdentity; X: DeviceIdentity; G: DeviceIdentity; roster: RosterStore; core: DeviceCore; entries: SignedEntry[] }> {
   const [A, B, X, G] = ids(4);
-  const roster = new RosterStore('/x', () => 1e6, { memory: true, adopted });
+  const roster = new RosterStore('/x', () => 1e6, { memory: true });
   const core = new DeviceCore({ identity: A, setId: setIdFor(A.signKey), roster, book: new GenBook(), takeoverMs: 100 });
   core.genesis();
   const g = makeGenesisEntry(A, 'A', 'linux', 1); await roster.append(g);
@@ -65,52 +64,18 @@ async function ghostWorld(adopted: AdoptedRule): Promise<{ A: DeviceIdentity; B:
   const addG = makeAddEntry(X, info(G, "Destin's Phone"), [addX.id], 4); await roster.append(addG, { remote: true, from: toHex(X.deviceId) });
   return { A, B, X, G, roster, core, entries: [g, addB, addX, addG] };
 }
-describe('serious 2: devices a removed device admitted (the swappable rule), and the hard set size', () => {
-  it("rule 'stay' (default, unchanged): a ghost the removed device admitted is still a member after the removal and the next secret is sealed to it", async () => {
-    const w = await ghostWorld('stay');
+describe('serious 2: devices a removed device admitted, and the hard set size', () => {
+  it("a ghost the removed device admitted is still a member after the removal and the next secret is sealed to it", async () => {
+    const w = await ghostWorld();
     await w.roster.append(makeRemoveEntry(w.A, w.X.deviceId, seenForNextEntry(w.roster.entries, w.A.deviceId), 5));
     expect(w.roster.activeDevices().map((d) => toHex(d.deviceId))).toContain(toHex(w.G.deviceId));
     const t = await w.core.tick(1e6 + 1, false);
     const sealed = t.out.filter((o) => o.kind === KIND_REMOVAL).flatMap((o) => [...parseRemovalBody(o.body).sealed.keys()]);
     expect(sealed).toContain(toHex(w.G.deviceId));
   });
-  it("rule 'cascade': the ghost leaves with the device that admitted it, and the next secret is NOT sealed to it", async () => {
-    const w = await ghostWorld('cascade');
-    await w.roster.append(makeRemoveEntry(w.A, w.X.deviceId, seenForNextEntry(w.roster.entries, w.A.deviceId), 5));
-    expect(w.roster.activeDevices().map((d) => toHex(d.deviceId))).not.toContain(toHex(w.G.deviceId));
-    expect(w.roster.excludedIds().has(toHex(w.G.deviceId))).toBe(true);
-    const t = await w.core.tick(1e6 + 1, false);
-    const sealed = t.out.filter((o) => o.kind === KIND_REMOVAL).flatMap((o) => [...parseRemovalBody(o.body).sealed.keys()]);
-    expect(sealed).not.toContain(toHex(w.G.deviceId));
-    expect(sealed).toContain(toHex(w.B.deviceId));
-  });
-  it("rule 'cascade' is transitive and spares devices the removed one did NOT admit", () => {
-    const [A, B, X, G, H] = ids(5);
-    const g = makeGenesisEntry(A, 'A', 'linux', 1);
-    const addB = makeAddEntry(A, info(B), [g.id], 2);
-    const addX = makeAddEntry(A, info(X), [addB.id], 3);
-    const addG = makeAddEntry(X, info(G), [addX.id], 4);
-    const addH = makeAddEntry(G, info(H), [addG.id], 5);
-    const v = new RosterVerifier('both', 'cascade');
-    for (const e of [g, addB, addX, addG, addH]) v.add(e);
-    v.add(makeRemoveEntry(A, X.deviceId, [addH.id], 6));
-    expect(activeNames(v, { A, B, X, G, H })).toBe('AB');
-  });
-  it("rule 'cascade': what the ghost signed concurrently with the removal of its introducer has no effect (it cannot remove an honest device)", () => {
-    const [A, B, X, G] = ids(4);
-    const g = makeGenesisEntry(A, 'A', 'linux', 1);
-    const addB = makeAddEntry(A, info(B), [g.id], 2);
-    const addX = makeAddEntry(A, info(X), [addB.id], 3);
-    const addG = makeAddEntry(X, info(G), [addX.id], 4);
-    const counter = makeRemoveEntry(G, B.deviceId, [addG.id], 5); // signed by the ghost, NOT seen by the removal below (which does see the ghost's admission)
-    const v = new RosterVerifier('both', 'cascade');
-    for (const e of [g, addB, addX, addG, makeRemoveEntry(A, X.deviceId, [addG.id], 6), counter]) v.add(e);
-    expect(v.removed.has(hex(B.deviceId))).toBe(false);
-    expect(v.facts.get(hex(counter.id))!.void).toBe(true);
-  });
   it(`the set holds at most MAX_SET_DEVICES (${MAX_SET_DEVICES}) active devices: the next admission is void (and the app refuses to make it)`, () => {
     const devs = ids(MAX_SET_DEVICES + 3);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     const entries: SignedEntry[] = [makeGenesisEntry(devs[0], 'g', 'linux', 1)];
     v.add(entries[0]);
     // devices are admitted in a small tree so no signer passes its own admission limit
@@ -125,13 +90,13 @@ describe('serious 2: devices a removed device admitted (the swappable rule), and
     // removing one frees a place for a LATER add (decided in canonical order, so every device agrees)
     const rem = makeRemoveEntry(devs[0], devs[6].deviceId, seenForNextEntry(entries, devs[0].deviceId), 99);
     const late = makeAddEntry(devs[5], info(generateIdentity()), [rem.id], 100); // a signer that has admitted nobody yet
-    const v2 = new RosterVerifier('both');
+    const v2 = new RosterVerifier();
     for (const e of [...entries, rem, late]) v2.add(e);
     expect(v2.facts.get(hex(late.id))!.void).toBe(false);
   });
   it('a device may admit at most MAX_ADMISSIONS_PER_SIGNER devices: the next add is refused on arrival and does not use anybody else\'s room', () => {
     const [A, ...rest] = ids(MAX_ADMISSIONS_PER_SIGNER + 3);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     const g = makeGenesisEntry(A, 'A', 'linux', 1);
     v.add(g);
     let prev = g;
@@ -142,7 +107,7 @@ describe('serious 2: devices a removed device admitted (the swappable rule), and
     expect(() => v.add(viaB)).not.toThrow();
   });
   it(`at most MAX_KNOWN_KEYS (${MAX_KNOWN_KEYS}) device keys are ever named, so the log can never fill (${MAX_KNOWN_KEYS} x ${MAX_ENTRIES_PER_DEVICE} stays under the limit)`, () => {
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     const root = generateIdentity();
     const g = makeGenesisEntry(root, 'g', 'linux', 1);
     v.add(g);
@@ -162,7 +127,7 @@ describe('serious 2: devices a removed device admitted (the swappable rule), and
     const [A, B] = ids(2);
     const g = makeGenesisEntry(A, 'A', 'linux', 1);
     const addB = makeAddEntry(A, info(B), [g.id], 2);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     v.add(g); v.add(addB);
     expect(() => v.add(makeRenameEntry(B, 'x', [g.id], 3))).toThrow(/introduced/);
     expect(v.size).toBe(2);
@@ -201,8 +166,8 @@ describe('serious 2: devices a removed device admitted (the swappable rule), and
 });
 
 // ---------------------------------------------------------------------------------------------------------------- serious 3 and 4
-describe('serious 3: the pre-signed counter-removal (mutual removal), exact outcomes under each swappable rule', () => {
-  const build = (rule: MutualRule, xPos: 'creator' | 'middle' | 'last', removers: 'A' | 'AB') => {
+describe('serious 3: the pre-signed counter-removal (mutual removal), exact outcomes', () => {
+  const build = (xPos: 'creator' | 'middle' | 'last', removers: 'A' | 'AB') => {
     const A = generateIdentity(), B = generateIdentity(), X = generateIdentity();
     const order = xPos === 'creator' ? [X, A, B] : xPos === 'middle' ? [A, X, B] : [A, B, X];
     const g = makeGenesisEntry(order[0], 'g', 'linux', 1);
@@ -212,41 +177,33 @@ describe('serious 3: the pre-signed counter-removal (mutual removal), exact outc
     const es = [g, a1, a2, makeRemoveEntry(A, X.deviceId, [a2.id], 5)];
     if (removers === 'AB') es.push(makeRemoveEntry(B, X.deviceId, [a2.id], 6));
     es.push(stash);
-    const v = new RosterVerifier(rule);
+    const v = new RosterVerifier();
     for (const e of es) v.add(e);
     return activeNames(v, { A, B, X });
   };
-  // TRUTH TABLE (documented for the owner; see the report). Columns: which device the thief X is, and who removes it.
-  const table: Array<[MutualRule, 'creator' | 'middle' | 'last', 'A' | 'AB', string]> = [
-    ['both', 'creator', 'A', 'B'], ['both', 'creator', 'AB', 'AB'],
-    ['both', 'middle', 'A', 'B'], ['both', 'middle', 'AB', 'AB'],
-    ['both', 'last', 'A', 'B'], ['both', 'last', 'AB', 'AB'],
-    ['first-admitted', 'creator', 'A', 'BX'], ['first-admitted', 'creator', 'AB', 'AB'],
-    ['first-admitted', 'middle', 'A', 'AB'], ['first-admitted', 'middle', 'AB', 'AB'],
-    ['first-admitted', 'last', 'A', 'AB'], ['first-admitted', 'last', 'AB', 'AB'],
+  // TRUTH TABLE (documented for the owner). Columns: which device the thief X is, and who removes it.
+  const table: Array<['creator' | 'middle' | 'last', 'A' | 'AB', string]> = [
+    ['creator', 'A', 'BX'], ['creator', 'AB', 'AB'],
+    ['middle', 'A', 'AB'], ['middle', 'AB', 'AB'],
+    ['last', 'A', 'AB'], ['last', 'AB', 'AB'],
   ];
-  for (const [rule, xPos, removers, want] of table) {
-    it(`3 devices, rule ${rule}, X is the ${xPos} device, removed by ${removers === 'A' ? 'A alone' : 'A and B'}: active = ${want}`, () => {
-      expect(build(rule, xPos, removers)).toBe(want);
+  for (const [xPos, removers, want] of table) {
+    it(`3 devices, X is the ${xPos} device, removed by ${removers === 'A' ? 'A alone' : 'A and B'}: active = ${want}`, () => {
+      expect(build(xPos, removers)).toBe(want);
     });
   }
-  it('the mitigation holds as a property: once a SECOND honest device removes the thief, the stash fails under both rules, whoever the thief is', () => {
-    for (const rule of rules) for (const xPos of ['creator', 'middle', 'last'] as const) expect(build(rule, xPos, 'AB')).toBe('AB');
-  });
-  const twoDevice = (rule: MutualRule, thief: 'creator' | 'junior'): string => {
+  const twoDevice = (thief: 'creator' | 'junior'): string => {
     const X = generateIdentity(), A = generateIdentity();
     const [first, second] = thief === 'creator' ? [X, A] : [A, X];
     const g = makeGenesisEntry(first, 'f', 'linux', 1);
     const add = makeAddEntry(first, info(second), [g.id], 2);
-    const v = new RosterVerifier(rule);
+    const v = new RosterVerifier();
     for (const e of [g, add, makeRemoveEntry(A, X.deviceId, [add.id], 4), makeRemoveEntry(X, A.deviceId, [add.id], 3)]) v.add(e);
     return activeNames(v, { A, X });
   };
-  it("2 devices: under 'both' the set is dead whoever the thief is; under 'first-admitted' the EARLIER device survives, so a stolen creator wins", () => {
-    expect(twoDevice('both', 'creator')).toBe('');
-    expect(twoDevice('both', 'junior')).toBe('');
-    expect(twoDevice('first-admitted', 'creator')).toBe('X');
-    expect(twoDevice('first-admitted', 'junior')).toBe('A');
+  it('2 devices: the EARLIER device survives a mutual removal, so a stolen creator wins', () => {
+    expect(twoDevice('creator')).toBe('X');
+    expect(twoDevice('junior')).toBe('A');
   });
   it('no third rule: nothing in an entry (its `seen`, its `at`) can tell a pre-signed counter-removal from a real concurrent one, because the signer writes both; so none is added', () => {
     // The thief can sign the stash with the same `seen` the honest remover cited and any `at`; the two entries are indistinguishable by content.
@@ -264,7 +221,7 @@ describe('serious 4 (policy, unchanged, pinned): any member may remove any membe
     const [A, B] = ids(2);
     const g = makeGenesisEntry(A, 'A', 'linux', 1);
     const add = makeAddEntry(A, info(B), [g.id], 2);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     for (const e of [g, add, makeRemoveEntry(B, A.deviceId, [add.id], 3)]) v.add(e);
     expect(v.removed.has(hex(A.deviceId))).toBe(true);
   });
@@ -300,7 +257,7 @@ describe('medium: the cost of one arriving entry stays bounded (invariant ix)', 
   it('a 2,000-entry log with a flood of removals from one signer: one more entry costs well under half a second, and the answer is the same as without the flood', () => {
     const [X, A, ...rest] = ids(8);
     const g = makeGenesisEntry(X, 'X', 'linux', 1);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     v.add(g);
     let prev = g;
     const everyone = [A, ...rest.slice(0, 3)];
@@ -427,7 +384,7 @@ describe('CAP INVARIANT: for every cap, a flood from one signer never displaces 
     const g = makeGenesisEntry(X, 'X', 'linux', 1);
     const addA = makeAddEntry(X, info(A), [g.id], 2);
     const addB = makeAddEntry(X, info(B), [addA.id], 3);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     for (const e of [g, addA, addB]) v.add(e);
     let prev = addB;
     for (let i = 0; i < MAX_ENTRIES_PER_DEVICE; i++) { const e = makeRenameEntry(X, 'n' + i, [prev.id], 10 + i); try { v.add(e); prev = e; } catch { break; } }
@@ -441,7 +398,7 @@ describe('CAP INVARIANT: for every cap, a flood from one signer never displaces 
     const [X, A, N, ...junk] = ids(10);
     const g = makeGenesisEntry(X, 'X', 'linux', 1);
     const addA = makeAddEntry(X, info(A), [g.id], 2);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     v.add(g); v.add(addA);
     let prev = addA;
     for (const j of junk) { const e = makeAddEntry(X, info(j), [prev.id], 3); try { v.add(e); prev = e; } catch { break; } }
@@ -453,7 +410,7 @@ describe('CAP INVARIANT: for every cap, a flood from one signer never displaces 
     // covered with 300 spam entries in "serious 1"; here with the signer's own distinct-target limit exceeded by REAL targets
     const [X, A, ...others] = ids(8);
     const g = makeGenesisEntry(X, 'X', 'linux', 1);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     v.add(g);
     let prev = g;
     for (const o of [A, ...others.slice(0, 3)]) { prev = makeAddEntry(X, info(o), [prev.id], 2); v.add(prev); }
@@ -490,7 +447,7 @@ describe('work per evaluation is bounded by who can sign, not by how much one si
   it('200 junk removals from one signer add no passes: only removals that could have an effect are ranked', () => {
     const [X, A] = ids(2);
     const g = makeGenesisEntry(X, 'X', 'linux', 1);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     v.add(g);
     let prev = makeAddEntry(X, info(A), [g.id], 2); v.add(prev);
     for (let i = 0; i < 200; i++) { prev = makeRemoveEntry(X, generateIdentity().deviceId, [prev.id], 10 + i); v.add(prev); }
@@ -501,7 +458,7 @@ describe('work per evaluation is bounded by who can sign, not by how much one si
   it('one signer naming many REAL devices is ranked on at most MAX_REMOVALS_PER_SIGNER of them', () => {
     const devs = ids(MAX_REMOVALS_PER_SIGNER + 5);
     const g = makeGenesisEntry(devs[0], 'g', 'linux', 1);
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     v.add(g);
     const log: SignedEntry[] = [g];
     for (let d = 1; d < devs.length; d++) { const by = devs[Math.floor((d - 1) / MAX_ADMISSIONS_PER_SIGNER)]; const e = makeAddEntry(by, info(devs[d]), seenForNextEntry(log, by.deviceId), d + 1); log.push(e); v.add(e); }
@@ -513,7 +470,7 @@ describe('work per evaluation is bounded by who can sign, not by how much one si
   it('a removal by a device admitted AFTER a slot was freed (set was full) is still ranked, so an honest late device can remove the thief', () => {
     const devs = ids(MAX_SET_DEVICES + 2); // [0] creator, [1..15] fill the set, [16] = late honest device, thief = devs[2]
     const log: SignedEntry[] = [makeGenesisEntry(devs[0], 'g', 'linux', 1)];
-    const v = new RosterVerifier('both');
+    const v = new RosterVerifier();
     v.add(log[0]);
     for (let d = 1; d < MAX_SET_DEVICES; d++) { const by = devs[Math.floor((d - 1) / MAX_ADMISSIONS_PER_SIGNER)]; const e = makeAddEntry(by, info(devs[d]), seenForNextEntry(log, by.deviceId), d + 1); log.push(e); v.add(e); }
     expect(v.active().length).toBe(MAX_SET_DEVICES);

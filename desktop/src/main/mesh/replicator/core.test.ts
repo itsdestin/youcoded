@@ -11,10 +11,10 @@ import { SignedHeads, RECORD_BYTES, THIN_AT, UNKNOWN_SPAN, type Point } from './
 import { LegacyDirectory } from '../../../../tests/mesh/legacy-directory';
 import { InterimDirectory, type ReplicatorCrypto } from './directory';
 import { introMessage, type IntroBody } from './wire';
-import { FaultFs, InjectedCrash } from '../store/fault-fs';
+import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
 import { realFs } from '../store/fsio';
 import { deriveForkId } from '../store/fork';
-import { tmpRoot } from '../store/testkit';
+import { tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { generateIdentity, signWith, verifySig, deviceIdFor } from '../crypto/identity';
 
 const H = (n: number): string => n.toString(16).padStart(64, '0');
@@ -33,7 +33,6 @@ describe('compareHeads: every row of the table', () => {
     expect(compareHeads(view(9, 1), view(5, 2), H(3))).toEqual({ do: 'diverged' });
   });
   it('my chain value at their count evicted: cannot compare, said by name; a missing value for a shorter peer is loud', () => {
-    expect(compareHeads(view(9, 1), view(5, 2), 'unknown')).toEqual({ do: 'cannot-compare' });
     expect(compareHeads(view(9, 1), view(5, 2), null)).toEqual({ do: 'diverged' });
   });
   it('a refilling or damaged peer is ignored whatever its head says, and is told apart when it needs me', () => {

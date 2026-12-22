@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { defaultChainSeeds, hex } from './chain';
 import { initAdapterState, poll, scrub, cheapCheck, ingest, isRewritten, TAIL_BYTES, type AdapterOptions, type PollBatch, type AdapterState } from './adapter';
-import { ccConversation, nativeConversation, cc, native, awkward, nl } from './fixtures';
+import { ccConversation, nativeConversation, cc, native, awkward, nl } from '../../../../tests/mesh/support/store/fixtures';
 import { analyseLine, replyEndStep, settleReplyEnd, initialReplyState } from './classify';
 
 const seeds = defaultChainSeeds({ chatId: 'test-chat', version: new Uint8Array(), segment: 0 });

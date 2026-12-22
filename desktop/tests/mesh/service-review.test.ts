@@ -18,6 +18,7 @@ import { RosterStore } from '../../src/main/mesh/roster-store';
 import { GROUP_ROSTER, KIND_REMOVAL, KIND_ROSTER, removalBody, rosterBody } from '../../src/main/mesh/wire';
 import { FakeRelay } from './fake-relay';
 import { tmp } from './helpers';
+import { stressAppend } from '../../src/main/mesh/test-verbs';
 
 const live: Array<{ stop(): Promise<void> }> = [];
 let relay: FakeRelay;
@@ -93,7 +94,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
     await until(() => A.status().relay === 'ready', 'A ready');
     const B = await mk('B');
     await pair(A, B);
-    await A.renameSelf('Renamed A');
+    await A.renameThisDevice('Renamed A');
     await until(() => A.status().relayPending === 0, 'the relay accepted the rename');
     expect(relay.accepted.map((a) => a.kind)).toEqual(['add', 'rename']);
     const C = await mk('C');
@@ -117,7 +118,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
     await until(() => A.status().relay === 'ready', 'A ready');
     const B = await mk('B');
     await pair(A, B);
-    await A.stressAppend(3); // log entries with NO statement at the relay: the newest head is now an entry the relay cannot walk through
+    await stressAppend(A, 3); // log entries with NO statement at the relay: the newest head is now an entry the relay cannot walk through
     const C = await mk('C');
     await pair(A, C);
     await until(() => C.status().relay === 'ready', 'C ready');
@@ -186,7 +187,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
 
   it('a pairing whose new device is slow to connect is NEVER undone by a timer: it stays listed as pending, and finishes when the device shows up', async () => {
     relay = await new FakeRelay().ready();
-    const A = await mk('A', { pairConfirmMs: 100 });
+    const A = await mk('A', {});
     await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const ghost = await mk('G');
@@ -299,7 +300,7 @@ describe('a set secret is taken only from a verified generation statement', () =
 describe('a flooding member only ever costs itself', () => {
   it('80 renames from one member are taken (well inside its own allowance) and nothing else suffers: the receiver stays quick and can still remove it', async () => {
     const { A, B } = await trio();
-    await B.stressAppend(80);
+    await stressAppend(B, 80);
     const ours = B.roster.entries.slice(-80);
     const t0 = performance.now();
     for (let i = 0; i < ours.length; i += 10) await attackerFrame(A, B, GROUP_ROSTER, KIND_ROSTER, rosterBody(ours.slice(i, i + 10)));
@@ -317,7 +318,7 @@ describe('a device that was away comes back and gets the whole roster, verified 
     await until(() => C.status().relay === 'stopped', 'C offline');
     const D = await mk('D');
     await pair(A, D);
-    await A.renameSelf('A renamed');
+    await A.renameThisDevice('A renamed');
     expect(await A.removeDevice(idOf(B))).toBe('done');
     await until(() => A.status().rosterCount >= 6, 'A holds 6 entries');
     C.setOffline(false);

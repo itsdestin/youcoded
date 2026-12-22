@@ -7,8 +7,8 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
 import { REC, recPos } from './records';
-import { ccConversation } from './fixtures';
-import { CHAT, V, refChains, tmpRoot } from './testkit';
+import { ccConversation } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, refChains, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 
 // WHY: these loops build a store per byte offset; on a real disk (MESH_STORE_TMPDIR, review M7) the fsyncs make them take ~50 s
 vi.setConfig({ testTimeout: 300_000 });
@@ -176,23 +176,4 @@ describe('truncate at every byte offset of the last record', () => {
     }
   });
 
-  it('a truncated parked file or tail file never blocks the version and is kept, not deleted', async () => {
-    const t = await tmpRoot();
-    try {
-      const s = await ChatStore.open(t.dir);
-      await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' });
-      await s.append(V(1), 0, 5, conv.slice(5, 9)); // parked
-      await s.close();
-      const parkedDir = path.join(vdir(t.dir), 'parked');
-      const f = path.join(parkedDir, fs.readdirSync(parkedDir)[0]);
-      fs.truncateSync(f, fs.statSync(f).size - 3);
-      const s2 = await ChatStore.open(t.dir);
-      expect(await s2.append(V(1), 0, 0, conv.slice(0, 5))).toBe('ok');
-      expect((await s2.head(V(1))).lines).toBe(5); // the torn parked piece did not apply
-      expect(fs.readdirSync(path.join(vdir(t.dir), 'rejected')).length).toBe(1);
-      expect(await s2.append(V(1), 0, 5, conv.slice(5))).toBe('ok');
-      expect((await s2.head(V(1))).hash).toBe(REF.raw[conv.length]);
-      await s2.close();
-    } finally { await t.cleanup(); }
-  });
 });

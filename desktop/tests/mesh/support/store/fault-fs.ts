@@ -34,8 +34,8 @@
 //  NOT modelled (unverified): file systems that lie about fsync.
 import * as fsp from 'node:fs/promises';
 import * as nodePath from 'node:path';
-import type { Fs, FileLike } from './fsio';
-import { realFs } from './fsio';
+import type { Fs, FileLike } from '../../../../src/main/mesh/store/fsio';
+import { realFs } from '../../../../src/main/mesh/store/fsio';
 
 export class InjectedCrash extends Error {
   constructor(public readonly op: number, public readonly what: string) { super(`injected crash at op ${op} (${what})`); }

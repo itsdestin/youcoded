@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cc, native } from '../../src/main/mesh/store/fixtures';
+import { cc, native } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 import { repWorld } from './replicator-world';
 import { tmp } from './helpers';

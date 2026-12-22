@@ -14,9 +14,9 @@
 //      - once a device is removed by an effective removal, what it signed that the removal did NOT see (not an ancestor of it) is void; what it
 //        signed after seeing its own removal is void as well. So a removed member can never hand out further changes, and devices it admitted
 //        concurrently are not members (N7);
-//      - exception, MUTUAL removal (A removes B and B removes A, neither seeing the other): one swappable rule, `MutualRule`. Default 'both'
-//        (both removals stand, both devices are out, the security review's choice); 'first-admitted' (the earlier-admitted device stays). The DEFAULT is now
-//        'first-admitted' (see DEFAULT_MUTUAL_RULE): exactly one of the two stands, the same on every device.
+//      - exception, MUTUAL removal (A removes B and B removes A, neither seeing the other): the earlier-admitted device stays (see
+//        `fold`), so exactly one of the two stands, the same on every device. A device a removed member admitted EARLIER stays a member until
+//        removed by hand (it may be honest: the owner's phone, paired through a laptop that was later lost).
 //  * Which removals are effective is settled deterministically (compute()): removals are tried from the most senior signer down; one is taken
 //    when it stands on its own in the state that results, and one taken earlier is dropped if the new one voids it (its signer was removed by
 //    the new one without having seen it). This makes "A removes B while B removes C while C removes A" come out the same everywhere. If that
@@ -155,9 +155,6 @@ export interface RosterDeviceInfo {
 }
 export interface RosterDevice extends RosterDeviceInfo {
   deviceId: Buffer;
-  /** The device's own latest signed statement "I am a super-host (keeper)" (`keeper` entry); absent/false otherwise. Counts only while the device is active (never for a removed one).
-   *  Since phase 2 this is only the OLD marker (mixed builds): the service reads the role from `RosterVerifier.superHostEntry()` first. */
-  keeper?: boolean;
 }
 
 const addBody = (d: RosterDeviceInfo): CborValue => ({ name: sanitizeDeviceName(d.name), platform: sanitizePlatform(d.platform), signKey: d.signKey, agreeKey: d.agreeKey });
@@ -173,22 +170,10 @@ export const makeRemoveEntry = (signer: DeviceIdentity, target: Bytes, seen: Byt
   signEntry(signer, { kind: 'remove', body: { target, cutoff }, seen, at });
 /** A device's first entry of its own: "I finished joining". Until a device has signed something it is only "pending" (review N8). */
 export const makeHelloEntry = (signer: DeviceIdentity, seen: Bytes[], at: number): SignedEntry => signEntry(signer, { kind: 'hello', body: {}, seen, at });
-/** A device says, about ITSELF only, whether it runs as a super-host (design 2.5/5.10). WHY a roster entry and not a control entry: it is already signed, causally ordered
- *  (`seen`), replicated to every device by the existing roster exchange, and the verifier already passes entry kinds it does not act on, so this adds no second carrier. The same
- *  device writing `on: false` later revokes it; the latest of ITS OWN entries wins. A removed device's statement is voided like a rename (GATED) and never counts (`active()`). */
-export const makeKeeperEntry = (signer: DeviceIdentity, on: boolean, seen: Bytes[], at: number): SignedEntry =>
-  signEntry(signer, { kind: 'keeper', body: { on }, seen, at });
-function readKeeper(body: unknown): boolean {
-  const m = asMap(body, 'keeper body');
-  onlyKeys(m, ['on'], 'keeper body');
-  if (typeof m.on !== 'boolean') throw new MeshCryptoError('malformed', 'keeper on');
-  return m.on;
-}
-/** Super-host phase 2: the ONE role marker. A device signs "the super-host is `to`" (a device id) or "there is none" (`to: null`, which is how the holder switches off).
- *  WHY not the per-device `keeper` entry: that one is signed by the device about ITSELF, so any number could hold it and an old holder that was asleep during a move would
- *  still believe it was the holder. This one is a single statement about the whole set: the newest wins (by signed time, then by signer id, then by entry id) and every device honours
- *  only the newest, so a device that sees a newer entry naming someone else stops acting as a keeper by itself. Any ACTIVE device may sign it (the confirm is on the new holder's own screen);
- *  a removed device's statement is voided like a rename (GATED). Older builds treat the kind as unknown: it is kept and relayed and changes nothing for them. */
+/** The ONE super-host role marker. A device signs "the super-host is `to`" or "there is none" (`to: null`, which is how the holder switches off).
+ *  WHY a single statement about the whole set: the newest wins (by signed time, then by signer id, then by entry id) and every device honours only the newest, so a holder that
+ *  was asleep during a move stops acting by itself when it sees the newer one. WHY only the holder's own statement may TAKE the role (`to` must be the signer, see `fold`): any
+ *  member could otherwise name a device that never agreed, and the set would believe someone keeps its chats. A removed device's statement is voided like a rename (GATED). */
 export const makeSuperHostEntry = (signer: DeviceIdentity, to: Bytes | null, seen: Bytes[], at: number): SignedEntry =>
   signEntry(signer, { kind: 'super-host', body: { to: to === null ? null : Buffer.from(to) }, seen, at });
 function readSuperHost(body: unknown): Buffer | null {
@@ -254,23 +239,6 @@ export { MAX_ADMISSIONS_PER_SIGNER, MAX_KNOWN_KEYS, MAX_SET_DEVICES };
 // accepted, so a device that somehow fills the log can still be removed.
 export const ROSTER_REMOVE_RESERVE = 64;
 
-/** What happens when two devices remove each other at the same time, neither knowing of the other's removal (the OPEN product
- *  decision, review N3 / gap G6). One swappable rule: 'both' (default, the security review's choice: both removals stand, both devices
- *  are out) or 'first-admitted' (the device admitted earlier survives; the later one is removed). Both variants are tested. */
-export type MutualRule = 'both' | 'first-admitted';
-/** DEFAULT (owner's round-15 note "confusing"; coordinator decision, wave 2): removals are FIRST-COME, matching the relay, and a set can never lose both of two devices that remove each other.
- *  'first-admitted': of the two removals of a mutual pair, the one signed by the device admitted EARLIER (its `add` comes first in the entry order) stands; the other is void.
- *  WHY this and not "the removal with the newer picture of the roster": nothing in an entry says when it was signed, and a thief can lengthen its own ancestry at will, so any
- *  rule that rewards "newer" can be gamed; admission order cannot be forged. It is a pure function of the entries, so every device agrees whatever the delivery order.
- *  Residual, stated plainly: a thief holding an EARLIER-admitted device (e.g. the first laptop) wins a mutual removal against a later-admitted remover. The relay still
- *  refuses the thief's statement ('signer-removed'), so the other devices learn of the removal there; offline devices decide by this rule alone. */
-export const DEFAULT_MUTUAL_RULE: MutualRule = 'first-admitted';
-/** What happens to the devices a removed device admitted (third review, finding 2). OPEN PRODUCT DECISION; both variants are tested.
- *  'stay' (default, unchanged behaviour): they stay members until removed by hand (they may be honest: the owner's phone, paired through a laptop
- *  that was later lost). 'cascade': they are removed together with the device that added them (closes "ghosts outlive the removal"). */
-export type AdoptedRule = 'stay' | 'cascade';
-export const DEFAULT_ADOPTED_RULE: AdoptedRule = 'stay';
-
 /** THE CAP INVARIANT (third review, "volume defeats a limit"). Every limit in this layer obeys one rule:
  *    1. it is counted PER SIGNER, against the entry's verified signer (a signature that checked), never against whoever delivered it;
  *    2. when it is reached it drops only THAT signer's own excess, never another signer's entry;
@@ -280,7 +248,7 @@ export const DEFAULT_ADOPTED_RULE: AdoptedRule = 'stay';
  *  (MAX_REMOVALS_PER_SIGNER, one per target), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
  *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/round3.test.ts. */
 export const MAX_REMOVALS_PER_SIGNER = 8;
-const GATED = new Set(['add', 'remove', 'rename', 'keeper', 'super-host']);
+const GATED = new Set(['add', 'remove', 'rename', 'super-host']);
 
 interface Computed {
   setId: Buffer;
@@ -294,7 +262,7 @@ interface Computed {
   admitted: Map<string, number>;
   /** removal entry ids (hex) that are effective, by target */
   removalsOf: Map<string, string[]>;
-  /** The newest effective `super-host` statement: who holds the role (hex device id) or null for "none". `undefined` = nobody ever wrote one (only the old per-device markers exist). */
+  /** The newest effective `super-host` statement: who holds the role (hex device id) or null for "none". `undefined` = nobody ever wrote one. */
   superHost: { to: string | null } | undefined;
 }
 
@@ -317,8 +285,6 @@ export class RosterVerifier implements VerifiedRoster {
   readonly diag = { folds: 0, considered: 0 };
   #calc: Computed | null = null;
   #setId: Buffer | undefined;
-  constructor(readonly mutual: MutualRule = DEFAULT_MUTUAL_RULE, readonly adopted: AdoptedRule = DEFAULT_ADOPTED_RULE) {}
-
   get size(): number {
     return this.#order.length;
   }
@@ -442,8 +408,6 @@ export class RosterVerifier implements VerifiedRoster {
       }
     } else if (e.kind === 'rename') {
       sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200));
-    } else if (e.kind === 'keeper') {
-      readKeeper(e.body); // shape only here; whether it counts is decided in compute()
     } else if (e.kind === 'super-host') {
       readSuperHost(e.body); // shape only here (a refused shape is never held); who wins is decided in compute()
     } else if (e.kind === 'remove') {
@@ -613,23 +577,7 @@ export class RosterVerifier implements VerifiedRoster {
     }
     const targetOf = (p: number): string => toHex(asBytes(asMap(order[p].body, 'remove body').target, 'target', 16));
     let setId: Buffer = this.#setId as Buffer;
-    const introducer = new Map<string, string>(); // device -> the signer of the effective add that admitted it
     const admissions = new Map<string, number>(); // signer -> effective admissions so far (canonical order)
-    // WHY (third review, serious 2): under the 'cascade' rule a device's removal also stands for every device it admitted (transitively): they are
-    // out with it, and what they signed concurrently with that removal is void like what the removed device itself signed. Under 'stay' (default) nothing here changes.
-    const killersFor = (signer: string): number[] => {
-      const own = killers.get(signer) ?? [];
-      const up = this.adopted === 'cascade' ? introducer.get(signer) : undefined;
-      return up ? [...own, ...killersFor(up)] : own;
-    };
-    const markRemoved = (t: string): void => {
-      removed.add(t);
-      if (this.adopted !== 'cascade') return;
-      for (let again = true; again;) {
-        again = false;
-        for (const [d, up] of introducer) if (removed.has(up) && !removed.has(d)) { removed.add(d); again = true; }
-      }
-    };
     for (let p = 0; p < n; p++) {
       const e = order[p];
       const idHex = toHex(e.id);
@@ -644,15 +592,17 @@ export class RosterVerifier implements VerifiedRoster {
         const ip = admitted.get(signer);
         if (ip === undefined || !inClosure(p, ip)) { isVoid = true; why = 'no-intro'; } // no effective introduction among its ancestors
         else if (GATED.has(e.kind)) {
-          for (const q of killersFor(signer)) {
+          for (const q of killers.get(signer) ?? []) {
             if (q === p || inClosure(q, p)) continue; // made before the removal and seen by it: it stands
             if (inClosure(p, q)) { knew = true; isVoid = true; why = 'knew-removal'; break; } // it knew it was removed
             concurrent = true;
             // concurrent with its own removal: void, except one half of a mutual removal
             let allowed = false;
             if (e.kind === 'remove' && targetOf(p) === toHex(order[q].device) && !inClosure(p, q)) {
-              if (this.mutual === 'both') allowed = true;
-              else allowed = senior(signer) < senior(toHex(order[q].device)); // the later-admitted one does not stand
+              // WHY first-admitted (owner's round-15 note; coordinator decision, wave 2): a set can never lose both of two devices that remove each other. Nothing in an entry
+              // says when it was signed and a thief can lengthen its own ancestry at will, so any rule that rewards "newer" can be gamed; admission order cannot be forged.
+              // Residual: a thief holding an EARLIER-admitted device wins against a later-admitted remover (the relay still refuses the thief's statement).
+              allowed = senior(signer) < senior(toHex(order[q].device)); // the later-admitted one does not stand
             }
             if (!allowed) { isVoid = true; why = 'concurrent-with-own-removal'; break; }
           }
@@ -669,7 +619,7 @@ export class RosterVerifier implements VerifiedRoster {
           else if (p > 0 && (admissions.get(signer) ?? 0) >= MAX_ADMISSIONS_PER_SIGNER) { isVoid = true; why = 'admission-quota'; }
           else if (p > 0 && !lenient && devices.size - removed.size >= MAX_SET_DEVICES) { isVoid = true; why = 'set-full'; }
           else {
-            if (p > 0) { admissions.set(signer, (admissions.get(signer) ?? 0) + 1); introducer.set(id, signer); }
+            if (p > 0) { admissions.set(signer, (admissions.get(signer) ?? 0) + 1); }
             admitted.set(id, p);
             devices.set(id, { ...info, deviceId: deviceIdFor(info.signKey) });
             if (p === 0) { setId = setIdFor(info.signKey); confirmed.add(id); }
@@ -677,17 +627,16 @@ export class RosterVerifier implements VerifiedRoster {
         } else if (e.kind === 'rename') {
           const cur = devices.get(signer);
           if (cur) devices.set(signer, { ...cur, name: sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200)) });
-        } else if (e.kind === 'keeper') {
-          const cur = devices.get(signer);
-          if (cur) devices.set(signer, { ...cur, keeper: readKeeper(e.body) });
         } else if (e.kind === 'super-host') {
           const to = readSuperHost(e.body);
-          roleVotes.push({ at: roleAt(e.at), signer, id: idHex, to: to === null ? null : toHex(to) });
+          // WHY ignored, not counted as "none": a statement naming someone else must not move the role OR take it away from its holder
+          const named = to === null ? null : toHex(to);
+          if (named === null || named === signer) roleVotes.push({ at: roleAt(e.at), signer, id: idHex, to: named });
         } else if (e.kind === 'remove') {
           const target = targetOf(p);
           if (!devices.has(target)) { isVoid = true; why = 'unknown-target'; } // names a device nobody introduced
           else if (eff.has(p)) {
-            markRemoved(target);
+            removed.add(target);
             removalsOf.set(target, [...(removalsOf.get(target) ?? []), p]);
           }
         }
@@ -713,9 +662,9 @@ export class RosterVerifier implements VerifiedRoster {
  * Verify a roster log given in any causal order (each entry after the entries it cites). Throws MeshCryptoError('bad-roster'|'bad-entry'|
  * 'malformed'|'low-order-point').
  */
-export function verifyRosterLog(entries: readonly SignedEntry[], mutual: MutualRule = DEFAULT_MUTUAL_RULE, adopted: AdoptedRule = DEFAULT_ADOPTED_RULE): RosterVerifier {
+export function verifyRosterLog(entries: readonly SignedEntry[]): RosterVerifier {
   if (entries.length === 0 || entries.length > MAX_ROSTER_ENTRIES) throw new MeshCryptoError('bad-roster', 'size');
-  const v = new RosterVerifier(mutual, adopted);
+  const v = new RosterVerifier();
   for (const e of entries) v.add(e);
   return v;
 }

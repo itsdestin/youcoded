@@ -15,7 +15,7 @@ const ident = (n: number): DeviceIdentity => identityFromSecrets(Buffer.alloc(32
 const [A, B, C] = [ident(1), ident(2), ident(3)];
 const H = (s: string): string => createHash('sha256').update('hash:' + s).digest('hex');
 function roster(devs: DeviceIdentity[]) {
-  const v = new RosterVerifier('first-admitted'); const list: SignedEntry[] = [];
+  const v = new RosterVerifier(); const list: SignedEntry[] = [];
   const push = (e: SignedEntry): void => { v.add(e); list.push(e); };
   push(makeGenesisEntry(devs[0], 'a', 'test', 1));
   for (const d of devs.slice(1)) push(makeAddEntry(devs[0], { name: 'x', platform: 'test', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(list, devs[0].deviceId), 2));

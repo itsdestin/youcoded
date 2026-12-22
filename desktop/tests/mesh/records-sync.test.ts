@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 import { startRecordsBridge, type RecordsMesh } from '../../src/main/mesh-records-bridge';
 import { createTagRegistry } from '../../src/main/conversations/tag-registry';

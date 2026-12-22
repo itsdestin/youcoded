@@ -1,11 +1,13 @@
 // "Start this chat over on this device" (owner deck 17, R-3), at the replicator level: a stuck copy of another device's chat is set aside (never deleted), a fresh copy is fetched from the
 // other devices, and what the stuck copy held that nobody else has stays on THIS device as an ordinary second version (`unlistedView`), with no new concept and nothing announced.
 import { randomBytes } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
 import { headsBodyOf, KIND_HEADS } from '../../src/main/mesh/replicator/wire';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
-import { FaultFs } from '../../src/main/mesh/store/fault-fs';
+import { FaultFs } from './support/store/fault-fs';
 import { listChats } from '../../src/main/mesh/chat-read';
 
 let w: World | null = null;
@@ -55,7 +57,7 @@ describe('start this chat over on this device', () => {
     expect(text).toEqual(EXTRA.map(String));
     expect(await world.devs.A.rep.unlistedView(), 'A shows nothing').toEqual([]);
     expect(['A', 'B', 'C'].map((n) => world.devs[n].rep.versions().length), 'nothing was announced: no device lists a new version').toEqual(versionsBefore);
-    expect((await world.devs.B.store.keptBytes()).aside, 'the set-aside copy is kept on disk, not deleted').toBeGreaterThan(0);
+    expect(fs.readdirSync(path.join(world.dirs.B, 'store', 'aside')).length, 'the set-aside copy is kept on disk, not deleted').toBeGreaterThan(0);
   }, 600_000);
 
   it('refuses by name: a calm copy, a version this device wrote, a version nobody announced', async () => {

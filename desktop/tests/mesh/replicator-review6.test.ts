@@ -147,7 +147,7 @@ describe('catching up on many small versions', () => {
     const vs = [V, ...await forks(world, V, 30)]; await world.elapse(120_000, 20_000, true);
     for (const n of ['H', 'I']) world.devs[n].rep.stop();                                  // H and I turn hostile: raw asks, no acknowledgement
     const zero = unhex((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string); const aId = world.ids.A.deviceId;
-    const flood = (): void => { for (const n of ['H', 'I']) for (const v of vs.slice(0, 2)) world.devs[n].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: v, haveLines: 0, haveHash: zero, through: null, intro: false, round: 0, cover: null }) }); };
+    const flood = (): void => { for (const n of ['H', 'I']) for (const v of vs.slice(0, 2)) world.devs[n].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: v, haveLines: 0, haveHash: zero, through: null, intro: false, cover: null }) }); };
     await down(world, 'B'); for (const k of ['store', 'witness']) { fs.rmSync(nodePath.join(world.dirs.B, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(sB, k))) fs.cpSync(nodePath.join(sB, k), nodePath.join(world.dirs.B, k), { recursive: true }); }
     const lp = nodePath.join(world.dirs.B, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
     flood(); await world.restart('B');
@@ -178,7 +178,7 @@ describe('the serve queue keeps its bounds', () => {
     for (let i = 0; i < 8; i++) { const V = wireId(`q${i}`); await world.create('A', V, { chatId: `synthetic:q-${i}` }); await world.append('A', V, lineSet(1100, `q${i}-`)); vs.push(V); }   // more than four frames each: a session waits for acknowledgements
     await world.elapse(5_000, 5_000, true);
     const zeros: string[] = []; for (const V of vs) zeros.push((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string);   // (the chain starts from a seed that depends on the chat)
-    const ask = (from: string, i: number): void => { world.devs[from].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: vs[i], haveLines: 0, haveHash: Buffer.from(zeros[i], 'hex'), through: null, intro: false, round: 0, cover: null }) }); };
+    const ask = (from: string, i: number): void => { world.devs[from].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: vs[i], haveLines: 0, haveHash: Buffer.from(zeros[i], 'hex'), through: null, intro: false, cover: null }) }); };
     return { world, vs, ask };
   };
   it('a device past its share of the queue and the whole queue past its total are refused by name, and nothing more is kept', async () => {

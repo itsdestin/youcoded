@@ -131,8 +131,8 @@ describe('pairing state machines never throw on hostile input', () => {
   const state = (): ExistingState => ({ setId, secrets: new Map([[1, S1]]), roster: [genesis] });
   it('Existing.onMessage: random and mutated messages, before and after a handshake', () => {
     const E = new Existing(A, state(), { onAddPrompt: () => true });
-    const inv = E.openInvite('code');
-    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, 'code', { name: 'p', platform: 'x' });
+    const inv = E.openInvite();
+    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'p', platform: 'x' });
     const valid: Buffer[] = [N.start()];
     const reply = E.onMessage('real', valid[0]);
     valid.push(...reply);
@@ -144,12 +144,12 @@ describe('pairing state machines never throw on hostile input', () => {
   });
   it('NewDevice.onMessage: random and mutated messages', () => {
     const E = new Existing(A, state(), { onAddPrompt: () => true });
-    const inv = E.openInvite('code');
-    const N0 = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, 'code', { name: 'p', platform: 'x' });
+    const inv = E.openInvite();
+    const N0 = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'p', platform: 'x' });
     const m1 = N0.start();
     const m2 = E.onMessage('c', m1);
     for (const m of corpus(m2)) {
-      const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, 'code', { name: 'p', platform: 'x' });
+      const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'p', platform: 'x' });
       N.start();
       expect(() => N.onMessage(m)).not.toThrow();
       expect(N.result?.ok ?? false).toBe(false);

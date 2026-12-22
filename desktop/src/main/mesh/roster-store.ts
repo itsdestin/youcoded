@@ -19,7 +19,7 @@ import { MeshCryptoError } from './crypto/errors';
 import { deviceIdFor } from './crypto/identity';
 import { rosterView } from './control/roster-view';
 import type { DecideRoster } from './control/decide';
-import { DEFAULT_ADOPTED_RULE, DEFAULT_MUTUAL_RULE, RosterVerifier, type AdoptedRule, type MutualRule, verifyRosterLog, encodeEntry, parseEntry, rosterHeads, type SignedEntry, type VerifiedRoster, type RosterDevice } from './crypto/roster';
+import { RosterVerifier, verifyRosterLog, encodeEntry, parseEntry, rosterHeads, type SignedEntry, type VerifiedRoster, type RosterDevice } from './crypto/roster';
 import { ensureDir, readFileIfExists, syncDir } from './fs-durable';
 
 export class MeshRosterCorrupt extends Error {
@@ -69,15 +69,11 @@ export class RosterStore {
   repairedTailBytes = 0;
   readonly #memory: boolean;
   /** `opts.memory`: keep everything in memory, touch no file (the convergence fuzz and nothing else: it runs thousands of schedules). */
-  constructor(meshDir: string, private readonly now: () => number = Date.now, opts: { memory?: boolean; mutual?: MutualRule; adopted?: AdoptedRule } = {}) {
+  constructor(meshDir: string, private readonly now: () => number = Date.now, opts: { memory?: boolean } = {}) {
     this.file = path.join(meshDir, 'roster.log');
     this.#memory = opts.memory === true;
-    this.#mutual = opts.mutual ?? DEFAULT_MUTUAL_RULE;
-    this.#adopted = opts.adopted ?? DEFAULT_ADOPTED_RULE;
     if (this.#memory) this.#opened = true;
   }
-  readonly #mutual: MutualRule;
-  readonly #adopted: AdoptedRule;
 
   /** Read and verify the log. Creates nothing when the file is absent. Trims a torn last record. */
   async load(): Promise<void> {
@@ -123,7 +119,7 @@ export class RosterStore {
     if (entries.length === 0) this.#v = null;
     if (entries.length > 0) {
       try {
-        this.#v = verifyRosterLog(entries, this.#mutual, this.#adopted);
+        this.#v = verifyRosterLog(entries);
       } catch (e) {
         if (e instanceof MeshCryptoError) throw new MeshRosterCorrupt('log-invalid');
         throw e;
@@ -252,7 +248,7 @@ export class RosterStore {
       if (this.#ids.has(toHex(entry.id))) return 'duplicate';
       // prepare() checks one entry (its signature against the key of an `add` we hold, its place in the log); commit() adds it to the set
       // after the record is on disk, so memory never gets ahead of the file. A throw leaves both untouched.
-      const v = this.#v ?? new RosterVerifier(this.#mutual, this.#adopted);
+      const v = this.#v ?? new RosterVerifier();
       const commit = v.prepare(entry);
       // WHY here, after the signature checked (review N2): the allowance belongs to the member that DELIVERED the entry and is spent only by
       // entries that are really signed by a member, so junk naming someone else's id costs that someone nothing.

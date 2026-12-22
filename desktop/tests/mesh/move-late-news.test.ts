@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { MemoryCarrier } from '../../src/main/mesh/carrier-memory';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';

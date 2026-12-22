@@ -32,8 +32,8 @@ const MAX_HEADS_PER_PAGE = 2000;
 const MAX_VERSION_ID_BYTES = 64;
 const MAX_PAGES = 64;
 
-export type NakWhy = 'gap' | 'evicted' | 'not-a-prefix' | 'unavailable' | 'disk-full' | 'unknown-version';
-const NAK_WHYS: readonly NakWhy[] = ['gap', 'evicted', 'not-a-prefix', 'unavailable', 'disk-full', 'unknown-version'];
+export type NakWhy = 'gap' | 'not-a-prefix' | 'unavailable' | 'disk-full' | 'unknown-version';
+const NAK_WHYS: readonly NakWhy[] = ['gap', 'not-a-prefix', 'unavailable', 'disk-full', 'unknown-version'];
 export type AdvertisedState = 'ok' | 'refilling' | 'damaged';
 const STATES: readonly AdvertisedState[] = ['ok', 'refilling', 'damaged'];
 
@@ -53,10 +53,9 @@ export interface IntroBody {
   nonce?: Buffer | null;
   sig: Buffer;
 }
-/** `round`: 0, or the solicit round an ack should echo (review 2, finding 6). `cover`: a writer-signed point the ASKER holds above its own head; a holder that has the lines but not that signature may serve up to it (finding 3). */
-export interface WantBody { version: Buffer; haveLines: number; haveHash: Buffer; through: number | null; intro: boolean; round: number; cover: SignedHead | null }
-/** `round`: 0 for an ack sent after the holder's own append, else the solicit round it answers (it was signed AFTER the holder received that solicit). */
-export interface AckBody { version: Buffer; lines: number; hash: Buffer; round: number; sig: Buffer }
+/** `cover`: a writer-signed point the ASKER holds above its own head; a holder that has the lines but not that signature may serve up to it (finding 3). */
+export interface WantBody { version: Buffer; haveLines: number; haveHash: Buffer; through: number | null; intro: boolean; cover: SignedHead | null }
+export interface AckBody { version: Buffer; lines: number; hash: Buffer; sig: Buffer }
 export interface NakBody { version: Buffer; at: number; why: NakWhy; hashAtYourCount: Buffer | null }
 /** `ask`: please answer with yours (a hello); the answer carries ask = false, so two devices exchange one pair and never loop. */
 export interface SumBody { count: number; digest: Buffer; ask: boolean }
@@ -150,20 +149,20 @@ export function parseIntroBody(body: unknown): IntroBody {
 }
 
 // ---- want / ack / nak ----
-export const wantBodyOf = (b: WantBody): CborValue => ({ v: b.version, have: b.haveLines, hash: b.haveHash, through: b.through, intro: b.intro, round: b.round, ...(b.cover ? { cover: { lines: b.cover.lines, hash: b.cover.hash, sig: b.cover.sig } } : {}) });
+export const wantBodyOf = (b: WantBody): CborValue => ({ v: b.version, have: b.haveLines, hash: b.haveHash, through: b.through, intro: b.intro, ...(b.cover ? { cover: { lines: b.cover.lines, hash: b.cover.hash, sig: b.cover.sig } } : {}) });
 export function parseWantBody(body: unknown): WantBody {
   return guard(() => {
     const m = asMap(body, 'want body');
-    onlyKeys(m, ['v', 'have', 'hash', 'through', 'intro', 'round', 'cover'], 'want body');
+    onlyKeys(m, ['v', 'have', 'hash', 'through', 'intro', 'cover'], 'want body');
     if (typeof m.intro !== 'boolean') throw new RangeError('intro flag');
     let cover: SignedHead | null = null;
     if (m.cover !== undefined) { const c = asMap(m.cover, 'cover'); onlyKeys(c, ['lines', 'hash', 'sig'], 'cover'); cover = { lines: asUint(c.lines, 'cover lines'), hash: hash(c.hash, 'cover hash'), sig: asBytes(c.sig, 'cover sig', 64) }; }
-    return { version: ver(m.v), haveLines: asUint(m.have, 'have'), haveHash: hash(m.hash, 'hash'), through: m.through === null ? null : asUint(m.through, 'through'), intro: m.intro, round: m.round === undefined ? 0 : asUint(m.round, 'round', Number.MAX_SAFE_INTEGER), cover };
+    return { version: ver(m.v), haveLines: asUint(m.have, 'have'), haveHash: hash(m.hash, 'hash'), through: m.through === null ? null : asUint(m.through, 'through'), intro: m.intro, cover };
   });
 }
-export const ackBodyOf = (b: AckBody): CborValue => ({ v: b.version, lines: b.lines, hash: b.hash, round: b.round, sig: b.sig });
+export const ackBodyOf = (b: AckBody): CborValue => ({ v: b.version, lines: b.lines, hash: b.hash, sig: b.sig });
 export function parseAckBody(body: unknown): AckBody {
-  return guard(() => { const m = asMap(body, 'ack body'); onlyKeys(m, ['v', 'lines', 'hash', 'round', 'sig'], 'ack body'); return { version: ver(m.v), lines: asUint(m.lines, 'lines'), hash: hash(m.hash, 'hash'), round: m.round === undefined ? 0 : asUint(m.round, 'round', Number.MAX_SAFE_INTEGER), sig: asBytes(m.sig, 'sig', 64) }; });
+  return guard(() => { const m = asMap(body, 'ack body'); onlyKeys(m, ['v', 'lines', 'hash', 'sig'], 'ack body'); return { version: ver(m.v), lines: asUint(m.lines, 'lines'), hash: hash(m.hash, 'hash'), sig: asBytes(m.sig, 'sig', 64) }; });
 }
 export const nakBodyOf = (b: NakBody): CborValue => ({ v: b.version, at: b.at, why: b.why, mine: b.hashAtYourCount });
 export function parseNakBody(body: unknown): NakBody {
@@ -180,8 +179,8 @@ const u64 = (n: number): Buffer => { const b = Buffer.alloc(8); b.writeBigUInt64
 const lenPrefixed = (b: Buffer): Buffer => Buffer.concat([Buffer.from([b.length]), b]);
 /** The writer's statement "version `v` has `lines` lines and the chain value there is `hash`". */
 export const headMessage = (version: Buffer, lines: number, hashRaw: Buffer): Buffer => Buffer.concat([Buffer.from(LABEL + 'head\0'), lenPrefixed(version), u64(lines), hashRaw]);
-/** A holder's statement "I hold `lines` lines of `version`, chain value `hash`" (the shape of an eviction proof ack). The holder is part of what is signed. */
-export const ackMessage = (holder: Buffer, version: Buffer, lines: number, hashRaw: Buffer, round = 0): Buffer => Buffer.concat([Buffer.from(LABEL + 'ack\0'), lenPrefixed(holder), lenPrefixed(version), u64(lines), hashRaw, u64(round)]);
+/** A holder's statement "I hold `lines` lines of `version`, chain value `hash`". The holder is part of what is signed. */
+export const ackMessage = (holder: Buffer, version: Buffer, lines: number, hashRaw: Buffer): Buffer => Buffer.concat([Buffer.from(LABEL + 'ack\0'), lenPrefixed(holder), lenPrefixed(version), u64(lines), hashRaw]);
 /** What the writer signs in an intro. Every field is covered, so a relayed intro cannot be altered by the relaying peer. */
 export function introMessage(b: Omit<IntroBody, 'sig'>): Buffer {
   const t = (s: string | null): Buffer => (s === null ? Buffer.from([0]) : Buffer.concat([Buffer.from([1]), u64(Buffer.byteLength(s)), Buffer.from(s)]));

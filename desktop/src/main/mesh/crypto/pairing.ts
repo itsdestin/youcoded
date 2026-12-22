@@ -1,9 +1,8 @@
-// Pairing: QR and typed short code, ONE protocol for both (T5 part B, finding 7).
+// Pairing by a typed short code (T5 part B, finding 7). The QR a person sees carries that same code; there is no second protocol.
 //
-// Both run CPace (cpace.ts) with the secret as the password. The QR secret is 128 random bits and
-// the QR also carries the existing device's key fingerprint; the typed code is 6 characters of a
-// 32-symbol alphabet (30 bits). This file is transport-free: it takes and returns BYTES. The relay
-// is only a pipe and is ASSUMED HOSTILE (design 5.1, threat model P-1).
+// It runs CPace (cpace.ts) with the code as the password: 6 characters of a 32-symbol alphabet
+// (30 bits). This file is transport-free: it takes and returns BYTES. The relay is only a pipe and
+// is ASSUMED HOSTILE (design 5.1, threat model P-1).
 //
 // Flow (N = new device, E = existing device in the set):
 //   N->E pake1 {Y}          E->N pake2 {Y}
@@ -67,8 +66,6 @@ const SAS_NONCE_BYTES = 16;
 const MAX_GENERATIONS = 256;
 const HALF_OPEN_TTL_MS = 60_000;
 
-export type PairMode = 'qr' | 'code';
-
 /** Uniform random code. 256 is a multiple of 32, so masking gives each symbol exactly 1/32 (no bias). */
 export function generateCode(length = CODE_LENGTH): string {
   const b = random(length);
@@ -108,7 +105,7 @@ class Transcript {
 }
 
 const sidFor = (room: Bytes): Buffer => sha256(utf8(LABEL + 'pair/sid\0'), room).subarray(0, 16);
-const ciFor = (mode: PairMode): Buffer => encode([LABEL + 'pair', mode]);
+const PAIR_CI: Buffer = encode([LABEL + 'pair', 'code']);
 const pairKeys = (isk: Bytes, sid: Bytes) => ({
   kcN: hkdfSha256(isk, sid, utf8(LABEL + 'pair/confirm-N')),
   kcE: hkdfSha256(isk, sid, utf8(LABEL + 'pair/confirm-E')),
@@ -148,39 +145,34 @@ const popE = (isk: Bytes, n: { signKey: Bytes; agreeKey: Bytes }, e: { signKey: 
 const msg = (t: string, extra: { [k: string]: CborValue } = {}): Buffer => encode({ t, ...extra });
 
 /**
- * A pairing invite. The code and the QR secret are held in #private fields: the caller reads them by
+ * A pairing invite. The code is held in #private fields: the caller reads them by
  * name when it must show them, but JSON.stringify, util.inspect and toString never print them.
  */
 export class Invite {
-  readonly mode: PairMode;
   /** Meeting point. Random, NEVER derived from the secret (a relay could otherwise test guesses against it). */
   readonly room: Buffer;
-  /** Existing device's key fingerprint, carried by the QR. */
-  readonly fingerprint: Buffer;
   readonly expiresAt: number;
   readonly #secret: Buffer;
-  readonly #code: string | undefined;
-  constructor(o: { mode: PairMode; room: Buffer; secret: Buffer; code?: string; fingerprint: Buffer; expiresAt: number }) {
-    this.mode = o.mode;
+  readonly #code: string;
+  constructor(o: { room: Buffer; secret: Buffer; code: string; expiresAt: number }) {
     this.room = o.room;
-    this.fingerprint = o.fingerprint;
     this.expiresAt = o.expiresAt;
     this.#secret = o.secret;
     this.#code = o.code;
   }
-  /** The password fed to CPace: the typed code's characters, or 16 random bytes for a QR. SECRET. */
+  /** The password fed to CPace: the typed code's characters. SECRET. */
   get secret(): Buffer {
     return this.#secret;
   }
   /** For a typed code, the characters to show (the room part is displayed separately by the caller). SECRET. */
-  get code(): string | undefined {
+  get code(): string {
     return this.#code;
   }
   toString(): string {
-    return `[Invite ${this.mode}]`;
+    return '[Invite]';
   }
-  toJSON(): { mode: PairMode; room: string; expiresAt: number } {
-    return { mode: this.mode, room: this.room.toString('hex'), expiresAt: this.expiresAt };
+  toJSON(): { room: string; expiresAt: number } {
+    return { room: this.room.toString('hex'), expiresAt: this.expiresAt };
   }
   [INSPECT_CUSTOM](): string {
     return this.toString();
@@ -338,18 +330,18 @@ export class Existing {
   }
 
   /** Make a one-time invite. `room` comes from the relay's meeting-point allocator (>= 8 random bytes); random if omitted. */
-  openInvite(mode: PairMode, room: Bytes = random(MIN_ROOM_BYTES)): Invite {
+  openInvite(room: Bytes = random(MIN_ROOM_BYTES)): Invite {
     if (room.length < MIN_ROOM_BYTES) throw new MeshCryptoError('invalid-argument', 'meeting point too short');
     this.#conns.clear();
     this.#failures = this.#evaluated = 0;
     this.#burned = this.#used = false;
-    const code = mode === 'code' ? (this.#o.newCode ?? generateCode)() : undefined;
-    const secret = code ? utf8(code) : random(16);
+    const code = (this.#o.newCode ?? generateCode)();
+    const secret = utf8(code);
     const roomCopy = Buffer.from(room);
-    // WHY here, once: the generator depends only on (code, mode, room), all fixed for this invite. Deriving it
+    // WHY here, once: the generator depends only on (code, room), all fixed for this invite. Deriving it
     // per incoming pake1 let the relay trigger the variable-time, code-dependent maths at will.
-    this.#generator = calculateGenerator(secret, ciFor(mode), sidFor(roomCopy));
-    this.#invite = new Invite({ mode, room: roomCopy, secret, code, fingerprint: fingerprintFor(this.#id.signKey, this.#id.agreeKey), expiresAt: this.#now() + INVITE_LIFETIME_MS });
+    this.#generator = calculateGenerator(secret, PAIR_CI, sidFor(roomCopy));
+    this.#invite = new Invite({ room: roomCopy, secret, code, expiresAt: this.#now() + INVITE_LIFETIME_MS });
     return this.#invite;
   }
   get failureCount(): number {
@@ -418,7 +410,7 @@ export class Existing {
         if (this.#conns.size >= MAX_CONNECTIONS) return [msg('busy')];
       }
       const sid = sidFor(this.#invite.room);
-      const cp = new CPace({ prs: this.#invite.secret, ci: ciFor(this.#invite.mode), sid, role: 'responder', generator: this.#generator });
+      const cp = new CPace({ prs: this.#invite.secret, ci: PAIR_CI, sid, role: 'responder', generator: this.#generator });
       const isk = cp.finish({ Y, AD: Buffer.alloc(0) });
       if (!isk) {
         this.fail('low-order point');
@@ -677,8 +669,6 @@ export type PairingResult = PairingSuccess | { ok: false; why: string };
 export interface NewDeviceInvite {
   room: Bytes;
   secret: Bytes;
-  /** From the QR; omitted for a typed code. */
-  fingerprint?: Bytes;
 }
 
 /** The new device. */
@@ -704,7 +694,7 @@ export class NewDevice {
    * `testHooks` is a TEST SEAM ONLY: `revealNonce` reveals a nonce other than the committed one, to prove the
    * other side refuses it. Production never passes it.
    */
-  constructor(id: DeviceIdentity, invite: NewDeviceInvite, mode: PairMode, me: { name: string; platform: string }, testHooks?: { revealNonce?: Buffer }, merge?: MergeDeclaration) {
+  constructor(id: DeviceIdentity, invite: NewDeviceInvite, me: { name: string; platform: string }, testHooks?: { revealNonce?: Buffer }, merge?: MergeDeclaration) {
     this.#id = id;
     this.#merge = merge;
     this.#invite = invite;
@@ -713,7 +703,7 @@ export class NewDevice {
     this.#me = { name: sanitizeDeviceName(me.name), platform: sanitizePlatform(me.platform) };
     this.#hooks = testHooks;
     this.#sid = sidFor(invite.room);
-    this.#cp = new CPace({ prs: invite.secret, ci: ciFor(mode), sid: this.#sid, role: 'initiator' });
+    this.#cp = new CPace({ prs: invite.secret, ci: PAIR_CI, sid: this.#sid, role: 'initiator' });
   }
   toString(): string {
     return `[NewDevice ${this.stage}]`;
@@ -811,7 +801,6 @@ export class NewDevice {
   private finishWelcome(w: { [k: string]: CborValue }): Buffer[] {
     const e = { signKey: asBytes(w.signKey, 'signKey', 32), agreeKey: requireAgreeKey(w.agreeKey, 'agreeKey') };
     const isk = this.#isk as Buffer;
-    if (this.#invite.fingerprint && !ctEqual(this.#invite.fingerprint, fingerprintFor(e.signKey, e.agreeKey))) return this.failWith('fingerprint mismatch'); // QR pin
     if (!verifySig(e.signKey, popE(isk, this.#id, e), asBytes(w.pop, 'pop', 64))) return this.failWith('E proof of possession');
     const entries = asArray(w.roster, 'roster', MAX_ROSTER_ENTRIES).map((v) => parseEntryValue(v));
     let verified;

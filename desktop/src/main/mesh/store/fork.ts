@@ -60,7 +60,7 @@ export async function buildFork(e: ForkEnv, st: VState, ck: string, fromLine: nu
     await xf.sync();
   } finally { await chunkFile?.close().catch(() => undefined /* benign: closing after an error that is already propagating; the work folder is invisible and is cleared by the next attempt */); await xf.close(); }
   // DESTRUCTIVE-OK(verified-record): the first statement of a NEW folder; its chain values are those of the verified index record
-  await writeCheckpoint(fs, work, { count: fromLine, stamp: e.stamp, evLines: 0, evBytes: 0, boundary: null, lostRecs: 0, staleBad: null, h: lastRec ? lastRec.h : Buffer.from(st.seeds.raw), c: lastRec ? lastRec.c : Buffer.from(st.seeds.conversation) });
+  await writeCheckpoint(fs, work, { count: fromLine, stamp: e.stamp, staleBad: null, h: lastRec ? lastRec.h : Buffer.from(st.seeds.raw), c: lastRec ? lastRec.c : Buffer.from(st.seeds.conversation) });
   await fs.fsyncDir(work); await fs.fsyncDir(forks);
   // step 3: the one atomic step that makes the child exist
   await mkdirDurable(fs, nodePath.join(e.root, 'versions'));

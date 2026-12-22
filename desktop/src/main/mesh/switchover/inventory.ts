@@ -30,8 +30,6 @@ interface Copy {
 interface MeshVersion {
   version: string;
   lines: number; convLines: number; hash: string; convHash: string;
-  /** `evicted` = the lines were let go on this device (kept on another device); the chain values are still known. */
-  stored: 'here' | 'evicted';
   mine?: boolean;
   /** A version the store itself calls damaged, with the store's own word for it. */
   damaged?: string;
@@ -160,7 +158,7 @@ export async function takeInventory(input: InventoryInput): Promise<Inventory> {
 // ---------------------------------------------------------------------------------------------------------------------------------------------- adapters for the Mesh side
 /** From the running service (`chats()` and `repHeads()`): the chain values come from the replicator's advertised heads, the rest from the list rows. */
 export function meshViewFromService(svc: {
-  chats(): Promise<Array<{ chatId: string; runtime: RuntimeKind; deleted: boolean; versions: Array<{ version: string; mine: boolean; lines: number; conversationLines: number; stored: 'here' | 'evicted' }> }>>;
+  chats(): Promise<Array<{ chatId: string; runtime: RuntimeKind; deleted: boolean; versions: Array<{ version: string; mine: boolean; lines: number; conversationLines: number }> }>>;
   repHeads(): Promise<Array<{ version: string; lines: number; hash: string; conversationHash: string }>>;
 }): MeshView {
   return {
@@ -171,7 +169,7 @@ export function meshViewFromService(svc: {
         versions: c.versions.map((v): MeshVersion => {
           const h = heads.get(v.version);
           // a version listed but with no advertised head yet (announced, not copied here): it is marked, never given invented numbers, so a comparison made too early says "cannot judge" instead of a wrong verdict
-          return { version: v.version, mine: v.mine, lines: v.lines, convLines: v.conversationLines, hash: h?.hash ?? '', convHash: h?.conversationHash ?? '', stored: v.stored, ...(h ? {} : { damaged: 'not copied to this device yet' }) };
+          return { version: v.version, mine: v.mine, lines: v.lines, convLines: v.conversationLines, hash: h?.hash ?? '', convHash: h?.conversationHash ?? '', ...(h ? {} : { damaged: 'not copied to this device yet' }) };
         }),
       }));
     },
@@ -179,14 +177,14 @@ export function meshViewFromService(svc: {
 }
 
 /** From a store handle the caller owns (a store takes an exclusive lock, so this is for a store nothing else has open: a test, or a COPY of a device's folder). */
-export function meshViewFromStore(store: { listVersions(): Promise<Array<{ version: Buffer; chatId: string | null; runtime: RuntimeKind | null; head: { lines: number; hash: string; conversationLines: number; conversationHash: string; evictedLines: number } | null; damaged: string | null }>> }): MeshView {
+export function meshViewFromStore(store: { listVersions(): Promise<Array<{ version: Buffer; chatId: string | null; runtime: RuntimeKind | null; head: { lines: number; hash: string; conversationLines: number; conversationHash: string} | null; damaged: string | null }>> }): MeshView {
   return {
     async chats() {
       const by = new Map<string, { runtime?: RuntimeKind; versions: MeshVersion[] }>();
       for (const v of await store.listVersions()) {
         if (!v.chatId) continue;
         const e = by.get(v.chatId) ?? { runtime: v.runtime ?? undefined, versions: [] };
-        e.versions.push({ version: v.version.toString('hex'), lines: v.head?.lines ?? 0, convLines: v.head?.conversationLines ?? 0, hash: v.head?.hash ?? '', convHash: v.head?.conversationHash ?? '', stored: (v.head?.evictedLines ?? 0) > 0 ? 'evicted' : 'here', ...(v.damaged ? { damaged: v.damaged } : {}) });
+        e.versions.push({ version: v.version.toString('hex'), lines: v.head?.lines ?? 0, convLines: v.head?.conversationLines ?? 0, hash: v.head?.hash ?? '', convHash: v.head?.conversationHash ?? '', ...(v.damaged ? { damaged: v.damaged } : {}) });
         by.set(v.chatId, e);
       }
       return [...by.entries()].map(([chatId, e]) => ({ chatId, runtime: e.runtime, versions: e.versions, deleted: false }));
@@ -200,7 +198,7 @@ export type Lens = 'files' | 'mesh' | 'held';
 /** `raw` = the strict byte chain; `conversation` = the chain over user and assistant lines only (the design's rule for "are these the same chat", 4.3 step 5). */
 export type Basis = 'raw' | 'conversation';
 
-interface Seen { source: 'files' | 'mirror' | 'mesh'; lines: number; key: string; unreadable: boolean; evicted?: boolean }
+interface Seen { source: 'files' | 'mirror' | 'mesh'; lines: number; key: string; unreadable: boolean }
 
 function seenOn(e: ChatEntry | undefined, lens: Lens, basis: Basis): Seen[] {
   if (!e) return [];
@@ -211,7 +209,7 @@ function seenOn(e: ChatEntry | undefined, lens: Lens, basis: Basis): Seen[] {
     // a mirror copy that is byte-for-byte the file's copy is the same chat held in two places, not a second copy
     for (const c of e.mirror) if (!out.some((s) => s.key === key(c) && s.key !== '')) out.push({ source: 'mirror', lines: c.lines, key: key(c), unreadable: !!c.unreadable });
   }
-  if (lens === 'mesh' && e.mesh && !e.mesh.deleted) for (const v of e.mesh.versions) out.push({ source: 'mesh', lines: v.lines, key: key(v), unreadable: !!v.damaged, evicted: v.stored === 'evicted' });
+  if (lens === 'mesh' && e.mesh && !e.mesh.deleted) for (const v of e.mesh.versions) out.push({ source: 'mesh', lines: v.lines, key: key(v), unreadable: !!v.damaged });
   return out;
 }
 

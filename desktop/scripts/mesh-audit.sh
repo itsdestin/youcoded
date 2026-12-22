@@ -7,9 +7,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 desktop="$(cd "$here/.." && pwd)"
 out="$(mktemp -d "${TMPDIR:-/tmp}/mesh-audit-build-XXXXXX")"
 trap 'rm -rf "$out"' EXIT
-"$desktop/node_modules/.bin/tsc" --outDir "$out" --rootDir "$desktop/src" \
+"$desktop/node_modules/.bin/tsc" --outDir "$out" --rootDir "$desktop" \
   --ignoreConfig --module commonjs --target es2022 --moduleResolution bundler --esModuleInterop --skipLibCheck --strict --noCheck --jsx react-jsx \
   --types node --typeRoots "$desktop/node_modules/@types" \
-  "$desktop/src/main/mesh/audit/cli.ts"
+  "$desktop/tests/mesh-audit/tool/cli.ts"
 # node resolves the compiled tool's requires from the build folder; the repo's modules are plain node ones
-NODE_PATH="$desktop/node_modules" node -e 'require(process.argv[1]).runAuditCli(process.argv.slice(2), { out: (s) => console.log(s) }).then((c) => process.exit(c), (e) => { console.error(String(e && e.message || e)); process.exit(2); })' "$out/main/mesh/audit/cli.js" "$@"
+NODE_PATH="$desktop/node_modules" node -e 'require(process.argv[1]).runAuditCli(process.argv.slice(2), { out: (s) => console.log(s) }).then((c) => process.exit(c), (e) => { console.error(String(e && e.message || e)); process.exit(2); })' "$out/tests/mesh-audit/tool/cli.js" "$@"

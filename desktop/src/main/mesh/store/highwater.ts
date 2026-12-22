@@ -8,7 +8,7 @@
 //   - it is written AFTER the lines it states are durable (checkpoint first), so a power cut cannot leave it ahead of the disk;
 //   - a stale, missing, damaged or foreign record is simply no evidence (two slots, enveloped like everything else, so another version's record is `foreign`, never believed).
 // WHAT REMAINS UNDETECTABLE (inventory.ts says it too): the whole store root restored as one (this record goes back with it), and a rollback to a head the record never saw (it is written
-// at the end of every acknowledged append call, at close, and at every eviction and restore, so only the call that was in flight can be rolled back without a report).
+// at the end of every acknowledged append call and at close, so only the call that was in flight can be rolled back without a report).
 //
 // COST of HW_EVERY = 1: one in-place 1 KiB write plus one fsync per append call, on top of the three an append already makes (body, index, checkpoint): about +0.6 ms per call measured (see HW_EVERY).
 import * as nodePath from 'node:path';
@@ -27,7 +27,7 @@ const LADDER_MAX = 12;
 const ROLE = 'highwater';
 
 /** `ladder`: [line count, first 16 hex digits of the raw chain value there], ascending; the first entry is always count 0 (the seed). */
-interface HwValue { count: number; ladder: [number, string][]; evLines: number; evBytes: number }
+interface HwValue { count: number; ladder: [number, string][]}
 export interface HighWater { st: SlotState<HwValue>; /** the head count this process last wrote or read */ noted: number }
 
 export const hwPath = (root: string, key: string): string => nodePath.join(root, 'highwater', `${key}.hw`);
@@ -36,16 +36,16 @@ export async function readHw(fs: Fs, root: string, key: string): Promise<HighWat
   const st = await readSlots<HwValue>(fs, hwPath(root, key), ROLE, key);
   const v = st.value;
   // a statement that contradicts itself is no evidence at all
-  const ok = v && Number.isSafeInteger(v.count) && v.count >= 0 && Array.isArray(v.ladder) && v.ladder.every((p) => Array.isArray(p) && Number.isSafeInteger(p[0]) && /^[0-9a-f]{16}$/.test(p[1]) && p[0] <= v.count) && Number.isSafeInteger(v.evLines) && Number.isSafeInteger(v.evBytes);
+  const ok = v && Number.isSafeInteger(v.count) && v.count >= 0 && Array.isArray(v.ladder) && v.ladder.every((p) => Array.isArray(p) && Number.isSafeInteger(p[0]) && /^[0-9a-f]{16}$/.test(p[1]) && p[0] <= v.count);
   if (!ok) { st.value = null; if (st.kind === 'ok') st.kind = 'bad'; }
   return { st, noted: st.value ? st.value.count : 0 };
 }
 
 /** Raise the record to `count` (never lower it). `h16` is the first 16 hex digits of the chain value at `count`. */
-async function raiseHw(fs: Fs, root: string, key: string, hw: HighWater, count: number, h16: string, seed16: string, ev: { lines: number; bytes: number }): Promise<void> {
+async function raiseHw(fs: Fs, root: string, key: string, hw: HighWater, count: number, h16: string, seed16: string): Promise<void> {
   const cur = hw.st.value;
-  const base: HwValue = cur ?? { count: 0, ladder: [[0, seed16]], evLines: 0, evBytes: 0 };
-  const next: HwValue = { count: Math.max(base.count, count), ladder: base.ladder.slice(), evLines: ev.lines, evBytes: ev.bytes };
+  const base: HwValue = cur ?? { count: 0, ladder: [[0, seed16]] };
+  const next: HwValue = { count: Math.max(base.count, count), ladder: base.ladder.slice() };
   if (count > (next.ladder[next.ladder.length - 1]?.[0] ?? -1)) next.ladder.push([count, h16]);
   // WHY not "drop the oldest" any more (the record is now raised at every call): that would keep only the last 12 points, and a head far behind the record would be compared with the seed alone. The point whose
   // neighbours are closest together is dropped instead, so the kept points stay spread over the whole history; the seed and the newest point are always kept.
@@ -94,7 +94,7 @@ export interface HwEnv { fs: Fs; root: string; /** the chain value (hex) after n
 
 const chainAt = async (e: HwEnv, st: VState, n: number): Promise<string | null> => {
   if (n === 0) return hex(st.seeds.raw);
-  if (n > st.count || (st.evictedLines > 0 && n < st.lostRecs)) return null;
+  if (n > st.count) return null;
   return e.readRecordHash(st, n);
 };
 /** Compare the head with the record; a head behind it with the same history is REPORTED, never repaired or cut (F3). */
@@ -105,9 +105,8 @@ export async function checkRollback(e: HwEnv, st: VState): Promise<void> {
   st.rolledBack = r;
 }
 /** Raise the record to the head (advisory). Never lowers it. */
-/** `restored`: a restoreBody just brought the evicted bodies back, so the record's eviction state must say none even on a rolled-back head (the head count it states is still never lowered). */
-export async function noteHw(e: HwEnv, st: VState, force = false, restored = false): Promise<void> {
+export async function noteHw(e: HwEnv, st: VState, force = false): Promise<void> {
   if (!force && st.count - st.hw.noted < HW_EVERY) return;
-  if (!restored && st.rolledBack && st.count < st.rolledBack.had) return;   // a rolled-back head must not lower the mark it was compared with
-  try { const h = await chainAt(e, st, st.count); if (h) await raiseHw(e.fs, e.root, st.key, st.hw, st.count, h.slice(0, 16), hex(st.seeds.raw).slice(0, 16), { lines: st.evictedLines, bytes: st.evictedBytes }); } catch (err) { advisoryFailed(err); }
+  if (st.rolledBack && st.count < st.rolledBack.had) return;   // a rolled-back head must not lower the mark it was compared with
+  try { const h = await chainAt(e, st, st.count); if (h) await raiseHw(e.fs, e.root, st.key, st.hw, st.count, h.slice(0, 16), hex(st.seeds.raw).slice(0, 16)); } catch (err) { advisoryFailed(err); }
 }

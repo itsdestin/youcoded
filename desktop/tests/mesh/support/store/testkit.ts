@@ -3,9 +3,9 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { defaultChainSeeds, type ChainSeeds, type RuntimeKind } from './chain';
-import { analyseLine } from './classify';
-import { ChatStore, type StoreOptions } from './store';
+import { defaultChainSeeds, type ChainSeeds, type RuntimeKind } from '../../../../src/main/mesh/store/chain';
+import { analyseLine } from '../../../../src/main/mesh/store/classify';
+import { ChatStore, type StoreOptions } from '../../../../src/main/mesh/store/store';
 
 export const V = (n: number): Buffer => Buffer.from([0xaa, n & 0xff, (n >> 8) & 0xff, 0x01]);
 export const CHAT = 'synthetic:chat-1';

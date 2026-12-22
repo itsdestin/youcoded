@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -144,11 +144,4 @@ describe('the holder seals its head; the taker waits for it', () => {
     await W.until(async () => { const s = await summaryOf(B); return s?.lines === s?.replyEndLines && s?.lines === 7; }, 'the summary says finished', 30_000);
   }, 120_000);
 
-  it('the app leaves a note of each chat\'s main version beside the store for the audit, and it matches the chat list', async () => {
-    const { A } = await two([...done(1)]);
-    const f = path.join(A.dir, 'mesh', 'main-versions.json');
-    await W.until(() => fs.existsSync(f), 'the note is written', 180_000, 1_000);
-    const row = (await rowOf(A))!;
-    expect((JSON.parse(fs.readFileSync(f, 'utf8')) as { chats: Record<string, string> }).chats[CHAT]).toBe(row.mainVersion);
-  }, 300_000);
 });

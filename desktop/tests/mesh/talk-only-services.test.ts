@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 180_000 });
-import { cc, nl } from '../../src/main/mesh/store/fixtures';
+import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';

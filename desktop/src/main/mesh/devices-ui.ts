@@ -116,7 +116,7 @@ export class MeshDevicesUi {
         // Super-host phase 2. `unreachableMs` is read for the holder only: how long since this device last heard it (or, never heard, since it first saw it listed); null while connected.
         superHost: holder === id,
         ...(holder === id && !isThis ? { unreachableMs: online.has(id) ? null : Math.max(0, nowMs - (this.#svc.seen.get(id) ?? this.#svc.seen.firstSeen(id))) } : {}),
-        ...(isThis ? { canBeSuperHost: !thisIsPhone, ...(holder === id && this.#svc.catchingUp() ? { catchingUp: true } : {}) } : {}),
+        ...(isThis ? { canBeSuperHost: !thisIsPhone } : {}),
         ...(isThis ? {} : { path: direct.has(id) ? 'direct' as const : online.has(id) ? 'relay' as const : 'offline' as const }) };
     });
     // This device first, then the others in the order they joined.

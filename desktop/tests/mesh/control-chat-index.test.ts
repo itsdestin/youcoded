@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as path from 'node:path';
 import { ControlStore } from '../../src/main/mesh/store/control';
 import { realFs, type Fs, type FileLike } from '../../src/main/mesh/store/fsio';
-import { tmpRoot } from '../../src/main/mesh/store/testkit';
+import { tmpRoot } from './support/store/testkit';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { ControlLog, type ControlStoreLike } from '../../src/main/mesh/control';
 
@@ -49,17 +49,5 @@ describe('the control store\'s list of chats', () => {
     expect(ra).toContain('synthetic:two'); expect(rb).toContain('synthetic:two');
     expect(w.st.reading, 'one read of the folder, not two').toBeLessThanOrEqual(2);
     expect(await w.cs.chats()).toEqual(['synthetic:one', 'synthetic:two']);
-  });
-
-  it('a log set aside while the folder is being read is not listed afterwards', async () => {
-    const w = await world();
-    await w.log.rename('synthetic:one', 'x'); await w.log.rename('synthetic:two', 'y');
-    const open = rel(); w.st.gate = open.p; w.st.holdAt = 2;   // both logs are read, then the scan waits
-    const a = w.cs.chats();
-    await new Promise((r) => setTimeout(r, 30));
-    await w.cs.quarantine('synthetic:one');
-    open.go(); w.st.gate = null;
-    await a;
-    expect(await w.cs.chats()).toEqual(['synthetic:two']);
   });
 });

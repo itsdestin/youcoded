@@ -1,7 +1,7 @@
 // Repair: what the replicator does when the store REPORTS trouble (plan section 3, "Rollback or damage report", "Rejected parks", and the retire-and-recopy path).
 //
 // The store never fetches and never repairs from outside its folder; it only reports (inventory.ts rules (iii) to (v)). Everything here is the caller's half:
-//  * a rollback or damage report: release every park, advertise only the point I can vouch for, ask for [from, end) including lines I never saw acknowledged,
+//  * a rollback or damage report: advertise only the point I can vouch for, ask for [from, end) including lines I never saw acknowledged,
 //    and clear the state ONLY when the store itself says so (head().partial, rolledBack and damagedFromLine all null AND a read of the range succeeds);
 //  * a version that cannot be trusted (`not-a-prefix` under a valid writer signature with damaged bytes, or the typed `damaged` throw): retire the local id and
 //    recopy under the next incarnation (idmap.ts). Nothing is deleted: the store moves the files aside.
@@ -43,7 +43,7 @@ export async function retireAndRecopy(ctx: RepCtx, wire: Buffer, why: string, us
     }
   }
   ctx.ids.retired(wire, cur.incarnation);
-  run.recopies++; run.retiredRecopy = true; run.refill = null; run.seenRejected = 0; run.caughtUp = false;
+  run.recopies++; run.retiredRecopy = true; run.refill = null; run.caughtUp = false;
   ctx.bump('retired-recopy'); ctx.bump(`retired-recopy-why:${why}`);   // (review 8: the reason is counted too, so a repair loop names what drives it)
   ctx.heads.forget(wire);
   // the new incarnation is registered lazily by localOf; then everything is asked for again from line 0
@@ -66,17 +66,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
   }
   if (head.lines !== run.lastHead.lines || v.incarnation !== run.lastHead.incarnation) run.grewAt = ctx.clock.now();
   run.lastHead = { lines: head.lines, incarnation: v.incarnation };
-  // 1. parks are never kept for peer lines (invariant 2): drain whatever the store holds so a stale park cannot refill an acknowledged position (rule v)
-  const parked = await ctx.store.parkedList(v.local);
-  for (const p of parked) { await ctx.store.releaseParked(v.local, p.name); ctx.bump('park-released'); }
-  // 2. parks the store refused: ask again for the lines they carried, from the peer that has them
-  if (head.rejectedParks > run.seenRejected) {
-    const rej = await ctx.store.rejectedList(v.local);
-    run.seenRejected = head.rejectedParks;
-    const lowest = rej.reduce<number | null>((m, r) => (m === null ? r.fromLine : Math.min(m, r.fromLine)), null);
-    if (lowest !== null) { ctx.bump('rejected-park-reasked'); if (lowest < head.lines) run.refill = run.refill ?? { from: lowest, end: head.lines }; }
-  }
-  // 3. rollback / damage / set-aside report (rule v): refill from `from` through the source's head
+  // rollback / damage / set-aside report (rule v): refill from `from` through the source's head
   const from = repairFrom(head);
   if (from !== null) {
     const end = Math.max(head.partial?.end ?? 0, head.rolledBack?.had ?? 0, head.lines);
@@ -94,7 +84,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
       // repaired range alone left a rotted line 0 declared healthy (fuzz seed 2563). Every read checks its lines against the chain, so reading it all is the store's own evidence.
       for (let n = 0; n < head.lines; n += READ_SLICE_LINES) {
         const got = await ctx.store.read(v.local, 0, n, Math.min(head.lines, n + READ_SLICE_LINES));
-        if (got === 'evicted') break; // evicted bodies cannot be re-read here; they are the storage policy's
+        if (got === 'evicted') break; // (never answered: see store.read)
         await new Promise<void>((res) => setImmediate(res));
       }
       if (head.lines >= r.end) { run.refill = null; ctx.bump('refill-cleared'); ctx.advertise(); }
@@ -102,7 +92,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
     } catch (e) {
       // a corrupt read is the damage signal (store.read note): stay in refill and ask again
       ctx.bump('refill-read-failed');
-      if (!(e instanceof StoreError && (e.code === 'corrupt' || e.code === 'evicted'))) noteFailure(ctx, { what: 'check a refilled chat copy', cause: e, where: 'mesh.replicator' });
+      if (!(e instanceof StoreError && e.code === 'corrupt')) noteFailure(ctx, { what: 'check a refilled chat copy', cause: e, where: 'mesh.replicator' });
       await ctx.reconsider(wire);
     }
   }

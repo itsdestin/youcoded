@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { entryToValue, makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
 import { signApproval } from '../../src/main/mesh/crypto/join-approval';

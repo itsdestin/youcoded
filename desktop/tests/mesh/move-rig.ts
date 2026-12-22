@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
-import { cc, nl } from '../../src/main/mesh/store/fixtures';
+import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost, notifyTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { serviceWorld } from './service-world';

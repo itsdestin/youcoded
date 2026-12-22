@@ -6,8 +6,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as path from 'node:path';
 import { ControlStore } from '../store/control';
 import { realFs } from '../store/fsio';
-import { FaultFs, InjectedCrash } from '../store/fault-fs';
-import { tmpRoot } from '../store/testkit';
+import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
+import { tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { identityFromSecrets } from '../crypto/identity';
 import { RosterVerifier, makeAddEntry, makeGenesisEntry, seenForNextEntry, type SignedEntry } from '../crypto/roster';
 import { ControlLog, type ControlStoreLike } from './control-log';
@@ -20,7 +20,7 @@ const hex = (b: Buffer): string => b.toString('hex');
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });
 
-const verifier = new RosterVerifier('first-admitted'); const rlist: SignedEntry[] = [];
+const verifier = new RosterVerifier(); const rlist: SignedEntry[] = [];
 {
   const push = (e: SignedEntry): void => { verifier.add(e); rlist.push(e); };
   push(makeGenesisEntry(A, 'a', 'test', 1));

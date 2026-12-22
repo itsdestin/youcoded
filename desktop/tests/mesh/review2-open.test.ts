@@ -95,7 +95,7 @@ describe('N1: an entry that never left the device must not strand the device\'s 
     const [A, B, C] = await group(3);
     const dirA = dirs.get(A)!;
     A.setOffline(true);
-    await A.renameSelf('A renamed offline');
+    await A.renameThisDevice('A renamed offline');
     await A.stop();
     const A2 = await mk('A', {}, dirA);
     await until(() => A2.status().relay === 'ready', 'A back');
@@ -148,7 +148,7 @@ describe('N7: a removed member\'s entries that its remover never saw are void, a
 describe('N8: a correctly paired device is never removed by a timer', () => {
   it('N8: the host\'s link is down when the new device connects and stays down past the wait; the new device is still a member afterwards', async () => {
     relay = await new FakeRelay().ready();
-    const A = await mk('A', { pairConfirmMs: 300 });
+    const A = await mk('A', {});
     await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const D = await mk('D');

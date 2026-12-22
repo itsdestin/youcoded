@@ -222,12 +222,12 @@ describe('chat files the feed names differently or never reads', () => {
   it('a placed transcript is found under the chat the feed copied it as, and a frozen chat is not waited for: the phase finishes at once, with no plan items', async () => {
     const s = await setup();
     const placed = ccChat('p', 3); const frozen = ccChat('f', 2); const older = ccChat('o', 1);
-    putCc(s.h, 'fresh-session-id', placed); putCc(s.h, 'frozen-chat', frozen); putCc(s.h, 'orig-chat', older);
+    putCc(s.h, 'fresh-session-id', placed); putCc(s.h, 'orig-chat', older);
     const placedFile = path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'fresh-session-id.jsonl');
     const origFile = path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'orig-chat.jsonl');
-    // the feed's own view: the placed file belongs to chat "orig-chat", whose bound file it is; "frozen-chat" is set aside
-    const view = { chatOf: (f: string) => (f === placedFile ? 'claude-code:orig-chat' : null), fileFor: (c: string) => (c === 'claude-code:orig-chat' ? placedFile : null), isFrozen: (c: string) => c === 'claude-code:frozen-chat' };
-    const feed = new ChatFeed({ dir: path.join(tmp('imp-feed3-'), 'feed'), roots: s.roots.chatRoots, setId: W.setId, self: s.A.id.deviceId, rep: s.A.rep as never, store: s.A.store, watch: false, binding: { chatOf: view.chatOf, fileFor: view.fileFor }, isFrozen: view.isFrozen });
+    // the feed's own view: the placed file belongs to chat "orig-chat", whose bound file it is
+    const view = { chatOf: (f: string) => (f === placedFile ? 'claude-code:orig-chat' : null), fileFor: (c: string) => (c === 'claude-code:orig-chat' ? placedFile : null) };
+    const feed = new ChatFeed({ dir: path.join(tmp('imp-feed3-'), 'feed'), roots: s.roots.chatRoots, setId: W.setId, self: s.A.id.deviceId, rep: s.A.rep as never, store: s.A.store, watch: false, binding: { chatOf: view.chatOf, fileFor: view.fileFor } });
     await feed.poke();
     expect(await s.versionsOf('claude-code:orig-chat')).toHaveLength(1);                 // copied under the ORIGINAL chat's id
     expect(await s.versionsOf('claude-code:fresh-session-id')).toHaveLength(0);          // nothing under the file's own name

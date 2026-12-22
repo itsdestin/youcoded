@@ -10,7 +10,7 @@ const SELF = 'aa'.repeat(16); const PHONE = 'bb'.repeat(16); const HOME = 'cc'.r
 const names = new Map([[SELF, 'Laptop'], [PHONE, 'Phone'], [HOME, 'Home server']]);
 const on = (...d: string[]) => ({ self: SELF, online: new Set(d), names });
 type V = Partial<ChatRow['versions'][number]>;
-const version = (o: V = {}): ChatRow['versions'][number] => ({ version: 'v1', writer: PHONE, writerName: 'Phone', mine: false, lines: 100, conversationLines: 90, replyEnds: 10, state: 'in-sync', behindBy: 0, waiting: 0, stored: 'here', bytes: 30_100_000, heldBy: [PHONE], ...o });
+const version = (o: V = {}): ChatRow['versions'][number] => ({ version: 'v1', writer: PHONE, writerName: 'Phone', mine: false, lines: 100, conversationLines: 90, replyEnds: 10, state: 'in-sync', behindBy: 0, waiting: 0, bytes: 30_100_000, heldBy: [PHONE], ...o });
 const chat = (id: string, host: string, v: V | null = {}, o: Partial<ChatRow> = {}): ChatRow => ({
   chatId: `claude-code:${id}`, runtime: 'claude-code', title: 'A title', project: '/home/x/proj', model: 'claude-sonnet-4-6', lastUsedMs: 5, hostDevice: host, hostDeviceName: names.get(host) ?? null,
   behindBy: 0, waiting: 0, versions: v === null ? [] : [version(v)], state: 'ok', lines: 100, deleted: false, logicalVersions: [], notices: [], flags: {}, ...o,
@@ -52,12 +52,8 @@ describe('a chat that is not on this device yet', () => {
     const [f] = chatFacts([chat('c1', PHONE, { lines: 0, state: 'not-copied-yet', bytes: 0, heldBy: [PHONE] })], on(HOME));
     expect(f).toMatchObject({ contents: 'away', deviceOnline: false, heldOn: 'Phone' });
   });
-  it('is away when this device let the bodies go and only an off device holds them', () => {
-    const [f] = chatFacts([chat('c1', PHONE, { stored: 'evicted', heldBy: [PHONE] })], on());
-    expect(f.contents).toBe('away');
-  });
   it('is arriving, not away, when the host is off but ANOTHER device that holds it is on', () => {
-    const [f] = chatFacts([chat('c1', PHONE, { stored: 'evicted', heldBy: [PHONE, HOME] })], on(HOME));
+    const [f] = chatFacts([chat('c1', PHONE, { state: 'not-copied-yet', heldBy: [PHONE, HOME] })], on(HOME));
     expect(f).toMatchObject({ contents: 'arriving', deviceOnline: false });
   });
   it('a chat a few lines behind (someone is typing into it) is NOT arriving: no bar flickers on a live chat', () => {
@@ -79,7 +75,7 @@ describe('the Resume list merge', () => {
     expect(out.find((r) => r.sessionId === 'plain')!.mesh).toMatchObject({ isThisDevice: true, contents: 'here' });
   });
   it('a chat only another device has gets a row of its own built from what the mesh knows', () => {
-    const facts = chatFacts([chat('far', PHONE, { stored: 'evicted' })], on());
+    const facts = chatFacts([chat('far', PHONE, { state: 'not-copied-yet' })], on());
     const out = mergeMeshRows([past('a')], facts);
     const row = out.find((r) => r.sessionId === 'far')!;
     expect(row).toMatchObject({ name: 'A title', projectPath: '/home/x/proj', projectSlug: '-home-x-proj', lastModified: 5, provider: 'claude' });
@@ -215,7 +211,7 @@ describe('tags travel with the chat', () => {
     const row = mergeMeshRows([], facts)[0];
     expect(row.tags).toEqual(['work']);
     expect(row.flags).toEqual({ priority: true });
-    const only = mergeMeshRows([], chatFacts([chat('far', PHONE, { stored: 'evicted' }, { flags: { 'tag:work': true } })], on())).find((r) => r.sessionId === 'far')!;
+    const only = mergeMeshRows([], chatFacts([chat('far', PHONE, { state: 'not-copied-yet' }, { flags: { 'tag:work': true } })], on())).find((r) => r.sessionId === 'far')!;
     expect(only.tags).toEqual(['work']);
   });
   it("a chat that runs here keeps this device's own tags", () => {

@@ -147,7 +147,7 @@ describe('the set of one, "Continue here" and "Continue in a new chat" create no
     const h2 = await startMeshIfEnabled({ userData: d2, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h2).not.toBeNull();
     expect(listFiles(d2).some((f) => f.startsWith('mesh/roster'))).toBe(true);
-    for (const f of ['new-chat', 'placed', 'aside']) expect(fs.existsSync(path.join(d2, 'mesh', f)), `${f} appears only when used`).toBe(false);
+    for (const f of ['placed', 'aside']) expect(fs.existsSync(path.join(d2, 'mesh', f)), `${f} appears only when used`).toBe(false);
     await h2!.stop();
   });
 });
@@ -186,8 +186,8 @@ describe('what Phase 3 to 5 added still creates and opens nothing unless asked (
       expect(closed.s.directPort()).toBeNull();
       await expect(closed.s.registerProject({ id: 'project:p', kind: 'project', root: tmp('w-') }, 'p')).rejects.toThrow('project files are not running');
       expect(listFiles(closed.d).filter((f) => /(^|\/)(feed|direct|files|project)/.test(f))).toEqual([]);
-      // the settings and state files of the later phases exist only once the feature they belong to was used (a storage mode chosen, a fallback switched, a chat let go) // WHY: confirmed-pairs.json is written only after a local content comparison hid a duplicate, so it must not exist with Mesh off or unused
-      expect(listFiles(closed.d).filter((f) => /(^|\/)(mesh-settings|relay-fallback|storage-state|confirmed-pairs|removal)\.json$/.test(f))).toEqual([]);
+      // the settings and state files of the later phases exist only once the feature they belong to was used (a same-wifi choice, a fallback switched)
+      expect(listFiles(closed.d).filter((f) => /(^|\/)(mesh-settings|relay-fallback|removal)\.json$/.test(f))).toEqual([]);
       // a believed removal's note and the put-away device list of a set left behind exist only after a removal was learned or a removed device re-paired
       expect(listFiles(closed.d).filter((f) => /(^|\/)sets\//.test(f))).toEqual([]);
       // the same service with the variables set: the listener exists (so the check above can fail)

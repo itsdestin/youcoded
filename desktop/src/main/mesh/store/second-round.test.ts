@@ -6,11 +6,11 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ChatStore, type EvictionProof } from './store';
+import { ChatStore } from './store';
 import { REC, recPos } from './records';
-import { cc } from './fixtures';
-import { CHAT, V, openWith, refChains, tmpRoot } from './testkit';
-import { FaultFs } from './fault-fs';
+import { cc } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, openWith, refChains, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
+import { FaultFs } from '../../../../tests/mesh/support/store/fault-fs';
 import { encodeSide } from './sidefile';
 import { readCheckpoint, writeCheckpoint, CHECKPOINT_SLOT } from './checkpoint';
 
@@ -183,28 +183,7 @@ describe('N3: the rolling scrub covers every byte within a bounded number of cal
 // ---------------------------------------------------------------------------------------------- N4 / N7 / N8
 describe('N4/N7/N8: one bad version, byte or stamp never takes a healthy version out of service', () => {
   const vh = vhex;
-  const proof = (through: number, hash: string): EvictionProof => ({ kind: 'holders-confirmed', version: vh, through, hash, acks: [{ holder: 'dev-a', version: vh, lines: through, hash, signature: 'sig' }] });
-  const accept = { proofVerifier: () => true };
-  const changed = { proofVerifier: () => true, replyEnd: { apiErrorsEndReplies: false } };
-
-  it('N4: evicted prefix + a classifier change: head, append, listVersions and restoreBody all work; the conversation chain is flagged stale until the bodies return', async () => {
-    const L = rows(60);
-    let s = await openWith(t.dir, V(1), accept);
-    await s.append(V(1), 0, 0, L); await s.evictBody(V(1), proof(30, (await s.hashAt(V(1), 0, 30))!)); await s.close();
-    s = await ChatStore.open(t.dir, changed);
-    const lv = await s.listVersions();
-    expect(lv[0].damaged).toBeNull(); expect(lv[0].head!.conversationChainStale).toBe(true);
-    const h = await s.head(V(1));
-    expect(h.lines).toBe(60); expect(h.hash).toBe(refChains(L).raw[60]); expect(h.conversationChainStale).toBe(true);
-    const more = cc.user('more');
-    expect(await s.append(V(1), 0, 60, [more])).toBe('ok');
-    expect((await s.restoreBody(V(1), L)).restoredLines).toBe(60);
-    const h2 = await s.head(V(1));
-    expect(h2.conversationChainStale).toBe(false); expect(h2.conversationHash).toBe(refChains([...L, more]).conv);
-    expect(fs.existsSync(path.join(vdir(t.dir), 'stale-conv.json'))).toBe(false);
-    expect((await s.verify(V(1))).ok).toBe(true);
-    await s.close();
-  });
+  const changed = { replyEnd: { apiErrorsEndReplies: false } };
 
   it('N7: 300 lines, one rotted byte at line 40, then an app update changes the stamp: every line is served but the rotted one, the conversation chain is flagged stale, a resend heals and the next open recomputes it', async () => {
     const L = rows(300); await build(t.dir, L);
@@ -359,7 +338,6 @@ describe('N10: no file handle leaks on error paths', () => {
     const s = await ChatStore.open(t.dir, { fs: ffs });
     await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' });
     await s.append(V(1), 0, 0, rows(40));
-    await s.append(V(1), 0, 99, rows(1));                        // parks
     await expect(s.read(V(1), 0, 0, 500)).rejects.toBeTruthy();
     await expect(s.append(V(1), 0, 0, [Buffer.from('no newline')])).rejects.toBeTruthy();
     await s.close();
@@ -411,33 +389,6 @@ describe('N11/N12/N17: kept folders are budgeted and visible, nothing kept is pr
     expect(fs.readFileSync(lp).equals(cut)).toBe(true);
     expect(fs.readdirSync(dir).filter((n) => n.startsWith('torn-')).length).toBe(1024);
     await s2.close();
-  });
-  it('N12: parkedList / rejectedList / releaseParked make a provisional `parked` answer visible and revocable', async () => {
-    const L = rows(10);
-    const s = await openWith(t.dir);
-    expect(await s.append(V(1), 0, 5, L.slice(5))).toBe('parked');
-    const pl = await s.parkedList(V(1));
-    expect(pl).toHaveLength(1); expect(pl[0].fromLine).toBe(5);
-    expect(await s.releaseParked(V(1), pl[0].name)).toBe(true);
-    expect(await s.parkedList(V(1))).toEqual([]);
-    const rl = await s.rejectedList(V(1));
-    expect(rl.map((r) => r.name)).toEqual([`released--${pl[0].name}`]);   // round 7: the reason is the first part of the kept file's name
-    expect(rl.map((r) => r.reason)).toEqual(['released']);
-    expect(await s.releaseParked(V(1), pl[0].name)).toBe(false);
-    // a park that later turns out not to be a prefix shows up in rejectedList instead of vanishing
-    expect(await s.append(V(1), 0, 5, rows(2, 'other'))).toBe('parked');
-    expect(await s.append(V(1), 0, 0, L.slice(0, 8))).toBe('ok');     // lines 5 and 6 now conflict with the park
-    expect((await s.rejectedList(V(1))).length).toBe(2);
-    await s.close();
-  });
-  it('N11: keptBytes reports what the store keeps and a byte cap on rejected/ leaves an oversized one in parked/', async () => {
-    const s = await openWith(t.dir, V(1), { maxRejectedBytes: 10 });
-    const base = rows(5, 'b');
-    expect(await s.append(V(1), 0, 2, rows(3, 'a'))).toBe('parked');
-    expect(await s.append(V(1), 0, 0, base)).toBe('ok');            // lines 2..4 differ from the park: not a prefix
-    const pv = (await s.keptBytes()).perVersion[0];
-    expect(pv.parked).toBeGreaterThan(0); expect(pv.rejected).toBe(0);   // over the 10 byte cap: stays parked, counted, visible
-    await s.close();
   });
 });
 

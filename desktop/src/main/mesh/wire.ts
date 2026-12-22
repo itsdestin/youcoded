@@ -68,7 +68,7 @@ export function parseHeadsBody(body: unknown): { heads: Buffer[]; gens: number[]
   return guard(() => {
     const m = asMap(body, 'heads body');
     onlyKeys(m, ['heads', 'gens'], 'heads body');
-    return { heads: asArray(m.heads, 'heads', 64).map((h) => asBytes(h, 'head', 32)), gens: m.gens === undefined ? [] : asArray(m.gens, 'gens', 16).map((g) => asUint(g, 'gen', 0x7fffffff)) };
+    return { heads: asArray(m.heads, 'heads', 64).map((h) => asBytes(h, 'head', 32)), gens: asArray(m.gens, 'gens', 16).map((g) => asUint(g, 'gen', 0x7fffffff)) };
   });
 }
 export const needBody = (want: readonly Buffer[], gens: readonly number[] = []): CborValue => ({ want: [...want], gens: [...gens] });

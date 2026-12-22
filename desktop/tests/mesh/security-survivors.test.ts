@@ -37,8 +37,8 @@ describe('pairing: the welcome and the new device\'s proof of possession (review
   };
   it('decide() before the matching-number step is finished sends nothing (no welcome without the stage check)', () => {
     const { E } = host();
-    const inv = E.openInvite('code');
-    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: Buffer.from(inv.code!) }, 'code', { name: 'Phone', platform: 'android' });
+    const inv = E.openInvite();
+    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: Buffer.from(inv.code!) }, { name: 'Phone', platform: 'android' });
     const toE = [N.start()];
     while (toE.length) {
       const m = toE.shift()!;
@@ -49,13 +49,13 @@ describe('pairing: the welcome and the new device\'s proof of possession (review
   });
   it('a new device whose proof of possession is not signed by the key it presents is refused before any prompt', () => {
     const { E, prompts } = host();
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     const real = generateIdentity();
     const other = generateIdentity();
     // presents `real`'s public key but signs its proof with `other`'s secret
     // (a proxy over an empty object, because a proxy over `other` itself may not change its read-only fields)
     const lying = new Proxy({}, { get: (_t, k) => (k === 'signKey' ? real.signKey : Reflect.get(other, k, other)) });
-    const N = new NewDevice(lying as never, { room: inv.room, secret: Buffer.from(inv.code!) }, 'code', { name: 'Phone', platform: 'android' });
+    const N = new NewDevice(lying as never, { room: inv.room, secret: Buffer.from(inv.code!) }, { name: 'Phone', platform: 'android' });
     const toE = [N.start()];
     for (let i = 0; i < 20 && toE.length; i++) {
       const m = toE.shift()!;

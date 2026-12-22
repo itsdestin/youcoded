@@ -8,7 +8,7 @@ import * as nodePath from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
-import { FaultFs } from '../../src/main/mesh/store/fault-fs';
+import { FaultFs } from './support/store/fault-fs';
 import { deriveForkId } from '../../src/main/mesh/store';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { randomBytes } from 'node:crypto';

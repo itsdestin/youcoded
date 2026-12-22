@@ -42,8 +42,8 @@ function makeSet(opts: { approve?: boolean | undefined; now?: () => number; reve
   });
   return { id, state, E, prompts, added };
 }
-const newDev = (inv: Pick<Invite, 'room' | 'secret' | 'fingerprint'>, mode: 'qr' | 'code', name = 'Phone', withFp = false) =>
-  new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret, fingerprint: withFp ? inv.fingerprint : undefined }, mode, { name, platform: 'android' });
+const newDev = (inv: Pick<Invite, 'room' | 'secret'>, name = 'Phone') =>
+  new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name, platform: 'android' });
 
 /** Run N against E through a pipe. */
 function pipeRun(E: Existing, N: NewDevice, adv: Adv = {}): Item[] {
@@ -61,8 +61,8 @@ function pipeRun(E: Existing, N: NewDevice, adv: Adv = {}): Item[] {
   return log;
 }
 /** The pipe-only attacker plays N itself against E with a guessed secret. */
-function attacker(E: Existing, inv: Invite, guess: string, tag: string, mode: 'qr' | 'code' = 'code'): NewDevice {
-  const A = newDev({ room: inv.room, secret: Buffer.from(guess), fingerprint: inv.fingerprint }, mode, 'attacker');
+function attacker(E: Existing, inv: Invite, guess: string, tag: string): NewDevice {
+  const A = newDev({ room: inv.room, secret: Buffer.from(guess) }, 'attacker');
   let msgs: Buffer[] = [A.start()];
   for (let i = 0; i < 10 && msgs.length; i++) {
     const next: Buffer[] = [];
@@ -80,8 +80,8 @@ const wrongCode = (not: string): string => {
 
 describe('typed code, honest devices, a recording pipe', () => {
   const { E, state, prompts, added, id } = makeSet();
-  const inv = E.openInvite('code');
-  const N = newDev(inv, 'code', 'Phone');
+  const inv = E.openInvite();
+  const N = newDev(inv, 'Phone');
   const log = pipeRun(E, N);
   it('completes; both sides show the same matching number', () => {
     expect(N.result?.ok).toBe(true);
@@ -119,45 +119,19 @@ describe('typed code, honest devices, a recording pipe', () => {
   });
 });
 
-describe('QR pairing', () => {
-  it('completes and delivers the secret; the QR secret is 128 bits', () => {
-    const { E, state } = makeSet();
-    const inv = E.openInvite('qr');
-    expect(inv.secret.length).toBe(16);
-    const N = newDev(inv, 'qr', 'Laptop', true);
-    pipeRun(E, N);
-    expect(N.result?.ok).toBe(true);
-    if (N.result?.ok) expect(N.result.secrets.get(1)?.equals(Buffer.from(state.secrets.get(1) as Uint8Array))).toBe(true);
-  });
-  it('a QR whose fingerprint does not match the answering device is refused by N', () => {
-    const { E } = makeSet();
-    const inv = E.openInvite('qr');
-    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret, fingerprint: randomBytes(32) }, 'qr', { name: 'Laptop', platform: 'linux' });
-    pipeRun(E, N);
-    expect(N.result).toEqual({ ok: false, why: 'fingerprint mismatch' });
-  });
-  it('a typed-code invite and a QR invite are different protocols (mode is bound into the transcript)', () => {
-    const { E } = makeSet();
-    const inv = E.openInvite('code');
-    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, 'qr', { name: 'x', platform: 'y' });
-    pipeRun(E, N);
-    expect(N.result?.ok).toBe(false);
-  });
-});
-
 describe('a pipe that drops, replays, reorders and injects', () => {
   it('dropping the confirmation: no prompt on E, no result on N', () => {
     const { E, prompts } = makeSet();
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     pipeRun(E, N, { mangle: (it) => (tOf(it.bytes) === 'cN' ? [] : [it]) });
     expect(prompts).toHaveLength(0);
     expect(N.result).toBeNull();
   });
   it('a confirmation held back, then delivered late and twice: accepted at most once', () => {
     const { E, prompts } = makeSet();
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     const held: Item[] = [];
     pipeRun(E, N, { mangle: (it) => { if (tOf(it.bytes) === 'cN') { held.push(it); return []; } return [it]; } });
     for (const h of held) {
@@ -170,8 +144,8 @@ describe('a pipe that drops, replays, reorders and injects', () => {
   });
   it('garbage and a forged welcome injected into N are ignored; the real welcome still completes', () => {
     const { E } = makeSet();
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     pipeRun(E, N, { mangle: (it, { q }) => {
       if (it.dir === 'E2N' && tOf(it.bytes) === 'cE') {
         q.push({ dir: 'E2N', conn: 'n1', bytes: encode({ t: 'welcome', ct: randomBytes(300) }) });
@@ -183,14 +157,14 @@ describe('a pipe that drops, replays, reorders and injects', () => {
   });
   it('replaying a whole recorded session: no second prompt at the spent code; 1 failure and no prompt at a fresh code', () => {
     const { E, prompts } = makeSet();
-    const inv = E.openInvite('code');
-    const log = pipeRun(E, newDev(inv, 'code'));
+    const inv = E.openInvite();
+    const log = pipeRun(E, newDev(inv));
     const before = E.failureCount;
     for (const l of log.filter((x) => x.dir === 'N2E')) E.onMessage('replay', l.bytes);
     expect(E.failureCount).toBe(before);
     expect(prompts).toHaveLength(1);
     const { E: E2, prompts: p2 } = makeSet();
-    E2.openInvite('code');
+    E2.openInvite();
     for (const l of log.filter((x) => x.dir === 'N2E')) E2.onMessage('replay', l.bytes);
     expect(E2.failureCount).toBe(1);
     expect(p2).toHaveLength(0);
@@ -198,10 +172,10 @@ describe('a pipe that drops, replays, reorders and injects', () => {
   });
   it('messages out of order, for an unknown connection, or after a drop are ignored and cost nothing', () => {
     const { E } = makeSet();
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     expect(E.onMessage('nobody', encode({ t: 'cN', mac: randomBytes(32) }))).toEqual([]);
     expect(E.onMessage('nobody', encode({ t: 'hello', ct: randomBytes(40) }))).toEqual([]);
-    const N = newDev(inv, 'code');
+    const N = newDev(inv);
     const first = E.onMessage('c', N.start());
     expect(first).toHaveLength(1);
     E.dropConnection('c');
@@ -213,12 +187,12 @@ describe('a pipe that drops, replays, reorders and injects', () => {
 describe('online guessing: the code burns after 3 failures counted on E', () => {
   it('three wrong guesses burn it; afterwards even the CORRECT code is refused and no prompt is shown', () => {
     const { E, prompts } = makeSet();
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     const attempts = [0, 1, 2].map((i) => attacker(E, inv, wrongCode(inv.code as string), 'evil' + i));
     expect(attempts.every((a) => a.result?.ok === false)).toBe(true);
     expect(E.failureCount).toBe(MAX_FAILURES);
     expect(E.isBurned).toBe(true);
-    const legit = newDev(inv, 'code');
+    const legit = newDev(inv);
     pipeRun(E, legit);
     expect(legit.result).toEqual({ ok: false, why: 'closed' });
     expect(prompts).toHaveLength(0);
@@ -226,8 +200,8 @@ describe('online guessing: the code burns after 3 failures counted on E', () => 
   });
   it('50 simultaneous connections still get at most 3 evaluated confirmations', () => {
     const { E } = makeSet();
-    const inv = E.openInvite('code');
-    const attackers = Array.from({ length: 50 }, (_, i) => ({ A: newDev({ room: inv.room, secret: Buffer.from(wrongCode(inv.code as string)), fingerprint: inv.fingerprint }, 'code', 'a'), tag: 'p' + i }));
+    const inv = E.openInvite();
+    const attackers = Array.from({ length: 50 }, (_, i) => ({ A: newDev({ room: inv.room, secret: Buffer.from(wrongCode(inv.code as string)) }, 'a'), tag: 'p' + i }));
     const replies = attackers.map(({ A, tag }) => ({ A, tag, r: E.onMessage(tag, A.start()) }));
     const second = replies.map(({ A, tag, r }) => ({ tag, r: r.flatMap((m) => A.onMessage(m)) }));
     second.forEach(({ tag, r }) => r.forEach((m) => E.onMessage(tag, m)));
@@ -235,15 +209,15 @@ describe('online guessing: the code burns after 3 failures counted on E', () => 
   });
   it('connections beyond the cap get "busy" and cost no guess', () => {
     const { E } = makeSet();
-    const inv = E.openInvite('code');
-    const answers = Array.from({ length: MAX_CONNECTIONS + 4 }, (_, i) => E.onMessage('c' + i, newDev(inv, 'code').start()));
+    const inv = E.openInvite();
+    const answers = Array.from({ length: MAX_CONNECTIONS + 4 }, (_, i) => E.onMessage('c' + i, newDev(inv).start()));
     expect(answers.filter((a) => tOf(a[0]) === 'busy')).toHaveLength(4);
     expect(E.failureCount).toBe(0);
   });
   it('a full man in the middle with guessed codes: E counts 1 failure, N is left waiting and has revealed nothing', () => {
     const { E, prompts } = makeSet();
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     const ci = encode([LABEL + 'pair', 'code']);
     const sid = sha256(Buffer.from(LABEL + 'pair/sid\0'), inv.room).subarray(0, 16);
     const mitm = new CPace({ prs: Buffer.from('ZZZZZZ'), ci, sid, role: 'responder' });
@@ -262,7 +236,7 @@ describe('online guessing: the code burns after 3 failures counted on E', () => 
   });
   it('a low-order point in pake1 is rejected and counted', () => {
     const { E } = makeSet();
-    E.openInvite('code');
+    E.openInvite();
     const out = E.onMessage('c', encode({ t: 'pake1', Y: Buffer.alloc(32) }));
     expect(tOf(out[0])).toBe('rejected');
     expect(E.failureCount).toBe(1);
@@ -272,8 +246,8 @@ describe('online guessing: the code burns after 3 failures counted on E', () => 
 describe('approval, expiry and what leaves E before "yes"', () => {
   it('declining sends no set secret and no roster', () => {
     const { E, state } = makeSet({ approve: false });
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     const log = pipeRun(E, N);
     expect(N.result).toEqual({ ok: false, why: 'declined' });
     const sent = Buffer.concat(log.filter((l) => l.dir === 'E2N').map((l) => l.bytes));
@@ -282,8 +256,8 @@ describe('approval, expiry and what leaves E before "yes"', () => {
   });
   it('a human answering later: nothing sealed under the set secret leaves E until decide(true)', () => {
     const { E, prompts } = makeSet({ approve: undefined });
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     pipeRun(E, N);
     expect(prompts).toHaveLength(1);
     expect(N.result).toBeNull();
@@ -295,23 +269,23 @@ describe('approval, expiry and what leaves E before "yes"', () => {
   });
   it('decide() for an unknown connection or the wrong stage does nothing', () => {
     const { E } = makeSet({ approve: undefined });
-    E.openInvite('code');
+    E.openInvite();
     expect(E.decide('nobody', true)).toEqual([]);
   });
   it('the invite expires after 5 minutes', () => {
     let t = 1_000_000;
     const { E } = makeSet({ now: () => t });
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     t += INVITE_LIFETIME_MS + 1;
-    const N = newDev(inv, 'code');
+    const N = newDev(inv);
     pipeRun(E, N);
     expect(N.result).toEqual({ ok: false, why: 'closed' });
   });
   it('a yes that comes after the prompt lifetime is refused', () => {
     let t = 1_000_000;
     const { E } = makeSet({ approve: undefined, now: () => t });
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     pipeRun(E, N);
     t += PROMPT_LIFETIME_MS + 1;
     const out = E.decide('n1', true);
@@ -320,23 +294,23 @@ describe('approval, expiry and what leaves E before "yes"', () => {
   });
   it('device names are sanitised before they reach the prompt and the roster', () => {
     const { E, prompts, added } = makeSet();
-    const inv = E.openInvite('code');
-    pipeRun(E, newDev(inv, 'code', 'Lap‮top\u0007'));
+    const inv = E.openInvite();
+    pipeRun(E, newDev(inv, 'Lap‮top\u0007'));
     expect(prompts[0].name).toBe('Laptop');
     expect((added[0] as { body: { name: string } }).body.name).toBe('Laptop');
     expect(prompts[0].fingerprint).toMatch(/^[0-9a-f]{8}$/);
   });
   it('a meeting point shorter than 64 bits is refused', () => {
     const { E } = makeSet();
-    expect(() => E.openInvite('code', Buffer.alloc(MIN_ROOM_BYTES - 1))).toThrowError(MeshCryptoError);
-    expect(() => E.openInvite('code', Buffer.alloc(MIN_ROOM_BYTES))).not.toThrow();
+    expect(() => E.openInvite(Buffer.alloc(MIN_ROOM_BYTES - 1))).toThrowError(MeshCryptoError);
+    expect(() => E.openInvite(Buffer.alloc(MIN_ROOM_BYTES))).not.toThrow();
   });
   it('reopening an invite resets the budget and drops old connections', () => {
     const { E } = makeSet();
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     attacker(E, inv, wrongCode(inv.code as string), 'x');
     expect(E.failureCount).toBe(1);
-    E.openInvite('code');
+    E.openInvite();
     expect(E.failureCount).toBe(0);
   });
 });
@@ -344,14 +318,14 @@ describe('approval, expiry and what leaves E before "yes"', () => {
 describe('message size cap', () => {
   it('an oversized message is ignored without parsing and costs nothing', () => {
     const { E } = makeSet();
-    E.openInvite('code');
+    E.openInvite();
     expect(E.onMessage('c', Buffer.alloc(MAX_MESSAGE_BYTES + 1))).toEqual([]);
     expect(E.failureCount).toBe(0);
   });
   it('N ignores an oversized message too', () => {
     const { E } = makeSet();
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     N.start();
     N.onMessage(Buffer.alloc(MAX_MESSAGE_BYTES + 1));
     expect(N.result).toBeNull();
@@ -362,8 +336,8 @@ describe('what N refuses even from an authenticated E', () => {
   function pairWith(mutate: (s: ExistingState, id: DeviceIdentity) => void): NewDevice {
     const { E, state, id } = makeSet();
     mutate(state, id);
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     pipeRun(E, N);
     return N;
   }
@@ -441,8 +415,8 @@ describe('the matching number is commit-then-reveal', () => {
   });
   it('a new device that reveals a different nonce than it committed to is dropped before any prompt', () => {
     const { E, prompts } = makeSet();
-    const inv = E.openInvite('code');
-    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, 'code', { name: 'Phone', platform: 'android' }, { revealNonce: randomBytes(16) });
+    const inv = E.openInvite();
+    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'Phone', platform: 'android' }, { revealNonce: randomBytes(16) });
     pipeRun(E, N);
     expect(prompts).toHaveLength(0);
     expect(E.events).not.toContain('prompt');
@@ -450,8 +424,8 @@ describe('the matching number is commit-then-reveal', () => {
   });
   it('an existing device that reveals a different nonce than it committed to makes the new device give up', () => {
     const { E, prompts } = makeSet({ revealNonce: randomBytes(16) });
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     pipeRun(E, N);
     expect(N.result).toEqual({ ok: false, why: 'matching number commitment broken' });
     expect(N.sas).toBeUndefined();
@@ -462,21 +436,21 @@ describe('the matching number is commit-then-reveal', () => {
     const TRIALS = 150;
     for (let i = 0; i < TRIALS; i++) {
       const real = makeSet();
-      const inv = real.E.openInvite('code');
+      const inv = real.E.openInvite();
       // The middle party's fake "existing device" faces the user's new device, using the code it learned.
       const M = generateIdentity();
       const mSas: string[] = [];
       const X = new Existing(M, { setId: setIdFor(M.signKey), secrets: new Map([[1, newSetSecret() as Uint8Array]]), roster: [makeGenesisEntry(M, 'Fake', 'linux', 1)] }, { onAddPrompt: (p) => { mSas.push(p.sas); return true; }, newCode: () => inv.code as string });
-      X.openInvite('code', inv.room);
-      const N = newDev(inv, 'code');
-      const Y = newDev(inv, 'code', 'mitm');
+      X.openInvite(inv.room);
+      const N = newDev(inv);
+      const Y = newDev(inv, 'mitm');
       pipeRun(real.E, Y); // leg 2 first: the real device's number is now fixed
       pipeRun(X, N);
       if (N.result?.ok && real.prompts.length === 1 && N.result.sas === real.prompts[0].sas) matches++;
       if (i === 0) {
         // One try: the real code is spent by the first confirmed connection, so further legs are refused.
         for (let k = 0; k < 20; k++) {
-          const again = newDev(inv, 'code', 'mitm' + k);
+          const again = newDev(inv, 'mitm' + k);
           pipeRun(real.E, again);
           expect(again.result).toEqual({ ok: false, why: 'closed' });
         }
@@ -489,12 +463,12 @@ describe('the matching number is commit-then-reveal', () => {
 
 describe('every failed attempt costs a try, whoever caused it', () => {
   const pake1 = (inv: Invite, tag: string, E: Existing): void => {
-    const A = newDev(inv, 'code', 'x');
+    const A = newDev(inv, 'x');
     E.onMessage(tag, A.start());
   };
   it('garbage on a connection that has done pake1 but not confirmed costs one try; three burn the code', () => {
     const { E } = makeSet();
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     for (let i = 0; i < MAX_FAILURES; i++) {
       pake1(inv, 'g' + i, E);
       expect(E.failureCount).toBe(i);
@@ -505,7 +479,7 @@ describe('every failed attempt costs a try, whoever caused it', () => {
   });
   it('a confirmation of the wrong shape costs one try and is not evaluated', () => {
     const { E } = makeSet();
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     pake1(inv, 'c', E);
     E.onMessage('c', encode({ t: 'cN', mac: randomBytes(5) }));
     expect(E.failureCount).toBe(1);
@@ -513,7 +487,7 @@ describe('every failed attempt costs a try, whoever caused it', () => {
   });
   it('a malformed pake1 costs one try; an oversized or unknown-connection message still costs nothing', () => {
     const { E } = makeSet();
-    E.openInvite('code');
+    E.openInvite();
     E.onMessage('c', encode({ t: 'pake1', Y: randomBytes(5) }));
     expect(E.failureCount).toBe(1);
     E.onMessage('c', encode({ t: 'pake1', Y: randomBytes(32), extra: 1 }));
@@ -527,8 +501,8 @@ describe('every failed attempt costs a try, whoever caused it', () => {
 describe('what a new device may say about itself', () => {
   it('a long or booby-trapped name and platform are cleaned by the sender and again by the receiver', () => {
     const { E, prompts } = makeSet();
-    const inv = E.openInvite('code');
-    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, 'code', { name: 'x'.repeat(500) + '‮', platform: '‮linux\n' });
+    const inv = E.openInvite();
+    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'x'.repeat(500) + '‮', platform: '‮linux\n' });
     pipeRun(E, N);
     expect(N.result?.ok).toBe(true);
     expect(prompts[0].name).toBe('x'.repeat(40));
@@ -536,10 +510,10 @@ describe('what a new device may say about itself', () => {
   });
   it('a weak (all-zero) agreement key in hello is refused with no prompt and no exception from onMessage', () => {
     const { E, prompts } = makeSet();
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     const real = generateIdentity();
     const weak = { signSeed: real.signSeed, signKey: real.signKey, agreeSecret: real.agreeSecret, agreeKey: Buffer.alloc(32), deviceId: real.deviceId } as unknown as DeviceIdentity;
-    const N = new NewDevice(weak, { room: inv.room, secret: inv.secret }, 'code', { name: 'p', platform: 'x' });
+    const N = new NewDevice(weak, { room: inv.room, secret: inv.secret }, { name: 'p', platform: 'x' });
     expect(() => pipeRun(E, N)).not.toThrow();
     expect(prompts).toHaveLength(0);
     expect(E.events).not.toContain('welcome-sent');
@@ -567,8 +541,8 @@ describe('a long roster pairs (3,000 entries)', () => {
       state.roster.push(e);
       last.set(d.deviceId.toString('hex'), e);
     }
-    const inv = E.openInvite('code');
-    const N = newDev(inv, 'code');
+    const inv = E.openInvite();
+    const N = newDev(inv);
     pipeRun(E, N);
     expect(N.result?.ok).toBe(true);
     if (!N.result?.ok) return;

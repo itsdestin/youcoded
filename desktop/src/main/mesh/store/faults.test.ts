@@ -6,9 +6,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ChatStore } from './store';
 import { REC, HDR, recPos } from './records';
-import { cc } from './fixtures';
-import { CHAT, V, openWith, refChains, tmpRoot } from './testkit';
-import { FaultFs, InjectedCrash } from './fault-fs';
+import { cc } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, openWith, refChains, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
+import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
 import { readCheckpoint, writeCheckpoint, CHECKPOINT_SLOT } from './checkpoint';
 import { readMarksState } from './marks';
 import { realFs } from './fsio';
@@ -30,90 +30,24 @@ const rejects = async (p: Promise<unknown>, code: string) => { await expect(p).r
 const lineStart = (L: Buffer[], n: number) => L.slice(0, n).reduce((a, l) => a + l.length, 0);
 const body0 = () => path.join(vdir(), 'body-0000000000000000.bin');
 const flipAt = (file: string, pos: number, mask = 0x01): void => { const b = fs.readFileSync(file); b[pos] ^= mask; fs.writeFileSync(file, b); };
-const verifierOpts = { proofVerifier: () => true };
-async function build(root: string, L: Buffer[], o: { chunkBytes?: number; evict?: number } = {}): Promise<void> {
-  const s = await openWith(root, V(1), { chunkBytes: o.chunkBytes, ...verifierOpts });
+async function build(root: string, L: Buffer[], o: { chunkBytes?: number } = {}): Promise<void> {
+  const s = await openWith(root, V(1), { chunkBytes: o.chunkBytes });
   for (let i = 0; i < L.length; i += 7) await s.append(V(1), 0, i, L.slice(i, i + 7));
-  if (o.evict) {
-    const h = (await s.hashAt(V(1), 0, o.evict))!;
-    await s.evictBody(V(1), { kind: 'holders-confirmed', version: vhex, through: o.evict, hash: h, acks: [{ holder: 'p', version: vhex, lines: o.evict, hash: h, signature: 's' }] });
-  }
   await s.close();
 }
 /** Everything the store must still be able to say about lines [from, L.length): served byte for byte, head a true prefix, verify ok. */
-async function expectWhole(root: string, L: Buffer[], from = 0, o: { allowEvicted?: boolean } = {}): Promise<ChatStore> {
-  const s = await ChatStore.open(root, verifierOpts);
+async function expectWhole(root: string, L: Buffer[], from = 0): Promise<ChatStore> {
+  const s = await ChatStore.open(root);
   const head = await s.head(V(1));
   expect(head.lines).toBe(L.length); expect(head.hash).toBe(refChains(L).raw[L.length]); expect(head.damagedFromLine).toBeNull();
   for (let i = from; i < L.length; i++) {
     const got = await s.read(V(1), 0, i, i + 1);
-    if (got === 'evicted') { expect(o.allowEvicted).toBe(true); continue; }
-    expect(got[0].equals(L[i])).toBe(true);
+    expect((got as Buffer[])[0].equals(L[i])).toBe(true);
   }
   expect((await s.verify(V(1))).ok).toBe(true);
   return s;
 }
 const deadLock = (root: string) => { const lp = path.join(root, 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); };
-
-// ----------------------------------------------------------------------------------------------------------------------------
-describe('the eviction record (the checkpoint\'s, evicted.json is gone) is never trusted to delete anything', () => {
-  const L = rows(60);
-  it('there is no evicted.json any more, and one flipped bit anywhere in checkpoint.bin removes no body chunk and loses no line that has a body', async () => {
-    await build(t.dir, L, { chunkBytes: 1500, evict: 20 });
-    expect(fs.existsSync(path.join(vdir(), 'evicted.json'))).toBe(false);
-    const ck = path.join(vdir(), 'checkpoint.bin');
-    const original = fs.readFileSync(ck);
-    const chunks = fs.readdirSync(vdir()).filter((n) => n.startsWith('body-'));
-    for (let pos = 0; pos < original.length; pos += 5) {
-      for (const mask of [0x01, 0x80]) {
-        fs.writeFileSync(ck, original); flipAt(ck, pos, mask);
-        const s = await ChatStore.open(t.dir, verifierOpts);
-        const head = await s.head(V(1));
-        expect(head.lines).toBe(60);
-        for (let i = 20; i < 60; i++) expect(((await s.read(V(1), 0, i, i + 1)) as Buffer[])[0].equals(L[i])).toBe(true);
-        await s.close();
-        expect(fs.readdirSync(vdir()).filter((n) => n.startsWith('body-'))).toEqual(chunks);
-      }
-    }
-  }, LOADED_MACHINE_TIMEOUT_MS);
-  it('checkpoint.bin truncated, zero-length, deleted or garbage: nothing is deleted and every line that still has a body is served', async () => {
-    await build(t.dir, L, { chunkBytes: 1500, evict: 20 });
-    const ck = path.join(vdir(), 'checkpoint.bin'); const original = fs.readFileSync(ck);
-    const chunks = fs.readdirSync(vdir()).filter((n) => n.startsWith('body-'));
-    for (const damage of [() => fs.truncateSync(ck, 10), () => fs.truncateSync(ck, 0), () => fs.unlinkSync(ck), () => fs.writeFileSync(ck, Buffer.alloc(original.length, 7))]) {
-      fs.writeFileSync(ck, original); damage();
-      const s = await ChatStore.open(t.dir, verifierOpts);
-      expect((await s.head(V(1))).lines).toBe(60);
-      for (let i = 20; i < 60; i++) expect(((await s.read(V(1), 0, i, i + 1)) as Buffer[])[0].equals(L[i])).toBe(true);
-      await s.close();
-      expect(fs.readdirSync(vdir()).filter((n) => n.startsWith('body-'))).toEqual(chunks);
-    }
-  });
-  it('a checkpoint with a VALID checksum whose eviction numbers the index does not support deletes nothing', async () => {
-    await build(t.dir, L, { chunkBytes: 1500, evict: 20 });
-    const chunks = fs.readdirSync(vdir()).filter((n) => n.startsWith('body-'));
-    const cur = (await readCheckpoint(realFs, vdir()))!;
-    for (const forged of [{ evLines: 40, evBytes: 99999 }, { evLines: 20, evBytes: 1 }, { evLines: 59, evBytes: 4000 }, { evLines: 5, evBytes: 123456789 }]) {
-      await writeCheckpoint(realFs, vdir(), { ...cur, ...forged });
-      const s = await ChatStore.open(t.dir, verifierOpts);
-      for (let i = 20; i < 60; i++) { try { const r = await s.read(V(1), 0, i, i + 1); if (r !== 'evicted') expect(r[0].equals(L[i])).toBe(true); } catch (e: any) { expect(['corrupt', 'damaged']).toContain(e?.code); } }
-      await s.close();
-      // a statement the index cannot confirm may quarantine the version (typed `damaged`): the bodies are then KEPT under aside/, never removed
-      const kept = [...fs.readdirSync(vdir()), ...(fs.existsSync(path.join(t.dir, 'aside')) ? fs.readdirSync(path.join(t.dir, 'aside')).flatMap((d) => fs.readdirSync(path.join(t.dir, 'aside', d))) : [])].filter((n) => n.startsWith('body-'));
-      expect([...new Set(kept)].sort()).toEqual(chunks.slice().sort());
-      await writeCheckpoint(realFs, vdir(), cur);
-    }
-  });
-  it('a rotted index record of an evicted line no longer hides the kept lines (review 5, F4): they are served, nothing is quarantined', async () => {
-    await build(t.dir, L, { chunkBytes: 1500, evict: 20 });
-    flipAt(path.join(vdir(), 'index.bin'), recPos(5) + 3);
-    const s = await ChatStore.open(t.dir, verifierOpts);
-    expect((await s.head(V(1))).lines).toBe(60);
-    for (let i = 20; i < 60; i++) expect(((await s.read(V(1), 0, i, i + 1)) as Buffer[])[0].equals(L[i])).toBe(true);
-    await s.close();
-    expect(fs.existsSync(path.join(t.dir, 'aside')) ? fs.readdirSync(path.join(t.dir, 'aside')).length : 0).toBe(0);
-  });
-});
 
 describe('side files: any one fault leaves every acknowledged line served', () => {
   const L = rows(60);
@@ -128,12 +62,12 @@ describe('side files: any one fault leaves every acknowledged line served', () =
   ];
   for (const name of sideFiles) for (const [what, apply] of faults) {
     it(`${name} ${what}`, async () => {
-      await build(t.dir, L, { chunkBytes: 1500, evict: 10 });
-      const s0 = await ChatStore.open(t.dir, verifierOpts); await s0.scrubStep(V(1), { maxBytes: 4096 }); await s0.close();
+      await build(t.dir, L, { chunkBytes: 1500 });
+      const s0 = await ChatStore.open(t.dir); await s0.scrubStep(V(1), { maxBytes: 4096 }); await s0.close();
       const f = path.join(vdir(), name);
       if (!fs.existsSync(f)) return;                                   // a file this store does not write in this state
       apply(f);
-      const s = await expectWhole(t.dir, L, 10, { allowEvicted: true });
+      const s = await expectWhole(t.dir, L);
       await s.append(V(1), 0, 60, rows(3, 'more'));                    // writing keeps working too
       await s.close();
     });
@@ -434,21 +368,6 @@ describe('reads on a full disk never fail', () => {
     expect(fs.existsSync(path.join(t.dir, 'aside', name, 'COMPLETE'))).toBe(true);
     await s3.close();
   });
-  it('a parked append that can now be applied is not applied while the disk is full, and the read still works', async () => {
-    const L = rows(13);
-    const s = await openWith(t.dir, V(1)); await s.append(V(1), 0, 0, L.slice(0, 10)); await s.close();
-    const { frameLines } = await import('./records'); const { createHash: ch } = await import('node:crypto');
-    const hh = ch('sha256'); for (const l of L.slice(10, 13)) hh.update(l);
-    const stem = `${'10'.padStart(16, '0')}-${hh.digest('hex').slice(0, 16)}`;
-    fs.mkdirSync(path.join(vdir(), 'parked'), { recursive: true });
-    fs.writeFileSync(path.join(vdir(), 'parked', `${stem}.park`), sealEnv({ role: 'park', version: vhex, id: stem }, frameLines(L.slice(10, 13))));
-    const s2 = await ChatStore.open(t.dir, { fs: new FaultFs(0, { enospcFrom: 1 }) });
-    expect((await s2.head(V(1))).lines).toBe(10);
-    await s2.close();
-    const s3 = await ChatStore.open(t.dir);
-    expect((await s3.head(V(1))).lines).toBe(13);
-    await s3.close();
-  });
   it('a parked control entry that can now be applied is not applied while the disk is full, and the log is still served', async () => {
     const { createHash } = await import('node:crypto');
     const mk = (n: number, seen: string[] = []) => { const body = Buffer.from('c' + n); return { id: createHash('sha256').update(body).digest('hex'), chat: CHAT, seen, body }; };
@@ -512,13 +431,14 @@ describe('a second copy that was found damaged is repaired when the version load
     flipAt(path.join(vdir(), 'checkpoint.bin'), 20);                          // now the OTHER slot
     expect((await readCheckpoint(realFs, vdir()))!.count).toBe(40);
   });
-  it('the stale-chain bit lives in the checkpoint (stale-conv.json is gone) and survives reopening', async () => {
-    const accept = { proofVerifier: () => true };
-    await build(t.dir, rows(30), { evict: 10 });
-    const o = { ...accept, replyEnd: { apiErrorsEndReplies: false } };
+  it('the stale-chain bit lives in the checkpoint and survives reopening (a rotted line under a changed classifier)', async () => {
+    const L = rows(30); await build(t.dir, L);
+    flipAt(body0(), lineStart(L, 5) + 4);
+    const o = { replyEnd: { apiErrorsEndReplies: false } };
     const s = await ChatStore.open(t.dir, o); expect((await s.head(V(1))).conversationChainStale).toBe(true); await s.close();
-    expect(fs.existsSync(path.join(vdir(), 'stale-conv.json'))).toBe(false);
-    const s2 = await ChatStore.open(t.dir, o); expect((await s2.head(V(1))).conversationChainStale).toBe(true); await s2.close();
+    const s2 = await ChatStore.open(t.dir, o); expect((await s2.head(V(1))).conversationChainStale).toBe(true);
+    await s2.append(V(1), 0, 5, L.slice(5, 6)); await s2.close();                // the resend heals the line, and the chain is recomputed at the next load
+    const s3 = await ChatStore.open(t.dir, o); expect((await s3.head(V(1))).conversationChainStale).toBe(false); await s3.close();
   });
 });
 
@@ -545,19 +465,6 @@ describe('kept copies are never overwritten or merged', () => {
       if (round === 1) fs.unlinkSync(path.join(hd, 'line-5-1.bin'));
     }
     const kept = fs.readdirSync(hd).sort(); expect(kept.length).toBe(2);
-    await s.close();
-  });
-  it('a parked append whose file rotted is replaced from the resend and the damaged copy is kept', async () => {
-    const L = rows(20);
-    const s = await openWith(t.dir, V(1)); await s.append(V(1), 0, 0, L.slice(0, 10));
-    expect(await s.append(V(1), 0, 14, L.slice(14, 17))).toBe('parked');
-    const pf = path.join(vdir(), 'parked', fs.readdirSync(path.join(vdir(), 'parked'))[0]);
-    flipAt(pf, 9);
-    expect(await s.append(V(1), 0, 14, L.slice(14, 17))).toBe('parked');
-    expect((await s.parkedList(V(1))).length).toBe(1);
-    await s.append(V(1), 0, 10, L.slice(10, 14));
-    expect((await s.head(V(1))).lines).toBe(17);
-    expect((await s.rejectedList(V(1))).length + fs.readdirSync(path.join(vdir(), 'rejected')).length).toBeGreaterThan(0);
     await s.close();
   });
 });

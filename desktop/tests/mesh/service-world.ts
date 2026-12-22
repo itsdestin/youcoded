@@ -79,7 +79,6 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       ...(o.direct ? { direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'] } } : {}),
       ...(o.keepers?.includes(n) ? { keeper: true } : {}),
       ...(o.keeperPath ? { keeperPath: true, holdingGraceMs: 2_000 } : {}),
-      ...(o.sweepEveryMs !== undefined ? { storageSweepEveryMs: o.sweepEveryMs } : {}),
       ...extra,
       genTakeoverMs: 150, headsEveryMs: o.headsEveryMs ?? 5_000, removeWaitMs: 200,
     });

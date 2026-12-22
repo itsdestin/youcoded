@@ -190,15 +190,3 @@ describe('a record that could not be saved', () => {
   });
 });
 
-describe('solicit rounds', () => {
-  it('solicit rounds are random 48-bit numbers: two solicits and a restart never repeat one', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r3-rounds');
-    await world.create('A', V); await world.append('A', V, lineSet(2)); await world.settle();
-    const seen: number[] = [];
-    const watch = (): void => { const link = world.devs.A.link; const orig = link.sendLive.bind(link); link.sendLive = ((f: Parameters<typeof orig>[0]) => { if (f.kind === KIND_WANT) { const r = (f.body as { round: number }).round; if (r) seen.push(r); } return orig(f); }) as typeof orig; };
-    watch(); await world.devs.A.rep.solicitAcks(V); await world.devs.A.rep.solicitAcks(V);
-    await down(world, 'A'); await world.restart('A'); await world.settle(); watch(); await world.devs.A.rep.solicitAcks(V);
-    expect(new Set(seen).size).toBe(seen.length); expect(seen.length).toBeGreaterThanOrEqual(3);
-    expect(seen.every((r) => r > 2 ** 20)).toBe(true);
-  });
-});

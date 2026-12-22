@@ -11,8 +11,8 @@ import { planRelation, relatedPairs } from './combine';
 import { COMBINE_RULE, combineHeadFor, combineSeed, combineStep, countsForCombine, scanCombine, type LineSource } from './combine-chain';
 import { rosterView } from './roster-view';
 import type { ParsedEntry } from './fold';
-import { L } from './combine-lines.testkit';
-import { openWith, tmpRoot, V } from '../store/testkit';
+import { L } from '../../../../tests/mesh/support/control/combine-lines.testkit';
+import { openWith, tmpRoot, V } from '../../../../tests/mesh/support/store/testkit';
 import type { ChatStore } from '../store/store';
 
 const CHAT = 'synthetic:combine-safety';
@@ -22,7 +22,7 @@ const [A, B, C, D] = DEVS;
 const hexId = (d: DeviceIdentity): string => d.deviceId.toString('hex');
 const sha = (a: Buffer | string, b: string): string => createHash('sha256').update(a).update(b).digest('hex');
 function roster(devs: DeviceIdentity[]) {
-  const v = new RosterVerifier('first-admitted'); const list: SignedEntry[] = [];
+  const v = new RosterVerifier(); const list: SignedEntry[] = [];
   const push = (e: SignedEntry): void => { v.add(e); list.push(e); };
   push(makeGenesisEntry(devs[0], 'a', 'test', 1));
   for (const d of devs.slice(1)) push(makeAddEntry(devs[0], { name: 'x', platform: 'test', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(list, devs[0].deviceId), 2));

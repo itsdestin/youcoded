@@ -13,6 +13,7 @@ import { timingSafeEqual } from 'crypto';
 import type { AddressInfo } from 'net';
 import type { MeshService } from './service';
 import { meshWatcher } from './watch/app-bridge';
+import { repAppend, repCreate, repRead, repVerify, stressAppend } from './test-verbs';
 
 const MAX_BODY = 8 * 1024 * 1024;
 const b64 = (b: Buffer): string => b.toString('base64');
@@ -39,15 +40,15 @@ async function route(svc: MeshService, path: string, q: Json): Promise<Json> {
     case '/send': return { ...(await svc.sendNote(String(q.text), q.to ? String(q.to) : undefined)) };
     case '/inbox': return { items: svc.inbox };
     case '/remove': return { ok: true, outcome: await svc.removeDevice(String(q.device)) };
-    case '/rename': await svc.renameSelf(String(q.name)); return { ok: true };
+    case '/rename': return { ...(await svc.renameThisDevice(String(q.name))) };
     case '/reset-position': await svc.resetReadPosition(); return { ok: true };
     case '/offline': svc.setOffline(q.offline !== false); return { ok: true };
-    case '/stress-append': return { done: await svc.stressAppend(Number(q.n) || 0) };
+    case '/stress-append': return { done: await stressAppend(svc, Number(q.n) || 0) };
     // The replicator (only when the process was started with YOUCODED_MESH_REPLICATOR=1): lines travel as base64.
-    case '/rep/create': return { ok: true, version: (await svc.repCreate(Buffer.from(String(q.nonce), 'hex'), String(q.chat ?? 'rig:chat'))).toString('hex') };
-    case '/rep/append': return { ...(await svc.repAppend(Buffer.from(String(q.version), 'hex'), (Array.isArray(q.lines) ? q.lines : []).map(unb64))) };
+    case '/rep/create': return { ok: true, version: (await repCreate(svc, Buffer.from(String(q.nonce), 'hex'), String(q.chat ?? 'rig:chat'))).toString('hex') };
+    case '/rep/append': return { ...(await repAppend(svc, Buffer.from(String(q.version), 'hex'), (Array.isArray(q.lines) ? q.lines : []).map(unb64))) };
     case '/rep/heads': return { heads: await svc.repHeads() };
-    case '/rep/read': return { lines: (await svc.repRead(Buffer.from(String(q.version), 'hex'), Number(q.from) || 0, Number(q.to) || 0)).map(b64), ok: await svc.repVerify(Buffer.from(String(q.version), 'hex')) };
+    case '/rep/read': return { lines: (await repRead(svc, Buffer.from(String(q.version), 'hex'), Number(q.from) || 0, Number(q.to) || 0)).map(b64), ok: await repVerify(svc, Buffer.from(String(q.version), 'hex')) };
     // The READ PATH (read only): the chat list rows and a chat's lines, as a chat list / chat view will later ask for them; and the feed's status.
     case '/chats': return { chats: await svc.chats(), feed: svc.chatFeedStatus() };
     case '/chat/lines': return { lines: (await svc.chatLines(String(q.version), Number(q.from) || 0, Number(q.to) || 0)).map(b64) };

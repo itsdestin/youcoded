@@ -5,7 +5,7 @@ import { type ReplicatorCrypto } from '../../src/main/mesh/replicator/directory'
 import { LegacyDirectory } from './legacy-directory';
 import { type IntroBody } from '../../src/main/mesh/replicator/wire';
 import { realFs, type Fs } from '../../src/main/mesh/store/fsio';
-import { tmpRoot } from '../../src/main/mesh/store/testkit';
+import { tmpRoot } from './support/store/testkit';
 import { generateIdentity, signWith, verifySig } from '../../src/main/mesh/crypto/identity';
 
 const crypto = (me: ReturnType<typeof generateIdentity>, other: ReturnType<typeof generateIdentity>): ReplicatorCrypto => {

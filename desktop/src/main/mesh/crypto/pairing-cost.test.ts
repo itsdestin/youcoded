@@ -27,11 +27,11 @@ describe('generator derivation on the existing device', () => {
     const id = generateIdentity();
     const E = new Existing(id, { setId: setIdFor(id.signKey), secrets: new Map([[1, newSetSecret() as Uint8Array]]), roster: [makeGenesisEntry(id, 'D', 'linux', 1)] }, { onAddPrompt: () => true });
     calls.n = 0;
-    E.openInvite('code');
+    E.openInvite();
     expect(calls.n).toBe(1);
     for (let i = 0; i < 12; i++) E.onMessage('c' + i, encode({ t: 'pake1', Y: randomBytes(32) }));
     expect(calls.n).toBe(1);
-    E.openInvite('qr'); // a new invite is a new code: derived again, once
+    E.openInvite(); // a new invite is a new code: derived again, once
     expect(calls.n).toBe(2);
   });
 });

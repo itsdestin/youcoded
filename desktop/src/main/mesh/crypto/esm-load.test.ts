@@ -51,7 +51,7 @@ describe('ESM dependency under the app\'s real CommonJS build', () => {
           const S = m.newSetSecret();
           const state = { setId, secrets: new Map([[1, S]]), roster: [m.makeGenesisEntry(a, 'D', 'linux', 1)] };
           const E = new m.Existing(a, state, { onAddPrompt: () => true });
-          const inv = E.openInvite('code');
+          const inv = E.openInvite();
           const N = new m.NewDevice(m.generateIdentity(), { room: inv.room, secret: inv.secret }, 'code', { name: 'p', platform: 'x' });
           let msgs = [N.start()];
           for (let i = 0; i < 8 && msgs.length; i++) { const next = []; for (const x of msgs) for (const r of E.onMessage('c', x)) next.push(...N.onMessage(r)); msgs = next; }

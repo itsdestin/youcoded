@@ -116,8 +116,8 @@ describe('no (key, nonce) pair is ever used twice: pairing', () => {
     const E = new Existing(id, state, { onAddPrompt: () => true, onAdded: () => undefined });
     const { seals } = recording(() => {
       for (let i = 0; i < 3; i++) {
-        const inv = E.openInvite('code'); // an invite is single-use, so each pairing opens its own
-        const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret, fingerprint: undefined }, 'code', { name: 'Phone', platform: 'android' });
+        const inv = E.openInvite(); // an invite is single-use, so each pairing opens its own
+        const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'Phone', platform: 'android' });
         pipe(E, N);
         expect(N.result?.ok).toBe(true);
       }

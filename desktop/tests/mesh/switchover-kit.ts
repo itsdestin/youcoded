@@ -1,7 +1,7 @@
 // Helpers for the switch-over tests: synthetic "device" data folders shaped like today's app data (original chat files, today's sync copy). Synthetic text only; temp folders only.
 import fs from 'node:fs';
 import path from 'node:path';
-import { cc, native, nl } from '../../src/main/mesh/store/fixtures';
+import { cc, native, nl } from './support/store/fixtures';
 import { deviceFolders } from '../../src/main/mesh/switchover/inventory';
 
 export { deviceFolders };

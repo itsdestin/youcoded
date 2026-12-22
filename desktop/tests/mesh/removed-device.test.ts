@@ -146,7 +146,7 @@ describe('a removed device learns it was removed (checked, never taken on the re
     for (const n of ['A', 'B', 'C', 'D']) await W.boot(n);
     await W.makeSet('A', 'B', 'C');
     await W.stop('C');
-    await W.get('B').renameSelf('Bee'); // a rename in between does not break the chain
+    await W.get('B').renameThisDevice('Bee'); // a rename in between does not break the chain
     await W.pair('A', 'D'); // D joins while C is in the drawer
     await until(() => W.get('A').status().activeDevices.length === 4 && W.get('D').status().activeDevices.length === 4, 'D is in the set', 30_000);
     await W.get('D').removeDevice(W.deviceId('C'));
@@ -177,7 +177,7 @@ describe('a removed device learns it was removed (checked, never taken on the re
 });
 
 // ---------------------------------------------------------------- paired again
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 const S1 = '0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b7f10';
 const S2 = '7d2c91aa-3b4e-4c55-8a10-5f6e7d8c9b01';
 const exchange = (n: number, sessionId: string) => [cc.user(`question ${n}`, { sessionId }), cc.block(`m${n}a`, 'end_turn', 'text', { sessionId }), cc.turnDuration()];

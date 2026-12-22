@@ -3,7 +3,7 @@
 //   MESH_FUZZ_OLD=100000 MESH_FUZZ_WIDE=200000 MESH_FUZZ_READD=40000 MESH_FUZZ_GRID=1 npx vitest run src/main/mesh/control/decide-fuzz.test.ts
 // (MESH_FUZZ_GRID is a stride over the 4,374-case grid: 1 = every case.) MESH_FUZZ_SEED moves the first seed; a failing seed replays exactly.
 import { describe, it, expect, afterEach } from 'vitest';
-import { check, gen, runCase, runFuzz, runGrid, setDecideImpl } from './decide-sim';
+import { check, gen, runCase, runFuzz, runGrid, setDecideImpl } from '../../../../tests/mesh/support/control/decide-sim';
 import { decide } from './decide';
 
 const num = (k: string, d: number): number => { const v = Number(process.env[k]); return Number.isFinite(v) && process.env[k] !== undefined && process.env[k] !== '' ? v : d; };

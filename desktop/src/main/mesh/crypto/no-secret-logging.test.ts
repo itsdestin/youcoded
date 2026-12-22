@@ -89,8 +89,8 @@ describe('error text never carries secrets, codes or bodies', () => {
   it('a pairing that fails reveals no code or secret in anything it returns', () => {
     const state = { setId, secrets: new Map([[1, S as Uint8Array]]), roster: [makeGenesisEntry(A, 'D', 'linux', 1)] };
     const E = new Existing(A, state, { onAddPrompt: () => true });
-    const inv = E.openInvite('code');
-    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: Buffer.from('AAAAAA') }, 'code', { name: 'p', platform: 'x' });
+    const inv = E.openInvite();
+    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: Buffer.from('AAAAAA') }, { name: 'p', platform: 'x' });
     const out: Buffer[] = [];
     let msgs: Buffer[] = [N.start()];
     for (let i = 0; i < 6 && msgs.length; i++) {
@@ -142,16 +142,16 @@ describe('secret-bearing objects print nothing secret', () => {
     const cp = new CPace({ prs, ci: Buffer.from('ci'), sid: randomBytes(16), role: 'initiator', scalar: y });
     expectClean(cp, [y, prs]);
   });
-  it('an invite, the existing device and the new device never print the code, the QR secret or the set secret', () => {
+  it('an invite, the existing device and the new device never print the code or the set secret', () => {
     const A = generateIdentity();
     const S = newSetSecret();
     const E = new Existing(A, { setId: setIdFor(A.signKey), secrets: new Map([[1, S as Uint8Array]]), roster: [makeGenesisEntry(A, 'D', 'linux', 1)] }, { onAddPrompt: () => true });
-    const qr = E.openInvite('qr');
     const NI = generateIdentity();
-    const N = new NewDevice(NI, { room: qr.room, secret: qr.secret }, 'qr', { name: 'p', platform: 'x' });
+    const first = E.openInvite();
+    const N = new NewDevice(NI, { room: first.room, secret: first.secret }, { name: 'p', platform: 'x' });
     N.start();
-    for (const o of [qr, E, N]) expectClean(o, [qr.secret, S, A.signSeed, A.agreeSecret, NI.signSeed, NI.agreeSecret]);
-    const code = E.openInvite('code');
+    for (const o of [first, E, N]) expectClean(o, [first.secret, S, A.signSeed, A.agreeSecret, NI.signSeed, NI.agreeSecret]);
+    const code = E.openInvite();
     expect(code.code).toMatch(/^[2-9A-Z]{6}$/); // the caller can still read it deliberately
     for (const o of [code, E]) for (const text of forms(o)) expect(text).not.toContain(code.code as string);
   });
@@ -159,9 +159,9 @@ describe('secret-bearing objects print nothing secret', () => {
     const A = generateIdentity();
     const S = newSetSecret();
     const E = new Existing(A, { setId: setIdFor(A.signKey), secrets: new Map([[1, S as Uint8Array]]), roster: [makeGenesisEntry(A, 'D', 'linux', 1)] }, { onAddPrompt: () => true });
-    const inv = E.openInvite('code');
+    const inv = E.openInvite();
     const NI = generateIdentity();
-    const N = new NewDevice(NI, { room: inv.room, secret: inv.secret }, 'code', { name: 'p', platform: 'x' });
+    const N = new NewDevice(NI, { room: inv.room, secret: inv.secret }, { name: 'p', platform: 'x' });
     let msgs: Buffer[] = [N.start()];
     for (let i = 0; i < 12 && msgs.length; i++) {
       const next: Buffer[] = [];

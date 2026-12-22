@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
 import { serviceWorld } from './service-world';
@@ -35,7 +35,7 @@ describe('a device with nobody paired is its own set', () => {
     const d0 = tmp('solo-off-'); const off = mk(d0, {}); await off.start();
     expect(off.inSet()).toBe(false);
     expect(fs.existsSync(path.join(d0, 'mesh', 'store')), 'no chat store without a set').toBe(false);
-    expect(listFiles(path.join(d0, 'mesh')).some((f) => f.startsWith('new-chat') || f.startsWith('aside'))).toBe(false);
+    expect(listFiles(path.join(d0, 'mesh')).some((f) => f.startsWith('aside'))).toBe(false);
     // not in test mode: the option does nothing
     const dn = tmp('solo-notest-'); const notest = mk(dn, { testMode: false, replicator: false, setOfOne: true }); await notest.start();
     expect(notest.inSet()).toBe(false);

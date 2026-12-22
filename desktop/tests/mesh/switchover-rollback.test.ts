@@ -13,7 +13,7 @@ function source(chats: Array<RollbackChat & { data: Record<string, Buffer[]> }>)
   const all = new Map<string, Buffer[]>(); for (const c of chats) for (const [k, v] of Object.entries(c.data)) all.set(k, v);
   return { chats: async () => chats.map(({ data: _d, ...c }) => c), lines: async (v, from, to) => (all.get(v) as Buffer[]).slice(from, to) };
 }
-const chat = (id: string, versions: Record<string, Buffer[]>, over: Partial<RollbackChat> = {}): RollbackChat & { data: Record<string, Buffer[]> } => ({ chatId: `claude-code:${id}`, runtime: 'claude-code', title: 'A title', project: '/synthetic/project', lastUsedMs: NOW, deleted: false, versions: Object.entries(versions).map(([version, l]) => ({ version, lines: l.length, stored: 'here' as const })), data: versions, ...over });
+const chat = (id: string, versions: Record<string, Buffer[]>, over: Partial<RollbackChat> = {}): RollbackChat & { data: Record<string, Buffer[]> } => ({ chatId: `claude-code:${id}`, runtime: 'claude-code', title: 'A title', project: '/synthetic/project', lastUsedMs: NOW, deleted: false, versions: Object.entries(versions).map(([version, l]) => ({ version, lines: l.length })), data: versions, ...over });
 const setup = () => { const h = homeIn(tmp('rb-home-')); return { h, conv: h.folders.oldSyncConversationsDir!, report: tmp('rb-report-'), opts: (src: RollbackSource) => ({ source: src, conversationsDir: h.folders.oldSyncConversationsDir!, deviceName: 'Laptop', now: () => NOW, reportDir: path.join(tmp('rb-report-'), 'switchover') }) }; };
 const mirrorPath = (conv: string, id: string, name = `${id}.jsonl`): string => path.join(conv, 'claude', 'transcripts', 'project', name);
 
@@ -55,14 +55,11 @@ describe('rollback writes the store back under the prefix rule', () => {
     expect(r.asVersions).toContain('claude-code:clash');
   });
 
-  it('a chat whose lines were let go here is SKIPPED (never a stub over a full file); deleted chats are not written and are listed for the user', async () => {
-    const s = setup(); const full = ccChat('ev', 3);
-    putMirror(s.h, 'evicted', full);
-    const src = source([chat('evicted', { v1: [] }, { versions: [{ version: 'v1', lines: 15, stored: 'evicted' }] }), chat('gone', { v2: ccChat('g', 1) }, { deleted: true })]);
-    const before = fs.readFileSync(mirrorPath(s.conv, 'evicted'));
+  it('deleted chats are not written and are listed for the user', async () => {
+    const s = setup();
+    const src = source([chat('gone', { v2: ccChat('g', 1) }, { deleted: true })]);
     const o = s.opts(src); const r = await exportStoreToOld(o);
-    expect(r.skippedEvicted).toEqual(['claude-code:evicted']); expect(r.deleted).toEqual(['claude-code:gone']);
-    expect(fs.readFileSync(mirrorPath(s.conv, 'evicted')).equals(before)).toBe(true);
+    expect(r.deleted).toEqual(['claude-code:gone']);
     expect(fs.existsSync(mirrorPath(s.conv, 'gone'))).toBe(false);
     const report = JSON.parse(fs.readFileSync(path.join(o.reportDir, 'rollback-report.json'), 'utf8'));
     expect(report.deletedChats).toEqual(['claude-code:gone']);

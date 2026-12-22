@@ -33,8 +33,8 @@ async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: 
   const zero = (await world.devs.A.store.hashAt((await world.localOf('A', vs[0])) as Buffer, 0, 0)) as string; const aId = world.ids.A.deviceId;
   // `junk`: the reviewer's flooder (review 9): wants whose first lines do not match (one cheap nak each), intro asks and a heads ask, so no slot is held and the flood is pure answer traffic
   const bogus = Buffer.alloc(32, 7); let round = 0;
-  const junkFlood = (): void => { round++; for (const h of hn) { const dl = world.devs[h].link; const vv = vs.slice((round * 7) % K, (round * 7) % K + 30); for (const V of vv) dl.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 3, haveHash: bogus, through: null, intro: false, round: 0, cover: null }) }); for (const V of vs.slice(0, 30)) dl.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, round: 0, cover: null }) }); dl.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: aId, body: headsBodyOf({ page: 0, of: 1, ask: true, heads: [] }) }); } };
-  const flood = (): void => { if (junk) { junkFlood(); return; } for (const h of hn) for (const V of vs.slice(0, 40)) world.devs[h].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) }); };
+  const junkFlood = (): void => { round++; for (const h of hn) { const dl = world.devs[h].link; const vv = vs.slice((round * 7) % K, (round * 7) % K + 30); for (const V of vv) dl.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 3, haveHash: bogus, through: null, intro: false, cover: null }) }); for (const V of vs.slice(0, 30)) dl.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, cover: null }) }); dl.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: aId, body: headsBodyOf({ page: 0, of: 1, ask: true, heads: [] }) }); } };
+  const flood = (): void => { if (junk) { junkFlood(); return; } for (const h of hn) for (const V of vs.slice(0, 40)) world.devs[h].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, cover: null }) }); };
   const base = world.relayStats();
   await world.restart('D');
   let t = 0; let all = false; let peakA = 0;
@@ -94,7 +94,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     const ops = (): number => Object.values(A.carrier.windowOps()).reduce((a, b) => a + b, 0);      // what the relay counted from A in the last ten seconds
     await world.clock.advance(11_000); await world.settle(300_000, 15, 3); for (let i = 0; i < RELAY_MAX_MESSAGES; i++) bud.spend();
     const sent0 = ops();
-    world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, round: 0, cover: null }) });
+    world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, cover: null }) });
     await world.settle(300_000, 15, 3);
     let peak = 0; let peakOps = 0; for (let i = 0; i < 8; i++) { await world.clock.advance(1_000); peak = Math.max(peak, bud.used().messages); peakOps = Math.max(peakOps, ops()); }
     expect(peak, 'messages in the window while the answer waits').toBeLessThanOrEqual(RELAY_MAX_MESSAGES);
@@ -124,7 +124,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     for (let i = 0; i < 1000; i += 50) expect((await world.append('A', V, fat.slice(i, i + 50))).result).toBe('saved');
     await world.elapse(20_000, 5_000, true);
     const l = (await world.localOf('A', V)) as Buffer; const zero = (await world.devs.A.store.hashAt(l, 0, 0)) as string;
-    for (const y of ys) world.devs[y].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) });
+    for (const y of ys) world.devs[y].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, cover: null }) });
     for (let t = 0; t < 10; t++) { await world.clock.advance(1000); await world.settle(300_000, 15, 3); }
     expect(world.devs.A.rep.counters()['serve-asker-paced'] ?? 0, 'askers held to their share of the batches in a window').toBeGreaterThan(0);
   }, 900_000);
@@ -141,7 +141,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     for (let k = 0; k < 40; k++) { await world.clock.advance(3000); await world.settle(300_000, 15, 3); }
     for (const h of hn) world.devs[h].rep.stop();
     const zh = await Promise.all(vs.map(async (V) => Buffer.from((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string, 'hex'))); const aId = world.ids.A.deviceId;
-    let tick = 0; const flood = (): void => { for (const h of hn) for (let j = 0; j < 20; j++) { const c = (tick * 3 + j) % K; world.devs[h].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: vs[c], haveLines: 0, haveHash: zh[c], through: null, intro: false, round: 0, cover: null }) }); } tick++; };
+    let tick = 0; const flood = (): void => { for (const h of hn) for (let j = 0; j < 20; j++) { const c = (tick * 3 + j) % K; world.devs[h].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: vs[c], haveLines: 0, haveHash: zh[c], through: null, intro: false, cover: null }) }); } tick++; };
     world.hub.groups.clear();                                                                // (what the relay held for the honest device is gone: it can only ask)
     const second = async (): Promise<void> => { await world.clock.advance(1000); await world.settle(300_000, 15, 3); };
     for (let r = 0; r < 12; r++) { flood(); for (let k = 0; k < 5; k++) await second(); }
@@ -199,8 +199,8 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     for (const V of bigs) { const l = (await world.localOf('A', V)) as Buffer; zero.push((await world.devs.A.store.hashAt(l, 0, 0)) as string); full.push((await world.devs.A.store.hashAt(l, 0, 1100)) as string); }
     const greedy = (i: number): void => {
       const V = bigs[i % bigs.length];
-      world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero[i % bigs.length], 'hex'), through: null, intro: false, round: 0, cover: null }) });
-      const h = Buffer.from(full[i % bigs.length], 'hex'); world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_ACK, to: aId, body: ackBodyOf({ version: V, lines: 1100, hash: h, round: 0, sig: signWith(xId, ackMessage(xId.deviceId, V, 1100, h, 0)) }) });
+      world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero[i % bigs.length], 'hex'), through: null, intro: false, cover: null }) });
+      const h = Buffer.from(full[i % bigs.length], 'hex'); world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_ACK, to: aId, body: ackBodyOf({ version: V, lines: 1100, hash: h, sig: signWith(xId, ackMessage(xId.deviceId, V, 1100, h)) }) });
     };
     const base = world.relayStats(); let delay = -1;
     for (let sec = 0; sec < 90; sec++) {
@@ -297,7 +297,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     for (let i = 0; i < 1000; i += 50) expect((await world.append('A', V, fat.slice(i, i + 50))).result).toBe('saved');
     await world.elapse(20_000, 5_000, true);
     const l = (await world.localOf('A', V)) as Buffer; const zero = (await world.devs.A.store.hashAt(l, 0, 0)) as string;
-    world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) });
+    world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, cover: null }) });
     for (let t = 0; t < 10; t++) { await world.clock.advance(1000); await world.settle(300_000, 15, 3); }
     expect(world.devs.A.rep.counters()['serve-asker-paced-bytes'] ?? 0, 'the asker was held back by the bytes of the window').toBeGreaterThan(0);
   }, 900_000);

@@ -8,15 +8,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
-import { V, CHAT, tmpRoot } from './testkit';
+import { V, CHAT, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { readCheckpoint } from './checkpoint';
 import { realFs, type Fs, type FileLike } from './fsio';
-import { nl } from './fixtures';
+import { nl } from '../../../../tests/mesh/support/store/fixtures';
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const line = (i: number, tag = 'a') => nl({ type: 'user', uuid: `${tag}-${i}`, message: { role: 'user', content: `${tag} line ${i} ${'y'.repeat(150)}` } });
 const lines = (n: number, tag = 'a') => Array.from({ length: n }, (_, i) => line(i, tag));
-const opts = { chunkBytes: 1000, proofVerifier: () => true };
+const opts = { chunkBytes: 1000 };
 const keyOf = (v: Buffer) => v.toString('hex');
 const keyOfV = (n: number) => V(n).toString('hex');
 const vdir = (root: string, v: Buffer = V(1)) => path.join(root, 'versions', keyOf(v));
@@ -44,33 +44,7 @@ async function readAll(s: ChatStore, ls: Buffer[], v: Buffer = V(1)): Promise<st
   }
   return out.join('');
 }
-async function evict(s: ChatStore, through: number, v: Buffer = V(1)) {
-  const h = (await s.hashAt(v, 0, through))!;
-  return s.evictBody(v, { kind: 'holders-confirmed', version: keyOf(v), through, hash: h, acks: [{ holder: 'p', version: keyOf(v), lines: through, hash: h, signature: 's' }] } as any);
-}
 const asideCount = (root: string) => fs.readdirSync(path.join(root, 'aside')).length;
-
-describe('F1 an older eviction record never deletes restored bodies', () => {
-  it('S1: restore, evict less, put the older marker back: every body file survives and every line is served', async () => {
-    const { t, s, ls, root } = await fresh(30);
-    await evict(s, 20);
-    const e20 = fs.readFileSync(path.join(vdir(root), 'checkpoint.bin'));   // review 5: the eviction record is the checkpoint's alone
-    await s.restoreBody(V(1), ls);
-    await evict(s, 5);
-    const before = bodies(root);
-    const headBefore = await s.head(V(1));
-    await s.close();
-    fs.writeFileSync(path.join(vdir(root), 'checkpoint.bin'), e20);
-    const s2 = await reopen(root);
-    const h = await s2.head(V(1));
-    expect(bodies(root)).toEqual(before);                       // nothing unlinked on the word of an older marker
-    expect(h.evictedLines).toBeLessThanOrEqual(headBefore.evictedLines);
-    expect(h.damagedFromLine).toBeNull();
-    const all = await readAll(s2, ls);
-    expect(all.slice(h.evictedLines)).toMatch(/^\.+$/);          // every line that is not evicted is served byte for byte
-    await s2.close(); await t.cleanup();
-  });
-});
 
 describe('F2 the control log has an independent record', () => {
   async function control(mode: 'delete' | 'older' | 'boundary') {
@@ -188,64 +162,18 @@ describe('F3 a missing, short or truncated body chunk hides only the lines it he
   });
 });
 
-describe('F4 a deleted first body chunk is damage, never a deliberate eviction', () => {
-  it('S2: nothing was ever evicted, so the head says 0 evicted lines and reads report corrupt', async () => {
+describe('F4 a deleted first body chunk is damage', () => {
+  it('S2: the head reports damage from line 0 and reads report corrupt', async () => {
     const { t, s, ls, root } = await fresh(30); await s.close();
     fs.rmSync(path.join(vdir(root), bodies(root)[0]));
     const s2 = await reopen(root);
     const h = await s2.head(V(1));
-    expect(h.evictedLines).toBe(0);
     expect(h.damagedFromLine).toBe(0);
     const all = await readAll(s2, ls);
-    expect(all[0]).toBe('!'); expect(all).not.toContain('E'); expect(all).not.toMatch(/[X?]/);
+    expect(all[0]).toBe('!'); expect(all).not.toMatch(/[X?]/);
     expect(all.slice(-5)).toBe('.....');
     expect(await s2.append(V(1), 0, 0, ls)).toBe('ok');          // a peer's resend heals it
     expect(await readAll(s2, ls)).toBe('.'.repeat(30));
-    await s2.close(); await t.cleanup();
-  });
-});
-
-describe('F5 an older eviction record does not quarantine a healthy chat', () => {
-  it('S1b: the marker from before a later eviction is put back: still served, nothing set aside', async () => {
-    const { t, s, ls, root } = await fresh(30);
-    await evict(s, 8);
-    const e8 = fs.readFileSync(path.join(vdir(root), 'checkpoint.bin'));
-    await evict(s, 20);
-    const before = await s.head(V(1));
-    await s.close();
-    fs.writeFileSync(path.join(vdir(root), 'checkpoint.bin'), e8);
-    const s2 = await reopen(root);
-    const h = await s2.head(V(1));
-    expect(asideCount(root)).toBe(0);
-    expect(h.lines).toBe(30);
-    expect(h.evictedLines).toBe(before.evictedLines);            // the CURRENT eviction is still the one in force
-    expect((await readAll(s2, ls)).slice(h.evictedLines)).toMatch(/^\.+$/);
-    await s2.close(); await t.cleanup();
-  });
-});
-
-describe('F7 restoreBody verifies what it restored', () => {
-  it('S5: a rotted byte in the partly evicted chunk is repaired and reads back', async () => {
-    const { t, s, ls, root } = await fresh(30);
-    await evict(s, 5); await s.close();
-    const c0 = path.join(vdir(root), bodies(root)[0]);
-    const b = fs.readFileSync(c0); b[ls[0].length + ls[1].length + 20] ^= 1; fs.writeFileSync(c0, b);
-    const s2 = await reopen(root);
-    const r = await s2.restoreBody(V(1), ls);
-    expect(r.restoredLines).toBeGreaterThan(0);
-    expect(await readAll(s2, ls)).toBe('.'.repeat(30));          // success means the lines read back
-    expect((await s2.head(V(1))).damagedFromLine).toBeNull();
-    await s2.close(); await t.cleanup();
-  });
-  it('restoring with chunk files missing in the middle of the evicted region fills them all', async () => {
-    const { t, s, ls, root } = await fresh(30);
-    await evict(s, 25); await s.close();
-    const files = bodies(root);
-    expect(files.length).toBeGreaterThan(0);
-    const s2 = await reopen(root);
-    await s2.restoreBody(V(1), ls);
-    expect(await readAll(s2, ls)).toBe('.'.repeat(30));
-    expect((await s2.verify(V(1))).ok).toBe(true);
     await s2.close(); await t.cleanup();
   });
 });
@@ -337,22 +265,6 @@ describe('what the fuzz of the fourth round found while the fixes were being bui
     await s1.close(); await t.cleanup();
   });
 
-
-  it('an older checkpoint that records an eviction a restore has since undone does not relabel the restored lines as evicted (they are served)', async () => {
-    const { t, s, ls, root } = await fresh(30);
-    await evict(s, 20);
-    const cp = path.join(vdir(root), 'checkpoint.bin'); const evictedStatement = fs.readFileSync(cp);
-    await s.restoreBody(V(1), ls);
-    await s.close();
-    fs.writeFileSync(cp, evictedStatement);                                                  // the older statement: 20 lines evicted
-    const s2 = await reopen(root);
-    const h = await s2.head(V(1));
-    expect(h.evictedLines).toBe(0);
-    expect(await readAll(s2, ls)).toBe('.'.repeat(30));                                      // every body is on disk, so every line is served
-    await s2.close(); await t.cleanup();
-  });
-
-
   it('a body chunk that is too long (extra bytes past the next chunk) is harmless to a rebuild: the bytes past the next chunk\'s start are never read', async () => {
     const { t, s, ls, root } = await fresh(30);
     await s.close();
@@ -363,22 +275,6 @@ describe('what the fuzz of the fourth round found while the fixes were being bui
     expect(await readAll(s2, ls)).toBe('.'.repeat(30));
     await s2.close(); await t.cleanup();
   });
-
-
-  it('with the eviction record lost (checkpoint deleted) restoreBody still brings the bodies back from the lines the caller supplies', async () => {
-    const { t, s, ls, root } = await fresh(30);
-    await evict(s, 20); await s.close();
-    fs.rmSync(path.join(vdir(root), 'checkpoint.bin')); fs.rmSync(path.join(root, 'highwater'), { recursive: true });   // BOTH records of the eviction are lost (with the high-water record the eviction is proven: see fifth-round.test.ts)
-    const s2 = await reopen(root);
-    const h = await s2.head(V(1));
-    expect(h.evictedLines).toBe(0); expect(h.damagedFromLine).toBe(0);                      // reported damaged, never relabelled as evicted
-    expect((await s2.restoreBody(V(1), ls)).restoredLines).toBeGreaterThan(0);
-    expect(await readAll(s2, ls)).toBe('.'.repeat(30));
-    expect((await s2.head(V(1))).damagedFromLine).toBeNull();
-    await s2.close(); await t.cleanup();
-  });
-
-
 
   it('the control log\'s independent record has two copies: losing one of them after a loss was reported does not silence the report', async () => {
     const t = await tmpRoot('r4c4-'); const root = t.dir; const chat = 'chat-e';

@@ -5,8 +5,8 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
 import { StoreError } from './errors';
-import { ccConversation, cc, nativeConversation, awkward, native } from './fixtures';
-import { CHAT, V, openWith, refChains, tmpRoot, listFiles } from './testkit';
+import { ccConversation, cc, nativeConversation, awkward, native } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, openWith, refChains, tmpRoot, listFiles } from '../../../../tests/mesh/support/store/testkit';
 import { realFs, type Fs } from './fsio';
 import { readSideFor, writeSideFor } from './sidefile';
 import { defaultChainSeeds, type ChainSeedFn } from './chain';
@@ -30,7 +30,7 @@ describe('append / head / hashAt / read', () => {
     expect(await s.append(V(1), 0, 0, lines)).toBe('ok');
     const ref = refChains(lines);
     const head = await s.head(V(1));
-    expect(head).toMatchObject({ lines: lines.length, hash: ref.raw[lines.length], conversationHash: ref.conv, conversationLines: ref.convLines, evictedLines: 0 });
+    expect(head).toMatchObject({ lines: lines.length, hash: ref.raw[lines.length], conversationHash: ref.conv, conversationLines: ref.convLines });
     for (const n of [0, 1, 5, lines.length]) expect(await s.hashAt(V(1), 0, n)).toBe(ref.raw[n]);
     expect(await s.hashAt(V(1), 0, lines.length + 1)).toBeNull();
     const got = await s.read(V(1), 0, 3, 9);
@@ -65,30 +65,18 @@ describe('append / head / hashAt / read', () => {
     expect(await s.append(V(1), 0, 10, [])).toBe('ok');
   });
 
-  it('parks lines that arrive with a gap and applies them when the gap fills; a duplicate park is harmless', async () => {
+  it('refuses lines that arrive past the head and keeps nothing of them; sent in order they are stored', async () => {
     const lines = Array.from({ length: 9 }, (_, i) => cc.user('p' + i));
     const s = await openWith(t.dir);
-    expect(await s.append(V(1), 0, 6, lines.slice(6, 9))).toBe('parked');
-    expect(await s.append(V(1), 0, 6, lines.slice(6, 9))).toBe('parked');
-    expect(await s.append(V(1), 0, 3, lines.slice(3, 6))).toBe('parked');
-    expect((await s.head(V(1))).lines).toBe(0);
-    expect(await s.append(V(1), 0, 0, lines.slice(0, 3))).toBe('ok');
-    const head = await s.head(V(1));
-    expect(head.lines).toBe(9);
-    expect(head.hash).toBe(refChains(lines).raw[9]);
-    const parkedLeft = (await listFiles(t.dir)).filter((f) => f.endsWith('.park'));
-    expect(parkedLeft).toEqual([]);
-  });
-
-  it('a parked append that is NOT a prefix is kept under rejected/, never deleted, and does not block others', async () => {
-    const good = Array.from({ length: 4 }, (_, i) => cc.user('g' + i));
-    const bad = [cc.user('x1'), cc.user('x2')];
-    const s = await openWith(t.dir);
-    await s.append(V(1), 0, 2, bad); // parked at line 2
-    await s.append(V(1), 0, 0, good.slice(0, 3)); // fills the gap with different line 2
+    await s.append(V(1), 0, 0, lines.slice(0, 3));
+    const before = (await listFiles(t.dir)).sort();
+    expect(await s.append(V(1), 0, 6, lines.slice(6, 9))).toBe('gap');
     expect((await s.head(V(1))).lines).toBe(3);
-    expect((await listFiles(t.dir)).some((f) => f.includes('rejected') && f.endsWith('.park'))).toBe(true);
-    expect(await s.append(V(1), 0, 3, good.slice(3))).toBe('ok');
+    expect((await listFiles(t.dir)).sort()).toEqual(before);
+    expect(await s.append(V(1), 0, 3, lines.slice(3, 6))).toBe('ok');
+    expect((await s.head(V(1))).lines).toBe(6);                        // the refused lines did not come back by themselves
+    expect(await s.append(V(1), 0, 6, lines.slice(6, 9))).toBe('ok');
+    expect((await s.head(V(1))).hash).toBe(refChains(lines).raw[9]);
   });
 
   it('handles awkward lines (invalid JSON, U+2028/2029, blank, 3 MB) byte for byte', async () => {
@@ -394,74 +382,17 @@ describe('set-asides and forks', () => {
     expect((await s.summary(V(2))).lines).toBe(9);
   });
 
-  it('setAsideDamaged moves the files to aside/ (kept) and RETIRES the id: nothing is served or appended under it any more, parks stay where they were', async () => {
+  it('setAsideDamaged moves the files to aside/ (kept) and RETIRES the id: nothing is served or appended under it any more', async () => {
     const lines = Array.from({ length: 5 }, (_, i) => cc.user('d' + i));
     const s = await openWith(t.dir);
     await s.append(V(1), 0, 0, lines.slice(0, 3));
-    await s.append(V(1), 0, 4, lines.slice(4));
     const { asideName } = await s.setAsideDamaged(V(1));
     await rejects(s.head(V(1)), 'damaged');
     await rejects(s.append(V(1), 0, 0, lines.slice(0, 4)), 'damaged');
     expect(fs.readdirSync(path.join(t.dir, 'aside', asideName)).sort()).toContain('index.bin');
-    expect(fs.readdirSync(path.join(t.dir, 'versions', V(1).toString('hex'), 'parked')).length).toBe(1);   // kept, never read again
     expect((await s.setAsideDamaged(V(1))).asideName).toBe(asideName);                                      // idempotent
     expect(fs.readdirSync(path.join(t.dir, 'aside')).length).toBe(1);
   });
-});
-
-describe('eviction', () => {
-  const vhex = V(1).toString('hex');
-  // the store only evicts when its caller-supplied verifier says the proof is genuine
-  const accept = { proofVerifier: () => true };
-  const proofFor = async (s: ChatStore, through: number) => { const hash = (await s.hashAt(V(1), 0, through))!; return { kind: 'holders-confirmed' as const, version: vhex, through, hash, acks: [{ holder: 'dev-a', version: vhex, lines: through, hash, signature: 'sig' }] }; };
-
-  it('refuses without a well-formed proof, with a stale or foreign hash, or past the head', async () => {
-    const lines = Array.from({ length: 6 }, (_, i) => cc.user('e' + i));
-    const s = await openWith(t.dir, V(1), { chunkBytes: 64, ...accept });
-    await s.append(V(1), 0, 0, lines);
-    const good = await proofFor(s, 4);
-    const ackOf = (o: object) => [{ ...good.acks[0], ...o }];
-    for (const bad of [undefined, null, {}, { ...good, kind: 'x' }, { ...good, acks: [] }, { ...good, acks: ackOf({ holder: '' }) }, { ...good, acks: [...good.acks, ...good.acks] }, { ...good, through: 0 }, { ...good, hash: 'zz' }, { ...good, hash: 'ab'.repeat(32) }, { ...good, through: 7 }]) {
-      await rejects(s.evictBody(V(1), bad as any), 'bad-proof');
-    }
-    expect((await s.head(V(1))).evictedLines).toBe(0);
-    expect(await s.read(V(1), 0, 0, 6)).not.toBe('evicted');
-  });
-
-  it('evicts bodies, keeps chain values, serves reads as evicted, still answers hashAt and idempotent appends, restores', async () => {
-    const lines = Array.from({ length: 20 }, (_, i) => cc.user('e' + i + 'x'.repeat(40)));
-    const s = await openWith(t.dir, V(1), { chunkBytes: 256, ...accept });
-    await s.append(V(1), 0, 0, lines.slice(0, 12));
-    await s.append(V(1), 0, 12, lines.slice(12));
-    const ref = refChains(lines);
-    const r = await s.evictBody(V(1), await proofFor(s, 15));
-    expect(r.evictedLines).toBe(15); expect(r.freedBytes).toBeGreaterThan(0);
-    expect(await s.read(V(1), 0, 0, 3)).toBe('evicted');
-    expect(await s.read(V(1), 0, 14, 16)).toBe('evicted');
-    expect((await s.read(V(1), 0, 15, 20) as Buffer[]).length).toBe(5);
-    expect(await s.hashAt(V(1), 0, 7)).toBe(ref.raw[7]);
-    expect((await s.head(V(1))).hash).toBe(ref.raw[20]);
-    expect(await s.append(V(1), 0, 0, lines.slice(0, 10))).toBe('ok'); // overlap check uses the kept chain values
-    expect(await s.append(V(1), 0, 2, [cc.user('tampered')])).toBe('not-a-prefix');
-    const extra = cc.user('after eviction');
-    expect(await s.append(V(1), 0, 20, [extra])).toBe('ok'); // growing after eviction works
-    expect((await s.verify(V(1))).ok).toBe(true);
-    // wrong lines are refused and change nothing
-    const wrong = lines.slice(0, 15).map((l, i) => (i === 3 ? cc.user('wrong') : l));
-    await rejects(s.restoreBody(V(1), wrong), 'bad-argument');
-    expect(await s.read(V(1), 0, 0, 2)).toBe('evicted');
-    expect((await s.restoreBody(V(1), lines)).restoredLines).toBe(20);
-    expect(Buffer.concat(await s.read(V(1), 0, 0, 20) as Buffer[]).equals(Buffer.concat(lines))).toBe(true);
-    expect((await s.verify(V(1))).ok).toBe(true);
-    // evicted state survives reopen
-    await s.evictBody(V(1), await proofFor(s, 21));
-    await s.close();
-    const s2 = await ChatStore.open(t.dir, { chunkBytes: 256 });
-    expect((await s2.head(V(1))).evictedLines).toBe(21);
-    expect(await s2.read(V(1), 0, 0, 1)).toBe('evicted');
-    expect((await s2.head(V(1))).hash).toBe(refChains([...lines, extra]).raw[21]);
-  });
-
 });
 
 describe('extras', () => {
@@ -492,16 +423,16 @@ describe('control log storage', () => {
     expect(await s.appendControl(entry(1))).toBe('duplicate');
     expect(await s.appendControl(entry(3, [2]))).toBe('parked');
     expect(await s.appendControl(entry(3, [2]))).toBe('parked');
-    expect((await s.parkedControl('synthetic:chat-1')).map((e) => e.id)).toEqual([id(3)]);
+    expect((await (s as any).control.parked('synthetic:chat-1')).map((e: any) => e.id)).toEqual([id(3)]);
     expect(await s.appendControl(entry(4, [3]))).toBe('parked');
     expect(await s.appendControl(entry(2, [1]))).toBe('ok'); // unlocks 3 then 4
     const log = await s.controlLog('synthetic:chat-1');
     expect(log.map((e) => e.id)).toEqual([id(1), id(2), id(3), id(4)]);
     expect(Buffer.from(log[2].body).toString()).toBe('opaque-3');
-    expect(await s.parkedControl('synthetic:chat-1')).toEqual([]);
+    expect(await (s as any).control.parked('synthetic:chat-1')).toEqual([]);
     await s.close();
     s = await ChatStore.open(t.dir);
-    expect((await s.controlLog('synthetic:chat-1')).map((e) => e.id)).toEqual([id(1), id(2), id(3), id(4)]);
+    expect((await s.controlLog('synthetic:chat-1')).map((e: any) => e.id)).toEqual([id(1), id(2), id(3), id(4)]);
     expect(await s.controlLog('synthetic:other')).toEqual([]);
   });
 

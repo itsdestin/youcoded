@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { actionsFor, flagsFor, initialState, step, type Action, type Phase, type SwitchEvent, type SwitchState } from '../../src/main/mesh/switchover/machine';
 import { FileSwitchStorage, SwitchDriver, type Outcome, type SwitchEffects, type SwitchStorage } from '../../src/main/mesh/switchover/driver';
-import { rng } from '../../src/main/mesh/store/testkit';
+import { rng } from './support/store/testkit';
 import { tmp } from './helpers';
 
 const PHASES: Phase[] = ['old', 'finishing-old', 'old-stopped', 'importing', 'mesh', 'rolling-back', 'rolled-back'];

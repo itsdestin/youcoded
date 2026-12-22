@@ -78,8 +78,6 @@ export interface ChatFeedOptions {
   /** A chat whose file on this device has a fresh session id because the taken-over transcript was placed BESIDE an older file (become-host.ts): `chatOf` names the chat a file belongs to (null: by its name, as always),
    *  `fileFor` the one file a chat is bound to (null: none). The older file of a bound chat is never read: it is left exactly as it was. */
   binding?: { chatOf(file: string): string | null; fileFor(chatId: string): string | null };
-  /** A chat set aside by "Continue in a new chat" (new-chat.ts): never read again, so nothing more is copied into the frozen chat from its old file. */
-  isFrozen?: (chatId: string) => boolean;
 }
 
 const DEBOUNCE_MS = 40;
@@ -542,14 +540,12 @@ export class ChatFeed {
     let restarted = false;
     if (waiters) {
       const st = await fsp.lstat(c.path).catch(() => null /* benign: the file is gone; nothing to restart from */);
-      try { if (st && !this.#o.isFrozen?.(c.chatId) && (await this.nextGeneration(c, 'catch-up'))) { c.attached = true; c.owes = false; c.seen = null; c.restartedSig = `${st.size}:${st.mtimeMs}:${st.ino}`; restarted = true; } }
+      try { if (st && (await this.nextGeneration(c, 'catch-up'))) { c.attached = true; c.owes = false; c.seen = null; c.restartedSig = `${st.size}:${st.mtimeMs}:${st.ino}`; restarted = true; } }
       catch (e) { for (const w of waiters) w(false); throw e; }
     }
     try { await this.ingestOnce(c, backfill); } finally { if (waiters) for (const w of waiters) w(restarted); }
   }
   private async ingestOnce(c: Chat, backfill = false): Promise<void> {
-    // WHY nothing is read for a frozen chat: "Continue in a new chat" left it exactly as it was; its old file may still grow, and that growth belongs to the new chat
-    if (this.#o.isFrozen?.(c.chatId)) { c.fault = 'frozen: this chat was continued in a new chat'; return; }
     if (!c.attached) await this.attach(c);
     const opts = { runtime: c.runtime, seeds: this.seedsFor(c.chatId), maxBatchBytes: BATCH_BYTES };
     let sliceStart = performance.now();

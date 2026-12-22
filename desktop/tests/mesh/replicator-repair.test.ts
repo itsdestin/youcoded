@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, line, CHAT, type World } from './replicator-world';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
-import { FaultFs } from '../../src/main/mesh/store/fault-fs';
+import { FaultFs } from './support/store/fault-fs';
 import { chainStep, deriveForkId } from '../../src/main/mesh/store';
 import { headMessage, introBodyOf, introMessage, KIND_INTRO, KIND_LINES, linesBody } from '../../src/main/mesh/replicator/wire';
 import { signWith } from '../../src/main/mesh/crypto/identity';
@@ -246,7 +246,6 @@ describe('frames that are lost, doubled, late or out of order', () => {
     await vi.waitFor(async () => { for (const n of ['B', 'C']) expect((await world.heads(n, V)).lines).toBe(36); }, { timeout: 30_000 });
     await world.settle();
     await allSame(world, V, ['A', 'B', 'C']);
-    for (const n of ['A', 'B', 'C']) expect(await world.devs[n].store.parkedList((await world.localOf(n, V)) as Buffer)).toEqual([]);
   });
 });
 export { line };
