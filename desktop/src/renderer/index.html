@@ -22,6 +22,15 @@
     @media (prefers-reduced-motion: reduce) { #boot > div { animation: none; } }
     @keyframes boot-spin { to { transform: rotate(360deg); } }
   </style>
+  <!-- The stylesheet's own default is the light theme, and the real theme is named only once the whole script has loaded:
+       until then every launch of a dark theme showed white. So paint with the colour the last theme used. Not in a buddy
+       window, which is clear. -->
+  <script>
+    try {
+      var bootCanvas = localStorage.getItem('yc-boot-canvas');
+      if (bootCanvas && !/[?&]mode=buddy-/.test(location.search)) document.documentElement.style.setProperty('--canvas', bootCanvas);
+    } catch (e) {}
+  </script>
   <!-- A phone caches this page for a week (remote-static-policy), so a cached copy asks in the background whether the
        computer still serves this version and reloads if not, once per version. Inline so it works even if the app no
        longer loads. -->

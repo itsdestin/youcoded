@@ -9,7 +9,7 @@ import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-copy';
 import { BugReportPopup } from './development/BugReportPopup';
-import { ChatNoticeBubble } from './ChatNoticeBubble';
+import { ChatNoticeBubble, ChatNoticeShell, NOTICE_RING } from './ChatNoticeBubble';
 import { NoInternetNotice, ProviderSignInCard } from './SignInNotices';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
 import { requestOpenRouterKeyBox } from '../openrouter-key-request';
@@ -141,9 +141,9 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
 
   const destructive = DESTRUCTIVE.includes(state);
   // attention-bubble: a hook for the buddy's small window, which wraps the buttons under the sentence (buddy.css).
-  const bubbleBase = 'attention-bubble flex items-center gap-2 bg-inset rounded-2xl rounded-bl-sm px-4 py-2.5';
+  const bubbleBase = 'attention-bubble flex items-center gap-2';
   const bubbleClasses = destructive
-    ? `${bubbleBase} ring-1 ring-[var(--destructive)]`
+    ? `${bubbleBase} ${NOTICE_RING.danger}`
     : bubbleBase;
   const textClasses = destructive
     ? 'text-sm text-fg-2'
@@ -195,82 +195,76 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   const showManageUsage = appLimit && !!accountLinks;
 
   return (
-    // in-view: opts the bubble into wallpaper-driven bubble glassmorphism
-    // (theme-engine targets `.in-view .bg-inset`), matching ThinkingIndicator.
-    // Column layout lets the Request ID stack beneath the bubble while staying
-    // inside the same banner container (consistent padding + glass treatment).
-    <div className="flex flex-col items-start gap-1 px-4 py-1.5 in-view">
-      <div className={bubbleClasses}>
-        {showSpinner && <BrailleSpinner size="base" />}
-        <span className={textClasses}>{line}</span>
-        {showRetry && !planLimit && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="text-xs underline text-fg-dim hover:text-fg"
-          >
-            Try again
-          </button>
-        )}
-        {showStalledRetry && (
-          <Button
-            size="sm"
-            onClick={onRetry}
-            className="ml-auto shrink-0"
-          >
-            Try again
-          </Button>
-        )}
-        {showStop && (
-          // Stop is ESC in visible form. Secondary, because "wait for it" and
-          // "retry" are the hopeful answers and this is the one that gives up —
-          // but it is a real button, because against a dead provider Retry as
-          // the only option costs a full conversation re-send per press.
-          <Button size="sm" variant="secondary" onClick={onStop} className="shrink-0">
-            Stop
-          </Button>
-        )}
-        {showUpgrade && (
-          // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.
-          <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_UPGRADE_URL)} className="ml-auto shrink-0">
-            Upgrade plan
-          </Button>
-        )}
-        {showManageUsage && (
-          // Same place and style as Upgrade plan on the other route's card.
-          <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_MANAGE_USAGE_LINK)} className="ml-auto shrink-0">
-            Manage usage
-          </Button>
-        )}
-        {showSwitch && (
-          // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
-          <Button size="sm" onClick={onSwitchProviders} className="shrink-0">
-            Switch providers
-          </Button>
-        )}
-        {showAddCredit && (
-          <Button size="sm" onClick={openPage(OPENROUTER_CREDITS_URL)} className="ml-auto shrink-0">
-            Add credit
-          </Button>
-        )}
-        {showOpenSettings && (
-          // ml-auto pushes the CTA to the right edge of the bubble, past the
-          // message text. Plain-words label (no glyph) per standing preference.
-          <Button
-            size="sm"
-            onClick={onOpenProviderSettings}
-            className="ml-auto shrink-0"
-          >
-            Open settings
-          </Button>
-        )}
+    // The request id stacks under the bubble, inside the same row.
+    <ChatNoticeShell className={bubbleClasses} footer={showRequestId && (
+      <div className="text-3xs text-fg-muted font-mono mt-1 select-text">
+        Request ID: {anthropicRequestId}
       </div>
-      {showRequestId && (
-        <div className="text-3xs text-fg-muted font-mono mt-1 select-text">
-          Request ID: {anthropicRequestId}
-        </div>
+    )}>
+      {showSpinner && <BrailleSpinner size="base" />}
+      <span className={textClasses}>{line}</span>
+      {showRetry && !planLimit && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="text-xs underline text-fg-dim hover:text-fg"
+        >
+          Try again
+        </button>
       )}
-    </div>
+      {showStalledRetry && (
+        <Button
+          size="sm"
+          onClick={onRetry}
+          className="ml-auto shrink-0"
+        >
+          Try again
+        </Button>
+      )}
+      {showStop && (
+        // Stop is ESC in visible form. Secondary, because "wait for it" and
+        // "retry" are the hopeful answers and this is the one that gives up —
+        // but it is a real button, because against a dead provider Retry as
+        // the only option costs a full conversation re-send per press.
+        <Button size="sm" variant="secondary" onClick={onStop} className="shrink-0">
+          Stop
+        </Button>
+      )}
+      {showUpgrade && (
+        // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.
+        <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_UPGRADE_URL)} className="ml-auto shrink-0">
+          Upgrade plan
+        </Button>
+      )}
+      {showManageUsage && (
+        // Same place and style as Upgrade plan on the other route's card.
+        <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_MANAGE_USAGE_LINK)} className="ml-auto shrink-0">
+          Manage usage
+        </Button>
+      )}
+      {showSwitch && (
+        // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
+        <Button size="sm" onClick={onSwitchProviders} className="shrink-0">
+          Switch providers
+        </Button>
+      )}
+      {showAddCredit && (
+        <Button size="sm" onClick={openPage(OPENROUTER_CREDITS_URL)} className="ml-auto shrink-0">
+          Add credit
+        </Button>
+      )}
+      {showOpenSettings && (
+        // ml-auto pushes the CTA to the right edge of the bubble, past the
+        // message text. Plain-words label (no glyph) per standing preference.
+        <Button
+          size="sm"
+          onClick={onOpenProviderSettings}
+          className="ml-auto shrink-0"
+        >
+          Open settings
+        </Button>
+      )}
+    </ChatNoticeShell>
   );
 }
 
