@@ -343,3 +343,24 @@ describe.skipIf(process.platform === 'win32')('write-pipeline — the file keeps
     expect((await stat(real)).mode & 0o777).toBe(0o600);
   });
 });
+
+// Security: a backup is a whole copy of the person's document.
+describe.skipIf(process.platform === 'win32')('write-pipeline — backups are private', () => {
+  it('keeps the backup folder and each copy readable only by the person, tightening looser old ones', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ycd-write-pipeline-backup-'));
+    const target = join(dir, 'f.docx');
+    await writeFile(target, 'old');
+    const backupPath = backupPathFor(target, '.docx.bak');
+    const write = () =>
+      writeFileMutation<{}, { ok: false }>(target, '.docx.bak', async () => ({ ok: true, bytes: Buffer.from('new') }), async () => true);
+    const modes = async () => [(await stat(dirname(backupPath))).mode & 0o777, (await stat(backupPath)).mode & 0o777];
+
+    await write();
+    expect(await modes()).toEqual([0o700, 0o600]);
+
+    await chmod(dirname(backupPath), 0o755);
+    await chmod(backupPath, 0o644);
+    await write();
+    expect(await modes()).toEqual([0o700, 0o600]);
+  });
+});

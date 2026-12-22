@@ -99,8 +99,12 @@ export async function writeFileMutation<Extra extends Record<string, unknown>, E
 
     const backupPath = backupPathFor(absolutePath, backupSuffix);
     try {
-      await fs.mkdir(path.dirname(backupPath), { recursive: true });
-      await fs.writeFile(backupPath, originalBytes);
+      // Security: a copy of a private document must not be readable by others. The chmods tighten a
+      // folder or copy that already exists; a filesystem that refuses them must not stop the save.
+      await fs.mkdir(path.dirname(backupPath), { recursive: true, mode: 0o700 });
+      await fs.chmod(path.dirname(backupPath), 0o700).catch(() => {}); // benign: refused by some network filesystems
+      await fs.writeFile(backupPath, originalBytes, { mode: 0o600 });
+      await fs.chmod(backupPath, 0o600).catch(() => {}); // benign: refused by some network filesystems
     } catch {
       return { ok: false, error: 'backup-failed' };
     }
