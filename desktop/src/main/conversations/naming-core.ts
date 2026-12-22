@@ -5,6 +5,7 @@
 // ConversationRecord.title stays the projection old clients display.
 // The merge is a lattice join like mergeRecords, so devices converge in any order.
 import { laterOf, ts } from './store-core';
+import { withoutWebChips } from '../../shared/untrusted';
 
 // WHY: slice counts UTF-16 units; back off one rather than split an emoji's surrogate pair.
 function cutText(s: string, max: number): string {
@@ -207,7 +208,7 @@ const stripLeading = (text: string, phrases: readonly string[]): string => {
  * never claims what the message did not say; falls back to the opening sentence.
  */
 export function basicNameFrom(firstMessage: string): string {
-  const collapsed = shortenPathTokens(stripLeadingAttachmentPaths(String(firstMessage ?? '')))
+  const collapsed = shortenPathTokens(stripLeadingAttachmentPaths(withoutWebChips(String(firstMessage ?? ''))))
     // Markdown marks are formatting, not words.
     .replace(/^[#>\s]*[#>][#>\s]*/, '')
     .replace(/[*_`]/g, '')
