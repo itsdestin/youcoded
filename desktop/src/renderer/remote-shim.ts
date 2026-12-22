@@ -2155,6 +2155,7 @@ export function installShim(): void {
       dragEnded: () => {},
       dragDropped: (_p: any) => {},
       dragAdopt: (_p: any) => {},
+      releaseStuckDrag: () => {},
       focusAndSwitch: (_p: any) => {},
       openDetached: (_p: any) => {},
       // No second window here, but App calls it on mount, so the key must exist.

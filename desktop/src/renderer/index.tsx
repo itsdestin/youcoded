@@ -12,6 +12,8 @@ import App from './App';
 import { RemoteGate } from './remote-gate';
 import { defaultThemeFor, guessThemeDefault } from '../shared/theme-default';
 import { installChipCopy } from './components/context-menu/chip-copy';
+import { chooseTearOffModel } from './session-drag-model';
+import { watchForStuckDrags } from './stuck-drag';
 
 // Perf lab mark (read by scripts/perf-lab). Imports are hoisted, so this is the END of
 // bundle evaluation, not the start.
@@ -89,6 +91,10 @@ const isAndroid = isAndroidAppPage();
 
 // __PLATFORM__ is already set by platform.ts for electron/android;
 // browser/remote path leaves it undefined until remote-shim auth:ok fills it in.
+
+if (chooseTearOffModel(window.claude?.platformFacts) === 'html-drag') {
+  watchForStuckDrags(() => window.claude?.detach?.releaseStuckDrag?.());
+}
 
 /**
 * Electron has its bridge already; every other page connects through the shim, and

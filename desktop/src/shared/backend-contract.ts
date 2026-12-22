@@ -295,6 +295,7 @@ export const IPC = {
   SESSION_DRAG_ENDED: 'session:drag-ended',
   SESSION_DRAG_DROPPED: 'session:drag-dropped',
   SESSION_DRAG_ADOPT: 'session:drag-adopt',
+  SESSION_DRAG_RELEASE_STUCK: 'session:drag-release-stuck',
   SESSION_DROP_RESOLVE: 'session:drop-resolve',
   CROSS_WINDOW_CURSOR: 'session:cross-window-cursor',
   // The most recent PAGE_TURNS turns of history, or the page before a cursor. A screen fills through SESSION_OPEN.
@@ -1196,6 +1197,7 @@ interface ClaudeApi {
     dragEnded: () => void;
     dragDropped: (payload: { sessionId: string; targetWindowId: number; insertIndex: number }) => void;
     dragAdopt: (payload: { sessionId: string }) => void;
+    releaseStuckDrag: () => void;
     focusAndSwitch: (payload: { windowId: number; sessionId: string }) => void;
     dropResolve: () => Promise<{ targetWindowId: number | null }>;
     getDirectory: () => Promise<import('./types').WindowDirectory>;

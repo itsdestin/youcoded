@@ -63,7 +63,7 @@ describe('attention:presence', () => {
 
 describe('which of the last channels a phone may call: exactly what it could before', () => {
   it('the table holds every channel of the group', () => {
-    expect(entries.length).toBe(130);
+    expect(entries.length).toBe(131);
   });
 
   it('exactly these are open to a phone; everything else is refused from the table', () => {
@@ -157,7 +157,7 @@ describe('window, detach, buddy, voice, social and the rest are the computer\'s 
   });
 
   it('the on/handle shape of the hot drag and pointer channels is unchanged', () => {
-    for (const name of ['session:drag-window-move', 'session:drag-started', 'session:drag-ended', 'session:drag-dropped', 'session:drag-adopt',
+    for (const name of ['session:drag-window-move', 'session:drag-started', 'session:drag-ended', 'session:drag-dropped', 'session:drag-adopt', 'session:drag-release-stuck',
       'buddy:move-mascot', 'buddy:drag-ended', 'buddy:mascot-hit', 'voice:audio', 'attention:report', 'window:open-detached', 'window:focus-and-switch', 'appearance:broadcast']) {
       expect(findChannel(name)?.kind, name).toBe('on');
     }

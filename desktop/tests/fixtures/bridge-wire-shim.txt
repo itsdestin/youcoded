@@ -237,6 +237,7 @@ detach.onLeaderChanged |  | fn | fn | fn
 detach.onOwnershipAcquired |  | fn | fn | fn
 detach.onOwnershipLost |  | fn | fn | fn
 detach.openDetached |  | "<undefined>" | "<undefined>" | "<undefined>"
+detach.releaseStuckDrag |  | "<undefined>" | "<undefined>" | "<undefined>"
 detach.requestTranscriptPage#0 |  | throw TypeError | throw TypeError | throw TypeError
 detach.requestTranscriptPage#1 | transcript:page {"beforeCursor":null} wait 30000 | = | = | reject unsupported
 detach.requestTranscriptPage#2 | transcript:page {"sessionId":"s","beforeCursor":null,"toEnd":true} wait 30000 | = | = | reject unsupported

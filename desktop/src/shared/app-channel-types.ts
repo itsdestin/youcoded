@@ -107,6 +107,7 @@ export interface AppChannelTypes {
   'session:drag-window-move': { request: void; response: Nothing };
   'session:drag-dropped': { request: { sessionId: string; targetWindowId: number; insertIndex: number }; response: Nothing };
   'session:drag-adopt': { request: { sessionId: string }; response: Nothing };
+  'session:drag-release-stuck': { request: void; response: Nothing };
   'session:drag-started': { request: void; response: Nothing };
   'session:drag-ended': { request: void; response: Nothing };
   'session:drop-resolve': { request: void; response: { targetWindowId: number | null } };

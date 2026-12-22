@@ -156,6 +156,21 @@ describe('detach: dragging a conversation into a window of its own', () => {
   });
 });
 
+describe('drag-release-stuck: the desktop never started this window\'s drag', () => {
+  it('ends the drag in the window that asked and leaves its debugger free', async () => {
+    const w = fakeWindow(1);
+    const calls: string[] = []; let attached = false;
+    (w.webContents as any).debugger = {
+      isAttached: () => attached,
+      attach: () => { attached = true; }, detach: () => { attached = false; },
+      sendCommand: async (name: string, p: any) => { calls.push(`${name} ${p.type}`); },
+    };
+    call(IPC.SESSION_DRAG_RELEASE_STUCK, undefined, 1);
+    await vi.waitFor(() => expect(attached).toBe(false));
+    expect(calls).toEqual(['Input.dispatchDragEvent dragCancel']);
+  });
+});
+
 describe('drag-adopt: the window a drop landed on claims the conversation', () => {
   it('moves the session from its registered owner to the window that asked, pushing to a window that is already listening', () => {
     const src = fakeWindow(1); const tgt = fakeWindow(2);

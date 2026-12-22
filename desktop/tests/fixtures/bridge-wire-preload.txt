@@ -268,6 +268,7 @@ detach.onOwnershipLost |  | fn | fn | fn
 detach.openDetached#0 | send window:open-detached "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 detach.openDetached#1 | send window:open-detached "s0" | "<undefined>" | "<undefined>" | "<undefined>"
 detach.openDetached#2 | send window:open-detached {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | "<undefined>" | "<undefined>" | "<undefined>"
+detach.releaseStuckDrag | send session:drag-release-stuck  | "<undefined>" | "<undefined>" | "<undefined>"
 detach.requestTranscriptPage#0 | invoke transcript:page  | = | = | =
 detach.requestTranscriptPage#1 | invoke transcript:page "s0" | = | = | =
 detach.requestTranscriptPage#2 | invoke transcript:page {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =

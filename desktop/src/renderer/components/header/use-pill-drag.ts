@@ -6,6 +6,7 @@ import { packSessions, PILL_GAP, type SessionMeasurement, type PackResult } from
 import { type PillMetrics } from '../header/pill-metrics';
 import { nextSlotId, clampFloatLeft, layoutRects, reorderIndices, neighbourOffsets, mapToSettled, DRAG_TUNE, type PillRect } from '../header/drag-order';
 import { chooseTearOffModel, dragCarriesSession, readSessionDrag, writeSessionDrag, beginLocalSessionDrag, endLocalSessionDrag, localSessionDrag } from '../../session-drag-model';
+import { dragNeverStarted } from '../../stuck-drag';
 import { type SessionEntry } from './session-marks';
 import { flowDots, COLLAPSED_PILL_PX, VEIL_PX } from './pill-flow';
 import { OVERFLOW_CHIP_PX, stripBudget } from './use-pill-packing';
@@ -640,7 +641,7 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     const mine = localSessionDrag();
     const effect = e.dataTransfer?.dropEffect;
     clearHtmlDrag();
-    if (effect === 'none' && mine && !mine.lone) {
+    if (effect === 'none' && mine && !mine.lone && !dragNeverStarted()) {
       // The compositor places the window: there are no coordinates to ask for.
       (window as any).claude?.detach?.openDetached?.({ sessionId: mine.sessionId });
     }

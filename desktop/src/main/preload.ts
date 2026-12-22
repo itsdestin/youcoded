@@ -839,6 +839,8 @@ contextBridge.exposeInMainWorld('claude', {
     // resolves the source, so a drop cannot forge it.
     dragAdopt: (payload: { sessionId: string }) =>
       ipcRenderer.send(IPC.SESSION_DRAG_ADOPT, payload),
+    // The page's drag never began (renderer/stuck-drag.ts).
+    releaseStuckDrag: () => ipcRenderer.send(IPC.SESSION_DRAG_RELEASE_STUCK),
     focusAndSwitch: (payload: { windowId: number; sessionId: string }) =>
       ipcRenderer.send(IPC.WINDOW_FOCUS_AND_SWITCH, payload),
     // Which window's strip holds the cursor.

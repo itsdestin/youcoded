@@ -10,6 +10,7 @@ import { markRendererReady, sendToRenderer } from '../renderer-recovery';
 import type { AudienceFills } from '../audience-fill';
 import type { WindowRegistry } from '../window-registry';
 import type { SessionManager } from '../session-manager';
+import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 /** The calling window's web contents, as an ipcMain event carries it. */
@@ -195,6 +196,23 @@ function makeOps(deps: DetachDeps) {
     maybeAutoCloseEmpty(from);
   };
 
+  // Chromium ignores a window's mouse and keyboard while it believes a drag is running, and only the debugger
+  // protocol can end one from here. The page then gets an ordinary dragend.
+  const releaseStuckDrag = async (evt: Evt): Promise<void> => {
+    const wc = windowFromWcId(evt.sender.id)?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    const attach = !wc.debugger.isAttached();
+    try {
+      if (attach) wc.debugger.attach('1.3');
+      await wc.debugger.sendCommand('Input.dispatchDragEvent', { type: 'dragCancel', x: 0, y: 0, data: { items: [], dragOperationsMask: 0 } });
+      log('WARN', 'Detach', 'Released a drag the desktop never started');
+    } catch (e) {
+      log('ERROR', 'Detach', 'Could not release a stuck drag', { error: String(e) });
+    } finally {
+      if (attach && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+    }
+  };
+
   // Switcher picked a session in another window.
   const focusAndSwitch = ({ windowId, sessionId }: { windowId: number; sessionId: string }): void => {
     const info = sessionManager.getSession(sessionId);
@@ -258,7 +276,7 @@ function makeOps(deps: DetachDeps) {
     return { targetWindowId: null };
   };
 
-  return { claimPending, openDetached, detachStart, detachLive, dragWindowMove, dragDropped, dragAdopt, focusAndSwitch, dragStarted, dragEnded, dropResolve };
+  return { claimPending, openDetached, detachStart, detachLive, dragWindowMove, dragDropped, dragAdopt, releaseStuckDrag, focusAndSwitch, dragStarted, dragEnded, dropResolve };
 }
 
 let ops: ReturnType<typeof makeOps> | null = null;
@@ -274,6 +292,7 @@ export const detachChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SESSION_DRAG_WINDOW_MOVE, kind: 'on', desktopOnly: true, handler: () => need().dragWindowMove() }),
   defineChannel({ name: IPC.SESSION_DRAG_DROPPED, kind: 'on', desktopOnly: true, handler: (p, ctx) => need().dragDropped(evtOf(ctx), p) }),
   defineChannel({ name: IPC.SESSION_DRAG_ADOPT, kind: 'on', desktopOnly: true, handler: (p, ctx) => need().dragAdopt(evtOf(ctx), p) }),
+  defineChannel({ name: IPC.SESSION_DRAG_RELEASE_STUCK, kind: 'on', desktopOnly: true, handler: (_p, ctx) => need().releaseStuckDrag(evtOf(ctx)) }),
   defineChannel({ name: IPC.WINDOW_FOCUS_AND_SWITCH, kind: 'on', desktopOnly: true, handler: (p) => need().focusAndSwitch(p) }),
   defineChannel({ name: IPC.SESSION_DRAG_STARTED, kind: 'on', desktopOnly: true, handler: () => need().dragStarted() }),
   defineChannel({ name: IPC.SESSION_DRAG_ENDED, kind: 'on', desktopOnly: true, handler: () => need().dragEnded() }),
