@@ -117,3 +117,23 @@ describe('the next sign-in after a failed one', () => {
   });
 });
 
+describe('Cancel while setup is installing for the Claude sign-in', () => {
+  it.each(['Claude Code', 'Node.js'])('a %s install that then fails leaves the choices as they are', async (what) => {
+    const install = held<{ success: boolean; error?: string }>();
+    const started = held<void>();
+    const run = () => { started.done(); return install.promise; };
+    m.detectClaude.mockResolvedValue({ installed: false });
+    if (what === 'Node.js') { m.detectNode.mockResolvedValue({ installed: false }); m.ensureNode.mockImplementation(run); }
+    else m.installClaude.mockImplementation(run);
+    const fr = signInScreen();
+    const pressed = fr.handleOAuthLogin();
+    await started.promise;
+
+    await fr.cancelAuth();
+    install.done({ success: false, error: 'offline' });
+    await pressed;
+
+    expect(fr.getState()).toMatchObject({ authMode: 'none', lastError: undefined });
+    expect(fr.getState().prerequisites.filter((p) => p.status === 'failed' || p.status === 'installing')).toEqual([]);
+  });
+});

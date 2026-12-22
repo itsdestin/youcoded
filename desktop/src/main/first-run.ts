@@ -418,7 +418,6 @@ export class FirstRunManager extends EventEmitter {
   }
 
   /** Called from IPC when the user chooses OAuth login. */
-
   async handleOAuthLogin(): Promise<{ url: string | null }> {
     const round = ++this.authRound;
     this.clearFailedSignIn();
@@ -436,11 +435,17 @@ export class FirstRunManager extends EventEmitter {
       this.updateState({ statusMessage: 'Installing Node.js...' });
       const nodeResult = await ensureNode();
       if (!nodeResult.success) {
+        log('ERROR', 'first-run', 'Node.js install failed', { error: nodeResult.error });
+        // Cancelled meanwhile: they have moved on, so nothing on screen changes for this.
+        if (round !== this.authRound) {
+          this.updatePrereq('node', { status: 'skipped' });
+          this.updatePrereq('claude', { status: 'skipped' });
+          return { url: null };
+        }
         this.updatePrereq('node', { status: 'failed', error: nodeResult.error });
         this.updatePrereq('claude', { status: 'skipped' });
         this.updatePrereq('auth', { status: 'waiting' });
         this.updateState({ authMode: 'none', lastError: `Failed to install Node.js, which Claude Code needs: ${nodeResult.error}` });
-        log('ERROR', 'first-run', 'Node.js install failed', { error: nodeResult.error });
         return { url: null };
       }
       const nodeNow = await detectNode();
@@ -460,10 +465,11 @@ export class FirstRunManager extends EventEmitter {
       let installed: Awaited<ReturnType<typeof installClaude>>;
       try { installed = await installClaude(); } finally { stopProgress(); this.state.claudeInstall = undefined; }
       if (!installed.success) {
+        log('ERROR', 'first-run', 'Claude Code install failed', { error: installed.error });
+        if (round !== this.authRound) { this.updatePrereq('claude', { status: 'skipped' }); return { url: null }; }
         this.updatePrereq('claude', { status: 'failed', error: installed.error });
         this.updatePrereq('auth', { status: 'waiting' });
         this.updateState({ authMode: 'none', lastError: `Failed to install Claude Code: ${installed.error}` });
-        log('ERROR', 'first-run', 'Claude Code install failed', { error: installed.error });
         return { url: null };
       }
       const detection = await detectClaude();
