@@ -12,6 +12,12 @@ export class ModelHistory {
     this.origins.push(origins);
   }
 
+  /** Replaces one message's events, once a summary's own event exists. */
+  setOrigins(index: number, origins: string[]): void { this.origins[index] = origins; }
+
+  /** A later event of the same message; ignored for a message with no events. */
+  addOrigin(index: number, uuid: string): void { this.origins[index]?.push(uuid); }
+
   /** Swaps in a whole new history. */
   load(messages: ModelMessage[], origins: Array<string[] | null>): void {
     this.messages = messages;

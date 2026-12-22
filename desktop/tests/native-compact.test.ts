@@ -57,7 +57,7 @@ function seeded(turns: number, model: any) {
     history.push({ role: 'user', content: `question ${i} ${'x'.repeat(400)}` });
     history.push({ role: 'assistant', content: `answer ${i} ${'y'.repeat(400)}` });
   }
-  (s as any).log.messages = history;
+  (s as any).modelHistory.messages = history;
   return s;
 }
 

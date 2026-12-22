@@ -36,8 +36,6 @@ export class SessionTools {
   /** The model changed: the last build's schemas no longer size a request. */
   forgetSizing(): void { this.sizing = null; }
 
-  /** The Skill tool follows the current profile, re-checked per build because a model switch changes it. Its listing
-   *  costs prompt space on every turn. */
   /** The skills the session is told about, also what the context panel lists. */
   scopedSkills(): SkillCatalog {
     const catalog = this.opts.skillCatalog ?? createSkillCatalog();
@@ -47,6 +45,8 @@ export class SessionTools {
       : catalog;
   }
 
+  /** The Skill tool follows the current profile, re-checked per build because a model switch changes it. Its listing
+   *  costs prompt space on every turn. */
   private syncSkillTool(): void {
     const wanted = this.profile().exposeSkillCatalog;
     if (!wanted) { this.byName.delete('Skill'); return; }

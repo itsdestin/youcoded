@@ -47,7 +47,6 @@ import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
 import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
-import { syncBrowserTools } from './tools/browser';
 import { judgeCommand } from './tools/command-judgement';
 import type { Allowance } from '../../shared/work-limit';
 import { protectedConfigStop } from './tools/protected-config-bash';
@@ -443,9 +442,9 @@ function injectedLabel(meta?: InjectedMeta): string {
 }
 
 export class HarnessSession extends EventEmitter {
-  private readonly log = new ModelHistory();
+  private readonly modelHistory = new ModelHistory();
   // Read-only here: every change goes through `log`, which keeps each message's events beside it.
-  private get history(): ModelMessage[] { return this.log.messages; }
+  private get history(): ModelMessage[] { return this.modelHistory.messages; }
   private abort: AbortController | null = null;
   private interrupted = false;
   /** The engine refused the last request though our estimate fit. Kept so Summarise can still fall back to the app's
@@ -586,14 +585,14 @@ export class HarnessSession extends EventEmitter {
     continuationBinding?: string; messageOrigins?: Array<string[] | null>;
     restoreMode?: 'exact' | 'reconstructed';
   }): void {
-    this.log.rewrite(messages);
+    this.modelHistory.rewrite(messages);
     // Untagged thinking is dropped as foreign, so tag restored blocks or a resumed chat loses them.
     const seededKey = seed?.continuationBinding ?? thinkingRouteKey(this.thinkingRoute());
     for (const message of messages) if (holdsThinking(message)) tagThinkingRoute(message, seededKey);
     this.reconcileTriggerVisibility();
     // Only event-by-event origins prove a resume cut.
     const known = new Set(seed?.eventUuids ?? []);
-    this.log.load(messages, seed?.messageOrigins?.length === messages.length &&
+    this.modelHistory.load(messages, seed?.messageOrigins?.length === messages.length &&
       seed.messageOrigins.every(part => part === null || part.every(uuid => known.has(uuid)))
       ? seed.messageOrigins.map(part => part ? [...part] : null)
       : messages.map(() => null));
@@ -706,7 +705,7 @@ export class HarnessSession extends EventEmitter {
     const origins: Array<string[] | null> = [];
     const messages = this.history.flatMap((message, index) => {
       if (!holdsThinking(message) || !pred(message)) {
-        origins.push(this.log.origins[index] ?? null);
+        origins.push(this.modelHistory.origins[index] ?? null);
         return [message];
       }
       changed = true;
@@ -715,7 +714,7 @@ export class HarnessSession extends EventEmitter {
       origins.push(null);
       return [next];
     });
-    this.log.load(messages, origins);
+    this.modelHistory.load(messages, origins);
     // Survivors no longer match their events, so older checkpoints are stale.
     if (changed) this.capture.mutated();
   }
@@ -837,7 +836,7 @@ export class HarnessSession extends EventEmitter {
       uuid: randomUUID(), timestamp: Date.now(), data };
     if (!this.opts.commitCompaction) return event;
     if (this.abort?.signal.aborted || this.capture.revision !== sourceRevision) return null;
-    const resumeFromEventUuid = this.log.firstEventForCut(cut);
+    const resumeFromEventUuid = this.modelHistory.firstEventForCut(cut);
     const capture = this.capture.snapshot();
     const resumeIndex = resumeFromEventUuid ? capture.eventUuids.indexOf(resumeFromEventUuid) : -1;
     if (resumeIndex < 1) return null; // no known persisted prefix to cover
@@ -889,7 +888,7 @@ export class HarnessSession extends EventEmitter {
   private appendPathTriggers(triggers: readonly PathTrigger[], bounded = false): void {
     deliverRules(triggers, this.profile.injectionBudgetTokens, bounded,
       this.injectedTriggerIds, this.retainedTriggerMessages, content => {
-        this.log.append(markAppGenerated({ role: 'user', content }), null);
+        this.modelHistory.append(markAppGenerated({ role: 'user', content }), null);
         this.capture.mutated();
       });
   }
@@ -1073,7 +1072,7 @@ export class HarnessSession extends EventEmitter {
     // All unbilled summary requests, not just this one.
     const summaryUsage = this.summary.takeUsage();
     const committed = await this.commitSummaryCandidate({
-      summary, autoCompaction: true, retainedFromUuid: this.log.retainedTurnStart(cut),
+      summary, autoCompaction: true, retainedFromUuid: this.modelHistory.retainedTurnStart(cut),
       contextUsedAfter: this.previewReprojectedContext(estimateBefore, replacement),
       ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
       ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
@@ -1090,15 +1089,15 @@ export class HarnessSession extends EventEmitter {
     // What was retired is only in the summary, so nothing counts as already shown or read.
     this.shownImages.clear();
     this.servedReads.clear(); this.servedSkills.clear();
-    this.log.replaceHead(replacement, cut);
+    this.modelHistory.replaceHead(replacement, cut);
     this.reconcileTriggerVisibility();
     this.reprojectContextUsed(estimateBefore);
     this.emit('transcript-event', committed);
     this.prefixMoved = true;   // the next request starts with the summary: a known full miss
     // Without recordEvent the summary is saved as a copy of its own text.
-    this.log.origins[0] = [committed.uuid];
+    this.modelHistory.setOrigins(0, [committed.uuid]);
     this.capture.recordEvent(committed.uuid);
-    this.capture.markSummary(committed.uuid, this.log.origins[1]?.[0]);
+    this.capture.markSummary(committed.uuid, this.modelHistory.origins[1]?.[0]);
     this.legacyReopenFit = false; // the summary ends reconstructed-prefix recovery
   }
 
@@ -1156,7 +1155,7 @@ export class HarnessSession extends EventEmitter {
     this.withdrawOrphanedPreparing(step.pendingPreparing);
     // Doubling a cap already at the model's maximum is a 400.
     if (cut.kind === 'split-tool-call' && cut.boostCap) this.pendingStepOptions = { maxTokensOverride: boostedOutputCap(this.maxOutputTokens, 1, this.modelOutputMax()) };
-    this.log.append(markAppGenerated({ role: 'user', content: cut.message }), null); this.capture.mutated();
+    this.modelHistory.append(markAppGenerated({ role: 'user', content: cut.message }), null); this.capture.mutated();
     return 'continue';
   }
 
@@ -1177,7 +1176,7 @@ export class HarnessSession extends EventEmitter {
 
   private adoptImageRewrite(next: ModelMessage[] | null): boolean {
     if (!next) return false;   // never swap the array for a no-op: untouched messages keep their identity
-    this.log.rewrite(next);
+    this.modelHistory.rewrite(next);
     this.capture.mutated(); this.prefixMoved = true;
     this.shownImages.clear(); this.reconcileTriggerVisibility();
     return true;
@@ -1307,7 +1306,7 @@ export class HarnessSession extends EventEmitter {
       const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
       const summaryUsage = this.summary.takeUsage();   // WHY: same as maybeCompact
       const committed = await this.commitSummaryCandidate({
-        summary, retainedFromUuid: this.log.retainedTurnStart(cut),
+        summary, retainedFromUuid: this.modelHistory.retainedTurnStart(cut),
         contextUsedAfter: this.previewReprojectedContext(estimateBeforeSummary, replacement),
         ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
         ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
@@ -1326,7 +1325,7 @@ export class HarnessSession extends EventEmitter {
     this.opts.assertReady?.();
     if (this.abort) return { ok: false, reason: 'turn-in-flight' };
     const estimateBefore = this.rewriteBaseline();
-    this.log.load([], []);
+    this.modelHistory.load([], []);
     this.reconcileTriggerVisibility();
     // The status bar must show what is left.
     const contextUsedAfter = this.reprojectContextUsed(estimateBefore);
@@ -1434,7 +1433,7 @@ export class HarnessSession extends EventEmitter {
     }
     const injected = injectedLabel(meta);
     const uuid = this.emitEvent('user-message', { text, injected, ...(meta ? { injectedMeta: meta } : {}) });
-    this.log.append(markAppGenerated({ role: 'user', content: text }), [uuid]);
+    this.modelHistory.append(markAppGenerated({ role: 'user', content: text }), [uuid]);
     // Without recordEvent the report is copied into the private store, which fails past 64 KiB.
     this.capture.recordEvent(uuid);
   }
@@ -1493,7 +1492,7 @@ export class HarnessSession extends EventEmitter {
 
   private acceptUserMessage(text: string, modelPaths: ModelAttachment[], emit: () => string, appGenerated = false): void {
     appendUserHistory(text, modelPaths, emit, appGenerated, paths => this.imagePartsFor(paths),
-      markAppGenerated, this.log.messages, this.log.origins, uuid => this.capture.recordEvent(uuid));
+      markAppGenerated, (message, origins) => this.modelHistory.append(message, origins), uuid => this.capture.recordEvent(uuid));
   }
 
   /** Restores an unclaimed head on failure. */
@@ -1515,7 +1514,7 @@ export class HarnessSession extends EventEmitter {
     this._currentUsageProgress = null;
     this.bashOutputReadsThisTurn = 0;   // G-1 (D7): the cap is per TURN, notice turns included
     if (text !== null) this.acceptUserMessage(text, attachments, emit, appGenerated);
-    else if (this.history.at(-1)?.role === 'assistant') { this.log.append(markAppGenerated({ role: 'user', content: CONTINUE_TURN_TEXT }), null); this.capture.mutated(); }
+    else if (this.history.at(-1)?.role === 'assistant') { this.modelHistory.append(markAppGenerated({ role: 'user', content: CONTINUE_TURN_TEXT }), null); this.capture.mutated(); }
     this.abort = new AbortController();
     this.turnEverParked = false;   // cleared at the start of every turn — see field WHY
     this.lastStepPromptTokens = 0;   // a new turn always begins with a full prefill
@@ -1634,7 +1633,7 @@ export class HarnessSession extends EventEmitter {
         // Steers apply between steps, never cutting a tool call. History only.
         if (this.pendingSteers.length > 0) {
           for (const s of this.pendingSteers.splice(0)) {
-            this.log.append({ role: 'user', content: `<steer>\n${s}\n</steer>` }, null);
+            this.modelHistory.append({ role: 'user', content: `<steer>\n${s}\n</steer>` }, null);
             this.capture.mutated();   // history-only, exactly like an injection
           }
         }
@@ -1762,7 +1761,7 @@ export class HarnessSession extends EventEmitter {
         if (step.interrupted || this.interrupted || this.abort.signal.aborted) {
           // A whitespace-only partial is none.
           if (step.text && step.text.trim().length > 0) {
-            this.log.append({ role: 'assistant', content: step.text }, this.capture.attemptOrigins(step.attempt, true));
+            this.modelHistory.append({ role: 'assistant', content: step.text }, this.capture.attemptOrigins(step.attempt, true));
             this.capture.acceptAttemptText(step.attempt);
             // Now in history: a throwing emit below must not let the catch push it twice.
             partialAssistantText = '';
@@ -1789,7 +1788,7 @@ export class HarnessSession extends EventEmitter {
           const retainsReasoning = response.length === 1 && response[0].role === 'assistant' &&
             Array.isArray(response[0].content) && response[0].content.some(p => p.type === 'reasoning');
           const attemptOrigins = this.capture.attemptOrigins(step.attempt, !retainsReasoning);
-          for (const message of response) this.log.append(message, response.length === 1 && response[0].role === 'assistant'
+          for (const message of response) this.modelHistory.append(message, response.length === 1 && response[0].role === 'assistant'
             ? [...attemptOrigins] : null);
           this.capture.acceptAttempt(step.attempt);
           // Clear now: anything below can throw into the catch, which would re-push this text.
@@ -1818,7 +1817,7 @@ export class HarnessSession extends EventEmitter {
           if (consecutiveEmptySteps === 1) {
             // Told it only thought, or a bare retry gets the same silence.
             if ((step.reasoningText ?? '').trim() || step.reasoningSigned) {
-              this.log.append(markAppGenerated({ role: 'user', content: THOUGHT_BUT_NO_ANSWER_TEXT }), null); this.capture.mutated();
+              this.modelHistory.append(markAppGenerated({ role: 'user', content: THOUGHT_BUT_NO_ANSWER_TEXT }), null); this.capture.mutated();
             }
             // The turn goes on, so endTurn will not reap the dead step's card.
             this.withdrawOrphanedPreparing(step.pendingPreparing);
@@ -1870,8 +1869,7 @@ export class HarnessSession extends EventEmitter {
           // Lets the store cite the transcript instead of copying.
           const uuid = this.emitEvent('tool-use', { toolUseId: call.toolCallId, toolName: call.toolName, toolInput: call.input });
           this.capture.recordEvent(uuid);
-          if (assistantOriginIndex >= 0 && this.log.origins[assistantOriginIndex])
-            this.log.origins[assistantOriginIndex]!.push(uuid);
+          if (assistantOriginIndex >= 0) this.modelHistory.addOrigin(assistantOriginIndex, uuid);
         }
 
         // Back-to-back safe lookups start together; each result is handled at its own index, so order and history
@@ -1912,7 +1910,7 @@ export class HarnessSession extends EventEmitter {
               supersedeToolGroup(step.toolCalls, i, resultParts, resultOrigins,
                 data => this.emitEvent('tool-result', data), (rem, text) => this.toolResultPart(rem, text),
                 uuid => this.capture.recordEvent(uuid), (parts, origins) => {
-                  this.log.append({ role: 'tool', content: parts }, origins);
+                  this.modelHistory.append({ role: 'tool', content: parts }, origins);
                 }, calls => this.injectPathTriggers(calls),
                 'Not run: newly applicable project instructions need review before changing this file.',
                 () => {
@@ -1954,7 +1952,7 @@ export class HarnessSession extends EventEmitter {
               }), (rem, text) => this.toolResultPart(rem, text));
             for (const origin of remaining.origins) recordResult(origin);
             resultParts.push(...remaining.parts);
-            this.log.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
+            this.modelHistory.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
             forgetDiscardedReads(i);
             throw err;
             }
@@ -1967,7 +1965,7 @@ export class HarnessSession extends EventEmitter {
             canceled.origins.forEach(recordResult);
             resultParts.push(...canceled.parts);
             forgetDiscardedReads(i);
-            this.log.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
+            this.modelHistory.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
             this.emitEvent('user-interrupt', abandonedTurnUsage());
             return;
           }
@@ -1979,7 +1977,7 @@ export class HarnessSession extends EventEmitter {
               (rem, text) => this.toolResultPart(rem, text));
             dismissed.origins.forEach(recordResult);
             resultParts.push(...dismissed.parts);
-            this.log.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
+            this.modelHistory.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
             stopReason = DISMISSED_STOP_REASON;
             break turnLoop;
           }
@@ -2006,7 +2004,7 @@ export class HarnessSession extends EventEmitter {
           }));
           resultParts.push(this.toolResultPart(call, delivered.text, delivered.images));
         }
-        this.log.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
+        this.modelHistory.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
         // After the results, before the next step.
         this.injectPathTriggers(step.toolCalls);
         await this.absorbBackgroundResults();
@@ -2054,7 +2052,7 @@ export class HarnessSession extends EventEmitter {
     } catch (err: any) {
       // The one acceptance made outside the loop; same emptiness rule.
       if (partialAssistantText.trim()) {
-        this.log.append({ role: 'assistant', content: partialAssistantText }, this.lastAttempt === undefined ? null : this.capture.attemptOrigins(this.lastAttempt, true));
+        this.modelHistory.append({ role: 'assistant', content: partialAssistantText }, this.lastAttempt === undefined ? null : this.capture.attemptOrigins(this.lastAttempt, true));
         if (this.lastAttempt !== undefined) this.capture.acceptAttemptText(this.lastAttempt);
       } else if (this.lastAttempt !== undefined) {
         this.capture.abandonAttempt(this.lastAttempt);
