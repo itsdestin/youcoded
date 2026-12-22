@@ -68,6 +68,21 @@ describe('the project\'s own git history on a first copy', () => {
     expect(git(dest(r), 'log', '--format=%s')).toBe('first');
   }, 60000);
 
+  // WHY: the arriving history was taken as it came. A branch holding files inside this app's own folder would overwrite that folder when checked out.
+  it('a branch that holds files for this app\'s own folder: the history is not copied, and the list says so', async () => {
+    const noted: Array<[string, string]> = [];
+    const r = await jobRig({ homeA: (base) => base }, { noteProblem: (f, why) => { noted.push([f, why]); } }); repoOnA(r.folderA);
+    const put = (args: string[], input?: string): string => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', ...args], { cwd: r.folderA, encoding: 'utf8', input }).trim();
+    const blob = put(['hash-object', '-w', '--stdin'], 'x\n');
+    const inner = put(['mktree'], `100644 blob ${blob}\tconfig\n`);
+    const top = put(['mktree'], `040000 tree ${inner}\t.youcoded\n`);
+    put(['branch', 'other', put(['commit-tree', top, '-m', 'other'])]);
+    expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle();
+    expect(noted).toEqual([[dest(r), 'history-not-copied']]);
+    expect(fs.existsSync(path.join(dest(r), '.git'))).toBe(false);
+    expect(fs.readdirSync(path.dirname(dest(r)))).toEqual(['work']);
+  }, 60000);
+
   it('a history too large to copy is put on the project\'s sync problems list', async () => {
     const noted: Array<[string, string]> = [];
     const r = await jobRig({ homeA: (base) => base }, { noteProblem: (f, why) => { noted.push([f, why]); } }); repoOnA(r.folderA);

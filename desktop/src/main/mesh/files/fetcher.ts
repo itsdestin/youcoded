@@ -19,6 +19,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
 import { writeFileDurable, readFileIfExists, ensureDir } from '../fs-durable';
+import { foldComponent } from './inbound';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
@@ -99,6 +100,17 @@ async function readPartial(file: string): Promise<PartialState | null> {
   } catch { /* benign: an unreadable note about a partial file means the file is not trusted (it is started again) */ return null; }
 }
 interface Job { job: string; chat: string; ctl: AbortController; done: Promise<void> }
+
+/** True when any of these commits holds a path into this app's own folder, under any spelling a file system would take for it. */
+async function holdsAppFolder(git: CarrierGit, tips: string[]): Promise<boolean> {
+  for (const tip of new Set(tips)) {
+    const tree = await git.run(['rev-parse', '--verify', '-q', `${tip}^{tree}`]).then((r) => r.out.trim(), () => '' /* benign: a tag on a single file has no tree */);
+    if (!tree) continue;
+    const names = (await git.run(['ls-tree', '-r', '-z', '--name-only', tree])).out.split('\0');
+    if (names.some((n) => n.split('/').some((c) => foldComponent(c) === '.youcoded'))) return true;
+  }
+  return false;
+}
 
 export class ProjectFetcher {
   readonly #o: FetcherOptions;
@@ -271,6 +283,13 @@ export class ProjectFetcher {
       // a plain file in the new repository's own folder, removed again below; the objects are then copied in, so the finished `.git` stands alone.
       if (have) await fs.promises.writeFile(path.join(temp, 'objects', 'info', 'alternates'), `${path.join(dest, '.youcoded', 'sync.git', 'objects')}\n`);
       await git.run(['fetch', '-q', file, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'], { workTree: dest });
+      // WHY the tips are looked at (git itself already refuses names that reach its own folder): checking out a branch with files under this app's folder would
+      // overwrite the folder that holds this project's sync. Links and large files are ordinary in a person's history and stay.
+      if (await holdsAppFolder(git, [...branches.map((x) => x.sha), ...heads.filter(([, r]) => r.startsWith('refs/tags/')).map(([sha]) => sha), ...(head ? [head] : [])])) {
+        this.#o.log?.('fetch-repo-skipped', { why: 'app-folder-in-history' });
+        this.#o.port.noteProblem?.(dest, 'history-not-copied');
+        return true;
+      }
       if (current) await git.run(['symbolic-ref', 'HEAD', current]);
       else await git.run(['update-ref', '--no-deref', 'HEAD', head!]);   // a detached HEAD
       if (have) {
