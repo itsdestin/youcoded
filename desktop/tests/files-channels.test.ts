@@ -226,9 +226,10 @@ describe('a saved edit, a rename and a git stage tell the computer\'s windows an
 });
 
 describe('file:upload, the phone-only attach: kept exactly', () => {
-  it('writes the file into the computer\'s temp folder (never a project) under a sanitised name, and answers where', async () => {
+  it('writes the file into the app\'s own upload folder (never a project) under a sanitised name, and answers where', async () => {
     const answer = await overRemote('file:upload', { name: '../../evil/..\\name.txt', data: Buffer.from('payload').toString('base64') });
-    expect(answer.path.startsWith(path.join(os.tmpdir(), 'claude-desktop-uploads') + path.sep)).toBe(true);
+    // Not the temp folder: a reboot empties it while the file is still in someone's unsent message.
+    expect(answer.path.startsWith(path.join(os.homedir(), '.youcoded', 'uploads') + path.sep)).toBe(true);
     expect(path.basename(answer.path)).toMatch(/^\d+-.*name\.txt$/);
     expect(path.basename(answer.path)).not.toMatch(/[/\\]/);
     expect(fs.readFileSync(answer.path, 'utf8')).toBe('payload');

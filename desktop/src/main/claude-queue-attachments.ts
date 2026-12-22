@@ -1,8 +1,7 @@
 import { promises as fs, constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import os from 'node:os';
-import { uploadDir } from './upload-store';
+import { uploadDir, pasteDir } from './upload-store';
 /** An attached file that is not there any more; the refusal names it, so the person can take it out. */
 export class MissingAttachment extends Error {
   constructor(readonly missingFile: string) { super('A queued attachment is unavailable: ' + missingFile); }
@@ -12,7 +11,7 @@ const statAttachment = async (file: string) => {
 };
 
 /** Preserve the app's expiring clipboard/uploads. Ordinary project paths retain their editing targets. */
-export async function retainQueueAttachments(userDataRoot: string, queueId: string, paths: string[], clipboardRoot = path.join(os.tmpdir(),'claude-desktop-attachments'), uploadsRoot = uploadDir()): Promise<string[]> {
+export async function retainQueueAttachments(userDataRoot: string, queueId: string, paths: string[], clipboardRoot = pasteDir(), uploadsRoot = uploadDir()): Promise<string[]> {
  if(!/^[a-f0-9-]{36}$/i.test(queueId))throw Error('Invalid queue attachment identity');
  const clipboard = clipboardRoot; const retained: string[] = [],created:string[]=[];
  try {for(const original of paths){

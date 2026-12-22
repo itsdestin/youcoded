@@ -1,12 +1,16 @@
-// Where a phone's attached files land, how big they may be, and the old-file sweep. The folder is in the OS
-// temp folder, never inside a project.
+// Where a phone's attached files and pasted pictures land, how big uploads may be, and the old-file sweep. The
+// folders are in the app's own folder in home, never inside a project — and not the OS temp folder, which a reboot
+// empties while a file can still be waiting in someone's unsent message.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-/** The temp folder a phone's uploads are written to (and the one folder, outside every project, a phone may preview). */
-const UPLOAD_DIR_NAME = 'claude-desktop-uploads';
-export const uploadDir = (): string => path.join(os.tmpdir(), UPLOAD_DIR_NAME);
+/** The folder a phone's uploads are written to (and the one folder, outside every project, a phone may preview). */
+export const uploadDir = (): string => path.join(os.homedir(), '.youcoded', 'uploads');
+/** The folder pictures pasted on the computer are written to. */
+export const pasteDir = (): string => path.join(os.homedir(), '.youcoded', 'pastes');
+/** How long a paste or upload is kept: an unsent message can hold one for days. */
+export const ATTACHMENT_MAX_AGE_MS = 7 * 24 * 3600_000;
 
 /** Largest phone attachment (shared/upload-limits.ts, which the phone's page also checks). Keeps the base64
  *  form inside the socket's frame limit. */
@@ -25,8 +29,6 @@ export async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
   }
   return total;
 }
-
-const UPLOAD_MAX_AGE_MS = 3600_000;
 
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */
 export function sanitizeUploadName(raw: unknown): string {
@@ -49,7 +51,7 @@ export function sanitizeUploadName(raw: unknown): string {
  * inside `dir` are touched: a link, a folder or anything below one is left alone, so pointing this at the wrong
  * place cannot reach outside it. Never throws. Returns how many files it removed.
  */
-export async function sweepOldUploads(dir = uploadDir(), maxAgeMs = UPLOAD_MAX_AGE_MS, now = Date.now()): Promise<number> {
+export async function sweepOldUploads(dir = uploadDir(), maxAgeMs = ATTACHMENT_MAX_AGE_MS, now = Date.now()): Promise<number> {
   let removed = 0;
   let names: string[];
   try { names = await fs.promises.readdir(dir); } catch { return 0; }
