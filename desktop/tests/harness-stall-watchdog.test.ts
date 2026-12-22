@@ -128,6 +128,8 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     // having stopped.
     expect(errs[0].data.text).toMatch(/didn't begin responding/i);
     expect(errs[0].data.text).not.toMatch(/stopped responding/i);
+    // Its own card (no Report bug), and never re-run by the retry ladder.
+    expect(errs[0].data).toMatchObject({ errorKind: 'unknown', errorCode: 'no-answer' });
     expect(types(events)).not.toContain('turn-complete');
   });
 

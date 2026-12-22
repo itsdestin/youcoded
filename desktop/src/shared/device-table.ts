@@ -27,7 +27,7 @@ export interface DeviceRow {
   apis: string[];
   /** The matching yes/no in shared/capabilities.ts, when there is one; the test keeps the two from contradicting. */
   capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs'
-    | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser';
+    | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser' | 'systemAlerts';
   doors: Record<Door, DoorState>;
   /** What a device that cannot do it shows: 'gone' = nothing; 'greyed' = a setup item with "Set this up on your computer".
    *  Read only where a door is not 'works'. */
@@ -52,6 +52,8 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'provider:agy-skills-status', why: 'The computer\'s own window reads which skills the last Antigravity import brought across; nothing draws it yet, and a phone is answered "nothing".' },
   { channel: 'provider:agy-refresh-usage', why: 'A window asks for newer Antigravity plan limits when the usage card opens. A phone is answered too: inside the minute with the last numbers at once, and the newer ones follow in the status push.' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
+  { channel: 'fs:find-files', why: 'The search behind "@" in the message box. A phone or browser builds the same list from the folder listing it already reads.' },
+  { channel: 'fs:save-pasted-text', why: 'Saves a very long paste as a file; a phone or browser uploads it instead. The card appears either way.' },
 ];
 
 export const DEVICE_TABLE: DeviceRow[] = [
@@ -119,8 +121,21 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'pages-programs', name: 'Pages that run programs or connect a bank', group: 'Chat, files and projects',
     channels: ['pages:plaid', 'pages:run-program', 'pages:stop-programs'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell is a guess: nobody has tried a program-running page on a phone.' },
+  { id: 'automations', name: 'Automations (the assistant doing a job on a schedule or from a page button)', group: 'Chat, files and projects',
+    channels: ['automations:'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: false,
+    note: 'Open to a browser and a paired phone (Destin, step 4 after-build deck, Q-phones, 2026-12-02: full parity); the run itself happens on the computer. Not tried in the phone app or on a phone-sized screen.' },
+  { id: 'pages-delete', name: 'Delete a page', group: 'Chat, files and projects',
+    channels: ['pages:delete'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: false,
+    note: 'Open to a browser and a paired phone (same decision). Not tried in the phone app.' },
+  { id: 'pages-folder', name: 'Choose the folder a page may use', group: 'Chat, files and projects',
+    channels: ['pages:choose-folder', 'pages:set-folder'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
+    note: 'Uses the computer\'s own folder chooser, and the folder is on the computer. The phone-app cell is a guess: not tried on a phone.' },
 
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'edit-specialists', name: 'Create, change or delete your own specialists (helpers)', group: 'Setup and settings',
+    channels: ['specialists:read', 'specialists:save', 'specialists:delete'], apis: [], capability: 'openInOs',
+    doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'These files decide what a helper may do, so only the computer’s own window writes them.' },
   { id: 'voice-typing', name: 'Speak your message (voice typing)', group: 'Voice',
     channels: ['voice:status', 'voice:download', 'voice:start', 'voice:stop', 'voice:cancel', 'voice:mic-access', 'voice:audio'], apis: ['voice'],
     doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
@@ -152,6 +167,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'window-buttons', name: 'Window buttons, icon and size', group: 'Windows and desktop extras',
     channels: ['window:'], apis: [], capability: 'nativeWindows', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
+  { id: 'computer-alerts', name: 'Alerts from the computer when a chat finishes or needs you', group: 'Windows and desktop extras',
+    channels: ['alerts:'], apis: ['alerts'], capability: 'systemAlerts', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'The Android app has its own notifications, and a browser gets none.' },
   { id: 'buddy', name: 'The floating buddy', group: 'Windows and desktop extras',
     channels: ['buddy:'], apis: ['buddy'], capability: 'buddy', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },

@@ -46,6 +46,16 @@ describe('StepGuardSettings', () => {
     expect(home.readJson('config.json')).toMatchObject({ engine: { backend: 'cpu' }, native: { other: true } });
   });
 
+  it('keeps the spending pause beside the step guard across restarts', async () => {
+    await home.writeJson('config.json', { v: 1, native: { stepGuard: 30 } });
+    await expect(new StepGuardSettings(home).updateSpendPause(2.5)).resolves.toBe(2.5);
+    expect(new StepGuardSettings(new NativeHome(root)).readSpendPause()).toBe(2.5);
+    await expect(new StepGuardSettings(home).updateSpendPause(-1)).rejects.toThrow('dollar amount');
+    expect(new StepGuardSettings(home).readSpendPause()).toBe(2.5);
+    await new StepGuardSettings(home).updateSpendPause(null);
+    expect(home.readJson('config.json')).toEqual({ v: 1, native: { stepGuard: 30 } });
+  });
+
   it('reads malformed config as no preference', async () => {
     await home.writeJson('config.json', { native: { stepGuard: '50' } });
     expect(new StepGuardSettings(home).read()).toBeNull();

@@ -1,7 +1,7 @@
 // Pure loaders: specialist definition text -> SpecialistDefinition plus warnings,
 // for YouCoded's own format and Claude Code's `.claude/agents/*.md`.
 import * as path from 'path';
-import { parseFrontmatter, type FrontmatterValue } from './frontmatter';
+import { parseFrontmatter, splitFrontmatter, type FrontmatterBlock, type FrontmatterValue } from './frontmatter';
 import { wrapSpecialistPrompt } from './builtins';
 import { createHash } from 'crypto';
 import { type SpecialistDefinition } from './registry';
@@ -237,6 +237,63 @@ export function loadPersonalDefinition(filePath: string, raw: string): Definitio
   };
 
   return { ok: true, value: { definition, warnings, fullDescription } };
+}
+
+// --- Writing a personal file (the editor in Settings) ---
+
+export interface DefinitionEdit {
+  name: string;
+  description: string;
+  instructions: string;
+  tools: string[];
+  model: 'budget' | 'frontier' | 'parent';
+  reportBudgetTokens?: number;
+}
+
+export const oneLine = (value: string): string => value.replace(/\s+/g, ' ').trim();
+
+// The parser reads a leading quote, bracket or block marker as syntax; quoting keeps the text as typed.
+function scalar(value: string): string {
+  return /^["'[]|^[>|]-?$/.test(value) ? `"${value}"` : value;
+}
+
+/** The file's text for `edit`. With `existing`, only what differs is rewritten: comments, unknown keys, order
+ *  and the author's own formatting of unchanged fields all survive. */
+export function composePersonalDefinition(edit: DefinitionEdit, existing?: { filePath: string; raw: string }): string {
+  const split = existing ? splitFrontmatter(existing.raw) : null;
+  const parsed = existing ? parseFrontmatter(existing.raw) : null;
+  const data = parsed && !('error' in parsed) ? parsed.data : {};
+  const loaded = existing ? loadPersonalDefinition(existing.filePath, existing.raw) : null;
+  const current = loaded?.ok ? loaded.value.definition : null;
+
+  const blocks: FrontmatterBlock[] = split?.blocks ?? [];
+  const set = (key: string, value: string) => {
+    const line = `${key}: ${value}`;
+    // The parser takes the LAST of a repeated key, so drop the earlier ones.
+    const found = blocks.filter((b) => b.key === key);
+    const target = found.pop();
+    for (const extra of found) blocks.splice(blocks.indexOf(extra), 1);
+    if (!target) { blocks.push({ key, lines: [line] }); return; }
+    const trailingBlank: string[] = [];
+    while (target.lines.length > 1 && target.lines[target.lines.length - 1].trim() === '') trailingBlank.push(target.lines.pop()!);
+    target.lines = [line, ...trailingBlank];
+  };
+
+  const name = asString(data.name) ?? (existing ? filenameStem(existing.filePath) : undefined);
+  if (name === undefined || oneLine(name) !== edit.name) set('name', scalar(edit.name));
+  if (oneLine(asString(data.description) ?? '') !== edit.description) set('description', scalar(edit.description));
+  const sameTools = current && current.allowedTools.join() === edit.tools.join();
+  if (!sameTools) set('tools', `[${edit.tools.join(', ')}]`);
+  // No `model:` line and `budget` mean the same thing.
+  if ((current?.modelPreference ?? 'budget') !== edit.model) set('model', edit.model);
+  if (!existing && edit.reportBudgetTokens !== undefined && edit.reportBudgetTokens !== DEFAULT_REPORT_BUDGET_TOKENS) {
+    set('reportBudgetTokens', String(edit.reportBudgetTokens));
+  }
+
+  const instructions = edit.instructions.replace(/\r\n?/g, '\n').trim();
+  const body = split && split.body.trim() === instructions ? split.body : `${instructions}\n`;
+  const out = ['---', ...blocks.flatMap((b) => b.lines), '---', body].join('\n');
+  return existing?.raw.includes('\r\n') ? out.replace(/\n/g, '\r\n') : out;
 }
 
 // --- Claude Code format (.claude/agents/*.md) ---
