@@ -6,7 +6,7 @@ origin: youcoded-dev@1f60c2a:docs/chat-reducer.md
 
 # Chat Reducer Architecture
 
-Chat state lives in `youcoded/desktop/src/renderer/state/chat-reducer.ts` with types in `chat-types.ts`. A few non-obvious invariants govern how tool activity and turns are scoped.
+Chat state enters through `youcoded/desktop/src/renderer/state/chat-reducer.ts`; each group of actions is a file in `youcoded/desktop/src/renderer/state/reducer/`, with types in `chat-types.ts`. A few non-obvious invariants govern how tool activity and turns are scoped.
 
 ## One translator: `eventToAction`
 
@@ -45,7 +45,7 @@ To prevent stale `running` / `awaiting-approval` entries from old turns affectin
 
 ## endTurn() helper
 
-`endTurn()` in `chat-reducer.ts` is the shared path for ending a turn. It:
+`endTurn()` in `reducer/shared.ts` is the shared path for ending a turn. It:
 
 - Iterates `activeTurnToolIds` and marks any `running` or `awaiting-approval` tool as `failed` with error `'Turn ended'` — **except** a native `preparing` card, which is **deleted** instead (`removePreparingTool`). The model was still composing that call's arguments, so no tool was ever invoked and "failed" would name an event that did not happen. Deleting also prunes the group it emptied and that group's turn segment, or an empty group renders as a stray bar.
 - Returns a fresh empty `activeTurnToolIds: new Set()`
@@ -76,14 +76,14 @@ The classifier matches `<glyph> <single- or multi-word Gerund>…` (e.g. `* Inst
 User timeline entries carry a `pending?: boolean` flag. `USER_PROMPT` always appends a new entry with `pending: true`. `TRANSCRIPT_USER_MESSAGE` finds the **oldest** pending entry with matching content and clears its flag — confirming the optimistic bubble rather than adding a duplicate. If no pending match exists (remote/replay client, or user typed directly in the terminal), the transcript event appends a new `pending: false` entry.
 
 "Matching content" (`sameUserMessage`) is the exact text, else the same text with every space, tab and line break removed (`visibleText`), else — for a message with attachments — the same words with the attachment paths and CC's `[Image #N]` placeholders set aside. **Spacing is ignored because CC can record a message with it changed:** a pasted tab reaches CC as the Tab KEY and is dropped ("Purpose\tPath" recorded as "PurposePath"), and an exact-only match then drew the recorded copy at the top while the bubble stayed pinned below every reply (2026-09-23, "UI Consistency Audit Review"). The phone's hydrate carry-over (`carryUnsent`) keys on the same `visibleText`. Guards: `chat-order-sender-matches-receiver.test.ts`, `hydrate-per-session.test.ts`.
-<!-- verify: {"path": "youcoded/desktop/src/renderer/state/chat-reducer.ts", "contains": "function visibleText"} -->
+<!-- verify: {"path": "youcoded/desktop/src/renderer/state/reducer/turns.ts", "contains": "function visibleText"} -->
 
 Replaces the prior content-match-against-last-10-entries approach, which silently dropped legitimate rapid-fire duplicates (e.g. "yes" sent twice within five turns). Pending/confirmed correctly distinguishes "transcript confirms a send already shown" from "two distinct sends that happen to have identical text."
 
 ### Tool cards dedup STRUCTURALLY, never by uuid
 
 `TRANSCRIPT_TOOL_USE` deliberately has **no `seenUuids` guard**, unlike `TRANSCRIPT_USER_MESSAGE` / `TRANSCRIPT_ASSISTANT_TEXT`. CC rewrites a JSONL line as the assistant message grows, and a rewrite can carry **new** `tool_use` blocks under the already-seen line uuid — so the watcher re-emits tool-use on repeats by design (`transcript-watcher.ts` `readNewLines`). A uuid guard here would silently swallow those tools; missing cards are far worse than doubled ones.
-<!-- verify: {"path": "youcoded/desktop/src/renderer/state/chat-reducer.ts", "contains": "IDEMPOTENT by tool id"} -->
+<!-- verify: {"path": "youcoded/desktop/src/renderer/state/reducer/tools.ts", "contains": "Idempotent by id"} -->
 
 Instead every write on this path is idempotent by `toolUseId`:
 
@@ -92,7 +92,7 @@ Instead every write on this path is idempotent by `toolUseId`:
 - `injectPlanSegment` (ExitPlanMode) — dedups by `toolUseId`, updating in place so a later, fuller emit still refreshes content.
 
 `PERMISSION_REQUEST` matches only `running` tools, so a re-delivery for a tool already flipped to `awaiting-approval` would fall through to the synthetic-placeholder branch; it bails first if any tool already carries that `requestId`.
-<!-- verify: {"path": "youcoded/desktop/src/renderer/state/chat-reducer.ts", "contains": "never synthesize a SECOND placeholder"} -->
+<!-- verify: {"path": "youcoded/desktop/src/renderer/state/reducer/permissions.ts", "contains": "case 'PERMISSION_REQUEST'"} -->
 
 Guard: `chat-reducer.test.ts` → "chatReducer tool card duplication". Historically this surfaced as **duplicate AskUserQuestion prompts appearing once answered** — `AssistantTurnBubble` hides `awaiting-approval` tools from groups (they render as a bottom bubble instead), so a doubled group entry stayed invisible until the answer cleared that status.
 

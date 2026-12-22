@@ -87,12 +87,12 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** invalid/expired admission refuses or remains uncertain; a changed append wrapper leaves an accepted item awaiting reconciliation. Plugin failure/reload is unknown, not permission to replay. Native CAS admission, successful next(e), actual transcript confirmation and safe composer cleanup are independent facts. Re-run the isolated production transport smoke on any CLI upgrade before accepting the queue-enabled build.
 
 ### Transcript JSONL shape
-- **Files:** `desktop/src/main/transcript-watcher.ts`, `desktop/src/renderer/state/chat-reducer.ts`
+- **Files:** `desktop/src/main/transcript-watcher.ts`, `desktop/src/renderer/state/reducer/turns.ts`
 - **Depends on:** JSONL entries in `~/.claude/projects/<hash>/*.jsonl` with fields `type`, `message.role`, `message.content[]` (including `text`, `tool_use`, `tool_result`, `thinking` block shapes), `message.usage`, `requestId`, `stop_reason`, and per-turn heartbeats for extended-thinking models
 - **Break symptom:** Transcript events stop dispatching; chat UI goes silent while CC still runs. Per-turn metadata (model, usage, requestId, stopReason) disappears from turn bubbles and attention banners.
 
 ### Queued messages, slash-command lines and image placeholders
-- **Files:** `desktop/src/main/transcript-watcher.ts` (`queuedPromptText`, `slashCommandText`), `desktop/src/renderer/state/chat-reducer.ts` (`sameUserMessage`, `slashCommand` on `TRANSCRIPT_USER_MESSAGE`)
+- **Files:** `desktop/src/main/transcript-watcher.ts` (`queuedPromptText`, `slashCommandText`), `desktop/src/renderer/state/reducer/turns.ts` (`sameUserMessage`, `slashCommand` on `TRANSCRIPT_USER_MESSAGE`)
 - **Depends on:** (1) a message typed while a turn is running is written ONLY as `{type:"attachment", attachment:{type:"queued_command", prompt, commandMode:"prompt", origin:{kind:"human"}}}`. Measured 2026-09-11 on the 400 newest local transcripts: 84 such lines (82 `origin.kind:"human"`, 2 `"peer"` sent by another Claude Code session), 1,218 `commandMode:"task-notification"`, and no ordinary user line repeating a queued message within three lines. (2) a slash command is a `type:"user"` line with `promptId` whose content is `<command-name>/name</command-name><command-message>…</command-message><command-args>…</command-args>`. (3) a pasted image is recorded as `[Image #N]` in the user line's text.
 - **Break symptom:** a message typed mid-reply, a slash command, or a message with a picture stays pinned unconfirmed at the bottom of the sending device's chat, while other devices never show it or show it in a different place. If Claude Code starts also writing an ordinary user line for a queued message, that message appears twice.
 
@@ -127,7 +127,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** If CC reintroduces a different stdout-echo wrapper tag, the fake bubble + stuck-thinking pair returns. If CC stops setting `isCompactSummary: true`, a successful boundary cannot be certified; the pending operation eventually times out rather than falsely claiming the conversation was compacted. If CC starts wrapping the summary in something other than plain text in `message.content`, the expandable panel shows the wrong thing or stays empty.
 
 ### Per-turn metadata fields
-- **Files:** `desktop/src/renderer/state/chat-reducer.ts` (`TRANSCRIPT_TURN_COMPLETE`, `TRANSCRIPT_ASSISTANT_TEXT` handlers)
+- **Files:** `desktop/src/renderer/state/reducer/turns.ts` (`TRANSCRIPT_TURN_COMPLETE`, `TRANSCRIPT_ASSISTANT_TEXT` handlers)
 - **Depends on:** `message.usage.{input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens}`, outer `requestId` (Anthropic `req_…`), `stop_reason` values (`end_turn`, `max_tokens`, `refusal`, `stop_sequence`, `pause_turn`), Anthropic model ID in `message.model`
 - **Break symptom:** Token usage / request ID footers disappear; stop-reason banners mis-render; session-pill model reconciliation stops working.
 
@@ -143,7 +143,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** Threshold or echo-contract drift makes chat sends silently fail to submit: text remains in CC's input bar, Enter becomes a literal newline, or the worker times out and suppresses Enter. `useSubmitConfirmation` catches some stalled submissions but cannot make an incorrect byte-length gate safe.
 
 ### Typed tab = Tab key (dropped from the message)
-- **Files:** `desktop/src/renderer/components/outgoing-message.ts` (tabs → spaces), `desktop/src/renderer/state/chat-reducer.ts` (`sameUserMessage` / `visibleText`)
+- **Files:** `desktop/src/renderer/components/outgoing-message.ts` (tabs → spaces), `desktop/src/renderer/state/reducer/turns.ts` (`sameUserMessage` / `visibleText`)
 - **Depends on:** CC's input bar treating a `\t` byte written to the PTY as the Tab KEY, not text — it is dropped from the submitted message (verified CC 2.1.x, 2026-09-23: "reply ok\tTABMARK" was submitted as "reply okTABMARK", with the "alt+t to toggle thinking" hint shown). The chat therefore never writes a tab; the reducer also ignores spacing when confirming a bubble, in case CC normalises other whitespace.
 - **Break symptom:** A message pasted from a table shows twice — the recorded copy at the top, the unconfirmed bubble pinned at the bottom with replies appearing above it.
 
@@ -273,7 +273,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** Session-pill reconciliation mis-detects model drift; user-facing tips reference dead commands; a renamed/removed alias (e.g. `fable`) makes the switch silently fail and surfaces the "couldn't switch" toast.
 
 ### Anthropic model ID convention
-- **Files:** `desktop/src/shared/model-ids.ts` (`claudeAliasForModelId`, the one matcher), and its readers: `desktop/src/renderer/hooks/useActiveSessionModel.ts` (status-bar pill), `desktop/src/renderer/App.tsx` (`matchModelAlias` + the model-switch verify effect), `desktop/src/renderer/components/ResumeBrowser.tsx` (per-row resume prefill), `desktop/src/main/session-browser.ts` (Resume Browser model chip), `desktop/src/renderer/state/chat-reducer.ts` (per-turn metadata)
+- **Files:** `desktop/src/shared/model-ids.ts` (`claudeAliasForModelId`, the one matcher), and its readers: `desktop/src/renderer/hooks/useActiveSessionModel.ts` (status-bar pill), `desktop/src/renderer/App.tsx` (`matchModelAlias` + the model-switch verify effect), `desktop/src/renderer/components/ResumeBrowser.tsx` (per-row resume prefill), `desktop/src/main/session-browser.ts` (Resume Browser model chip), `desktop/src/renderer/state/reducer/turns.ts` (per-turn metadata)
 - **Depends on:** Dotted-hyphen model ID form (`claude-opus-4-8`, `claude-sonnet-4-6`, `claude-haiku-4-5-20251001`, `claude-fable-5`) served by CC in transcript `message.model`. The alias→ID matcher strips `[...]` then substring-matches (`'claude-fable-5'.includes('fable')`), so the served ID must keep containing the alias substring.
 - **Break symptom:** Unknown model IDs render raw in session pill; display-name lookup fails silently.
 
@@ -363,12 +363,12 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Bootstrap download path & file-lock retry:** the bootstrap writes `~/.claude/downloads/claude-<version>-<platform>.exe` with an exclusive `Invoke-WebRequest -OutFile` open and has **no retry of its own**. `installClaude` pre-cleans that dir and retries on sharing-violation ("being used by another process"). If the download dir or filename scheme changes, the pre-clean glob (`claude-*` in `~/.claude/downloads`) needs updating.
 
 ### Permission flow messages
-- **Files:** `desktop/src/renderer/state/hook-dispatcher.ts`, `desktop/src/renderer/hooks/usePromptDetector.ts`, `desktop/src/renderer/state/chat-reducer.ts`
+- **Files:** `desktop/src/renderer/state/hook-dispatcher.ts`, `desktop/src/renderer/hooks/usePromptDetector.ts`, `desktop/src/renderer/state/reducer/turns.ts`
 - **Depends on:** CC's approval-request shape in transcript or hook-relay, matching the IPC message YouCoded constructs for `PERMISSION_REQUEST`
 - **Break symptom:** Permission prompts don't appear; approvals never propagate back to CC; tool calls hang in `awaiting-approval`.
 
 ### PermissionRequest hook timeout and decision-less hook output (the app-owned clock)
-- **Files:** `desktop/src/main/hook-relay.ts` (2h hold, `_reason` on expiry; an ask from a session the app does not own is handed back at once, undecided), `desktop/hook-scripts/relay-blocking.js` (2h30m backstop, exit 2), `desktop/scripts/install-hooks.js` (`timeout: 10800`), `desktop/src/renderer/state/chat-reducer.ts` (`PERMISSION_EXPIRED` keeps a card on `'hook-closed'`), `desktop/tests/permission-timeout-margins.test.ts` (pins the three shared timeout tiers). Desktop and Android use the same relay and installed hooks.
+- **Files:** `desktop/src/main/hook-relay.ts` (2h hold, `_reason` on expiry; an ask from a session the app does not own is handed back at once, undecided), `desktop/hook-scripts/relay-blocking.js` (2h30m backstop, exit 2), `desktop/scripts/install-hooks.js` (`timeout: 10800`), `desktop/src/renderer/state/reducer/turns.ts` (`PERMISSION_EXPIRED` keeps a card on `'hook-closed'`), `desktop/tests/permission-timeout-margins.test.ts` (pins the three shared timeout tiers). Desktop and Android use the same relay and installed hooks.
 - **Depends on:** (1) Claude Code honouring a large `timeout` on the hook entry (no clamp — verified in the 2.1.220 binary) and killing the hook with NO decision when it fires; (2) a relay exit code 2 counting as a deny; (3) a hook `deny` with a `message` putting that message verbatim into the denied tool result; (4) a hook deny on AskUserQuestion releasing the turn; (5) a hook reply with no `decision` being ignored (the menu stays answerable — measured 2.1.281, used by the plan card to free the socket); (6) a hook that exits 0 printing NOTHING making Claude Code show its own terminal prompt at once, for a file write and for AskUserQuestion (measured 2.1.281, `cc-2.1.281-passthrough-*.json`) — this is how asks from sessions the app does not own are handed back (the shared `hook-relay.ts` ownership gate).
 - **Break symptom:** If Claude Code starts clamping hook timeouts below 3h, its clock can fire before the relay's and AskUserQuestion wedges silently again (the pre-2026-09 bug). If a decision-less reply started counting as a deny, answering a plan from the card would still work (the release is sent only after the menu has left the screen), but the hook-closed/expiry reasons would need re-checking.
 
@@ -464,10 +464,9 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 
 ### Terminal rendering surface (Tier 2)
 
-- **What:** shared `TerminalView` renders xterm.js on desktop and Android. It selects output using `capabilities.terminalTransport`; both current backends advertise `text` and deliver `pty:output` strings. The legacy `usePtyRawBytes` branch remains capability-gated but is not selected by current hosts. Touch devices use `disableStdin: true`; input comes from the app's input bar rather than xterm's hidden textarea.
+- **What:** shared `TerminalView` renders xterm.js on desktop and Android. Both backends deliver `pty:output` strings. Touch devices use `disableStdin: true`; input comes from the app's input bar rather than xterm's hidden textarea.
 - **CC-coupled files:**
   - `desktop/src/renderer/components/TerminalView.tsx` (renderer)
-  - `desktop/src/renderer/hooks/usePtyRawBytes.ts` (legacy raw-transport consumer; inactive for current host capabilities)
   - `desktop/src/renderer/components/terminal-swipe.ts` (swipe → wheel reports on the alternate screen)
 - **Why coupled:** xterm renders Claude Code's TUI byte stream verbatim. Any CC change that re-ANSI-encodes the TUI differently (e.g. switches Ink to alternate-screen mode `\e[?1049h`, changes how it clears screen / scrolls regions, or starts using sequences xterm doesn't support) affects what users see — including the known-issue scrollback duplication when CC redraws the full TUI. CC's fullscreen display mode (`tui: "fullscreen"`, alternate screen `\e[?1049h` plus mouse tracking) FIXES the scrollback duplication; the phone starts in it (see "Fullscreen display mode on the phone (tui)"). Every screen reader uses `buffer.active`, so `terminal:get-screen-text` and the detectors read the alternate screen too (54 `fs-*` pop-up fixtures; 2026-11-08 investigation). On the alternate screen xterm has no history, so a touch swipe becomes SGR wheel reports (`\e[<64;x;yM` up / `65` down) via `terminal-swipe.ts`.
 - **Review trigger:** CC CHANGELOG entries mentioning terminal rendering, alt-screen, scroll regions, ANSI escape sequence usage, or TUI redraw strategy.

@@ -661,7 +661,7 @@ lives; `child-ask-policy.ts` named above no longer exists on disk (replaced by
   type is one of `tool-use` / `tool-result` / `assistant-text` (the frozen `SUBAGENT_DISPLAY_TYPES`
   set), re-emit a STAMPED COPY on the host's own event emitter, under the PARENT's `sessionId`,
   carrying `data.agentId` (which child) and `data.parentAgentToolUseId` (which Task call). That
-  stamped copy is what the renderer's `applySubagentEvent` (`chat-reducer.ts`) consumes to fill in
+  stamped copy is what the renderer's `applySubagentEvent` (`reducer/shared.ts`) consumes to fill in
   the subagent card live. A `turn-complete` or `session-error` is deliberately NEVER in that set and
   therefore never re-emitted — a stamped `turn-complete` would hit the conversation-record IPC
   listener (`noteModelUsed`) and the title feeder under the PARENT's id, making a specialist's
