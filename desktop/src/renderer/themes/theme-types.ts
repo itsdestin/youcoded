@@ -60,8 +60,8 @@ export interface ThemeBackground {
 
 export type InputStyle = 'default' | 'floating' | 'minimal' | 'terminal';
 export type BubbleStyle = 'default' | 'pill' | 'flat' | 'bordered';
-export type HeaderStyle = 'default' | 'minimal' | 'hidden';
-export type StatusbarStyle = 'default' | 'minimal';
+type HeaderStyle = 'default' | 'minimal' | 'hidden';
+type StatusbarStyle = 'default' | 'minimal';
 /** `float`: no wrapping chrome; each CONTROL lifts on its own (`floating` detaches each BAR
 *  as a card). Not named `minimal`, which already means something else in two places. */
 export type ChromeStyle = 'default' | 'floating' | 'float';
@@ -89,7 +89,7 @@ export interface ThemeEffects {
 
 export type MascotVariant = 'idle' | 'welcome' | 'inquisitive' | 'shocked';
 
-export type ThemeMascot = Partial<Record<MascotVariant, string>> & {
+type ThemeMascot = Partial<Record<MascotVariant, string>> & {
   /** Rigged SVG (named groups + data-pivot), preferred over the flat variants. Contract:
   *  wecoded-themes/mascots/README.md. */
   rig?: string;

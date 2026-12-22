@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { plainMessage } from '../utils/ipc-error';
 import type { SessionFlagName } from '../../shared/types';
 
-export interface PreviewMetaState {
+interface PreviewMetaState {
   /** Tag ids, not labels. */
   tags: string[];
   note: string;

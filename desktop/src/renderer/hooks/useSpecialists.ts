@@ -11,7 +11,7 @@ import { liveReport, specialistFacts } from '../state/native-run-facts';
 // call naming another card's child; the status chip counting every child). Both return stable
 // references, so a memoized ToolCard does not re-render on every session update.
 
-export function findSpecialistCardByChild(
+function findSpecialistCardByChild(
   toolCalls: Map<string, ToolCallState>,
   childId: string,
 ): ToolCallState | undefined {
@@ -62,7 +62,7 @@ export interface HelperView {
   elapsedUnknown?: boolean;
 }
 
-export type HelperKind = 'native' | 'claude-code';
+type HelperKind = 'native' | 'claude-code';
 
 export interface SpecialistSummary {
   helpers: HelperView[];
@@ -376,7 +376,7 @@ function basename(p: string): string {
 /** Where this helper came from, for a surface with no other context (above all the hire consent
 *  card: a repo's own helper vs yours). `folders` tells a project's .claude/agents apart from
 *  ~/.claude/agents: both are tagged 'claude-code'. */
-export function definedBy(view: SpecialistDefinitionView, folders?: SpecialistsListResult['folders']): string {
+function definedBy(view: SpecialistDefinitionView, folders?: SpecialistsListResult['folders']): string {
   if (view.source === 'builtin') return 'Built in';
   const path = view.path ?? '';
   if (view.source === 'personal') return `Your specialists folder · ${basename(path)}`;

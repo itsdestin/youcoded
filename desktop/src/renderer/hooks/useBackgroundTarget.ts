@@ -24,7 +24,7 @@ function buildIndex(session: SessionChatState): Map<string, string> {
   return index;
 }
 
-export function backgroundTargetLabel(session: SessionChatState, id: string): string | undefined {
+function backgroundTargetLabel(session: SessionChatState, id: string): string | undefined {
   let hit = cache.get(session.toolCalls);
   if (!hit || hit.commands !== session.backgroundCommands) {
     hit = { commands: session.backgroundCommands, index: buildIndex(session) };

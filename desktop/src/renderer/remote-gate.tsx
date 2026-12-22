@@ -89,7 +89,7 @@ const KEY_REFUSALS = new Set(['revoked', 'expired', 'unknown', 'invalid-credenti
 type Trouble = Exclude<SignInFailure['kind'], 'refused'>;
 
 /** Each message says only what the failure proves. */
-export function troubleText(kind: Trouble): string {
+function troubleText(kind: Trouble): string {
   switch (kind) {
     case 'unreachable': return "Can't reach your computer.";
     default: return 'Your computer closed the connection before sign-in finished.';
