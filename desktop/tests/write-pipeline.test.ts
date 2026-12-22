@@ -7,7 +7,7 @@
 // EVERY xlsx write op (add/reply/resolve/reopen/move) delegates its
 // backup/atomic-write/verify/rollback behaviour to this one function.
 import { describe, it, expect, vi } from 'vitest';
-import { readFile, writeFile, mkdtemp, rm, stat } from 'fs/promises';
+import { readFile, writeFile, mkdtemp, rm, stat, chmod, symlink, lstat } from 'fs/promises';
 import { promises as fsp } from 'fs';
 // WHY dirname/basename (not slicing at the last '/'): a Windows temp path uses
 // backslashes, so the slice built a nonsense sibling path and every
@@ -325,5 +325,21 @@ describe('write-pipeline — concurrency', () => {
       const final = (await readFile(target)).toString();
       expect(final).toMatch(/^0(\+a\+b|\+b\+a)$/);
     });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('write-pipeline — the file keeps its permissions', () => {
+  it('writes through a symlinked document to its target and leaves a private file private', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ycd-write-pipeline-mode-'));
+    const real = join(dir, 'private.docx');
+    const link = join(dir, 'link.docx');
+    await writeFile(real, 'old');
+    await chmod(real, 0o600);
+    await symlink(real, link);
+    const result = await writeFileMutation<{}, { ok: false }>(link, '.docx.bak', async () => ({ ok: true, bytes: Buffer.from('new') }), async () => true);
+    expect(result.ok).toBe(true);
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await readFile(real, 'utf8')).toBe('new');
+    expect((await stat(real)).mode & 0o777).toBe(0o600);
   });
 });

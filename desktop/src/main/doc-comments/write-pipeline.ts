@@ -24,6 +24,7 @@ import * as os from 'os';
 import * as path from 'path';
 import JSZip from 'jszip';
 import { introducesUndeclaredPrefix } from './xml-text-safety';
+import { atomicWrite } from '../atomic-write';
 
 export type PipelineError = 'read-failed' | 'backup-failed' | 'write-failed' | 'verify-failed' | 'file-open-elsewhere';
 
@@ -219,10 +220,9 @@ export async function writeFileMutation<Extra extends Record<string, unknown>, E
       return { ok: false, error: 'backup-failed' };
     }
 
-    // Atomic replace: tmp-write, fsync, then rename — never a direct
-    // overwrite (see `atomicReplace`).
+    // Atomic replace, never a direct overwrite; keeps the file's permissions and follows a symlink.
     try {
-      await atomicReplace(absolutePath, newBytes);
+      await atomicWrite(absolutePath, newBytes, { fsync: true });
     } catch {
       try {
         await fs.unlink(backupPath);
@@ -246,12 +246,12 @@ export async function writeFileMutation<Extra extends Record<string, unknown>, E
       // a USB stick or a network share the old `fs.rename` threw EXDEV, the
       // caller got an exception, and the file the verify step had just
       // rejected STAYED. `originalBytes` is exactly what the backup holds,
-      // and `atomicReplace` writes it beside the target, so the restore works
+      // and `atomicWrite` writes it beside the target, so the restore works
       // on any drive. The backup is kept as the standing safety copy (it
       // still holds the original). If even the restore fails, the error is
       // still the honest 'verify-failed' and the backup is still there.
       try {
-        await atomicReplace(absolutePath, originalBytes);
+        await atomicWrite(absolutePath, originalBytes, { fsync: true });
       } catch {
         /* backup at backupPath still holds the original bytes */
       }
@@ -264,52 +264,6 @@ export async function writeFileMutation<Extra extends Record<string, unknown>, E
     // exactly one backup ever exists per source file.
     return { ok: true, ...extra };
   });
-}
-
-/** Writes `bytes` over `absolutePath` atomically: a temp file in the SAME
- *  folder (so the final rename never crosses drives), fsync'd before the
- *  rename, then a best-effort fsync of the folder. On failure the temp file
- *  is removed and the error re-thrown; the target is untouched. */
-async function atomicReplace(absolutePath: string, bytes: Buffer): Promise<void> {
-  const tmpPath = `${absolutePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await fs.writeFile(tmpPath, bytes);
-    // F1 (T17 implementation review, major/durability): fsync the tmp
-    // file's bytes to disk BEFORE the rename that makes them visible as
-    // the real target — same idiom as artifacts/cas-write.ts's own
-    // `atomicWrite` (`fh.sync()`). A bare `fs.rename` only reorders a
-    // directory entry; it says nothing about whether the bytes the new
-    // name points at are durable yet, so a crash between the rename
-    // returning and the OS's own lazy flush could leave the real document
-    // TRUNCATED.
-    const fh = await fs.open(tmpPath, 'r+');
-    try {
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-    await fs.rename(tmpPath, absolutePath);
-  } catch (err) {
-    try {
-      await fs.unlink(tmpPath);
-    } catch {
-      /* already gone */
-    }
-    throw err;
-  }
-  // F1: best-effort fsync of the PARENT DIRECTORY too, so the rename's own
-  // directory-entry update is durable — POSIX-only (fails on Windows), so
-  // it is never allowed to fail a write that has already succeeded.
-  try {
-    const dirHandle = await fs.open(path.dirname(absolutePath), 'r');
-    try {
-      await dirHandle.sync();
-    } finally {
-      await dirHandle.close();
-    }
-  } catch {
-    /* not supported on this platform/filesystem */
-  }
 }
 
 /** JSZip's internal per-entry record for an archive it LOADED — the same
