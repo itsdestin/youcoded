@@ -129,7 +129,8 @@ async function walkProject(projectRoot: string): Promise<DiscoveryResult> {
     });
   }
 
-  try { await walk(projectRoot, 0); } catch { /* defensive — return whatever we got */ }
+  // benign: defensive; whatever was collected is still the answer.
+  try { await walk(projectRoot, 0); } catch { /* return what we got */ }
 
   return { files, truncated };
 }

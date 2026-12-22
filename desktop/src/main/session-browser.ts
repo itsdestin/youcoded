@@ -613,6 +613,7 @@ async function scanPastSessions(
         }
       }
     }
+  // benign: the store is optional here.
   } catch { /* store unavailable — the legacy list stands alone */ }
 
   result.sort((a, b) => b.lastModified - a.lastModified);
