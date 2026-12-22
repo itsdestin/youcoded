@@ -1,5 +1,6 @@
 import type { QueuedItem } from '../../shared/session-live-types';
 import { putWordsBack } from './submit-outgoing';
+import { reportFailure } from '../utils/report-failure';
 
 // The words a Stop hands back. The computer keeps a stopped message in its queue (row `takenBack`), and the ONE window that
 // sent it puts the words in its message box, then removes the row.
@@ -30,7 +31,8 @@ function windowName(): string {
 
 export function rememberMySend(id: string, text: string, paths: readonly string[]): void {
   try { write([...read().filter((m) => m.id !== id), { id, owner: windowName(), text, paths: [...paths] }]); }
-  catch { /* storage refused: the row will simply stay in the strip */ }
+  // WHY reported: without this record the message stays in the waiting strip instead of coming back to the box
+  catch (cause) { reportFailure({ what: 'keep a note of the message you sent', cause, where: 'take-back.rememberMySend', show: 'log-only' }); }
 }
 
 const removing = new Set<string>();

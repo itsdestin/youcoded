@@ -287,7 +287,7 @@ describe('single-module native queue admission', () => {
     const h = harness(); const { pending, lease } = await h.arm('stop me');
     h.setBox(''); // Enter went in: the submit hooks are running
     const revoking = h.pollCommand({ kind: 'revoke', lease });
-    await new Promise(r => setTimeout(r, 10));
+    await vi.waitFor(() => expect(h.stateValue()?.state).toBe('revoked')); // the stop has taken the message back and is now looking at the box
     expect(h.events.some(e => e.kind === 'revoked')).toBe(false); // nothing is claimed while the words are in flight
     const next = vi.fn(async (e: any) => e);
     expect(await h.emit('prompt.submit', { text: 'stop me', turnId: 'turn' }, next)).toHaveProperty('drop');
@@ -302,7 +302,7 @@ describe('single-module native queue admission', () => {
     const h = harness(); const { pending, lease } = await h.arm('slow words');
     h.setBox('');
     const revoking = h.pollCommand({ kind: 'revoke', lease });
-    await new Promise(r => setTimeout(r, 10));
+    await vi.waitFor(() => expect(h.stateValue()?.state).toBe('revoked')); // the stop has taken the message back and is now looking at the box
     expect(await h.emit('prompt.submit', { text: 'slow words', turnId: 'turn' }, vi.fn())).toHaveProperty('drop');
     await revoking; // the box stayed empty for the whole wait: Claude Code may still put the words back later
     expect(h.events.at(-1)).toMatchObject({ kind: 'revoked', composerSafe: false });
@@ -312,7 +312,7 @@ describe('single-module native queue admission', () => {
     const h = harness(); const { pending, lease } = await h.arm('  padded words  \n');
     h.setBox('');
     const revoking = h.pollCommand({ kind: 'revoke', lease });
-    await new Promise(r => setTimeout(r, 10));
+    await vi.waitFor(() => expect(h.stateValue()?.state).toBe('revoked')); // the stop has taken the message back and is now looking at the box
     await h.emit('prompt.submit', { text: '  padded words', turnId: 'turn' }, vi.fn());
     h.setBox('  padded words'); // measured 2.1.354, test-conpty/probe-composer-drop.mjs
     await revoking;
