@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Android Settings must not flash "Loading..." each time it opens (Destin, 2026-11-04): the version is read once
-// at startup, while the panel is still closed, and later opens refresh it quietly (components/use-phone-about.ts).
+// Android Settings must not flash "Loading..." on each open: the version is read at startup
+// and refreshed quietly.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { usePhoneAbout } from '../src/renderer/components/use-phone-about';

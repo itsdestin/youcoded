@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// ui-primitives.test.tsx — pinning tests for components/ui.
-//
-// These lock the recipes approved 2026-07-16 (see
-// docs/archive/specs/2026-07-16-ui-consistency-design-spec.md). They are
-// deliberately assertions about CLASS OUTPUT and ARIA, not snapshots: the point
-// is that a specific rejected idiom can never quietly come back. Each test that
-// guards a rejected alternative says which one and why.
+// Pins the approved components/ui recipes by class output and ARIA, so a rejected idiom
+// cannot quietly come back.
 
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
@@ -45,10 +40,7 @@ describe('Button', () => {
   });
 
   it('never uses the rejected hover idioms', () => {
-    // brightness-110 is imperceptible on Light/Creme's near-black accent;
-    // opacity-90 fades the LABEL too, and on glow themes (Halftone) the fill
-    // fades out from under the theme's own box-shadow. Both were rendered and
-    // rejected — this stops either coming back as a "polish" tweak.
+    // Rejected: brightness-110 is invisible on near-black accents, and opacity-90 fades the label.
     for (const v of ['primary', 'secondary', 'ghost', 'danger', 'danger-outline'] as const) {
       expect(buttonClasses(v)).not.toContain('brightness');
       expect(buttonClasses(v)).not.toMatch(/(^|\s|:)opacity-90/);
@@ -122,11 +114,8 @@ describe('Button', () => {
     expect(screen.getByRole('button')).toHaveClass('rounded-full', 'px-8');
   });
 
-  // A className override has to REPLACE the base class, not sit beside it.
-  // Tailwind resolves competing utilities by CSS source order, not by attribute
-  // order — and measured in our bundle, .rounded-full (26057) is emitted BEFORE
-  // .rounded-lg (26104), so both-present means rounded-lg wins and the pill
-  // silently isn't a pill. Same for .text-base (51062) vs .text-sm (51252).
+  // A className override must REPLACE the base class: CSS source order decides between
+  // competing utilities (.rounded-lg is emitted after .rounded-full).
   describe('className override actually overrides', () => {
     it('drops the base radius when the caller supplies one (change 7 pills)', () => {
       const cls = buttonClasses('primary', 'lg', 'rounded-full');
@@ -410,10 +399,7 @@ describe('InputGroup (change 77 — the action goes inside the field)', () => {
   });
 
   it('lets a caller override a field size deterministically', () => {
-    // fieldClasses goes through mergeClasses for the same reason buttonClasses
-    // does — Tailwind resolves competing utilities by CSS source order, so plain
-    // concatenation left the winner up to emission order. If this regresses, a
-    // caller passing text-sm/px-4 gets a coin flip, not an override.
+    // fieldClasses uses mergeClasses for the same reason.
     const { container } = render(<TextInput size="md" className="text-sm px-4" />);
     const cls = container.querySelector('input')!.className;
     expect(cls).toContain('text-sm');
@@ -513,7 +499,7 @@ describe('Select', () => {
 });
 
 describe('SegmentedTabs', () => {
-  // Review 2026-12-19: a disabled ACTIVE tab left every tab out of the keyboard's reach (read-aloud voice card).
+  // A disabled ACTIVE tab must not leave every tab out of the keyboard's reach.
   it('keeps the row reachable by keyboard when the active tab is disabled: the first enabled tab is the tab stop', () => {
     render(<SegmentedTabs tabs={[{ id: 'a', label: 'A', disabled: true }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }]} value="a" onChange={() => {}} aria-label="Sections" />);
     expect(screen.getByRole('tab', { name: 'B' }).tabIndex).toBe(0);
@@ -531,8 +517,7 @@ describe('SegmentedTabs', () => {
   });
 
   it('uses option B for inactive tabs — transparent, tint on hover', () => {
-    // DECIDED 2026-07-16. Option A (always-tinted inactive) was rendered and
-    // not taken; Library tabs tinted inactive with bg-inset before this.
+    // Decided: inactive tabs are not tinted.
     render(<SegmentedTabs tabs={TABS} value="x" onChange={() => {}} aria-label="Sections" />);
     const inactive = screen.getByRole('tab', { name: 'Y' });
     expect(inactive.className).toContain('hover:bg-inset');
@@ -631,9 +616,8 @@ describe('state family', () => {
   });
 
   it('errors are the red-tinted notice box, with no separate mark', () => {
-    // error-notices-1 (2026-10-12) reversed Option C (a neutral grey box with a red
-    // dot): the guide's notice box carries the colour in its tint and border, and
-    // nothing else is red. Full guard: tests/error-state.test.tsx.
+    // The guide's notice box carries the colour in tint and border only
+    // (tests/error-state.test.tsx).
     const { container } = render(<ErrorState message="Fetch failed" onRetry={() => {}} />);
     const card = container.firstElementChild as HTMLElement;
     expect(card.className).toContain('bg-destructive/10');
@@ -643,8 +627,7 @@ describe('state family', () => {
   });
 
   it('Retry is a FILLED primary', () => {
-    // Explicit review correction from secondary — secondary reads as a dim
-    // outline on dark themes.
+    // Not secondary: it reads as a dim outline on dark themes.
     render(<ErrorState message="Fetch failed" onRetry={() => {}} />);
     expect(screen.getByRole('button', { name: 'Try again' }).className).toContain('bg-accent');
   });
@@ -670,9 +653,7 @@ describe('state family', () => {
   });
 
   it('field errors are the danger notice box in miniature, at the named size', () => {
-    // fix-batch3#FB-1 (2026-09-29): the red now lives in the box (the danger
-    // Callout's tint + border), the words stay grey — never red body text.
-    // Rule 14 (§9.H fixed the spec's own text-[10px] here) still holds.
+    // Red lives in the box (danger Callout), never the body text.
     render(<FieldError>Required</FieldError>);
     const el = screen.getByText('Required');
     expect(el.className).toContain('bg-destructive/10');
@@ -684,11 +665,7 @@ describe('state family', () => {
     expect(el.tagName).toBe('SPAN');
   });
 
-  // The adoption sweep found the app split between two type steps and a mix of
-  // block/inline hosts, so the primitive takes both as PROPS. Neither could be a
-  // className pass-through: this component concatenates className onto its base,
-  // and Tailwind resolves competing utilities by CSS source order, so a caller's
-  // `text-2xs` would silently keep rendering at 3xs.
+  // Size and host are PROPS: a className `text-2xs` would lose to the base step by source order.
   it('size="2xs" replaces the base step rather than piling on next to it', () => {
     render(<FieldError size="2xs">Too short</FieldError>);
     const el = screen.getByText('Too short');

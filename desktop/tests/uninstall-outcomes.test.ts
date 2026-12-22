@@ -1,5 +1,4 @@
-// Card #134 round 4: an uninstall only FAILS when a delete was attempted and the folder is still there afterwards.
-// A refused id, or a folder that is already gone, clears the entry as before (no false "could not be removed").
+// An uninstall only FAILS when a delete was attempted and the folder is still there.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';

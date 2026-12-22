@@ -91,7 +91,7 @@ describe('UpdateSettings — persistence', () => {
       fs.writeFileSync(file, JSON.stringify({ updates: { autoInstall: 'nope' } }));
       expect(settings.read().autoInstall).toBe(true);
       fs.writeFileSync(file, '{ not json');
-      // (a file that cannot be parsed is not a choice either: readAsync rejects and the service keeps its value, review F3)
+      // (an unparseable file is not a choice either: readAsync rejects and the value is kept)
       await expect(settings.readAsync()).rejects.toBeTruthy();
     });
   });
@@ -119,7 +119,7 @@ describe('UpdateSettings — persistence', () => {
   });
 });
 
-// Code review F3: only a MISSING file means "on"; a read that fails must not undo a saved "off".
+// Only a MISSING file means "on"; a failed read must not undo a saved "off".
 describe('UpdateSettings.readAsync — a failed read is not a choice', () => {
   const home = () => fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-update-settings-async-'));
   it('a missing file reads as the defaults (on)', async () => {

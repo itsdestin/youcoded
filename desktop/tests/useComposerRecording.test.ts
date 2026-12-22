@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// Recordings (card 267 task 10, review 2026-12-13 item 14): a recording taken out of the message box before sending is deleted; one the app did not just make is not.
+// A recording removed from the message box before sending is deleted; one the app did not
+// just make is not.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useComposerRecording } from '../src/renderer/recording/useComposerRecording';
@@ -28,8 +29,8 @@ describe('discarding a recording from the message box', () => {
   });
 });
 
-// Review 2026-12-19: recordings now live in ~/.youcoded/recordings, a folder the assistant's own file guards treat as protected. That is fine ONLY because the model never
-// has to open the file: today every chat (native and Claude Code) is sent the written copy inside the message itself.
+// The recordings folder is protected from the assistant's file tools. That is fine only
+// because the model never opens the file: it gets the written copy in the message.
 describe('what the assistant receives now that the file is in the app\'s own folder', () => {
   const OWN = '/home/me/.youcoded/recordings/chat-1/Recording 2026-12-13 14.05.09.wav';
   for (const provider of ['native', 'claude-code'] as const) {

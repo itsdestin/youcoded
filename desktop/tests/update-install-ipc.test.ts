@@ -28,8 +28,7 @@ function read(relPath: string): string {
 describe('in-app update installer IPC parity', () => {
   const preload = bridgeSource('preload');
   const shim    = bridgeSource('shim');
-  // WHY (2026-09-30 one-core R3-2): the handlers are channel-table entries (main/ipc/update.ts,
-  // by IPC constant); the progress push is sent by update-service.ts.
+  // Handlers are channel-table entries (main/ipc/update.ts); update-service.ts sends progress.
   const handler = read('src/main/ipc/update.ts') + read('src/main/update-service.ts');
   const constFor = (ch: string) => 'IPC.' + ch.toUpperCase().replace(/[:-]/g, '_');
 

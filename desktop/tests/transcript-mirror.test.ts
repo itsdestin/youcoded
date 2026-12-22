@@ -1,10 +1,6 @@
-// Tests for the CC transcript MOVEMENT module (Phase 2a design §2).
-// Uses REAL temp dirs (fs.mkdtempSync) — no memfs — standing in for both
-// ~/.claude/projects/<slug>/ (the local side) and the personal space's
-// Conversations/ dir (the durable side). The whole point of this module is real
-// disk behavior: size-gated whole-file copy, on-demand dir creation, and the
-// LOAD-BEARING invariant that a missing/shrunk local file NEVER mutates the
-// durable space copy (CC's cleanupPeriodDays deletes local transcripts).
+// The CC transcript mirror between ~/.claude/projects/<slug>/ and the space's Conversations/,
+// on real temp dirs. Load-bearing: a missing or shrunk local file NEVER changes the durable
+// copy (CC's cleanupPeriodDays deletes local transcripts).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -61,10 +57,7 @@ describe('mirrorIn (local → space, add/update-only)', () => {
     expect(read(spacePath)).toBe('line-1\nline-2\nline-3\n');
   });
 
-  // Contract 3: identical size → NO write at all. Verified via mtime: we stamp
-  // the space copy to a fixed past time, mirror, and assert the mtime is
-  // unchanged (a rename would bump it to "now"). This is stronger than checking
-  // the return flag alone and immune to coarse Windows mtime resolution.
+  // Checked by mtime: stamped to the past, a rename would bump it.
   it.each(['into the space', 'out to this device'])('keeps the losing side when a chat was continued on two devices (%s)', async (direction) => {
     const [src, dest] = direction === 'into the space' ? [localPath, spacePath] : [spacePath, localPath];
     put(src, 'shared\nturns from device A, longer\n');
@@ -141,11 +134,7 @@ describe('mirrorIn (local → space, add/update-only)', () => {
     expect(fs.statSync(spacePath).mtimeMs).toBe(before); // never rewritten
   });
 
-  // Reviewer pin: same byte length but DIFFERENT content still skips — and the
-  // space copy's bytes stay untouched. This pins the module header's deliberate
-  // trade-off ("a same-size-different-content case resolves on the next turn's
-  // growth"): a future content-hash refactor that starts copying here must trip
-  // this red test and re-argue the design first.
+  // Same size, different content still skips, deliberately (the next growth resolves it).
   it('same size but different content: no copy, space bytes unchanged', async () => {
     put(spacePath, 'space-bytes\n');
     put(localPath, 'local-bytes\n'); // identical byte length, different content
@@ -171,10 +160,8 @@ describe('mirrorIn (local → space, add/update-only)', () => {
     expect(read(spacePath)).toBe(before);          // exact same bytes — no truncation
   });
 
-  // Contract 5: the local file SHRANK below the space copy (a /clear rewrite or
-  // foreign truncation). The fuller durable copy must NOT be clobbered; the call
-  // reports {copied:false, shrunk:true} so the caller knows the record's
-  // transcriptRef still points at the longer history.
+  // A shrunk local file (/clear, truncation) must not clobber the fuller copy; it reports
+  // {copied:false, shrunk:true}.
   it('never clobbers a fuller space copy when local shrank (reports shrunk)', async () => {
     put(spacePath, 'full-history-line-1\nfull-history-line-2\n'); // long, durable
     const before = read(spacePath);
@@ -186,9 +173,7 @@ describe('mirrorIn (local → space, add/update-only)', () => {
     expect(read(spacePath)).toBe(before); // fuller durable copy preserved exactly
   });
 
-  // New (2026-09-10): two mirrors of the SAME dest started together both settle,
-  // the dest ends up matching local, and no tmp file is left behind. (This does
-  // NOT prove they ran one after another — the next test pins that.)
+  // Both settle, dest matches, no tmp. (Ordering is pinned by the next test.)
   it('two concurrent mirrors of the same dest both settle with dest == local and no .tmp left', async () => {
     put(localPath, 'line-1\nline-2\n');
     const a = mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
@@ -198,11 +183,8 @@ describe('mirrorIn (local → space, add/update-only)', () => {
     expect(fs.readdirSync(path.dirname(spacePath)).filter((n) => n.endsWith('.tmp'))).toEqual([]);
   });
 
-  // Pins the per-destination lock (runSerialized). WHY: each mirror is several
-  // awaits (size checks, copy, rename); two on the same dest that interleave can
-  // let the one that read an OLDER, shorter file rename last — briefly shrinking
-  // the durable copy the grow-only rule protects. The second mirror must not even
-  // start its size check until the first has finished.
+  // The per-destination lock (runSerialized): interleaved mirrors could let an older, shorter
+  // copy rename last and shrink the durable file.
   it('a second mirror of the same dest waits for the first to finish before its size check', async () => {
     put(localPath, 'line-1\n');
     const realCopyFile = fs.promises.copyFile.bind(fs.promises);
@@ -294,10 +276,7 @@ describe('materializeOut (space → local, add/update-only)', () => {
     expect(fs.existsSync(localPath)).toBe(false); // nothing conjured
   });
 
-  // New (review round 1, IMPORTANT finding): shouldCommit re-checked right
-  // before the rename. A session resuming mid-copy (materializeSweep/
-  // materializeOne's real callers) must see the local file untouched and no
-  // orphaned tmp — the copy is discarded, not just skipped up front.
+  // A session can resume mid-copy, so shouldCommit is re-checked before the rename.
   it('shouldCommit returning false leaves the local dest untouched and no .tmp behind', async () => {
     put(spacePath, 'from-other-device\n');
     // localPath's parent dir does not exist yet — shouldCommit must abort
@@ -306,10 +285,7 @@ describe('materializeOut (space → local, add/update-only)', () => {
     const res = await materializeOut({
       spaceTranscriptPath: spacePath,
       localJsonlPath: localPath,
-      // Simulates a session that resumed mid-copy. WHY look for the tmp HERE:
-      // the liveness re-check is only worth anything if it runs as LATE as
-      // possible — after the copy has landed in tmp, right before the rename. A
-      // check moved up front would see no tmp yet, and this assertion fails.
+      // Look for the tmp HERE: the re-check must run after the copy, right before the rename.
       shouldCommit: () => {
         const destBase = path.basename(localPath);
         const tmps = fs.readdirSync(path.dirname(localPath))
@@ -346,10 +322,8 @@ describe('never deletes anything, ever', () => {
   });
 });
 
-// DEVIATION from the plan's sketch (flagged in the report): the copy tmp file
-// lands in the SPACE dir, and '.tmp' is NOT in the sync engine's DEFAULT_IGNORES
-// (guards.ts) — a crash-orphaned tmp would sync forever as junk. copyInto sweeps
-// stale '<dest>.*.tmp' files (>1h old) in the destination dir on each copy.
+// The tmp lands in the SPACE dir, where '.tmp' is not ignored by sync (guards.ts), so copyInto
+// sweeps stale '<dest>.*.tmp' files over 1h old.
 describe('stale tmp cleanup', () => {
   it('removes a stale orphaned .tmp for the same dest, keeps fresh/foreign ones', async () => {
     fs.mkdirSync(path.dirname(spacePath), { recursive: true });
@@ -372,10 +346,7 @@ describe('stale tmp cleanup', () => {
     expect(read(spacePath)).toBe('trigger-a-copy\n'); // copy still succeeded
   });
 
-  // Reviewer pin: the sweep also runs on the materialize-out side — its tmp
-  // lands in the LOCAL project-slug dir, and a crash-orphan there is disk junk
-  // (harmless to sync, but still junk). Same rules: stale same-dest swept,
-  // fresh and foreign-dest kept.
+  // The sweep also runs on the materialize-out side.
   it('materializeOut sweeps a stale same-dest .tmp in the local dir, keeps fresh/foreign', async () => {
     fs.mkdirSync(path.dirname(localPath), { recursive: true });
     const staleTmp = `${localPath}.77777.333.tmp`;      // matches <dest>.*.tmp

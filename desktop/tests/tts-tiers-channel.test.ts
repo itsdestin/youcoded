@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const basicSpeak = vi.fn(async () => ({ ok: true as const, via: 'builtin' as const }));
 const basicDownload = vi.fn(async () => ({ ok: true }));
 const basicAck = vi.fn();
-// One fake voice service: the YouCoded basic voice is the only downloadable voice (Kokoro was dropped 2026-12-21).
+// One fake voice service: the basic voice is the only downloadable one.
 vi.mock('../src/main/voice/tts-handlers', () => ({
   getTtsService: () => ({ speak: basicSpeak, stop: vi.fn(), voiceState: () => ({ state: 'needs-download', sizeMb: 64 }), download: basicDownload, ack: basicAck }),
   basicDefaultsToThisComputer: () => true,
@@ -91,9 +91,8 @@ describe('the YouCoded basic voice download', () => {
   });
 });
 
-// WHY (2026-12-21): with two voice services, tts:ack went to the Kokoro service while the reading ran in the basic one, so the basic voice made
-// its first three pieces, never heard they had played, and froze (the owner: "freezing after a few sentences"). The page's "played" message must
-// reach the very service the reading was started in.
+// The page's "played" ack must reach the service the reading started in, or it freezes after
+// the first pieces.
 describe('tts:ack reaches the voice that is reading', () => {
   it('an ack from the reading window goes to the same service tts:speak started the reading in', async () => {
     basicAck.mockClear();

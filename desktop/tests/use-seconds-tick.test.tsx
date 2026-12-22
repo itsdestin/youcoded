@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 //
-// The shared seconds clock (simplification audit W19): one interval for every
-// mounted seconds counter, none while nothing is counting, paused while the
-// window is hidden and caught up the moment it is visible again.
+// The shared seconds clock: one interval for all counters, none when idle, paused while the
+// window is hidden and caught up when visible.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import { useSecondsTick } from '../src/renderer/hooks/useSecondsTick';
@@ -81,8 +80,7 @@ describe('useSecondsTick', () => {
 
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
 
-// Every open session keeps its chat mounted; a running command's clock in a
-// background tab used to redraw its card every second for nobody.
+// A chat kept mounted off screen must not redraw its running clock.
 describe('useSecondsTick in a chat that is not on screen', () => {
   const pane = (onScreen: boolean, startedAt: number) => (
     <OnScreenContext.Provider value={onScreen}><Counter startedAt={startedAt} /></OnScreenContext.Provider>

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// The folder-trust question is an ordinary prompt card (2026-11-01): the
-// full-screen TrustGate takeover was removed. What must still hold is that it
-// blocks sending until answered — the same way every other unanswered card does
-// (pty-input-gate) — and that the "Initializing session…" cover steps aside for it.
+// The folder-trust question is an ordinary prompt card: it must still block sending until
+// answered (pty-input-gate), and the "Initializing session…" cover steps aside for it.
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 
