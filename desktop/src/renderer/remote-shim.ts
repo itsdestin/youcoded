@@ -28,6 +28,7 @@ import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
 import { announce } from './utils/announce';
+import { isUnsupportedHere } from './utils/ipc-error';
 import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
@@ -410,7 +411,7 @@ const MAX_QUEUE = 256;
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
  * action the caller was told failed cannot run minutes later. */
-let pendingSendQueue: { data: string; at: number }[] = [];
+let pendingSendQueue: { data: string; at: number; id?: string }[] = [];
 
 function setConnectionState(state: RemoteConnectionState) {
   const was = connectionState;
@@ -516,7 +517,7 @@ function send(msg: any): boolean {
     console.warn('[remote-shim] send queue overflow — dropping oldest');
     pendingSendQueue.shift();
   }
-  pendingSendQueue.push({ data, at: Date.now() });
+  pendingSendQueue.push({ data, at: Date.now(), id: msg.id });
   return true;
 }
 
@@ -674,7 +675,7 @@ async function unwrapRemote(p: Promise<any>): Promise<void> {
   if (!r || r.ok !== true) throw new Error(r?.error || 'That could not be saved.');
 }
 
-function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Promise<any> {
+function invoke(type: string, payload?: any, opts?: { timeoutMs?: number; sendWithinMs?: number }): Promise<any> {
   const timeoutMs = opts?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     const id = makeRequestId(connectionGeneration);
@@ -686,6 +687,17 @@ function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Pro
       reject(unknownOutcomeError(`Request ${type} timed out`));
     }, timeoutMs);
     pending.set(id, { resolve, reject, timeout, type, ...(typeof payload?.sendId === 'string' ? { sendId: payload.sendId } : {}) });
+    // A long wait is for the transfer, not for the connection: not sent within the ordinary wait, it never will be.
+    if (opts?.sendWithinMs) {
+      setTimeout(() => {
+        const queued = pendingSendQueue.findIndex((q) => q.id === id);
+        if (queued < 0 || !pending.has(id)) return;
+        pendingSendQueue.splice(queued, 1);
+        clearTimeout(timeout);
+        pending.delete(id);
+        reject(new Error('The connection is unavailable. Try again when connected.'));
+      }, opts.sendWithinMs);
+    }
     // User actions are never queued: reject now and clear the timeout.
     if (!send({ type, id, payload }) && (type.startsWith('handoff:') || type === 'session:queue-action' || type === 'pages:set-data')) {
       clearTimeout(timeout);
@@ -1397,16 +1409,20 @@ function probeConnection(timeoutMs: number, why: string): void {
   wakeCheckInFlight = true;
   const generation = connectionGeneration;
   const framesAtSend = framesReceived;
+  // Bytes still waiting to leave (a file): the question queues behind them, so silence proves nothing while they move.
+  const backlog = socket.bufferedAmount || 0;
   const id = makeRequestId(generation);
   const settle = () => { clearTimeout(timeout); clearTimeout(slowTimer); pending.delete(id); wakeCheckInFlight = false; };
   // Say we are waiting without touching the connection.
   const slowTimer = setTimeout(() => {
-    if (generation === connectionGeneration && ws === socket && framesReceived === framesAtSend) setComputerSlow(true);
+    if (generation === connectionGeneration && ws === socket && framesReceived === framesAtSend && !socket.bufferedAmount) setComputerSlow(true);
   }, SLOW_AFTER_MS);
   const timeout = setTimeout(() => {
     settle();
     if (generation !== connectionGeneration || ws !== socket || connectionState !== 'connected') return;
     if (framesReceived > framesAtSend) return;   // the computer is talking: the connection is alive
+    if (backlog > 0 && (socket.bufferedAmount || 0) < backlog) uploadMovingAt = Date.now();
+    if (Date.now() - uploadMovingAt < UPLOAD_TAIL_MS) return;   // a file is still going out
     console.warn(`[remote-shim] no answer ${why}; replacing the connection`);
     abandonSocket(socket);
     if (token) reconnectNow(token);
@@ -1624,6 +1640,13 @@ function fileToBase64(file: Blob): Promise<string> {
   });
 }
 
+/** A file goes up as one frame, at whatever speed the link has: a minute, plus room for 25 kB a second. */
+const uploadTimeoutMs = (chars: number) => 60_000 + Math.ceil(chars / 25);
+/** After the last file byte left the page, how long the network's own buffer may still be emptying ahead of
+ *  the heartbeat's question. */
+const UPLOAD_TAIL_MS = 60_000;
+let uploadMovingAt = 0;
+
 /** Upload one File over 'file:upload'; returns the desktop path or null (a refusal is announced). Shared by
  * Attach and paste so both honour the size cap and remember the preview copy. */
 async function uploadFileToDesktop(file: File): Promise<string | null> {
@@ -1632,16 +1655,19 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
     if (file.size > MAX_UPLOAD_BYTES) { announce(UPLOAD_TOO_LARGE_SENTENCE, { durationMs: 5000 }); return null; }
     // FileReader encodes off the script thread; the data: prefix is cut off.
     const base64 = await fileToBase64(file);
+    uploadMovingAt = Date.now();
     const result = await invoke('file:upload', {
       name: file.name,
       data: base64,
       size: file.size,
-    });
+    }, { timeoutMs: uploadTimeoutMs(base64.length), sendWithinMs: REQUEST_TIMEOUT_MS });
     // A refusal comes back as a sentence; show it rather than drop the file silently.
     if (result?.path) { rememberAttachmentPreview(result.path, file); /* the browser's own copy, for the card's picture */ return result.path; }
     if (typeof result?.error === 'string') announce(result.error, { durationMs: 5000 });
   } catch (err) {
     console.error('Failed to upload file:', file.name, err);
+    // An older computer without uploads has already said so.
+    if (!isUnsupportedHere(err)) announce(`${file.name} wasn’t attached. Try again.`, { durationMs: 8000 });
   }
   return null;
 }

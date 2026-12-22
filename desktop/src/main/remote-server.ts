@@ -77,6 +77,8 @@ interface AuthenticatedClient {
   connectedAt: number;
   /** Checks sent since the client last said anything. Reset by any frame, pong or message. */
   missedPings?: number;
+  /** Bytes this connection had delivered at the last check. */
+  bytesRead?: number;
   /** When the client last said anything — reported on the drop, so a silent death is visible. */
   lastHeardAt?: number;
   // Project watcher subscriber id; negative so it never collides with a webContents id.
@@ -821,6 +823,10 @@ export class RemoteServer {
       // Hourly, so a crash does not leave a long-connected device with an old last-used date.
       if (Date.now() - this.lastUsedRefreshAt > 3_600_000) { this.lastUsedRefreshAt = Date.now(); this.devices.touchAll(Array.from(this.clients, (c) => c.deviceId)); }
       for (const client of this.clients) {
+        // A large upload is one message for minutes, with the pong queued behind it: arriving bytes count as life.
+        const bytesRead = (client.ws as { _socket?: { bytesRead?: number } })._socket?.bytesRead;
+        if (bytesRead !== undefined && client.bytesRead !== undefined && bytesRead > client.bytesRead) client.missedPings = 0;
+        client.bytesRead = bytesRead;
         const missed = (client.missedPings ?? 0) + 1;
         if (missed > MAX_MISSED_PINGS) {
           this.logDevice(client, `no answer to ${MAX_MISSED_PINGS} checks; closing`);
