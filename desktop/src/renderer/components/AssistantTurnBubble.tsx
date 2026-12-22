@@ -9,6 +9,8 @@ import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
 import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
+import { isNotifyUserToolName } from '../../shared/notify-user';
+import { NotifyBubble, NotifyCard } from './NotifyCard';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import { formatBubbleTime } from '../utils/format-time';
@@ -266,6 +268,26 @@ function collectBubbleSentFiles(
   return out;
 }
 
+/** The bubble's "Notify user" calls, pulled out of its tool groups to render as
+ *  NotifyCards at the top of the bubble — the notification is a message to the
+ *  person, not a log line, so it never hides inside a collapsed tool group. */
+function collectBubbleNotifies(
+  bubble: VisualBubble,
+  toolGroups: Map<string, ToolGroupState>,
+  toolCalls: Map<string, ToolCallState>,
+): ToolCallState[] {
+  const out: ToolCallState[] = [];
+  for (const groupId of bubble.toolGroupIds) {
+    const group = toolGroups.get(groupId);
+    if (!group) continue;
+    for (const id of group.toolIds) {
+      const t = toolCalls.get(id);
+      if (t && isNotifyUserToolName(t.toolName)) out.push(t);
+    }
+  }
+  return out;
+}
+
 /**
  * Splits a turn's segments into visual bubbles.
  *
@@ -382,7 +404,7 @@ function bubblePaintsSomething(
       // `t` to never on its false branch, which tsc rejects at the next line.
       // A link delivery counts like a file: a bubble whose ONLY content is a
       // link must still paint (it's a deliverable, not a no-op turn).
-      if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isSendUserLinkToolName(t.toolName)) continue;
+      if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isSendUserLinkToolName(t.toolName) || isNotifyUserToolName(t.toolName)) continue;
       if (t.status !== 'awaiting-approval') return true;
     }
   }
@@ -512,11 +534,13 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
   const withFiles = bubbles.map((bubble) => ({
     bubble,
     sentFiles: collectBubbleSentFiles(bubble, toolGroups, toolCalls),
+    notifies: collectBubbleNotifies(bubble, toolGroups, toolCalls),
   }));
-  let shown = withFiles.filter(({ bubble, sentFiles }) =>
-    bubblePaintsSomething(bubble, toolGroups, toolCalls, sentFiles.length)
+  // A notification counts like a sent file: a bubble holding only one still paints.
+  let shown = withFiles.filter(({ bubble, sentFiles, notifies }) =>
+    bubblePaintsSomething(bubble, toolGroups, toolCalls, sentFiles.length + notifies.length)
     // 'hidden' draws text only, so a bubble that held nothing but steps or files draws nothing.
-    && (toolMode !== 'hidden' || !!(bubble.text || bubble.plan || bubble.reasoning)));
+    && (toolMode !== 'hidden' || !!(bubble.text || bubble.plan || bubble.reasoning || notifies.length)));
   if (shown.length === 0 && turnSkills.length > 0 && toolMode !== 'hidden') shown = withFiles.slice(-1);
 
   // Empty-step recovery (spec 2026-08-21, decision 4): a fully-contentless
@@ -549,7 +573,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
 
   return (
     <>
-      {shown.map(({ bubble, sentFiles }, i) => {
+      {shown.map(({ bubble, sentFiles, notifies }, i) => {
         // Card #236: a reply Claude Code wrote ITSELF because the sign-in ran out
         // ("Login expired · Please run /login") becomes the sign-in card, chosen by
         // CC's own label, never by its words.
@@ -559,7 +583,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         const hasTools = bubble.toolGroupIds.length > 0;
         // A sent-files card counts as content: a bubble holding only that card
         // must get the prose padding, not the tight tools-only padding.
-        const hasContent = !!(bubble.text || bubble.plan || sentFiles.length);
+        const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || notifies.length);
         const hasReasoning = !!bubble.reasoning;
         const toolsOnly = hasTools && !hasContent && !hasReasoning;
         const reasoningOnly = hasReasoning && !hasContent && !hasTools;
@@ -600,7 +624,9 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         </>);
         const normal = (
           <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <div className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+            <NotifyBubble sessionId={sessionId} notifies={notifies} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+              {/* FIRST in the reply, so it straddles the reply's top edge (NotifyCard.tsx). */}
+              {notifies.map((t) => <NotifyCard key={t.toolUseId} tool={t} />)}
               {/* Fixed order, one of each (Destin, 2026-09-02): the reasoning
                   section, the message, the tool group. */}
               {bubble.reasoning && (
@@ -648,7 +674,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
                   {formatBubbleTime(turn.timestamp)}
                 </div>
               )}
-            </div>
+            </NotifyBubble>
           </div>
         );
         // Card #236 (round 2 S-offline-chat): Claude Code's own connection-error reply on the LATEST
@@ -670,7 +696,7 @@ function bubbleSteps(groupIds: string[], toolGroups: Map<string, ToolGroupState>
     for (const id of toolGroups.get(gid)?.toolIds ?? []) {
       const t = toolCalls.get(id);
       if (!t || t.toolName === 'Skill' || t.status === 'awaiting-approval') continue;
-      if (!isSentFilesTool(t) && !isSentLinksTool(t)) out.push(t);
+      if (!isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t)) out.push(t);
     }
   }
   return out;
@@ -798,7 +824,7 @@ function ToolGroupInline({
     // SendUserFile/SendUserLink are ALSO pulled out: they render as the
     // DeliverablesCard at the end of the bubble, after the tool cards
     // (collectBubbleSentFiles).
-    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isSentFilesTool(t) && !isSentLinksTool(t));
+    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t));
 
   if (tools.length === 0) return null;
 

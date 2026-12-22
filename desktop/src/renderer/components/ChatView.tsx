@@ -23,6 +23,7 @@ import { useObservedRef } from '../hooks/use-observed-ref';
 import { useReturnWarm } from '../hooks/use-return-warm';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import { planFirstDraw, timelineEntryKey } from '../state/first-draw-plan';
+import { setLatestNotify, useNotifyOnScreen, useNotifySeen } from '../state/notify-seen';
 import { messageTimeMarks } from '../state/message-time-marks';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { prefersTouchInput } from '../utils/touch-input';
@@ -739,6 +740,44 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // turn restarted the fold idle timer so folding could never fire. It made the
   // measured numbers WORSE than doing nothing (2026-08-28).
   const registerFold = folding.registerEntry;
+
+  // "Jump to notification": the latest "Notify user" card since the person last
+  // spoke, while it is unclicked and off screen (NotifyCard reports both).
+  const notifyId = state.latestNotify?.toolUseId ?? null;
+  const notifySeen = useNotifySeen(notifyId);
+  const notifyOnScreen = useNotifyOnScreen(notifyId);
+  const showNotifyJump = !!notifyId && !notifySeen && !notifyOnScreen;
+  // Publish which call is this session's latest, so its reply knows it may glow
+  // (notify-seen.ts useNotifyActive). Null once the person speaks: the glow goes.
+  useEffect(() => { setLatestNotify(sessionId, notifyId); }, [sessionId, notifyId]);
+  // Render-phase mirror so the click handler stays one stable function.
+  const notifyJumpRef = useRef({ notifyId, presentation, toolGroups: state.toolGroups, revealAndPin: folding.revealAndPin });
+  notifyJumpRef.current = { notifyId, presentation, toolGroups: state.toolGroups, revealAndPin: folding.revealAndPin };
+  const jumpToNotify = useCallback(() => {
+    const { notifyId: id, presentation: p, toolGroups, revealAndPin } = notifyJumpRef.current;
+    const scroller = scrollContainerRef.current;
+    if (!id || !scroller) return;
+    // The card's row may be folded into a spacer far up the chat; find its
+    // timeline entry and unfold just that row before scrolling to the card.
+    // Walks the turns once, on a click only.
+    let entryKey: string | null = null;
+    for (const entry of p.timeline) {
+      if (entry.kind !== 'assistant-turn') continue;
+      const turn = p.assistantTurns.get(entry.turnId);
+      const holds = turn?.segments.some((seg) => seg.type === 'tool-group' && toolGroups.get(seg.groupId)?.toolIds.includes(id));
+      if (holds) { entryKey = timelineEntryKey(entry); break; }
+    }
+    // Leaving the bottom on purpose: stop stick-to-bottom pulling the view back down.
+    releaseStick();
+    const release = entryKey ? revealAndPin(entryKey) : () => {};
+    requestAnimationFrame(() => {
+      const card = scroller.querySelector<HTMLElement>(`[data-notify-id="${CSS.escape(id)}"]`)
+        ?? (entryKey ? scroller.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(entryKey)}"]`) : null);
+      card?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      // Hold the row unfolded while the smooth scroll lands; ordinary folding resumes after.
+      setTimeout(release, 1500);
+    });
+  }, [releaseStick]);
   // Live entry element per key, for the archived-entry hint, which sits beside
   // its entry rather than wrapping it (TimelineEntryHint.tsx says why).
   const entryElsRef = useRef(new Map<string, HTMLElement>());
@@ -1155,6 +1194,21 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         <div className="frame-edge" />
         <div className="chat-pane">
           {visible && <ScreenMark name="chat" />}
+          {/* "Jump to notification" (Destin, 2026-10-26): the assistant's latest
+              notification is still new and not on screen. Jump to bottom's look,
+              in the status blue, at the TOP of the chat (deck N-2: "should be at
+              top of screen"). Inside the chat pane, so it centres over the chat
+              when a side panel is open. */}
+          {showNotifyJump && (
+            <button
+              onClick={jumpToNotify}
+              data-notify-jump
+              className={`jump-to-notify panel-glass absolute left-1/2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-inset hover:bg-edge text-fg border ${state.latestNotify?.needsAnswer ? 'border-red-400/60' : 'border-blue-400/60'} rounded-full shadow-lg transition-colors z-10`}
+            >
+              <span className={`w-2 h-2 rounded-full shrink-0 ${state.latestNotify?.needsAnswer ? 'bg-red-400' : 'bg-blue-400'}`} aria-hidden="true" />
+              Jump to notification
+            </button>
+          )}
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}

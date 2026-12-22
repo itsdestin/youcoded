@@ -2,6 +2,7 @@
 @import "./buddy.css";
 @import "./mascot.css";
 @import "./motion.css";
+@import "./notify.css"; /* WHY: the assistant's notification in the chat (card #232); the file says what and why. */
 @import "./float-chrome.css";
 @import "./scroll-mask.css"; /* WHY here, once: every screen using .scroll-mask gets it, and the design lint knows the class. */
 @import "./frame-outline.css";

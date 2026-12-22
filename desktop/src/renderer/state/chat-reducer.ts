@@ -32,6 +32,7 @@ import { applyPeerDelivery } from './peer-delivery-fact';
 import { applyWorkflowProgress, endUnloadedWorkflows } from './workflow-progress-fact';
 import { applyRunningWork, keepCardsWithRunningWork } from './running-work-fact';
 import { touchTurnTime } from './turn-time';
+import { applyNotifyFact } from './notify-fact';
 
 // Fix: message ids are used as React keys. A hydrated remote client restarts
 // this counter at 0 while its snapshot already holds msg-1..msg-N, so new live
@@ -968,6 +969,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   next = touchTurnTime(state, next, id, action);
   next = applyParkedSpecialistRuns(state, next, id);
   next = applyParkedShellRuns(state, next, id);
+  // WHY in the wrapper: it covers every path that adds a tool card or a user turn (live, a phone's fill, a replay).
+  next = applyNotifyFact(state, next, id, action);
   next = keepCardsWithRunningWork(next, id, action);
   const s = next.get(id);
   if (!s || !s.stallWarning || s.attentionState === 'stuck') return next;
