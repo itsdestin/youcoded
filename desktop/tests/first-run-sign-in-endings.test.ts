@@ -98,3 +98,22 @@ describe('a Claude login that ends after the browser opened', () => {
   });
 });
 
+describe('the next sign-in after a failed one', () => {
+  it.each(['key', 'local app', 'ChatGPT', 'OpenRouter', 'Antigravity'])('%s starts with no failed step left over', async (way) => {
+    login(null);
+    const fr = signInScreen();
+    await fr.handleOAuthLogin();
+    expect(row(fr, 'auth').status).toBe('failed');
+
+    const refused = { signIn: async () => {}, waitForSignIn: async () => 'cancelled' as const, cancelSignIn: async () => true };
+    const providers = { list: async () => [], upsert: async () => 'p1', remove: async () => {}, setKey: async () => {}, testConnection: async () => ({ ok: false, verdict: 'rejected' as const, message: 'That key was refused.' }) };
+    if (way === 'key') await fr.handleNativeApiKey('sk-or-x', 'openrouter', { providers } as never);
+    if (way === 'local app') await fr.handleConnectLocalApp('http://localhost:1', 'Ollama', { providers } as never);
+    if (way === 'ChatGPT') await fr.handleChatGptLogin({ ...refused, waitForSignIn: async () => ({ error: 'x' }) } as never).catch(() => {});
+    if (way === 'OpenRouter') await fr.handleOpenRouterLogin(refused as never);
+    if (way === 'Antigravity') await fr.handleAntigravityLogin({ ...refused, status: async () => ({ state: 'signed-out' }) } as never);
+
+    expect(fr.getState().prerequisites.filter((p) => p.status === 'failed' && !(way === 'ChatGPT' && p.name === 'auth'))).toEqual([]);
+  });
+});
+

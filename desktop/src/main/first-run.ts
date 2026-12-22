@@ -410,9 +410,18 @@ export class FirstRunManager extends EventEmitter {
   }
 
 
+  /** Every way in starts clean: a failed step left by an earlier try would draw "Setup stopped" over this try's own result. */
+  private clearFailedSignIn(): void {
+    for (const p of this.state.prerequisites) {
+      if (p.status === 'failed' && p.name !== 'git') this.updatePrereq(p.name, { status: 'waiting', error: undefined });
+    }
+  }
+
   /** Called from IPC when the user chooses OAuth login. */
+
   async handleOAuthLogin(): Promise<{ url: string | null }> {
     const round = ++this.authRound;
+    this.clearFailedSignIn();
     this.noteSetupChoice('claude');
     this.updateState({ authMode: 'oauth', statusMessage: 'Waiting for you to log in...', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
@@ -548,6 +557,7 @@ export class FirstRunManager extends EventEmitter {
   /** Key for YouCoded's own assistant, tested before setup finishes. WHY no failed 'auth' row on
    * a bad key: its "Try again" re-runs the whole install pass; the key page stays open instead. */
   async handleNativeApiKey(key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
+    this.clearFailedSignIn();
     this.updateState({ authMode: 'apikey', lastError: undefined });
     this.noteSetupChoice('key');
     if (service !== 'openrouter' && !isDirectProvider(service)) {
@@ -597,6 +607,7 @@ export class FirstRunManager extends EventEmitter {
     const label = /^https?:\/\//i.test(name) ? 'Local endpoint' : name;
     let id: string | null = null;
     let created = false;
+    this.clearFailedSignIn();
     this.noteSetupChoice('local');
     try {
       const existing = (await deps.providers.list()).find((p) => p.type === 'openai-compatible' && p.baseUrl === url);
@@ -647,6 +658,7 @@ export class FirstRunManager extends EventEmitter {
   /** Opens the browser through ChatGptAuth and waits. Never sees a token. */
   async handleChatGptLogin(auth: ChatGptSignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.clearFailedSignIn();
     this.noteSetupChoice('chatgpt');
     this.updateState({ authMode: 'chatgpt', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
@@ -659,6 +671,7 @@ export class FirstRunManager extends EventEmitter {
   /** Waits for OpenRouter's sign-in, which checks and saves the key itself. Never sees the key. */
   async handleOpenRouterLogin(auth: OpenRouterSignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.clearFailedSignIn();
     this.noteSetupChoice('openrouter');
     this.updateState({ authMode: 'openrouter', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     if (await this.stoppedForNoInternet(round)) return;
@@ -670,6 +683,7 @@ export class FirstRunManager extends EventEmitter {
    *  Google's page and this waits. Never sees a token. */
   async handleAntigravityLogin(auth: AntigravitySignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.clearFailedSignIn();
     this.noteSetupChoice('antigravity');
     this.updateState({ authMode: 'antigravity', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     const finished = { authMode: 'antigravity' as const };
