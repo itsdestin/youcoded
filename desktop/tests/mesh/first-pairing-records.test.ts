@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JoinWorld, until } from './join-world';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { startRecordsBridge, type RecordsMesh } from '../../src/main/mesh-records-bridge';
 import { createTagRegistry } from '../../src/main/conversations/tag-registry';
 import { createConversationStore } from '../../src/main/conversations/conversation-store';
@@ -14,7 +14,7 @@ let W: JoinWorld | null = null;
 const stops: Array<() => void> = [];
 afterEach(async () => { for (const s of stops.splice(0)) s(); await W?.close(); W = null; });
 
-async function app(name: string, svc: MeshService): Promise<{ tags: ReturnType<typeof createTagRegistry>; pages: string }> {
+async function app(name: string, svc: MeshService): Promise<{ tags: ReturnType<typeof createTagRegistry>; pages: string; personal: string }> {
   const personal = path.join(W!.devs.get(name)!.dir, 'Personal');
   fs.mkdirSync(path.join(personal, 'Pages'), { recursive: true });
   const tags = createTagRegistry(path.join(personal, 'Tags'));
