@@ -1,5 +1,4 @@
-// Pure helpers for the sync-spaces subsystem. NO fs/os imports — keeps this
-// unit-testable without mocks (same rule as local-theme-synthesizer).
+// Pure helpers for sync-spaces. NO fs/os imports, so they unit-test without mocks.
 
 import { PROVIDER_CAPS } from '../../shared/session-capabilities';
 
@@ -17,45 +16,29 @@ export function validateSyncName(name: string): string | null {
   return null;
 }
 
-// Secrets. Unlike the rest of DEFAULT_IGNORES these are ENFORCED at staging
-// (git-transport stageAll): info/exclude alone loses to a project's own
-// .gitignore — `!.env` there re-included a real .env into the upload.
+// Secrets. ENFORCED at staging (stageAll), not just ignored: a project's own `!.env` beats
+// info/exclude.
 const NEVER_SYNC: string[] = [
   '.env', '.env.*', '*.pem', '*.key', 'id_rsa*', 'id_ed25519*', '*.credentials.json',
 ];
 
-// Spec §8 default ignore set: build junk + secrets. gitignore syntax — written
-// into each hidden repo's info/exclude (never into the user's tree).
+// Default ignores: build junk + secrets, written to each hidden repo's info/exclude.
 export const DEFAULT_IGNORES: string[] = [
-  // Leases/ — ephemeral session-holder heartbeats, rewritten every 30s per open
-  // session (lease-client RENEW_MS). They are NOT user data and must never be
-  // versioned: while they lived in the space, 93% of every file-change in the
-  // real Personal repo was a lease renew — 30k commits / 673 MB, which starved
-  // real conversation syncs badly enough that a device fell 3 days behind and
-  // could not catch up (2026-07-30). The writer now targets userData; this entry
-  // is the belt-and-braces guard for legacy dirs and any future stray writer.
+  // Leases/ are heartbeats rewritten every 30s; versioning them bloats history until real
+  // syncs starve. Guards legacy dirs and stray writers.
   'Leases/',
   'node_modules/', '.git/', '.youcoded/', 'dist/', 'build/', 'out/', 'target/',
   '.venv/', 'venv/', '__pycache__/', '.pytest_cache/', '.gradle/',
   '.DS_Store', 'Thumbs.db', 'desktop.ini',
-  // Abandoned "+ Add file" import temp (artifacts/import-file.ts copies to
-  // `.youcoded-import-<pid>-<ts>-<name>.part` in the destination folder, then
-  // renames over the target). A crashed import strands one INSIDE the project
-  // tree. project-file-discovery hides it from Project Files, but that is a
-  // SEPARATE ignore list — without this entry sync would happily transport the
-  // debris to every other device, where it is invisible in the UI yet present
-  // on disk forever.
+  // Temp left by a crashed "+ Add file" import inside the project (artifacts/import-file.ts).
   '.youcoded-import-*.part',
   ...NEVER_SYNC,
 ];
 
 /**
- * Personal-space folders that stay on this computer: everything of a provider whose conversations are not copied to other computers
- * (PROVIDER_CAPS.syncsTranscript false; today Antigravity): its records (folder, tags, note), its names and any hand-off receipt.
- * WHY: another computer could neither show nor open such a chat, and Destin does not want even its name to travel (after-walkthrough
- * 2026-12-18, "i dont like"). WHY only providers that have a conversation file: one without (a terminal) has no records to keep.
- * gitignore syntax; the inner "/" anchors it to the space root. Written to the Personal space's info/exclude only (git-transport init). What an
- * earlier build already sent is taken out of the sync copy at the next sync, leaving the files on disk (git-transport stageAll).
+ * Personal folders that stay on this computer: all records of a provider whose conversations
+ * are not copied between computers (not even names). Only providers with a conversation file.
+ * gitignore syntax, anchored to the space root by the inner "/".
  */
 export const PERSONAL_KEPT_HERE: string[] = (Object.keys(PROVIDER_CAPS) as Array<keyof typeof PROVIDER_CAPS>)
   .filter((p) => !PROVIDER_CAPS[p].syncsTranscript && PROVIDER_CAPS[p].hasTranscriptFile)
@@ -67,23 +50,14 @@ export function isPersonalKeptHere(relPath: string): boolean {
   return PERSONAL_KEPT_HERE.some((dir) => rel === dir.slice(0, -1) || rel.startsWith(dir));
 }
 
-/** Bare folder names DEFAULT_IGNORES skips wherever they appear ('build/' →
- *  'build'). WHY: the sync watcher's `ignored` check is synchronous, so it
- *  cannot ask git about a folder the moment one appears. These names cover the
- *  common case — `python -m venv`, `cargo build`, `npm run build` creating a
- *  huge folder mid-session — instantly; the engine's git-derived list covers
- *  the rest (a project's own .gitignore) on its next refresh. Derived, not
- *  hand-copied, so it can never drift from what sync actually skips. */
+/** Folder names DEFAULT_IGNORES skips anywhere. The watcher's synchronous `ignored` check
+ *  cannot ask git, so these catch a new venv or build folder at once. Derived, so no drift. */
 export const DEFAULT_IGNORED_DIR_NAMES: ReadonlySet<string> = new Set(
   DEFAULT_IGNORES.filter(p => p.endsWith('/') && !p.includes('*')).map(p => p.slice(0, -1)),
 );
 
-/** True when a relative path matches the DEFAULT_IGNORES set. Interprets the
- *  gitignore-style entries for non-git consumers (the iCloud backup filter):
- *  'name/' matches a path segment anywhere; 'name' matches a basename exactly;
- *  simple '*' globs match against the basename. Why: backups must scrub the
- *  same secrets/junk the sync layer scrubs — a narrower filter here would leak
- *  keys into backups that sync deliberately never transports. */
+/** DEFAULT_IGNORES for non-git consumers (iCloud backup): 'name/' matches a folder segment,
+ *  '*' globs match the basename. Backups must scrub at least what sync scrubs. */
 export function isIgnoredPath(relPath: string, isDirectory = true): boolean {
   return matchesAny(relPath, DEFAULT_IGNORES, isDirectory);
 }
@@ -91,9 +65,7 @@ export function isIgnoredPath(relPath: string, isDirectory = true): boolean {
 // "name (from Laptop, 2026-07-03).ext" → "name.ext" (see conflictCopyName).
 const CONFLICT_SUFFIX = / \(from .+, \d{4}-\d{2}-\d{2}\)/;
 
-/** True when a relative path is a secret that must never leave this device.
- *  WHY the conflict-suffix strip: a "(from …)" copy of .env holds the same
- *  secret, and its name no longer matches '.env'. */
+/** True for a secret that must never leave this device, including a "(from …)" copy of one. */
 export function isNeverSyncPath(relPath: string): boolean {
   return matchesAny(relPath, NEVER_SYNC) || matchesAny(relPath.replace(CONFLICT_SUFFIX, ''), NEVER_SYNC);
 }
@@ -104,9 +76,7 @@ function matchesAny(relPath: string, patterns: string[], isDirectory = true): bo
   for (const pattern of patterns) {
     if (pattern.endsWith('/')) {
       const dir = pattern.slice(0, -1);
-      // WHY: a trailing-slash pattern matches folders only, so a plain FILE
-      // named 'build' or 'target' must not be treated as ignored (sync and the
-      // Drive backup carry it; the iCloud backup used to drop it).
+      // Trailing slash means folders only: a plain FILE named 'build' still syncs.
       if (segments.slice(0, -1).includes(dir) || (isDirectory && base === dir)) return true;
     } else if (pattern.includes('*')) {
       const re = new RegExp(`^${pattern.split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
@@ -118,17 +88,14 @@ function matchesAny(relPath: string, patterns: string[], isDirectory = true): bo
   return false;
 }
 
-/** Spec §7: files over this cap don't live-sync (daily backup covers them). */
+/** Files over this cap don't live-sync (the daily backup covers them). */
 export const MAX_SYNC_FILE_BYTES = 50 * 1024 * 1024;
 
-// Spec §18 watcher-scale guardrail, applied at IMPORT time: folders with more
-// files than this are refused with a clear message instead of silently hanging
-// chokidar. Folders that GROW past it after import are caught by the engine's
-// own WATCH_BUDGET (engine.ts), which drops them to poll-only. Count excludes DEFAULT_IGNORES (node_modules
-// etc.) — those never sync, so they shouldn't disqualify a folder either.
+// Import refuses folders with more files than this (ignored ones not counted). Later growth
+// is handled by the engine's WATCH_BUDGET.
 export const MAX_IMPORT_FILE_COUNT = 20_000;
 
-/** Spec §8: "notes (from Laptop, 2026-07-03).md" — the visible conflict copy. */
+/** "notes (from Laptop, 2026-07-03).md": the visible conflict copy. */
 export function conflictCopyName(relPath: string, deviceName: string, when: Date): string {
   const date = when.toISOString().slice(0, 10);
   const dot = relPath.lastIndexOf('.');

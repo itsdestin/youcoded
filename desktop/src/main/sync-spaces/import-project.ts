@@ -1,15 +1,8 @@
-// Spec §3 import flows: move an existing on-device folder into
-// ~/YouCoded/Projects/<name>/ so it becomes a synced project. This module owns
-// the guards, the move itself, and the remap of every store that keys on the
-// folder's absolute path. Space/remote initialization stays in service.ts (it
-// owns the engine singletons).
+// Move an existing folder into ~/YouCoded/Projects/<name>/: guards, the move, and the remap of
+// every store keyed on its absolute path.
 //
-// NOTE: checkImport() is a UX PRE-FLIGHT, not an authoritative gate. It runs
-// before the move to give a friendly refusal, but the world can change between
-// the check and the move (TOCTOU). The move path must independently
-// tolerate the source having vanished, the destination name having been claimed,
-// or a session having opened in the folder — it cannot assume checkImport's
-// answer still holds when it runs.
+// checkImport() is a PRE-FLIGHT, not a gate (TOCTOU): the move must itself tolerate a vanished
+// source, a claimed destination name or a newly opened session.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -30,72 +23,41 @@ export interface ImportCheckOpts {
   liveCwds: string[];
 }
 
-// Canonical prefix containment. canonicalize() yields forward slashes + a
-// lowercased drive, so string prefix is safe here. (Byte-case differences in
-// the REST of a Windows path aren't normalized — acceptable: every caller
-// feeds paths from the same pickers/stores, not hand-typed variants.)
-// NOTE: the isUnder(ycCanon, srcCanon) check in checkImport is a SAFETY guard
-// (it prevents moving a folder that contains ~/YouCoded into itself), not just
-// a UX nicety — so it too relies on pickers/stores yielding consistently-cased
-// paths. A caller that fed a differently-cased variant could slip past it.
+// Prefix containment on canonicalize() output. SAFETY guard (stops moving a folder containing
+// ~/YouCoded into itself); only the drive letter is case-folded, so callers must pass
+// consistently cased paths.
 function isUnder(child: string, parent: string): boolean {
   return child === parent || child.startsWith(parent + '/');
 }
 
-/** Async twin of fs.existsSync: true when ANYTHING (file, folder, dangling
- *  symlink excluded — same as existsSync) is at `p`. */
+/** Async fs.existsSync. */
 async function pathExists(p: string): Promise<boolean> {
   try { await fs.promises.access(p); return true; } catch { return false; }
 }
 
-// Depth + wall-clock caps mirror the sibling bounded walk in
-// artifacts/project-file-discovery.ts (which uses files/dirs/depth caps + a
-// time budget). The §18 guardrail must never itself hang the Electron main
-// thread while probing a folder the user picked.
+// The walk is bounded so it can't stall on the folder the user picked.
 const MAX_DEPTH = 100;         // 100-deep nesting = pathological or a junction cycle
 const WALK_BUDGET_MS = 2000;   // hard wall-clock cap regardless of tree shape
 
-/** Count real files under root, skipping DEFAULT_IGNORES (node_modules etc. —
- *  they never sync so they shouldn't disqualify the folder) and never
- *  following symlinks. Stops at limit+1: callers only need "over or not".
- *
- *  Bounded THREE ways so it can never hang the main process: file count, plus
- *  recursion depth (MAX_DEPTH) and wall-clock time (WALK_BUDGET_MS). WHY the
- *  depth + time caps are load-bearing, not belt-and-suspenders: e.isSymbolicLink()
- *  does NOT detect NTFS junctions — a junction reports isDirectory() === true —
- *  so a junction CYCLE that contains no files would recurse forever (the
- *  file-count limit never trips because it never finds a file to count). On
- *  either cap we return the over-limit signal (limit + 1), NOT the partial
- *  count: a 100-deep tree, or a walk we couldn't finish in 2s, is either
- *  pathological or a cycle, and the honest answer is "too big/weird to
- *  live-sync" — treating it as "fine, N files" would let a monster tree (or an
- *  endless junction loop) through the guardrail. */
-//
-// ASYNC (2026-09-24, main-blocking-calls B6): the walk used to be readdirSync,
-// which by design could hold the Electron main thread — every window — for the
-// full 2 s budget on a big folder. Awaiting each readdir lets other windows keep
-// drawing while the dialog waits. Still sequential (one readdir in flight) so
-// the count, the early stop and the caps behave exactly as before.
+/** Count real files under root, skipping DEFAULT_IGNORES and symlinks; stops at limit+1.
+ *  Depth and time caps matter: isSymbolicLink() misses NTFS junctions, so an empty junction
+ *  cycle would never hit the file count. Hitting either cap returns limit+1 (refuse). */
+// Async so a big folder doesn't freeze every window.
 export async function countFilesBounded(root: string, limit: number): Promise<number> {
   let count = 0;
   let over = false;
   const deadline = Date.now() + WALK_BUDGET_MS;
   const walk = async (dir: string, rel: string, depth: number): Promise<boolean> => {
-    // Depth/time exhaustion => treat the whole walk as over-limit (see fn doc).
+    // Depth/time exhaustion counts as over-limit.
     if (depth > MAX_DEPTH || Date.now() > deadline) { over = true; return false; }
     let entries: fs.Dirent[];
-    // An unreadable directory yields no files here. If the ROOT itself is
-    // unreadable, the count is 0 and the import proceeds past this guard — it
-    // then fails at MOVE time with the OS error instead. Accepted trade-off:
-    // the pre-flight isn't authoritative (see the module header TOCTOU note).
+    // An unreadable directory counts 0; the move then fails with the OS error.
     try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return true; }
     for (const e of entries) {
       const childRel = rel ? `${rel}/${e.name}` : e.name;
       if (e.isSymbolicLink()) continue;
       if (e.isDirectory()) {
-        // isIgnoredPath matches directory patterns like 'node_modules/' against
-        // a path SEGMENT, so pass the bare relative path (no trailing slash) —
-        // guards.ts splits on separators and checks each segment.
+        // isIgnoredPath checks path segments: pass the bare relative path.
         if (isIgnoredPath(childRel)) continue;
         if (!(await walk(path.join(dir, e.name), childRel, depth + 1))) return false;
       } else if (e.isFile()) {
@@ -124,16 +86,13 @@ export async function checkImport(opts: ImportCheckOpts): Promise<string | null>
 
   const srcCanon = canonicalize(sourcePath, null);
   const ycCanon = canonicalize(youcodedRoot, null);
-  // Moving a folder that's already inside ~/YouCoded is a no-op at best; moving
-  // one that CONTAINS ~/YouCoded would recursively move the destination into
-  // itself. Both are refused up front.
+  // Refuse a folder already inside ~/YouCoded, or one containing it (it would move into itself).
   if (isUnder(srcCanon, ycCanon)) return 'This folder is already inside your YouCoded folder';
   if (isUnder(ycCanon, srcCanon)) return "This folder contains your YouCoded folder, so it can't be moved inside it";
 
   if (await pathExists(path.join(projectsRoot, name))) return 'A project with that name already exists';
 
-  // A live session with its cwd inside the source would break mid-move (its
-  // working dir vanishes). Refuse and let the user close it first.
+  // A live session's working folder must not vanish.
   for (const cwd of liveCwds) {
     if (isUnder(canonicalize(cwd, null), srcCanon)) {
       return 'A session is currently open in this folder — close it first, then try again';
@@ -157,39 +116,25 @@ export interface ImportOpts extends ImportCheckOpts {
   claudeDir?: string;
 }
 
-/** Move src → dest. rename when possible; EXDEV (another drive) falls back to
- *  copy-then-delete — still MOVE semantics per spec §3 (a surviving copy at
- *  the old path silently forks the user's work), so a failed source delete is
- *  surfaced as a warning, never ignored. Returns warnings; throws with a
- *  user-facing message on a blocked move (Windows EBUSY/EPERM when another
- *  process holds the folder). */
+/** Move src → dest: rename, or copy-then-delete across drives. Still a MOVE (a surviving copy
+ *  forks the user's work), so a failed source delete is a warning. Throws a user-facing
+ *  message on a blocked move. */
 async function moveFolder(src: string, dest: string): Promise<string[]> {
   try {
     await fs.promises.rename(src, dest);
     return [];
   } catch (e: any) {
     if (e?.code === 'EXDEV') {
-      // Re-check dest existence: rename(2) reports EXDEV from the filesystem
-      // comparison BEFORE it ever looks at dest, so a dest created in the
-      // checkImport→move window (the sync engine materializing a same-named
-      // project from another device, or the dev + built app both running)
-      // would be silently MERGED into by cpSync — and then DELETED by the
-      // failure cleanup below. Refuse instead: never touch a folder this
-      // import didn't create.
+      // rename reports EXDEV before looking at dest, so a dest created meanwhile would be
+      // merged into and then DELETED by the cleanup below. Never touch one we didn't create.
       if (await pathExists(dest)) throw new Error('A project with that name already exists');
       try {
-        // WHY async: a cross-drive copy is a full-tree copy of however big the
-        // folder is — synchronously that froze every window until it finished.
-        // Same options as the old cpSync (recursive; symlinks copied as links).
-        // WHY verbatimSymlinks: without it Node rewrites a relative link target
-        // (../a.txt) into an absolute path inside the SOURCE folder, which is
-        // deleted right after — leaving every relative link dangling.
+        // Async: a full-tree copy. verbatimSymlinks: otherwise relative links are rewritten
+        // to point into the source, which is deleted next.
         await fs.promises.cp(src, dest, { recursive: true, verbatimSymlinks: true });
       } catch {
-        // A half-copied dest would shadow checkImport's name guard ("A project
-        // with that name already exists") on EVERY retry, permanently blocking
-        // the import. The source is untouched (the source delete hasn't run yet), so
-        // clean up the partial dest best-effort and tell the user to retry.
+        // Remove the partial copy, or it blocks every retry as "already exists". The source
+        // is untouched.
         try { await fs.promises.rm(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* best-effort */ }
         throw new Error('Copying the folder to its new drive failed partway. Nothing was lost — your folder is still in its original place. Free up space (or close whatever is using the files) and try again.');
       }
@@ -200,9 +145,7 @@ async function moveFolder(src: string, dest: string): Promise<string[]> {
         return [`The folder was copied to its new home, but the original at ${src} could not be fully removed — delete it manually so you don't keep editing the old copy.`];
       }
     }
-    // A dest created BETWEEN checkImport and renameSync (TOCTOU — see module
-    // header) surfaces as EEXIST/ENOTEMPTY; without this branch it fell into
-    // the "another program is using this folder" message, which is wrong.
+    // A dest created since checkImport: not "another program is using this folder".
     if (e?.code === 'EEXIST' || e?.code === 'ENOTEMPTY') {
       throw new Error('A project with that name already exists');
     }
@@ -213,19 +156,15 @@ async function moveFolder(src: string, dest: string): Promise<string[]> {
   }
 }
 
-/** The sidecar rides inside the folder, so after the move it's already at the
- *  new root — but manualIncludes/manualExcludes hold canonical ABSOLUTE paths
- *  (PITFALLS → Artifact Viewer), which still point at the old location.
- *  Rewrite the old-root prefix. */
+/** The sidecar moved with the folder, but manualIncludes/Excludes hold absolute paths: rewrite
+ *  the old-root prefix. */
 async function remapSidecarManualPaths(newRoot: string, oldRoot: string): Promise<void> {
   const cur = await readSidecar(newRoot);
   if (cur === null || 'corrupted' in cur) return;
   const oldCanon = canonicalize(oldRoot, null);
   const newCanon = canonicalize(newRoot, null);
   const remapStr = (p: string) => (isUnder(p, oldCanon) ? newCanon + p.slice(oldCanon.length) : p);
-  // manualExcludes is string[]; manualIncludes is ManualInclude[] — objects
-  // whose .path is the canonical absolute path. Rewrite only the path; the
-  // addedAt/addedBy provenance survives the move untouched.
+  // includes are objects (rewrite .path only); excludes are strings.
   const remapInclude = (inc: ManualInclude): ManualInclude => ({ ...inc, path: remapStr(inc.path) });
   const nextIncludes = cur.manualIncludes.map(remapInclude);
   const nextExcludes = cur.manualExcludes.map(remapStr);
@@ -236,24 +175,16 @@ async function remapSidecarManualPaths(newRoot: string, oldRoot: string): Promis
   cur.manualExcludes = nextExcludes;
   cur.updatedAt = new Date().toISOString();
   const res = await writeSidecar(newRoot, expected, cur);
-  // Every remap failure must surface as a warning (this module's contract) —
-  // a silently-dropped CAS miss would lose the rewrite invisibly. The
-  // orchestrator's catch converts this throw into the user-facing warning.
+  // A lost CAS must surface: the caller turns this into a warning.
   if (!res.committed) throw new Error('sidecar-cas-miss');
 }
 
-/** CC's transcript dirs are keyed by a slug DERIVED from the cwd
- *  (~/.claude/projects/<slug>/), not stored — so a move silently orphans every
- *  past conversation unless the dir is renamed to the new path's slug. When
- *  the new slug dir already exists (rare), merge file-by-file, never clobber. */
+/** CC keys transcript dirs by a slug of the cwd, so rename it or past conversations are
+ *  orphaned. If the new slug dir exists, merge without clobbering. */
 async function remapTranscriptDir(oldPath: string, newPath: string, claudeDir: string, resolvedOldPath?: string): Promise<void> {
   const projectsDir = path.join(claudeDir, 'projects');
-  // CC slugs realpath(cwd) (see slug-encoding.ts fixture "symlink resolves to
-  // realpath"). Resolve the same way, falling back exactly as CC's Px() does,
-  // so a symlinked project folder finds CC's real directory. fs.promises.realpath
-  // is the libuv (native) realpath — the async twin of realpathSync.native.
-  // WHY: the old folder is already gone by now, so realpath(oldPath) would always
-  // fail; use the real path the caller resolved BEFORE the move.
+  // CC slugs realpath(cwd). The old folder is already gone, so use the real path the caller
+  // resolved BEFORE the move.
   let resolvedOld: string;
   if (resolvedOldPath) resolvedOld = resolvedOldPath;
   else { try { resolvedOld = await fs.promises.realpath(oldPath); } catch { resolvedOld = oldPath; } }
@@ -274,34 +205,25 @@ async function remapTranscriptDir(oldPath: string, newPath: string, claudeDir: s
   try { await fs.promises.rmdir(oldDir); } catch { /* leftovers (all-duplicate names) — harmless */ }
 }
 
-/** Destinations an import in THIS process is currently checking or moving
- *  into (lowercased) — see the claim in importProjectFolder. */
+/** Destinations (lowercased) an import in this process is moving into. */
 const inFlightImports = new Set<string>();
 
-/** Guards → move → best-effort remaps. Remap failures become warnings, not
- *  errors: the folder has already moved, and each store degrades gracefully
- *  (spec §3) — e.g. a missed index remap only means artifact history restarts. */
+/** Guards → move → best-effort remaps. Remap failures are warnings: the folder already moved. */
 export async function importProjectFolder(opts: ImportOpts): Promise<ImportResult> {
   const claudeDir = opts.claudeDir ?? path.join(os.homedir(), '.claude');
   const dest = path.join(opts.projectsRoot, opts.name);
-  // WHY this claim: when check + move were synchronous, two imports in this
-  // process could never interleave, so the second always saw the first's
-  // folder and got "already exists". Now that both await, two imports to the
-  // same name (a double-submit, or the desktop + a remote client) could both
-  // pass the check — and on Linux/macOS rename() silently REPLACES an empty
-  // destination folder. Claim the name for the whole check→move span instead.
-  // Keyed lowercased: the sync identity is case-insensitive (repoNameForSpace).
+  // Claim the name across check→move: two imports could both pass the check, and rename()
+  // silently REPLACES an empty destination on Linux/macOS. Lowercased, like the sync identity.
   const claim = dest.toLowerCase();
   if (inFlightImports.has(claim)) return { ok: false, error: 'A folder is already being imported under that name. Wait for it to finish, then try again.' };
   inFlightImports.add(claim);
   let warnings: string[];
-  // WHY: CC slugged the REAL path of the old folder; it must be resolved before
-  // moveFolder removes it, or a symlinked parent gives a different slug.
+  // Resolved before the move, or a symlinked parent yields a different slug.
   let resolvedSource: string | undefined;
   try {
     const err = await checkImport(opts);
     if (err) return { ok: false, error: err };
-    try { resolvedSource = await fs.promises.realpath(opts.sourcePath); } catch { /* benign: an unresolvable path falls back to the raw path, as before this fix */ }
+    try { resolvedSource = await fs.promises.realpath(opts.sourcePath); } catch { /* benign: an unresolvable path falls back to the raw path */ }
     try {
       warnings = await moveFolder(opts.sourcePath, dest);
     } catch (e: any) {

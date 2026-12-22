@@ -1,68 +1,34 @@
-// Lease client. Owns the per-held-session heartbeat renew
-// timers, the acquire/release/query/takeover operations, and a best-effort
-// lease-FILE fallback so a device can still answer "who holds this session?"
-// while the SyncHub is transiently disconnected.
-//
-// Design notes (why this shape):
-//   - The HUB is the source of truth. The lease file at
-//     Personal/Leases/<sessionId>.json is a best-effort mirror consulted ONLY
-//     when the hub returns null (down). It uses the same 300s stale rule via the
-//     LOCAL clock — good enough because a wrong file answer just means one extra
-//     query round-trip, never data loss.
-//   - NEVER block the caller and NEVER throw from a fire-and-forget path. A hub
-//     request that returns null (disconnected) is treated as an optimistic local
-//     hold rather than a failure — sync must degrade gracefully, never wedge.
-//   - Every timer is unref()'d so a lingering renew timer can't keep the Electron
-//     main process alive on quit; all fs ops are try/caught (best-effort).
-// WHY default import (review round 1): a namespace import (`import * as fs`)
-// produces properties vitest's `vi.spyOn` cannot intercept from an outside
-// test file spying on the mutable default-exported `fs` object — proven by
-// swapping a write to `fs.writeFileSync` here and watching the test-file spy
-// on `fs.writeFileSync` fail to see it. `conversation-store.ts` (spied on
-// successfully by its own test) already uses this same default-import form.
+// Lease client: renew timers, acquire/release/query/takeover, and a lease-file fallback for
+// answering "who holds this session?" while the SyncHub is disconnected.
+// The hub is the source of truth; the file is consulted only when the hub returns null.
+// Never block or throw on a fire-and-forget path: a null hub reply is an optimistic local hold.
+// WHY default `fs` import: vi.spyOn cannot intercept a namespace import's properties.
 import fs from 'fs';
 import * as path from 'path';
 import type { LeaseResult } from '../sync-hub-socket';
 
-// Match the worker's contract: 300s lease expiry, 30s heartbeat.
+// Match the worker's lease expiry and heartbeat.
 const LEASE_TTL_MS = 300_000;
 const RENEW_MS = 30_000;
 
 export interface LeaseClientOpts {
   deviceId: string;
   deviceName: string;
-  // Returns the DIRECTORY that holds lease files, or null when it can't be
-  // resolved (=> skip all file ops).
-  //
-  // This MUST resolve outside any sync space. It used to be
-  // `<personalRoot>/Leases`, which meant every 30s renew was a file change the
-  // sync watcher committed to git: 93% of all file-changes in the real Personal
-  // repo were lease renews, 30k commits / 673 MB, and the resulting bloat pushed
-  // catch-up syncs past GIT_TIMEOUT so a device that fell behind could never
-  // recover (2026-07-30). Ephemeral heartbeat state does not belong in a
-  // permanent versioned store — the hub is the source of truth for leases.
+  // The directory holding lease files, or null to skip file ops. It MUST be outside any sync space:
+  // a renew every 30s inside one bloats the git history until catch-up syncs time out.
   leaseDir: () => string | null;
-  // Injected transport (the SyncHub socket's request()). Resolves a LeaseResult,
-  // or null when the hub is disconnected / timed out — never rejects.
+  // Resolves null when the hub is disconnected or timed out; never rejects.
   hubRequest: (op: string, sessionId: string, deviceId: string, transferNonce?: string) => Promise<LeaseResult | null>;
-  // Upward callback the caller (Task 8 service) supplies to trigger holder-side
-  // teardown (interrupt -> mirror -> release -> destroy). `from` is OPTIONAL — a
-  // deliberate deviation from the plan's non-optional shape: renew-failure
-  // teardowns attribute the takeover from the reply's holder when the hub
-  // reports one, but a race where the holder is unknown still has no `from`.
+  // Triggers holder-side teardown. `from` is absent when a renew failure names no holder.
   onTakeoverRequest: (sessionId: string, from?: { deviceId: string; device: string }, transferNonce?: string) => void;
 }
 
 export interface LeaseQueryResult {
   held: boolean;
   device?: string;
-  // The per-install device id of the holder (NOT the label). `self` is derived
-  // from it — a caller MUST NOT infer self-identity from `device` (the hostname
-  // label), which collides when two installs share a hostname (the dev instance
-  // + built app, or two same-hostname machines). deviceId is unique per install.
+  // Holder's per-install id. Never infer self from `device`: two installs can share a hostname.
   deviceId?: string;
-  // True when the holder is THIS install (holder deviceId === our deviceId). This
-  // is the correct "is it me?" signal — see deviceId above for why the label isn't.
+  // Holder is this install.
   self?: boolean;
   expiresAt?: number;
   source: 'hub' | 'file' | 'none';
@@ -73,9 +39,7 @@ export interface LeaseClient {
   release(sessionId: string): Promise<void>;
   query(sessionId: string): Promise<LeaseQueryResult>;
   takeover(sessionId: string, transferNonce?: string): Promise<LeaseResult | null>;
-  // Inbound: the service calls this when the hub delivers a takeover-request
-  // lease-event. Filtered HERE because the client is the only thing that knows
-  // which sessions THIS device holds.
+  // Filtered here: only the client knows which sessions this device holds.
   handleTakeoverRequest(sessionId: string, from?: { deviceId: string; device: string }, transferNonce?: string, senderDeviceId?: string | null): void;
   isHeld(sessionId: string): boolean;
   destroy(): void;
@@ -83,28 +47,19 @@ export interface LeaseClient {
 
 interface LeaseFileContent { deviceId: string; device: string; expiresAt: number }
 
-/** Parse a lease file, or null when it is missing/malformed/not a lease. */
-function tryParseLease(file: string): LeaseFileContent | null {
+/** A lease file's content, or null when it is malformed or not a lease. */
+function parseLease(text: string): LeaseFileContent | null {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const parsed = JSON.parse(text);
     if (parsed && typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)) {
       return { deviceId: String(parsed.deviceId ?? ''), device: String(parsed.device ?? ''), expiresAt: parsed.expiresAt };
     }
-  } catch { /* missing / malformed */ }
+  } catch { /* benign: a malformed file means no lease */ }
   return null;
 }
 
-/** Delete expired (and unparseable) lease files from the ACTIVE lease dir.
- *  Returns how many were removed.
- *
- *  WHY: nothing else ever deleted these. deleteLeaseFile only runs on a clean
- *  release, so every crash, force-quit or killed session leaked a file forever —
- *  59 of 60 lease files on the machine that surfaced this bug were long expired.
- *  An unparseable file is removed too: readLeaseFile treats it as "no lease", so
- *  it can never expire out on its own.
- *
- *  Only touches `*.json` REGULAR files (dirent.isFile() does not follow symlinks)
- *  and never recurses. */
+/** Delete expired or unparseable lease files; returns how many. Crashes leak them otherwise.
+ *  Regular `*.json` files only (no symlinks), never recursive. */
 export function sweepExpiredLeases(dir: string): number {
   let removed = 0;
   let entries: fs.Dirent[];
@@ -113,7 +68,8 @@ export function sweepExpiredLeases(dir: string): number {
   for (const e of entries) {
     if (!e.isFile() || !e.name.endsWith('.json')) continue;
     const file = path.join(dir, e.name);
-    const lease = tryParseLease(file);
+    let lease: LeaseFileContent | null = null;
+    try { lease = parseLease(fs.readFileSync(file, 'utf8')); } catch { /* benign: unreadable is swept like a malformed one */ }
     if (lease && lease.expiresAt > Date.now()) continue; // still live
     try { fs.rmSync(file, { force: true }); removed++; } catch { /* best-effort */ }
   }
@@ -121,52 +77,24 @@ export function sweepExpiredLeases(dir: string): number {
 }
 
 export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
-  // sessionId -> renew timer. Membership IS "this device holds the lease".
+  // sessionId -> renew timer. Membership means "this device holds the lease".
   const held = new Map<string, NodeJS.Timeout>();
-  // A takeover can arrive after the hub granted, but before acquire's reply.
-  // Forward it to admission too; it owns cancellation/cleanup of the opening.
+  // A takeover can arrive after the hub granted but before acquire's reply.
   const acquiring = new Map<string, number>();
-  // sessionId -> monotonically-increasing generation. Bumped on every acquire /
-  // fresh renew loop. A renew tick captures the gen it was scheduled under and
-  // bails if the current gen has moved on — this is what makes a re-acquire
-  // genuinely idempotent even if a PRIOR tick for the same session is still
-  // awaiting hubRequest (its resumed schedule() would otherwise leak a second
-  // heartbeat loop, double-renewing).
+  // Loop generation per session: a tick from an older loop bails, so re-acquire never double-renews.
   const gen = new Map<string, number>();
-  // WHY (2026-09-16, sync.md): acquire() awaits the hub, and a release() that
-  // runs during that await — open a conversation and close it within a second —
-  // used to be undone the moment the reply landed: acquire() re-held the session
-  // and re-armed the 30 s heartbeat, so the app kept telling other devices the
-  // conversation was in use until restart. The renew path already re-checks
-  // `held` after every await; acquire could not, because it is the call that
-  // SETS `held`. A per-session release counter, read before and after the
-  // await, is what tells a late reply that the caller has moved on.
+  // WHY: release() during acquire()'s hub await must win, or the late reply re-holds the session and
+  // heartbeats it forever. Read before and after the await.
   const releaseSeq = new Map<string, number>();
-  // WHY (2026-09-16, found with YOUCODED_LEASE_DEBUG under load): a renew write
-  // is fire-and-forget, so it can still be queued behind a slow disk op when
-  // destroy() runs — and then write the lease file AFTER teardown, re-claiming
-  // on disk a session this client has let go. In the test suite it landed in the
-  // next test's folder after that test's delete (19 of 30 runs crossed over
-  // locally; on CI it landed late enough to fail). A destroyed client writes
-  // nothing more; deletes still run, since they only ever remove a claim.
+  // WHY: a queued fire-and-forget write must not re-create a lease file after destroy(). Deletes
+  // still run.
   let destroyed = false;
 
-  // ---- lease-file helpers (all best-effort, all try/caught, all OFF the event loop) ----
-  //
-  // WHY async: on 2026-09-08 the whole app froze for 6+ minutes right after a
-  // `[lease] acquire` log line. writeLeaseFile used fs.mkdirSync/writeFileSync —
-  // the only blocking calls in a module whose contract is "never block". A disk
-  // stall inside a blocking write halts every timer and every IPC handler in the
-  // main process at once. fs.promises moves the wait onto libuv's threadpool.
-  //
-  // WHY a per-session chain: sync calls were implicitly ordered. Now
-  // acquire()'s write and release()'s delete could race, and a delete that
-  // finishes before the write would resurrect the lease file. Each session's
-  // file ops run strictly one after another.
+  // ---- lease-file helpers (best-effort) ----
+  // WHY async: a disk stall in a sync write froze the whole app.
+  // WHY a per-session chain: a delete finishing before an earlier write would resurrect the file.
   const fileChain = new Map<string, Promise<void>>();
-  // WHY env-gated logging: CI runs on 2026-09-16 showed a lease file present after
-  // its delete resolved, with no writer in sight. These lines are how the writer
-  // was found. Off unless YOUCODED_LEASE_DEBUG is set; never on for users.
+  // Writer tracing, off unless YOUCODED_LEASE_DEBUG is set.
   const debugTag = process.env.YOUCODED_LEASE_DEBUG ? `client-${Math.random().toString(36).slice(2, 6)}` : null;
   function enqueueFileOp(sessionId: string, op: () => Promise<void>): Promise<void> {
     const prev = fileChain.get(sessionId) ?? Promise.resolve();
@@ -183,19 +111,18 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
       : op;
     const next = prev.then(traced, traced).catch(() => { /* best-effort */ });
     fileChain.set(sessionId, next);
-    // Drop the entry once this op is the last one, so the map cannot grow forever.
+    // Drop the entry after the last op so the map cannot grow forever.
     void next.finally(() => { if (fileChain.get(sessionId) === next) fileChain.delete(sessionId); });
     return next;
   }
 
   function leaseFile(sessionId: string): string | null {
     const dir = opts.leaseDir();
-    if (!dir) return null; // dir unavailable — hub is the primary path anyway
+    if (!dir) return null;
     return path.join(dir, `${sessionId}.json`);
   }
 
-  // The raw write, no queue position of its own — callers place it in the chain
-  // (writeLeaseFile below, or a reserved slot — see reserveFileSlot's WHY).
+  // The raw write; callers place it in the chain.
   async function writeLeaseFileBody(sessionId: string, expiresAt: number): Promise<void> {
     if (destroyed) return;
     const file = leaseFile(sessionId);
@@ -211,16 +138,9 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
     return enqueueFileOp(sessionId, () => writeLeaseFileBody(sessionId, expiresAt));
   }
 
-  // INVARIANT: a session's queue position is claimed at CALL time, before any
-  // await — never at "value known" time. enqueueFileOp orders ops by when they
-  // are ENQUEUED, and acquire() can't know whether/what to write until the hub
-  // round-trip resolves, so a naive `writeLeaseFile(...)` call placed after
-  // that await would enqueue LATE. A release() fired in the same tick with no
-  // await between calls deleteLeaseFile synchronously, before any await, so
-  // its delete would otherwise win the queue position and run BEFORE the write
-  // it was logically supposed to follow — the file would end up WRITTEN, not
-  // gone. Reserving a slot synchronously, before the hub call, makes queue
-  // order match call order regardless of how long the hub takes to answer.
+  // A session's queue position must be claimed at call time, before any await. acquire() writes only
+  // after the hub replies, so without a reserved slot a release() fired meanwhile would delete first
+  // and the write would then resurrect the file.
   function reserveFileSlot(sessionId: string): { settle: (op: (() => Promise<void>) | null) => void; done: Promise<void> } {
     let settle!: (op: (() => Promise<void>) | null) => void;
     const opPromise = new Promise<(() => Promise<void>) | null>((resolve) => { settle = resolve; });
@@ -243,46 +163,34 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
   async function readLeaseFile(sessionId: string): Promise<LeaseFileContent | null> {
     const file = leaseFile(sessionId);
     if (!file) return null;
-    try {
-      const parsed = JSON.parse(await fs.promises.readFile(file, 'utf8'));
-      if (parsed && typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)) {
-        return { deviceId: String(parsed.deviceId ?? ''), device: String(parsed.device ?? ''), expiresAt: parsed.expiresAt };
-      }
-      return null;
-    } catch { return null; } // missing / malformed -> treat as no lease
+    try { return parseLease(await fs.promises.readFile(file, 'utf8')); }
+    catch { return null; } // missing -> no lease
   }
 
   // ---- renew timer ----
 
-  // Clears the renew TIMER only — it does NOT remove `held`/`gen` membership.
-  // Callers must pair it with `held.delete(sessionId)` (and let the gen bump on
-  // the next acquire) to fully release the session.
+  // Clears the timer only; callers also delete `held` to release the session.
   function stopTimer(sessionId: string): void {
     const t = held.get(sessionId);
     if (t) clearTimeout(t);
   }
 
   function startRenewTimer(sessionId: string): void {
-    // Bump the generation so any in-flight tick from a prior loop becomes a
-    // no-op when it resumes. `myGen` is captured by this loop's schedule/tick.
+    // A tick from a prior loop becomes a no-op.
     const myGen = (gen.get(sessionId) ?? 0) + 1;
     gen.set(sessionId, myGen);
 
-    // Self-rescheduling setTimeout (not setInterval) so an async renew that runs
-    // long can't stack overlapping renews. Each tick reschedules itself.
+    // setTimeout, not setInterval, so a slow renew cannot overlap the next.
     const schedule = () => {
       const timer = setTimeout(() => { void renewTick(sessionId); }, RENEW_MS);
-      timer.unref?.(); // don't keep the Electron main process alive just for a renew
+      timer.unref?.(); // never keep the main process alive just for a renew
       held.set(sessionId, timer);
     };
 
     async function renewTick(sessionId: string): Promise<void> {
-      // The whole body is wrapped so an unexpected throw in a timer callback can
-      // never become a fatal unhandled rejection in Electron main.
+      // Wrapped so a timer callback never becomes a fatal unhandled rejection.
       try {
-        // Stale-generation guard: a re-acquire (or fresh renew loop) since this
-        // tick was scheduled means we're an orphaned loop — bail silently so we
-        // never leak a second heartbeat that double-renews.
+        // Orphaned loop: bail so there is never a second heartbeat.
         if (gen.get(sessionId) !== myGen) return;
         if (!held.has(sessionId)) return; // released/destroyed between scheduling and firing
         const r = await opts.hubRequest('renew', sessionId, opts.deviceId);
@@ -290,20 +198,13 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
         if (!held.has(sessionId)) return; // released while the renew was in flight
 
         if (r && !r.ok) {
-          // A failed renew has TWO distinct causes and only one is a takeover:
-          //   holder present (≠ us) → another device force-acquired it (spec §3
-          //     step 5). Tear down and attribute the takeover to that device.
-          //   holder null → the lease lazily EXPIRED server-side because our
-          //     heartbeat was suspended past the 300s TTL (system sleep, screen
-          //     lock, OS throttling an idle process) and NOBODY has taken it.
-          //     That's a lapse, not a takeover — re-acquire in place. Treating
-          //     it as a takeover showed a spurious "session was taken over on
-          //     another device" on idle sessions (2026-07-16).
+          // Holder is another device: a real takeover. No holder: the lease merely expired while we
+          // were suspended (sleep, throttling), so re-acquire instead of reporting a takeover.
           const holder = r.holder;
           if (holder && holder.deviceId && holder.deviceId !== opts.deviceId) {
             stopTimer(sessionId);
             held.delete(sessionId);
-            void deleteLeaseFile(sessionId); // fire-and-forget: best-effort, already try/caught in the chain
+            void deleteLeaseFile(sessionId);
             opts.onTakeoverRequest(sessionId, { deviceId: holder.deviceId, device: holder.device });
             return;
           }
@@ -312,11 +213,10 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
           if (gen.get(sessionId) !== myGen) return; // superseded while re-acquiring
           if (!held.has(sessionId)) return; // released while re-acquiring
           if (re && !re.ok) {
-            // Raced: another device claimed the lapsed lease between the expiry
-            // and our re-acquire. Genuine loss — tear down with attribution.
+            // Another device claimed the lapsed lease first: a genuine loss.
             stopTimer(sessionId);
             held.delete(sessionId);
-            void deleteLeaseFile(sessionId); // fire-and-forget: best-effort, already try/caught in the chain
+            void deleteLeaseFile(sessionId);
             const h = re.holder;
             opts.onTakeoverRequest(
               sessionId,
@@ -326,28 +226,21 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
             );
             return;
           }
-          // Re-acquired (re.ok), or hub went down mid-recovery (re === null) —
-          // on the null path we hold optimistically, same never-block rule as
-          // the transient-null branch below.
-          void writeLeaseFile(sessionId, re?.holder?.expiresAt ?? Date.now() + LEASE_TTL_MS); // fire-and-forget: renew tick, already try/caught in the chain
+          // Re-acquired, or hub went down mid-recovery (hold optimistically).
+          void writeLeaseFile(sessionId, re?.holder?.expiresAt ?? Date.now() + LEASE_TTL_MS);
           schedule();
           return;
         }
 
         if (r && r.ok) {
-          // Still ours — extend the file fallback with the hub's fresh deadline.
-          void writeLeaseFile(sessionId, r.holder?.expiresAt ?? Date.now() + LEASE_TTL_MS); // fire-and-forget
+          void writeLeaseFile(sessionId, r.holder?.expiresAt ?? Date.now() + LEASE_TTL_MS);
         } else {
-          // r === null: hub transiently disconnected. Do NOT drop the lease on a
-          // blip — keep renewing and keep the file fallback fresh with a local
-          // deadline (never-block / tolerate transient hub loss).
-          void writeLeaseFile(sessionId, Date.now() + LEASE_TTL_MS); // fire-and-forget
+          // Hub blip: keep the lease and refresh the file with a local deadline.
+          void writeLeaseFile(sessionId, Date.now() + LEASE_TTL_MS);
         }
-        schedule(); // reschedule the next heartbeat only if we still hold it
+        schedule();
       } catch {
-        // Swallow — a renew failure must never crash main. Reschedule so a one-off
-        // error doesn't silently kill the heartbeat, but only if we're still the
-        // live loop (gen unchanged) and still hold the session.
+        // Never crash main, and keep the heartbeat if this loop is still live.
         if (gen.get(sessionId) === myGen && held.has(sessionId)) schedule();
       }
     }
@@ -359,66 +252,41 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
 
   return {
     async acquire(sessionId) {
-      // Reserve this call's place in the file-op chain BEFORE the hub round-trip
-      // — see reserveFileSlot's WHY. Must happen before ANY await in this
-      // function, so a release() fired back-to-back (no await between) can
-      // never enqueue its delete ahead of this write.
+      // Claim the file-op slot before ANY await, so a back-to-back release() cannot delete first.
       const slot = reserveFileSlot(sessionId);
       acquiring.set(sessionId, (acquiring.get(sessionId) ?? 0) + 1);
 
-      // WHY try/finally: the reserved slot blocks every LATER file op for this
-      // session until it is settled. If anything between here and the settle
-      // below threw, that session's queue would hang forever — a later release()
-      // would await its delete and never reach the hub. The finally always
-      // settles; settle is a promise resolver, so when the write was already
-      // handed over this second call is a no-op, and otherwise it releases the
-      // slot with no write.
+      // WHY try/finally: an unsettled slot would hang every later file op for this session, including
+      // release(). A second settle is a no-op.
       try {
         const releasesBefore = releaseSeq.get(sessionId) ?? 0;
         let res: LeaseResult | null = null;
         try { res = await opts.hubRequest('acquire', sessionId, opts.deviceId); }
-        catch { res = null; } // never throw from acquire
+        catch { res = null; }
 
         if ((releaseSeq.get(sessionId) ?? 0) !== releasesBefore) {
-          // Released while the hub was thinking. Hold nothing, write nothing,
-          // and — because the hub may have granted the lease AFTER it processed
-          // that release — tell it once more, best-effort, that we do not want
-          // it. A cancelled claim is a denial, not a successful grant that a
-          // caller could accidentally use to launch a writer.
+          // Released while the hub was thinking. The hub may have granted after processing that
+          // release, so release again, and report a denial so no caller launches a writer.
           void opts.hubRequest('release', sessionId, opts.deviceId).catch(() => { /* best-effort */ });
           return { ok: false, op: 'acquire', sessionId, holder: null };
         }
 
         if (res && !res.ok) {
-          // Someone else holds it. Don't start a timer, don't write a file — the
-          // caller inspects res.holder to decide whether to request a takeover.
-          // The finally below releases our reserved slot — no write.
+          // Held elsewhere: the caller inspects res.holder.
           return res;
         }
 
-        // res.ok OR res === null (hub down). On the disconnected path we hold
-        // OPTIMISTICALLY: sync must never block on the hub, so we take a local hold
-        // and let the next renew reconcile once the hub is back.
+        // Granted, or hub down (hold optimistically; the next renew reconciles).
         const expiresAt = res?.holder?.expiresAt ?? Date.now() + LEASE_TTL_MS;
-        // Genuinely idempotent re-acquire: stopTimer clears the old timer, and
-        // startRenewTimer bumps the generation so any PRIOR renew tick still
-        // awaiting hubRequest becomes a no-op when it resumes (no leaked 2nd loop).
+        // Re-acquire is idempotent: the generation bump retires any in-flight tick.
         stopTimer(sessionId);
         held.delete(sessionId);
         slot.settle(() => writeLeaseFileBody(sessionId, expiresAt));
-        // WHY start the timer BEFORE awaiting the write (review round 1): if the
-        // disk stalls inside writeLeaseFileBody, the heartbeat must still fire on
-        // schedule — otherwise the hub lease lapses at 300s while the session is
-        // genuinely live and held. startRenewTimer only touches in-memory state
-        // (`held`/`gen`) and arms a setTimeout; it does no I/O of its own.
+        // WHY timer before awaiting the write: a stalled disk must not let the hub lease lapse.
         startRenewTimer(sessionId);
-        // Still awaited: the existing "writes the lease file" test and the
-        // hub-down fallback both assert the file exists right after acquire()
-        // resolves — awaiting a promise here does not block the event loop, only
-        // the caller.
+        // Callers and tests expect the file to exist once acquire() resolves.
         await slot.done;
-        // WHY: an optimistic local hold is not a confirmed hub grant. Keep null
-        // distinguishable for admission; callers may still open while offline.
+        // null stays distinguishable from a confirmed grant for admission.
         return res;
       } finally {
         slot.settle(null);
@@ -429,14 +297,10 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
     },
 
     async release(sessionId) {
-      // Stop local state FIRST so a late renew can't re-arm anything, then tell
-      // the hub best-effort. Release must never throw. Awaited so the existing
-      // test ("file is gone after `await release()`") stays true, and so a
-      // caller that awaits release() before re-acquiring never races its own
-      // delete against a later write.
+      // Local state first so a late renew cannot re-arm; never throws.
       stopTimer(sessionId);
       held.delete(sessionId);
-      releaseSeq.set(sessionId, (releaseSeq.get(sessionId) ?? 0) + 1); // see releaseSeq's WHY
+      releaseSeq.set(sessionId, (releaseSeq.get(sessionId) ?? 0) + 1);
       await deleteLeaseFile(sessionId);
       try { await opts.hubRequest('release', sessionId, opts.deviceId); } catch { /* best-effort */ }
     },
@@ -447,8 +311,7 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
       catch { r = null; }
 
       if (r !== null) {
-        // Hub answered — authoritative. `self` keys on the per-install deviceId,
-        // never the hostname label (which collides across installs).
+        // Authoritative. `self` keys on deviceId, never the hostname label.
         if (r.holder) return {
           held: true,
           device: r.holder.device,
@@ -460,8 +323,7 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
         return { held: false, self: false, source: 'hub' };
       }
 
-      // Hub down — consult the file fallback with the 300s stale rule (local clock).
-      // The lease file stores the holder's deviceId too, so self keys on it here as well.
+      // Hub down: file fallback, judged by the local clock.
       const file = await readLeaseFile(sessionId);
       if (file && file.expiresAt > Date.now()) {
         console.log(`[lease] query ${sessionId.slice(0, 8)}: hub down — FILE fallback says held by ${file.deviceId.slice(0, 8)} (a takeover request cannot be delivered in this state)`);
@@ -474,32 +336,27 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
           source: 'file',
         };
       }
-      // Missing or expired file => free.
+      // Missing or expired means free.
       return { held: false, self: false, source: 'none' };
     },
 
     async takeover(sessionId, transferNonce) {
-      // Thin passthrough: the DO relays this as a takeover-request to the current
-      // holder, who answers by releasing. The requester then polls query.
+      // The hub relays this to the holder, who releases; the requester polls query.
       try { return await opts.hubRequest('takeover', sessionId, opts.deviceId, transferNonce); }
       catch { return null; }
     },
 
     handleTakeoverRequest(sessionId, from, transferNonce, senderDeviceId) {
-      // WHY: the Worker resolves sender from its CURRENT lease record. A nonce
-      // for a different holder cannot become evidence at this install; legacy
-      // events without nonce still follow the old teardown path.
+      // WHY: a nonce event counts only when the Worker's current holder is this install; events
+      // without a nonce take the plain teardown path.
       if (transferNonce && (senderDeviceId !== opts.deviceId || from?.deviceId === undefined)) return;
-      // Ignore other conversations, but include our opening attempts: the hub
-      // may already consider us the holder while its grant is still in flight.
+      // Include opening attempts: the hub may already consider us the holder.
       if (!held.has(sessionId) && !acquiring.has(sessionId)) {
         console.log(`[lease] takeover-request for ${sessionId.slice(0, 8)} ignored — not held here (held: ${held.size})`);
         return;
       }
       console.log(`[lease] takeover-request for ${sessionId.slice(0, 8)} accepted — starting holder teardown (from ${from?.deviceId?.slice(0, 8) ?? 'unknown'})`);
-      // The callback is caller-supplied (untrusted) and dispatched synchronously
-      // from the service's hub-event handler — a throw here would propagate to
-      // Electron main. Swallow so a bad handler can never crash the process.
+      // A throwing handler would reach Electron main; swallow it.
       try {
         if (transferNonce === undefined) opts.onTakeoverRequest(sessionId, from);
         else opts.onTakeoverRequest(sessionId, from, transferNonce);

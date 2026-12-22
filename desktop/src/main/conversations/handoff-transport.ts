@@ -1,14 +1,12 @@
 import type { SessionInfo } from '../../shared/types';
 import type { CreateSessionOpts } from '../session-manager';
 import type { createHandoffAttempts } from './handoff-attempt';
-import { validateSyncName } from '../sync-spaces/guards';
+import { safeId } from './handoff-receipt';
 
 type Controller = ReturnType<typeof createHandoffAttempts<SessionInfo, CreateSessionOpts>>;
-const safeId = (v: unknown): v is string =>
-  typeof v === 'string' && v.length > 0 && v.length <= 100 && /^[A-Za-z0-9._-]+$/.test(v) && validateSyncName(v) === null;
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** WHY: Both untrusted transport payloads must pass the same boundary before the shared admission owner is reached. */
+/** WHY: both transports pass untrusted payloads through this one boundary. */
 export function createHandoffTransport(controller: Controller | null) {
   const route = async (owner: string, action: string, payload: unknown) => {
     if (!controller) throw new Error('Handoff attempts are unavailable.');
@@ -55,6 +53,6 @@ function parseCreate(value: unknown, conversationId?: string, provider?: string)
         typeof value.binding.providerId !== 'string' || typeof value.binding.modelId !== 'string' ||
         value.binding.providerId.length > 512 || value.binding.modelId.length > 512)))
     throw new Error('Invalid handoff create parameters.');
-  // WHY: only schema-projected fields reach startup. CWD is re-resolved by the backend after admission.
+  // WHY: only listed fields reach startup; cwd is re-resolved after admission.
   return Object.fromEntries(keys.filter(k => value[k] !== undefined).map(k => [k, value[k]])) as unknown as CreateSessionOpts;
 }
