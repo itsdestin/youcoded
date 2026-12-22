@@ -635,7 +635,7 @@ export interface PageAssistantChat {
   conversationId?: string;
   sessionId?: string;
   live: boolean;
-  provider: 'claude' | 'native';
+  provider: 'claude' | 'native' | 'antigravity';
   cwd: string;
   startedAt: number;
   usedAt: number;
