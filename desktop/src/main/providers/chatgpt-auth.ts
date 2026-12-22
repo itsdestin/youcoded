@@ -438,10 +438,17 @@ export class ChatGptAuth {
     // Phase flag first, so the card does not flash "Not signed in" mid-exchange.
     if (this.round && !this.round.timedOut) return { state: 'waiting' };
     const a = this.account;
-    if (!a || !this.secrets.has(a.secretRef)) return this.expiredByRefusal ? { state: 'signed-out', expired: true } : { state: 'signed-out' };
-    if (!this.onThisRoute(a)) return { state: 'signed-out', reauth: true };
+    if (!a || !this.secrets.has(a.secretRef)) return { state: 'signed-out', ...(this.expiredByRefusal ? { expired: true } : {}), ...this.signInFailure() };
+    if (!this.onThisRoute(a)) return { state: 'signed-out', reauth: true, ...this.signInFailure() };
     if (a.blocked) return { state: 'blocked', email: a.email, reason: a.blocked.reason };
     return { state: 'signed-in', email: a.email, plan: a.plan, usage: this.usageForStatus(), route: this.route };
+  }
+
+  /** How the last browser round failed. Settings and the chat card poll status, not waitForSignIn. */
+  private signInFailure(): { signInFailed?: string } {
+    const o = this.lastOutcome;
+    if (o === 'timed-out') return { signInFailed: 'The sign-in timed out.' };
+    return o && typeof o === 'object' ? { signInFailed: o.error } : {};
   }
 
   /** A row from the other route is kept but never used: it reads as "sign in again". */
@@ -500,6 +507,7 @@ export class ChatGptAuth {
   private async startRound(opts?: { timeoutMs?: number }): Promise<boolean> {
     const generation = this.generation;
     if (this.disposed) return false;
+    this.lastOutcome = null; // an earlier round's failure is not this one's
     // Check the keychain BEFORE opening a browser. Ask the store: a direct Electron probe can keep Linux's
     // "unavailable at startup" after the wallet unlocks.
     if (this.isEncryptionAvailable) {
@@ -592,6 +600,7 @@ export class ChatGptAuth {
   async cancelSignIn(): Promise<boolean> {
     const round = this.round;
     if (!round || round.timedOut) {
+      this.lastOutcome = null;
       if (this.starting) this.generation += 1;
       return true;
     }
@@ -606,6 +615,7 @@ export class ChatGptAuth {
     // Official route: revoke too. Read BEFORE the secret is deleted; best-effort, never blocks sign-out.
     const revoke = await this.revocationFor().catch(() => null);
     this.expiredByRefusal = false; // deliberate, not an expiry
+    this.lastOutcome = null;
     const cleared = this.clearAccount();
     // Observe deletion failures even while the callback listener is closing.
     void cleared.catch(() => undefined);

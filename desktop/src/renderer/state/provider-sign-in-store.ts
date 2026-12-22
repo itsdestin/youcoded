@@ -107,7 +107,8 @@ async function readOutcome(provider: SignInProvider, api: any): Promise<'done' |
   }
   if (provider === 'chatgpt') {
     const s = await api.chatgpt.status();
-    return s?.state === 'signed-in' ? 'done' : null;
+    if (s?.state === 'signed-in') return 'done';
+    return typeof s?.signInFailed === 'string' ? { failed: s.signInFailed } : null;
   }
   if (provider === 'antigravity') {
     const s = await api.antigravity.status();

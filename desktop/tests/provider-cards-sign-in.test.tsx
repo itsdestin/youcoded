@@ -42,4 +42,13 @@ describe('the ChatGPT card while the browser is open', () => {
     expect(chatgpt.cancelSignIn).toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: 'Sign in with ChatGPT' })).toBeInTheDocument();
   });
+
+  it('a sign-in that fails in the browser ends the spinner with a failure notice', async () => {
+    render(<ChatGptBlock />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with ChatGPT' }));
+    await screen.findByText('Waiting for the browser…');
+    status = { state: 'signed-out', signInFailed: 'access_denied' };
+    expect(await screen.findByText('Signing in failed.', undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for the browser…')).not.toBeInTheDocument();
+  });
 });
