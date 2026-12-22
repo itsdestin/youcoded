@@ -231,7 +231,7 @@ describe('copy, find and read aloud', () => {
 });
 
 describe('asking about, and searching, a message with a formula', () => {
-  const askQuote = (target: Element) => {
+  const askQuote = (target: HTMLElement) => {
     let quote = '';
     const got = (e: Event) => { quote = (e as CustomEvent<{ ref: { quote: string } }>).detail.ref.quote; };
     window.addEventListener('youcoded:compose-insert', got);
@@ -252,14 +252,14 @@ describe('asking about, and searching, a message with a formula', () => {
     bubble.appendChild(container);
     window.getSelection()!.removeAllRanges();
 
-    const whole = askQuote(container.querySelector('p')!);
+    const whole = askQuote(container.querySelector<HTMLElement>('p')!);
     expect(whole).toBe('Area \\(\\pi r^2\\) here');
     expect(findQuote(bubble, whole)).not.toBeNull();
 
     const all = document.createRange();
-    all.selectNodeContents(container.querySelector('p')!);
+    all.selectNodeContents(container.querySelector<HTMLElement>('p')!);
     window.getSelection()!.addRange(all);
-    expect(askQuote(container.querySelector('p')!)).toBe(whole);
+    expect(askQuote(container.querySelector<HTMLElement>('p')!)).toBe(whole);
     chat.remove();
   });
 
