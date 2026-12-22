@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import type { createConversationQueueActions } from '../state/conversation-queue-actions';
 
 interface Setters {
-  setProvidersAutoOpen: (open: boolean | 'local') => void;
+  setProvidersAutoOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setModelPickerOpen: (open: boolean) => void;
   queueActions: ReturnType<typeof createConversationQueueActions>;
@@ -15,9 +15,8 @@ export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, set
   // State setters and queueActions are stable, so this object is built once per App mount.
   return useMemo(() => ({
     accountLinks: true,
-    // Provider-config error bubble: Settings, straight to the page the error names. Compared, not passed
-    // through: a card button hands over its click event.
-    onOpenProviderSettings: (page?: unknown) => { setProvidersAutoOpen(page === 'local' ? 'local' : true); setSettingsOpen(true); },
+    // Provider-config error bubble: Settings, straight to Model Providers.
+    onOpenProviderSettings: () => { setProvidersAutoOpen(true); setSettingsOpen(true); },
     // Plan-limit card: the same picker the status-bar chip opens.
     onSwitchProviders: () => setModelPickerOpen(true),
     onCancelQueued: queueActions.cancel,
