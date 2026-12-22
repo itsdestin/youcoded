@@ -6,6 +6,7 @@
 import type { VoiceBridge, VoiceVocabularyBridge } from './voice-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control-types';
 import type { PagesBridge } from './pages-types';
+import type { AutomationsBridge } from './automation-types';
 import type { OfficeBridge } from './office-types';
 import type { SavedFolder, PickerFolder, SessionDefaults, DamagedFileNotice, ModelModes } from './prefs-types';
 import type { TagListResult, TagMutationResult, TagDeleteResult, TagPatch } from './tags';
@@ -27,6 +28,8 @@ import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './c
 import type { NativeChannelTypes } from './native-channel-types';
 import type { ModelsChannelTypes } from './models-channel-types';
 import type { FilesChannelTypes } from './files-channel-types';
+import type { PageShareBridge, PageShareChannelTypes } from './page-share-types';
+import type { WallBridge, WallChannelTypes } from './wall-types';
 import type { AppChannelTypes } from './app-channel-types';
 import type { BrowserBridge, BrowserChannelTypes } from './browser-types';
 import type { MediaBridge, MediaChannelTypes } from './media-types';
@@ -215,6 +218,7 @@ export const IPC = {
   // The sign-in wait screen's Cancel.
   FIRST_RUN_CANCEL_AUTH: 'first-run:cancel-auth',
   FIRST_RUN_SKIP: 'first-run:skip',
+  FIRST_RUN_CONTINUE_WITHOUT_GIT: 'first-run:continue-without-git',
   // First-run local models. Desktop-only: first-run never shows on a phone or remote browser.
   FIRST_RUN_LOCAL_SETUP: 'first-run:local-setup',
   FIRST_RUN_CONNECT_LOCAL_APP: 'first-run:connect-local-app',
@@ -522,6 +526,18 @@ export const IPC = {
   // Connections, keys and the one door out of a page
   PAGES_APPROVE: 'pages:approve',
   PAGES_REMOVE_CONNECTION: 'pages:remove-connection',
+  PAGES_OPEN_WEBSITE: 'pages:open-website',
+  PAGES_FORGET_OPEN_SITE: 'pages:forget-open-site',
+  // The page's assistant (pages-finish step 3): its chats, and its versions with Put back.
+  PAGES_ASSISTANT_CHATS: 'pages:assistant-chats',
+  PAGES_VERSIONS: 'pages:versions',
+  PAGES_RESTORE_VERSION: 'pages:restore-version',
+  // ---- A page's files (pages-finish step 2): the door, the Choose folder window, Page settings, the phone's chooser ----
+  PAGES_FILES: 'pages:files',
+  PAGES_CHOOSE_FOLDER: 'pages:choose-folder',
+  PAGES_SET_FOLDER: 'pages:set-folder',
+  PAGES_FORGET_FILE: 'pages:forget-file',
+  PAGES_LIST_FOLDER: 'pages:list-folder',
   PAGES_REFRESH: 'pages:refresh',
   PAGES_SAVED_KEYS: 'pages:saved-keys',
   PAGES_DELETE_SAVED_KEY: 'pages:delete-saved-key',
@@ -538,6 +554,38 @@ export const IPC = {
   PAGES_VIDEO_START: 'pages:video-start',
   PAGES_VIDEO_STOP: 'pages:video-stop',
   PAGES_VIDEO_PING: 'pages:video-ping',
+  // Delete a page with its versions and chat list; each linked automation is deleted or kept (pages-finish step 4).
+  PAGES_DELETE: 'pages:delete',
+  // ---- Pages sharing (task 16) — shared/page-share-types.ts PageShareBridge; main/ipc/page-sharing.ts ----
+  PAGESHARE_PREPARE: 'pageshare:prepare',
+  PAGESHARE_DISCARD: 'pageshare:discard',
+  PAGESHARE_PUBLISH: 'pageshare:publish',
+  PAGESHARE_PACKAGE_BYTES: 'pageshare:package-bytes',
+  PAGESHARE_SAVE_FILE: 'pageshare:save-file',
+  PAGESHARE_CHOOSE_FILE: 'pageshare:choose-file',
+  PAGESHARE_UPLOAD: 'pageshare:upload',
+  PAGESHARE_INSPECT: 'pageshare:inspect',
+  PAGESHARE_ADD: 'pageshare:add',
+  PAGESHARE_UPDATES: 'pageshare:updates',
+  PAGESHARE_LISTING: 'pageshare:listing', // read: the marketplace's own description of the page this one was published as (null when it does not know)
+  PAGESHARE_STATE: 'pageshare:state', // read: is this page shared, with a link or in the marketplace, and has it changed since
+  PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
+  PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
+  PAGESHARE_UPDATE_CHANGED: 'pageshare:update-changed', // push: the list of pages with a newer version changed
+  // ---- The walled-off address (pages sharing task 18) — shared/wall-types.ts WallBridge; main/ipc/wall.ts ----
+  WALL_OPEN: 'wall:open',
+  WALL_CLOSE: 'wall:close',
+  // ---- Automations (pages-finish step 4) — shared/automation-types.ts AutomationsBridge ----
+  AUTOMATIONS_LIST: 'automations:list',
+  AUTOMATIONS_RUNS: 'automations:runs',
+  AUTOMATIONS_SAVE: 'automations:save',
+  AUTOMATIONS_SET_ENABLED: 'automations:set-enabled',
+  AUTOMATIONS_RUN_NOW: 'automations:run-now',
+  AUTOMATIONS_ANSWER: 'automations:answer',
+  AUTOMATIONS_REMOVE: 'automations:remove',
+  AUTOMATIONS_CHANGED: 'automations:changed',
+  AUTOMATIONS_PROPOSED: 'automations:proposed', // push: a draft the assistant proposed, for the check popup
+  AUTOMATIONS_PAGE_START: 'automations:page-start', // a page's own button or event
   // Saved "Always allow" rules: list, remove, remove-project. Keyed by PROJECT SLUG, not cwd: permissions.json does not store
   // the cwd for older entries and the slug is lossy.
   // fs:read-head: first bytes of a user-chosen file for a preview tile, capped in main (shared/read-head.ts); sensitive paths refused.
@@ -553,6 +601,10 @@ export const IPC = {
   SPECIALISTS_DELEGATED_SET: 'specialists:delegated-set',
   SPECIALISTS_STEER: 'specialists:steer',
   SPECIALISTS_INTERRUPT: 'specialists:interrupt',
+  // The editor in Settings: this computer's own window only, since these files decide what a helper may do.
+  SPECIALISTS_READ: 'specialists:read',
+  SPECIALISTS_SAVE: 'specialists:save',
+  SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
   // Local llama.cpp engine
   ENGINE_STATUS: 'engine:status',
@@ -826,9 +878,12 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
   remoteOnly?: boolean;
 }
 
-/** Every table channel's request and response, read by both the table entry and window.claude, so no side can disagree.
- *  `request` is the ONE object sent (void = none). */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes {
+/** The request and response type of every channel a table family owns. ONE place: the table
+ *  entry (main/ipc/<family>.ts, via defineChannel) and the window.claude type below both read it,
+ *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
+ *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
+ *  when it moves into the table. */
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1083,6 +1138,8 @@ interface ClaudeApi {
     openFile: () => Promise<string[]>;
     /** Desktop only: a dropped file's on-disk path (Electron removed File.path). Absent on remote/Android. */
     pathForFile?: (file: File) => string;
+    /** Remote pages only (no pathForFile there): send a dropped File to the computer. Null = refused, already announced. */
+    uploadFile?: (file: File) => Promise<string | null>;
     openFolder: () => Promise<string | null>;
     openSound: () => Promise<string | null>;
     saveClipboardImage: (pasted?: File) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)
@@ -1390,6 +1447,10 @@ interface ClaudeApi {
     ) => Promise<{ ok: true } | { ok: false; error: string }>;
     steer: (sessionId: string, childId: string, text: string) => Promise<{ ok: true } | { ok: false; error: string }>;
     interrupt: (sessionId: string, childId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    // The editor in Settings: your own specialist files, on the computer's own window only.
+    read: (id: string, cwd?: string) => Promise<import('./types').SpecialistReadResult>;
+    save: (request: import('./types').SpecialistSaveRequest) => Promise<import('./types').SpecialistSaveResult>;
+    delete: (id: string, cwd?: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
   // Local llama.cpp engine. install() streams via onInstallProgress; onStatusChanged pushes state changes.
   engine: {
@@ -1420,8 +1481,15 @@ interface ClaudeApi {
   voiceVocabulary?: VoiceVocabularyBridge;
   // Pages. Optional: without it the header hides pinned buttons and the library shows an error (shared/pages-types.ts).
   pages?: PagesBridge;
-  // Office. Optional: without it file panels keep their usual buttons. Remote and phone hosts refuse every call
-  // (shared/office-types.ts).
+  // Pages sharing (task 16): share, add, update. Shape: shared/page-share-types.ts.
+  pageShare?: PageShareBridge;
+  // The walled-off address for untrusted documents (task 18). Shape: shared/wall-types.ts.
+  wall?: WallBridge;
+  // Automations (pages-finish step 4). Shape: shared/automation-types.ts.
+  automations?: AutomationsBridge;
+  // Office (build plan Task 5). Optional: absent in any host with no Office channels, and the file panels then keep their
+  // usual buttons. The remote client and the phone carry it, but their hosts refuse every call (desktop only).
+  // Shape: shared/office-types.ts.
   office?: OfficeBridge;
   // Model manager: catalog, HF search, downloads, endpoint detectors, engine backend switch.
   models: {

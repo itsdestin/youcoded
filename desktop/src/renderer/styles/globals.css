@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./buddy.css";
+@import "./page-chat.css"; /* WHY here: the page's assistant pane (PageChatPane.tsx), known to the design lint like every other class. */
 @import "./mascot.css";
 @import "./motion.css";
 @import "./float-chrome.css";
@@ -1134,6 +1135,16 @@ pre.yc-code code {
   padding: 0;
   color: inherit;
 }
+
+/* Formulas (math/MathFormula.tsx). KaTeX's own sheet arrives later and on demand, so these rules out-specify it: its
+   1.21em is large beside the app's fonts, and its margins double ours. relative: its hidden screen-reader copy is
+   absolutely placed and would otherwise widen or heighten the page; overflow-y hidden stops a second scrollbar. */
+.yc-math .katex { font-size: 1.1em; }
+.yc-math[data-math='display'] { position: relative; overflow-y: hidden; }
+.yc-math .katex-display { margin: 0; }
+/* A formula can ask to be moved or stretched (\raisebox, \kern), and the model writes them: keep a one-line formula from
+   painting over other messages. A display one is already clipped by its own scroll box. */
+.yc-math[data-math='inline'] { clip-path: inset(-3em -0.5em); }
 
 /* Skip layout and paint for off-screen code blocks: highlighting multiplies elements (394 KB fixture: 7k to 108k). The
    DOM stays intact for find and Copy. Keep .yc-code-block on MarkdownContent's wrapper. */

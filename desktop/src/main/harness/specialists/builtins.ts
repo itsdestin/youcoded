@@ -16,6 +16,11 @@ export function wrapSpecialistPrompt(body: string): string {
   return `${SHARED_PREFIX}\n\n${body.trim()}\n\n${SHARED_SUFFIX}`;
 }
 
+// For "Make a copy": the copy's file is wrapped again when it loads.
+export function unwrapSpecialistPrompt(prompt: string): string {
+  return prompt.replace(SHARED_PREFIX, '').replace(SHARED_SUFFIX, '').trim();
+}
+
 const EXPLORER_PROMPT = `${SHARED_PREFIX}
 
 Your role: fast, read-only codebase reconnaissance. Someone needs to know where something lives, how pieces connect, or what pattern the codebase already uses — find that out as quickly as possible.

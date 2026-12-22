@@ -1,6 +1,7 @@
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { scanProjectSkills, scanSkills } from './skill-scanner';
 import { buildClaudeCodeContext } from './claude-code-context';
+import { collectClaudeContextFiles } from './session-context-files';
 import { scanAgyDisk } from './agy/agy-context';
 import type { DiscoveryJob, DiscoveryReply } from './session-discovery';
 
@@ -11,7 +12,10 @@ export async function runDiscoveryJob(job: DiscoveryJob): Promise<DiscoveryReply
   try {
   let value: DiscoveryReply & { ok: true };
   if (job.kind === 'claude-context') {
-    value = { ok: true, value: buildClaudeCodeContext(job.cwd, job.modelLabel) };
+    const context = buildClaudeCodeContext(job.cwd, job.modelLabel);
+    // A skill beats a command of the same name, so commands are told which names are taken.
+    const taken = new Set((context.skills ?? []).map((s) => s.id));
+    value = { ok: true, value: { ...context, ...await collectClaudeContextFiles(job.cwd, taken) } };
   } else if (job.kind === 'agy-context') {
     value = { ok: true, value: await scanAgyDisk(job.cwd, job.home, job.plugins) };
   } else {

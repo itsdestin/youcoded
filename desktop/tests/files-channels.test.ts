@@ -134,8 +134,8 @@ describe('which of these a phone may call: exactly what it could before', () => 
   const entries = CHANNEL_TABLE.filter((d) => inFamily(d.name));
   const phoneOpen = (d: (typeof entries)[number]) => !d.desktopOnly && d.remoteAllowed !== false;
 
-  it('the table holds all 60 channels of the group', () => {
-    expect(entries).toHaveLength(60); // 21 artifacts + 5 project + 3 chatsearch + 9 git + 20 pages (10 + 4 socket + 3 video + plaid + 2 program) + 2 singles
+  it('the table holds all 71 channels of the group', () => {
+    expect(entries).toHaveLength(71); // 21 artifacts + 5 project + 3 chatsearch + 9 git + 31 pages (12 + 4 socket + 3 video + plaid + 2 program + 5 files + 3 assistant + delete) + 2 singles
   });
 
   it('exactly these are open to a phone; everything else is refused', () => {
@@ -144,10 +144,12 @@ describe('which of these a phone may call: exactly what it could before', () => 
       'artifacts:list-project', 'artifacts:list-projects-index', 'artifacts:list-session', 'artifacts:read-binary',
       'artifacts:resolve-path', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
       'chatsearch:read', 'chatsearch:resolve', 'chatsearch:search', 'file:upload', 'fs:read-head',
-      'pages:approve', 'pages:delete-saved-key', 'pages:fetch', 'pages:get', 'pages:list', 'pages:refresh',
-      'pages:remove-connection', 'pages:saved-keys', 'pages:set-data', 'pages:set-pinned',
+      'pages:approve', 'pages:assistant-chats', 'pages:delete', 'pages:delete-saved-key', 'pages:fetch', 'pages:files', 'pages:forget-file', 'pages:forget-open-site', 'pages:get', 'pages:list', 'pages:list-folder', 'pages:open-website', 'pages:refresh',
+      'pages:remove-connection', 'pages:restore-version', 'pages:saved-keys', 'pages:set-data', 'pages:set-pinned',
       // The live socket and camera video (HA-pages branch): open to a phone, each owned by the phone that opened it.
-      'pages:socket-close', 'pages:socket-open', 'pages:socket-ping', 'pages:socket-send', 'pages:video-ping', 'pages:video-start', 'pages:video-stop',
+      // pages:delete: Destin, step 4 after-build deck, Q-phones (2026-12-02): a paired phone may do everything the computer can.
+      // pages:versions (with assistant-chats and restore-version above): the page's assistant on a phone (pages-finish step 3).
+      'pages:socket-close', 'pages:socket-open', 'pages:socket-ping', 'pages:socket-send', 'pages:versions', 'pages:video-ping', 'pages:video-start', 'pages:video-stop',
       'project:list-context', 'project:list-conversations', 'project:read-context-file', 'project:repo-info',
     ]);
   });
@@ -158,10 +160,12 @@ describe('which of these a phone may call: exactly what it could before', () => 
       'artifacts:append-version', 'artifacts:delete-project', 'artifacts:exclude', 'artifacts:import-file', 'artifacts:include-external',
       'artifacts:remove-record', 'artifacts:rename', 'artifacts:save',
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
+      // Choosing a page's folder shows the computer's Choose folder window (pages-finish step 2).
+      'pages:choose-folder',
       // A bank sign-in opens a browser on the computer, so a phone never reaches Plaid.
       'pages:plaid',
-      // A program runs with the computer account's full access, so a phone is refused.
-      'pages:run-program', 'pages:stop-programs',
+      // A program runs with the computer account's full access; a phone is refused until Destin widens it (spec 2026-10-16).
+      'pages:run-program', 'pages:set-folder', 'pages:stop-programs',
       'project:write-context-file',
     ]);
   });
@@ -226,9 +230,10 @@ describe('a saved edit, a rename and a git stage tell the computer\'s windows an
 });
 
 describe('file:upload, the phone-only attach: kept exactly', () => {
-  it('writes the file into the computer\'s temp folder (never a project) under a sanitised name, and answers where', async () => {
+  it('writes the file into the app\'s own upload folder (never a project) under a sanitised name, and answers where', async () => {
     const answer = await overRemote('file:upload', { name: '../../evil/..\\name.txt', data: Buffer.from('payload').toString('base64') });
-    expect(answer.path.startsWith(path.join(os.tmpdir(), 'claude-desktop-uploads') + path.sep)).toBe(true);
+    // Not the temp folder: a reboot empties it while the file is still in someone's unsent message.
+    expect(answer.path.startsWith(path.join(os.homedir(), '.cache', 'youcoded', 'uploads') + path.sep)).toBe(true);
     expect(path.basename(answer.path)).toMatch(/^\d+-.*name\.txt$/);
     expect(path.basename(answer.path)).not.toMatch(/[/\\]/);
     expect(fs.readFileSync(answer.path, 'utf8')).toBe('payload');
@@ -246,12 +251,12 @@ describe('what only one door does', () => {
 
   it('pages:approve is told which door asked: a phone may only reuse a saved key, the computer may paste one', async () => {
     await overIpc('pages:approve', { id: 'p1', keys: { svc: 'k' } });
-    expect(pagesFake.approve).toHaveBeenLastCalledWith('p1', { svc: 'k' }, { remote: false, addresses: {} });
+    expect(pagesFake.approve).toHaveBeenLastCalledWith('p1', { svc: 'k' }, expect.objectContaining({ remote: false, addresses: {}, folders: {} }));
     await overRemote('pages:approve', { id: 'p1', keys: { svc: 'k' } });
-    expect(pagesFake.approve).toHaveBeenLastCalledWith('p1', { svc: 'k' }, { remote: true, addresses: {} });
+    expect(pagesFake.approve).toHaveBeenLastCalledWith('p1', { svc: 'k' }, expect.objectContaining({ remote: true, addresses: {}, folders: {} }));
     // The payload cannot claim to be the computer.
     await overRemote('pages:approve', { id: 'p1', keys: {}, remote: false });
-    expect(pagesFake.approve).toHaveBeenLastCalledWith('p1', {}, { remote: true, addresses: {} });
+    expect(pagesFake.approve).toHaveBeenLastCalledWith('p1', {}, expect.objectContaining({ remote: true, addresses: {} }));
   });
 
   it('a pages call that throws gives a phone the soft answer its page reads, and the computer a rejection', async () => {
