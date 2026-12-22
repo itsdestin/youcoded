@@ -327,7 +327,8 @@ export class BrowserService extends EventEmitter {
     if (!e.pages.length) return;
     e.idleTimer = setTimeout(() => {
       e.idleTimer = null;
-      if (e.busy || e.prompt) return this.armSessionIdle(sessionId, e);
+      // Tabs the person can see (the panel, or a shown window) are not idle.
+      if (e.busy || e.prompt || this.watchers.has(sessionId) || this.windowShown) return this.armSessionIdle(sessionId, e);
       e.notes.push('This conversation\'s browser tabs were closed after 30 minutes without use.');
       void this.closeSession(sessionId, false, true);
     }, this.opts.sessionIdleMs ?? SESSION_IDLE_MS);
@@ -758,7 +759,11 @@ export class BrowserService extends EventEmitter {
     void page.setViewportSize(size).catch(() => undefined);
   }
 
-  private byPerson(sessionId: string): void { this.entry(sessionId).lastBy = 'person'; }
+  private byPerson(sessionId: string): void {
+    const e = this.entry(sessionId);
+    e.lastBy = 'person';
+    if (e.idleTimer) this.armSessionIdle(sessionId, e); // their use starts the quiet time again
+  }
 
   /** The person typed an address in the panel. Returns quickly; the assistant's permission cards do not
    *  apply to the person. */

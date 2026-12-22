@@ -81,3 +81,41 @@ describe('a download the person clicked in the Browser panel', () => {
     expect(service.state('s').download ?? null).toBeNull();
   });
 });
+
+describe('tabs the person is using are not closed as idle', () => {
+  async function idle() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const made = setup({ sessionIdleMs: 1000 });
+    // An assistant call starts the idle clock.
+    await made.service.withSession('s', async () => {});
+    return made;
+  }
+
+  it('closes them after the quiet time', async () => {
+    const { page } = await idle();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(page.closed).toBe(true);
+  });
+
+  it.each([
+    ['clicking', (s: BrowserService) => s.personInput('s', { type: 'mouse', action: 'down', x: 1, y: 1, clickCount: 1 })],
+    ['reloading', (s: BrowserService) => s.personNav('s', 'reload')],
+    ['typing an address', (s: BrowserService) => s.personOpen('s', 'https://shop.example/a')],
+  ])('%s starts the quiet time again', async (_what, act) => {
+    const { service, page } = await idle();
+    await vi.advanceTimersByTimeAsync(700);
+    await act(service);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(page.closed).toBe(false);
+  });
+
+  it('while the panel is showing them', async () => {
+    const { service, page } = await idle();
+    service.watch('s');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(page.closed).toBe(false);
+    service.unwatch('s');
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(page.closed).toBe(true);
+  });
+});
