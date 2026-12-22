@@ -169,11 +169,26 @@ describe('the read-aloud store', () => {
     expect(t.played).toHaveLength(0);
   });
 
-  it('a voice error shows the reason and stops', async () => {
+  it('a free voice that stops once carries on from the sentence being heard, without a notice', async () => {
+    const t = setup(status());
+    await t.store.start('m1', 'One. Two. Three.');
+    const sent = () => (t.bridge.speak as any).mock.calls.map((c: any) => c[0]);
+    const id = sent()[0].readId;
+    for (const n of [0, 1]) t.emit({ type: 'chunk', readId: id, seq: n, sentence: n, sampleRate: 22050, samples: new Float32Array(4).buffer });
+    await vi.waitFor(() => expect(t.played).toHaveLength(2));
+    t.played[0].onEnd(); // "One." was heard; "Two." was playing
+    t.emit({ type: 'error', readId: id, message: 'The voice stopped.' });
+    expect(t.store.get().phase).toBe('reading');
+    expect(sent()[1]).toMatchObject({ from: 1 });
+    expect(sent()[1].readId).not.toBe(id);
+  });
+
+  it('a voice that stops twice shows the reason and stops', async () => {
     const t = setup(status());
     await t.store.start('m1', 'One.');
-    const id = (t.bridge.speak as any).mock.calls[0][0].readId;
-    t.emit({ type: 'error', readId: id, message: 'The voice stopped.' });
+    const sent = () => (t.bridge.speak as any).mock.calls.map((c: any) => c[0]);
+    t.emit({ type: 'error', readId: sent()[0].readId, message: 'The voice stopped.' });
+    t.emit({ type: 'error', readId: sent()[1].readId, message: 'The voice stopped.' });
     expect(t.store.get().phase).toBe('failed');
     expect(t.store.get().error).toBe('The voice stopped.');
   });
@@ -291,6 +306,9 @@ describe('the read-aloud store', () => {
       expect(t.store.get().phase).toBe('reading');
       const id = (t.device.speak as any).mock.calls[0][0].readId;
       t.emitDevice({ type: 'device-error', readId: id, message: 'The voice stopped.' });
+      // Tried once more by itself; a second stop is shown.
+      const again = (t.device.speak as any).mock.calls[1][0].readId;
+      t.emitDevice({ type: 'device-error', readId: again, message: 'The voice stopped.' });
       expect(t.store.get().phase).toBe('failed');
       expect(t.store.get().error).toBe('The voice stopped.');
     });
