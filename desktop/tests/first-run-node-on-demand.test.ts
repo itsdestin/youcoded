@@ -159,3 +159,37 @@ describe('pressing the sign-in again after a failed install', () => {
     expect(fr.getState().lastErrorOffline).toBe(true);
   });
 });
+
+describe('Cancel while Claude Code or Node.js is installing', () => {
+  async function cancelDuring(install: 'installClaude' | 'ensureNode', result: { success: boolean; error?: string }) {
+    if (install === 'installClaude') m.detectNode.mockResolvedValue({ installed: true });
+    let finish: () => void = () => {};
+    m[install].mockImplementation(() => new Promise((r) => { finish = () => r(result); }));
+    const fr = new FirstRunManager();
+    fr.forceStep('AUTHENTICATE');
+    const login = fr.handleOAuthLogin();
+    await vi.waitFor(() => expect(m[install]).toHaveBeenCalled());
+    await fr.cancelAuth();
+    // Back at the choices at once: nothing is left saying it is installing.
+    expect(fr.getState().prerequisites.filter((p) => p.status === 'installing')).toEqual([]);
+    finish();
+    await login;
+    return fr;
+  }
+
+  it('an install that fails afterwards does not put up "Setup stopped"', async () => {
+    const fr = await cancelDuring('installClaude', { success: false, error: 'download broke' });
+    expect(fr.getState().lastError).toBeUndefined();
+    expect(fr.getState().prerequisites.filter((p) => p.status === 'failed')).toEqual([]);
+  });
+
+  it('a Node.js install that finishes afterwards does not go on to install Claude Code', async () => {
+    await cancelDuring('ensureNode', { success: true });
+    expect(m.installClaude).not.toHaveBeenCalled();
+  });
+
+  it('a Node.js install that fails afterwards says nothing', async () => {
+    const fr = await cancelDuring('ensureNode', { success: false, error: 'offline' });
+    expect(fr.getState().lastError).toBeUndefined();
+  });
+});

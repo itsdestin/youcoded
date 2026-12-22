@@ -428,6 +428,8 @@ export class FirstRunManager extends EventEmitter {
       this.updatePrereq('node', { status: 'installing' });
       this.updateState({ statusMessage: 'Installing Node.js...' });
       const nodeResult = await ensureNode();
+      // Cancelled meanwhile: a failure says nothing, a success is kept, and Claude Code is not started.
+      if (round !== this.authRound) return { url: null };
       if (!nodeResult.success) {
         this.updatePrereq('node', { status: 'failed', error: nodeResult.error });
         this.updatePrereq('claude', { status: 'skipped' });
@@ -453,6 +455,7 @@ export class FirstRunManager extends EventEmitter {
       let installed: Awaited<ReturnType<typeof installClaude>>;
       try { installed = await installClaude(); } finally { stopProgress(); this.state.claudeInstall = undefined; }
       if (!installed.success) {
+        if (round !== this.authRound) return { url: null }; // cancelled: no "Setup stopped" for it
         this.updatePrereq('claude', { status: 'failed', error: installed.error });
         this.updatePrereq('auth', { status: 'waiting' });
         this.updateState({ authMode: 'none', lastError: `Failed to install Claude Code: ${installed.error}` });
@@ -725,6 +728,10 @@ export class FirstRunManager extends EventEmitter {
     returnToApp(); // a cancelled sign-in's page must not stay open to be finished
     this.updateState({ authMode: 'none', lastError: undefined, statusMessage: 'Sign in to continue' });
     this.updatePrereq('auth', { status: 'waiting' });
+    // An install that is still running carries on; its row just stops showing on screen.
+    for (const p of this.state.prerequisites) {
+      if (p.status === 'installing' && (p.name === 'node' || p.name === 'claude')) this.updatePrereq(p.name, { status: 'waiting' });
+    }
     log('INFO', 'first-run', 'Sign-in cancelled by the user', { mode });
     this.noteSetupFailure('cancelled');
     // Frees the browser round's callback port so the next sign-in can start straight away.

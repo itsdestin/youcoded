@@ -51,3 +51,14 @@ describe('Setup stopped: Try again', () => {
     expect(api.startAuth).not.toHaveBeenCalled();
   });
 });
+
+describe('Installing Claude Code', () => {
+  it.each([
+    ['the status line', {}],
+    ['the progress card', { claudeInstall: { stage: 'download', ratio: 0.5, mb: 200 } }],
+  ])('%s has a Cancel button', async (_which, extra) => {
+    const api = await mount(state({ authMode: 'oauth', ...(extra as object) }, { claude: 'installing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(api.cancelAuth).toHaveBeenCalled();
+  });
+});
