@@ -108,8 +108,13 @@ function readyQueueIdentity(sessionId: string): Promise<ConversationQueueReply> 
 // WHY: identical text is valid new intent while a previous send awaits its acknowledgement.
 // Only settled-unknown persisted requests are retry candidates; reload intentionally resets this set.
 const inFlightQueueSends = new Set<string>();
+// Unconfirmed sends already shown as a message with Send again: the later check must not also put their words in the box.
+// In memory on purpose: after a reload the message is gone and the box is where the words come back.
+const heldByMessage = new Set<string>();
 async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> {
   let allowLegacyFallback=false; let activeSendId: string | undefined; let drawnSendId: string | undefined;
+  // For the message kept when the words cannot go back in the box: could the computer already have them?
+  let keptSendId=sendId; let mayHaveArrived=false;
   // The instant bubble comes down whenever this send ends up NOT in the queue (refused, fallen back, unknown).
   const undraw=()=>{if(drawnSendId){o.dispatch({type:'SEND_DISCARD',sessionId:o.sessionId,sendId:drawnSendId});drawnSendId=undefined;}};
   try {
@@ -135,9 +140,13 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
      }
      request={kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:o.originalText??o.ptyText,attachments:[...o.paths],displayContent:o.content}};
      savePendingQueueSend(o.sessionId,request);
-    }
+    } else mayHaveArrived=true; // a saved request: an earlier attempt got no answer
+    keptSendId=request.payload.sendId;
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
+    const earlierUnanswered=mayHaveArrived; mayHaveArrived=true;
     const result = await window.claude.session.queue.action(o.sessionId,request);
+    // A refusal never queued it: forget the request, or every later press reuses its stale id and epoch and is refused again.
+    if (result.status === 'rejected') { clearPendingQueueSend(o.sessionId,request); mayHaveArrived=earlierUnanswered; }
     if (result.status === 'queued') {clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
     if (result.status === 'unavailable') throw new QueueSendNotice(MESSAGE_UNSURE, true);
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
@@ -162,7 +171,14 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       if (!(error instanceof QueueSendNotice)) console.warn('[queue] send ended unclearly:', error);
       raiseNotice(o.sessionId, 'warn', 'send-unconfirmed', MESSAGE_UNSURE, { leave: 'resolved' });
     }
-    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail:{sessionId:o.sessionId,text:o.originalText ?? o.ptyText,paths:[...o.paths]}}));
+    const detail = {sessionId:o.sessionId,text:o.originalText ?? o.ptyText,paths:[...o.paths],restored:false};
+    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
+    // The box is busy or another chat is on screen: keep words and files as a "didn't send" message, never lose them.
+    if (!detail.restored) {
+      if (mayHaveArrived) heldByMessage.add(keptSendId);
+      o.dispatch({type:'UNSENT_RETAINED',sessionId:o.sessionId,content:o.content,timestamp:Date.now(),attachments:[...o.paths],sendId:keptSendId,note:mayHaveArrived?'unsure':'not-sent'});
+      if (mayHaveArrived) window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
+    }
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
@@ -394,6 +410,7 @@ export function settleSavedQueueSends(onlySessionId?: string): Promise<void> {
       // not set up again yet says, and a computer older than `lookup` answers 'rejected'. Neither says whether the words arrived,
       // so the saved send stays — the same words sent again still reuse its id, which is what stops a double delivery.
       if (reply?.status !== 'lookup') continue;
+      if (heldByMessage.delete(request.payload.sendId)) { clearPendingQueueSend(sessionId, request); continue; }
       const sure = reply?.status === 'lookup' && reply.identity?.sendEpoch === request.payload.sendEpoch;
       const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId, text: request.payload.originalText, paths: [...request.payload.attachments] };
       window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail }));

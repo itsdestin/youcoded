@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 beforeEach(()=>Object.defineProperty(window,'localStorage',{value:queueBrowserStorage(),configurable:true}));
-import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
+import { sendToClaudeCode, settleSavedQueueSends, RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
 import { pendingQueueSend } from '../src/renderer/state/pending-queue-send';
 import { announce } from '../src/renderer/utils/announce';
 vi.mock('../src/renderer/utils/announce',()=>({announce:vi.fn()}));
@@ -119,7 +119,10 @@ describe('host queued Claude submission',()=>{
   (window as any).claude={session:{queue:{action},sendInput}};
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'keep',content:'keep',paths:[],dispatch});
   await vi.waitFor(()=>expect(action).toHaveBeenCalledTimes(2));
-  expect(sendInput).not.toHaveBeenCalled();expect(dispatch).not.toHaveBeenCalled();
+  expect(sendInput).not.toHaveBeenCalled();
+  // No bubble waiting for a transcript echo; nobody took the words back, so they stay as an unconfirmed message.
+  await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({type:'UNSENT_RETAINED',note:'unsure'})));
+  expect(dispatch.mock.calls.some(([a])=>a.type==='USER_PROMPT')).toBe(false);
  });
  it('waits out a queue that is not ready yet instead of refusing the message',async()=>{
   // The helper inside Claude Code catching up after the computer wakes answered "not ready" once, and that one answer refused the send.
@@ -178,5 +181,40 @@ describe('host queued Claude submission',()=>{
    await vi.waitFor(()=>expect(order).toEqual(['one','two']));
    expect(asked).toBeLessThanOrEqual(3); // one shared wait asking once a second, not one per press
   }finally{vi.useRealTimers();}
+ });
+ it('a refused send the message box does not take back stays on screen as a did-not-send message with its files',async()=>{
+  // Moved on to another chat or started the next draft: nobody restores the words.
+  const action=vi.fn(async(_sid:string,a:any)=>a.kind==='identity'?{status:'rejected',message:'Conversation not ready'}:{status:'queued'});
+  (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
+  const dispatch=vi.fn();
+  sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'keep me',content:'/tmp/a keep me',paths:['/tmp/a'],dispatch});
+  await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({type:'UNSENT_RETAINED',content:'/tmp/a keep me',attachments:['/tmp/a'],note:'not-sent'})));
+ });
+ it('a refused send is not asked for again under its old request: the next press gets a fresh identity',async()=>{
+  // The queue never took it, so reusing the saved id would refuse the same words forever.
+  let epoch=0;const action=vi.fn(async(_sid:string,a:any)=>a.kind==='identity'
+   ?{status:'identity',identity:{queueId:'root',sendEpoch:'e'+(++epoch)}}
+   :a.payload.sendEpoch==='e1'?{status:'rejected',message:'Conversation identity changed.'}:{status:'queued'});
+  (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
+  const outgoing={sessionId:'s',provider:'claude' as const,ptyText:'again',content:'again',paths:[],dispatch:vi.fn()};
+  sendToClaudeCode(outgoing);
+  await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledWith(expect.objectContaining({type:'UNSENT_RETAINED'})));
+  expect(pendingQueueSend('s','again',[])).toBeUndefined();
+  sendToClaudeCode(outgoing);
+  await vi.waitFor(()=>expect(action.mock.calls.map(([,a])=>a.kind)).toEqual(['identity','enqueue','identity','enqueue']));
+ });
+ it('an unconfirmed send kept as a message is not also put back in the message box by the later check',async()=>{
+  const action=vi.fn(async(_sid:string,a:any)=>{
+   if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};
+   if(a.kind==='lookup')return{status:'lookup',identity:{queueId:'root',sendEpoch:'epoch'},found:false};
+   throw Error('lost ack');});
+  (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
+  const dispatch=vi.fn();
+  sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'maybe',content:'maybe',paths:[],dispatch});
+  await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({type:'UNSENT_RETAINED',note:'unsure'})));
+  const restored=vi.fn();window.addEventListener(RESTORE_UNSENT_EVENT,restored);
+  try{await settleSavedQueueSends();}finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);}
+  expect(restored).not.toHaveBeenCalled();
+  expect(pendingQueueSend('s','maybe',[])).toBeUndefined();
  });
 });
