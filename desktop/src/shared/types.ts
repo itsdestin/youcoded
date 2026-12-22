@@ -149,6 +149,10 @@ export interface SessionInfo {
   skipPermissions: boolean;
   status: 'active' | 'idle' | 'destroyed';
   createdAt: number;
+  /** Epoch ms of the conversation's last message, from you or the assistant (card #232, Destin 2026-12-13).
+   *  WHY its own field: the idle pill reads "Idle · 10m", and the time must survive a restart and match on
+   *  every screen, so it comes from the saved conversation rather than this window's memory. Absent = unknown. */
+  lastMessageAt?: number;
   /** Which runtime backend this session runs — 'claude' (default), 'native' or 'shell' */
   provider: SessionProvider;
   /** provider='shell' only: the shell that was actually spawned, already
@@ -930,6 +934,9 @@ export interface ShellRunView {
    *  `exitCode` is then absent — draw "Ended by SIGKILL", not "Exit ?" and not a
    *  failure. A user/assistant Stop is `status:'stopped'` with `stopReason`, not this. */
   signal?: string;
+  /** The "still running" reminder has gone to the assistant once (5 minutes). WHY (card #232): from then on this command no longer
+   *  keeps the conversation's light green — the assistant has been told, and a preview server would hold it for ever. */
+  stillRunningNoticed?: true;
   /** Audit D2/D3. True when this record was restored from disk after an app
    *  restart rather than observed live this session: its output no longer
    *  updates (the pipe to it is gone) and `tail` is as of the last save. */
@@ -1355,6 +1362,10 @@ export interface AttentionSummary {
   }>;
 }
 
+/** What a screen says about itself (attention:presence, card #232): which conversation it has in front, whether it is showing at
+ *  all, whether the person just used it, and `hello` when it has just opened or come back and wants the current lights. */
+export interface AttentionPresence { sessionId: string | null; front: boolean; input: boolean; hello?: boolean }
+
 // Payload sent by renderer → main via the attention:report IPC channel.
 // Main aggregates these across all windows and broadcasts an AttentionSummary.
 // The 'clear' variant fires when a session is removed from the renderer.
@@ -1369,6 +1380,8 @@ export type AttentionReport =
 
 export interface AttentionApi {
   report(payload: AttentionReport): void;
+  /** This screen's front conversation and whether the person is using it (card #232). */
+  presence(payload: AttentionPresence): void;
   /**
    * Snapshot of main's cross-window aggregate, pulled once on mount. The
    * matching push (`buddy.onAttentionSummary`) only fires on change, so a

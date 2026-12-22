@@ -1,5 +1,5 @@
 // app.ts — the app's own settings and signals: app:restart, performance:get-config / set-config, attention:report /
-// get-summary and remote:attention-changed. The computer's own windows only.
+// get-summary and remote:attention-changed (the computer's own windows only), and attention:presence (every screen).
 //
 // WHY (2026-10-01 one-core R3-8): each was an ipcMain handler (ipc-handlers.ts, main.ts); none was ever bridged to a
 // phone, so the table refuses them for a phone with the same "not available over remote access" answer the old
@@ -18,6 +18,8 @@ interface AppDeps {
   /** A window reports one session's attention state; main aggregates across windows and fans the summary out. */
   reportAttention(windowId: number, payload: AttentionReport): void;
   attentionSummary(): AttentionSummary;
+  /** A window or phone says what it shows and that the person is using it (card #232, reply-attention.ts). */
+  presence(door: 'desktop' | 'remote', screenId: number, said: { sessionId: string | null; front: boolean; input: boolean; hello: boolean }): void;
   /** A window says a session's attention classifier changed; phones hear it without waiting for the status timer. */
   attentionChanged(payload: { sessionId: string; state: string }): void;
 }
@@ -66,6 +68,17 @@ export const appChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.ATTENTION_REPORT, kind: 'on', desktopOnly: true, handler: (payload, ctx) => need('reportAttention')(ctx.sender?.id ?? -1, payload) }),
   // Pull-style companion to the SESSION_ATTENTION_SUMMARY push: a window opened mid-turn draws the right dot at once.
   defineChannel({ name: IPC.ATTENTION_GET_SUMMARY, kind: 'handle', desktopOnly: true, handler: () => need('attentionSummary')() }),
+  // Which conversation this screen has in front, and that somebody just used it. Every screen sends it, a phone included: a reply
+  // seen anywhere is seen everywhere (card #232). It changes only what counts as read, so a phone may.
+  defineChannel({
+    name: IPC.ATTENTION_PRESENCE, kind: 'on',
+    handler: (payload, ctx) => {
+      const id = ctx.door === 'desktop' ? ctx.sender?.id : ctx.audienceId;
+      if (id === undefined) return;
+      const sessionId = typeof payload?.sessionId === 'string' && payload.sessionId.length <= 256 ? payload.sessionId : null;
+      need('presence')(ctx.door === 'desktop' ? 'desktop' : 'remote', id, { sessionId, front: payload?.front === true, input: payload?.input === true, hello: payload?.hello === true });
+    },
+  }),
   defineChannel({
     name: IPC.REMOTE_ATTENTION_CHANGED, kind: 'on', desktopOnly: true,
     handler: (payload) => need('attentionChanged')(payload),

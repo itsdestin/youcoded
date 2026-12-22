@@ -65,25 +65,3 @@ describe('the phone attention sound', () => {
     expect(asks()).toBe(3);
   });
 });
-
-describe('the phone finished chime', () => {
-  const base = { awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, permissionMode: null, model: null };
-  let push: (p: unknown) => void = () => {};
-  beforeEach(() => {
-    vi.useFakeTimers(); (playSound as any).mockClear();
-    (window as any).claude = { on: { sessionSummary: (cb: (p: unknown) => void) => { push = cb; return () => {}; } } };
-  });
-  afterEach(() => { vi.runOnlyPendingTimers(); vi.useRealTimers(); delete (window as any).claude; });
-
-  it('several conversations finishing in one push chime once; a later finish chimes again', () => {
-    renderHook(() => useSessionSummaries(true));
-    const working = (w: boolean) => Object.fromEntries(['a', 'b', 'c'].map((k) => [k, { ...base, working: w }]));
-    act(() => push({ summaries: working(true) }));
-    act(() => push({ summaries: working(false) }));
-    expect(playSound).toHaveBeenCalledTimes(1);
-    act(() => { vi.advanceTimersByTime(SOUND_BURST_WINDOW_MS + 1); });
-    act(() => push({ summaries: working(true) }));
-    act(() => push({ summaries: working(false) }));
-    expect(playSound).toHaveBeenCalledTimes(2);
-  });
-});

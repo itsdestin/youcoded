@@ -139,6 +139,8 @@ import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
 import { RunningWorkTracker } from './running-work-tracker';
 import { SessionScreens } from './session-screens';
+import { setAppInputListener } from './social-handlers';
+import { readLastMessageAt } from './last-message-time';
 import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summary-push';
 import { listProjects } from './artifacts/central-index';
 import { initPagesService, getPagesService } from './pages/pages-service';
@@ -453,9 +455,15 @@ export function registerIpcHandlers(
   // What each Claude Code conversation has running in the background, from its own hooks: the status-bar chips read it.
   const runningWork = new RunningWorkTracker({
     publish: (id, work) => liveFacts.runningWork(id, work),
+    onStopRead: (id, hasList) => runtime.records.noteStopRead(id, hasList),
     // WHY isClaudeCode (merge): master wrote `!== native && !== shell`, which would count an Antigravity chat as Claude Code.
     isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); },
   });
+
+  // "3d Idle" on a chat reopened today: its last message's time is only in its file (last-message-time.ts). Never delays the resume.
+  const seedLastMessageTime = (id: string, file: string): void => {
+    void readLastMessageAt(file).then((at) => { if (at !== null) runtime.records.noteLastMessageAt(id, at); });
+  };
 
   // The Browser's open card becomes a session fact every screen gets, so a phone can draw it (card #205).
   setBrowserAskListener((id, prompt) => liveFacts.browserAsk(id, prompt));
@@ -591,6 +599,7 @@ export function registerIpcHandlers(
   sessionManager.on('session-created', (info) => {
     // A new record, a new epoch (one-core R5-1). Synchronous, so it exists before any of the session's events.
     runtime.records.begin(info.id);
+    if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
     process.nextTick(() => sendForSession(info.id, IPC.SESSION_CREATED, [info]));
   });
   attachStartupDialogLog(sessionManager, hookRelay, log, (id) => sessionManager.markStarted(id)); // desktop.log + SessionInfo.awaitingStart
@@ -681,6 +690,7 @@ export function registerIpcHandlers(
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
     if (resumeBoundary) resumePageBoundaries.set(info.id, resumeBoundary);
+    if (resumeBoundary) seedLastMessageTime(info.id, resumeBoundary.jsonlPath);
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.
     if (opts.resumeSessionId) {
@@ -737,6 +747,8 @@ export function registerIpcHandlers(
         } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
         sessionIdMap.set(info.id, info.id);
+        runtime.records.followOwnTasks(info.id);
+        if (opts.resumeSessionId) void runtime.agy.transcriptPathFor(info.id).then((file) => { if (file) seedLastMessageTime(info.id, file); }).catch(() => { /* benign: the idle time then counts from the reopening */ });
         checkWindow();
         // The screen opened this chat as "Resuming…" and Antigravity names a conversation only once, so the saved name is put back here, as for the
         // other providers: the list's own name first (it holds one the person typed), then our saved copy's, then the opening words.
@@ -873,6 +885,8 @@ export function registerIpcHandlers(
         // fresh data under the old id, which is not the old conversation.
         if (didResume) {
           void reapplyStoredTitle(resumeTitleDeps, info.id);
+          const saved = nativeHost.captureHandoffWriter(info.id)?.transcriptPath;
+          if (saved) seedLastMessageTime(info.id, saved);
         }
         // Task 4: seed lastUsedModel the moment a native session comes up (fresh
         // create OR resume) — rides AFTER noteSessionStarted (noteModelUsed is a
@@ -1372,6 +1386,25 @@ export function registerIpcHandlers(
   });
   // WHY (one-core R5-3): a dot a phone draws from the summary must change when the session does, not on the next 10 s tick.
   runtime.records.onSummaryChange(() => summaryPush.notify());
+  // Card #232: what "is anybody looking at this reply?" and the "response ready" chime need from the windows and phones.
+  Object.assign(runtime.replyScreens, {
+    showing: (door: 'desktop' | 'remote', id: number) => {
+      if (door === 'remote') return windowRegistry?.isSocket(id) === true;
+      const wc = webContents.fromId(id);
+      const win = wc && !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) : null;
+      return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+    },
+    chime: () => {
+      // WHY one window: every window used to play it, so two open windows chimed twice for one reply.
+      const id = windowRegistry?.getLastFocusedMainId();
+      sendToRenderer(id != null ? webContents.fromId(id) : (!mainWindow.isDestroyed() ? mainWindow.webContents : null), IPC.ATTENTION_CHIME, []);
+      remoteServer?.broadcast({ type: IPC.ATTENTION_CHIME, payload: {} });
+    },
+  });
+  void runtime.replyAttention.start();
+  // Typing or clicking inside a page preview never reaches our own page's listeners; main sees it (social-handlers.ts).
+  // WHY only our own windows: the assistant drives its Browser with the same kind of events, and that is nobody at the computer.
+  setAppInputListener((id) => { if (windowRegistry?.getWindowIds().includes(id)) runtime.replyAttention.noteComputerInput(); });
 
   // Also push immediately on first hook event (session is active)
   let sentInitialStatus = false;
@@ -1590,6 +1623,10 @@ export function registerIpcHandlers(
   // WHY (2026-10-01 one-core R3-8): remote:attention-changed is a table entry (main/ipc/app.ts); this hands it the cache above and
   // the status relay. A window says a session's attention classifier changed.
   bindApp({
+    presence: (door, id, said) => {
+      runtime.replyAttention.report(door, id, said);
+      if (said.hello) summaryPush.resend();
+    },
     attentionChanged: (payload) => {
       if (!payload?.sessionId) return;
       lastAttentionBySession.set(payload.sessionId, payload.state);

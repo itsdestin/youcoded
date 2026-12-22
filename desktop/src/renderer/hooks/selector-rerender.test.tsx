@@ -31,7 +31,7 @@ function OldPatternProbe({ counter }: { counter: { commits: number } }) {
   return null;
 }
 function NewPatternProbe({ counter }: { counter: { commits: number } }) {
-  useSessionAttention(SESSIONS, new Set<string>(), 's1');   // new: cached selector
+  useSessionAttention(SESSIONS, null);   // new: cached selector
   useEffect(() => { counter.commits += 1; });
   return null;
 }
