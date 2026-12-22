@@ -58,6 +58,8 @@ export interface ReplyAttentionDeps {
   buddySession(): string | null;
   /** Play the "response ready" chime: one computer window, and every phone. */
   chime(): void;
+  /** A reply or the assistant's own notification landed, looked at or not: computer alerts decide for themselves. */
+  ended?(sessionId: string, kind: 'reply' | 'note' | 'question'): void;
   /** Reads the saved record, by conversation id. */
   load(): Promise<SavedUnseen>;
   /** Something changed: save soon. */
@@ -188,6 +190,11 @@ export class ReplyAttention {
   /** Somebody used one of this computer's windows, seen by main rather than reported by the page. */
   noteComputerInput(): void { this.computerInputAt = this.now(); this.markWatched(); }
 
+  /** The computer windows that say they show this chat. */
+  screensShowing(sessionId: string): number[] {
+    return [...this.screens.values()].filter((s) => s.door === 'desktop' && s.sessionId === sessionId).map((s) => s.id);
+  }
+
   /** The buddy opened, closed or changed conversation. */
   buddyChanged(): void { this.markWatched(); }
   /** The phone app went on or off screen. */
@@ -201,6 +208,12 @@ export class ReplyAttention {
   // ── internals ──────────────────────────────────────────────────────────────
 
   private mark(sessionId: string, unseen: Unseen, silent = false): void {
+    // WHY before the watched test: "watched" means visible and recently used, but an alert goes out whenever
+    // YouCoded is not the app in front. Silent marks are a red card's saved copy, which alerts by itself.
+    if (!silent && unseen.kind !== 'failure') {
+      const kind = unseen.kind === 'reply' ? 'reply' : unseen.label === NEEDS_ANSWER_LABEL ? 'question' : 'note';
+      try { this.deps.ended?.(sessionId, kind); } catch { /* benign: an alert must never cost anybody the light */ }
+    }
     if (this.watchedNow().has(sessionId)) return; // you were looking as it landed: no light, no sound
     const conversation = this.deps.conversationOf(sessionId);
     this.unseen.delete(conversation); // so the newest is last, and the trim drops the oldest
