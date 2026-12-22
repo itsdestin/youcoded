@@ -46,7 +46,7 @@ const REGISTRY: Record<string, ViewSpec> = {
   pdf: PdfView,
   docx: DocxView,
   xlsx: XlsxView,
-    // CSV/TSV get a grid, from the `content` prop.
+  // CSV/TSV get a grid, from the `content` prop.
   csv: CsvView,
   tsv: CsvView,
 };
@@ -99,8 +99,8 @@ export function getViewer(path: string, opts?: { textHint?: boolean; binaryHint?
     if (opts?.binaryHint && TEXT_CONTENT_VIEWERS.has(hit)) return BinaryFallback;
     return hit;
   }
-    // Unknown extension but the bytes sniffed as text: view and edit it as code. With no hint,
-    // fall back.
+  // Unknown extension but the bytes sniffed as text: view and edit it as code. With no hint,
+  // fall back.
   if (opts?.textHint) return CodeEditorView;
   return BinaryFallback;
 }

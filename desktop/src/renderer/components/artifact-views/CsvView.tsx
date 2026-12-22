@@ -43,7 +43,7 @@ export function CsvView({ path, content }: ArtifactViewProps) {
     const rawCols = usedRows.reduce((m, r) => Math.max(m, r.length), 0);
     const colsTruncated = rawCols > MAX_COLS;
     const usedCols = Math.min(rawCols, MAX_COLS);
-        // Clip each row too, or the unused columns stay in memory.
+    // Clip each row too, or the unused columns stay in memory.
     const used = colsTruncated ? usedRows.map((r) => r.slice(0, MAX_COLS)) : usedRows;
     const rowCount = Math.min(Math.max(used.length, MIN_ROWS), MAX_ROWS);
     const colCount = Math.max(usedCols, MIN_COLS);
@@ -89,7 +89,7 @@ export function CsvView({ path, content }: ArtifactViewProps) {
 
   const select = useCallback((r: number, c: number) => setSel({ r, c }), []);
 
-    // Ctrl+F: the find bar counts matches in the DATA and asks the grid to scroll to match N.
+  // Ctrl+F: the find bar counts matches in the DATA and asks the grid to scroll to match N.
   const gridRef = useRef<SheetGridHandle>(null);
   useEffect(() => {
     if (!grid) return undefined;
@@ -112,7 +112,7 @@ export function CsvView({ path, content }: ArtifactViewProps) {
         onSelect={select}
         ref={gridRef}
         footer={grid.truncated && (
-                  // Same wording as XlsxView (one shared function).
+          // Same wording as XlsxView (one shared function).
           <div style={{ padding: '8px 12px', fontSize: 12, color: NOTE_FG, background: NOTE_BG }}>
             {largeSheetNote(grid.rowsTruncated, grid.colsTruncated, MAX_ROWS, MAX_COLS)}
           </div>

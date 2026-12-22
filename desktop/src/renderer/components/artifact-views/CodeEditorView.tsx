@@ -99,8 +99,8 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
-    // Document sync. While editing, the doc drives `draft`, so this is a no-op; a wholesale
-    // replacement (load, refetch, conflict resolution) swaps in a fresh state, clearing undo.
+  // Document sync. While editing, the doc drives `draft`, so this is a no-op; a wholesale
+  // replacement (load, refetch, conflict resolution) swaps in a fresh state, clearing undo.
   const want = editing ? draft : (content ?? '');
   useEffect(() => {
     const view = viewRef.current;
@@ -117,7 +117,7 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
 
-    // Re-derive the syntax palette on theme change; rAF so the new CSS variables have applied.
+  // Re-derive the syntax palette on theme change; rAF so the new CSS variables have applied.
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       viewRef.current?.dispatch({ effects: comp.theme.reconfigure(buildCmThemeExtensions()) });
@@ -126,19 +126,19 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTheme]);
 
-    // The host must render unconditionally: the mount effect runs only on [path], so an early
-    // return on null content would leave hostRef null and no editor would ever be created.
+  // The host must render unconditionally: the mount effect runs only on [path], so an early
+  // return on null content would leave hostRef null and no editor would ever be created.
   return (
     <div className="relative h-full">
       <div
         ref={hostRef}
         className="h-full overflow-hidden"
-              // build-menu.ts contract: data-artifact-viewer routes right-clicks to the artifact menu;
-              // source 'cm6' takes line numbers from the EditorView, never from textContent.
+        // build-menu.ts contract: data-artifact-viewer routes right-clicks to the artifact menu;
+        // source 'cm6' takes line numbers from the EditorView, never from textContent.
         data-artifact-viewer
         data-doc-path={path}
-              // build-menu.ts files a new comment under the project read from THIS attribute; without
-              // it a code comment lands in "no project" and nobody viewing this file sees it.
+        // build-menu.ts files a new comment under the project read from THIS attribute; without
+        // it a code comment lands in "no project" and nobody viewing this file sees it.
         data-project-root={projectRoot ?? ''}
         data-artifact-source="cm6"
       />

@@ -1,14 +1,10 @@
 import type { ArtifactContentInfo } from './ActiveArtifactView';
 
 export interface ArtifactViewProps {
-  /** Read metadata from artifacts:get. BinaryFallback needs sizeBytes to say
-   *  whether the reason it can't show the file is the FORMAT or the SIZE —
-   *  stating the wrong one is how a 2.3 MB PNG got "too large" (spec §4.5). */
+  /** BinaryFallback needs sizeBytes to say whether the FORMAT or the SIZE is the reason. */
   contentInfo?: ArtifactContentInfo | null;
-  /** The file's EXTENSION says text (.md, .ts, .html) but its bytes sniffed
-   *  binary. The format is supported; this particular file is not text — so the
-   *  handoff must not claim "can't display .md files", which is false.
-   *  Computed by ActiveArtifactView, which owns the routing decision. */
+  /** A text extension (.md, .ts, .html) whose bytes sniffed binary: the format is supported,
+   *  so do not claim otherwise. */
   sniffedBinaryTextFile?: boolean;
   path: string;
   /** The artifact's id — for photo-only screen marks inside a viewer. */
@@ -19,42 +15,24 @@ export interface ArtifactViewProps {
   onEdit?: (newContent: string) => void;
   /** Save the file with one markdown task-list item ticked/unticked (the viewer's checkboxes). Only passed when the file can be saved. */
   onToggleTask?: (nextContent: string) => void;
-  // Task 6.4: controlled edit-mode props lifted from MarkdownView into
-  // ActiveArtifactView so the conflict banner can manage edit state.
-  // Optional — non-editing viewers (Code, Image, etc.) safely ignore them.
+  // Controlled edit props, owned by ActiveArtifactView; non-editing viewers ignore them.
   editing?: boolean;
   draft?: string;
   onDraftChange?: (draft: string) => void;
   onStartEdit?: () => void;
   onSaveEdit?: () => void;
   onCancelEdit?: () => void;
-  // When true the viewer renders content/editor only — the Edit / Save / Cancel
-  // controls live elsewhere (the SessionDrawer header toolbar drives them via
-  // the onStartEdit/onSaveEdit/onCancelEdit callbacks). ProjectView leaves this
-  // unset and keeps the in-viewer buttons.
+  // The host draws Edit / Save / Cancel; the viewer renders content only.
   hideControls?: boolean;
-  /** The host's find bar (Ctrl+F) is open and occupying the pane's TOP-RIGHT
-   *  corner (ContentFindBar's default `top-2 right-2`). A viewer with its own
-   *  floating control up there moves it down out of the way. */
+  /** The host's Ctrl+F bar occupies the top-right corner: move floating controls out of it. */
   findBarOpen?: boolean;
-  // Doc comments (mockup, round 2): Reading mode (highlights + hover cards,
-  // full width) vs Comments mode (the margin/markers rail). Owned by
-  // ActiveArtifactView (the toggle lives in its header bar) — MarkdownView is
-  // the only consumer today; CodeEditorView's simpler treatment (its rail
-  // shown/hidden by mode) lives entirely in ActiveArtifactView instead.
+  // Reading mode (highlights, full width) vs Comments mode (margin rail). ActiveArtifactView
+  // owns it; only MarkdownView reads it.
   commentsMode?: 'reading' | 'comments';
-  /** "Open in comments" (the hover card's link) — switches mode AND focuses
-   *  the given thread. Owned by ActiveArtifactView for the same reason. */
+  /** The hover card's "Open in comments": switch mode and focus the thread. */
   onOpenComments?: (commentId?: string) => void;
-  /** The thread "Open in comments" asked to focus — set once per click, read
-   *  once by CommentsMargin (via MarkdownView) to scroll/highlight it. */
+  /** The thread to focus, set once per click and read once by CommentsMargin. */
   focusThreadId?: string;
-  /** T5 (doc-comments build, design §7): the real docComments:* IPC needs a
-   *  project root to find the right `.youcoded/comments/` sidecar (or a
-   *  `.docx`/`.xlsx` target's own bytes) instead of the per-machine
-   *  loose-file fallback. ActiveArtifactView already has this as its own
-   *  prop; threaded through here so MarkdownView/DocxView/XlsxView can hand
-   *  it to `useDocComments`/`CommentableDocument` without each viewer having
-   *  to resolve a project root of its own. */
+  /** Which project's `.youcoded/comments/` sidecar the docComments IPC uses. */
   projectRoot?: string;
 }

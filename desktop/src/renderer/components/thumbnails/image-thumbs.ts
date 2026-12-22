@@ -1,18 +1,9 @@
-// Small picture previews for file cards: one shared queue, one shared cache, one background worker.
-//
-// WHY (2026-12-21, owner report: the session files pane freezes when it holds many pictures): each card used to read the
-// whole picture as base64 (encoded on the app's engine thread), decode it with a character loop on the page's thread, and
-// let the browser draw a full-size screenshot into a tiny card, every visible card at the same moment, again on every
-// reopen. Now:
-//   - the computer's windows get the raw bytes (no base64 on either side); a phone still gets base64 (JSON bridge) and the
-//     worker decodes it;
-//   - a worker shrinks the picture to a small WebP (image-thumb.worker.ts), so the page draws tens of KB, not megabytes;
-//   - at most MAX_CONCURRENT pictures are read and shrunk at once, the rest wait their turn; a card that goes away before
-//     its turn (the pane was closed) is skipped, not read;
-//   - finished previews are kept. A card that knows the file's last-modified time is answered from the cache without
-//     reading; a card that does not (chat tool cards, sent files) reads the bytes and reuses the preview only when the
-//     file's own modified time and size still match, so a file overwritten at the same name always shows its new picture.
-// The cards look the same: see the worker for the preview's size, orientation, transparency and animation rules.
+// Small picture previews for file cards: one queue, one cache, one background worker, because
+// decoding full pictures per card freezes the files pane.
+//  - A computer gets raw bytes; a phone gets base64 and the worker decodes it.
+//  - At most MAX_CONCURRENT run; a card gone before its turn is not read.
+//  - With the file's mtime a repeat is answered from cache; without it the bytes are read and
+//    the preview reused only if the file's own mtime and size match.
 import ThumbWorker from './image-thumb.worker?worker';
 import type { ThumbReply, ThumbRequest } from './image-thumb.worker';
 
@@ -54,7 +45,7 @@ export function createThumbLoader(deps: ThumbDeps) {
     try {
       const w = deps.spawn();
       w.onmessage = (e: MessageEvent<ThumbReply>) => { const done = pending.get(e.data?.id); if (done) { pending.delete(e.data.id); done(e.data); } };
-      // A worker that fails (blocked script, crash) answers every waiting request as failed; the next request may start a new one.
+      // A failed worker answers every waiting request; the next request may start a new one.
       w.onerror = (e) => { (e as Event).preventDefault?.(); stopWorker(); };
       worker = w;
       return w;
@@ -65,8 +56,7 @@ export function createThumbLoader(deps: ThumbDeps) {
     idleTimer = setTimeout(() => { if (!pending.size) stopWorker(); }, WORKER_IDLE_MS);
   };
 
-  /** The in-page build: no shrinking. Used when no worker can start (very old WebView, tests) or the worker could not
-   *  decode this picture (a format or API it lacks), so the card still shows the picture as it did before. */
+  /** In-page build, no shrinking: when no worker starts or it cannot decode this picture. */
   const onPage = (res: { bytes?: Uint8Array; base64?: string }, mime: string): Blob => {
     if (res.bytes) return new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type: mime });
     const bin = atob(res.base64 ?? '');
@@ -83,8 +73,8 @@ export function createThumbLoader(deps: ThumbDeps) {
       pending.set(id, (r) => { armIdle(); resolve(r.ok ? r.blob : onPage(res, mime)); });
       const req: ThumbRequest = { id, mime, passthrough };
       if (res.bytes) {
-        // Copy, then transfer the copy: the bridge's buffer may be shared, and a transfer would detach it. (Kept: `res`
-        // still holds the original for the in-page fallback.)
+        // Transfer a copy: the bridge's buffer may be shared, and `res` is still needed for
+        // the fallback.
         const copy = res.bytes.slice().buffer;
         req.bytes = copy;
         w.postMessage(req, [copy]);
@@ -95,7 +85,7 @@ export function createThumbLoader(deps: ThumbDeps) {
     });
   };
 
-  /** Wait for a free slot. The slot is handed straight to the next waiter on release, so never more than MAX_CONCURRENT run. */
+  /** The slot is handed straight to the next waiter, so never more than MAX_CONCURRENT run. */
   const turn = async <T,>(job: () => Promise<T>): Promise<T> => {
     if (active >= MAX_CONCURRENT) await new Promise<void>((go) => waiting.push(go));
     else active++;
@@ -116,9 +106,8 @@ export function createThumbLoader(deps: ThumbDeps) {
     }
   };
 
-  /** A blob: URL for the preview of this picture, or null when it cannot be shown (refused, too large, missing, broken).
-   *  `version` (the file's last-modified time, when the caller knows it) lets a repeat answer without reading. `signal`:
-   *  the card went away; if every card waiting for this picture has, it is not read. */
+  /** A blob: URL for the preview, or null when it cannot be shown. `version` (mtime) lets a
+   *  repeat skip the read; `signal` says the card went away. */
   function load(path: string, ext: string, mime: string, version: string | number = '', signal?: AbortSignal): Promise<string | null> {
     const known = version !== '' && version != null;
     const key = known ? `${path}\u0000v${version}` : `${path}\u0000?`;
@@ -126,7 +115,8 @@ export function createThumbLoader(deps: ThumbDeps) {
     let e = inflight.get(key);
     const fresh = !e;
     if (!e) { e = { wanted: 0, promise: Promise.resolve<string | null>(null) }; inflight.set(key, e); }
-    // Count this card BEFORE the job can start: a free slot runs the job synchronously, and it skips when nobody is waiting.
+    // Count this card BEFORE the job can start: a free slot runs it synchronously, and it
+    // skips when nobody is waiting.
     const entry = e;
     entry.wanted++;
     if (signal) {
@@ -136,11 +126,11 @@ export function createThumbLoader(deps: ThumbDeps) {
     if (fresh) {
       const read = deps.readBinary;
       entry.promise = !read ? Promise.resolve(null) : turn(async () => {
-        if (entry.wanted <= 0) return null; // every card that asked has gone (pane closed): skip the read
+        if (entry.wanted <= 0) return null; // every asking card is gone: skip the read
         try {
           const res = await read(path, { raw: true });
           if (!res?.ok || (!res.bytes && typeof res.base64 !== 'string')) return null;
-          // Without a caller version, the file's own stamp says whether the preview already made is still this file.
+          // Without a caller version, the file's own stamp says whether a preview is current.
           const stampKey = typeof res.mtimeMs === 'number' ? `${path}\u0000s${res.mtimeMs}:${res.size ?? ''}` : null;
           const reuse = stampKey ? touch(stampKey) : undefined;
           if (reuse) return reuse;
@@ -157,7 +147,7 @@ export function createThumbLoader(deps: ThumbDeps) {
 }
 
 let shared: ReturnType<typeof createThumbLoader> | null = null;
-/** The window's one loader: every card (Files grid, chat tool cards, sent files, session drawer) shares queue and cache. */
+/** The window's one loader, so every card shares the queue and cache. */
 export function thumbLoader(): ReturnType<typeof createThumbLoader> {
   if (!shared) {
     const art = window.claude?.artifacts;

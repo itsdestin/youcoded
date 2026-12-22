@@ -15,8 +15,8 @@ const TEXT_SLICE_CHARS = 64_000;
 
 /**
  * A plain-text file as one <pre>, drawn a slice at a time when it is big.
-  * A big one is built in slices: up to 12 MB in one step freezes the window. The slices are
-  * text nodes inside the SAME <pre>, cut at line ends, so selection and copy see the whole file.
+ * A big one is built in slices: up to 12 MB in one step freezes the window. The slices are
+ * text nodes inside the SAME <pre>, cut at line ends, so selection and copy see the whole file.
  */
 function ProgressiveText({ text, onDone }: { text: string; onDone: (done: boolean) => void }) {
   const [end, setEnd] = useState(() => sliceEnd(text, 0));
@@ -51,22 +51,22 @@ export function MarkdownView({
   commentsMode = 'reading', onOpenComments, focusThreadId, projectRoot, onToggleTask,
 }: ArtifactViewProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
-    // How a big file is drawn, decided once per text: sliced or whole; Find and highlights wait
-    // for `done`. Keyed by the text and cleared on Edit, or a stale "done" would run highlights
-    // on a half-refilled page.
+  // How a big file is drawn, decided once per text: sliced or whole; Find and highlights wait
+  // for `done`. Keyed by the text and cleared on Edit, or a stale "done" would run highlights
+  // on a half-refilled page.
   const [view, setView] = useState<{ content: string | null; slice: boolean; done: boolean }>({ content: null, slice: false, done: false });
   // The last text this view fully showed, and for which file.
   const lastShown = useRef<{ path: string; content: string } | null>(null);
   useEffect(() => { if (editing) setView({ content: null, slice: false, done: false }); }, [editing]);
   const big = content !== null && content.length > PROGRESSIVE_MIN_CHARS;
-    // A file already on screen whose text changed (the assistant editing it) is drawn whole, so
-    // the page keeps its height and scroll position.
+  // A file already on screen whose text changed (the assistant editing it) is drawn whole, so
+  // the page keeps its height and scroll position.
   const sliceNow = big && !(lastShown.current && lastShown.current.path === path && lastShown.current.content !== content);
   const cur = view.content === content ? view : { content, slice: sliceNow, done: !sliceNow };
   if (view.content !== content && content !== null && !editing) setView(cur);
   useEffect(() => { if (content !== null && !editing && !cur.slice) lastShown.current = { path, content }; });
-    // The renderer draws task-list checkboxes disabled. When the file can be saved, enable them;
-    // a tick edits the matching `[ ]` and saves through the host's changed-on-disk check.
+  // The renderer draws task-list checkboxes disabled. When the file can be saved, enable them;
+  // a tick edits the matching `[ ]` and saves through the host's changed-on-disk check.
   const isMd = path.endsWith('.md') || path.endsWith('.markdown');
   const tickable = !!onToggleTask && !editing && isMd && content !== null;
   useEffect(() => {
@@ -84,7 +84,7 @@ export function MarkdownView({
     if (next !== null) onToggleTask?.(next);
   };
   if (content === null) {
-        // Loading / missing / read-error are rendered by ActiveArtifactView.
+    // Loading / missing / read-error are rendered by ActiveArtifactView.
     return null;
   }
 
@@ -94,9 +94,9 @@ export function MarkdownView({
         <textarea
           value={draft}
           onChange={(e) => onDraftChange?.(e.target.value)}
-                  // build-menu.ts finds this class to offer a right-click menu (Electron has none by default).
+          // build-menu.ts finds this class to offer a right-click menu (Electron has none by default).
           className="artifact-edit-textarea flex-1 w-full p-3 bg-inset text-fg font-mono text-sm resize-none focus:outline-none"
-                  // Soft-keyboard hints.
+          // Soft-keyboard hints.
           inputMode="text"
           enterKeyHint="enter"
         />
@@ -121,12 +121,12 @@ export function MarkdownView({
       onOpenComments={onOpenComments}
       focusThreadId={focusThreadId}
       projectRoot={projectRoot}
-            // Rendered prose has no source line numbers, so only plain text is 'raw' (line citing).
+      // Rendered prose has no source line numbers, so only plain text is 'raw' (line citing).
       source={isMarkdown ? 'rendered' : 'raw'}
       loading={loading}
     >
-            {/* key={content}: comment highlights wrap the text nodes React rendered, so patching them
-                on a file change doubles words or crashes. Keying rebuilds, and highlights re-apply. */}
+      {/* key={content}: comment highlights wrap the text nodes React rendered, so patching them
+          on a file change doubles words or crashes. Keying rebuilds, and highlights re-apply. */}
       {isMarkdown
         ? <div ref={bodyRef} onChange={onTick}><MarkdownContent key={content} content={content} progressive={cur.slice} onProgressive={cur.slice ? onDone : undefined} /></div>
         : cur.slice

@@ -16,7 +16,7 @@ const MIME: Record<string, string> = {
 const MIN_WIDTH_FOR_PILL = 150;
 
 export function ImageView({ absolutePath, findBarOpen }: ArtifactViewProps) {
-    // BinaryContent owns the byte read.
+  // BinaryContent owns the byte read.
   return (
     <BinaryContent absolutePath={absolutePath} noun="image">
       {(bytes) => <ImageContent bytes={bytes} absolutePath={absolutePath} findBarOpen={findBarOpen} />}
@@ -35,22 +35,22 @@ function ImageContent({ bytes, absolutePath, findBarOpen }:
   const [loupeOn, setLoupeOn] = useState(false);
 
   const isSvg = absolutePath.toLowerCase().endsWith('.svg');
-    // No hover, no lens. A media query, not a platform check (a remote desktop browser has a
-    // cursor). `any-hover`, not `hover`: a touchscreen laptop's primary pointer may be the finger.
+  // No hover, no lens. A media query, not a platform check (a remote desktop browser has a
+  // cursor). `any-hover`, not `hover`: a touchscreen laptop's primary pointer may be the finger.
   const canLoupe = typeof window !== 'undefined'
     && window.matchMedia?.('(any-hover: hover) and (any-pointer: fine)')?.matches === true;
 
-    // A blob: URL: the renderer origin cannot load <img src="file://…">.
+  // A blob: URL: the renderer origin cannot load <img src="file://…">.
   useEffect(() => {
     const ext = absolutePath.split('.').pop()?.toLowerCase() ?? '';
-        // .buffer is the whole data (base64ToBytes allocates exactly); the cast satisfies BlobPart.
+    // .buffer is the whole data (base64ToBytes allocates exactly); the cast satisfies BlobPart.
     const blob = new Blob([bytes.buffer as ArrayBuffer], { type: MIME[ext] ?? 'application/octet-stream' });
     const objUrl = URL.createObjectURL(blob);
     setUrl(objUrl);
     return () => URL.revokeObjectURL(objUrl);
   }, [bytes, absolutePath]);
 
-    // The drawer resize writes --drawer-width without a React re-render, so observe the box.
+  // The drawer resize writes --drawer-width without a React re-render, so observe the box.
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
@@ -61,9 +61,9 @@ function ImageContent({ bytes, absolutePath, findBarOpen }:
     return () => ro.disconnect();
   }, [url]);
 
-    // A viewBox-only SVG reports naturalWidth 300×150 whatever it draws: the ratio is right, the
-    // size is not. This viewer sets explicit width/height (the lens needs CSS box == content box),
-    // so recompute the size the browser's default sizing would have chosen.
+  // A viewBox-only SVG reports naturalWidth 300×150 whatever it draws: the ratio is right, the
+  // size is not. This viewer sets explicit width/height (the lens needs CSS box == content box),
+  // so recompute the size the browser's default sizing would have chosen.
   const content = (() => {
     if (!isSvg || !(natural.w > 0) || !(box.w > 0)) return natural;
     const up = Math.min(box.w / natural.w, box.h / natural.h);
@@ -74,11 +74,11 @@ function ImageContent({ bytes, absolutePath, findBarOpen }:
     containerW: box.w, containerH: box.h, contentW: content.w, contentH: content.h,
   });
 
-    // Escape goes through the app's dismissal stack (Android back uses it too), not a keydown.
+  // Escape goes through the app's dismissal stack (Android back uses it too), not a keydown.
   useEscClose(loupeOn, () => setLoupeOn(false));
 
-    // Hit-test: answering everywhere would keep the lens over the pill, so it could not be
-    // switched off.
+  // Hit-test: answering everywhere would keep the lens over the pill, so it could not be
+  // switched off.
   const resolveSource = useCallback((cx: number, cy: number) => {
     const el = imgRef.current;
     if (!el) return null;
@@ -91,12 +91,12 @@ function ImageContent({ bytes, absolutePath, findBarOpen }:
     <div
       data-zoomable
       className="relative h-full w-full overflow-hidden"
-            // Claim touch gestures only when there is something to pan.
+      // Claim touch gestures only when there is something to pan.
       style={{ touchAction: zoom.isFit ? undefined : 'none' }}
       {...zoom.bind}
     >
-            {/* Inset frame for breathing room. This inner box is what gets measured: clientWidth
-                includes padding, so measuring a padded box would over-report the space. */}
+      {/* Inset frame for breathing room. This inner box is what gets measured: clientWidth
+          includes padding, so measuring a padded box would over-report the space. */}
       <div ref={boxRef} className="absolute inset-4 overflow-hidden">
       <img
         ref={imgRef}
@@ -106,11 +106,11 @@ function ImageContent({ bytes, absolutePath, findBarOpen }:
         onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
         className="absolute left-1/2 top-1/2 max-w-none select-none"
         style={{
-                      // Explicit size: the lens draws from this element, so CSS box must equal content box.
+          // Explicit size: the lens draws from this element, so CSS box must equal content box.
           width: content.w || undefined,
           height: content.h || undefined,
-                      // Centre, then pan and scale. A transform creates no scroll extent, hence
-                      // drag-to-pan and zoom-math's offset clamp.
+          // Centre, then pan and scale. A transform creates no scroll extent, hence
+          // drag-to-pan and zoom-math's offset clamp.
           transform:
             `translate(-50%, -50%) translate(${zoom.offset.x}px, ${zoom.offset.y}px) scale(${zoom.scale})`,
           transformOrigin: 'center',
@@ -119,10 +119,10 @@ function ImageContent({ bytes, absolutePath, findBarOpen }:
       />
       </div>
 
-            {/* Unmeasured (width 0) is not narrow, or the pill flashes in a frame late. */}
+      {/* Unmeasured (width 0) is not narrow, or the pill flashes in a frame late. */}
       {!(box.w > 0 && box.w < MIN_WIDTH_FOR_PILL) && (
         <ZoomPill
-                    // Step out from under ContentFindBar, which opens in this corner.
+          // Step out from under ContentFindBar, which opens in this corner.
           className={findBarOpen ? 'absolute top-14 right-2' : 'absolute top-2 right-2'}
           percent={zoom.percent}
           canZoomIn={zoom.canZoomIn}

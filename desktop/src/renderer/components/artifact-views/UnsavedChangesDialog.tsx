@@ -17,8 +17,8 @@ function UnsavedChangesDialog({
   onDiscard: () => void;
   onCancel: () => void;
 }) {
-    // Matches the quit prompt (UnsavedBeforeQuit.tsx). Esc and ✕ mean Keep editing. Layer 3:
-    // the guarded navigation can start from a drawer or popup below.
+  // Matches the quit prompt (UnsavedBeforeQuit.tsx). Esc and ✕ mean Keep editing. Layer 3:
+  // the guarded navigation can start from a drawer or popup below.
   return (
     <Dialog
       open
@@ -61,20 +61,20 @@ export function useUnsavedGuard(
 
   const guard = useCallback((action: () => void) => {
     const h = handleRef.current;
-        // Office saves itself, but leaving inside autosave's 3 s window would drop the last edits:
-        // leave only once saved.
+    // Office saves itself, but leaving inside autosave's 3 s window would drop the last edits:
+    // leave only once saved.
     if (h?.autosaves && h.editing) { void h.saveEdit().then((ok) => { if (ok) action(); }); return; }
     if (h?.dirty) setPending(() => action);
     else action();
   }, [handleRef]);
 
-    // Outside discard paths (drawer toggle, session switch) reach this guard by registry.
+  // Outside discard paths (drawer toggle, session switch) reach this guard by registry.
   useEffect(() => {
     registerDirtyEditorGuard(guard, inProjects);
     return () => unregisterDirtyEditorGuard(guard);
   }, [guard, inProjects]);
 
-    // The Office half alone, for routes that switch files directly: save, never ask.
+  // The Office half alone, for routes that switch files directly: save, never ask.
   const officeFlush = useCallback((action: () => void) => {
     const h = handleRef.current;
     if (h?.autosaves && h.editing) { void h.saveEdit().then((ok) => { if (ok) action(); }); return; }

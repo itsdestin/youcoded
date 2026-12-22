@@ -1,16 +1,7 @@
-// Code-file half of "a chip points back at its source" (Destin, 2026-09-24:
-// "click the chip and have it focus/highlight the originating text… hover
-// sensitive as well"). A chip from a code file carries a line range, and
-// CodeMirror virtualises its DOM (only the lines near the viewport exist), so
-// the CSS-Highlight approach the other viewers use can't reach an off-screen
-// line. This paints LINE DECORATIONS through CodeMirror's own state instead —
-// they exist whether or not the line is currently drawn — and scrolls with
-// CodeMirror's own scrollIntoView.
-//
-//   hover a chip  → its lines get a soft accent wash
-//   click a chip  → scrolled to (centred) and a stronger wash for FLASH_MS
-//   click while the file is closed → compose-ref.ts opens it; CodeEditorView
-//                   then calls flashPendingJump once the text has loaded
+// Code-file half of "a chip points back at its source". CodeMirror draws only visible lines,
+// so this paints line decorations through editor state instead of the CSS Highlight API.
+// Hover washes the chip's lines; click scrolls there and flashes. A click on a closed file
+// opens it (compose-ref.ts) and CodeEditorView calls flashPendingJump once the text loads.
 import { StateEffect, StateField, RangeSetBuilder, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import { visibleEditorFor } from './editor-registry';
@@ -35,8 +26,7 @@ const FLASH_LINE = Decoration.line({ class: 'cm-ref-source-flash' });
 function decorate(state: EditorState): DecorationSet {
   const { hover, flash } = state.field(litField);
   const n = state.doc.lines;
-  // Line number → decoration; flash wins where the two overlap. Ranges are a
-  // chip's few lines, so this never walks the whole file.
+  // Flash wins where the two overlap.
   const lit = new Map<number, Decoration>();
   if (hover) for (let l = Math.max(1, hover[0]); l <= Math.min(n, hover[1]); l++) lit.set(l, HOVER_LINE);
   if (flash) for (let l = Math.max(1, flash[0]); l <= Math.min(n, flash[1]); l++) lit.set(l, FLASH_LINE);
@@ -81,8 +71,7 @@ function flash(view: EditorView, range: [number, number]): void {
 }
 
 let installed = false;
-/** Idempotent — CodeEditorView calls it on mount. One listener pair for the
- *  whole app, so hidden editors hold none (performance.md rule 2). */
+/** Idempotent. One listener pair for the whole app, so hidden editors hold none. */
 export function installCodeRefHighlight(): void {
   if (installed || typeof window === 'undefined') return;
   installed = true;
@@ -106,8 +95,7 @@ export function installCodeRefHighlight(): void {
   });
 }
 
-/** A chip clicked while this file was closed: flash its lines once the file's
- *  text has loaded (the editor starts empty and is filled asynchronously). */
+/** A chip clicked while this file was closed: flash once the text has loaded. */
 export function flashPendingJump(view: EditorView, path: string): () => void {
   const ref = takePendingJump(path);
   if (!ref?.lineRange) return () => {};

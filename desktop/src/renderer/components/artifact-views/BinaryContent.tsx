@@ -16,7 +16,7 @@ export function describeBytesError(error: string, noun: string): string {
     case 'too-large':
       return `This ${noun} is larger than YouCoded can display.`;
     case 'kept-on-computer':
-            // The phone deny list (keys, saved logins, .git…).
+      // The phone deny list (keys, saved logins, .git…).
       return `This ${noun} is kept on the computer and isn’t available over remote access.`;
     case 'not-allowed':
       return `This ${noun} is outside your project folders and can’t be previewed.`;
@@ -56,11 +56,11 @@ export function BinaryContent({ absolutePath, noun, children }: {
   const { bytes, loading, error, sizeBytes, reload } = useArtifactBytes(absolutePath);
   if (loading) return <CenterLoading what={noun} />;
   if (error === 'too-large' && isRemoteMode()) {
-        // Over remote access the host refuses a file over the phone's preview ceiling: offer Download.
+    // Over remote access the host refuses a file over the phone's preview ceiling: offer Download.
     return <RemoteFileCard path={absolutePath} sizeBytes={sizeBytes} reason="too-large" />;
   }
   if (error || !bytes) {
-      // shell.openPath is a no-op on remote and absent on Android, so only offer it where it works.
+    // shell.openPath is a no-op on remote and absent on Android, so only offer it where it works.
     const canOpenInOs = getCapabilities().openInOs;
     const code = error ?? 'read-failed';
     if (isRetryableBytesError(code)) {

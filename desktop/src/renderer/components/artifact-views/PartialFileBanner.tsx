@@ -4,7 +4,7 @@ import { EDIT_MAX_BYTES, FULL_READ_MAX_BYTES } from '../../../shared/artifacts/e
 import { MB } from '../../../shared/format-bytes';
 
 function mb(bytes: number): string {
-    return (bytes / MB).toFixed(1); // 1000-based like every other size in the app
+  return (bytes / MB).toFixed(1); // 1000-based like every other size in the app
 }
 
 /**
@@ -18,7 +18,7 @@ export function PartialFileBanner({ sizeBytes, onLoadFull, onOpenExternally }: {
   onOpenExternally: () => void;
 }) {
   const canLoadFull = sizeBytes <= FULL_READ_MAX_BYTES;
-    // shell.openPath is desktop-only; elsewhere the bar carries no action rather than a dead one.
+  // shell.openPath is desktop-only; elsewhere the bar carries no action rather than a dead one.
   const canOpenInOs = getCapabilities().openInOs;
   const action = canLoadFull
     ? { label: 'Load the whole file', onClick: onLoadFull }
@@ -30,13 +30,13 @@ export function PartialFileBanner({ sizeBytes, onLoadFull, onOpenExternally }: {
     <div className="absolute bottom-4 left-4 right-4 z-20 flex items-center gap-3
                     rounded-full bg-panel border border-edge shadow-lg
                     pl-4 pr-1.5 py-1.5">
-            {/* Terse: the sentence shares a narrow pane with a button. */}
+      {/* Terse: the sentence shares a narrow pane with a button. */}
       <span className="flex-1 min-w-0 truncate text-sm text-fg-2">
         <span className="font-semibold text-fg">Large file</span>
         {' — '}Showing {mb(EDIT_MAX_BYTES)}/{mb(sizeBytes)} MB
       </span>
       {action && (
-                // rounded-full matches the floating Edit/Save pills this bar stands in for.
+        // rounded-full matches the floating Edit/Save pills this bar stands in for.
         <Button size="md" onClick={action.onClick} className="shrink-0 rounded-full">
           {action.label}
         </Button>

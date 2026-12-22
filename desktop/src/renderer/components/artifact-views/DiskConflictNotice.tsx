@@ -10,7 +10,7 @@ export function DiskConflictNotice({ disk, draft, onUseDisk, onKeepMine }: {
   const [showDiff, setShowDiff] = useState(false);
   return (
     <>
-            {/* Outlined choices first; keeping your version (the save) filled last. */}
+      {/* Outlined choices first; keeping your version (the save) filled last. */}
       <div className="px-3 py-2 shrink-0">
         <Callout tone="warning" actions={<>
           <Button size="sm" variant="secondary" onClick={() => setShowDiff((v) => !v)}>{showDiff ? 'Hide diff' : 'View diff'}</Button>
@@ -22,7 +22,7 @@ export function DiskConflictNotice({ disk, draft, onUseDisk, onKeepMine }: {
       </div>
       {/* Direction disk → draft: what "Keep mine" would change on disk. */}
       {showDiff && (
-                // The bottom line sits on an outer box: the diff's scroll-fade mask would fade it too.
+        // The bottom line sits on an outer box: the diff's scroll-fade mask would fade it too.
         <div className="border-b border-edge shrink-0 max-h-[40%] flex flex-col">
           <div className="scroll-mask overflow-auto min-h-0 p-2">
             <SectionLabel className="mb-1">What keeping yours changes (disk → your draft)</SectionLabel>

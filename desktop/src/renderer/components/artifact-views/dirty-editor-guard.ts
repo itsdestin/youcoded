@@ -1,13 +1,6 @@
-// Cross-component channel for the D3 unsaved-changes guard. The dialog and
-// dirty state live inside the artifact host (SessionDrawer / ProjectView
-// overlay), but several DISCARD paths are triggered from outside it:
-// the HeaderBar/OverflowMenu drawer toggle, and session switching (which
-// remounts the drawer wholesale). Those callers cannot reach the host's
-// guard directly, so the host registers it here while mounted and outside
-// actors route through guardDirtyEditor().
-//
-// The newest registrant wins (an editor covering another is the one being left); when it unregisters, the one
-// underneath takes over again, so closing an overlay does not leave a dirty drawer unguarded.
+// Channel for the unsaved-changes guard. Some discard paths (drawer toggle, session switch)
+// live outside the artifact host, so the host registers its guard here while mounted. The
+// newest registrant wins; when it leaves, the one underneath takes over again.
 type Guard = (action: () => void) => void;
 
 const guards: Guard[] = [];
@@ -45,14 +38,9 @@ export function guardDirtyEditor(action: () => void): void {
 }
 
 // ── Office edits in a file panel: save before the panel switches files ──
-// WHY (Destin, 2026-11-14: "make sure it's reliable with no path for accidental data loss"; an
-// independent review found it): a file link in chat or a file in a tool card switches the panel's
-// file directly. An Office editor in that panel saves ~3 s after the last keystroke, so a switch
-// inside that window unmounted it and dropped the newest typing. Those routes go through
-// whenEditsSaved instead: an Office editor saves first (a failed save keeps it open, with its
-// reason); anything else switches at once. WHY not guardDirtyEditor there: for a plain text
-// editor that would add a Save/Discard dialog these routes never showed — its draft is parked
-// and offered back, so it was never lost.
+// A chat file link or tool card switches the file directly, inside Office's ~3 s autosave
+// window, so those routes go through whenEditsSaved. Not guardDirtyEditor: a text editor's
+// draft is parked anyway, and these routes never show a dialog.
 type Flush = (action: () => void) => void;
 let officeFlush: Flush | null = null;
 

@@ -32,7 +32,7 @@ export function RemoteFileCard({ path, sizeBytes, reason, projectRoot, artifactI
   const limit = kind === 'Text'
     ? formatFileSize(REMOTE_TEXT_PREVIEW_MAX_BYTES)
     : formatFileSize(REMOTE_BINARY_PREVIEW_MAX_BYTES);
-    // With the project and record, the host can authorize a tracked file through its record.
+  // With the project and record, the host can authorize a tracked file through its record.
   const download = () => { void downloadFile(path, projectRoot && artifactId ? { projectRoot, artifactId } : undefined); };
   return (
     <div className="h-full flex items-center justify-center p-6">
