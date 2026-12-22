@@ -86,6 +86,13 @@ describe('retry-after and the wait before each retry', () => {
     expect(retryWaitMs(anthropic(401, 'authentication_error', 'bad key'), 0, delays)).toBeNull();
   });
 
+  it('a reply that never sent its finish signal is temporary, but re-run only twice: some servers never send one', () => {
+    const cut = new Error('Response stream ended without a finish reason.');
+    expect(classifyFailure(cut)).toEqual({ kind: 'temporary', code: 'unfinished' });
+    expect(retryWaitMs(cut, 1, TEMPORARY_RETRY_DELAYS_MS)).toBe(2_000);
+    expect(retryWaitMs(cut, 2, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
+  });
+
   it('abortableDelay ends at once when Stop is pressed, without the timer ever firing', async () => {
     vi.useFakeTimers();
     try {

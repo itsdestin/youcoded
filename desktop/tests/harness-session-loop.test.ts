@@ -24,6 +24,7 @@ import { PermissionBroker, type AskRequest, type AskDecision } from '../src/main
 // Scripted-mock builders live in a shared helper — the history-rebuild test
 // (Task 10) drives the same mock model so its deep-equal contract exercises the
 // exact grouping this suite pins.
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { textChunks, toolCallChunk, toolInputChunks, finishChunk, stream, scriptedModel, reasoningChunks } from './helpers/scripted-model';
 // Used directly only where a test needs a side effect from inside doStream.
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
@@ -1243,6 +1244,41 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(texts.map((e) => e.data.text).join('')).toBe('Hello!');    // no duplicate from attempt 1
     expect(events.some((e) => e.type === 'turn-complete')).toBe(true);
     expect(events.some((e) => e.type === 'session-error')).toBe(false);
+  });
+
+  // OpenRouter and OpenAI-compatible services put a mid-reply failure on the stream as a bare object; the AI
+  // library wraps it with a status code. This fails if that wrapping ever goes away.
+  it.each([
+    ['a numbered code', { code: 502, message: 'Upstream error' }],
+    ['a named type', { type: 'overloaded_error', message: 'Overloaded' }],
+  ])('retry: an error sent partway through a reply as a bare object with %s is retried', async (_name, error) => {
+    const model = scriptedModel([
+      stream(...textChunks('old', 'ABANDONED'), { type: 'error', error }),
+      stream(...textChunks('a', 'Hello!'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1], tools: [] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.some((e) => e.type === 'session-error')).toBe(false);
+    expect(events.some((e) => e.type === 'turn-complete')).toBe(true);
+  });
+
+  // The real library against a server whose first reply is cut off: the words come from its flush().
+  it('retry: a reply whose connection closes before the finish signal is asked for again', async () => {
+    const chunk = (delta: object, finish: string | null) =>
+      `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    const replies = [chunk({ role: 'assistant', content: 'Hel' }, null), chunk({ role: 'assistant', content: 'Hello!' }, 'stop') + 'data: [DONE]\n\n'];
+    let calls = 0;
+    const model = createOpenAICompatible({
+      name: 'custom', baseURL: 'http://127.0.0.1:9/v1',
+      fetch: (async () => new Response(replies[calls++], { headers: { 'content-type': 'text/event-stream' } })) as typeof fetch,
+    })('m');
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1, 1], tools: [] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.filter((e) => e.type === 'session-error')).toEqual([]);
+    expect(events.some((e) => e.type === 'turn-complete')).toBe(true);
+    expect(calls).toBe(2);
   });
 
   it.each([503, 429, 'ECONNRESET'] as const)('retracts abandoned text and reasoning before transient retry %s', async (failureKind) => {

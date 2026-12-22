@@ -54,6 +54,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
   switch (kind) {
     case 'temporary': {
       if (code === 'load-busy') return plain("The local engine wasn't ready. The app tried again.", ['switch-model', 'try-again']);
+      // Retried only twice, so no "about a minute".
+      if (code === 'unfinished') return plain(`${who} didn't finish answering. The app tried again.`, ['switch-model', 'try-again']);
       const line = code === 'overloaded' ? `${who} is overloaded right now.`
         : code === 'rate-limited' ? `${who} is limiting how fast requests can be sent right now.`
         : code === 'network' ? `Couldn't reach ${whoMid}. Check your internet connection.`

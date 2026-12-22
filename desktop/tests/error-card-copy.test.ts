@@ -11,6 +11,11 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(errorCardCopy('temporary', 'network', 'Cannot connect to API: getaddrinfo EAI_AGAIN', 'openai')!.line).toContain("Couldn't reach OpenAI");
   });
 
+  it('a reply cut off before it finished says so, without claiming a minute of retries', () => {
+    expect(errorCardCopy('temporary', 'unfinished', 'Response stream ended without a finish reason.', 'openai-compatible')!.line)
+      .toBe("The provider didn't finish answering. The app tried again.");
+  });
+
   it('account: never Try again; the button that fixes it plus Switch model (Q-2)', () => {
     expect(errorCardCopy('account', 'key-rejected', 'invalid x-api-key', 'anthropic')).toMatchObject({ line: "Anthropic didn't accept your API key.", actions: ['open-settings'] });
     expect(errorCardCopy('account', 'spend-limit', 'cap reached', 'anthropic')).toMatchObject({ actions: ['switch-model', 'billing'] });

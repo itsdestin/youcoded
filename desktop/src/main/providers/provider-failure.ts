@@ -33,15 +33,17 @@ export interface ProviderFailure {
 export const TEMPORARY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 /** Longest provider-requested wait honoured inside a turn; beyond it, end with Retry rather than hang. */
 export const MAX_RETRY_AFTER_MS = 60_000;
-/** A busy or unready local engine gets a short wait, not the cloud-outage ladder. */
-const MAX_LOAD_BUSY_RETRIES = 2;
+/** A busy or unready local engine gets a short wait, not the cloud-outage ladder. So does a reply with no finish
+ *  signal: a server that never sends one would be re-run every time. */
+const SHORT_RETRY_CODES = new Set(['load-busy', 'unfinished']);
+const MAX_SHORT_RETRIES = 2;
 
 /** Wait before retry `attempt`, or null to give up. Only 'temporary' failures are retried. */
 export function retryWaitMs(error: unknown, attempt: number, delays: readonly number[]): number | null {
   const failure = classifyFailure(error);
   // Confirmed offline: the person presses Try again.
   if (failure.kind !== 'temporary' || failure.code === 'no-internet' || attempt >= delays.length) return null;
-  if (failure.code === 'load-busy' && attempt >= MAX_LOAD_BUSY_RETRIES) return null;
+  if (SHORT_RETRY_CODES.has(failure.code) && attempt >= MAX_SHORT_RETRIES) return null;
   return failure.retryAfterSec !== undefined ? Math.min(failure.retryAfterSec * 1000, MAX_RETRY_AFTER_MS) : delays[attempt];
 }
 
@@ -185,6 +187,8 @@ export function classifyFailure(error: unknown): ProviderFailure {
   if (/^Cannot connect to API:/.test(String(e.message ?? '')) || networkCodeOf(e)) return temporary('network');
   // A 2xx with a cut-off or garbled body: safe to retry, nothing was accepted.
   if (e.message === 'Failed to process successful response') return temporary('garbled-response');
+  // The OpenAI-compatible library's words when the connection closes before the reply says it is done.
+  if (e.message === 'Response stream ended without a finish reason.') return temporary('unfinished');
 
   return { kind: 'unknown', code: 'unknown' };
 }
