@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import type { ContextFile } from '../src/shared/project-context-types';
 import { ContextEditorOverlay } from '../src/renderer/components/project-view/ContextEditorOverlay';
@@ -34,6 +34,13 @@ it('keeps the global-file metadata and warning untouched', () => {
 // Card #134 round 4: Copy path says "Couldn't copy the path." when the copy fails, and stays quiet (ticks "Copied") when it works.
 import { fireEvent, act } from '@testing-library/react';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
+// Edit is disabled until the file has been read.
+async function startEditing() {
+  const button = await screen.findByRole('button', { name: 'Edit' });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+}
+
 describe('ContextEditorOverlay — Copy path', () => {
   const clip = (writeText: () => Promise<void>, legacy: boolean) => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -68,7 +75,7 @@ describe('ContextEditorOverlay — editing', () => {
     const onClose = vi.fn();
     (window as any).claude = { project: { readContextFile: read, writeContextFile: write } };
     render(<ContextEditorOverlay project={{ path: '/tmp' }} file={{ ...file, ...over }} onClose={onClose} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await startEditing();
     const box = screen.getByRole('textbox', { name: 'Edit CLAUDE.md' });
     fireEvent.change(box, { target: { value: text } });
     return { read, write, onClose, box };
@@ -97,7 +104,7 @@ describe('ContextEditorOverlay — nothing is lost silently', () => {
     const onClose = vi.fn();
     (window as any).claude = { project: { readContextFile: read, writeContextFile: write } };
     render(<EscCloseProvider><ContextEditorOverlay project={{ path: '/tmp' }} file={{ ...file, ...over }} onClose={onClose} /></EscCloseProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await startEditing();
     fireEvent.change(screen.getByRole('textbox', { name: 'Edit CLAUDE.md' }), { target: { value: 'typed' } });
     return { read, write, onClose };
   }
@@ -134,4 +141,12 @@ describe('ContextEditorOverlay — nothing is lost silently', () => {
     await press('Confirm');
     expect(write).toHaveBeenCalledOnce();
   });
+});
+
+// WHY: Projects' scrolling body is masked, which traps a popup drawn inside it under the phone's "Projects" head.
+it('is drawn over the whole window, not inside the screen that opened it', () => {
+  (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: 'x' }) } };
+  const { container } = render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
