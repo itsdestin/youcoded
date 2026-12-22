@@ -5,7 +5,8 @@ import { mutateSettings } from './claude-settings';
 import { atomicWriteSync } from './atomic-write';
 import { isRecord, readStoreFile } from './store-file';
 import { log } from './logger';
-import { anyLeftAtOldAddress, hasMoved, legacyMarketplaceRoot, linkOldAddress, markMoved, marketplaceRoot, movePlugins, pluginsRoot } from './plugin-home';
+import { hasMoved, legacyMarketplaceRoot, linkOldAddress, markMoved, marketplaceRoot, movePlugins, pluginsRoot, setAsideRemoved } from './plugin-home';
+import { marketplaceHome } from './plugin-files';
 
 /**
  * Claude Code Registry Integration.
@@ -254,22 +255,34 @@ async function disablePluginInSettings(id: string): Promise<void> {
 export function moveToAppHome(): void {
   // WHY: ~/.claude is shared with the live app; a run-dev.sh copy must never move the real install.
   if (process.env.YOUCODED_PROFILE && process.env.YOUCODED_BUNDLED_UPGRADE !== '1') return;
-  readInstalledPlugins(); // a list we may not rewrite stops the move before anything changes
-  const moved = movePlugins();
-  if (anyLeftAtOldAddress()) return; // something could not move: stay on the old address
-
-  const old = readStoreFile<MarketplaceManifest>(path.join(legacyMarketplaceRoot(), '.claude-plugin', 'marketplace.json'), (v) => isRecord(v) && Array.isArray(v.plugins));
-  const first = !hasMoved();
-  markMoved();
-  // The list of plugins travels with them, keeping any the new list already has.
-  if (old && (first || moved.length > 0)) {
-    const manifest = readMarketplaceManifest();
-    for (const entry of old.plugins) {
-      if (!manifest.plugins.some((p) => p.name === entry.name) && fs.existsSync(pluginInstallDir(entry.name))) manifest.plugins.push(entry);
+  const before = readInstalledPlugins(); // a list we may not rewrite stops the move before anything changes
+  const alreadyMoved = hasMoved();
+  const { moved, complete } = movePlugins();
+  if (!alreadyMoved && !complete) return; // stay on the old address and try again next launch
+  if (alreadyMoved) {
+    // WHY skipped when the records cannot be read: an unreadable list must not look like "removed".
+    const records = readStoreFile<{ packages?: Record<string, unknown> }>(path.join(CLAUDE_DIR, 'youcoded-skills.json'));
+    if (records?.packages) {
+      setAsideRemoved(new Set([
+        ...Object.keys(records.packages),
+        ...Object.keys(before.plugins).filter((k) => k.endsWith(`@${YOUCODED_MARKETPLACE_ID}`)).map((k) => k.slice(0, k.lastIndexOf('@'))),
+      ]));
     }
-    fs.mkdirSync(path.dirname(marketplaceManifest()), { recursive: true });
-    writeJson(marketplaceManifest(), manifest);
   }
+
+  // The list of plugins travels with them. Written before the move is recorded, so a kill cannot lose it.
+  const newList = path.join(marketplaceHome(), '.claude-plugin', 'marketplace.json');
+  const readList = (file: string) => readStoreFile<MarketplaceManifest>(file, (v) => isRecord(v) && Array.isArray(v.plugins));
+  const old = readList(path.join(legacyMarketplaceRoot(), '.claude-plugin', 'marketplace.json'));
+  const manifest = readList(newList) ?? { name: YOUCODED_MARKETPLACE_ID, owner: { name: 'YouCoded', url: 'https://github.com/itsdestin/youcoded' }, plugins: [] };
+  const missing = (old?.plugins ?? []).filter((entry) => !manifest.plugins.some((p) => p.name === entry.name)
+    && fs.existsSync(path.join(marketplaceHome(), 'plugins', entry.name)));
+  if (missing.length > 0 || !fs.existsSync(newList)) {
+    manifest.plugins.push(...missing);
+    fs.mkdirSync(path.dirname(newList), { recursive: true });
+    writeJson(newList, manifest);
+  }
+  markMoved();
   ensureMarketplaceRegistered();
   const db = readInstalledPlugins();
   let changed = false;

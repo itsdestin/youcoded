@@ -75,27 +75,33 @@ function linksWork(): boolean {
 function moveDir(from: string, to: string): void {
   try {
     fs.renameSync(from, to);
-  } catch {
-    // Another disk. Copy to a side name first so `to` only ever appears complete.
-    const partial = `${to}.partial-${process.pid}`;
+  } catch (e: any) {
+    // Only another disk is worth copying: a file in use (Windows) would leave a half-deleted original.
+    if (e?.code !== 'EXDEV') throw e;
+    // Dot names are never listed as plugins, so neither a partial copy nor the remnant can be mistaken for one.
+    const partial = path.join(path.dirname(to), `.partial-${path.basename(to)}`);
     fs.rmSync(partial, { recursive: true, force: true });
     fs.cpSync(from, partial, { recursive: true, verbatimSymlinks: true });
+    const done = path.join(path.dirname(from), `.moved-${path.basename(from)}-${Date.now()}`);
+    fs.renameSync(from, done);
     fs.renameSync(partial, to);
-    fs.rmSync(from, { recursive: true, force: true });
+    fs.rmSync(done, { recursive: true, force: true });
   }
 }
 
 /**
  * Moves every plugin still at the old address. Safe to run at every launch and to kill at any point:
- * each plugin is either at the old address or linked from it, so it stays reachable.
- * Also picks up what an older app version wrote there since. Returns the ids moved.
+ * each plugin is either at the old address or linked from it. Also picks up what an older app version
+ * wrote there since. `complete` is false when a plugin could not be moved; before the first full move
+ * the others are then put back, because Claude Code refuses a linked folder in the old marketplace.
  */
-export function movePlugins(): string[] {
+export function movePlugins(): { moved: string[]; complete: boolean } {
   const oldDir = path.join(legacyMarketplaceRoot(), 'plugins');
   const newDir = path.join(marketplaceHome(), 'plugins');
-  if (!linksWork()) return [];
+  if (!linksWork()) return { moved: [], complete: false };
   fs.mkdirSync(newDir, { recursive: true });
   const moved: string[] = [];
+  let complete = true;
   let names: fs.Dirent[] = [];
   try { names = fs.readdirSync(oldDir, { withFileTypes: true }); } catch { /* nothing there yet */ }
   for (const entry of names) {
@@ -113,22 +119,36 @@ export function movePlugins(): string[] {
       fs.symlinkSync(to, from, 'junction');
       moved.push(entry.name);
     } catch (e) {
+      complete = false;
       console.warn(`[plugin-home] could not move ${entry.name}: ${String(e)}`);
     }
   }
-  return moved;
+  // Also links a kill between move and link left out.
+  if (!complete && !hasMoved()) {
+    for (const entry of fs.readdirSync(newDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const from = path.join(oldDir, entry.name);
+      try {
+        if (lstat(from)?.isSymbolicLink()) fs.rmSync(from, { force: true });
+        if (!lstat(from)) moveDir(path.join(newDir, entry.name), from);
+      } catch (e) {
+        console.warn(`[plugin-home] could not put ${entry.name} back: ${String(e)}`);
+      }
+    }
+  }
+  return { moved, complete };
+}
+
+/** An older app's Remove deletes only the link (and its own records). Such a folder is set aside, or
+ *  its hooks would come back. `known` is every plugin id some list still names. */
+export function setAsideRemoved(known: Set<string>): void {
+  const root = path.join(marketplaceHome(), 'plugins');
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || known.has(entry.name)) continue;
+    if (!lstat(path.join(legacyMarketplaceRoot(), 'plugins', entry.name))) keepCopy(path.join(root, entry.name), entry.name);
+  }
 }
 
 export function markMoved(): void {
   if (!hasMoved()) fs.writeFileSync(marker(), JSON.stringify({ version: 1, movedAt: new Date().toISOString() }));
-}
-
-/** Are there plugins still sitting (as real folders) at the old address? */
-export function anyLeftAtOldAddress(): boolean {
-  try {
-    return fs.readdirSync(path.join(legacyMarketplaceRoot(), 'plugins'), { withFileTypes: true })
-      .some((e) => e.isDirectory() && !e.name.startsWith('.'));
-  } catch {
-    return false;
-  }
 }

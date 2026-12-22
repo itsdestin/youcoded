@@ -14,7 +14,7 @@ import { synthesizeLocalThemeEntries, type LocalThemeRecord } from './local-them
 import { generateThemePreview } from './theme-preview-generator';
 import { SkillConfigStore } from './skill-config-store';
 import { themeFingerprint } from '../shared/theme-fingerprint';
-import { marketplaceHome } from './plugin-files';
+import { folderHash, marketplaceHome } from './plugin-files';
 import { formatBytes } from '../shared/format-bytes';
 
 // Registry is fetched from this URL (GitHub Pages or raw GitHub)
@@ -210,13 +210,16 @@ export class ThemeMarketplaceProvider {
         }
       }
 
-      // An update replaces the folder's files: keep the old theme (one copy) in case it was edited here,
-      // and remove what the new version dropped. Only files an install itself recorded are removed.
+      // An update replaces the folder's files: keep a copy of a theme that was edited here (or that has
+      // no recorded fingerprint), and remove what the new version dropped. Only files an install itself
+      // recorded are removed.
       const previous = this.configStore?.getPackage?.(`theme:${slug}`);
       if (previous && fs.existsSync(themeDir)) {
-        const backup = path.join(marketplaceHome(), 'previous', `theme-${slug}`);
-        await fs.promises.rm(backup, { recursive: true, force: true });
-        await fs.promises.cp(themeDir, backup, { recursive: true });
+        if (!previous.filesHash || folderHash(themeDir) !== previous.filesHash) {
+          // A new name every time: a later update must not overwrite the copy holding the edits.
+          const backup = path.join(marketplaceHome(), 'previous', `theme-${slug}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+          await fs.promises.cp(themeDir, backup, { recursive: true });
+        }
         const written = new Set(downloads.map((d) => d.resolved));
         for (const relative of previous.themeFiles ?? []) {
           const old = path.resolve(themeDir, relative);
@@ -249,6 +252,7 @@ export class ThemeMarketplaceProvider {
             // version number) is noticed. Undefined when the store listed no hashes -> stays quiet.
             themeFingerprint: themeFingerprint(entry),
             themeFiles: Object.keys(entry.assetUrls ?? {}),
+            filesHash: folderHash(themeDir) || undefined,
             components: [{
               type: 'theme',
               path: themeDir,

@@ -76,6 +76,35 @@ describe('moving plugins into the app folder', () => {
     expect(fs.lstatSync(old).isSymbolicLink()).toBe(true);
   });
 
+  it('sets aside a plugin an older app removed, instead of bringing it back', async () => {
+    const old = seedOldHome();
+    w(path.join(claude(), 'youcoded-skills.json'), '{"packages":{}}');
+    const reg = await import('../src/main/claude-code-registry');
+    reg.moveToAppHome();
+    fs.rmSync(old);
+    w(path.join(claude(), 'plugins', 'installed_plugins.json'), '{"version":2,"plugins":{}}');
+    reg.moveToAppHome();
+    expect(reg.listInstalledPluginDirs()).toEqual([]);
+    expect(fs.readdirSync(path.join(newRoot(), 'previous'))).toHaveLength(1);
+  });
+
+  it('puts everything back when one plugin cannot be moved the first time', async () => {
+    const old = seedOldHome();
+    w(path.join(oldRoot(), 'plugins', 'stuck', 'plugin.json'), '{"name":"stuck"}');
+    const real = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementation(((from: any, to: any) => {
+      if (String(from).endsWith(`${path.sep}stuck`)) throw Object.assign(new Error('in use'), { code: 'EBUSY' });
+      return real(from, to);
+    }) as typeof fs.renameSync);
+    const reg = await import('../src/main/claude-code-registry');
+    reg.moveToAppHome();
+    expect(fs.lstatSync(old).isDirectory()).toBe(true);
+    expect(fs.existsSync(path.join(oldRoot(), 'plugins', 'stuck', 'plugin.json'))).toBe(true);
+    expect(fs.existsSync(path.join(newRoot(), 'home.json'))).toBe(false);
+    expect(reg.pluginInstallDir('demo')).toBe(old);
+    vi.restoreAllMocks();
+  });
+
   it('a dev copy never moves the real install', async () => {
     const old = seedOldHome();
     process.env.YOUCODED_PROFILE = 'dev';
