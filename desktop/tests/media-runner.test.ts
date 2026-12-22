@@ -832,10 +832,8 @@ describe('making a sound', () => {
   });
   it('a sound made but not saved is still settled, and the line says money moved', async () => {
     runner = makeRunner({ sound: makeSound as any, homeDir: home });
-    await fs.mkdir(path.join(cwd, 'Generated Media'), { recursive: true });
-    await fs.chmod(path.join(cwd, 'Generated Media'), 0o500);
+    await fs.writeFile(path.join(cwd, 'Generated Media'), ''); // a file where the folder should go; a read-only folder does not stop writing on Windows
     const p = callSound(); await answer('approve'); const r = await p;
-    await fs.chmod(path.join(cwd, 'Generated Media'), 0o700);
     expect(spent().charges.map((c) => c.state)).toEqual(['settled']);
     expect(parseMediaLine(r.text)).toMatchObject({ kind: 'other', charged: 'yes' });
   });
