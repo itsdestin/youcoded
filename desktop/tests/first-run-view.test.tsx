@@ -58,3 +58,48 @@ describe('the API key page', () => {
     expect(cancelAuth).toHaveBeenCalled();
   });
 });
+
+describe('offline', () => {
+  const offline = { lastError: 'No internet connection. Connect, then try again.', lastErrorOffline: true };
+  const open = async (title: string) => { await view(offline); fireEvent.click(screen.getByText(title)); };
+
+  it('keeps the local model, which needs no internet', async () => {
+    await open('Free, on this computer');
+    expect(screen.getByRole('button', { name: 'Use a local model' })).toBeTruthy();
+    expect(screen.queryByText(/No internet connection/)).toBeNull();
+  });
+
+  it('keeps the API key page beside the notice', async () => {
+    await open('Pay as you go');
+    expect(screen.getByText(/No internet connection/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Use an API key' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Log in with OpenRouter' })).toBeNull();
+  });
+});
+
+describe('while Claude Code installs', () => {
+  const installing = { authMode: 'oauth' as const, prerequisites: [{ name: 'claude', displayName: 'Claude Code', status: 'installing' as const }] };
+
+  it.each([
+    ['the plain line', {}],
+    ['the progress card', { claudeInstall: { stage: 'download' as const, ratio: 0.2, mb: 100 } }],
+  ])('%s has a Cancel', async (_name, extra) => {
+    const cancelAuth = vi.fn(async () => {});
+    await view({ ...installing, ...extra }, { cancelAuth });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(cancelAuth).toHaveBeenCalled();
+  });
+});
+
+it('a reopened setup tells the app it is not a new install', async () => {
+  vi.useFakeTimers();
+  try {
+    const done = vi.fn();
+    const state = { ...base, currentStep: 'COMPLETE' as const, reopened: true };
+    (window as any).claude = { firstRun: { getState: async () => state, onStateChanged: () => () => {} }, off: () => {}, capabilities: DESKTOP_WINDOW_CAPABILITIES };
+    render(<FirstRunView onComplete={done} />);
+    await act(async () => {});
+    act(() => { vi.advanceTimersByTime(1500); });
+    expect(done).toHaveBeenCalledWith(true);
+  } finally { vi.useRealTimers(); }
+});

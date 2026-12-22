@@ -20,7 +20,7 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 }));
 
 import * as prereq from '../src/main/prerequisite-installer';
-import { FirstRunManager } from '../src/main/first-run';
+import { FirstRunManager, flushFirstRunWrites } from '../src/main/first-run';
 import { SIGN_IN_ENDED_MESSAGE } from '../src/main/claude-sign-in';
 import { stoppedSentence } from '../src/renderer/components/first-run/describe-step';
 
@@ -151,4 +151,46 @@ describe('a direct API key is checked before it is saved', () => {
     expect(fr.getState()).toMatchObject({ currentStep: 'AUTHENTICATE', authMode: 'none' });
     expect(fr.getState().lastError).toBeUndefined();
   });
+});
+
+describe('the stopped card says what is wrong', () => {
+  it('no internet when an install fails offline', async () => {
+    m.detectGit.mockResolvedValue({ installed: false });
+    m.installGit.mockResolvedValue({ success: false, error: 'Download stalled' });
+    const fr = new FirstRunManager();
+    fr.checkInternet = async () => false;
+    await fr.run();
+    expect(stoppedSentence(fr.getState())).toBe('No internet connection. Connect, then try again.');
+    fr.checkInternet = async () => true;
+    await fr.retry();
+    expect(stoppedSentence(fr.getState())).toBe("Git couldn't be installed.");
+  });
+
+  it('a full disk asks for space', async () => {
+    m.checkDiskSpace.mockReturnValue({ sufficient: false, availableMB: 20 });
+    const fr = new FirstRunManager();
+    await fr.run();
+    expect(stoppedSentence(fr.getState())).toBe('Not enough free space. Free up about 500 MB, then try again.');
+  });
+
+  it('cancelling while Claude Code installs leaves no failure card if the install then fails', async () => {
+    m.detectClaude.mockResolvedValue({ installed: false });
+    let finish!: (r: { success: boolean; error?: string }) => void;
+    m.installClaude.mockImplementation(() => new Promise((r) => { finish = r; }));
+    const fr = await atSignIn();
+    const run = fr.handleOAuthLogin();
+    await vi.waitFor(() => expect(m.installClaude).toHaveBeenCalled());
+    await fr.cancelAuth();
+    finish({ success: false, error: 'stalled' });
+    await run;
+    expect(fr.getState().lastError).toBeUndefined();
+    expect(row(fr, 'claude').status).toBe('skipped');
+  });
+});
+
+it('a reopened setup says so, and keeps saying so after a relaunch', async () => {
+  const fr = new FirstRunManager();
+  fr.forceStep('AUTHENTICATE', { reopened: true });
+  await flushFirstRunWrites();
+  expect(new FirstRunManager().getState().reopened).toBe(true);
 });
