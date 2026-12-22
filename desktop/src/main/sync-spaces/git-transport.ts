@@ -775,7 +775,9 @@ export class GitTransport implements SyncTransport {
         // Windows says ENOENT, not ENOTDIR, for a path below a file.
         const above = e?.code === 'ENOTDIR' || e?.code === 'ENOENT' ? await this.fileAbove(space, rel, places) : null;
         if (above !== null) {
-          if (this.isSynced(space, above, tracked)) continue; // git merges that file
+          // Either spelling: git keeps the old one when only the capitals of a name change on this disk.
+          const asSent = rel.split('/').slice(0, above.split('/').length).join('/');
+          if (this.isSynced(space, above, tracked) || this.isSynced(space, asSent, tracked)) continue; // git merges that file
           throw Object.assign(new Error(`ENOTDIR: a file that does not sync is where a folder is coming: ${above}`), { code: 'ENOTDIR' });
         }
         if (e?.code !== 'ENOENT') throw e; // could not save it: do not let the remote land
