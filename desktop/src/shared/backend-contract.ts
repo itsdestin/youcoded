@@ -77,6 +77,7 @@ export const IPC = {
   SKILLS_UPDATES: 'skills:updates',
   SKILLS_GET_LISTS: 'skills:get-lists',
   SKILLS_SET_LIST: 'skills:set-list',
+  SKILLS_CREATE_OWN: 'skills:create-own',
   INTEGRATIONS_LIST: 'integrations:list',
   INTEGRATIONS_INSTALL: 'integrations:install',
   INTEGRATIONS_UNINSTALL: 'integrations:uninstall',

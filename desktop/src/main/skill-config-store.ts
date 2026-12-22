@@ -220,6 +220,14 @@ export class SkillConfigStore {
     this.save();
   }
 
+  setPackageParts(id: string, parts: string[] | undefined): void {
+    const config = this.load();
+    const pkg = config.packages?.[id];
+    if (!pkg) return;
+    if (parts) pkg.parts = parts; else delete pkg.parts;
+    this.save();
+  }
+
   // Pass `commit` ONLY when files were actually replaced, or the update badge clears on old code.
   // Omitting it keeps the stored one.
   updatePackageVersion(id: string, newVersion: string, commit?: string, stamps: { tree?: string; filesHash?: string; abilities?: string[] } = {}): void {

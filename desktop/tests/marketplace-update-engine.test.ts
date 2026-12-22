@@ -192,3 +192,20 @@ describe('the list of waiting updates', () => {
     expect(fs.existsSync(path.join(plugins(), 'x', 'MINE.txt'))).toBe(true);
   });
 });
+
+describe('your own version', () => {
+  it('is a separate copy that remembers its origin, and removing it keeps the work', async () => {
+    const p = await provider([listed('x')]);
+    await p.install('x');
+    const made = await p.createOwn('x', 'My X!');
+    expect(made).toEqual({ ok: true, id: 'my-x' });
+    expect(p.configStore.getPackages()['my-x']).toMatchObject({ name: 'My X!', source: 'user', basedOn: { id: 'x', name: 'x' } });
+    expect(await p.createOwn('x', 'My X')).toMatchObject({ ok: false });
+
+    fs.writeFileSync(path.join(plugins(), 'my-x', 'WORK.txt'), 'mine');
+    await p.uninstall('my-x');
+    expect(fs.existsSync(path.join(plugins(), 'my-x'))).toBe(false);
+    const kept = fs.readdirSync(previous()).find((n) => n.startsWith('my-x'))!;
+    expect(fs.readFileSync(path.join(previous(), kept, 'WORK.txt'), 'utf8')).toBe('mine');
+  });
+});

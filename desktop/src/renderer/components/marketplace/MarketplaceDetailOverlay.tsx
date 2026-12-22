@@ -12,6 +12,8 @@ import { isBundledPlugin, BUNDLED_REASON } from "../../../shared/bundled-plugins
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import LikeButton from "./LikeButton";
 import ListButton from './ListButton';
+import CreateOwnButton from './CreateOwnButton';
+import { partRef } from '../../../shared/plugin-parts';
 import { SourceBadge, ScanBadge, AuthorBadge } from "./TrustBadges";
 import { CapabilityList } from "./CapabilityList";
 import FeedbackSection from "./FeedbackSection";
@@ -60,9 +62,12 @@ export default function MarketplaceDetailOverlay({
     // Match bare id or pluginName (see installedIds in MarketplaceScreen). A bundle member counts
     // as installed when its bundle is.
     const bundleId = entry.catalog?.partOf?.id;
+    // A bundle installed in part holds only the parts it lists.
+    const ref = partRef(entry);
+    const bundleParts = bundleId ? mp.packages[bundleId]?.parts : undefined;
     const installed = mp.installedSkills.some(
       (e) => e.id === target.id || e.pluginName === target.id
-        || (!!bundleId && (e.id === bundleId || e.pluginName === bundleId)),
+        || (!!bundleId && (e.id === bundleId || e.pluginName === bundleId) && (!bundleParts || (!!ref && bundleParts.includes(ref)))),
     );
     // A bundle's members that have their own catalog row; else the file viewer.
     const member = (name: string): SkillEntry | null =>
@@ -83,6 +88,9 @@ export default function MarketplaceDetailOverlay({
         onNavigate={onNavigate}
         member={member}
         onInstall={() => mp.installSkill(entry.id).catch(() => undefined)}
+        onInstallPart={ref && bundleId ? () => mp.installSkill(bundleId, ref).catch(() => undefined) : undefined}
+        partial={!!mp.packages[entry.id]?.parts}
+        onInstallRest={() => mp.installSkill(entry.id, '*').catch(() => undefined)}
         onUninstall={() => mp.uninstallSkill(entry.id).catch(() => undefined)}
         onToggleFavorite={() => mp.setFavorite(entry.id, !favorited).catch((e) => announceFailed('change your favorites', e))}
         onShare={onOpenShareSheet ? () => onOpenShareSheet(entry.id) : undefined}
@@ -196,7 +204,13 @@ function InstallingButton() {
 function SkillDetail({
   entry, screen, onClose, installed, favorited, isInstalling, installError, updateAvailable,
   onInstall, onUninstall, onToggleFavorite, onShare, onNavigate, member,
+  onInstallPart, partial, onInstallRest,
 }: {
+  // Set on a part that can be installed without the rest of its bundle.
+  onInstallPart?(): void;
+  // Only some of this bundle is installed.
+  partial?: boolean;
+  onInstallRest?(): void;
   entry: SkillEntry;
   screen: string;
   onClose(): void;
@@ -241,6 +255,8 @@ function SkillDetail({
           Uninstall
         </Button>
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
+        {partial && onInstallRest && <Button size="lg" onClick={onInstallRest}>Install the rest</Button>}
+        {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} />}
       </DetailActions>
     );
   } else if (!installable) {
@@ -259,7 +275,12 @@ function SkillDetail({
       </DetailActions>
     );
   } else if (!installError) {
-    actions = <DetailActions><Button size="lg" onClick={onInstall}>Install</Button></DetailActions>;
+    actions = (
+      <DetailActions>
+        {onInstallPart && <Button size="lg" onClick={onInstallPart}>Install just this</Button>}
+        <Button size="lg" variant={onInstallPart ? 'secondary' : 'primary'} onClick={onInstall}>{onInstallPart ? 'Install all of it' : 'Install'}</Button>
+      </DetailActions>
+    );
   }
 
   const identity = (
@@ -290,7 +311,7 @@ function SkillDetail({
         <SettingRow
           variant="item"
           title={`Part of ${catalog.partOf.displayName}`}
-          description={`Installs with ${catalog.partOf.displayName} — open its page`}
+          description={onInstallPart ? 'Open its page' : `Installs with ${catalog.partOf.displayName} — open its page`}
           onClick={onNavigate ? () => onNavigate({ kind: "skill", id: catalog.partOf!.id }) : undefined}
         />
       )}

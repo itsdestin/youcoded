@@ -215,6 +215,11 @@ export function createMarketMocks(ctx: MockContext) {
         .filter((p) => installedPackages[p.id] && hasUpdate(p as any, installedPackages[p.id]))
         .map((p, i) => ({ id: p.id, name: p.displayName, kind: 'skill' as const, ...(i === 0 ? { changed: true, abilities: ['Connects to the internet'] } : {}) })),
     }),
+    createOwn: async (id: string, name: string) => {
+      const own = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      installedPackages[own] = { version: '1.0.0', source: 'user', installedAt: new Date(1_756_900_000_000).toISOString(), removable: true, name, basedOn: { id, name: id, version: '1.0.0' }, components: [] };
+      return { ok: true, id: own };
+    },
     getLists: async () => ({ ...lists }),
     setList: async (name: string, ids: string[] | null) => {
       if (ids === null) delete lists[name]; else lists[name] = ids;

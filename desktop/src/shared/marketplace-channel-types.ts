@@ -20,7 +20,7 @@ export interface MarketplaceChannelTypes {
   'skills:list': { request: void; response: SkillEntry[] };
   'skills:list-marketplace': { request: SkillFilters | undefined; response: SkillEntry[] };
   'skills:search': { request: { query: string }; response: SkillEntry[] };
-  'skills:install': { request: { id: string }; response: InstallResult };
+  'skills:install': { request: { id: string; part?: string }; response: InstallResult };
   'skills:uninstall': { request: { id: string }; response: SkillUninstallResult };
   'skills:get-favorites': { request: void; response: string[] };
   'skills:set-favorite': { request: { id: string; favorited: boolean }; response: void };
@@ -30,6 +30,7 @@ export interface MarketplaceChannelTypes {
   'skills:get-curated-defaults': { request: void; response: string[] };
   'skills:get-featured': { request: void; response: SkillFeatured };
   'skills:updates': { request: void; response: { updates: ItemUpdate[] } };
+  'skills:create-own': { request: { id: string; name: string }; response: { ok: boolean; id?: string; error?: string } };
   'skills:get-lists': { request: void; response: Record<string, string[]> };
   'skills:set-list': { request: { name: string; ids: string[] | null }; response: Record<string, string[]> };
   'skills:update': { request: { id: string; confirmed?: boolean }; response: SkillUpdateResult };
@@ -73,7 +74,8 @@ export interface SkillsBridge {
   list: () => Promise<C['skills:list']['response']>;
   listMarketplace: (filters?: import('./types').SkillFilters) => Promise<C['skills:list-marketplace']['response']>;
   search: (query: string) => Promise<C['skills:search']['response']>;
-  install: (id: string) => Promise<C['skills:install']['response']>;
+  install: (id: string, part?: string) => Promise<C['skills:install']['response']>;
+  createOwn: (id: string, name: string) => Promise<C['skills:create-own']['response']>;
   uninstall: (id: string) => Promise<C['skills:uninstall']['response']>;
   getFavorites: () => Promise<string[]>;
   setFavorite: (id: string, favorited: boolean) => Promise<void>;

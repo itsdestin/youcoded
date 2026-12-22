@@ -800,6 +800,12 @@ export interface PackageInfo {
   themeFiles?: string[];
   // What the listing said it could do at install (abilityList), so an update that adds one asks first.
   abilities?: string[];
+  // Only these parts were installed (plugin-parts.ts); absent = all of it. Kept through updates.
+  parts?: string[];
+  // "Create your own": what this copy was made from.
+  basedOn?: { id: string; name: string; version: string; contentId?: string };
+  // The display name of a plugin the person made here.
+  name?: string;
   // Plugin off-switch: turned off as unsafe; folder held aside and settings kept (plugin-blocklist.ts).
   turnedOff?: boolean;
   // 'pending': synced in config but not installed on this device.

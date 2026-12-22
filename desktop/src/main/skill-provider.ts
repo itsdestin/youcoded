@@ -6,7 +6,9 @@ import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
 import { pluginInstallDir } from './claude-code-registry';
-import { folderHash, readGitHead } from './plugin-files';
+import { folderHash, keepCopy, readGitHead } from './plugin-files';
+import { keepOnlyParts } from './plugin-parts';
+import { copyAsOwnPlugin } from './plugin-own';
 import { abilityList, hasUpdate, type ItemUpdate } from '../shared/update-available';
 import type { SkillUpdateResult } from '../shared/skills-types';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
@@ -166,6 +168,48 @@ export class LocalSkillProvider {
     return [...installed, ...marketplaceOnly];
   }
 
+  // --- Single parts and your own versions ---
+
+  // Read by install() for the one id being installed as parts.
+  private wantedParts = new Map<string, string[]>();
+
+  /** Install one part of a bundle, or add it to a bundle already installed in part. */
+  private async installPart(id: string, part: string): Promise<InstallResult> {
+    const have = this.configStore.getPackages()[id];
+    if (have && !have.parts) return { status: 'already_installed', via: 'YouCoded' };
+    if (have) {
+      // Adding a part refetches the plugin; a changed folder is kept as a copy by that same path.
+      const r = await this.update(id, true, part === '*' ? '*' : [part]);
+      return r.ok ? { status: 'installed', type: 'plugin', ...(r.keptCopy ? { keptCopy: r.keptCopy } : {}) } : { status: 'failed', error: r.error ?? 'Install failed' };
+    }
+    if (part === '*') return this.install(id);
+    this.wantedParts.set(id, [part]);
+    try { return await this.install(id); }
+    finally { this.wantedParts.delete(id); }
+  }
+
+  /** A separate copy the person can change freely, remembering what it was made from. */
+  async createOwn(id: string, name: string): Promise<{ ok: boolean; id?: string; error?: string }> {
+    const from = this.configStore.getPackages()[id];
+    const fromDir = from?.components.find((c) => c.type === 'plugin')?.path;
+    if (!from || !fromDir) return { ok: false, error: 'Install it first, then create your own.' };
+    const made = await copyAsOwnPlugin(fromDir, name);
+    if (!made.ok) return made;
+    const fromName = from.name ?? (await this.fetchIndex().catch(() => [] as SkillEntry[])).find((e) => e.id === id)?.displayName ?? id;
+    this.configStore.recordPackageInstall(made.id, {
+      version: '1.0.0', source: 'user', installedAt: new Date().toISOString(), removable: true,
+      name: made.name,
+      basedOn: { id, name: fromName, version: from.version, ...(from.filesHash ? { contentId: from.filesHash } : {}) },
+      filesHash: folderHash(made.dir) || undefined,
+      components: [{ type: 'plugin', path: made.dir }],
+    });
+    this.installedCache = null;
+    this.onCacheInvalidated();
+    try { await reconcileHooks(); } catch (e) { log('ERROR', 'SkillProvider', 'hook reconcile after create-your-own failed', { error: String(e) }); }
+    try { await reconcileMcp(); } catch (e) { log('ERROR', 'SkillProvider', 'MCP reconcile after create-your-own failed', { error: String(e) }); }
+    return { ok: true, id: made.id };
+  }
+
   // --- Updates ---
 
   /** Installed plugins and prompts with a newer version listed (themes are added by the caller). */
@@ -263,7 +307,8 @@ export class LocalSkillProvider {
 
   // --- Mutations ---
 
-  async install(id: string): Promise<InstallResult> {
+  async install(id: string, part?: string): Promise<InstallResult> {
+    if (part) return this.installPart(id, part);
     // Off-switch: never install a plugin found to be unsafe (a bundle member's bundle is checked
     // when the recursion below reaches it).
     if ((await this.offSwitch.getList()).has(id)) return { status: 'failed', error: BLOCKED_MESSAGE };
@@ -323,6 +368,14 @@ export class LocalSkillProvider {
       recommends: marketplaceEntry.recommends,
     });
 
+    if (result.status === 'installed' && this.wantedParts.has(id)) {
+      // Before anything registers hooks or connections from the folder.
+      if (!keepOnlyParts(pluginInstallDir(id), this.wantedParts.get(id)!)) {
+        await uninstallPlugin(id);
+        return { status: 'failed', error: 'That part cannot be installed on its own. Install the whole plugin instead.' };
+      }
+    }
+
     if (result.status === 'installed') {
       // Record the marketplace version so the update flow can detect a newer one.
       this.configStore.recordPackageInstall(id, {
@@ -335,6 +388,7 @@ export class LocalSkillProvider {
         ...(marketplaceEntry.catalog?.sourceTree ? { tree: marketplaceEntry.catalog.sourceTree } : {}),
         filesHash: folderHash(pluginInstallDir(id)) || undefined,
         abilities: abilityList(marketplaceEntry.catalog?.capabilities),
+        ...(this.wantedParts.has(id) ? { parts: this.wantedParts.get(id) } : {}),
         components: [{
           type: 'plugin',
           // New install location under our Claude Code marketplace root —
@@ -355,7 +409,7 @@ export class LocalSkillProvider {
   }
 
   // Update re-runs the install with the latest entry over the same folder.
-  async update(id: string, confirmed?: boolean): Promise<SkillUpdateResult> {
+  async update(id: string, confirmed?: boolean, addParts?: string[] | '*'): Promise<SkillUpdateResult> {
     // Built-in plugins move only with the app (to the commit it was built with).
     if (isBundledPlugin(id)) return { ok: false, error: 'Built-in plugins are updated together with the app.' };
     if ((await this.offSwitch.getList()).has(id)) return { ok: false, error: BLOCKED_MESSAGE };
@@ -378,6 +432,8 @@ export class LocalSkillProvider {
       this.onCacheInvalidated();
       return { ok: true, newVersion: entry.version };
     }
+
+    const before = this.configStore.getPackages()[id];
 
     // Plugin update: re-install at the same path, overwriting files
     const result = await installPlugin({
@@ -432,6 +488,12 @@ export class LocalSkillProvider {
         gitUpgradeCommit = upgradeResult.commit;
         keptCopy = upgradeResult.keptCopy;
       }
+      // A partial install stays partial: the replaced folder is trimmed again before it is used.
+      const parts = addParts === '*' ? undefined : [...new Set([...(before?.parts ?? []), ...(addParts ?? [])])];
+      if (before?.parts && parts && !keepOnlyParts(installDir, parts)) {
+        return { ok: false, error: 'The new version no longer has that part on its own. Install the whole plugin instead.', ...(keptCopy ? { keptCopy } : {}) };
+      }
+      if (before?.parts) this.configStore.setPackageParts(id, parts);
       // plugin.json's version, the same number space as the index the screen compares with.
       const newVersion = readPluginVersion(installDir) ?? entry.version;
       // Record a commit only when files were rewritten, or a no-op clears the update badge.
@@ -469,6 +531,10 @@ export class LocalSkillProvider {
     if (pluginId) {
       // WHY: without this a plugin's hooks and connected tools outlived Uninstall (see detachPluginExtras).
       await detachPluginExtras(pluginInstallDir(pluginId));
+      // Work the person did themselves is set aside, not deleted: their own version, or an edited folder.
+      const pkg = this.configStore.getPackages()[pluginId];
+      const dir = pluginInstallDir(pluginId);
+      if (pkg && (pkg.basedOn || (pkg.filesHash && folderHash(dir) !== pkg.filesHash)) && fs.existsSync(dir)) keepCopy(dir, pluginId);
       const outcome = await uninstallPlugin(pluginId);
       // Only a delete that was tried and left the folder behind is a failure: it stays listed so a retry can finish.
       // A refused id or a folder already gone clears the entry.

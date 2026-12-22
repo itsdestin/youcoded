@@ -6,6 +6,7 @@ import { useChunkedReveal } from "../../hooks/use-chunked-reveal";
 import { useMarketplace } from "../../state/marketplace-context";
 import MarketplaceHero from "./MarketplaceHero";
 import { automaticRows, compareBy, isShowcased, topicsOf, type Rankable, type Topics } from "../../../shared/marketplace-finding";
+import { partRef } from "../../../shared/plugin-parts";
 import MarketplaceFilterBar, {
   type FilterState, type TypeChip, emptyFilter, isActive,
 } from "./MarketplaceFilterBar";
@@ -236,8 +237,14 @@ export default function MarketplaceScreen({
   }, [mp.installedSkills]);
 
   // A bundle member counts as installed when its bundle is: there is no per-item install.
-  const isInstalled = (s: SkillEntry): boolean =>
-    installedIds.has(s.id) || (!!s.catalog?.partOf && installedIds.has(s.catalog.partOf.id));
+  const isInstalled = (s: SkillEntry): boolean => {
+    if (installedIds.has(s.id)) return true;
+    const parent = s.catalog?.partOf?.id;
+    if (!parent || !installedIds.has(parent)) return false;
+    // A bundle installed in part holds only the parts it lists.
+    const parts = mp.packages?.[parent]?.parts;
+    return !parts || parts.includes(partRef(s) ?? '');
+  };
 
   const skillById = useMemo(() => {
     const m = new Map<string, SkillEntry>();

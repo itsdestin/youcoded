@@ -29,11 +29,20 @@ export const skillsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SKILLS_SEARCH, kind: 'handle', handler: ({ query }) => skillsDeps().skillProvider.search(query) }),
   defineChannel({
     name: IPC.SKILLS_INSTALL, kind: 'handle',
-    handler: async ({ id }) => {
+    handler: async ({ id, part }) => {
       const { skillProvider, sessionManager } = skillsDeps();
-      const result = await skillProvider.install(id);
+      const result = await skillProvider.install(id, part);
       // So Claude Code discovers the new plugin.
       if (result.status === 'installed' && result.type === 'plugin') sessionManager.broadcastReloadPlugins();
+      return result;
+    },
+  }),
+  defineChannel({
+    name: IPC.SKILLS_CREATE_OWN, kind: 'handle',
+    handler: async ({ id, name }) => {
+      const { skillProvider, sessionManager } = skillsDeps();
+      const result = await skillProvider.createOwn(id, name);
+      if (result.ok) sessionManager.broadcastReloadPlugins();
       return result;
     },
   }),

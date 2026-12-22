@@ -343,7 +343,7 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
       // the install-count report and the Report button
       'marketplace:install', 'marketplace:report-item',
       'skills:get-chips', 'skills:get-curated-defaults',
-      'skills:get-favorites', 'skills:get-featured', 'skills:updates', 'skills:get-lists', 'skills:set-list',
+      'skills:get-favorites', 'skills:get-featured', 'skills:updates', 'skills:get-lists', 'skills:set-list', 'skills:create-own',
       'skills:install', 'skills:list', 'skills:list-marketplace', 'skills:publish',
       'skills:search', 'skills:set-chips', 'skills:set-favorite', 'skills:uninstall',
       // the Update button

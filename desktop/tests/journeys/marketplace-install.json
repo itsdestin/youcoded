@@ -29,7 +29,7 @@
       "do": "click",
       "target": {
         "role": "button",
-        "labelStarts": "Inbox Likely safe @destin",
+        "labelStarts": "Inbox Scanned @destin",
         "nth": 1
       }
     },

@@ -7,7 +7,8 @@ import { useMarketplace } from "../../state/marketplace-context";
 import { useEscClose } from "../../hooks/use-esc-close";
 import { ScreenBand } from "../ScreenBand";
 import { LibraryIcon, MarketplaceIcon } from "../screen-icons";
-import { Button, EmptyState, ErrorState, ScreenError, LoadingState, SegmentedTabs, SegmentedTabLabel, PluginIcon, PaletteIcon } from "../ui";
+import { Button, EmptyState, ErrorState, ScreenError, LoadingState, SegmentedTabs, SegmentedTabLabel, PluginIcon, PaletteIcon, SettingRow } from "../ui";
+import { announceFailed } from "../../utils/announce";
 import MarketplaceCard from "../marketplace/MarketplaceCard";
 import WallpaperBackdrop from "../WallpaperBackdrop";
 import MarketplaceGrid from "../marketplace/MarketplaceGrid";
@@ -76,6 +77,7 @@ export default function LibraryScreen({
   const themeFavSet = useMemo(() => new Set(mp.themeFavorites), [mp.themeFavorites]);
 
   const lists = useLists();
+  const ownVersions = Object.entries(mp.packages ?? {}).filter(([, pkg]) => !!pkg.basedOn);
   const [removing, setRemoving] = useState<string | null>(null);
 
   // Count items that have updates available (skills + themes combined).
@@ -296,6 +298,21 @@ export default function LibraryScreen({
             </Section>
           </>
         ))}
+
+        {/* "Create your own" copies, with where each came from. */}
+        {tab !== 'updates' && ownVersions.length > 0 && (
+          <Section title="Your own versions" empty="">
+            <div className="flex flex-col gap-2 px-1">
+              {ownVersions.map(([id, pkg]) => (
+                <SettingRow key={id} variant="item" title={pkg.name ?? id}
+                  description={`Originally forked from: ${pkg.basedOn!.name}`}
+                  onClick={mp.skillEntries.some((s) => s.id === pkg.basedOn!.id) ? () => openLibraryEntry(pkg.basedOn!.id) : undefined}
+                  control={<Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); if (removing === `own:${id}`) { setRemoving(null); mp.uninstallSkill(id).catch((err) => announceFailed(`remove ${pkg.name ?? id}`, err)); } else setRemoving(`own:${id}`); }}>{removing === `own:${id}` ? 'Really remove?' : 'Remove'}</Button>}
+                />
+              ))}
+            </div>
+          </Section>
+        )}
 
         {/* The person's own lists, on every tab but Updates. */}
         {tab !== 'updates' && Object.entries(lists ?? {}).map(([name, ids]) => {

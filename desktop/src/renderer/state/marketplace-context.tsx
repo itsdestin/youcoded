@@ -64,7 +64,8 @@ interface MarketplaceState {
 
 interface MarketplaceActions {
   // Install/uninstall for any content type
-  installSkill: (id: string) => Promise<void>;
+  // `part` installs one part of a bundle ("skill:<name>"), or "*" for the rest of it.
+  installSkill: (id: string, part?: string) => Promise<void>;
   uninstallSkill: (id: string) => Promise<void>;
   installTheme: (slug: string) => Promise<void>;
   uninstallTheme: (slug: string) => Promise<void>;
@@ -335,11 +336,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   // Every mutation below: read the ANSWER (these channels mostly resolve their failures), and
   // refresh AFTER the mutation's own try, or a failed refresh reads as a failed install.
-  const installSkill = useCallback(async (id: string) => {
+  const installSkill = useCallback(async (id: string, part?: string) => {
     const key = installTrackingKey('skill', id);
     markInstalling(key, 'install');
     try {
-      const failure = answeredFailure(await window.claude.skills.install(id));
+      const failure = answeredFailure(await (part ? window.claude.skills.install(id, part) : window.claude.skills.install(id)));
       if (failure) throw new Error(failure);
       // Install telemetry: only when signed in, and never fails the install.
       try {
