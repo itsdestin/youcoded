@@ -357,23 +357,9 @@ export class ChatMover {
   }
   private remember(a: AnswerBody): void { this.#done.set(a.id, a); if (this.#done.size > REMEMBER) this.#done.delete(this.#done.keys().next().value as string); }
 
-  /** Target side. Public so a test drives it without frames. */
-  async serve(from: string, ask: AskBody): Promise<void> {
-    const said = this.#done.get(ask.id);
-    if (said && ask.role === 'take') { this.reply(from, said); return; }                  // a repeat: the same answer, nothing done twice
-    // The same request still being worked on: its answer will go out when it finishes; a second copy of the work is never started.
-    if (this.#busy?.id === ask.id && ask.role === 'take') return;
-    const finish = (a: AnswerBody, keep = true): void => { if (keep) this.remember(a); this.reply(from, a); };
+  /** The `hold` role: the device the chat runs on stops taking new messages for it and says what it holds. */
+  private async serveHold(ask: AskBody, finish: (a: AnswerBody, keep?: boolean) => void): Promise<void> {
     const port = this.#o.port;
-    if (ask.role === 'release') { this.releaseHold(ask.chat, ask.ref); finish({ id: ask.id, ok: true }, false); return; }
-    if (ask.role === 'cancel') {
-      const was = this.#done.get(ask.ref);
-      // past the point of no return, or already committed: it WILL (or did) happen; otherwise it never will
-      if (this.#committing === ask.ref || (was && was.ok)) { finish({ id: ask.id, ok: false, reason: 'busy' }, false); return; }
-      this.#cancelled.add(ask.ref); if (this.#cancelled.size > REMEMBER) this.#cancelled.delete(this.#cancelled.values().next().value as string);
-      finish({ id: ask.id, ok: true }, false); return;
-    }
-    if (ask.role === 'hold') {
       try {
         if (!port.runsHere(ask.chat)) { finish({ id: ask.id, ok: true }, false); return; }
         // WHY busy: the running device grants ONE move hold at a time (a renewal by the same asker has the same id and is let through)
@@ -393,8 +379,25 @@ export class ChatMover {
         const lease = await this.leaseOf(ask.chat);
         finish({ id: ask.id, ok: true, ...(prov ? { prov } : {}), ...(fin ? { fin: finText(fin) } : {}), ...(lease !== NONE ? { lease } : {}) }, false);
       } catch (e) { this.releaseHold(ask.chat, ask.id); this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); finish({ id: ask.id, ok: false, reason: 'error' }, false); }
-      return;
+  }
+
+  /** Target side. Public so a test drives it without frames. */
+  async serve(from: string, ask: AskBody): Promise<void> {
+    const said = this.#done.get(ask.id);
+    if (said && ask.role === 'take') { this.reply(from, said); return; }                  // a repeat: the same answer, nothing done twice
+    // The same request still being worked on: its answer will go out when it finishes; a second copy of the work is never started.
+    if (this.#busy?.id === ask.id && ask.role === 'take') return;
+    const finish = (a: AnswerBody, keep = true): void => { if (keep) this.remember(a); this.reply(from, a); };
+    const port = this.#o.port;
+    if (ask.role === 'release') { this.releaseHold(ask.chat, ask.ref); finish({ id: ask.id, ok: true }, false); return; }
+    if (ask.role === 'cancel') {
+      const was = this.#done.get(ask.ref);
+      // past the point of no return, or already committed: it WILL (or did) happen; otherwise it never will
+      if (this.#committing === ask.ref || (was && was.ok)) { finish({ id: ask.id, ok: false, reason: 'busy' }, false); return; }
+      this.#cancelled.add(ask.ref); if (this.#cancelled.size > REMEMBER) this.#cancelled.delete(this.#cancelled.values().next().value as string);
+      finish({ id: ask.id, ok: true }, false); return;
     }
+    if (ask.role === 'hold') { await this.serveHold(ask, finish); return; }
     // WHY busy covers a CHECK too: a check is read only, but answering it while a take-over is half written would describe a chat in motion.
     if (this.#busy) { finish({ id: ask.id, ok: false, reason: 'busy' }, false); return; }
     this.#busy = { id: ask.id, chat: ask.chat };
