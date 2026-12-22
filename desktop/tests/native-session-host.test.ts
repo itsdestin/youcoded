@@ -426,6 +426,21 @@ describe('NativeSessionHost', () => {
     await guarded.destroyAll();
   });
 
+  it('a root chat reads the spending pause live, so a change reaches chats already open', async () => {
+    let amount: number | null = null;
+    const paused = new NativeSessionHost(
+      new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      new SpecialistCatalog({ claudeUserDir: null }), undefined, undefined, undefined, () => amount,
+    );
+    await paused.create({ sessionId: 'money', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+    const { spendPause } = (paused as any).live.get('money').session.opts;
+    expect(spendPause()).toBeNull();
+    amount = 2;
+    expect(spendPause()).toBe(2);
+    await paused.destroyAll();
+  });
+
   it('resume uses the stored snapshot despite preference changes, while old and malformed headers use no guard', async () => {
     const store = new SessionStore(new NativeHome(root));
     let preference = 14;
@@ -2588,6 +2603,17 @@ describe('NativeSessionHost', () => {
         expect(injectedIdx).toBeGreaterThanOrEqual(0);
         expect(injectedIdx).toBeLessThan(nextIdx);
         expect(events.filter((e) => e.type === 'turn-complete')).toHaveLength(1);
+      });
+
+      it('a reply that hit the spending pause holds a finished notice too — nothing paid starts by itself', async () => {
+        const events: any[] = [];
+        host.on('transcript-event', (e) => events.push(e));
+        (host as any).live.get(id).session.emitEvent('turn-complete', { stopReason: 'spend_limit' });
+        const n = shellNotice('sh-spend');
+        (host as any).deliveries.queueHostNotice(id, n.text, n.meta);
+        await settle();
+        expect(events.filter((e) => e.data?.injected)).toEqual([]);
+        expect(host.isIdle(id)).toBe(true);
       });
 
       it('a message the user queued before pressing Stop still runs, with the held notice spliced in ahead of it', async () => {
