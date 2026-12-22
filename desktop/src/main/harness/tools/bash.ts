@@ -14,6 +14,7 @@ import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped } from './spill-p
 import { takeHeadLines, takeTailLines } from './truncate';
 import type { ToolResultPayload } from './types';
 import { spawnDetached, killTree, formatElapsed, MAX_EXPLICIT_RUNNING } from '../shell-registry';
+import { groupAlive } from '../shell-sidecar';
 import { CWD_SENTINEL, ENV_SENTINEL, stripAnsi, stripSentinelLines } from './shell-text';
 import { forgetOnCallExit } from '../askpass/admin-forget';
 import { getSettledAdminCapability } from '../admin-capability';
@@ -31,6 +32,9 @@ const ENV_PERSIST_DENYLIST = new Set([
   // Never persisted: an `export` of these must not redirect a LATER call's admin askpass.
   'SUDO_ASKPASS', 'YOUCODED_ASKPASS_SOCKET', 'YOUCODED_ASKPASS_RUNTIME',
 ]);
+
+/** After the shell exits, how long its output may stay open before something is taken to be left running. */
+const LEFTOVER_GRACE_MS = 1_000;
 
 /** A leading `sleep` is never handed to the background: it just times out. */
 const LEADING_SLEEP = /^\s*sleep\b/;
@@ -446,6 +450,8 @@ export const BashTool = defineTool({
           cwd: startCwd,
           // spawnEnv asks tools for plain output, keeping byte counts honest.
           env: spawnEnv,
+          // No input: with a pipe, `rg word` or `cat` waits on it until the time limit and then "finds nothing".
+          stdio: ['ignore', 'pipe', 'pipe'],
         });
       } catch (e: any) {
         wipeAdminUpfront(); // nothing was spawned
@@ -519,11 +525,12 @@ export const BashTool = defineTool({
       const onStderr = (d: string) => cap(d);
       // setEncoding, not String(chunk): a multi-byte character split across chunks would
       // become replacement marks.
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', onStdout);
-      child.stderr.on('data', onStderr);
+      child.stdout!.setEncoding('utf8');
+      child.stderr!.setEncoding('utf8');
+      child.stdout!.on('data', onStdout);
+      child.stderr!.on('data', onStderr);
       let done = false;
+      let leftoverTimer: NodeJS.Timeout | undefined;
       /** Set once the registry adopts this process on timeout. */
       let handedOffTo: string | null = null;
       // A timeout reports exit 124, a typed flag and prose.
@@ -531,6 +538,7 @@ export const BashTool = defineTool({
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(leftoverTimer);
         ctx.signal.removeEventListener('abort', onAbort);
 
         const totalLines = totalNewlines + 1;
@@ -737,17 +745,17 @@ export const BashTool = defineTool({
           finish(`Failed to hand off background command: ${e?.message ?? e}. Cleanup was attempted; process exit was not confirmed.\n`, true);
           return;
         }
-        child.stdout.off('data', onStdout);
-        child.stderr.off('data', onStderr);
+        child.stdout!.off('data', onStdout);
+        child.stderr!.off('data', onStderr);
         child.off('close', onClose);
         child.off('error', onError);
+        child.off('exit', onExit);
+        clearTimeout(leftoverTimer);
         if (done) {
           // An abort settled during adoption: the registry owns the run, so stop it there.
           void ctx.shells.kill(run.shellId, 'user').catch(() => {});
           return;
         }
-        // Close stdin so a prompt fails fast instead of hanging forever.
-        try { child.stdin?.end(); } catch { /* already closed */ }
         handedOffTo = run.shellId;
         spillPath = run.logPath;
         finish(
@@ -790,6 +798,42 @@ export const BashTool = defineTool({
         finish('', code !== 0, code);
       };
       child.on('close', onClose);
+      // `server &`: the shell exits but what it left holds the output open, so 'close' never comes. Waiting for
+      // it looked stuck until the time limit, then called the command finished with the server still running.
+      const onExit = (code: number | null) => {
+        leftoverTimer = setTimeout(() => {
+          if (done) return;
+          // Windows has no process groups to follow: there the call just ends.
+          const stillRunning = process.platform !== 'win32' && !!child.pid && groupAlive(child.pid);
+          // With no registry nothing could stop it later, so keep waiting: the time limit kills the group.
+          if (stillRunning && !ctx.shells) return;
+          // The output is still held open, so say so even where it cannot be followed (Windows, or a
+          // process that left the command's group).
+          let note = 'Something this command started may still be running; it cannot be followed or stopped from here.\n';
+          if (stillRunning) {
+            try {
+              const run = ctx.shells!.adopt({
+                toolUseId: ctx.toolCallId ?? 'unknown', command: args.command, description: args.description, cwd: startCwd, child, startedAt,
+                seedLog: null, recent: tailBuf, logPath: null, logStream: null, captureEnv: false, leftover: true,
+              });
+              note = `Something this command started is still running in the background (shell id ${run.shellId}). KillShell stops it; you'll be told when it ends. Closing the chat does not stop it.\n`;
+            } catch {
+              return; // not registered: our listeners stay, and the time limit ends it
+            }
+          }
+          // The command is over either way: a held administrator password must not wait for what it left.
+          onCallExit();
+          child.stdout!.off('data', onStdout);
+          child.stderr!.off('data', onStderr);
+          child.off('close', onClose);
+          child.off('error', onError);
+          // Keep draining, or whatever still holds the pipe blocks on a full buffer.
+          child.stdout!.resume();
+          child.stderr!.resume();
+          finish(note, code !== 0, code);
+        }, LEFTOVER_GRACE_MS);
+      };
+      child.once('exit', onExit);
     });
   },
 });

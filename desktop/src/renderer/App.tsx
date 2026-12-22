@@ -1980,14 +1980,15 @@ function AppInner() {
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
-    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
+    // Messages still waiting are lost by closing, so then the prompt shows anyway.
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chatStore.getState().get(id)?.queuedMessages.length) {
       lastClosedRef.current = { id, name };
       closeNow(id, name);
     } else {
       setClosePromptName(name);
       setClosePromptFor(id);
     }
-  }, [removeSessionLocally, closeNow]);
+  }, [removeSessionLocally, closeNow, chatStore]);
   const handleReorderSessions = useCallback((fromIndex: number, toIndex: number) => {
     registry.dispatch({ type: 'reorder', from: fromIndex, to: toIndex });
   }, [registry]);
@@ -2609,6 +2610,7 @@ function AppInner() {
       <CloseChatPrompt
         chatId={closePromptFor}
         name={sessions.find((s) => s.id === closePromptFor)?.name ?? closePromptName /* WHY live first: the prompt renames now; a peer window's chat keeps its captured name */}
+        waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
         onDismiss={() => { setClosePromptFor(null); setClosePromptName(undefined); }}
         onClose={(id) => {
           // WHY the captured name first, unlike the title shown: a chat in another window is in no list here.
