@@ -22,7 +22,7 @@ export const themeMarketplaceChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.THEME_MARKETPLACE_DETAIL, kind: 'handle', handler: ({ slug }) => themes().getThemeDetail(slug) }),
   defineChannel({ name: IPC.THEME_MARKETPLACE_INSTALL, kind: 'handle', handler: ({ slug }) => themes().installTheme(slug) }),
   defineChannel({ name: IPC.THEME_MARKETPLACE_UNINSTALL, kind: 'handle', handler: ({ slug }) => themes().uninstallTheme(slug) }),
-  defineChannel({ name: IPC.THEME_MARKETPLACE_UPDATE, kind: 'handle', handler: ({ slug }) => themes().updateTheme(slug) }),
+  defineChannel({ name: IPC.THEME_MARKETPLACE_UPDATE, kind: 'handle', handler: ({ slug, confirmed }) => themes().updateTheme(slug, confirmed === true) }),
   defineChannel({ name: IPC.THEME_MARKETPLACE_PUBLISH, kind: 'handle', handler: ({ slug }) => themes().publishTheme(slug) }),
   // The Publish button's state; without it a phone could send a second pull request.
   defineChannel({ name: IPC.THEME_MARKETPLACE_RESOLVE_PUBLISH_STATE, kind: 'handle', handler: ({ slug }) => themes().resolvePublishStateForSlug(slug) }),

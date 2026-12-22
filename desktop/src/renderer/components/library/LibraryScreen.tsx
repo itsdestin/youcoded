@@ -2,7 +2,7 @@
 // fork the context, install/uninstall must mutate one source of truth.
 
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
-import React, { useCallback, useMemo, useState, useEffect } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useMarketplace } from "../../state/marketplace-context";
 import { useEscClose } from "../../hooks/use-esc-close";
 import { ScreenBand } from "../ScreenBand";
@@ -283,13 +283,11 @@ export default function LibraryScreen({
         {/* Updates tab — all update-available items (skills + themes) in one list. */}
         {tab === 'updates' && (
           <Section title="Updates available" empty="Everything is up to date." header={updateCount > 1 ? <UpdateAll /> : undefined}>
-            {[
-              ...mp.installedSkills.filter(s => !!mp.updateAvailable[s.id]),
-              ...mp.themeEntries.filter(t => !!mp.updateAvailable[t.slug]),
-            ].length > 0 && (
+            {updateCount > 0 && (
               <MarketplaceGrid>
+                {/* Plugin rows, not installed skills: a skill's id is often "plugin:skill" and matched nothing. */}
                 {[
-                  ...mp.installedSkills.filter(s => !!mp.updateAvailable[s.id]),
+                  ...mp.skillEntries.filter(s => !!mp.updateAvailable[s.id]),
                   ...mp.themeEntries.filter(t => !!mp.updateAvailable[t.slug]),
                 ].map(renderMixedCard)}
               </MarketplaceGrid>

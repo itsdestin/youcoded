@@ -30,7 +30,7 @@ export interface MarketplaceChannelTypes {
   'skills:get-curated-defaults': { request: void; response: string[] };
   'skills:get-featured': { request: void; response: SkillFeatured };
   'skills:updates': { request: void; response: { updates: ItemUpdate[] } };
-  'skills:update': { request: { id: string }; response: SkillUpdateResult };
+  'skills:update': { request: { id: string; confirmed?: boolean }; response: SkillUpdateResult };
   // marketplace:* — packages, the file viewer and the signed-in writes.
   'marketplace:get-packages': { request: void; response: MarketplacePackages };
   'marketplace:read-component': { request: { pluginId: string; kind: MarketplaceComponentKind; name: string }; response: MarketplaceComponentResult };
@@ -45,7 +45,7 @@ export interface MarketplaceChannelTypes {
   'theme-marketplace:detail': { request: { slug: string }; response: ThemeRegistryEntryWithStatus | null };
   'theme-marketplace:install': { request: { slug: string }; response: ThemeInstallResult };
   'theme-marketplace:uninstall': { request: { slug: string }; response: ThemeUninstallResult };
-  'theme-marketplace:update': { request: { slug: string }; response: ThemeUpdateResult };
+  'theme-marketplace:update': { request: { slug: string; confirmed?: boolean }; response: ThemeUpdateResult };
   'theme-marketplace:publish': { request: { slug: string }; response: ThemePublishResult };
   'theme-marketplace:generate-preview': { request: { slug: string }; response: string | null };
   'theme-marketplace:resolve-publish-state': { request: { slug: string }; response: PublishState };
@@ -81,7 +81,7 @@ export interface SkillsBridge {
   getCuratedDefaults: () => Promise<string[]>;
   getFeatured: () => Promise<C['skills:get-featured']['response']>;
   updates: () => Promise<C['skills:updates']['response']>;
-  update: (id: string) => Promise<C['skills:update']['response']>;
+  update: (id: string, confirmed?: boolean) => Promise<C['skills:update']['response']>;
 }
 
 export interface MarketplaceBridge {

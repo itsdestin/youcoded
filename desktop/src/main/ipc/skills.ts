@@ -76,9 +76,9 @@ export const skillsChannels: MainChannelDef[] = [
   // Open to a phone on purpose: it takes only a skill id, looked up on the computer.
   defineChannel({
     name: IPC.SKILLS_UPDATE, kind: 'handle',
-    handler: async ({ id }) => {
+    handler: async ({ id, confirmed }) => {
       const { skillProvider, sessionManager } = skillsDeps();
-      const result = await skillProvider.update(id);
+      const result = await skillProvider.update(id, confirmed === true);
       if (result.ok) sessionManager.broadcastReloadPlugins();
       return result;
     },

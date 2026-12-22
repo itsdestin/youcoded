@@ -11,7 +11,9 @@ export default function UpdateAll() {
   const updates = useUpdates();
   const [running, setRunning] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
-  const ready = updates.filter((u) => !u.changed && !u.abilities?.length);
+  // Ones the computer turned back with a question during this run.
+  const [asked, setAsked] = useState<string[]>([]);
+  const ready = updates.filter((u) => !u.changed && !u.abilities?.length && !asked.includes(u.id));
   const asking = updates.length - ready.length;
 
   const run = async () => {
@@ -20,8 +22,9 @@ export default function UpdateAll() {
     const problems: string[] = [];
     for (const item of ready) {
       try {
-        const result = await mp.update(item.id, item.kind) as { keptCopy?: string } | undefined;
-        if (result?.keptCopy) announceKept(item.name);
+        const result = await mp.update(item.id, item.kind) as { keptCopy?: string; needsOk?: unknown } | undefined;
+        if (result?.needsOk) setAsked((ids) => [...ids, item.id]);
+        else if (result?.keptCopy) announceKept(item.name);
       } catch (e) {
         problems.push(`${item.name}: ${plainMessage(e instanceof Error ? e.message : String(e))}`);
       }

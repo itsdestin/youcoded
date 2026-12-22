@@ -79,7 +79,7 @@ export function bridgeMethods(wire: BridgeWire) {
       getCuratedDefaults: (): Promise<string[]> => call('skills:get-curated-defaults'),
       getFeatured: () => call('skills:get-featured'),
       updates: () => call('skills:updates'),
-      update: (id: string) => call('skills:update', { id }, INSTALL),
+      update: (id: string, confirmed?: boolean) => call('skills:update', { id, confirmed }, INSTALL),
     },
     commands: {
       list: () => call('commands:list'),
@@ -268,7 +268,7 @@ export function bridgeMethods(wire: BridgeWire) {
         install: (slug: string) => call('theme-marketplace:install', { slug }, INSTALL),
         uninstall: (slug: string) => call('theme-marketplace:uninstall', { slug }),
         // Reinstalls at the same slug, overwriting files.
-        update: (slug: string) => call('theme-marketplace:update', { slug }, INSTALL),
+        update: (slug: string, confirmed?: boolean) => call('theme-marketplace:update', { slug, confirmed }, INSTALL),
         publish: (slug: string) => call('theme-marketplace:publish', { slug }),
         generatePreview: (slug: string): Promise<string | null> => call('theme-marketplace:generate-preview', { slug }),
       },

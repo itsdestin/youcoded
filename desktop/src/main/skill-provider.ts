@@ -8,6 +8,7 @@ import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, 
 import { pluginInstallDir } from './claude-code-registry';
 import { folderHash, readGitHead } from './plugin-files';
 import { abilityList, hasUpdate, type ItemUpdate } from '../shared/update-available';
+import type { SkillUpdateResult } from '../shared/skills-types';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
 import { reconcileHooks } from './hook-reconciler';
 import { reconcileMcp } from './mcp-reconciler';
@@ -178,13 +179,21 @@ export class LocalSkillProvider {
     for (const [id, pkg] of installed) {
       const entry = index.get(id);
       if (!entry || !hasUpdate(entry, pkg)) continue;
-      const dir = pkg.components.find((c) => c.type === 'plugin')?.path;
-      const changed = !!dir && !!pkg.filesHash && folderHash(dir) !== pkg.filesHash;
-      // Nothing recorded (installed before this): we cannot tell what is new, so say all of it once.
-      const abilities = abilityList(entry.catalog?.capabilities).filter((a) => !pkg.abilities?.includes(a));
-      out.push({ id, name: entry.displayName, kind: 'skill', ...(changed ? { changed } : {}), ...(abilities.length ? { abilities } : {}) });
+      out.push(this.needsOk(id, entry) ?? { id, name: entry.displayName, kind: 'skill' });
     }
     return out;
+  }
+
+  /** Why updating this one needs a yes, or undefined when it does not. */
+  private needsOk(id: string, entry: SkillEntry): ItemUpdate | undefined {
+    const pkg = this.configStore.getPackages()[id];
+    if (!pkg) return undefined;
+    const dir = pkg.components.find((c) => c.type === 'plugin')?.path;
+    const changed = !!dir && !!pkg.filesHash && folderHash(dir) !== pkg.filesHash;
+    // Nothing recorded (installed before this): we cannot tell what is new, so say all of it once.
+    const abilities = abilityList(entry.catalog?.capabilities).filter((a) => !pkg.abilities?.includes(a));
+    if (!changed && abilities.length === 0) return undefined;
+    return { id, name: entry.displayName, kind: 'skill', ...(changed ? { changed } : {}), ...(abilities.length ? { abilities } : {}) };
   }
 
   // --- Local state ---
@@ -338,7 +347,7 @@ export class LocalSkillProvider {
   }
 
   // Update re-runs the install with the latest entry over the same folder.
-  async update(id: string): Promise<{ ok: boolean; newVersion?: string; error?: string; keptCopy?: string }> {
+  async update(id: string, confirmed?: boolean): Promise<SkillUpdateResult> {
     // Built-in plugins move only with the app (to the commit it was built with).
     if (isBundledPlugin(id)) return { ok: false, error: 'Built-in plugins are updated together with the app.' };
     if ((await this.offSwitch.getList()).has(id)) return { ok: false, error: BLOCKED_MESSAGE };
@@ -347,6 +356,10 @@ export class LocalSkillProvider {
     if (!entry) return { ok: false, error: `Skill not found in marketplace: ${id}` };
 
     const marketplaceEntry = entry as any;
+
+    // Decided here, from what is on disk and listed right now: no screen can skip the question.
+    const asks = confirmed ? undefined : this.needsOk(id, marketplaceEntry);
+    if (asks) return { ok: false, needsOk: asks };
 
     if (entry.type === 'prompt') {
       // Move the recorded version only after the content really changed on disk.

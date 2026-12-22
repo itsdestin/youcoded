@@ -5,7 +5,7 @@ import type { ItemUpdate } from '../../../shared/update-available';
 import { announce } from '../../utils/announce';
 
 export function announceKept(name: string): void {
-  announce(`Updated ${name}. Your changed copy was kept in the .youcoded/marketplace/previous folder.`);
+  announce(`Updated ${name}. A copy of the old one was kept in the .youcoded/marketplace/previous folder.`);
 }
 
 export default function UpdateAskDialog({ update, onUpdate, onClose }: { update: ItemUpdate; onUpdate(): void; onClose(): void }) {

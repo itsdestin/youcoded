@@ -7,6 +7,7 @@ const HOUR = 60 * 60 * 1000;
 const NONE: ItemUpdate[] = [];
 let updates: ItemUpdate[] = NONE;
 let askedAt = 0;
+let asking = 0;
 let started = false;
 const listeners = new Set<() => void>();
 
@@ -14,13 +15,16 @@ const listeners = new Set<() => void>();
 export async function refreshUpdates(force = false): Promise<void> {
   if (!force && Date.now() - askedAt < HOUR) return;
   askedAt = Date.now();
+  const mine = ++asking;
   try {
     const next = (await window.claude?.skills?.updates?.())?.updates;
     // An older computer answers nothing: keep what is known.
-    if (!Array.isArray(next)) return;
+    // A slow earlier answer must not overwrite a later one.
+    if (!Array.isArray(next) || mine !== asking) return;
     updates = next;
     for (const l of listeners) l();
   } catch (e) {
+    askedAt = 0; // try again at the next focus rather than in an hour
     console.warn('[marketplace] update check failed:', e);
   }
 }

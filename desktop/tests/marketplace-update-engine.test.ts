@@ -186,5 +186,9 @@ describe('the list of waiting updates', () => {
     fs.writeFileSync(path.join(plugins(), 'x', 'MINE.txt'), 'mine');
 
     expect(await p.listUpdates()).toEqual([{ id: 'x', name: 'x', kind: 'skill', changed: true, abilities: ['Connects to the internet'] }]);
+
+    // The same question stops the update itself, until it is answered.
+    expect(await p.update('x')).toMatchObject({ ok: false, needsOk: { id: 'x', changed: true } });
+    expect(fs.existsSync(path.join(plugins(), 'x', 'MINE.txt'))).toBe(true);
   });
 });

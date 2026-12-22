@@ -69,7 +69,7 @@ interface MarketplaceActions {
   installTheme: (slug: string) => Promise<void>;
   uninstallTheme: (slug: string) => Promise<void>;
   // Update an installed entry to the latest version
-  update: (id: string, type: 'skill' | 'theme') => Promise<any>;
+  update: (id: string, type: 'skill' | 'theme', confirmed?: boolean) => Promise<any>;
   // Favorites
   setFavorite: (id: string, favorited: boolean) => Promise<void>;
   favoriteTheme: (slug: string, favorited: boolean) => Promise<void>;
@@ -448,14 +448,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   }, [fetchAll, reloadUserThemes, refreshDrawerSkills, markInstalling, clearInstalling, recordInstallError]);
 
   // Re-downloads over the same install path; ~/.claude/youcoded-config/<id>.json is untouched.
-  const update = useCallback(async (id: string, type: 'skill' | 'theme') => {
+  const update = useCallback(async (id: string, type: 'skill' | 'theme', confirmed?: boolean) => {
     const key = installTrackingKey(type, id);
     markInstalling(key, 'update');
     let result: any;
     try {
       result = type === 'theme'
-        ? await claude().theme.marketplace.update(id)
-        : await window.claude.skills.update(id);
+        ? await claude().theme.marketplace.update(id, confirmed)
+        : await window.claude.skills.update(id, confirmed);
+      // A question, not a failure: nothing was touched.
+      if (result?.needsOk) { clearInstalling(key); return result; }
       // Rejecting hands UpdateButton the reason to show.
       const failure = answeredFailure(result);
       if (failure) throw new Error(failure);
