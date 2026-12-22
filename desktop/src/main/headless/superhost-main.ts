@@ -9,9 +9,11 @@
 import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import net from 'net';
+import os from 'os';
 import { appImageLayout, HEALTHY_AFTER_MS, noteWhenAskedToStop, reportUp, type AppImageLayout } from './superhost-appimage';
 import { realCliEnv, runCli, superHostPaths } from './superhost-cli';
 import { socketTarget } from './superhost-control';
+import { watchStart } from './superhost-health';
 
 const REFUSED = 3;
 const RETRY_LATER = 4;
@@ -63,14 +65,25 @@ async function start(): Promise<void> {
   if (health) void watchHealth(p.socket, health);
 }
 
-/** Tells the start script how this run is going: up (the control socket answers), and good once it has stayed up two minutes. Only this is what lets a later crash roll back. */
+/** Tells the start script how this run is going: up (the control socket answers), good once it has then stayed up two minutes; and ends a run whose Mesh never starts. */
 async function watchHealth(socket: string, l: AppImageLayout): Promise<void> {
   const t = socketTarget(socket);
-  for (;;) {
-    try { await t.status(); break; } catch { await new Promise((r) => setTimeout(r, 500).unref()); /* benign: not up yet; a run that never gets here counts as not up */ }
-  }
-  await reportUp(l.appDir).catch((e: Error) => console.error(`[superhost] Could not record that it is up: ${e.message}`));
-  setTimeout(() => { execFile('/bin/sh', [l.preStart, l.target, l.appDir, 'healthy'], (e) => { if (e) console.error(`[superhost] Could not keep this version to go back to: ${e.message}`); }); }, Math.max(0, HEALTHY_AFTER_MS - process.uptime() * 1000)).unref();
+  const { meshStartTrouble } = await import('../mesh/active');
+  await watchStart({
+    isUp: () => t.status().then(() => true, () => false /* benign: not up yet */),
+    trouble: meshStartTrouble,
+    network: () => Object.values(os.networkInterfaces()).some((a) => a?.some((i) => !i.internal)),
+    now: () => performance.now(),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms).unref()),
+    exit: (code) => process.exit(code),
+    log: (line) => console.error(`[superhost] ${line}`),
+    onUp: () => {
+      void reportUp(l.appDir).catch((e: Error) => console.error(`[superhost] Could not record that it is up: ${e.message}`)).then(() => {
+        // two minutes from NOW, not from the start of the process (review F1)
+        setTimeout(() => { execFile('/bin/sh', [l.preStart, l.target, l.appDir, 'healthy'], (e) => { if (e) console.error(`[superhost] Could not keep this version to go back to: ${e.message}`); }); }, HEALTHY_AFTER_MS + 2000).unref();
+      });
+    },
+  });
 }
 
 if (argv[0] === 'start') {

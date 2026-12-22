@@ -231,19 +231,22 @@ describe('setup puts the super-host copy in place', () => {
     await writePreStart(l.preStart);
     const start = () => sh(l.preStart, l.target, l.appDir);
     const stop = (result: string, code = '', status = '') => execFileSync('/bin/sh', [l.preStart, l.target, l.appDir, 'stopped'], { env: { ...process.env, SERVICE_RESULT: result, EXIT_CODE: code, EXIT_STATUS: status } });
-    const up = () => fs.writeFileSync(`${l.appDir}.ready`, '1\n');                                   // the process says it is up
+    // the computer's own running time (never the calendar clock): the same number the start script reads
+    const uptime = () => Math.floor(Number(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0]));
+    const up = (secsAgo = 0) => fs.writeFileSync(`${l.appDir}.ready`, `${uptime() - secsAgo}\n`);   // the process says it is up
     const healthy = () => sh(l.preStart, l.target, l.appDir, 'healthy');                             // ...and has stayed up two minutes
-    const ran = (secs: number) => { const [, id] = fs.readFileSync(`${l.appDir}.started`, 'utf8').trim().split(' '); fs.writeFileSync(`${l.appDir}.started`, `${Math.floor(Date.now() / 1000) - secs} ${id}\n`); };
+    /** It was started long ago by the calendar: says nothing about whether it ever came up. */
+    const startedLongAgo = () => { const [, id] = fs.readFileSync(`${l.appDir}.started`, 'utf8').trim().split(' '); fs.writeFileSync(`${l.appDir}.started`, `${Math.floor(Date.now() / 1000) - 3600} ${id}\n`); };
     /** An update renames a new file over the AppImage. The clock is nudged so "newer" holds on a coarse filesystem. */
     let tick = 1;
     const update = (version: string) => { const next = `${l.target}.upd`; fs.writeFileSync(next, fakeAppImage(version), { mode: 0o755 }); const t = new Date(Date.now() + 5_000 * tick++); fs.utimesSync(next, t, t); fs.renameSync(next, l.target); };
     const runs = () => execFileSync(l.exec, { encoding: 'utf8' }).trim();
-    return { c, l, start, stop, up, healthy, ran, update, runs };
+    return { c, l, start, stop, up, healthy, startedLongAgo, update, runs };
   };
 
   it('deliberate stops, reboots, setup unpacking and an outside kill of a running super-host never count as a failed start', async () => {
     const b = await box();
-    b.start(); b.up(); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');
     for (let i = 0; i < 4; i++) {
       b.start();                                                   // setup's own unpack run: nothing is stopped after it
@@ -251,7 +254,7 @@ describe('setup puts the super-host copy in place', () => {
       b.start(); b.up(); b.stop('success', 'exited', '0');         // stop / reboot of a running one
       b.start(); b.up(); b.stop('success', 'killed', 'TERM');      // outside kill -TERM
       b.start(); b.up(); b.stop('signal', 'killed', 'KILL');       // outside kill -KILL
-      b.start(); b.ran(600); b.stop('exit-code', 'exited', '1');   // it ran ten minutes: not a start failure
+      b.start(); b.up(600); b.stop('exit-code', 'exited', '1');    // it was up for ten minutes: not a start failure
       b.start(); b.stop('exit-code', 'exited', '3');               // refused on purpose
       b.start(); b.stop('exit-code', 'exited', '4');               // the password keeper is locked: retried, not the version's fault
     }
@@ -260,10 +263,37 @@ describe('setup puts the super-host copy in place', () => {
     expect(fs.existsSync(b.l.rolledBack)).toBe(false);
   });
 
+  // Review F1: "good" used to be measured from BEFORE unpacking, so a broken build that was slow to unpack, or hung and then crashed, was saved over the working one.
+  it.each([
+    ['is slow to unpack and then crashes', false, 'exit-code', 'exited', '1'],
+    ['hangs for a long time and then crashes', false, 'core-dump', 'dumped', 'SEGV'],
+    ['comes up and crashes within two minutes, started long ago', true, 'exit-code', 'exited', '1'],
+  ] as const)('a new build that %s is not saved as the good one, and is put back', async (_n, cameUp, result, code, status) => {
+    const b = await box();
+    b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.update('2.0.0');
+    for (let i = 0; i < 3; i++) { b.start(); b.startedLongAgo(); if (cameUp) b.up(30); b.stop(result, code, status); }
+    expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 1.0.0');
+    b.start();
+    expect(b.runs()).toBe('1.0.0');
+    // the copy it went back to is still kept as the good one: there is never a moment with no good copy
+    expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 1.0.0');
+  });
+
+  it('the good copy is replaced only by one that reported itself up and then ran two minutes', async () => {
+    const b = await box();
+    b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.update('2.0.0'); b.start();
+    b.up(119); b.stop('success', 'killed', 'TERM');
+    expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 1.0.0');
+    b.start(); b.up(121); b.stop('success', 'killed', 'TERM');
+    expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 2.0.0');
+  });
+
   it('a new build that really fails at start-up is replaced by the previous AppImage after the third failure, and status says so', async () => {
     for (const [result, code, status] of [['exit-code', 'exited', '1'], ['core-dump', 'dumped', 'SEGV'], ['signal', 'killed', 'KILL'], ['success', 'exited', '0']] as const) {
       const b = await box();
-      b.start(); b.up(); b.healthy(); b.stop('success', 'killed', 'TERM');
+      b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
       expect(fs.existsSync(`${b.l.target}.prev`)).toBe(true);
       b.update('2.0.0');
       for (let i = 0; i < 3; i++) { b.start(); expect(b.runs()).toBe('2.0.0'); b.stop(result, code, status); }
@@ -280,7 +310,7 @@ describe('setup puts the super-host copy in place', () => {
 
   it('an update that lands while the old version is still failing does not get the old version\'s failures', async () => {
     const b = await box();
-    b.start(); b.up(); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');
     for (let i = 0; i < 2; i++) { b.start(); b.stop('exit-code', 'exited', '1'); }
     b.start(); b.update('3.0.0'); b.stop('exit-code', 'exited', '1');     // 2.0.0 fails a third time as 3.0.0 lands
@@ -291,7 +321,7 @@ describe('setup puts the super-host copy in place', () => {
 
   it('a newer AppImage put in place after earlier failures gets its own fresh tries and is not reverted', async () => {
     const b = await box();
-    b.start(); b.up(); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');
     for (let i = 0; i < 3; i++) { b.start(); b.stop('exit-code', 'exited', '1'); }
     b.update('3.0.0');                                             // the person runs setup with a newer download

@@ -13,6 +13,10 @@ export const activeMeshUi = (): MeshDevicesUi | null => current;
 // WHY: the switch is on but the engine failed to start. `mesh:state` then says so (`startFailed`) instead of the same plain "off" as a switched-off Mesh; the screens decide how to show it.
 let startFailed = false;
 let startFailedReason: string | null = null;
+// WHY (super-host review F2): the windowless super-host must end itself when its Mesh cannot start, and needs to know whether that is this build's fault
+let startTrouble: 'version' | 'other' | null = null;
+export const setMeshStartTrouble = (t: 'version' | 'other' | null): void => { startTrouble = t; };
+export const meshStartTrouble = (): 'version' | 'other' | null => startTrouble;
 // WHY an optional reason: a refusal with a known cause (crypto-unavailable) says so in mesh:state; a plain failure keeps today's answer
 export const setMeshStartFailed = (v: boolean, reason?: string): void => { startFailed = v; startFailedReason = v ? reason ?? null : null; };
 /** What `mesh:state` answers while no engine is running. */

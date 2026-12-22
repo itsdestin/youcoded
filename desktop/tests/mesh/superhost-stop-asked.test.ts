@@ -16,7 +16,9 @@ describe('being asked to stop', () => {
     noteWhenAskedToStop(appDir, p);
     p.on('SIGTERM', own);
     p.emit('SIGTERM', 'SIGTERM');
-    expect(fs.existsSync(`${appDir}.ready`)).toBe(true);
+    expect(fs.existsSync(`${appDir}.stopping`)).toBe(true);
+    // never the "it is up" note: a stop during start-up must not make an unproven build look proven
+    expect(fs.existsSync(`${appDir}.ready`)).toBe(false);
     expect(own).toHaveBeenCalled();
     expect(p.kill).not.toHaveBeenCalled();
   });
