@@ -9,50 +9,42 @@ import { chatgptUsageFixture, chatgptPlanPin } from './usage';
 
 export function createAccountMocks(ctx: MockContext) {
   const { store, openrouterKey } = ctx;
-  // ── Sign in with ChatGPT ───────────────────────────────────────────────────
-  // The account state machine (shared/chatgpt-types.ts), pinned by `?chatgpt=`
-  // (signed-out | waiting | signed-in | free | blocked; default signed-in on a
-  // Plus plan so the model picker shows the plan's models, and `free` for the
-  // one-30-day-window plan). Without a pin, Sign in walks
-  // signed-out → waiting → signed-in on its own after ~2.5s, which is what a
-  // reviewer clicking through the Settings row should see.
+  // Sign in with ChatGPT, pinned by `?chatgpt=` (signed-out 
+  //  waiting 
+  //  signed-in 
+  //  free 
+  //  blocked;
+  // default signed-in Plus, so the picker shows plan models). Unpinned, Sign in finishes after ~2.5s.
   const chatgptPin = chatgptPlanPin();
   const CHATGPT_SIGNED_IN: ChatGptAccountStatus = {
     state: 'signed-in', email: 'destin@example.com', plan: 'plus',
     usage: chatgptUsageFixture(),
   };
-  // `?chatgpt=free` — the same signed-in card, but on the plan that reports one
-  // 30-day window (see chatgptUsageFixture). This is the only way to see the
-  // free plan's single-chip / single-bar screens without a real free account.
+  // `?chatgpt=free`: the plan with one 30-day window (chatgptUsageFixture).
   const CHATGPT_SIGNED_IN_FREE: ChatGptAccountStatus = {
     state: 'signed-in', email: 'destin@example.com', plan: 'free',
     usage: chatgptUsageFixture(),
   };
-  // `?chatgpt=official` / `reauth`: the official route's signed-in card (no
-  // plan name, no bars — it cannot read them) and the one-time "sign in again"
-  // a sign-in made the old way shows after the switch.
+  // `official`: signed in with no plan name or bars; `reauth`: the one-time "sign in again".
   const chatgptAccount: { status: ChatGptAccountStatus } = { status:
     chatgptPin === 'official' ? { state: 'signed-in', email: 'destin@example.com', plan: '', usage: null, route: 'official' }
     : chatgptPin === 'reauth' ? { state: 'signed-out', reauth: true }
     : chatgptPin === 'signed-out' ? { state: 'signed-out' }
-    : chatgptPin === 'expired' ? { state: 'signed-out', expired: true } // card #236
+    : chatgptPin === 'expired' ? { state: 'signed-out', expired: true }
     : chatgptPin === 'waiting' ? { state: 'waiting' }
     : chatgptPin === 'blocked' ? { state: 'blocked', email: 'destin@example.com', reason: 'Your workspace admin has turned off Codex for this account.' }
     : chatgptPin === 'free' ? CHATGPT_SIGNED_IN_FREE
     : CHATGPT_SIGNED_IN };
   let chatgptTimer: ReturnType<typeof setTimeout> | null = null;
   const chatgpt = {
-    // The renderer gates the card on `supported === true` (the native.supported
-    // pattern; review R1-9) — without this every workbench shot and the
-    // acceptance deck would come back cardless for a tooling reason.
+    // The card is gated on `supported === true`.
     supported: true,
     status: async () => chatgptAccount.status,
     signIn: async () => {
       if (store.refuseWrites) return false;
       chatgptAccount.status = { state: 'waiting' };
       if (chatgptTimer) clearTimeout(chatgptTimer);
-      // A pinned state stays pinned — a review shot of "waiting" must not
-      // resolve itself while the rig is still cutting crops.
+      // A pinned state stays pinned, so a shot of "waiting" cannot resolve mid-capture.
       if (!chatgptPin) chatgptTimer = setTimeout(() => { chatgptAccount.status = CHATGPT_SIGNED_IN; }, 2500);
       return true;
     },
@@ -68,10 +60,8 @@ export function createAccountMocks(ctx: MockContext) {
       return true;
     },
   };
-  // ── Sign in with OpenRouter ───────────────────────────────────────────────
-  // `?openrouterSignIn=waiting|failed` pins the card mid-round-trip. Unpinned,
-  // a sign-in "finishes" after 2.5 s and saves a key that verifies, like the
-  // real one (design §3.5).
+  // `?openrouterSignIn=waiting
+  // failed` pins the card; unpinned it finishes after 2.5s and saves a key.
   const openrouterSignInPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('openrouterSignIn') : null;
   let openrouterSignIn: { state: 'idle' | 'waiting' | 'failed'; message?: string } =
     openrouterSignInPin === 'waiting' ? { state: 'waiting' }
@@ -97,12 +87,12 @@ export function createAccountMocks(ctx: MockContext) {
       return true;
     },
   };
-  // ── Claude Code's own sign-in ──────────────────────────────────────────────
-  // Pinned by `?claudeCode=` (signed-in | signed-out | apikey | not-installed |
-  // unknown). Default signed-in on a Max plan, because that is the ordinary
-  // install every other workbench shot assumes — a default of anything else
-  // would grey out every Claude row in the model picker for a tooling reason,
-  // which is exactly the bug this whole channel exists to fix (2026-09-09).
+  // Claude Code's sign-in, pinned by `?claudeCode=` (signed-in 
+  //  signed-out 
+  //  apikey 
+  //  not-installed 
+  // 
+  // unknown). Default signed-in Max, or every Claude row in the model picker greys out.
   const claudeCodePin = typeof location !== 'undefined'
     ? new URLSearchParams(location.search).get('claudeCode')
     : null;
@@ -111,18 +101,16 @@ export function createAccountMocks(ctx: MockContext) {
     : claudeCodePin === 'not-installed' ? { state: 'not-installed' }
     : claudeCodePin === 'unknown' ? { state: 'unknown' }
     : claudeCodePin === 'apikey' ? { state: 'signed-in', apiKey: true }
-    // Card #236: a sign-in that has run out (the CLI still says loggedIn; replies fail).
+    // A sign-in that has run out (the CLI still says loggedIn; replies fail).
     : claudeCodePin === 'expired' ? { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false, expiresAt: '2026-11-16T08:29:49.037Z', expired: true }
     : { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false, expiresAt: '2026-11-23T08:29:49.037Z' };
-  // `?signIn=waiting` pins a started sign-in on "finish in your browser"; unpinned it
-  // finishes after 2.5 s, like the ChatGPT and OpenRouter fakes above.
+  // `?signIn=waiting` pins "finish in your browser"; unpinned it finishes after 2.5s.
   const signInPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('signIn') : null;
   let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
-  // WHY `?signIn=failed` (overnight bug hunt, 2026-12-10): pictures the "Signing in failed." card that main
-  // reports when Claude Code's login process exits early — same words as main's SIGN_IN_ENDED_MESSAGE.
+  // `?signIn=failed`: the login process exited early; same words as main's SIGN_IN_ENDED_MESSAGE.
   let claudeSignInFailed: string | null = null;
   const claudeCode = { status: async () => (claudeSignInFailed ? { ...claudeCodeStatus, signInFailed: claudeSignInFailed } : claudeCodeStatus),
-    // Card #236 (MOCK_ONLY): the first-launch browser sign-in, offered again from the chat and Settings.
+    // The first-launch browser sign-in, offered again from the chat and Settings.
     signIn: async () => {
       if (claudeSignInTimer) clearTimeout(claudeSignInTimer);
       claudeSignInFailed = null;
@@ -134,21 +122,23 @@ export function createAccountMocks(ctx: MockContext) {
       return true;
     },
     cancelSignIn: async () => { if (claudeSignInTimer) clearTimeout(claudeSignInTimer); claudeSignInTimer = null; return true; },
-    // First-run local models (F-5): a short wait, then installed but signed out —
-    // what a real install leaves behind before the Claude sign-in.
+    // A short wait, then installed but signed out, as a real install leaves it.
     install: async () => {
       await new Promise((resolve) => setTimeout(resolve, 2500));
       claudeCodeStatus = { state: 'signed-out' };
       return true;
     },
   };
-  // Antigravity's Google sign-in: `?antigravity=signed-out|not-installed|unknown` pins the card; `?signIn=waiting|failed` works as for Claude Code.
+  // Antigravity's Google sign-in: `?antigravity=signed-out
+  // not-installed
+  // unknown`; `?signIn=` works too.
   const agyPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('antigravity') : null;
-  // `?agyInstallHere=0` = a system Google ships no installer for, where YouCoded links Google's install page instead of installing it.
+  // `?agyInstallHere=0`: no installer for this system, so link Google's install page.
   const agyInstallHere = typeof location === 'undefined' || new URLSearchParams(location.search).get('agyInstallHere') !== '0';
   const agyAccount: { status: AgyAccountStatus } = { status: { state: agyPin === 'signed-out' || agyPin === 'not-installed' || agyPin === 'unknown' ? agyPin : 'signed-in', ...(agyInstallHere ? { installHere: true as const } : {}) } };
   let agyTimer: ReturnType<typeof setTimeout> | null = null;
-  // YouCoded's plugin inside Antigravity: there by default; `?agyPlugin=removed|waiting` pins "removed" and "comes with the first chat".
+  // YouCoded's plugin inside Antigravity: `?agyPlugin=removed
+  // waiting`.
   const pluginPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyPlugin') : null;
   let agyPlugin: AgyReporterStatus = { accepted: pluginPin !== 'waiting', installed: pluginPin === null, enabled: pluginPin === null };
   const antigravity = {
@@ -162,7 +152,7 @@ export function createAccountMocks(ctx: MockContext) {
     },
     cancelSignIn: async () => { if (agyTimer) clearTimeout(agyTimer); agyTimer = null; agyAccount.status = { state: 'signed-out' }; return true; },
     signOut: async () => { if (store.refuseWrites) return false; agyAccount.status = { state: 'signed-out' }; return true; },
-    // Google's installer, faked: `?agyInstall=fail` answers with the installer's own words, as main does.
+    // `?agyInstall=fail` answers with the installer's own words, as main does.
     install: async (_opts?: { noticeAccepted?: boolean }) => {
       await new Promise((r) => setTimeout(r, 1500));
       if (new URLSearchParams(location.search).get('agyInstall') === 'fail') return { success: false, error: 'Fatal: Could not connect to the release server to download the manifest. Please check your internet connection or firewall settings.' };
@@ -173,13 +163,11 @@ export function createAccountMocks(ctx: MockContext) {
     installPlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: true, enabled: true }; return { ok: true as const }; },
     removePlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: false, enabled: false }; return { ok: true as const }; },
   };
-  // Card #236 (MOCK_ONLY): the app's own connection check. `?online=0` = offline.
+  // `?online=0` = offline.
   const network = {
     check: async () => ({ online: typeof location === 'undefined' || new URLSearchParams(location.search).get('online') !== '0' }),
   };
-  // Web search backends: two rows, neither keyed, as a fresh install has them.
-  // `test` accepts any key so the Save path can be walked; `setKey`/`removeKey`
-  // flip the row like the real store does.
+  // Two web search backends, neither keyed; `test` accepts any key.
   const searchKeys = new Set<string>();
   const search = {
     list: async () => [

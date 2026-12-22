@@ -12,21 +12,14 @@ import type { MockContext } from './context';
 
 // Workbench fake: themes, skills, integrations and the marketplace.
 
-// Community theme packs, vendored so the workbench never opens a socket (§2).
-// The four builtins need nothing — theme-context.tsx imports them directly.
+// Community theme packs, vendored so no socket is opened.
 // @ts-ignore TS1343 — Vite rewrites import.meta.glob at build time.
 const themeRaw = import.meta.glob('../fixtures/themes/*/manifest.json', {
   query: '?raw', import: 'default', eager: true,
 }) as Record<string, string>;
 
-// Asset URLs, resolved by Vite. `?url` gives a real servable path, which is the
-// whole point: a pack's manifest references its assets RELATIVELY
-// ("assets/pattern.svg"), and theme-asset-resolver.ts would turn that into a
-// theme-asset:// URI — an Electron custom protocol a browser tab cannot load,
-// so every pattern, mascot and wallpaper rendered broken. Rewriting the relative
-// paths to Vite URLs before the resolver sees them makes the pack render exactly
-// as it does in the app. (The resolver passes root-absolute paths through
-// unchanged — that is the contract its docblock always claimed.)
+// A pack's relative asset paths would become theme-asset:// URIs, which a browser tab cannot load, so swap
+// in Vite URLs before the resolver sees them (it passes root-absolute paths through).
 // @ts-ignore TS1343 — Vite rewrites import.meta.glob at build time.
 const themeAssets = import.meta.glob('../fixtures/themes/*/assets/**/*', {
   query: '?url', import: 'default', eager: true,
@@ -43,13 +36,10 @@ for (const [path, url] of Object.entries(themeAssets)) {
   (ASSET_URLS[slug] ??= {})[rel] = url;
 }
 
-/** Deep-walks a parsed manifest and swaps every relative asset reference for its
- *  Vite URL. Walks values rather than string-replacing the raw JSON so a path
- *  appearing inside custom_css or a nested mascot map is handled the same way. */
+/** Walks parsed values, not the raw JSON, so custom_css and nested mascot maps are covered. */
 function withResolvedAssets(value: unknown, urls: Record<string, string>): unknown {
   if (typeof value === 'string') {
-    // Exact match first (the common case), then substring for custom_css blocks
-    // that embed url(assets/…) inside a larger declaration.
+    // Exact match, then substring for custom_css url() declarations.
     if (urls[value]) return urls[value];
     let out = value;
     for (const [rel, url] of Object.entries(urls)) {
@@ -73,8 +63,7 @@ const THEME_FIXTURES: Record<string, string> = Object.fromEntries(
     try {
       return [slug, JSON.stringify(withResolvedAssets(JSON.parse(raw), urls))];
     } catch {
-      // A corrupt vendored manifest should surface as theme-context's own
-      // validation warning, not as a crash inside the mock.
+      // A corrupt manifest should surface as theme-context's warning, not crash the mock.
       return [slug, raw];
     }
   }),
@@ -82,14 +71,8 @@ const THEME_FIXTURES: Record<string, string> = Object.fromEntries(
 
 export function createMarketMocks(ctx: MockContext) {
   const { studentSwitch, activeScenario } = ctx;
-  // Settings → Appearance shows FAVOURITED themes plus the active one as a
-  // fallback (ThemeScreen.tsx:111-117) — the full list lives behind "Browse all
-  // themes". With no favourites the panel renders exactly one card, which reads
-  // as "only one theme exists" rather than "you have not starred any". Seeding
-  // favourites is what actually puts a choice in front of a reviewer.
-  //
-  // Held in the store so starring/unstarring in the panel behaves like the real
-  // thing instead of snapping back on the next read.
+  // The panel lists only favourited themes plus the active one, so seed favourites. Held in the store so
+  // starring sticks.
   let favouriteThemes = ['midnight', 'dark', 'creme', 'halftone-dimension', 'meadow-mist'];
   const appearance = {
     getFavoriteThemes: async () => [...favouriteThemes],
@@ -99,47 +82,28 @@ export function createMarketMocks(ctx: MockContext) {
         : favouriteThemes.filter((s) => s !== slug);
       return [...favouriteThemes];
     },
-    // Appearance prefs live in localStorage in the workbench (ThemeProvider
-    // already persists there), so the IPC mirror is a no-op rather than a
-    // second source of truth that could disagree with it. The one field it does answer is which default
-    // this "install" is on (final review F1): the workbench is a new install, so a screen with no theme
-    // chosen shows the YouCoded pair whatever keys an earlier run left in this browser.
+    // Appearance lives in localStorage here, so the IPC mirror is a no-op. It only answers the default theme:
+    // a new install.
     get: async () => ({ defaultTheme: 'youcoded' }),
     set: async () => true,
     broadcast: () => {},
-    // ThemeProvider subscribes here for cross-window theme changes and applies
-    // them LIVE (no reload). The landing page's embed uses that path: its theme
-    // swatches call `__workbenchAppearanceSync({ theme })` on the iframe window
-    // instead of reloading the app — a reload flashed the poster for a second.
+    // ThemeProvider applies cross-window changes live; the landing page's embed calls this to avoid a reload.
     onSync: (cb: (prefs: unknown) => void) => { appearanceSyncSubs.add(cb); return () => { appearanceSyncSubs.delete(cb); }; },
   };
   const appearanceSyncSubs = new Set<(prefs: unknown) => void>();
   if (typeof window !== 'undefined') {
     (window as any).__workbenchAppearanceSync = (prefs: unknown) => { appearanceSyncSubs.forEach((f) => f(prefs)); return appearanceSyncSubs.size; };
   }
-  // `theme` is absent from useIpc.ts entirely, so NONE of this is
-  // compiler-checked — the contract test is the only guard. Typed as a plain
-  // object rather than Ns<'theme'> because there is no 'theme' key on
-  // Window['claude'] to index; that is an exception, not an oversight.
-  //
-  // FIDELITY GAP, stated rather than hidden (spec §4): theme-asset-resolver.ts
-  // rewrites a pack's asset paths to `theme-asset://<slug>/<path>`, an Electron
-  // custom protocol. A browser tab has no such scheme, so Halftone Dimension's
-  // pattern, mascots and icons render as broken images here — colors, radii,
-  // fonts and the glass cascade are all faithful. Making assets load would mean
-  // teaching theme-asset-resolver.ts a second scheme, which is a production
-  // change for a dev-only gain; left undone deliberately.
-  // `?marketplace=empty` keeps the registry-less state reachable (the Marketplace
-  // and Library empty states are real surfaces too); default is the sampled
-  // registry in fixtures/marketplace/registry.ts.
+  // `theme` is absent from useIpc.ts, so none of this is compiler-checked; the contract test is the only guard.
+  // 
+  // `?marketplace=empty` shows the empty states.
   let marketplaceListCalls = 0;
   const marketplaceEmpty = typeof location !== 'undefined'
     && new URLSearchParams(location.search).get('marketplace') === 'empty';
-  // Marketplace detail states nobody could photograph before (marketplace-detail friction,
-  // proposal 10 — five review rounds never saw them):
-  //   ?install=fail   every plugin / theme install answers a failure with a reason
-  //   ?install=slow   every install takes two minutes, so "Installing…" can be seen
-  //   ?mpUpdate=1     the installed Civic Report and Meadow Mist are older than the listing
+  // Practice states:
+  //   ?install=fail   every install fails with a reason
+  //   ?install=slow   installs take two minutes ("Installing…")
+  //   ?mpUpdate=1     Civic Report and Meadow Mist are older than the listing
   const mpParams = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
   const installMode = mpParams.get('install');
   const mpUpdate = mpParams.get('mpUpdate') === '1';
@@ -153,45 +117,28 @@ export function createMarketMocks(ctx: MockContext) {
     list: async () => Object.keys(THEME_FIXTURES),
     readFile: async (slug: string) => THEME_FIXTURES[slug] ?? '{}',
     onReload: (_cb: (slug: string) => void) => () => {},
-    // Registry themes with their installed flag — what the Marketplace's Themes
-    // tab, Library › Themes and the theme-favourites strip read.
-    // A plain nested object: withCatchAll wraps object-valued members itself, so
-    // `theme.marketplace.detail` (unimplemented) still resolves `[]` instead of
-    // throwing synchronously inside marketplace-context's Promise.all.
+    // Registry themes with their installed flag. A plain nested object: withCatchAll wraps it, so
+    // `theme.marketplace.detail` still resolves.
     marketplace: {
       list: async () => (marketplaceEmpty ? [] : MARKETPLACE_THEMES.map((t) => ({ ...t }))),
-      // Only the practice failure / slow install is hand-written; a normal install keeps
-      // falling through to the catch-all, exactly as before.
+      // Only the failure / slow install is hand-written.
       ...(installMode ? { install: async () => (await installGate()) ?? { ok: true } } : {}),
-      // Real implementations for ThemeShareSheet's two mount-time calls: left to
-      // the catch-all, both resolve `[]` (truthy), and `previewPath.replace(...)`
-      // on an array crashes the dialog on open (found opening `marketplace/theme-share`).
+      // ThemeShareSheet's two mount calls: the catch-all's `[]` crashes the dialog at `previewPath.replace`.
       generatePreview: async () => null,
       resolvePublishState: async () => ({ kind: 'draft' }),
     },
   };
-  // WHY these four and not the whole `skills` namespace: marketplace-context's
-  // fetchAll (state/marketplace-context.tsx) awaits exactly listMarketplace,
-  // list, getFavorites and getFeatured (+ marketplace.getPackages + the theme
-  // list above); every other skills channel keeps the catch-all `[]`. Before
-  // 2026-08-25 all of these answered `[]`, so Marketplace/Library/skills drawer
-  // rendered empty in the workbench and were unreviewable in any theme.
+  // The four skills calls marketplace-context's fetchAll awaits; the rest stay with the catch-all.
   let skillFavourites: string[] = studentSwitch ? ['civic-report'] : ['civic-report', 'superpowers'];
-  // Installed set + packages map are per-page state, so skills.install below
-  // can add to them (fixtures stay pristine — every shim starts from the copy).
-  // Student mode drops the developer bundles (Superpowers' "Dispatching
-  // Parallel Agents", the marketplace publisher) from the drawer: the skills
-  // drawer opens on camera in the marketplace beat.
+  // Per-page copies so installs add to them and fixtures stay pristine. Student mode drops developer bundles.
   const DEVELOPER_BUNDLES = ['superpowers', 'wecoded-marketplace-publisher'];
-  // Plugin off-switch: the turned-off practice plugin (Tab Tidy) appears only under ?turnedOff=1,
-  // so every other Library picture stays exactly as it was (its screens: screens/marketplace.ts).
+  // The turned-off practice plugin appears only under ?turnedOff=1.
   const turnedOffSwitch = typeof location !== 'undefined' && new URLSearchParams(location.search).get('turnedOff') === '1';
   let installedSkills: Record<string, unknown>[] = INSTALLED_SKILLS
     .filter((s) => !studentSwitch || !DEVELOPER_BUNDLES.includes(s.pluginName))
     .filter((s) => turnedOffSwitch || !('blocked' in s))
     .map((s) => ({ ...s }));
-  // `?skillStates=1` (waiting-notice T5): a short list with one skill whose prompt is plain words (greyed in a built-in chat),
-  // one whose instructions can't be read (greyed in every chat), and two that share the name "Review" (the "which one?" question).
+  // `?skillStates=1`: one plain-words skill, one unreadable, and two sharing the name "Review".
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('skillStates') === '1') {
     const base = { category: 'work', source: 'plugin', type: 'plugin', visibility: 'published', installedAt: '2026-08-01T12:00:00Z' };
     installedSkills = [
@@ -204,11 +151,7 @@ export function createMarketMocks(ctx: MockContext) {
   }
   const installedPackages: Record<string, any> = JSON.parse(JSON.stringify(INSTALLED_PACKAGES));
   if (!turnedOffSwitch) delete installedPackages['tab-tidy'];
-  // Quick chips are a STATEFUL mock, not a canned read: the editor writes
-  // through setChips on every add/remove/reorder/edit, so a read-only fixture
-  // would make every mutation appear to do nothing. Mirrors the real store's
-  // defaults so the composer row and the editor agree — QuickChips no longer
-  // carries a hardcoded fallback list to paper over an empty answer here.
+  // Quick chips are stateful: the editor writes through setChips.
   let chipList: { skillId?: string; label: string; prompt: string }[] = [
     { skillId: 'journaling-assistant', label: 'Journal', prompt: "let's journal" },
     { skillId: 'claudes-inbox', label: 'Inbox', prompt: 'check my inbox' },
@@ -218,36 +161,22 @@ export function createMarketMocks(ctx: MockContext) {
     { skillId: 'encyclopedia-librarian', label: 'Briefing', prompt: 'brief me on ' },
     { label: 'Draft Text', prompt: 'help me draft a text to ' },
   ];
-  // WHY: the public demo and student scenes introduce everyday uses, not code
-  // jargon. Keep the internal practice scenario's full developer shortcuts.
+  // Public demo and student scenes use everyday shortcuts; the internal scenario keeps developer ones.
   if (studentSwitch || activeScenario === 'site') chipList = chipList.filter((c) => !/Git Status|Review PR|Fix Tests/.test(c.label));
   const skills = {
     getChips: async () => chipList.map((c) => ({ ...c })),
     setChips: async (next: { skillId?: string; label: string; prompt: string }[]) => {
       chipList = next.map((c) => ({ ...c }));
     },
-    // Marketplace overhaul (2026-08-27): every bundle gets its catalog block
-    // (type / origin / scan / capabilities), and the list also carries the
-    // member rows (skills, specialists, tools INSIDE bundles) plus a few
-    // standalone items — the shape the real catalog will return once built.
-    // WHY the stress branch (render-cost plan, Task 0 step 2b): `?stressRows=`
-    // must reach the Marketplace too, or the DOM-size sweep measures ~60 cards
-    // and a whole-list render looks cheap.
-    // `?mpRefresh=fail`: the FIRST load works and every later one rejects, so a refresh that fails over an older list can be photographed.
+    // Every bundle gets its catalog block plus member and standalone rows. `?stressRows=` pads them.
+    // `?mpRefresh=fail`: the first load works, later ones reject.
     listMarketplace: async () => (marketplaceListCalls++ > 0 && typeof location !== 'undefined' && new URLSearchParams(location.search).get('mpRefresh') === 'fail'
       ? Promise.reject(new Error('The registry did not answer'))
       : marketplaceEmpty ? []
       : activeScenario === 'stress' ? buildStressCatalog(MARKETPLACE_PLUGINS, stressRowCount())
       : buildCatalog(MARKETPLACE_PLUGINS)),
     list: async () => (marketplaceEmpty ? [] : installedSkills.map((s) => ({ ...s }))),
-    // Promo (marketplace beat): Install STICKS for the page's lifetime. Before
-    // this both channels fell to the catch-all, so the detail button flashed
-    // "Installing…" and snapped back to Install, the drawer's Installed list
-    // never changed and no chip appeared — the beat had nothing to show.
-    // The three surfaces that read the result all re-fetch after the call
-    // (marketplace-context installSkill → fetchAll + refreshDrawerSkills; the
-    // composer's QuickChips read skills.getChips), so mutating the three lists
-    // here is enough. The catalog is untouched: star ratings stay what they are.
+    // Install sticks for the page's life; the surfaces re-fetch, so mutating the three lists is enough.
     install: async (id: string) => {
       const gate = await installGate();
       if (gate) return gate;
@@ -290,23 +219,17 @@ export function createMarketMocks(ctx: MockContext) {
       }
       return out;
     },
-    // WHY: the real file viewer needs a scrolling file for visual review; this
-    // dev-only id is local to the fake backend and never reads or writes disk.
+    // A scrolling file for the file viewer; fake ids never touch disk.
     readComponent: async (target: { pluginId: string }) => target.pluginId === 'ui-guide-preview'
       ? { source: 'local', content: ['# Using this skill', '', 'A sample file inside a Marketplace plugin.',
         ...Array.from({ length: 18 }, (_, i) => `## Section ${i + 1}\nThis section has instructions and context. Scroll to compare the file text passing beneath the popup header and reaching the last line.`),
         '## End of file', 'You have reached the last line of this sample file.'].join('\n\n') }
       : [],
   };
-  // Integrations (the Marketplace's Integrations rail and its detail popup). WHY hand-written
-  // (2026-10-04): the catch-all's `[]` meant the integration detail popup could never open in
-  // the workbench, so it was never reviewed. Install/connect/uninstall flip the fixture's state
-  // so the popup's buttons show their real next state; `connect` hands back the setup command
-  // the way the real handler does, so the "finish setup" notice can be seen too.
+  // Integrations: without these the detail popup never opens. Buttons flip the fixture's state; `connect`
+  // returns the setup command as the real handler does.
   let integrationList: WorkbenchIntegration[] = marketplaceEmpty ? [] : WORKBENCH_INTEGRATIONS.map((i) => ({ ...i, state: { ...i.state } }));
-  // `?integration=failed` (small-fixes-1): Google Workspace's install failed, the way the real
-  // installer records it (installed false, the reason in `error`) — so the integration page's
-  // failure notice and its Try again can be photographed.
+  // `?integration=failed`: an install failure as the installer records it (reason in `error`).
   const integrationFailed = mpParams.get('integration') === 'failed';
   const INTEGRATION_FAILURE = 'Plugin not found in marketplace: google-workspace (workbench practice failure)';
   if (integrationFailed) {

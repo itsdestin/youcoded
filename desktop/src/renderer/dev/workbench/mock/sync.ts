@@ -30,21 +30,15 @@ export function createSyncMocks(ctx: MockContext) {
           remote: 'https://github.com/itsdestin/recipes.git', lastSyncAt: SYNC_NOW - 86_400_000,
           description: descriptionFor('/home/destin/recipes', artifactProjects()[3].description),
         },
-        // Personal is what deriveSyncBoxState gates green on — without it the
-        // Sync panel header reads 'setup' forever.
+        // deriveSyncBoxState needs Personal to read green.
         {
           id: 'personal', root: '/home/destin/YouCoded/Personal',
           state: 'active' as const, kind: 'personal' as const,
           remote: 'https://github.com/itsdestin/youcoded-personal.git', lastSyncAt: SYNC_NOW - 60_000,
         },
-        // wecoded-marketplace is deliberately ABSENT — no space means the gray
-        // "Only on this computer" state, i.e. the unsynced-folder branch.
+        // wecoded-marketplace is absent on purpose: the unsynced-folder state.
       ],
-      // The error event is what drives the panel's red "Couldn't sync" box and
-      // the Settings row's "Sync Failing" badge. That is a state worth REVIEWING
-      // in the workbench, but it is not what the public landing page's live demo
-      // should greet a first-time visitor with — so the `site` scenario (and only
-      // it) gets the all-green history instead.
+      // This error drives the "Couldn't sync" box; the public `site` demo gets all-green history instead.
       recentEvents: activeScenario === 'site'
         ? [
             { type: 'synced', spaceId: 'personal', at: SYNC_NOW - 60_000 },
@@ -60,8 +54,7 @@ export function createSyncMocks(ctx: MockContext) {
             },
           ],
       syncHub: 'connected',
-      // `&sync=removed` (project switcher round 2): two projects removed from every device, so
-      // Backup & sync's "Removed projects" card — the GitHub backup note — can be photographed.
+      // `&sync=removed`: two removed projects, for the "Removed projects" card.
       ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('sync') === 'removed' ? {
         removed: [
           { name: 'old-thesis', displayName: 'Old thesis', githubUrl: 'https://github.com/itsdestin/old-thesis' },
@@ -69,9 +62,6 @@ export function createSyncMocks(ctx: MockContext) {
         ],
       } : {}),
     }),
-    // Real channel (syncspaces:set-project-description); the fake stays so the
-    // description editor works in the workbench without a synced registry.
-    // Its real half is setProjectDescription in sync-spaces/service.ts.
     setProjectDescription: async (folderName: string, description: string) => {
       const root = folderName === 'recipes' ? '/home/destin/recipes' : `/home/destin/youcoded-dev/${folderName}`;
       descriptions[root] = description.trim() || null;
@@ -89,10 +79,7 @@ export function createSyncMocks(ctx: MockContext) {
       return { outcome: 'ready' as const };
     },
     leaseForce: async () => { lease.released = true; return { ok: true }; },
-    // The synced device registry behind the popup's Devices count-tab. Without
-    // it the catch-all answers [] and the demo reads "0 Devices / No devices
-    // yet" directly under "All synced", which contradicts itself — cross-device
-    // sync is the whole point the panel is there to show.
+    // Without this the Devices tab says "No devices yet" under "All synced".
     listDevices: async () => [
       { schemaVersion: 1, id: 'machine-z13', name: 'Z13 Laptop', platform: 'linux', lastSeen: SYNC_NOW - 30_000, updatedAt: SYNC_NOW - 30_000, self: true },
       { schemaVersion: 1, id: 'machine-pixel', name: 'Pixel 9', platform: 'android', lastSeen: SYNC_NOW - 5_400_000, updatedAt: SYNC_NOW - 5_400_000, self: false },
@@ -101,9 +88,9 @@ export function createSyncMocks(ctx: MockContext) {
     renameDevice: async () => ({ ok: true }),
     removeDevice: async () => ({ ok: true }),
   };
-  // `?sync=<state>` — the Backup & Sync states the review plans used to patch in by hand:
-  // `ok` (every space synced), `auth-error` (GitHub sign-in expired), `oversize` (files
-  // too big to sync). The default stays the failing-sync state the panel already shows.
+  // `?sync=ok
+  // auth-error
+  // oversize`; the default is the failing state.
   const syncSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sync') : null;
   if (syncSwitch) {
     const base = syncSpaces.status;
@@ -115,16 +102,8 @@ export function createSyncMocks(ctx: MockContext) {
       return { ...st, recentEvents: events };
     };
   }
-  // The LEGACY rclone half of Backup & Sync (Drive/iCloud/GitHub backends), which
-  // SyncPanel reads alongside syncSpaces above.
-  //
-  // WHY HAND-WRITTEN: the catch-all resolves an unknown channel to `[]`, and `[]`
-  // is TRUTHY — so `sync.getStatus()` handed the panel an array where it expected
-  // a status OBJECT, `status.syncedCategories` was undefined, and `.length` on it
-  // threw straight through to RootErrorBoundary. The whole app died on "YouCoded
-  // failed to start" the moment anyone opened Backup & Sync, including on the
-  // public landing page's live demo (reproduced 2026-09-04). Same failure shape
-  // the syncSpaces comment above warns about; this is its second instance.
+  // The legacy rclone half. Hand-written because the catch-all's `[]` is truthy and `status.syncedCategories.length`
+  // then crashes the whole app.
   const syncSetupMode = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('syncSetup') : null;
   const syncWarnMode = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('syncWarn') : null;
   const sync = {
@@ -134,13 +113,11 @@ export function createSyncMocks(ctx: MockContext) {
           id: 'drive-1', type: 'drive' as const, label: 'Google Drive',
           syncEnabled: true, connected: true,
           config: { DRIVE_ROOT: 'YouCoded/Backup', rcloneRemote: 'gdrive' },
-          // `?syncWarn=uploading` (backup fixes 2026-11-18, B-1): the row of a backup whose first upload is running right now
-          // — the backend's own `syncing` flag, never backed up yet.
+          // `?syncWarn=uploading`: a first upload running now (`syncing`, never backed up).
           lastPushEpoch: syncWarnMode === 'uploading' ? null : Math.floor(SYNC_NOW / 1000) - 300, lastError: null,
           syncing: syncWarnMode === 'uploading',
         },
-        // `?syncWarn=github` (small-fixes-2): a GitHub backup set up before computers stopped
-        // supporting it — its settings still saved, nothing copied since.
+        // `?syncWarn=github`: a GitHub backup from before support ended.
         ...(syncWarnMode === 'github' ? [{
           id: 'github-1', type: 'github' as const, label: 'GitHub', syncEnabled: true, connected: true,
           config: { PERSONAL_SYNC_REPO: 'https://github.com/you/claude-sync' },
@@ -153,10 +130,9 @@ export function createSyncMocks(ctx: MockContext) {
         platform: 'linux',
         toolkit_version: '1.3.0',
       },
-      // `?syncWarn=timeout` (small-fixes-2): the Google Drive backup's "timed out" warning,
-      // made by the REAL classifier so its fix button reads whatever main writes ("Try again").
+      // `?syncWarn=timeout`: made by the REAL classifier, so the fix button reads as main writes it.
       warnings: syncWarnMode === 'restored' || syncWarnMode === 'salvaged' || syncWarnMode === 'damaged' || syncWarnMode === 'write-failed'
-        // The real wording (shared with main), as the backend would put it in the list (backup fixes 2026-11-18, B-2).
+        // The wording shared with main.
         ? [{ ...configNotice(syncWarnMode, 2), createdEpoch: 0 }]
         : syncWarnMode === 'timeout'
         ? [classifyPushError(TIMEOUT_SENTINEL, 'drive', { id: 'drive-1', type: 'drive', label: 'Google Drive', syncEnabled: true, config: {} } as never)]
@@ -165,42 +141,33 @@ export function createSyncMocks(ctx: MockContext) {
       syncingBackendId: syncWarnMode === 'uploading' ? 'drive-1' : null,
       copyingBackendIds: syncWarnMode === 'uploading' ? ['drive-1'] : [],
       syncedCategories: ['memory', 'conversations', 'encyclopedia', 'skills', 'system-config'],
-      // Keyed by the machineId of each syncSpaces.listDevices row, so the Devices
-      // tab prints a real "synced Xm ago" per device instead of falling back.
+      // Keyed by listDevices machineIds, so each device prints "synced Xm ago".
       lastSyncByDevice: {
         'machine-z13': SYNC_NOW - 30_000,
         'machine-pixel': SYNC_NOW - 5_400_000,
         'machine-mbp': SYNC_NOW - 86_400_000,
       },
     }),
-    // Stamped with the fixed PRACTICE_LOG_CLOCK, not the real clock. WHY (submit-ticket
-    // friction, proposal 21): the printed times changed every run, so every before/after
-    // picture of Backup & sync's Sync log read as "changed" when nothing had.
+    // Fixed PRACTICE_LOG_CLOCK, or every screenshot of the log differs.
     getLog: async (n = 30) => [
       `[${new Date(PRACTICE_LOG_CLOCK - 120_000).toISOString()}] INFO  pulled personal (3 files)`,
       `[${new Date(PRACTICE_LOG_CLOCK - 120_000).toISOString()}] INFO  pushed project:youcoded (1 file)`,
       `[${new Date(PRACTICE_LOG_CLOCK - 300_000).toISOString()}] INFO  backup -> Google Drive complete`,
     ].slice(0, n),
-    // WHY the real shapes (sync-state.ts forceSync/pushBackend/addBackend): since error
-    // inventory 2026-09-10 Backup & Sync READS these answers instead of assuming success —
-    // `success` on an upload, the saved instance's `id` after an add. The old `{ ok: true }`
-    // carried neither, so the workbench would have shown "didn't finish" / "couldn't
-    // confirm" for a backup that worked — a fake that lies the other way.
+    // Real answer shapes: the panel reads `success` and the new `id`, so `{ ok: true }` would read as failed.
     force: async () => ({ success: true, output: 'Google Drive', error: '' }),
     dismissWarning: async () => ({ ok: true }),
     startFresh: async () => true,
     pushBackend: async () => ({ success: true, error: '' }),
     updateBackend: async () => ({ ok: true }),
     removeBackend: async () => ({ ok: true }),
-    // `?syncSetup=save-failed`: the new backup can't be saved (small-fixes-1/2).
+    // `?syncSetup=save-failed`: the backup can't be saved.
     addBackend: async (instance: { type: string; label: string }) => {
       if (syncSetupMode === 'save-failed') throw new Error("Couldn't save the new backup: the settings file is busy (workbench practice failure).");
       return { ...instance, id: `${instance.type}-new` };
     },
-    // The add-a-backup wizard (small-fixes-1). WHY: on the catch-all's `[]` every prerequisite
-    // read as missing and no step past the first could be reached. `?syncSetup=install-failed`
-    // makes Drive's helper tool missing and its install fail; `?syncSetup=save-failed` makes
-    // GitHub's new private repository fail to be made. The reasons are practice words.
+    // The wizard: `[]` would read every prerequisite as missing. `?syncSetup=install-failed
+    // save-failed`.
     setup: {
       checkPrereqs: async (backend: string) => (backend === 'github'
         ? { ghInstalled: true, ghAuthenticated: true, ghUsername: 'you' }
@@ -208,7 +175,7 @@ export function createSyncMocks(ctx: MockContext) {
       installRclone: async () => (syncSetupMode === 'install-failed'
         ? { success: false, error: 'The download of the helper tool stopped part way (workbench practice failure).' }
         : { success: true }),
-      // `?syncSetup=auth-failed`: the sign-in answers with a reason of its own.
+      // `?syncSetup=auth-failed`: sign-in answers with its own reason.
       authGdrive: async (existingRemote?: string) => (syncSetupMode === 'auth-failed'
         ? { success: false, error: 'Google sign-in was closed before it finished (workbench practice failure).' }
         : { success: true, remoteName: existingRemote ?? 'gdrive2' }),
@@ -221,27 +188,20 @@ export function createSyncMocks(ctx: MockContext) {
   const remoteClients = remoteSwitch === 'connected'
     ? [{ id: 'c-phone', ip: '100.64.0.74', connectedAt: Date.now() - 600_000 }] : [];
   let remoteConfig = { enabled: true, port: 7842, hasPassword: true, keepAwakeHours: 4, clientCount: remoteClients.length };
-  // Ns<'remote'> (Partial<Window['claude']['remote']>) rejects this literal: the real
-  // setConfig/setPassword resolve to void, but the mock returns the updated config so
-  // a filmed take can show the change take effect without a second round trip.
-  // `?remoteDevices=paired|expired` shows Remote access set up with devices; `expired` adds a phone signed out after 90 unused days.
+  // The real setters resolve void; the mock returns the config so the change shows. `?remoteDevices=paired
+  // expired`.
   const deviceSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('remoteDevices') : null;
   const pairedDevices = [
     { id: 'phone', name: 'My phone', online: true, createdAt: 0, lastSeenAt: 0 },
     { id: 'tablet', name: 'My tablet', online: false, createdAt: 0, lastSeenAt: Date.UTC(2026, 9, 12) },
     ...(deviceSwitch === 'expired' ? [{ id: 'old-phone', name: 'Old phone', online: false, createdAt: 0, lastSeenAt: Date.UTC(2026, 6, 20), expired: true }] : []),
   ];
-  // ── Remote access batch 2 mockup (questions deck 2026-09-10, Q-3) ──
-  // `?connection=remote&conversation=reconnecting|incomplete` puts the phone's
-  // copy of the conversation in the state the strip above the chat describes.
-  // The real push comes from the shim's connection machine and the hydrate
-  // result; Refresh (remote.rehydrate) asks the host for a fresh copy and, in
-  // the workbench, simply resolves the strip.
+  // `?connection=remote&conversation=reconnecting
+  // incomplete`: the strip above the chat; Refresh clears it.
   type ConversationPhase = 'reconnecting' | 'restoring' | 'incomplete' | 'complete';
   const conversationSwitch = typeof location !== 'undefined'
     ? new URLSearchParams(location.search).get('conversation') as ConversationPhase | null : null;
-  // WHY (2026-10-22 phone reliability): `&slow=1` is the new "computer slow to answer" flag the shim pushes beside the phase,
-  // so the "Waiting for your computer…" strip can be photographed. With no `conversation` switch it rides on a complete copy.
+  // `&slow=1`: the "computer slow to answer" flag.
   const slowSwitch = typeof location !== 'undefined' && new URLSearchParams(location.search).get('slow') === '1';
   const conversationSubs = new Set<(s: { phase: ConversationPhase; slow?: boolean }) => void>();
   const pushConversation = (phase: ConversationPhase) => conversationSubs.forEach((cb) => cb({ phase }));

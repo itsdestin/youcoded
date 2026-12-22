@@ -42,23 +42,18 @@ import type { Ns, MockContext } from './context';
 
 // Workbench fake: files, folders, projects, git and past chats.
 
-// artifactId -> pretend on-disk size, for exercising the over-cap artifact
-// states (partial-view banner, handoff) against the fake backend.
-// artifactId -> pretend on-disk size for fixtures with no text body at all:
-// the handler answers binary:true (never orphan), which is how a real
-// unsupported format reaches the handoff view rather than "no longer on disk".
+// artifactId -> pretend on-disk size, for the over-cap states. Those with no text body answer
+// binary:true (never orphan), so they reach the handoff view.
 const BINARY_FIXTURES: Record<string, number> = {
   'a-clip-mp4': 18 * 1024 * 1024,
 };
 
 const OVERSIZE_FIXTURES: Record<string, number> = {
-  'a-big-log': 8.4 * 1024 * 1024,     // under FULL_READ_MAX_BYTES -> offers "Load the whole file"
-  'a-huge-dump': 500 * 1024 * 1024,   // above it -> no load action
+  'a-big-log': 8.4 * 1024 * 1024,     // under FULL_READ_MAX_BYTES: offers "Load the whole file"
+  'a-huge-dump': 500 * 1024 * 1024,   // above it: no load action
 };
 
-// Canned file heads for the mock fs.readHead (attachment cards). The markdown
-// one deliberately opens with a `##` heading plus bold and a list: the whole
-// point of the preview is that those render as markup, not as literal text.
+// Canned fs.readHead heads for attachment cards; the markdown one must render as markup.
 const WORKBENCH_MARKDOWN_HEAD = [
   '## Design notes',
   '',
@@ -78,13 +73,9 @@ const WORKBENCH_TEXT_HEADS: Record<string, string> = {
 
 export function createFileMocks(ctx: MockContext) {
   const { store, descriptions, activeScenario, studentSwitch, SYNC_NOW, noProjectsSwitch, descriptionFor } = ctx;
-  // Real channel (folders:set-description) — the LOCAL-folder half of the same
-  // field, faked here for the same reason, mirroring how
-  // folders.rename already writes the nickname that becomes the display name.
+  // folders:set-description, as folders.rename writes the nickname.
   const folders = {
-    // Assistant settings → General's default-folder dropdown reads this list
-    // (the same one the header's folder switcher shows). The catch-all's `[]`
-    // left the dropdown with nothing but "Home directory".
+    // The default-folder dropdown and header switcher read this list.
     list: async () => [
       { path: '/home/you', nickname: 'Home', addedAt: 0, exists: true },
       { path: '/home/you/projects/econ-201', nickname: 'Econ 201', addedAt: 0, exists: true },
@@ -92,35 +83,19 @@ export function createFileMocks(ctx: MockContext) {
       { path: '/home/you/code/youcoded', nickname: 'youcoded', addedAt: 0, exists: true },
     ],
     rename: async () => ({ ok: true }),
-    // Project switcher → Remove (backlog row 10): the project leaves the fake index too, so
-    // the switcher can be seen without it — the real folders-service keeps a synced one off.
+    // The removed project leaves the fake index too (the real service keeps a synced one off).
     remove: async (path: string) => { removedProjects.add(path); return true; },
     setDescription: async (path: string, description: string) => {
       descriptions[path] = description.trim() || null;
       return { ok: true };
     },
   };
-  // Project View's Conversations and Context tabs. Conversations reuse the same
-  // seeded past sessions the Resume browser shows, filtered by project, so the
-  // two surfaces cannot disagree about what exists.
-  // Promo (student=1): the LIVE sessions open in that folder count too, mapped
-  // to the past-row shape. Econ 201 then holds two conversations (the "econ
-  // midterm brief" past row and the open "econ study guide" tab) while the
-  // Resume browser's search for "econ" still matches exactly one row — a
-  // second past row in that folder would match by projectPath and break the
-  // conversations beat's one-result search.
+  // Project View's Conversations tab reuses the Resume browser's past sessions so they cannot disagree.
+  // Student: live sessions in the folder count too; a second past "econ" row would break the one-result
+  // search the promo films.
   const conversationsIn = (projectPath: string) => {
-    // WHY (render-cost plan, Task 0 step 2b): in `stress` the FIRST project
-    // (artifactProjects()[0], the youcoded repo) holds every past row, so its
-    // Conversations tab reaches `?stressRows=` — the size of the freeze the plan
-    // fixes. Filtering left it a third of the rows. The rows keep their own
-    // sessionIds, so opening one still previews the same conversation the
-    // Resume browser shows.
-    // WHY this branch skips the `studentSwitch` live-session merge below (fix
-    // round 1, review): `&scenario=stress&student=1` is not a combination any
-    // scene or sweep uses — stress drives the render-cost sweep, student drives
-    // the promo persona — so the two are not meant to combine and this early
-    // return never needs to.
+    // In `stress` the first project holds every past row, so its tab reaches `?stressRows=`. It returns
+    // before the student merge: the two are never combined.
     if (activeScenario === 'stress' && projectPath === artifactProjects()[0].path) {
       return store.getState().past.map((p) => ({ ...p, projectPath, projectSlug: projectPath.split('/').pop()! }));
     }
@@ -135,15 +110,8 @@ export function createFileMocks(ctx: MockContext) {
       }));
     return [...live, ...past];
   };
-  // Files tab (fix round 1, render-cost plan Task 0, implementer concern 3):
-  // in `stress` the FIRST project's file listing also reaches `stressRowCount()`
-  // rows, same as its Conversations tab above — otherwise Files, search "e"
-  // sweeps ~12 fixture files and proves nothing about the flat-results render
-  // path at scale (Task 5 of the plan). Every generated name contains "e"
-  // ("stress-file-e-N.md") so the one-letter search the sweep types matches
-  // every row, not a filtered subset. `discovered: true` (no sidecar versions)
-  // matches how `allFiles()`'s DISCOVERED half is shaped — same fixture shape,
-  // just generated instead of hand-written.
+  // In `stress` the first project's file list also reaches stressRowCount(). Every name contains "e" so
+  // the sweep's one-letter search matches all rows.
   const stressFiles = (): ArtifactRecord[] => Array.from({ length: stressRowCount() }, (_, i) => {
     const path = `stress-files/stress-file-e-${i}.md`;
     return {
@@ -174,25 +142,8 @@ export function createFileMocks(ctx: MockContext) {
     writeContextFile: async () => ({ ok: true }),
     repoInfo: async () => ({ ok: true, branch: 'master', dirty: false }),
   };
-  // Session references (spec 2026-08-10): the fake IPC pair backing the
-  // Preview/Resume cards. The real chatsearch:* backend landed since, so these
-  // are fakes over a REAL channel — kept so the tool gallery can show every row
-  // state on demand without a live index. resolve() reuses the SAME fixture table the tool-gallery and
-  // scenario fixtures reference by uuid, so a card built here shows exactly
-  // the state its short id was chosen to demonstrate. read() fabricates a
-  // fake transcript tail rather than reading anything real; CS_ERR_READ is
-  // the one id wired to fail, so the "transcript unreadable" card state has
-  // something to point at.
-  // [user, assistant] pairs the fake transcript above cycles through.
-  // [user, assistant] — and an optional THIRD entry, the sentence the assistant
-  // said BEFORE it went off and ran tools. A turn that has one is emitted as
-  // three messages (user, lead-in, answer) with the tool gap recorded on the
-  // answer, which is the shape a real transcript actually has: the reader
-  // counts an assistant's tool calls toward the gap before its NEXT message
-  // (transcript-reader.ts), so a gap almost always sits between two things the
-  // assistant said. Without a lead-in every gap here followed a USER message,
-  // where the card cannot nest into a bubble — which made a fixed tool-gap
-  // render look identical to the broken one (2026-09-10).
+  // Fakes over the real chatsearch:* channels so every card state shows without an index. resolve() uses
+  // fixtures/chatsearch.ts; read() fabricates a transcript and fails for CS_ERR_READ.
   const CHAT_TURNS: [string, string, string?][] = [
     ['the chat jumps to the bottom while I am reading older messages',
      'Reproduced. The scroll container re-pins to the end on every transcript event, not just on a new turn.\n\n```ts\nif (atBottomRef.current) scrollToEnd();\n```\n\nThe flag is read before the new rows are measured, so a tall row lands after the check and the view snaps.',
@@ -210,9 +161,8 @@ export function createFileMocks(ctx: MockContext) {
     ['fine, leave it. run the tests',
      'All 41 in that file pass, plus the new one. Types and lint are clean.'],
   ];
-  // The student persona's conversation (`&student=1`, the promo film and site clips). WHY
-  // (2026-09-10): the film opens "econ midterm brief" in the Resume preview, and the coding
-  // chat above under that title read as a mistake on camera. Same shape as CHAT_TURNS.
+  // The student persona's conversation (`&student=1`): coding chat under its title reads as a mistake on
+  // camera. Same shape as CHAT_TURNS.
   const STUDENT_TURNS: [string, string, string?][] = [
     ['what is on the econ midterm?',
      'Chapters 4 to 7: elasticity, consumer choice, production costs and perfect competition. The syllabus says half the marks are short graphs.',
@@ -231,24 +181,10 @@ export function createFileMocks(ctx: MockContext) {
     resolve: async (shortIds: string[]) => ({ ok: true as const, results: shortIds.map(resolveFixture) }),
     read: async (req: { provider: string; id: string; before?: number }) => {
       if (req.id === CS_ERR_READ) return { ok: false as const, error: "EACCES: permission denied, open '/home/destin/YouCoded/Personal/Conversations/claude/transcripts/youcoded/ee0011aa.jsonl'" };
-      // 24 fake turns as REAL transcript events — the shape chatsearch:read
-      // returns since 2026-09-16, so the preview replays them through the chat
-      // reducer exactly as it does a real page. A turn with a third line gets a
-      // short sentence, a few tool calls, then the answer, so the preview shows
-      // a real tool group (tests/mock-shim.test.ts, transcript fixture).
-      //
-      // The turns cycle through CHAT_TURNS rather than printing filler. WHY
-      // (2026-09-10): a human reads this text to judge whether the preview
-      // tells them which conversation it is. The words are invented; nothing
-      // here is read off disk.
+      // 24 fake turns as real transcript events, the shape chatsearch:read returns. A third line adds a
+      // lead-in, tool calls, then the answer, so a tool group shows. Readable text, so a preview can be judged.
       const sessionId = `preview:${req.id}`;
-      // WHY stress scales TOTAL (fix round 1, render-cost plan Task 0 concern 3):
-      // a long conversation needs to exist for the preview's paging to have
-      // something real to page through. PAGE stays fixed — SessionPreviewPane.tsx
-      // reads one page per `chatsearch:read` call and pages backwards only as
-      // the reader scrolls (never "load everything"), so a bigger TOTAL alone
-      // does NOT grow the DOM-size sweep's first-load count; it grows `hasMore`
-      // depth instead. Recorded honestly in the sweep table, not raised here.
+      // Stress scales TOTAL, not the page size: it deepens paging rather than growing the first load.
       const TOTAL = activeScenario === 'stress' ? stressRowCount() : 24;
       const PAGE = 10;
       const turnsFor = studentSwitch ? STUDENT_TURNS : CHAT_TURNS;
@@ -274,8 +210,7 @@ export function createFileMocks(ctx: MockContext) {
         out.push(ev('turn-complete', 'c', { stopReason: 'end_turn' }));
         return out;
       };
-      // `before` is a turn index here; the real reader uses a byte offset.
-      // Either way it is opaque to the pane, which only hands it back.
+      // A turn index here, a byte offset in the real reader; opaque to the pane.
       const end = Math.min(req.before ?? TOTAL, TOTAL);
       const start = Math.max(0, end - PAGE);
       const events = [];
@@ -288,8 +223,7 @@ export function createFileMocks(ctx: MockContext) {
       };
     },
   };
-  // `&projects=many` (project switcher, backlog row 10): twelve more plain folders, one of
-  // them moved away on disk ("Folder missing"), so a long list and the missing state show.
+  // `&projects=many`: twelve more folders, one "Folder missing".
   const manyProjectsSwitch = typeof location !== 'undefined'
     && new URLSearchParams(location.search).get('projects') === 'many';
   const MANY_PROJECTS = [
@@ -314,14 +248,8 @@ export function createFileMocks(ctx: MockContext) {
   }));
   // Paths "removed" through folders.remove this page load (see `folders` below).
   const removedProjects = new Set<string>();
-  // Promo (model beat): the model picker shows ONLY favourites until you type
-  // (components/model/ModelPicker.tsx), and it keeps them in localStorage under
-  // this key — there is no IPC channel to fake. A fresh headless-Chrome profile
-  // has none, so the picker would open on "No favourites yet". Seed four models
-  // from four companies the first time this origin boots; a reviewer who
-  // un-stars one keeps their change (the key is only written when absent).
-  // Keys are `${providerId}:${modelId}` (ModelPicker's choiceKey); the models
-  // are rows of fixtures/providers.ts, so they resolve to real catalog entries.
+  // The model picker shows only favourites, kept in localStorage (no channel to fake), so seed four on
+  // first boot. Only written when absent. Keys are `${providerId}:${modelId}` from fixtures/providers.ts.
   try {
     const FAV_KEY = 'youcoded-model-favorites';
     if (typeof localStorage !== 'undefined' && localStorage.getItem(FAV_KEY) === null) {
@@ -332,22 +260,13 @@ export function createFileMocks(ctx: MockContext) {
         'pv-openrouter:openai/gpt-5',
       ]));
     }
-  } catch { /* storage blocked: the picker just opens on its empty state */ }
-  // Project View and the artifact panel. Without these both render as empty
-  // shells — the catch-all's `[]` is not `{ ok, projects }`, so every consumer
-  // bails on the `res?.ok` guard and shows nothing. An empty surface is not a
-  // reviewable mockup, which is the whole point of the workbench.
-  // Bodies written by the artifact editor this session. Memory only, cleared by
-  // a reload — the Workbench has no disk and must not pretend otherwise.
+  } catch { /* storage blocked: the picker opens empty */ }
+  // Without these, Project View and the panel are empty: `[]` is not `{ ok, projects }`. Edits are kept in
+  // memory only.
   const EDITED_ARTIFACTS = new Map<string, string>();
   const EDITED_MTIME = new Map<string, number>();
-  // ── Remote access batch 3 mockups (questions deck 2026-09-10) ──
-  // `?connection=remote&remoteFiles=refused` reproduces what a phone gets TODAY:
-  // every file channel is refused by the host, the shim rejects, and one toast
-  // names the feature. It is the "Before" of the file-reading deck, staged here
-  // because master's workbench has no remote mode to shoot it in. Everything
-  // else under `?connection=remote` is the "After": lists resolve, previews open,
-  // and a file over the phone's preview ceiling answers too-large with its size.
+  // `?connection=remote&remoteFiles=refused`: the host refuses every file channel. Otherwise remote mode
+  // lists and previews, and answers too-large over the phone's ceiling.
   const remoteFilesSwitch = typeof location !== 'undefined'
     ? new URLSearchParams(location.search).get('remoteFiles') : null;
   const refuseAsToday = (channel: string): Promise<never> => {
@@ -359,22 +278,18 @@ export function createFileMocks(ctx: MockContext) {
     return Promise.reject(new Error(`remote-unsupported: ${channel}`));
   };
   const filesRefused = () => remoteFilesSwitch === 'refused';
-  // `&filesLocked=1`: Project Files gets a folder that refuses to open (see
-  // listFolder) — the only way to reach that error without a real disk.
+  // `&filesLocked=1`: a folder that refuses to open.
   const lockedSwitch = typeof location !== 'undefined'
     && new URLSearchParams(location.search).get('filesLocked') === '1';
-  // Pretend files on disk beside fixture rows, for card #40's nearby search:
-  // one only there (a short path opens it), and `summary.md` in two folders
-  // (the "more than one folder" note). Nothing lists them; only a tap finds them.
+  // Pretend files beside fixture rows for the nearby search: one found by short path, and `summary.md` in
+  // two folders.
   const NEARBY_DISK_FILES = [
     '/tmp/youcoded-scratch/latency-chart-before.png',
     '/tmp/youcoded-scratch/summary.md',
     '/home/you/Projects/community-garden/summary.md',
   ];
-  // A file only a phone would balk at: 24 MB is over the 10 MB image/PDF ceiling
-  // but well under the desktop's 50 MB, so the same row previews fine at the
-  // desk and shows the too-large card on the phone. Appended to the lists only in
-  // remote mode so every desktop deck keeps its measured 9 rows.
+  // 24 MB: over the phone's 10 MB image/PDF ceiling, under the desktop's 50 MB. Remote mode only, so
+  // desktop lists keep their row count.
   const REMOTE_BIG_PDF = {
     id: 'a-annual-report-pdf', path: 'docs/reports/annual-report.pdf', kind: 'internal' as const,
     absolutePath: null, lastModified: Date.now() - 3 * 3600_000, status: 'active' as const,
@@ -386,16 +301,14 @@ export function createFileMocks(ctx: MockContext) {
   const artifacts = {
     listProjectsIndex: async (opts?: { withCounts?: boolean }) => ({
       ok: true,
-      // MOCKUP: descriptions edited in-session override the seeded ones, so the
-      // inline editor behaves like the real thing instead of snapping back.
+      // Descriptions edited in-session override the seeds.
       projects: noProjectsSwitch ? [] : (studentSwitch
         ? (opts?.withCounts ? studentProjectsWithCounts((path) => conversationsIn(path).length) : studentProjects())
         : [...(opts?.withCounts ? projectsWithCounts() : artifactProjects()), ...(manyProjectsSwitch ? manyProjects(!!opts?.withCounts) : [])])
         .filter((p) => !removedProjects.has(p.path))
         .map((p) => ({ ...p, description: descriptionFor(p.path, p.description) })),
     }),
-    // Student mode: every session's drawer lists the Econ 201 session's files
-    // (fixtures/artifacts.ts studentSessionFiles — why every session is there).
+    // Student: every session's drawer lists the Econ 201 files.
     listSession: async (sessionId: string) => {
       if (filesRefused()) return refuseAsToday('artifacts:list-session');
       return { ok: true, artifacts: withRemoteRows(studentSwitch ? studentSessionFiles() : sessionArtifacts(sessionId)) };
@@ -407,11 +320,8 @@ export function createFileMocks(ctx: MockContext) {
       if (filesRefused()) return refuseAsToday('artifacts:list-all-files');
       return { ok: true, files: withRemoteRows(filesIn(projectId)), truncated: false };
     },
-    // artifacts:list-folder — one folder, a page at a time, carved from the
-    // fixture rows by the same helper the renderer tests use
-    // (shared/artifacts/folder-page.ts), because the workbench has no disk.
-    // `&filesLocked=1` adds a folder the "system" refuses to open, so the
-    // permission error can be reached and captured.
+    // artifacts:list-folder, paged by the same helper the renderer tests use
+    // (shared/artifacts/folder-page.ts).
     listFolder: async (projectId: string, relDir: string, opts?: { sort?: 'name' | 'recent'; offset?: number; limit?: number; snapshot?: string; namesOnly?: boolean }) => {
       if (filesRefused()) return refuseAsToday('artifacts:list-folder');
       const dir = relDir.replace(/^\/+|\/+$/g, '');
@@ -424,10 +334,7 @@ export function createFileMocks(ctx: MockContext) {
       }
       return page;
     },
-    // artifacts:resolve-path — one tapped chat path. Same answer shapes as the
-    // real lookup (read-service.ts resolveArtifactPath): the fixture row whose
-    // FULL path is exactly the tapped one, else outside-project / not-found
-    // decided from the strings (the workbench has no disk to look at).
+    // artifacts:resolve-path, in read-service.ts's answer shapes, decided from the strings.
     resolvePath: async (projectRoot: string, filePath: string, sessionId?: string) => {
       if (filesRefused()) return refuseAsToday('artifacts:resolve-path');
       const root = projectRoot.replace(/\/+$/, '');
@@ -435,16 +342,13 @@ export function createFileMocks(ctx: MockContext) {
       const rows = filesIn(projectRoot);
       const hit = rows.find((r) => (r.kind === 'internal' ? `${root}/${r.path}` : r.absolutePath) === abs);
       if (hit) return { ok: true, artifact: hit };
-      // A pretend on-disk file beside a fixture row (card #40). The real host
-      // answers outside-project here and the renderer records it; the workbench
-      // has no recorder, so it answers the record directly — same open, same note.
+      // A pretend file beside a fixture row; the real host answers outside-project and the renderer records
+      // it, but with no recorder here the record is answered directly.
       if (NEARBY_DISK_FILES.includes(abs)) {
         return { ok: true, artifact: { id: `nearby:${abs}`, path: abs.split('/').pop()!, kind: 'external', absolutePath: abs,
           lastModified: new Date().toISOString(), status: 'active', versions: [], comments: [], tags: [] } };
       }
       if (!abs.startsWith(`${root}/`)) return { ok: false, error: 'outside-project' };
-      // Card #40's nearby search: the short path placed beside each fixture
-      // row's folder, kept where the pretend disk has a file.
       if (!sessionId || filePath.startsWith('/')) return { ok: false, error: 'not-found' };
       const segs = filePath.replace(/^\.\//, '').split('/');
       const dirs = new Set(rows.map((r) => r.absolutePath?.split('/').slice(0, -1).join('/')).filter((d): d is string => !!d));
@@ -455,10 +359,7 @@ export function createFileMocks(ctx: MockContext) {
         .filter((c) => NEARBY_DISK_FILES.includes(c));
       return { ok: false, error: 'not-found', searchedNearby: true, ...(elsewhere.length ? { elsewhere } : {}) };
     },
-    // Batch 3, Q-7 (yes): save a copy to the phone. The real channel
-    // (remote-download.ts) mints a short-lived link on the host and the shim
-    // opens it; here it only records the ask, because a workbench has no bytes
-    // to hand over. Same answer shape as the real one: { ok, url, name, sizeBytes }.
+    // Save a copy to the phone: records the ask only, in the real answer shape.
     download: async (absolutePath: string) => {
       console.log('[workbench] artifacts.download', absolutePath);
       const name = absolutePath.split('/').pop() ?? absolutePath;
@@ -466,10 +367,7 @@ export function createFileMocks(ctx: MockContext) {
     },
     get: async (_projectRoot: string, artifactId: string, opts?: { full?: boolean }) => {
       if (filesRefused()) return refuseAsToday('artifacts:get');
-      // An in-session edit wins over the seeded body. Without this the artifact
-      // editor was a dead end in the Workbench: Save had no handler at all, so
-      // the panel snapped back to the fixture and the whole edit-a-file story
-      // could not be shown, let alone recorded.
+      // An in-session edit wins over the seeded body, or Save would appear to do nothing.
       const edited = EDITED_ARTIFACTS.get(artifactId);
       if (edited !== undefined) {
         return { ok: true, content: edited, orphan: false, binary: false,
@@ -482,22 +380,14 @@ export function createFileMocks(ctx: MockContext) {
                  truncated: false, sizeBytes: asBinary, mtimeMs: 1 };
       }
       if (content === undefined) {
-        // Honest miss rather than a fabricated body: the reader renders its
-        // own missing-file state, which is a state worth being able to see.
-        // orphan:true matches the real handler's not-found shape — without it
-        // the tri-state read lifecycle would classify this as a resolved read
-        // with no content (blank pane) instead of "no longer on disk".
+        // A missing body answers orphan:true like the real handler, or the pane reads blank instead of "no
+        // longer on disk".
         return { ok: true, content: null, orphan: true, binary: false, sizeBytes: 0 };
       }
-      // Over-cap fixtures: report a pretend on-disk size far larger than the
-      // body we serve, so the partial-view banner and the handoff states are
-      // reachable in the Workbench without a real 8 MB file (spec §5).
-      // `full` opts into a BIGGER read, not an unbounded one — main refuses it
-      // above FULL_READ_MAX_BYTES, so the mock has to refuse it too or the
-      // Workbench would show a state the real backend can never produce.
+      // Over-cap fixtures report a large pretend size. `full` is still refused above FULL_READ_MAX_BYTES, as
+      // in main.
       const fake = OVERSIZE_FIXTURES[artifactId];
-      // On a phone the host does not send a prefix of a big text file — it answers
-      // too-large with the real size, and the phone offers Download (Q-6, Q-8).
+      // A phone gets too-large, not a prefix, for a big text file.
       if (isRemoteMode() && (fake ?? content.length) > REMOTE_TEXT_PREVIEW_MAX_BYTES) {
         return { ok: false, error: 'too-large', sizeBytes: fake ?? content.length, limitBytes: REMOTE_TEXT_PREVIEW_MAX_BYTES };
       }
@@ -513,10 +403,7 @@ export function createFileMocks(ctx: MockContext) {
         sizeBytes: fake ?? content.length, mtimeMs: 1,
       };
     },
-    // Real handler shape (ipc-handlers.ts artifacts:save): { ok, mtimeMs } or a
-    // conflict/refusal. The mock only ever succeeds — there is no second writer
-    // in a Workbench, so a stale-mtime conflict is a state it cannot honestly
-    // produce, and faking one would put a scary dialog in a recorded demo.
+    // The real shape also has conflict/refusal; with no second writer the mock only succeeds.
     save: async (
       _projectRoot: string, _projectId: string, _projectName: string,
       artifactId: string, content: string,
@@ -526,33 +413,20 @@ export function createFileMocks(ctx: MockContext) {
       EDITED_MTIME.set(artifactId, mtimeMs);
       return { ok: true, mtimeMs };
     },
-    // Nothing is missing from disk here — every fixture "exists" by construction.
     checkExistence: async () => ({ ok: true, missingIds: [] as string[] }),
-    // Image bytes for ArtifactThumbnail / ImageView. Real handler shape
-    // (read-binary-access.ts): { ok, base64, mime } or { ok:false, reason }.
-    // Every image path gets the same sample PNG — the workbench reviews the
-    // CARD, not the picture. Non-images get an honest refusal so the glyph
-    // fallback stays reviewable.
+    // Real shape: { ok, base64, mime } or { ok:false, reason }. Every image gets the sample PNG; non-images
+    // are refused so the glyph fallback shows.
     readBinary: async (absolutePath: string) => {
       if (filesRefused()) return refuseAsToday('artifacts:read-binary');
       const ext = absolutePath.split('.').pop()?.toLowerCase() ?? '';
-      // The 24 MB report: over the phone's image/PDF ceiling, so the phone gets
-      // the too-large card with a Download button instead of a frozen tab.
       if (isRemoteMode() && absolutePath.endsWith(REMOTE_BIG_PDF.path) && REMOTE_BIG_PDF_BYTES > REMOTE_BINARY_PREVIEW_MAX_BYTES) {
         return { ok: false, error: 'too-large', sizeBytes: REMOTE_BIG_PDF_BYTES, limitBytes: REMOTE_BINARY_PREVIEW_MAX_BYTES };
       }
-      // SVG is a vector source with no native resolution — the one format whose
-      // magnified detail should stay perfectly sharp. Served as its own fixture
-      // so that path is reviewable at all (it used to fall through to a refusal).
       if (ext === 'svg') {
         return { ok: true, base64: btoa(SAMPLE_SVG), mime: 'image/svg+xml' };
       }
       if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif'].includes(ext)) {
-        // The 96x64 sample is smaller than the 180px magnifier lens, which
-        // suppresses itself on tiny sources — so it cannot review the zoom at
-        // all. Chart/screenshot paths get a generated 1600x1000 pattern with 7px
-        // text instead; everything else keeps the small sample, so the existing
-        // thumbnail surfaces look exactly as they did.
+        // The small sample is under the magnifier's 180px lens, so chart/screenshot paths get the large pattern.
         const name = absolutePath.split('/').pop()?.toLowerCase() ?? '';
         if (/chart|screenshot/.test(name)) {
           const detailed = makeDetailPngBase64();
@@ -560,13 +434,10 @@ export function createFileMocks(ctx: MockContext) {
         }
         return { ok: true, base64: SAMPLE_PNG_BASE64, mime: 'image/png' };
       }
-      // Promo: the site session's spreadsheet. `window.__workbenchSheet = 'after'`
-      // (set by the recording scene once the assistant's Edit card completes)
-      // swaps in the sorted workbook; the viewer re-reads when its file is
-      // re-opened, and the video cuts across that re-open.
+      // `window.__workbenchSheet = 'after'` (set by the recording scene) swaps in the sorted workbook on
+      // re-open.
       if (ext === 'xlsx') {
-        // Doc comments mockup: a two-tab workbook, so cell comments can name
-        // their sheet (fixtures/sheets/make-by-rep.mjs).
+        // A two-tab workbook so cell comments can name their sheet.
         if (absolutePath.endsWith('q3-sales-by-rep.xlsx')) {
           return { ok: true, base64: SHEET_BY_REP, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
         }
@@ -574,14 +445,12 @@ export function createFileMocks(ctx: MockContext) {
         return { ok: true, base64: after ? SHEET_AFTER : SHEET_BEFORE,
                  mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
       }
-      // Doc comments mockup: a real Word document with real Word comments
-      // (fixtures/docs/make.mjs), for DocxView's highlights and comment pane.
+      // A real Word document with real comments, for DocxView.
       if (absolutePath.endsWith('launch-brief.docx')) {
         return { ok: true, base64: DOC_LAUNCH_BRIEF,
                  mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
       }
-      // Office (design stage): the fixture documents live on the editor add-on's
-      // origin, so the quick preview reads the same bytes the editor opens.
+      // The quick preview reads the same bytes the editor opens.
       if (ext === 'docx' || ext === 'pptx') {
         try {
           const name = absolutePath.split('/').pop() ?? '';
@@ -606,23 +475,8 @@ export function createFileMocks(ctx: MockContext) {
     watchProject: async () => ({ ok: true }),
     unwatchProject: async () => ({ ok: true }),
   };
-  // Git surface (spec docs/archive/specs/2026-07-22-git-surface.md) — WHY this
-  // exists (capture repair, 2026-09-24): `git` was never in NAMESPACES or
-  // handWritten, so `window.claude.git.fileStatus()` fell through the outer
-  // bridge's catch-all TWICE (once for the unknown namespace, once for the
-  // unknown method — withCatchAll cannot tell a leaf channel from a nested
-  // namespace) and resolved `[]`. `useGitFileStatus` reads `r?.ok` off that as
-  // falsy and silently sets status to null, so the SessionDrawer footer's
-  // "Review Changes" button — the only door into GitReviewView — could never
-  // render in the workbench. Git file review had zero screenshots anywhere
-  // for exactly this reason (completeness-screens.md, 2026-09-23 audit).
-  // Deliberately GENERIC, not per-file: every file the drawer can open reads
-  // as "one uncommitted edit, two commits of history" regardless of path —
-  // real per-file git state would need a second fixture keyed to the
-  // artifacts tree, which is more than a capture needs. Mutations (stage/
-  // unstage/commit) are accepted but not modelled — GitReviewView refreshes
-  // off `onChanged`/the same fixture, so the review stays legible afterward
-  // rather than reflecting the specific action taken.
+  // Without `git` here, fileStatus() resolves `[]` and the "Review Changes" button never renders. Generic
+  // on purpose: every file has one uncommitted edit and two commits; stage/commit are accepted, not modelled.
   const GIT_HUNK: StructuredPatchHunk = {
     oldStart: 12, oldLines: 6, newStart: 12, newLines: 7,
     lines: [
@@ -671,11 +525,7 @@ export function createFileMocks(ctx: MockContext) {
     unwatch: async () => ({ ok: true }),
     onChanged: (cb: () => void) => { gitSubs.add(cb); return () => { gitSubs.delete(cb); }; },
   };
-  // fs:read-head — the first bytes of an attached file, for the composer's
-  // attachment cards. Canned per file kind so the screenshot rig sees a REAL
-  // rendered-markdown preview for the `composer-attachments` fixture
-  // (/home/destin/Documents/design-notes.md) and something honest for the
-  // rest; anything non-text gets the same refusal the real handler gives.
+  // fs:read-head for the attachment cards, canned per file kind; non-text is refused like the real one.
   const fs: Ns<'fs'> = {
     readHead: async (filePath: string, maxBytes?: number) => {
       const cap = Math.min(READ_HEAD_MAX_BYTES, Math.max(1, maxBytes ?? READ_HEAD_DEFAULT_BYTES));

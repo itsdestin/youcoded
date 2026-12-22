@@ -7,8 +7,7 @@ import { createVoiceMock } from './voice-engine';
 
 export function createVoiceNamespaces(ctx: MockContext) {
   const { store, activeScenario } = ctx;
-  // WHY: the approved short-route preview stores hints in memory only. It never
-  // calls the speech engine, modifies transcripts, or touches real user settings.
+  // Hints are kept in memory only.
   const vocabularyState = typeof location === 'undefined' ? activeScenario
     : new URLSearchParams(location.search).get('vocabulary') ?? activeScenario;
   let vocabularyPhrases = vocabularyState === 'empty' ? [] : vocabularyState === 'stress'
@@ -22,12 +21,10 @@ export function createVoiceNamespaces(ctx: MockContext) {
       vocabularyPhrases = [...phrases];
     },
   };
-  // Voice prompting (deck 2026-09-05) — NO real backend yet (mock-only.ts).
-  // `?voice=<state>` picks the readiness the mic starts in: ready (default),
-  // needs-download, downloading, unavailable. The fake "hears" one scripted
-  // sentence a word at a time — the same sentence the speech bench used — so
-  // the live-words treatment (deck Q-2: a grey tail that settles) and the
-  // first-run card (Q-5) can be judged in the workbench without a microphone.
+  // `?voice=ready
+  // needs-download
+  // downloading
+  // unavailable`. The fake "hears" one scripted sentence word by word.
   const voice = createVoiceMock(
     typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('voice'),
   );

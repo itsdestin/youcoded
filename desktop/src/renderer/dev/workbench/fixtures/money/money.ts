@@ -1,14 +1,11 @@
-// Workbench fixture: the Money page (finance dashboard, design stage, 2026-10-05).
-// Made-up companies and numbers: a mix of connected accounts and typed-in ones,
-// so the layout can be judged against something realistic. Decisions: docs/archive/design/2026-10-05-finance-dashboard/.
+// Fixture for the Money page: made-up connected and typed-in accounts.
 import type { PageDocument } from '../../../../../shared/pages-types';
 
 // @ts-ignore TS1343 — Vite rewrites import.meta.glob statically at build time.
 const raw = import.meta.glob('./money-page.html', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const MONEY_HTML = raw['./money-page.html'];
 
-// WHY a pinned "today": every date below is relative to it, so screenshots of
-// the mockup show the same late bill and the same stale account every day.
+// A pinned "today" so screenshots show the same late bill and stale account every day.
 const TODAY = '2026-10-06';
 const at = (daysAgo: number, hour = 12) => {
   const d = new Date(`${TODAY}T12:00:00`);
@@ -22,8 +19,7 @@ const shift = (days: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-// A year of daily net worth climbing from about −$42k to today's figure, with
-// small deterministic wobble (paydays, card swings) so the line looks lived-in.
+// A year of daily net worth with deterministic wobble.
 function history(end: number): { d: string; v: number }[] {
   const out: { d: string; v: number }[] = [];
   const start = -42100;
@@ -65,8 +61,7 @@ const bills = [
   { id: 'insurance', provider: 'Demo Insurance', name: 'Demo Insurance', sub: 'car insurance', category: 'Insurance', amount: 138, due: shift(6) },
 ];
 
-// The banks as the page last heard from Plaid: Demo Retail Bank needs signing in again,
-// which is what a real "ITEM_LOGIN_REQUIRED" answer looks like on the page.
+// Demo Retail Bank needs signing in again (Plaid's ITEM_LOGIN_REQUIRED).
 const banks = {
   'item-bank': { name: 'Demo Community Bank', ok: true, error: null },
   'item-union': { name: 'Demo Credit Union', ok: true, error: null },
@@ -75,8 +70,7 @@ const banks = {
   'item-store': { name: 'Demo Retail Bank', ok: false, error: { code: 'ITEM_LOGIN_REQUIRED', message: 'Demo Retail Bank needs you to sign in again.', reconnect: true } },
 };
 
-// Four months of made-up purchases, so the spending chart, bills chart and found repeating payments have
-// something to show: monthly subscriptions and insurance (found as bills), weekly groceries, takeout, fuel, shopping.
+// Four months of purchases, so the spending and bills charts and repeating payments have data.
 function purchases() {
   const out: Array<{ i: string; a: string; d: string; m: number; n: string; c: string; k: string; p: number }> = [];
   let n = 0, seed = 11;

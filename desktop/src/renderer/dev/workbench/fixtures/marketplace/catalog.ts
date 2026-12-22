@@ -1,18 +1,8 @@
-// Marketplace overhaul fixture (design 2026-08-27): the catalog block for the
-// sampled plugins in registry.ts, the member rows that a real catalog would
-// ship for skills/specialists/tools living INSIDE bundles, a few standalone
-// items mirrored from the sources the strategy doc ranks first, and fake
-// feedback (thumbs + comments) served by worker-api-mock.ts.
-//
-// SHAPES mirror the Worker's GET /catalog contract: `{ generated_at, entries }`
-// where each entry is an index.json row plus a `catalog` block. That contract is
-// real now (wecoded-marketplace worker/src/catalog/), so this file is no longer a
-// guess about the shape — keep it in step with catalog-types.ts.
-//
-// The VALUES are still invented: capabilities here are what a file scan would
-// plausibly find, not what these plugins actually do. The real catalog computes
-// them from the files at each repo's current commit. The workbench never talks to
-// the network, so nothing in this file ships.
+// Marketplace fixture: catalog blocks for the sampled plugins in registry.ts, rows for the items inside
+// bundles, standalone items, and fake feedback (worker-api-mock.ts).
+// 
+// Shapes mirror the Worker's GET /catalog; keep in step with catalog-types.ts. The values (capabilities)
+// are invented. Nothing here ships.
 /* eslint-disable */
 import type { SkillEntry } from '../../../../../shared/types';
 import type { CatalogMeta, Capability } from '../../../../../shared/catalog-types';
@@ -28,8 +18,7 @@ const CHECKED = { status: 'checked' as const, checkedAt: '2026-08-25T09:00:00Z' 
 const UNCHECKED = { status: 'unchecked' as const };
 const OFFICIAL = 'anthropics/claude-plugins-official';
 
-/** Catalog block per registry id. Plugins absent here render as
- *  "plugin · community · not checked yet" — the honest default. */
+/** Plugins absent here render as "plugin · community · not checked yet". */
 export const CATALOG_META: Record<string, CatalogMeta> = {
   'civic-report': {
     itemType: 'plugin',
@@ -118,10 +107,8 @@ export const CATALOG_META: Record<string, CatalogMeta> = {
   },
 };
 
-// ── Member rows ──────────────────────────────────────────────────────────────
-// A real catalog ships one row per skill / specialist / tool inside a bundle
-// so type-filtered views and search can show them on their own. Ids follow
-// `<bundle>/<name>` for the fixture; the catalog design fixes the real scheme.
+// ── Member rows ──
+// One row per skill / specialist / tool inside a bundle, so filters and search can show them.
 
 const SUPERPOWERS_SKILLS: Array<[string, string]> = [
   ['brainstorming', 'Turns a rough idea into a design through a short back-and-forth before any code is written.'],
@@ -159,8 +146,7 @@ function member(bundle: SkillEntry, itemType: CatalogMeta['itemType'], name: str
     publishedAt: (bundle as any).publishedAt,
     updatedAt: (bundle as any).updatedAt,
     pluginName: bundle.id,
-    // Task 21: the UI hides Install on any row whose sourceType the installer
-    // cannot take. Members install via their bundle, so they carry its source.
+    // The UI hides Install for a sourceType the installer cannot take; members install via their bundle.
     sourceType: (bundle as any).sourceType ?? 'url',
     sourceRef: (bundle as any).sourceRef ?? bundle.repoUrl,
     catalog: {
@@ -178,7 +164,6 @@ function member(bundle: SkillEntry, itemType: CatalogMeta['itemType'], name: str
 
 const title = (name: string) => name.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
-/** Rows for members of the sampled bundles. */
 export function buildMemberEntries(plugins: SkillEntry[]): SkillEntry[] {
   const byId = new Map(plugins.map((p) => [p.id, p]));
   const out: SkillEntry[] = [];
@@ -205,9 +190,7 @@ export function buildMemberEntries(plugins: SkillEntry[]): SkillEntry[] {
   return out;
 }
 
-// ── Standalone rows ──────────────────────────────────────────────────────────
-// Items that are NOT bundles — mirrored from the sources ranked first in the
-// strategy doc. These are what the "Skills / Tools / Prompts" tabs are for.
+// ── Standalone rows ── items that are not bundles.
 
 const standalone = (e: Partial<SkillEntry> & { id: string; displayName: string; description: string; catalog: CatalogMeta }): SkillEntry => ({
   type: 'plugin',
@@ -217,9 +200,7 @@ const standalone = (e: Partial<SkillEntry> & { id: string; displayName: string; 
   visibility: 'published',
   publishedAt: '2026-08-20T00:00:00Z',
   updatedAt: '2026-08-26T00:00:00Z',
-  // Task 21: a Connection mirrored from the MCP registry genuinely CANNOT be
-  // installed as a plugin yet, so the fixture says so and the workbench shows
-  // the real "Open source" state. Everything else clones from git like a plugin.
+  // A Connection from the MCP registry cannot be installed as a plugin, so it shows "Open source".
   sourceType: e.catalog.itemType === 'tool' ? 'mcp-registry' : 'url',
   sourceRef: e.repoUrl ?? '',
   ...e,
@@ -310,24 +291,16 @@ export const STANDALONE_ENTRIES: SkillEntry[] = [
   }),
 ];
 
-/** What `skills.listMarketplace` returns in the workbench: the sampled
- *  bundles with their catalog block, their member rows, and the standalone
- *  items. Order matters for the discovery grid (bundles first, as today). */
+/** What `skills.listMarketplace` returns: bundles first, then members and standalone items. */
 export function buildCatalog(plugins: readonly unknown[]): SkillEntry[] {
-  // registry.ts is a trimmed copy of the published index and drops sourceType;
-  // the UI needs it to know an Install button would work (Task 21), so default
-  // the bundles to the git clone every real plugin row uses.
+  // registry.ts drops sourceType, which the Install button needs, so default the bundles to git clone.
   const bundles = (plugins as SkillEntry[]).map((p) => ({
     sourceType: 'url', sourceRef: (p as any).repoUrl ?? '', ...p, catalog: CATALOG_META[p.id],
   }));
   return [...bundles, ...STANDALONE_ENTRIES, ...buildMemberEntries(bundles)];
 }
 
-/** Render-cost plan (docs/archive/investigations/2026-09-18-list-render-cost-sweep.md,
- *  Task 0 step 2b): the workbench `stress` scenario's marketplace. The sampled
- *  catalog is ~60 rows, so "Explore everything" never showed what drawing the
- *  whole list costs; this pads it with generated standalone rows (same shape as
- *  STANDALONE_ENTRIES, unique ids) until it holds `total` entries. */
+/** Pads the `stress` marketplace with generated rows up to `total`, to show what drawing a long list costs. */
 export function buildStressCatalog(plugins: readonly unknown[], total: number): SkillEntry[] {
   const real = buildCatalog(plugins);
   const extra: SkillEntry[] = [];

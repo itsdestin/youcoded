@@ -1,54 +1,25 @@
-// src/renderer/dev/workbench/mockups/BuddySessionScreens.tsx
-//
-// The buddy floater's empty screen — "No Active Session" plus its New Session
-// and Resume Session panes — at the floater's REAL size, against the mock
-// backend, so all three panes can be clicked through and judged in every theme
-// without launching a dev Electron instance and waiting for a buddy window.
-//
-// The frame is 320x480 because that is CHAT_SIZE (shared/buddy-geometry.ts).
-// Getting that width wrong is the whole point of this page: the model picker's
-// panel has a 320px minimum, so anything WIDER than the real window here would
-// hide the exact clipping this surface was rebuilt to fix.
-//
-// Renders the SHIPPING <BuddyWelcome/>, so this page cannot drift from the
-// floater. Reached at ?mode=workbench&child=1&view=buddy-session (routing in
-// index.tsx). Dev-only, like the rest of dev/.
+// The buddy floater's empty screen (New Session / Resume Session panes), rendering the shipping
+// <BuddyWelcome/> at CHAT_SIZE 320x480: the model picker panel has a 320px minimum, so a wider frame hides
+// its clipping. ?mode=workbench&child=1&view=buddy-session
 
 import React from 'react';
 import { BuddyWelcome } from '../../../components/buddy/BuddyWelcome';
 import { CHAT_SIZE } from '../../../../shared/buddy-geometry';
 
-// ?theme=<slug> for review shots, handled HERE rather than in index.tsx.
-//
-// index.tsx has a ?theme= override already, but it is deliberately pinned to
-// the three-parameter `view=live` address and its WHY says why: that block runs
-// outside the dev-only branch, so widening it would let a query string move the
-// theme on the real remote web UI too. This module is only ever reached through
-// a dev/workbench dynamic import, so the same capability is free here.
-//
-// It runs at module scope on purpose — during the import, BEFORE index.tsx
-// constructs <ThemeProvider>, whose lazy useState reads this very key. Setting
-// it from an effect would paint one frame of the previous theme, which is
-// exactly the flash a review screenshot would capture.
+// ?theme=<slug> is handled here, not in index.tsx, whose override runs outside the dev-only branch. At
+// module scope so it lands before ThemeProvider reads the key, or one frame paints the old theme.
 try {
   const t = new URLSearchParams(window.location.search).get('theme');
   if (t) {
     localStorage.setItem('youcoded-theme', t);
     document.documentElement.setAttribute('data-theme', t);
   }
-} catch { /* private mode — fall through to whatever theme is stored */ }
+} catch { /* private mode */ }
 
 export function BuddySessionScreensMockup() {
   const [created, setCreated] = React.useState<string | null>(null);
-  // ?bare=1 drops the explainer and lets the panel BE the viewport.
-  //
-  // WHY IT MATTERS, and it is not cosmetic: the framed version below is a 320px
-  // BOX inside a browser window several hundred pixels wide, so `innerWidth` is
-  // that wider number. Anything that clamps to the VIEWPORT — the model
-  // picker's panel does — therefore behaves as it does in the main window, and
-  // the framed page silently fails to reproduce the one condition the buddy
-  // actually imposes. Screenshot this route at a 320x480 viewport with ?bare=1
-  // to see what the floater really shows.
+  // ?bare=1 makes the panel the viewport. The framed version has a wider `innerWidth`, so viewport clamps
+  // (the model picker) do not reproduce; screenshot at 320x480 with ?bare=1.
   const bare = new URLSearchParams(window.location.search).get('bare') === '1';
 
   const panel = (
@@ -57,8 +28,7 @@ export function BuddySessionScreensMockup() {
       style={{
         width: bare ? '100vw' : CHAT_SIZE.width,
         height: bare ? '100vh' : CHAT_SIZE.height,
-        // Matches BuddyChat's own shell padding so the panes sit where they
-        // really sit — a mock-up with different padding measures nothing.
+        // Matches BuddyChat's shell padding.
         padding: '12px 10px',
         display: 'flex',
         flexDirection: 'column',

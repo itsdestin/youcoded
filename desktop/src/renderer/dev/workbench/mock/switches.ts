@@ -2,10 +2,8 @@ import { APP_VERSION } from '../../../app-version';
 
 // Workbench fake: page switches for the update and announcement notices.
 
-/** `?update=none` — up to date (the chip still shows). `?update=available` — the status pill's update, which no scenario otherwise sends.
- *  `?update=ready` (#183): the update already downloaded in the background and waiting for a
- *  restart; `?update=ready-password` the same on a computer where installing asks for a
- *  password (a Linux package, or a Mac account that is not an administrator). */
+/** `?update=none` up to date; `=available` an update; `=ready` downloaded and waiting for a restart;
+ * `=ready-password` where installing asks for a password. */
 export function updateStatusSwitch(): {
   current: string; latest: string; update_available: boolean; download_url: string;
   downloaded?: boolean; needs_password?: boolean; installs_on_quit?: boolean;
@@ -20,7 +18,6 @@ export function updateStatusSwitch(): {
     needs_password: mode === 'ready-password',
     installs_on_quit: mode === 'ready',
   };
-  // ?update=none: up to date, so the chip opens the full release notes (no Update button).
   if (mode === 'none') return {
     current: APP_VERSION,
     latest: APP_VERSION,
@@ -36,9 +33,7 @@ export function updateStatusSwitch(): {
   };
 }
 
-/** `?announcement=1` — a real, unexpired announcement, so `chat/announcement` can
- *  open StatusBar's own Announcement <Dialog> (statusData otherwise always sends
- *  `announcement: null`, matching the fetch-not-run default). */
+/** `?announcement=1`: a real announcement, to open its dialog. */
 export function announcementSwitch(): { message: string; fetched_at: string; expires?: string } | null {
   if (typeof location === 'undefined' || new URLSearchParams(location.search).get('announcement') !== '1') return null;
   return { message: 'YouCoded 1.3.0 is out — new themes, faster sync, and the games arcade.', fetched_at: new Date().toISOString() };

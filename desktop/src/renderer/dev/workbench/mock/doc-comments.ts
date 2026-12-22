@@ -3,38 +3,15 @@ import type { CommentAuthor, CommentSelector, PersistedComment } from '../../../
 
 // Workbench fake: window.claude.docComments.
 
-/** `window.claude.docComments` for the workbench (T5). Mirrors the real
- *  main-process store's OWN wire shape (`PersistedComment[]`, `{ok:true,id}`/
- *  `{ok:false,error}`) so the renderer's real `docComments:list/add/…`
- *  handling (doc-comments-store.ts) runs unmodified against fixture data —
- *  the workbench has no `.youcoded/comments/` sidecar and no main process to
- *  parse a real `.docx`/`.xlsx`, so this is a flat in-memory list keyed by
- *  path, same as every other file-backed feature's workbench fake. `empty`
- *  seeds nothing (a first-open file with zero comments is the common case
- *  reviewers also need to see); every other scenario gets the fixture set
- *  (open/replied/resolved/Word/Excel — fixtures/doc-comments.ts). */
+/** `window.claude.docComments` in the real store's wire shape, over a flat in-memory list keyed by path, so
+ * doc-comments-store.ts runs unmodified. `empty` seeds nothing; other scenarios get fixtures/doc-comments.ts. */
 export function createDocCommentsMock(empty: boolean) {
   let comments: PersistedComment[] = empty ? [] : seedDocComments();
-  // `?docCommentsFail=<code>` — every `add` fails with that MutationResult
-  // error code instead of saving. WHY (review-deck V-3, doc-comments confirm-2
-  // deck, 2026-09-27): the generic `?fail=docComments.add` switch (above) only
-  // throws a made-up "Mock failure (...)" string, which `describeError` cannot
-  // recognize, so it can never show a SPECIFIC real error's wording (e.g.
-  // `file-open-elsewhere`'s "This file looks open in another app..."). This
-  // mock-only, workbench-only toggle lets the shot rig ask for a named real
-  // error code and see the exact card `describeError` (doc-comments-store.ts)
-  // produces for it — never product code, and inert unless the param is set.
+  // `?docCommentsFail=<code>`: every `add` fails with that error code. `?fail=` cannot show a specific
+  // error's wording (`describeError` does not recognize its message).
   const docCommentsFailCode = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('docCommentsFail') : null;
-  // `?docCommentsDetached=1` — adds one seed comment whose quote is not a
-  // substring of any fixture document, so the real `resolveSelector` (run
-  // client-side by use-quote-marks.ts, same as production) can never find it
-  // and marks it `detached` on its own — no fake status field, the actual
-  // "text no longer found" code path. WHY (review-deck V-2, same deck as
-  // above): every real seed comment's quote is deliberately an exact
-  // substring of its fixture (doc-comments.ts's own top comment), so none of
-  // them can show this state without one written to NOT match. Gated behind
-  // the param so ordinary (non-review-deck) workbench sessions keep seeing
-  // only genuinely anchored fixture comments.
+  // `?docCommentsDetached=1` adds a comment whose quote matches no fixture, so the real `resolveSelector`
+  // marks it `detached`.
   const detachedDemo: PersistedComment[] = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('docCommentsDetached'))
     ? [{
         id: 'demo-detached',
@@ -50,26 +27,18 @@ export function createDocCommentsMock(empty: boolean) {
     : [];
   if (detachedDemo.length) comments = [...comments, ...detachedDemo];
   const subs = new Set<(evt: { path: string; projectRoot?: string }) => void>();
-  // `projectRoot` on the push (F3, T5 review): mirrors the real watcher —
-  // harmless here (the workbench only ever has one fixture project), but
-  // keeps this mock's wire shape identical to production's.
+  // `projectRoot` rides the push, as from the real watcher.
   const publish = (path: string, projectRoot?: string) => subs.forEach((cb) => cb({ path, projectRoot }));
-  // Refcounted the same shape as the real chokidar relay (doc-comments-
-  // watcher.ts) — the workbench never actually pushes an unprompted change
-  // (nothing else writes to this fixture concurrently), but tracking refs
-  // honestly is what a mock-shim contract test can assert against.
+  // Refcounted like doc-comments-watcher.ts so a contract test can assert it; nothing pushes unprompted.
   const watchRefs = new Map<string, number>();
 
   function findIndex(id: string): number { return comments.findIndex((c) => c.id === id); }
 
   return {
     list: async (path: string, _projectRoot?: string) => ({ ok: true, comments: comments.filter((c) => c.path === path) }),
-    // `id` (F4, T5 review): the renderer now mints and sends this — honored
-    // here instead of minting a fresh one, mirroring the real store's own
-    // (now caller-supplied-id-first) `addComment`.
+    // The renderer mints and sends `id`.
     add: async (path: string, selector: CommentSelector, text: string, author: CommentAuthor, projectRoot?: string, id?: string) => {
-      // Mirrors ipc-handlers.ts's own `reqStr` refusal — an empty `text` is
-      // never written, same as the real store.
+      // Empty `text` is refused, as in ipc-handlers.ts.
       if (!text) return { ok: false, error: 'missing-field', field: 'text' };
       if (docCommentsFailCode) return { ok: false, error: docCommentsFailCode };
       const realId = id ?? `c-${Math.random().toString(36).slice(2, 10)}`;
@@ -82,8 +51,7 @@ export function createDocCommentsMock(empty: boolean) {
       const idx = findIndex(id);
       if (idx === -1) return { ok: false, error: 'comment-not-found' };
       const c = comments[idx];
-      // Same rule as the real store's nextReplyId (highest number + 1, so a
-      // deleted middle reply never gets its id reused).
+      // Highest number + 1, so a deleted reply's id is never reused.
       const replyId = `${c.id}-r${Math.max(c.replies.length, ...c.replies.map((r: { id: string }) => Number.parseInt(r.id.slice(`${c.id}-r`.length), 10) || 0)) + 1}`;
       comments = comments.map((x, i) => (i === idx ? { ...c, replies: [...c.replies, { id: replyId, author, text, createdAt: Date.now() }] } : x));
       publish(path, projectRoot);
@@ -112,9 +80,7 @@ export function createDocCommentsMock(empty: boolean) {
       publish(path, projectRoot);
       return { ok: true };
     },
-    // Edit/delete (2026-09-28, real on every surface): E-2 (anyone's
-    // comment/reply) means no author/`by` check here, mirroring resolve/
-    // reopen's own shape above but with no such argument at all.
+    // Anyone may edit or delete, so no author check.
     edit: async (path: string, id: string, text: string, projectRoot?: string) => {
       const idx = findIndex(id);
       if (idx === -1) return { ok: false, error: 'comment-not-found' };
@@ -133,9 +99,6 @@ export function createDocCommentsMock(empty: boolean) {
       publish(path, projectRoot);
       return { ok: true };
     },
-    // E-3: deleting a thread's first comment deletes the whole thread — true
-    // for free here too, since a thread IS one PersistedComment plus its
-    // nested `replies`; removing the record removes every reply with it.
     delete: async (path: string, id: string, projectRoot?: string) => {
       const idx = findIndex(id);
       if (idx === -1) return { ok: false, error: 'comment-not-found' };

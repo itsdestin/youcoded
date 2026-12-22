@@ -3,22 +3,15 @@ import type { OfficeBridge, OfficeFile, OfficeVersion } from '../../../../shared
 
 // Workbench fake: window.claude.office.
 
-/** `window.claude.office` for the workbench — a fake HOST around the real editor (Task 6).
- *  The editor add-on itself is served by scripts/office-workbench-server.mjs on
- *  127.0.0.1:4717 (fixtures/office.ts); `open` hands out that origin, and `invoke` answers the
- *  editor's requests the way main would: `open_file` returns the fixture translated by the
- *  real x2t (the server runs main's own convert()), a save answers 'ok' and writes nothing.
- *  WHY a fake host that still runs x2t: the Office screens then show the real editor with real
- *  content, as Destin reviewed them. */
+/** A fake HOST around the real editor (served by scripts/office-workbench-server.mjs; fixtures/office.ts).
+ * `invoke` answers as main would: `open_file` returns the fixture converted by the real x2t, a save answers
+ * 'ok' and writes nothing. */
 export function createOfficeMock(empty: boolean): OfficeBridge {
   const HOUR = 3_600_000;
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-  // WHY `let` lists (card #143 design stage): Home's Rename, Make a copy and Remove from Recent
-  // change them, and the next status answer must show it — as main's would.
+  // `let`: Rename, Make a copy and Remove from Recent change them.
   let recent: OfficeFile[] = empty ? [] : OFFICE_FILES.map((f, i) => ({ ...f, at: ago([0.4, 5, 30][i] * HOUR) }));
-  // Files beyond Recent, so the "In <project>" list has something of its own to show (Recent's
-  // files are not repeated there), and more than 12 of them, so "Show all" appears. They open the
-  // fixture of their kind.
+  // More than 12 project files (none repeated from Recent), so "Show all" appears.
   const PROJ = '/home/you/Projects/community-garden';
   let projectFiles: OfficeFile[] = empty ? [] : [
     ...OFFICE_FILES.map((f, i) => ({ ...f, at: ago([26, 49, 75][i] * HOUR) })),
@@ -36,7 +29,7 @@ export function createOfficeMock(empty: boolean): OfficeBridge {
   let created = 0;
   return {
     status: async () => ({ available: true, recent, project: empty ? null : { name: 'community-garden', files: projectFiles } }),
-    // MOCK_ONLY (card #143): Home's row actions, designed ahead of main (mock-only.ts).
+    // Home's row actions.
     rename: async (path, newName) => {
       const f = everywhere().find((x) => x.path === path);
       if (!f) return { ok: false, message: "Office can't find this file." };
@@ -65,9 +58,7 @@ export function createOfficeMock(empty: boolean): OfficeBridge {
       return { ok: true, file: { ...base, path: `/home/you/Documents/${name}`, name, folder: 'Documents', at: new Date().toISOString() } };
     },
     pick: async () => OFFICE_FILES[0],
-    // One token per file (not one 'wb' for all): two documents can be open at once, and the
-    // token is how invoke knows which fixture the editor is asking for. The origin is the one
-    // local server, so the frames are told apart by their window, as EditorFrame already does.
+    // One token per file: two documents can be open, and the token tells invoke which fixture.
     open: async (path) => ({ ok: true, token: `wb:${path}`, origin: OFFICE_EDITOR_ORIGIN }),
     invoke: async (token, cmd) => {
       const path = token.slice('wb:'.length);
@@ -79,12 +70,12 @@ export function createOfficeMock(empty: boolean): OfficeBridge {
           return r.text();
         }
         case 'write_editor_bin': case 'save_file': case 'save_changes': return 'ok';
-        // Save As / Export (finish plan Task 2): main's handle for the chosen name, then where it went.
+        // Save As / Export: the handle for the chosen name, then where it went.
         case 'save_dialog': return `yc-save/${'0'.repeat(32)}/${base}`;
         case 'save_file_as': return { name: base, folder: 'Documents' };
-        // Print (Task 3): the workbench has no print window; answer as a cancelled dialog does.
+        // No print window: answer as a cancelled dialog.
         case 'print_document': return {};
-        // The rest answer as main's own defaults do (main/office/office-commands.ts).
+        // As main's defaults (main/office/office-commands.ts).
         case 'get_current_path': return base;
         case 'recent_files_state': return { enabled: false, files: [] };
         case 'get_system_fonts': return '';
@@ -94,7 +85,6 @@ export function createOfficeMock(empty: boolean): OfficeBridge {
       }
     },
     close: async () => {},
-    // "Save a copy…" answers as main would for a failed save whose translation worked.
     saveCopy: async (_token, mode) => (mode === 'check' ? { ok: true, possible: true } : { ok: true, folder: 'Documents', path: '/home/you/Documents/Garden plan (copy).docx', ...(mode === 'again' ? { unchanged: true } : {}) }),
     versions: async () => {
       if (empty) return [];

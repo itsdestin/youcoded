@@ -1,7 +1,6 @@
-// The two new phone notices (`shoot dev/toast#…`), raised through the app's own announce() so the real toast draws them.
-// WHY a file of its own (phone-reliability review deck, 2026-10-22): both fire from deep inside the send and start-up code
-// after a failure, so no click reaches them. The words come from the real code's exports, so the picture cannot drift.
-// Photo-only build only (index.tsx). Never ships.
+// Phone notices (`shoot dev/toast#…`), raised through the app's own announce() so the real toast draws
+// them. They fire only after a failure, so no click reaches them. Words come from the real exports.
+// Photo-only build (index.tsx).
 import { useEffect, useState } from 'react';
 import { announce, announceFailed } from '../../utils/announce';
 import { LOST_SEND_NOTICE } from '../../state/submit-outgoing';
@@ -14,24 +13,23 @@ import { NOTICE_CATALOGUE } from './notice-catalogue';
 import { showChatNotice, type ChatNotice } from '../../state/chat-notice-store';
 import { pendingInteractionRefusalCopy } from '../../state/pty-input-gate';
 
-// Waiting-notice deck round 4: the per-chat strip above the message box, with each kind's real words (`?strip=<which>`).
+// The per-chat strip above the message box, one kind each (`?strip=<which>`).
 const noop = () => {};
 const STRIPS: Record<string, ChatNotice> = {
-  // K-1 held back: stays until the question is answered or you send.
+  // Held back: stays until the question is answered or you send.
   held: { key: 'held', tone: 'warn', leave: 'resolved', text: pendingInteractionRefusalCopy(),
     actions: [{ label: 'Send anyway', onClick: noop }, { label: 'Show card', onClick: noop, primary: true }] },
-  // K-3 can't be done now: leaves on your next action.
+  // Can't be done now: leaves on your next action.
   cant: { key: 'cant', tone: 'warn', leave: 'next-action', text: "Can't compact while your assistant is still working. Stop the current turn, or wait for it to finish." },
-  // K-4 failed before anything was sent: red dot, Try again.
+  // Failed before anything was sent: red dot, Try again.
   failed: { key: 'failed', tone: 'error', leave: 'next-action', text: "Couldn't run /review: two installed skills have that name (a:review, b:review).",
     actions: [{ label: 'Try again', onClick: noop, primary: true }] },
 };
 
 export default function ToastPractice() {
   const [shown, setShown] = useState(false);
-  // The red dot (`?dot=1`, waiting-notice T2): a failure raised for a chat nobody is looking at (wb-2, while wb-1 is on screen)
-  // marks it in the session list. Raised after a short wait so App has already said which chat it is showing; a failure raised
-  // for the chat on screen would (correctly) draw no dot.
+  // `?dot=1`: a failure for a chat nobody is looking at marks it in the session list. Raised late so App
+  // has said which chat is showing; the chat on screen draws no dot.
   useEffect(() => {
     if (new URLSearchParams(location.search).get('dot') !== '1') return undefined;
     const id = setTimeout(() => showChatNotice('wb-2', { key: 'failed', tone: 'error', leave: 'next-action', text: "Couldn't run /review: two installed skills have that name." }), 600);
@@ -39,9 +37,8 @@ export default function ToastPractice() {
   }, []);
   useScreenOpen('dev/toast', () => {
     const which = new URLSearchParams(location.search).get('toast');
-    // Waiting-notice review deck: any notice from the catalogue, by id (`?toast=n:<id>`), held on screen for the picture.
-    // Two notices that need you plus a quick one, all at once (`?toast=stack`): the quick one sits above, the first needs-you one
-    // shows with "1 more" (waiting-notice T3, review 2 S2).
+    // Any catalogue notice by id (`?toast=n:<id>`). `?toast=stack`: the quick one sits above, the first
+    // needs-you one shows with "1 more".
     if (which === 'stack') {
       const bytes = (id: string) => NOTICE_CATALOGUE.find((n) => n.id === id)!;
       announce(bytes('plugin-turned-off').text, { action: { label: 'Show', onClick: () => {} }, untilClosed: true });
@@ -51,12 +48,11 @@ export default function ToastPractice() {
     }
     const strip = new URLSearchParams(location.search).get('strip');
     if (strip && STRIPS[strip]) { showChatNotice('wb-1', STRIPS[strip]); setShown(true); return; }
-    // K-7 (needs you, app-wide): stays until closed, outlined Dismiss left, its own button filled right (`?toast=k7:<id>`).
+    // Needs you, app-wide: stays until closed (`?toast=k7:<id>`).
     const heads = which?.startsWith('k7:') ? NOTICE_CATALOGUE.find((n) => n.id === which.slice(3)) : undefined;
     if (heads) { announce(heads.text, { action: heads.button ? { label: heads.button, onClick: () => {} } : undefined, untilClosed: true }); setShown(true); return; }
     const listed = which?.startsWith('n:') ? NOTICE_CATALOGUE.find((n) => n.id === which.slice(2)) : undefined;
-    // A notice that now lives in the chat's strip is raised there (the practice chat `wb-1`), exactly as the real code raises it;
-    // one that stays floating keeps announce(), and one that stays until closed shows with its button.
+    // A strip notice is raised in chat `wb-1`, as the real code does; others go through announce().
     if (listed?.strip) {
       showChatNotice('wb-1', {
         key: listed.id, text: listed.text, tone: listed.strip.tone, leave: listed.strip.leave,
@@ -65,14 +61,13 @@ export default function ToastPractice() {
     } else if (listed?.untilClosed) announce(listed.text, { action: listed.button ? { label: listed.button, onClick: () => {} } : undefined, untilClosed: true });
     else if (listed) announce(listed.text, { durationMs: 60_000, action: listed.button ? { label: listed.button, onClick: () => {} } : undefined });
     else if (which === 'turned-off') announcePluginTurnedOff(60_000);
-    else if (which === 'none') { /* the same screen with no notice: the "Before" picture for card #216 */ }
-    else if (which === 'settings-repaired') announceSettingsRepaired('/home/me/.claude/settings.json.corrupt-2026-11-12T04-30-00-000Z', 60_000); // card #11 a
-    else if (which === 'action-failed') announceFailed('copy the path'); // card #134 round 4
-    else if (which === 'signed-out') announceSessionLost(() => {}, 60_000); // card #216
+    else if (which === 'none') { /* the same screen with no notice */ }
+    else if (which === 'settings-repaired') announceSettingsRepaired('/home/me/.claude/settings.json.corrupt-2026-11-12T04-30-00-000Z', 60_000);
+    else if (which === 'action-failed') announceFailed('copy the path');
+    else if (which === 'signed-out') announceSessionLost(() => {}, 60_000);
     else announce(which === 'password' ? savedPasswordRefusedNotice('Home PC') : LOST_SEND_NOTICE, { durationMs: 60_000 });
     setShown(true);
   });
-  // Escape closes the marker like any layer (shoot --check presses it).
   useEffect(() => {
     if (!shown) return undefined;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setShown(false); } };
@@ -80,7 +75,7 @@ export default function ToastPractice() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [shown]);
   if (!shown) return null;
-  // A small see-through square in the corner stands for the mark (the toast itself is drawn by App, which has no mark to give).
+  // A see-through corner square stands for the screen's mark (App draws the toast and has none to give).
   return (
     <div className="fixed left-0 top-0" style={{ width: 12, height: 12, zIndex: 100000 }} role="dialog" aria-label="Notice practice">
       <ScreenMark name="dev/toast" />

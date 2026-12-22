@@ -19,53 +19,43 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
   const { store, openrouterKey, activeScenario } = ctx;
   const { chatgptAccount, agyAccount } = accounts;
   const { localFitTight } = system;
-  // Custom providers (2026-10-20): saved keys and model lists for rows added
-  // through the fake Add provider form, so a row reads the way the real one
-  // will after a save + check. A key containing "fake" fails the check.
+  // Keys and model lists for rows added through Add provider. A key containing "fake" fails the check.
   const addedKeys = new Map<string, string>();
   const addedIds = new Set<string>();
   const added = (p: { id: string }) => addedIds.has(p.id);
-  // The real catalog's address rule (shared/endpoint-address.ts), so the fake matches the same way.
+  // The real address rule (shared/endpoint-address.ts).
   const sameAddress = sameEndpoint;
   let refreshes = 0;
   const providers: Ns<'providers'> = {
-    // WHY its own answer (final review M11): the catch-all answers [], which is not this channel's shape (a status, or null when no
-    // import has run). Nothing draws it yet; null is what a computer that never imported into Antigravity answers.
+    // The catch-all's `[]` is not this channel's shape (a status, or null).
     agySkillsStatus: async () => null,
-    // The ChatGPT row is keyless: `ready` IS "signed in", derived here so the
-    // picker, the Settings row and the runtime selector never disagree.
+    // The ChatGPT row is keyless: `ready` IS signed in.
     list: async () => store.getState().providers.map((p) => {
-      // `&&` so a scenario that turns every provider off (no-providers) still wins.
+      // `&&` so a scenario turning every provider off still wins.
       if (p.type === 'chatgpt') return { ...p, ready: p.ready && chatgptAccount.status.state === 'signed-in' };
       const pin = openrouterPin();
       if (p.type === 'openrouter' && (pin || openrouterKey.saved)) {
         const hasKey = openrouterKey.saved || pin !== 'none';
-        // The stored verdict (connection-trust §3.1) the real registry merges
-        // into this row. A key saved through the fake Connect dialog passed
-        // the fake check, so it reads verified.
+        // The stored verdict the registry merges in; a key saved through the fake dialog reads verified.
         const health = openrouterKey.saved ? openrouterHealth('verified') : pin ? openrouterHealth(pin) : undefined;
         return { ...p, hasKey, ready: p.ready && hasKey, ...(health ? { health } : {}) };
       }
-      // A row added through Add provider: enabled, keyed, and what the real
-      // registry will say about its model list (custom-providers U5) — a listed
-      // service's count from the catalog, or a list the endpoint gave itself.
+      // A row added through Add provider: enabled, keyed, with its model-list status.
       if (added(p)) {
         const key = addedKeys.get(p.id);
         const svc = servicesFixture().find((s) => p.baseUrl && sameAddress(s.baseUrl, p.baseUrl));
         const models = svc ? { count: svc.modelCount, source: 'catalog' as const }
           : key && !key.includes('fake') ? { count: 3, source: 'endpoint' as const } : undefined;
-        // The saved check (spec: every provider's Test result is stored, like OpenRouter's),
-        // so a refused key still reads refused after Settings is closed and reopened.
+        // The saved check, so a refused key still reads refused after reopening Settings.
         const health = key === undefined ? undefined
           : { verdict: key.includes('fake') ? 'rejected' as const : 'verified' as const, checkedAt: Date.now() - 60_000 };
         return { ...p, enabled: (p as any).enabled !== false, hasKey: key !== undefined, ...(models ? { models } : {}), ...(health ? { health } : {}) };
       }
       return p;
     }),
-    // What main answers (agy/manager.ts refreshUsage): a reading while signed in, else what it holds (none here).
-    // WHY written out: the catch-all would answer [] — no reading at all.
+    // A reading while signed in; the catch-all's `[]` would be no reading at all.
     refreshAgyUsage: async () => (agyAccount.status.state === 'signed-in' ? agyUsageFixture() : null),
-    // The real reply carries Antigravity's own rows after the others (main/agy/catalog-rows.ts); a few fake ones keep the picker's rows drawable here.
+    // A few fake Antigravity rows after the others, as the real reply.
     catalog: async () => [...store.getState().catalog, ...WORKBENCH_AGY_ROWS],
     upsert: async (config: any) => {
       if (store.refuseWrites) throw new Error('refused');
@@ -73,8 +63,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       addedIds.add(id);
       store.setState((s) => {
         const others = s.providers.filter((p) => p.id !== id);
-        // Inception's real models (models.dev, 2026-10-20), so a just-added
-        // Inception provider's models show in the picker like any others (U8).
+        // So a just-added Inception provider's models show in the picker.
         const inception = config.baseUrl && sameAddress(config.baseUrl, 'https://api.inceptionlabs.ai/v1')
           && !s.catalog.some((c) => c.providerId === id)
           ? ['Mercury 3', 'Mercury 2.5', 'Mercury 2', 'Mercury Edit 2'].map((label) => ({ id: label.toLowerCase().replace(/ /g, '-'), providerId: id, label }))
@@ -89,11 +78,9 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       store.setState((s) => ({ ...s, providers: s.providers.filter((p) => p.id !== id) }));
       return true;
     },
-    // MOCK_ONLY (custom-providers): the services Add provider searches by name.
+    // The services Add provider searches.
     services: async () => servicesFixture(),
-    // MOCK_ONLY (custom-providers): Refresh model list. The first refresh adds
-    // Mercury 3 — the model that started this feature — so the picker shows a
-    // search going from "no results" to found. `?refresh=fail` reports
+    // The first refresh adds Mercury 3, so a search goes from no results to found. `?refresh=fail` reports
     // OpenRouter unreachable; `?stall=providers.refreshCatalog` holds it.
     refreshCatalog: async () => {
       if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('refresh') === 'fail') {
@@ -105,9 +92,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       store.setState((s) => ({ ...s, catalog: [...s.catalog, { id: 'inception/mercury-3', providerId: 'pv-openrouter', label: 'Inception: Mercury 3' }] }));
       return { added: 1, failed: [] };
     },
-    // The real Test asks OpenRouter about the key (§3.2). The fake: a candidate
-    // key containing "fake" is refused; the saved key answers per `?openrouter=`.
-    // A row added through Add provider answers from the key it was saved with.
+    // The fake Test: a candidate key containing "fake" is refused; the saved key answers per `?openrouter=`.
     test: async (id: string, key?: string) => {
       const added = addedKeys.get(id);
       if (key === undefined && added !== undefined) {
@@ -128,32 +113,21 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       return true;
     },
   };
-  // One fixture per row state, so a design review sees all three at once.
-  // Byte counts are Destin's real 2026-08-26 interruption — a four-file split
-  // GGUF stranded at part 3 — so the sheets show realistic numbers rather than
-  // round ones that hide formatting bugs. NOTE the app's gb() divides by 1024^3:
-  // 79_674_559_677 renders as 74.2 GB, 121_334_654_784 as 113.0 GB.
-  // Q-2: per-model settings the panel reads and writes during a workbench session.
-  // The STORED record, not just the four editable settings: `models:settings`
-  // answers with what main holds for a model, which also carries the dismissed
-  // memory warning, whether a save is still waiting for the current reply, and
-  // why the model last failed to load. Typed as the narrower shape, the fake
-  // could not produce the states the dialog now draws.
+  // One fixture per row state, with uneven byte counts to expose formatting bugs (gb() divides by 1024^3).
+  // Per-model settings as main STORES them: the four editable ones plus the dismissed memory warning, pending
+  // apply and last load error.
   const DEFAULT_MODEL_SETTINGS: StoredModelSettings = {
     contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '', memoryWarningDismissed: null,
   };
   const modelSettings: Record<string, StoredModelSettings> = {
-    // One model that failed to load, so the red card in its Settings dialog is
-    // reachable in the workbench. The text is a real llama-server line, not a
-    // paraphrase — the dialog quotes whatever main hands it, and reviewing that
-    // card against invented prose would review the wrong thing.
+    // One failed load, with a real llama-server line, so the dialog's red card is reachable.
     'Qwen3.5-9B-Q8_0': {
       contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '--tempp 0.6',
       memoryWarningDismissed: null,
       lastLoadError: "error: option '--tempp' not recognized in preset 'Qwen3.5-9B-Q8_0'",
     },
   };
-  // Card #333: the folders the fake machine reads models from (the app's own, then any added).
+  // The folders the fake machine reads models from.
   const workbenchFolders: ModelFolderInfo[] = [
     { path: '~/.youcoded/models', name: 'This computer', builtIn: true, connected: true, modelCount: 2, isDownloadTarget: true },
   ];
@@ -173,8 +147,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       totalSizeBytes: 121_334_654_784, repo: 'unsloth/Qwen3.8-Flash-Next-GGUF',
     },
     {
-      // S-3: a vision-capable family downloaded before the app fetched projectors —
-      // the row offers "Add vision (0.9 GB)".
+      // A vision-capable family without its projector: offers "Add vision (0.9 GB)".
       id: 'gemma-4-E2B-it-Q8_0',
       sizeBytes: 5_048_350_848,
       quant: 'Q8_0', quantDescription: 'Highest quality quantization — near-original output',
@@ -183,7 +156,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       vision: 'available', visionBytes: 985_654_080,
     },
     {
-      // S-3: model + projector already in their own folder — the row wears "Sees images".
+      // Model plus projector: "Sees images".
       id: 'gemma-4-12b-it-UD-Q4_K_XL',
       sizeBytes: 7_900_000_000,
       quant: 'UD-Q4_K_XL', quantDescription: 'Balanced quality and size — recommended',
@@ -199,47 +172,39 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       totalSizeBytes: null, repo: null,
     },
   ];
-  // A fake progress stream so the MID-RESUME state (spec §4) can be photographed:
-  // Resume emits a 'downloading' event at ~70% and then creeps, never finishing.
+  // A download stuck creeping at ~70%, so the mid-resume state can be photographed.
   const progressListeners = new Set<(p: DownloadProgress) => void>();
   const emitProgress = (p: DownloadProgress) => { for (const cb of progressListeners) cb(p); };
   let fakeTimer: ReturnType<typeof setInterval> | null = null;
   let lastReceived = 0;
   const models: Ns<'models'> = {
-    // RuntimeBinding.tsx only calls this for the local-engine provider. The
-    // verdict union is checked by the compiler — useIpc.ts:329.
     memoryCheck: async (modelId: string) => (modelId.includes('14b')
       ? {
-        // S-2 phrasing: the two numbers the verdict is made of, not a bare adjective.
         verdict: 'tight' as const,
-        // Two short lines is the whole budget (round-3 P-18): the numbers, then the consequence.
+        // Two short lines is the budget: the numbers, then the consequence.
         headline: '9.5 GB model + 15.6 GB for 128k context, with 8.9 GB already loaded.',
         detail: 'It should still run, just slower.',
       }
       : { verdict: 'ok' as const, headline: '', detail: '' }),
 
     installed: async () => LOCAL_MODELS,
-    // Two recommended cards so the redesigned size line (S-2) and the vision line
-    // (Q-3) can be photographed: one text-only model, one that sees images.
+    // One text-only and one vision card.
     curated: async () => [
       { id: 'qwen35-4b', label: 'Qwen3.5 4B', tier: 'small', hfRepo: 'unsloth/Qwen3.5-4B-GGUF', quantDefault: 'UD-Q4_K_XL', notes: 'Fast all-rounder for chat and quick questions.' },
       { id: 'gemma4-e4b', label: 'Gemma 4 E4B', tier: 'small', hfRepo: 'unsloth/gemma-4-E4B-it-GGUF', quantDefault: 'UD-Q4_K_XL', notes: 'Strong small model from Google — sees images.' },
     ],
     quants: async (repo: string) => {
       const vision = /gemma/i.test(repo) ? 985_654_080 : null;
-      // Breakdown numbers follow the real formula (layers × kv-heads × head size × 2 bytes ×
-      // context) for a 4B-class model at the engine's 32k default, so the label reads true.
+      // Breakdown numbers follow the real formula for a 4B model at 32k context.
       const ctx = 32_768;
       const row = (quant: string, description: string, modelBytes: number, fit: 'fits' | 'tight' | 'too-large', label: string) => ({
         quant, description, files: [`${quant}.gguf`], totalSizeBytes: modelBytes, sha256ByFile: {}, visionBytes: vision,
         fit: { fit, label, breakdown: {
           modelBytes, contextBytes: 1_744_830_464, contextLength: ctx,
           ...(vision ? { visionBytes: vision } : {}),
-          // Main attaches this to EVERY non-fits verdict (R8). Without it the
-          // fake's "tight" row draws a bubble the real app never draws.
+          // Main attaches this to every non-fits verdict.
           ...(fit === 'fits' ? {} : { advice: "Lower this model's context length in its Settings to shrink this." }),
-          // The machine-side numbers the fit pill's bubble shows: a 32 GB laptop
-          // with an 8 GB graphics card. `why` mirrors main's wording per tier.
+          // A 32 GB laptop with an 8 GB card; `why` mirrors main's wording per tier.
           memory: {
             needBytes: modelBytes + (vision ?? 0) + 1_744_830_464 + 536_870_912,
             gpuBytes: 8_589_934_592, freeNowBytes: 21_474_836_480, loadedBytes: 0,
@@ -253,13 +218,10 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
         } },
       });
       const f16 = row('F16', 'Full precision — largest, slowest', 8_050_000_000, 'tight', 'Will be tight — close other apps first');
-      // Main sets this whenever it could not fully read a model's header, and
-      // the bubble then says "up to" instead of stating a ceiling as a reading
-      // (R1-25). One row carries it so the wording can be reviewed on screen.
+      // Set when main could not fully read a header: the bubble says "up to".
       (f16.fit.breakdown as Record<string, unknown>).contextBytesIsUpperBound = true;
       return [
-        // `?localFit=tight` (first-run local models): a small computer, where the
-        // recommended quant is tight — the verdict the Local models row colours.
+        // `?localFit=tight`: a small computer.
         localFitTight
           ? row('UD-Q4_K_XL', 'Balanced quality and size — recommended', 2_580_000_000, 'tight', 'Will be tight — close other apps first')
           : row('UD-Q4_K_XL', 'Balanced quality and size — recommended', 2_580_000_000, 'fits', 'Runs fast — fits on your GPU'),
@@ -269,39 +231,23 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
     },
     search: async () => [],
     download: async () => ({ downloadId: 'wb-download-1' }),
-    // S-1 (round 2): main only offers a switch it has pre-checked, so the fake succeeds —
-    // the engine now reports the new build; the device-check refusal stays a real error
-    // path in main but is no longer a featured workbench state (round-1 P-3).
+    // Main only offers a switch it pre-checked, so the fake succeeds.
     setBackend: async (backend: string) => {
       currentBackend = backend as typeof currentBackend;
       return engineStatus();
     },
-    // Q-2: per-model settings, held in memory for the session.
     settings: async (modelId: string) => ({ ...(modelSettings[modelId] ?? DEFAULT_MODEL_SETTINGS) }),
     setSettings: async (modelId: string, patch: ModelSettingsWrite) => {
       const { dismissMemoryWarning, ...fields } = patch;
       const before = modelSettings[modelId] ?? DEFAULT_MODEL_SETTINGS;
-      // The fake stamps the record the way main does, so the workbench shows a
-      // dismissal that survives re-opening the picker. The context length it
-      // records is this model's own setting, falling back to the engine-wide
-      // 32k the fake status reports.
+      // Stamped as main does, so a dismissal survives reopening the picker.
       const memoryWarningDismissed = dismissMemoryWarning === undefined
         ? before.memoryWarningDismissed
         : dismissMemoryWarning
           ? { at: Date.now(), contextLength: fields.contextLength ?? before.contextLength ?? 32_768 }
           : null;
-      // WHY both halves (merge of T20 and T23, 2026-09-06): T20 taught the fake to
-      // stamp the dismissal, T23 taught it to hold `pendingApply` for four seconds.
-      // Neither task saw the other's edit, so keeping only one would silently drop a
-      // state the workbench is the only place to review. The VALUE saves at once, the
-      // engine picks it up later, and `pendingApply` says so until it does — without
-      // the timer the workbench would show "Applies after the current reply" arriving
-      // and never clearing, which is the exact staleness the dialog's poll fixes.
-      // Only a setting the ENGINE reads can be pending: main stamps `pendingApply`
-      // for the four fields it has to restart a model for, never for the dismissed
-      // memory warning, which is the app's own bookkeeping. A fake that stamped it
-      // for both would show "Applies after the current reply" on a tick that applies
-      // instantly — reviewing a state the real app never produces.
+      // The value saves at once and `pendingApply` holds until the engine picks it up, only for settings that
+      // need a model restart (never the dismissed warning). The timer clears it.
       const enginePending = Object.keys(fields).length > 0;
       modelSettings[modelId] = { ...before, ...fields, memoryWarningDismissed };
       if (enginePending) {
@@ -313,14 +259,13 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       }
       return { ...modelSettings[modelId] };
     },
-    // S-3: after a moment the model "has" its vision file.
     addVision: async (modelId: string) => {
       const m = LOCAL_MODELS.find((x) => x.id === modelId);
       if (m) setTimeout(() => { m.vision = 'ready'; }, 800);
       return { downloadId: 'wb-vision-1' };
     },
     delete: async (_id?: string, _shownFiles?: string[]) => true,
-    // Card #333: model folders. Held in memory so the workbench can add, remove and choose the download one.
+    // Model folders, in memory.
     folders: async (_probe?: boolean) => workbenchFolders.map((f) => ({ ...f })),
     addFolder: async (path: string) => {
       if (!workbenchFolders.some((f) => f.path === path)) {
@@ -362,10 +307,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
     downloadCancel: async (downloadId: string) => {
       if (fakeTimer) { clearInterval(fakeTimer); fakeTimer = null; }
       const m = LOCAL_MODELS[1];
-      // Pausing banks the bytes fetched so far — the real models:installed
-      // re-reads the directory, so the row must come back at where it STOPPED,
-      // not at where it started. Without this the demo pauses at 73% and the
-      // row snaps back to 66%, which is the opposite of what resume promises.
+      // Pause banks the bytes so the row comes back where it stopped.
       m.sizeBytes = Math.max(m.sizeBytes, lastReceived);
       emitProgress({
         downloadId, repo: m.repo ?? '', quant: m.quant ?? '', state: 'cancelled',
@@ -373,9 +315,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       });
       return true;
     },
-    // `?localApps=found` (first-run local models, 2026-09-14): two model apps
-    // already running, so the connect screen can be seen with results. Every
-    // other load keeps the empty answer the Local Models panel was shot with.
+    // `?localApps=found`: two model apps already running.
     detectEndpoints: async () => (typeof location !== 'undefined' && new URLSearchParams(location.search).get('localApps') === 'found'
       ? [
         { kind: 'ollama' as const, label: 'Ollama (local)', baseUrl: 'http://localhost:11434/v1', modelCount: 3, alreadyAdded: false },
@@ -383,41 +323,23 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       ]
       : []),
   };
-  // The local llama.cpp engine card (EngineCard.tsx). Without a hand-written
-  // status the catch-all's truthy `[]` reached the card with no fields, and it
-  // rendered "Installed undefined · undefined" — which the landing-page loop
-  // for the builders row (row8) filmed verbatim on 2026-08-27. Shape:
-  // shared/engine-types.ts EngineStatus.
-  // Local-engine upgrades (2026-09-05): the `stress` scenario shows the engine RUNNING on an
-  // AMD laptop with a ROCm switch on offer — the states the design deck photographs. Every
-  // other scenario keeps the quiet stopped card the landing-page loop (row8) films.
+  // Engine status (shared/engine-types.ts); the catch-all's `[]` renders "undefined · undefined". `stress` shows
+  // it running with a ROCm switch offered; other scenarios show it stopped.
   let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
-  // An engine-wide change that is saved but has not reached the engine yet, and
-  // whether a reply is what it is waiting for. Set by setConfig below so the
-  // card's two wordings can both be seen; cleared on a timer the way main's
-  // bounded wait clears them.
+  // A change saved but not yet applied, and whether it waits on a reply.
   let configApplyPending = false;
-  // The REAL failure text when applying a saved engine setting goes wrong. The
-  // card is the only place that failure can be reported — the channel answered
-  // "saved" long before the apply ran — so it needs to be reviewable. Under
-  // `refused` a switch fails to apply instead of landing.
+  // The real apply failure text; the card is the only place it can show. `refused` fails a switch.
   let configApplyError: string | null = null;
   const statusListeners = new Set<(s: unknown) => void>();
-  // The settings-are-off message has TWO shapes and they look nothing alike: an
-  // amber box quoting the machine, and a grey block with two buttons and no
-  // quote. `?scenario=refused&reason=none` picks the second, the same way this
-  // shim already reads `?arcade=`, `?remote=` and `?firstRun=` — a sub-state
-  // switch, not a whole extra scenario.
+  // Settings-are-off has two shapes: `?scenario=refused&reason=none` picks the one with buttons and no quote.
   const settingsOffReason = typeof location === 'undefined'
     ? null
     : new URLSearchParams(location.search).get('reason');
   const engineStatus = () => ({
     installed: true, installedVersion: 'b10665', pinnedVersion: 'b10665', backend: currentBackend,
-    // `refused` runs too — it is the degraded scenario, and the state T23 made
-    // visible (an engine running WITHOUT each model's own settings) only exists
-    // on a RUNNING engine.
+    // `refused` runs too: "running without model settings" only exists on a running engine.
     state: (activeScenario === 'stress' || activeScenario === 'refused' ? 'running' : 'stopped') as 'running' | 'stopped',
     cacheDir: '/home/you/.cache/llama.cpp', contextSize: 32768, port: 8080,
     deviceName: 'AMD Radeon 8060S Graphics',
@@ -426,22 +348,14 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
     backendOptions: currentBackend === 'rocm' ? [] : [{ backend: 'rocm' as const, label: 'Try ROCm (AMD) \u2014 usually slower in real use', state: 'needs-prereqs' as const }],
     speed: { ...speed },
     configApplyPending,
-    // `stress` is the scenario with a model loaded and a reply just measured, so
-    // it is the one where a queued change really is waiting on a reply; anywhere
-    // else the machine is idle and the card says "Applying now…" instead.
+    // `stress` has a reply just measured, so a queued change waits on it; elsewhere it is "Applying now…".
     configApplyWaitingForReply: configApplyPending && activeScenario === 'stress',
     configApplyError,
-    // `refused` is the workbench's degraded scenario, so it is where the engine
-    // runs WITHOUT the file holding each model's own settings — the one state
-    // that was invisible before T23. Everywhere else the settings are in force;
-    // a stopped engine reports nothing at all, which is what stops the card
-    // claiming anything about a run that has not happened.
+    // `refused` runs without the per-model settings file; a stopped engine reports nothing.
     ...(activeScenario === 'refused'
       ? {
         modelSettingsInForce: false,
-        // `reason=none` is the case where nothing legible came back: the card
-        // must then stay non-committal and offer Report bug / Diagnose with
-        // Claude rather than invent a cause.
+        // With nothing legible the card stays non-committal (Report bug / Diagnose), never a guessed cause.
         modelSettingsError: settingsOffReason === 'none'
           ? null
           : "EACCES: permission denied, open '/home/you/.youcoded/engine/models.ini'",
@@ -456,8 +370,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
     install: async () => undefined,
     restart: async () => undefined,
     setContext: async () => undefined,
-    // Q-1: first check says what is missing (with this machine's command); "Check again"
-    // reports it present, so the flow can be walked end to end in the workbench.
+    // The first check reports what is missing; "Check again" reports it present.
     prereqs: async (backend: string) => {
       prereqChecks += 1;
       return {
@@ -467,22 +380,15 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
         explainer: 'The ROCm engine loads AMD\u2019s ROCm libraries from this computer, and they are not installed yet.',
       };
     },
-    // The workbench has no main process and so no PTY — hand back a fixture id
-    // so the caller's shape matches the real channel's { sessionId }.
+    // No PTY: a fixture id in the real { sessionId } shape.
     runInTerminal: async () => ({ sessionId: 'shell-mock' }),
-    // Real since 2026-09-05 (engine:set-config). The fake keeps the workbench
-    // switches live without a main process; the real channel writes config.json
-    // and applies the change once no reply is streaming.
+    // The real channel writes config.json and applies once no reply is streaming.
     setConfig: async (patch: { contextSize?: number; speed?: Partial<typeof speed> }) => {
       if (patch?.speed) speed = { ...speed, ...patch.speed };
-      // Mirrors main: the value saves at once and the ENGINE picks it up later,
-      // so the card's saved-but-not-applied line appears and then goes away.
       configApplyPending = true;
       configApplyError = null;
       setTimeout(() => {
         configApplyPending = false;
-        // Under the degraded scenario the apply FAILS, which is the only way to
-        // see the line that carries its real message.
         configApplyError = activeScenario === 'refused'
           ? "EACCES: permission denied, open '/home/you/.youcoded/engine/models.ini'"
           : null;
@@ -491,9 +397,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       return engineStatus();
     },
     onInstallProgress: () => () => {},
-    // A REAL registrar now, not a no-op: the card learns that a queued change
-    // landed only from a status push, so a stubbed-out subscription would leave
-    // the workbench showing the pending line for ever.
+    // A real registrar: the card learns a queued change landed only from a status push.
     onStatusChanged: (cb: (s: unknown) => void) => {
       statusListeners.add(cb);
       return () => { statusListeners.delete(cb); };
