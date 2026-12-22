@@ -10,7 +10,7 @@ import type { ExplainerSection } from '../SettingsExplainer';
 import {
   ClaudeCodeBlock, ChatGptBlock, OpenRouterBlock, LocalModelsBlock, SearchProvidersBlock,
   LOCAL_MODELS_INFO,
-} from '../ModelProvidersPopup';
+} from '../ModelProviderBlocks';
 import { AntigravityBlock } from '../AntigravityBlock';
 import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';

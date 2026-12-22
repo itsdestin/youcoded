@@ -12,8 +12,7 @@ import {
   SectionLabel,
   SettingRow,
 } from './ui';
-import { BugReportPopup } from './development/BugReportPopup';
-import type { ReportContext } from './development/ReportDesign';
+import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import {
   describeRule,
   broadNote,

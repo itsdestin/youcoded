@@ -4,7 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { lastUsedText } from './remote/last-used';
 import { DEVICE_EXPIRY_DAYS } from '../../shared/remote-close-codes';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
-import type { ReportContext } from './development/ReportDesign';
+import type { ReportContext } from './development/BugReportPopup';
 import { useScreenOpen } from '../shoot-mode';
 import { Button, CARD_LEVEL_1, CloseButton, InputGroup, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip } from './ui';
 import { Toggle } from './settings-toggle';

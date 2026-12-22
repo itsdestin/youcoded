@@ -24,8 +24,7 @@ import ShortcutsPopup from './ShortcutsPopup';
 import AboutPopup from './AboutPopup';
 import { DonateConfirm } from './DonateConfirm';
 import { HelpPopup } from './HelpPopup';
-import { BugReportPopup } from './development/BugReportPopup';
-import type { ReportContext } from './development/ReportDesign';
+import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import { ContributePopup } from './development/ContributePopup';
 import { SettingRow } from './ui';
 

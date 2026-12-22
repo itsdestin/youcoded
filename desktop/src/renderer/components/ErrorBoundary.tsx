@@ -1,7 +1,6 @@
 import React from 'react';
 import { ErrorState } from './ui';
-import { BugReportPopup } from './development/BugReportPopup';
-import type { ReportContext } from './development/ReportDesign';
+import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 
 interface Props {
   /** Label shown in the fallback UI so users know which panel failed */

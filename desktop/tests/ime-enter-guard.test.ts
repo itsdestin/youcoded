@@ -8,7 +8,7 @@ const base = path.join(__dirname, '../src/renderer/components');
 const files = [
   'PlanApprovalCard.tsx', 'specialists/SpecialistActions.tsx', 'SessionDrawer.tsx',
   'project-view/ProjectHero.tsx', 'HandlePrompt.tsx', 'ImportProjectModal.tsx',
-  'ProvidersSection.tsx', 'ModelProvidersPopup.tsx', 'LocalModelsSection.tsx', 'EngineCard.tsx',
+  'ProvidersSection.tsx', 'ModelProviderBlocks.tsx', 'LocalModelsSection.tsx', 'EngineCard.tsx',
 ];
 describe('IME Enter guard', () => {
   for (const f of files) {

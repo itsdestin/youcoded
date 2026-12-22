@@ -4,7 +4,7 @@
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
-import { SearchProvidersBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { SearchProvidersBlock } from '../src/renderer/components/ModelProviderBlocks';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
