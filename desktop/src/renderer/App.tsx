@@ -1,6 +1,12 @@
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { nativeModelChangedHandler } from './state/session-model-update';
 import { useSessionRegistry } from './hooks/useSessionRegistry';
+import { useGuideTour } from './hooks/useGuideTour';
+import { usePhoneFirstScreen } from './hooks/usePhoneFirstScreen';
+import { useQuitPrompt } from './hooks/useQuitPrompt';
+import { useChatViewKeys } from './hooks/useChatViewKeys';
+import { usePermissionCycling } from './hooks/usePermissionCycling';
+import { useSessionStatuses } from './hooks/useSessionStatuses';
 import { useAppPlaces } from './hooks/useAppPlaces';
 import { useSettingsBadges } from './hooks/useSettingsBadges';
 import { useModelSwitching } from './hooks/useModelSwitching';
@@ -420,12 +426,13 @@ function AppInner() {
   useEffect(() => () => pendingRef.current?.dispose(), []);
   const headerRef = useRef<HTMLDivElement>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
+  const places = useAppPlaces();
   const {
     settingsOpen, setSettingsOpen, closeSettings, syncAutoOpen, setSyncAutoOpen, providersAutoOpen, setProvidersAutoOpen,
     specialistsAutoOpen, setSpecialistsAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
     setMarketplaceInitialType, marketplaceInitialDetailId, setMarketplaceInitialDetailId, openMarketplace,
     openMarketplaceDetail, clearMarketplaceInitialDetail,
-  } = useAppPlaces();
+  } = places;
   const screensReady = useScreensReady();
   useEffect(() => {
     // The computer and the Android app read these screens from disk: at once. A phone browser waits for its conversation
@@ -734,127 +741,11 @@ function AppInner() {
   // Ends a compaction spinner this screen raised itself (hooks/useCompactionWatchdog.ts); the computer ends the ones it raised.
   useCompactionWatchdog(chatStore, dispatch);
 
-  // Attention-reporter ref declared up here so hooks-order stays deterministic;
-  // the useEffect that writes to it lives AFTER sessionStatuses is computed
-  // (search for "Attention reporter effect" below).
-  const lastAttentionReportedRef = useRef<Map<string, { attentionState: AttentionState; awaitingApproval: boolean; status: SessionStatusColor }>>(new Map());
-
   const { gameState, gameDispatch, activeDrawerOpen, browserPaneOpen, lobby, game, gameConnection, chessConnection } =
     useGames({ sessionId, isLeader, artifactState, dispatchArtifact });
 
-  // Tranche 1: sessionStatuses now derives from the cached selector — AppInner
-  // re-renders only when a triple changes, not on every dispatch (see
-  // useSessionAttention). sessionStatuses keeps its old shape for HeaderBar.
-  // The computer's own word on every conversation (card #232): is a finished reply unseen, is something still running, when was the last message.
-  const sessionSummaries = useSessionSummaries();
-  const sessionAttention = useSessionAttention(sessions, sessionSummaries);
-  // ONE subscription for every chat's failure dot (waiting-notice T2): the set is replaced only when a failure is raised or seen.
-  const unseenFailureIds = useSyncExternalStore(subscribeUnseenFailures, getUnseenFailureIds, getUnseenFailureIds);
-  const attentionSummary = useAttentionSummary();
-  // WHY (one-core R5-3): a phone watches only the conversation on its screen and a few it looked at lately, so every other
-  // conversation's dot (and the attention sound, which reads the dots) comes from the computer's per-session summary, not from events
-  // this screen no longer receives. Null on the computer's own windows, which draw the rest of a dot from the events they get.
-  const phoneSummaries = useOlderComputerReady(isRemoteMode() ? sessionSummaries : null, sessionId);
-  // A phone learns a session has STARTED from the computer's summary too (one-core sync-fix2): the first-hook event and the "initialized" broadcast reach only a phone that was
-  // connected and watching at that moment, and the list/created announcements carry the flag only as of when they were sent.
-  useEffect(() => {
-    if (!phoneSummaries) return;
-    registry.dispatch({ type: 'started', ids: startedFromSummaries(phoneSummaries, registry.get().started) });
-  }, [phoneSummaries]);
-  const sessionStatuses = useStableStatuses(useMemo(() => {
-    const m = new Map<string, SessionStatusColor>();
-    for (const [id, info] of sessionAttention) m.set(id, info.status);
-    // WHY (2026-09-07, Destin: "status lights properly displayed across
-    // windows"): a peer-window session has no transcript events in this
-    // renderer at all, so nothing here can derive its colour locally — the
-    // switcher's "sessions in other windows" rows read gray/Inactive whatever
-    // the truth. Two cross-window feeds can answer, and they are NOT
-    // equivalent:
-    //   1. attentionSummary — main's merge of every window's own derived dot
-    //      colour, pushed ~100ms after any change. Carries the colour itself,
-    //      green and blue included. Authoritative; the buddy pill already uses it.
-    //   2. statusData.attentionMap — "needs attention" STATES on the 10s status
-    //      push. Can only ever say red or amber, and is up to 10s stale, but it
-    //      survives places the summary doesn't run (remote browsers, and the
-    //      instant before this window's first summary arrives).
-    // So: summary first, attentionMap as the fallback. A session THIS window
-    // owns always keeps its local derivation. Precedence lives in the pure
-    // mergePeerSessionStatuses so it can be pinned by tests.
-    const merged = mergePeerSessionStatuses({
-      base: m,
-      localSessionIds: new Set<string>(sessions.map((s: any) => s.id)),
-      windowDirectory,
-      summaryPerSession: attentionSummary.perSession,
-      attentionMap: statusData.attentionMap,
-    });
-    const withSummaries = mergeSummaryStatuses({ base: merged, sessionIds: sessions.map((s: any) => s.id), summaries: phoneSummaries });
-    // WHY its own step AFTER both merges (review 2, B1): mergeSummaryStatuses hands back its input untouched when `summaries`
-    // is null (always so on the computer's own window), so a dot added before it would be skipped there. A failure the person
-    // has not seen is red whatever the chat's own colour is.
-    return withFailureDots(withSummaries, unseenFailureIds);
-  }, [sessionAttention, attentionSummary, sessions, windowDirectory, statusData.attentionMap, phoneSummaries, unseenFailureIds]));
-
-  // Play the 'attention' sound when any session transitions to red (awaiting approval). WHY once per burst on a phone: a reconnect
-  // can report many already-waiting sessions at once; see useAttentionSound. The computer's windows are unchanged.
-  useAttentionSound(sessions, sessionStatuses, !!phoneSummaries);
-  // The 'ready' sound: the computer says when (card #232, main/reply-attention.ts): once per burst, never for a reply being watched as it
-  // lands, and to one window only.
-  useEffect(() => window.claude.on.attentionChime?.(() => playSound('ready')), []);
-
-  // Attention reporter effect: pushes per-session attention state + the
-  // derived dot color to main whenever sessionAttention changes. Main
-  // aggregates across all windows and broadcasts
-  // session:attention-summary so buddy surfaces can render the same dots.
-  //
-  // A ref-based diff ensures we only report when state actually changes —
-  // the selector already collapses no-op dispatches, and we compare the
-  // derived triple before sending as a second guard. Session removal sends
-  // { clear: true } so main drops stale entries.
-  //
-  // Tranche 1: the triple (attentionState, awaitingApproval, status) now
-  // comes from the useSessionAttention selector rather than being re-derived
-  // here from chatStateMap + sessionStatuses.
-  //
-  // Stays a REACT EFFECT (not a store subscription) and is declared here (not
-  // where the ref is) because it must observe the post-render selector output
-  // — running it before sessionAttention is computed would read `undefined`.
-  //
-  // WHY (2026-09-07) this reports only sessions THIS window owns: sessionAttention
-  // also holds placeholder entries for peer-window sessions (App dispatches
-  // ATTENTION_STATE_CHANGED for every id in the 10s attentionMap, whoever owns
-  // it), and those placeholders can only ever derive gray/red/amber — they have
-  // no transcript, so they never know "green". Main's aggregate is keyed by
-  // session id across all windows, last report wins, so reporting them let a
-  // non-owner's stale gray overwrite the owner's green in the very feed the
-  // switcher now reads. One session, one reporter: its owner.
-  useEffect(() => {
-    const prev = lastAttentionReportedRef.current;
-    const currentIds = new Set<string>();
-    for (const s of sessions) {
-      const sid = s.id;
-      const info = sessionAttention.get(sid);
-      if (!info) continue;
-      currentIds.add(sid);
-      // Thread the same dot color the main switcher renders for this
-      // session so the buddy pill's dot is visually identical.
-      const next = { attentionState: info.attentionState, awaitingApproval: info.awaitingApproval, status: info.status };
-      const last = prev.get(sid);
-      if (!last
-        || last.attentionState !== next.attentionState
-        || last.awaitingApproval !== next.awaitingApproval
-        || last.status !== next.status
-      ) {
-        window.claude.attention.report({ sessionId: sid, ...next });
-        prev.set(sid, next);
-      }
-    }
-    for (const sid of prev.keys()) {
-      if (!currentIds.has(sid)) {
-        window.claude.attention.report({ sessionId: sid, clear: true });
-        prev.delete(sid);
-      }
-    }
-  }, [sessionAttention, sessions]);
+  const { sessionSummaries, sessionStatuses } =
+    useSessionStatuses({ sessionId, sessions, registry, windowDirectory, attentionMap: statusData.attentionMap });
 
   // The buddy chat is showing one of this window's sessions: its red failure dot was looked at too. (Blue is the computer's to clear.)
   useEffect(() => window.claude?.buddy?.onSeenInBuddy?.((sid: string) => markFailureSeen(sid)), []);
@@ -2182,115 +2073,7 @@ function AppInner() {
     if (currentViewMode === 'chat') setBackToChatHint(false);
   }, [currentViewMode]);
 
-  const handleToggleView = useCallback(
-    (mode: ViewMode) => {
-      if (!sessionId) return;
-      // A shell session is terminal-only. The header hides its toggle, but Ctrl+`
-      // still lands here, so refuse rather than trust the callers.
-      // WHY Antigravity only (not hasNoPty): an Antigravity chat has no terminal pane at all (an xterm mounted for nothing), while a native chat's
-      // terminal view has always been reachable with Ctrl+` (SessionTerminal mounts it on first show). The header hides both toggles.
-      const toggled = registry.find(sessionId)?.provider;
-      if (toggled === 'shell' || toggled === 'antigravity' || pendingRef.current?.active?.tabId === sessionId) return;
-      registry.dispatch({ type: 'view', id: sessionId, view: mode });
-      // Batch 2 (§5): no broadcast. This screen's switch is this screen's own —
-      // the Android-only `switch-view` broadcast moved the desktop and every
-      // other phone along with it (contract R4).
-    },
-    [sessionId],
-  );
-
-  // Ctrl+` toggles between chat and terminal view
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === '`') {
-        e.preventDefault();
-        handleToggleView(currentViewMode === 'chat' ? 'terminal' : 'chat');
-      }
-    };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, [handleToggleView, currentViewMode]);
-
-  // ESC-passthrough: forward ESC to the active session's PTY when chat is
-  // focused and no overlay consumed the event. Single \x1b byte — Claude Code
-  // treats it as an interrupt. See
-  // docs/archive/specs/2026-04-21-esc-chat-passthrough-design.md and
-  // docs/PITFALLS.md -> "PTY Writes". Reactive state is read via a ref so the
-  // listener isn't re-registered on every sessionId/viewMode change.
-  const escPassthroughStateRef = useRef<{
-    activeSessionId: string;
-    viewMode: 'chat' | 'terminal';
-    // Widened for the 'shell' provider (2026-09-05). ESC into a shell session is
-    // correct — it reaches the PTY, which is what ESC does in any terminal.
-    provider: SessionProvider | undefined;
-  }>({ activeSessionId: '', viewMode: 'chat', provider: 'claude' });
-  escPassthroughStateRef.current = {
-    activeSessionId: sessionId ?? '',
-    viewMode: currentViewMode,
-    // Inlined (not currentSession, which is declared below) — this ref is
-    // assigned during render before currentSession exists.
-    provider: sessions.find((s) => s.id === sessionId)?.provider,
-  };
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      const s = escPassthroughStateRef.current;
-      const forward = shouldForwardEscToPty({
-        defaultPrevented: e.defaultPrevented,
-        viewMode: s.viewMode,
-        hasActiveSession: !!s.activeSessionId,
-      });
-      if (!forward) return;
-      // Native sessions have no PTY — interrupt the in-process harness stream
-      // directly. (native.interrupt is the provider-side equivalent of the ESC
-      // byte; a raw \x1b would go nowhere.)
-      // WHY a switch (was: native → interrupt, EVERYTHING ELSE → a Claude Escape): an Antigravity chat stops through
-      // `session/cancel` (slice 2), and a shell has no assistant turn — neither may be sent Claude's Escape.
-      switch (s.provider) {
-        case 'native': window.claude.native.interrupt(s.activeSessionId); return;
-        // WHY: Stop and popup dismissal keep the CLI's native Escape behavior, including running-tool cancellation.
-        case 'claude': case undefined: stopClaudeTurn(s.activeSessionId); return;
-        case 'shell': return; // the terminal view already forwards Escape to the shell itself
-        // WHY the Stop button's own function: agy can take seconds to act, and the button then shows that Stop was heard. No watch
-        // in an idle chat: there is nothing to show or to say about it.
-        case 'antigravity': {
-          const turn = turnWatchOf(chatStore, s.activeSessionId, s.provider);
-          stopTurn({ sessionId: s.activeSessionId, provider: s.provider, turn: turn.running() ? turn : null });
-          return;
-        }
-      }
-    };
-    // Bubble phase on purpose — EscCloseProvider owns capture phase, and we
-    // need to read e.defaultPrevented AFTER capture-phase overlay handlers run.
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, []);
-
-  // Ctrl+O toggles expand-all / collapse-all across every collapsible tool
-  // card, tool group, and agent section in the chat view. The hook module
-  // persists the current mode so child ToolCards that mount AFTER the
-  // shortcut fires (e.g. inside a tool group that just opened) read the mode
-  // via getInitialExpanded() and come up in the right state. Terminal view
-  // ignores the shortcut so the keystroke passes to the PTY.
-  const viewModeRef = useRef(currentViewMode);
-  viewModeRef.current = currentViewMode;
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.shiftKey || e.altKey) return;
-      if (e.key !== 'o' && e.key !== 'O') return;
-      if (viewModeRef.current !== 'chat') return;
-      e.preventDefault();
-      if (isInExpandAllMode()) {
-        broadcastCollapseAll();
-      } else {
-        broadcastExpandAll();
-      }
-    };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, []);
+  const { handleToggleView } = useChatViewKeys({ sessionId, sessions, registry, currentViewMode, pendingRef });
 
   // A past chat's tab stands in as the current chat for the screen around it (its folder, provider, name).
   // WHY the antigravity pick too (review fix): the chip and picker read `model`, so a family picked on an unopened
@@ -2361,120 +2144,8 @@ function AppInner() {
   // mode or the explicit 'unknown' sentinel, never a guess.
   const currentNativeMode: NativePermissionMode | 'unknown' = sessionId ? (nativePermissionModes.get(sessionId) ?? 'ask') : 'ask';
 
-  // Native permission chip: cycle ask → auto-edit → full-auto → ask via the
-  // Task 12 IPC (NOT a PTY Shift+Tab — native sessions have no PTY). The IPC
-  // returns the APPLIED mode, which is authoritative — state updates from the
-  // return value, not the optimistic `next` (no screen-scrape correction path).
-  // First-time warnings (Destin, 2026-09-10): the first time Skip permissions
-  // or Full auto is switched on, and the first session on a small model, a
-  // plain explainer with an "I understand" checkbox for the two dangerous
-  // ones. `gate(proceed)` runs proceed at once when already acknowledged.
-  // The session strip and the Resume browser carry their own gates; these
-  // three cover the welcome form and the status-bar chip.
-  const { gate: gateSkip, dialog: skipWarning } = useFirstTimeGate('skip-permissions');
-  const { gate: gateFullAuto, dialog: fullAutoWarning } = useFirstTimeGate('full-auto');
-  const { cycle: cycleAgyMode, gate: gateAgyAuto, dialog: agyAutoWarning } = useAgyModeCycle(sessionId);
-
-  const cycleNativePermission = useCallback(async () => {
-    if (!sessionId) return;
-    const cycle: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
-    // currentNativeMode may be 'unknown' — indexOf then legitimately returns -1,
-    // which wraps to index 0 below, so cycling from an unknown state starts fresh.
-    const idx = cycle.indexOf(currentNativeMode as NativePermissionMode);
-    const next = cycle[(idx + 1) % cycle.length];
-    const apply = async () => {
-    if (cycleNativeNow(sessionId, currentNativeMode, next)) return;   // R6-2: a phone draws the new mode at once (hooks/usePhoneSessionActions.ts)
-    try {
-      const applied = await window.claude.native.setPermissionMode(sessionId, next);
-      // Validate before storing: the normal path returns a bare mode string, but
-      // the remote path converts a host throw into a resolved {ok:false,...}
-      // object (remote-shim). Storing that would corrupt the chip's
-      // PERMISSION_DISPLAY lookup — leave state unchanged on anything unexpected.
-      if (NATIVE_MODES.includes(applied as NativePermissionMode)) {
-        registry.dispatch({ type: 'nativeMode', id: sessionId, mode: applied as NativePermissionMode });
-      } else {
-        console.error('Native permission mode not applied:', applied);
-      }
-    } catch (err) {
-      // A rejected invoke means an unknown-mode wiring bug in the host — leave
-      // the chip on its current (unchanged) mode rather than lying about state.
-      console.error('Failed to set native permission mode:', err);
-    }
-    };
-    // Cycling INTO Full auto is switching it on: the first time, the warning.
-    if (next === 'full-auto') { gateFullAuto(() => { void apply(); }); return; }
-    await apply();
-  }, [sessionId, currentNativeMode, gateFullAuto, cycleNativeNow]);
-
-  // Shift+Tab cycles permission mode in chat view
-  // (In terminal view, the raw escape code reaches the PTY directly)
-  const cyclePermissionRef = useRef<(() => void) | null>(null);
-  const cyclePermission = useCallback(() => {
-    if (!sessionId) return;
-    // 'auto' is plan-gated by Anthropic — only included in the optimistic cycle
-    // when the active session is on Opus 4.7 1M (the only model in our
-    // ModelAlias union that has access). On other models, CC's Shift+Tab won't
-    // surface auto, so showing it would create a click-but-nothing-happens
-    // state. The PTY watcher above corrects mismatches within ~1 tick anyway.
-    // A shell session has no permission modes to cycle, and the write below is a
-    // RAW sendInput that bypasses guardedPtySend/canPtySend entirely — its only
-    // other shield is isTypingTarget, which is false whenever xterm does not
-    // hold focus. Open Run in terminal, click the header pill, press Shift+Tab,
-    // and the app types \x1b[Z at the user's own prompt. Inert on a default
-    // bash/zsh/fish, but a bound shift-tab (oh-my-zsh reverse-menu-complete,
-    // fish complete-and-search) edits the line they are about to run. This is
-    // the guard that makes pty-input-gate's "exactly once, at creation, and
-    // never again" true.
-    if (registry.find(sessionId)?.provider === 'shell') return;
-    // Antigravity's modes are its own and are set through its process, not a terminal key (state/agy-mode.ts).
-    if (registry.find(sessionId)?.provider === 'antigravity') { cycleAgyMode(sessionId); return; }
-    // WHY isClaudeCode: only Claude Code cycles modes by Shift+Tab into a PTY. A native chat has no PTY; without
-    // this the optimistic mode state is written and \x1b[Z is sent to a session with nothing to read it.
-    if (!isClaudeCode(registry.find(sessionId)?.provider)) return;
-    // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
-    // would go to it, and the optimistic chip would show a mode never applied.
-    // Hook-reported cards keep today's behaviour, so only the screen verdict.
-    const block = sendBlock(chatStore.getState().get(sessionId), sessionId);
-    if (block?.kind === 'screen') { showBlockedSend(sessionId, block); return; }
-    const canAuto = currentModel === 'opus[1m]';
-    const cycle: PermissionMode[] = [
-      'normal',
-      'auto-accept',
-      'plan',
-      ...(canAuto ? ['auto' as PermissionMode] : []),
-      ...(canBypass ? ['bypass' as PermissionMode] : []),
-    ];
-    // currentPermissionMode may be 'unknown' — indexOf then legitimately returns
-    // -1, which wraps to index 0 below, so cycling from an unknown state starts fresh.
-    const idx = cycle.indexOf(currentPermissionMode as PermissionMode);
-    const next = cycle[(idx + 1) % cycle.length];
-    const apply = () => {
-      if (cycleClaudeNow(sessionId, currentPermissionMode, next)) return;
-      registry.dispatch({ type: 'permissionMode', id: sessionId, mode: next });
-      // Send Shift+Tab to the PTY to cycle Claude Code's permission mode
-      window.claude.session.sendInput(sessionId, '\x1b[Z');
-    };
-    // 'bypass' IS Skip permissions, reached by cycling: the first time, the
-    // same warning the form's toggle shows.
-    if (next === 'bypass') { gateSkip(apply); return; }
-    apply();
-  }, [sessionId, canBypass, currentPermissionMode, currentModel, gateSkip, cycleClaudeNow, cycleAgyMode, showBlockedSend]);
-  cyclePermissionRef.current = cyclePermission;
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      // Shift+Tab inside a text editor means OUTDENT — this capture-phase
-      // handler would otherwise steal it and cycle the session's permission
-      // mode from inside the CodeMirror editor (spec §12.6).
-      if (isTypingTarget(e.target as Element)) return;
-      if (e.shiftKey && e.key === 'Tab') {
-        e.preventDefault();
-        cyclePermissionRef.current?.();
-      }
-    };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, []);
+  const { gateSkip, skipWarning, gateFullAuto, fullAutoWarning, gateAgyAuto, agyAutoWarning, cycleNativePermission, cyclePermission } =
+    usePermissionCycling({ sessionId, registry, currentModel, canBypass, currentPermissionMode, currentNativeMode, showBlockedSend, cycleNativeNow, cycleClaudeNow });
 
   // No "trust gate = initialized" shortcut (removed 2026-09-24): it switched the
   // startup safety net off for every dialog after trust. The cover steps aside
@@ -2547,59 +2218,8 @@ function AppInner() {
   phoneLayoutRef.current = phoneLayout;
   // Swipe a phone screen (Settings, Projects, Pages, a page, Games) away to the left, back to the chat.
   usePhonePlaceSwipe(phoneLayout);
-  // 'none': nothing to open (no past chats, only the one just closed, or the question failed), so the page shows.
-  const [phoneLastChat, setPhoneLastChat] = useState<'idle' | 'asking' | 'opened' | 'none'>('idle');
-  useEffect(() => {
-    if (isFirstRun !== false || sessions.length > 0) return;
-    // Wait for the open chats to arrive (a phone browser learns them from the computer), else this would open a past
-    // chat in front of a running one.
-    const opensLast = phoneLayout && !pastTab && sessionListLoaded && !remoteCatchingUp;
-    if (opensLast) setPhoneLastChat('asking');
-    let alive = true;
-    Promise.resolve()
-      .then(() => window.claude?.session?.browse?.() as Promise<unknown[]> | undefined)
-      // Anything that is not a list is not an answer either: an older or remote host that
-      // replied with an object must not be read as "you have no past conversations".
-      .then((list) => {
-        if (!alive) return;
-        setHasResumable(Array.isArray(list) ? list.length > 0 : null);
-        if (opensLast && Array.isArray(list)) {
-          const closed = lastClosedRef.current;
-          const rows = (list as (PastChat & { lastModified?: number })[])
-            .filter((r) => !pastSkipRef.current.has(r.sessionId) && (!closed || (r.sessionId !== closed.id && (!closed.name || r.name !== closed.name))))
-            .sort((x, y) => (y.lastModified ?? 0) - (x.lastModified ?? 0));
-          // Quietly: the menu stays as it is (open after a close from it, deck Q-6; closed at launch).
-          if (rows[0]) openPastChat(rows[0], { keepMenu: true });
-          setPhoneLastChat(rows[0] ? 'opened' : 'none');
-          // After a close (always from the menu on a phone) the menu comes back over the chat that took its place.
-          if (rows[0] && closed) { lastClosedRef.current = null; openPhoneMenuSoon(); }
-        }
-      })
-      // A failed question is unknown, never "none" (Destin, 2026-09-11: the phone sometimes
-      // opened on "Start your first session"). Unknown keeps the everyday screen AND keeps
-      // Resume offered; the reconnect above asks again.
-      .catch(() => { if (alive) { setHasResumable(null); if (opensLast) setPhoneLastChat('none'); } });
-    return () => { alive = false; };
-  }, [isFirstRun, sessions.length, resumeRequested, resumeProbe, phoneLayout, !!pastTab, sessionListLoaded, remoteCatchingUp]); // eslint-disable-line react-hooks/exhaustive-deps
-  // While the phone is about to open the last chat, the start page stays blank rather than flashing No active session.
-  const phoneOpeningLastChat = phoneLayout && sessions.length === 0 && !pastTab && phoneLastChat !== 'none';
-  const firstTimeWelcome = showFirstRunWelcome({ sessionCount: sessions.length, hasResumable, sessionListLoaded });
-  // The phone apps' first session opens in the Sessions tab's look (components/header/phone-first-session.tsx).
-  // WHY also when past chats exist or the question failed (phone sweep 2026-12-17, sessions fixer): the desktop's "No active
-  // session" screen and its Starting / Couldn't-start strips must never show on a phone. Whenever a phone has no chat and
-  // is not about to open one, this screen is the page — after Create, after a failed start, after closing the last chat,
-  // and when the past-chats lookup failed — instead of only when the lookup said "none".
-  const phoneNoChat = phoneShowsNewChatScreen({ inPhoneApp: inPhoneApp(), sessionCount: sessions.length, sessionListLoaded, pastChatOpen: !!pastTab, catchingUp: remoteCatchingUp, openingLastChat: phoneOpeningLastChat });
-  const phoneFirstSession = inPhoneApp() && (firstTimeWelcome || phoneNoChat);
-  // A phone waiting on the past-chats lookup shows blank; past 1.5 s that reads as frozen (the lookup can take 30 s), so say what it is doing.
-  const [phoneWaitSlow, setPhoneWaitSlow] = useState(false);
-  const phoneWaiting = inPhoneApp() && sessions.length === 0 && !pastTab && !remoteCatchingUp && !phoneNoChat;
-  useEffect(() => {
-    if (!phoneWaiting) { setPhoneWaitSlow(false); return; }
-    const t = setTimeout(() => setPhoneWaitSlow(true), 1500);
-    return () => clearTimeout(t);
-  }, [phoneWaiting]);
-  useEffect(() => { setPhoneNoChatYet(phoneFirstSession); }, [phoneFirstSession]);
+  const { phoneOpeningLastChat, firstTimeWelcome, phoneFirstSession, phoneWaitSlow } = usePhoneFirstScreen({ isFirstRun, phoneLayout, sessions, pastTab,
+    sessionListLoaded, remoteCatchingUp, resumeRequested, resumeProbe, hasResumable, setHasResumable, lastClosedRef, pastSkipRef });
 
   // One opener for the welcome form, shared by the New session button, the
   // first-time auto-open and the tour, so the defaults it loads cannot drift.
@@ -2681,35 +2301,7 @@ function AppInner() {
   // A notice belongs to the screen it was raised on: closing the list takes it away (the next open starts clean).
   useEffect(() => { if (!resumeRequested && !welcomeBackMode) setResumeNotice(null); }, [resumeRequested, welcomeBackMode]);
 
-  // The in-app quit warning (Welcome back S-dialog, design §4). Main asks
-  // when a window that still owns sessions is closed; the answer says whether
-  // to close and whether those sessions come back next launch. `requestId`
-  // round-trips on the answer so main can match it to the right pending
-  // request (a second window closing at the same time gets its own).
-  // `reason: 'update'` (#183): Restart to update raises the same prompt with restart wording.
-  const [quitPrompt, setQuitPrompt] = useState<{ requestId: string; sessions: number; reason?: 'update' } | null>(null);
-  useEffect(() => {
-    const api = window.claude.window;
-    return api?.onCloseRequest?.((req: { requestId: string; sessions: number; reason?: 'update' }) => setQuitPrompt(req)) ?? undefined;
-  }, []);
-  useEffect(() => {
-    // Whole-app quit wins over a pending prompt (design §4 step 5): main
-    // pushes this when shutdownApp() settles a request this window was still
-    // waiting on, so the dialog does not sit open describing a window that is
-    // already closing. Matched by requestId — an unrelated push (there is
-    // only ever one prompt per window, but belt-and-suspenders costs nothing)
-    // must not clear a DIFFERENT, still-live prompt.
-    const api = window.claude.window;
-    return api?.onCloseRequestCancelled?.((payload: { requestId: string }) => {
-      setQuitPrompt((cur) => (cur && cur.requestId === payload.requestId ? null : cur));
-    }) ?? undefined;
-  }, []);
-  const answerClose = useCallback((answer: { close: boolean; reopen?: boolean }) => {
-    setQuitPrompt((cur) => {
-      if (cur) window.claude.window?.answerClose?.({ requestId: cur.requestId, ...answer });
-      return null;
-    });
-  }, []);
+  const { quitPrompt, setQuitPrompt, answerClose } = useQuitPrompt();
 
   const autoOpenedWelcome = useRef(false);
   // WHY reopened at once on a phone: its first-chat screen IS the form, so closing it after Create (above) must not leave the
@@ -2722,78 +2314,8 @@ function AppInner() {
     if ((firstTimeWelcome || phoneFirstSession) && !autoOpenedWelcome.current) { autoOpenedWelcome.current = true; openWelcomeForm(); }
   }, [firstTimeWelcome, phoneFirstSession, openWelcomeForm, remoteCatchingUp]);
 
-  // What each tour stop's screen means in THIS app. The tour names screens
-  // (guide-stops.ts); only App knows the state that opens them, so the mapping
-  // lives here and reuses the exact setters every button already uses.
-  const lastGuideScreen = useRef<GuideScreen | null>(null);
-  const openGuideScreen = useCallback((screen: GuideScreen) => {
-    // Two stops in a row on the same screen (Projects, then Files) keep it
-    // open instead of closing and reopening it between them (UX tester, U6).
-    const previous = lastGuideScreen.current;
-    lastGuideScreen.current = screen;
-    if (previous === screen) return;
-    const closeAll = () => {
-      closeSettings(); setResumeRequested(false);
-      guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }));
-      dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' });
-      setActiveView('chat');
-      // The drawer's own dialogs (Assistant settings, Appearance, Help) keep
-      // their open state across the drawer closing; tell them to close too.
-      requestGuideReset();
-    };
-    switch (screen) {
-      case 'welcome': closeAll(); break;
-      case 'welcome-form': closeAll(); if (sessions.length === 0 && !welcomeFormOpen) openWelcomeForm(); break;
-      case 'projects': closeAll(); dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }); break;
-      case 'settings:cloud': closeAll(); setProvidersAutoOpen(true); setSettingsOpen(true); break;
-      // Appearance and Help are dialogs the settings drawer opens from a row,
-      // with no auto-open prop of their own. The tour presses the real row
-      // once the drawer has slid in (its transition is ~300ms), so what opens
-      // is exactly what a person's own press opens.
-      case 'settings:appearance':
-      case 'settings:help': {
-        closeAll(); setSettingsOpen(true);
-        const row = screen === 'settings:help' ? 'help' : 'appearance';
-        setTimeout(() => findGuideAnchor(row)?.querySelector('button')?.click(), 350);
-        break;
-      }
-    }
-  }, [sessions.length, welcomeFormOpen, openWelcomeForm]);
-  // Three tip moments App itself owns (the rest fire from the screen they are
-  // about — SessionDrawer, CloseSessionPrompt, ModelPicker, ErrorState):
-  // Resume, when there is a session to pick up and none is open; the floater,
-  // on the third launch of a desktop; themes, the first time Settings opens a
-  // day or more after the tour. triggerTip refuses anything not yet earned.
-  useEffect(() => {
-    if (isFirstRun !== false || tourOpen) return;
-    if (sessions.length === 0 && hasResumable === true) triggerTip('resume');
-  }, [isFirstRun, tourOpen, sessions.length, hasResumable]);
-  useEffect(() => {
-    if (isFirstRun !== false) return;
-    if (bumpCounter('launches') === 3 && getCapabilities().buddy) triggerTip('floater'); // R4-1: the tip is about the buddy, so it asks `buddy`
-  }, [isFirstRun]);
-  useEffect(() => {
-    if (!settingsOpen || tourOpen) return;
-    const done = guideDoneAt();
-    if (done !== null && Date.now() - done >= 24 * 60 * 60 * 1000) triggerTip('themes');
-  }, [settingsOpen, tourOpen]);
-
-  // A tip waits while the assistant is answering (GuideTipHost). One boolean
-  // through a cached selector — NOT useChatState: that subscribed this root
-  // component to the whole session, so every streamed word re-rendered the
-  // entire shell (2026-09-16 A1).
-  const guideThinking = useSessionIsThinking(sessionId ?? '');
-  const guideBusy = !!sessionId && guideThinking;
-  const exitTour = useCallback((_done?: boolean, stay?: boolean) => {
-    markGuideDone();
-    setTourOpen(false);
-    lastGuideScreen.current = null;
-    // Skip/Done leave the person on the welcome screen or their session — never inside a page the
-    // tour opened. Escape (`stay`) closes only the bubble, like any popup: the screen under it stays.
-    // WHY (backup-warning-1): Escape used to close that screen and leave the tour floating.
-    if (!stay) { closeSettings(); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }
-    if (!stay) { dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); requestGuideReset(); }
-  }, []);
+  const { openGuideScreen, guideBusy, exitTour } = useGuideTour({ sessionId, sessionCount: sessions.length, hasResumable, isFirstRun, tourOpen, setTourOpen,
+    welcomeFormOpen, openWelcomeForm, places, dispatchArtifact });
 
   // Terminal mode on touch/remote platforms — show minimal input with special keys
   const isTerminalTouch = currentViewMode === 'terminal' && phoneTerminalLayout();   // device.ts: the one rule
