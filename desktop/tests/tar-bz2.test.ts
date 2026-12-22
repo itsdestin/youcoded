@@ -29,6 +29,21 @@ describe('unpackTarBz2', () => {
     expect(r.files).toBe(4);
     expect(walk(path.join(out, 'top'))).toEqual(walk(path.join(src, 'top')));
   });
+  it('keeps a long name written the extended-header way, as tar on Windows and a Mac does', async () => {
+    const hdr = (name: string, size: number, type: string) => { const h = Buffer.alloc(512); h.write(name); h.write(size.toString(8).padStart(11, '0') + ' ', 124); h.write(type, 156); h.write('ustar', 257); return h; };
+    const padded = (b: Buffer) => Buffer.concat([b, Buffer.alloc((512 - (b.length % 512)) % 512)]);
+    const long = `top/${'é'.repeat(80)}.bin`;
+    const body = ` path=${long}\n`; const bytes = Buffer.byteLength(body); const rec = Buffer.from(`${bytes + 3}${body}`);
+    const other = Buffer.from('12 mtime=12\n');
+    const meta = Buffer.concat([other, rec]);
+    const raw = path.join(tmp, 'pax.tar');
+    fs.writeFileSync(raw, Buffer.concat([hdr('PaxHeader', meta.length, 'x'), padded(meta), hdr('top/short', 2, '0'), padded(Buffer.from('hi')), hdr('top/next', 0, '0'), Buffer.alloc(1024)]));
+    execFileSync('bzip2', ['-kf', raw]);
+    const out = path.join(tmp, 'outpax'); fs.mkdirSync(out);
+    expect((await unpackTarBz2(`${raw}.bz2`, out)).files).toBe(2);
+    expect(fs.readFileSync(path.join(out, long), 'utf8')).toBe('hi');
+    expect(fs.existsSync(path.join(out, 'top', 'next'))).toBe(true); // the name applies to one file only
+  });
   it('refuses a symlink entry', async () => {
     const src = path.join(tmp, 'src2'); fs.mkdirSync(src); fs.writeFileSync(path.join(src, 'f'), 'x'); fs.symlinkSync('f', path.join(src, 'l'));
     const arc = path.join(tmp, 'b.tar.bz2'); execFileSync('tar', ['-cjf', arc, '-C', src, '.']);
@@ -45,7 +60,7 @@ describe('unpackTarBz2', () => {
   });
   it('safeJoin refuses a name that climbs out', () => {
     expect(() => safeJoin('/a/b', '../../etc/passwd')).toThrow(/outside/);
-    expect(safeJoin('/a/b', 'c/d')).toBe('/a/b/c/d');
+    expect(safeJoin('/a/b', 'c/d')).toBe(path.resolve('/a/b/c/d')); // resolve: Windows adds a drive letter
   });
   // Review nit 10: a compressed file can unpack to far more than it weighs.
   it('refuses an archive whose files add up past the ceiling, before writing them', async () => {
