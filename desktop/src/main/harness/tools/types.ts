@@ -180,6 +180,8 @@ export interface ToolContext {
   /** Whether the SESSION's current model can see images (profile.supportsVision).
    *  Optional so test/one-off contexts default to the conservative false. */
   supportsVision?: boolean;
+  /** The model is one the app's own engine runs, so a missing vision file is something the person can look into. */
+  localEngine?: boolean;
   /** The session's picture limits (profile.imageLimits); Read prepares against them. Absent → prepare uses IMAGE_LIMITS_DEFAULT. */
   imageLimits?: ImageLimits;
   /** This session's background shell registry. Absent → Bash refuses

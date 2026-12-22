@@ -228,6 +228,14 @@ describe('Read: image delivery', () => {
     expect(r.text).toContain('cannot view images');
   });
 
+  it('for a local model says vision is not set up and where to look', async () => {
+    const p = path.join(dir, 'shot3.png');
+    fs.writeFileSync(p, Buffer.from([1]));
+    const r = await ReadTool.execute({ file_path: p }, { ...makeCtx(dir), supportsVision: false, localEngine: true });
+    expect(r.text).toContain('vision is not set up for this local model');
+    expect(r.text).toContain('Assistant settings → Local models');
+  });
+
   it('refuses an undeliverable image format by name, never promising it', async () => {
     const p = path.join(dir, 'vector.svg');
     fs.writeFileSync(p, '<svg/>');
