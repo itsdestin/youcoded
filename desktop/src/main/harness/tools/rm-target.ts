@@ -38,6 +38,11 @@ export interface RmTargetContext {
 const REMOVERS = new Set(['rm', 'remove-item', 'ri', 'del', 'erase', 'rd']);
 /** On Windows `rmdir` removes a full folder too (`rmdir /s`, `rmdir -Recurse`); elsewhere only an empty one. */
 const WINDOWS_REMOVERS = new Set([...REMOVERS, 'rmdir']);
+/** Without `-ErrorAction SilentlyContinue` and the like: that word is no folder. */
+const withoutActions = (args: Word[]): Word[] => {
+  const action = (a?: Word): boolean => a !== undefined && /^-(?:ea|wa|erroraction|warningaction)$/i.test(a.value);
+  return args.filter((a, i) => !action(a) && !action(args[i - 1]));
+};
 const LISTERS = new Set(['get-childitem', 'gci', 'ls', 'dir', 'get-item', 'gi']);
 const CHANGE_DIR = new Set(['cd', 'pushd', 'popd', 'chdir', 'set-location', 'sl']);
 
@@ -263,7 +268,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
       let endOfFlags = false;
       const targets: Word[] = [];
       const firstFlag = args.findIndex((a) => /^-[^HLP]/.test(a.value));
-      for (const a of search ? args.slice(0, firstFlag) : args) {
+      for (const a of search ? args.slice(0, firstFlag) : win ? withoutActions(args) : args) {
         if (!endOfFlags && a.value === '--') { endOfFlags = true; continue; }
         if (!endOfFlags && (a.value.startsWith('-') || (win && WINDOWS_FLAGS.test(a.value)))) {
           if (isRecursiveFlag(a.value)) recursive = true;
@@ -272,11 +277,14 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
         targets.push(a);
       }
       // PowerShell: `Get-ChildItem ~ | Remove-Item -Recurse` removes all it lists. With a filter, only some of it goes.
-      const list = win && targets.length === 0 && listed && LISTERS.has(baseName(listed[0].value)) ? listed.slice(1) : null;
+      const list = win && targets.length === 0 && listed && LISTERS.has(baseName(listed[0].value)) ? withoutActions(listed.slice(1)) : null;
       if (list && list.every((a) => !a.value.startsWith('-') || /^-(?:force|recurse|directory|file|path|literalpath)$/i.test(a.value))) {
         const from = list.filter((a) => !a.value.startsWith('-'));
-        recursive = true;
-        targets.push(...(from.length > 0 ? from : [{ value: '.', glob: [false], vars: [], subs: [], tilde: false }]));
+        // A second word with no comma before it is a filter: `Get-ChildItem . *.log`.
+        if (from.slice(1).every((a) => a.listed)) {
+          recursive = true;
+          targets.push(...(from.length > 0 ? from : [{ value: '.', glob: [false], vars: [], subs: [], tilde: false }]));
+        }
       }
       for (const t of targets) {
         for (const [i, base] of (bases.length > 0 ? bases : [null]).entries()) {

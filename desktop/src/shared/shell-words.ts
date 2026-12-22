@@ -190,10 +190,14 @@ function expandBraces(word: Word, room: { left: number }): Word[] {
  * The ways to read one command. Could the shell find other words in it than `tokenize` gives at first? Then it is read a second time.
  * WHY twice and not just the better way: the second reading can only add a question. Whatever was asked about before still is.
  */
-export type Reading = 'plain' | 'bash' | 'bash-extglob' | 'powershell';
+export type Reading = 'plain' | 'bash' | 'bash-extglob' | 'powershell' | 'powershell-inner';
+const forPowerShell = (reading: Reading): boolean => reading === 'powershell' || reading === 'powershell-inner';
 /** `posix` false: the command goes to PowerShell. */
 export function readingsOf(command: string, posix = true): Reading[] {
-  if (!posix && (/[,\u2018-\u201e]|-[A-Za-z]+:/.test(command) || (/['"]/.test(command) && /[*?[~\\]/.test(command)))) return [...readingsOf(command), 'powershell'];
+  if (!posix && (/[,\u2018-\u201e]|-[A-Za-z]+:/.test(command) || (/['"]/.test(command) && /[*?[~\\]/.test(command)))) {
+    // WHY `\"` as quotes inside quotes is a reading of its own (2026-12-21): in place of the other one it hid what came after `"C:\x\">nul`.
+    return [...readingsOf(command), 'powershell', ...(command.includes('\\"') ? ['powershell-inner' as const] : [])];
+  }
   if (/extglob/.test(command) && /[?*+@!]\(/.test(command)) return ['plain', 'bash-extglob'];
   return /\{|\$['"]|\\\r?\n|\S[<>]/.test(command) ? ['plain', 'bash'] : ['plain'];
 }
@@ -204,9 +208,9 @@ export function readingsOf(command: string, posix = true): Reading[] {
 export function tokenize(typed: string, backslashEscapes: boolean, reading: Reading = 'plain'): Tokenized {
   return once(`words ${backslashEscapes} ${reading} ${typed}`, () => {
     // PowerShell takes curly quotes for straight ones. One character each, so every position stays the same.
-    const command = reading === 'powershell' ? typed.replace(/[\u2018-\u201b]/g, "'").replace(/[\u201c-\u201e]/g, '"') : typed;
+    const command = forPowerShell(reading) ? typed.replace(/[\u2018-\u201b]/g, "'").replace(/[\u201c-\u201e]/g, '"') : typed;
     const { tokens, nested, lostAt } = cutIntoWords(command, backslashEscapes, reading);
-    if (reading === 'powershell') openQuotedPaths(tokens);
+    if (forPowerShell(reading)) openQuotedPaths(tokens);
     const { texts, unread } = shellInput(tokens);
     // A quote or `$(` that nothing closes may be no such sign at all, and then what follows it is commands. So it is read once more
     // without that sign, from the start, because a `cd` above counts for them.
@@ -339,9 +343,9 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
       continue;
     }
     // PowerShell runs what stands between `{` and `}` as commands of their own, with or without spaces.
-    if (reading === 'powershell' && (c === '{' || c === '}')) { end(); out.push({ op: ';' }); i++; continue; }
+    if (forPowerShell(reading) && (c === '{' || c === '}')) { end(); out.push({ op: ';' }); i++; continue; }
     // `a,b` is a list of two, and `-Path:x` is an option and its value. WHY only its own commands: `sed -n 20,60p` names no two files.
-    if (reading === 'powershell' && (c === ',' || c === ':') && ownCommand() && (c === ',' || (c === ':' && /^-[A-Za-z]+$/.test((cur as Word | null)?.value ?? '')))) { end(); listed = c === ','; i++; continue; }
+    if (forPowerShell(reading) && (c === ',' || c === ':') && ownCommand() && (c === ',' || (c === ':' && /^-[A-Za-z]+$/.test((cur as Word | null)?.value ?? '')))) { end(); listed = c === ','; i++; continue; }
     if (asBash && c === '\\' && /^\r?\n/.test(command.slice(i + 1, i + 3))) { i += command[i + 1] === '\r' ? 3 : 2; continue; }
     if (asBash && c === '$' && command[i + 1] === "'") {
       start();
@@ -376,11 +380,11 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
       i++;
       while (i < command.length && command[i] !== '"') {
         // `"rd /s \"C:\x\""`: quotes inside quotes, as Git Bash takes them. WHY only before more text: in `"C:\x\" y` the quote ends the path.
-        if (reading === 'powershell' && command[i] === '\\' && command[i + 1] === '"' && (inner || !/^(?:$|[\s;,)&|}])/.test(command.slice(i + 2, i + 3)))) { push('"'); inner = !inner; i += 2; continue; }
+        if (reading === 'powershell-inner' && command[i] === '\\' && command[i + 1] === '"' && (inner || !/^(?:$|[\s;,)&|}])/.test(command.slice(i + 2, i + 3)))) { push('"'); inner = !inner; i += 2; continue; }
         if (asBash && command[i] === '\\' && command[i + 1] === '\n') { i += 2; continue; }
         // WHY not in PowerShell (2026-12-21): a backslash there is only a folder sign. Dropping it made `"C:\Users\me\.ssh\id_rsa"` one
         // meaningless name, so a quoted path to a secret file was read with no question.
-        if (reading !== 'powershell' && command[i] === '\\' && i + 1 < command.length) {
+        if (!forPowerShell(reading) && command[i] === '\\' && i + 1 < command.length) {
           if (!'$`"\\\n'.includes(command[i + 1])) (start().slashes ??= []).push(start().value.length);
           push(command[i + 1]);
           i += 2;
