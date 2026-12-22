@@ -5,14 +5,8 @@ import type { ToolCallState } from '../../shared/types';
 import { workflowPlanOf, workflowSteps, currentStepNumber, type WorkflowProgress, type ShownStep } from '../../shared/workflow-plan';
 import { asString } from '../utils/tool-input';
 
-/**
- * A Claude Code workflow as the card and the Workflow chip draw it (deck cc-workflows-messaging A-4, A-5): its plan read
- * from the script, and the live progress the computer publishes (state/workflow-progress-fact.ts). Both read the same
- * snapshot, so the chip and the card never disagree.
- *
- * Cost (perf rules 3, 4): each hook returns a cached object rebuilt only when the session's workflow progress or tool map
- * changes, never per streamed word; the chip walks only the workflows with progress (at most 8), not the tool history.
- */
+/** A Claude Code workflow for its card and chip: plan from the script, live progress from the computer
+*  (state/workflow-progress-fact.ts). Results are cached, never rebuilt per streamed word. */
 
 type WorkflowRunState = 'running' | 'completed' | 'stopped' | 'failed';
 export interface WorkflowRunView {
@@ -20,14 +14,14 @@ export interface WorkflowRunView {
   name?: string;
   description?: string;
   steps: ShownStep[];
-  /** "step N of M": N counted from 1. */
+  /** 1-based. */
   stepNumber: number;
   state: WorkflowRunState;
-  /** Its card is on a part of the chat that is not loaded, so its script (name, total steps) is unknown here. */
+  /** Card not loaded, so name and total steps are unknown. */
   cardNotLoaded?: boolean;
 }
 
-/** How a run stands: Claude Code's end notice first (ccBackground), then the computer's reading of its record. */
+/** Claude Code's end notice first, then the computer's record. */
 function stateOf(tool: ToolCallState | undefined, progress: WorkflowProgress | undefined): WorkflowRunState {
   const bg = tool?.ccBackground?.status;
   if (bg === 'completed') return 'completed';
@@ -50,7 +44,7 @@ export function workflowRunView(tool: ToolCallState, progress: WorkflowProgress 
   };
 }
 
-/** One workflow card's live progress (undefined until the computer has read any). */
+/** Undefined until the computer has read any. */
 export function useWorkflowProgress(sessionId: string | undefined, toolUseId: string): WorkflowProgress | undefined {
   const store = useChatStore();
   const get = useCallback(() => (sessionId ? store.getSession(sessionId)?.workflowRuns?.[toolUseId] : undefined), [store, sessionId, toolUseId]);
@@ -58,9 +52,7 @@ export function useWorkflowProgress(sessionId: string | undefined, toolUseId: st
   return useSyncExternalStore(sub, get);
 }
 
-// WHY two caches (perf rule 4): the reducer makes a new tool map on ANY tool event, so a list keyed on the map alone was
-// rebuilt, and the status-bar chip redrawn, on every unrelated tool call for the rest of the chat. Each run's view is kept
-// on its own (progress, tool) pair, and the previous list is handed back whenever every view in it is unchanged.
+// Two caches: any tool event makes a new tool map; each view is cached on (progress, tool) and the list kept if unchanged.
 const viewCache = new WeakMap<WorkflowProgress, { tool: ToolCallState; view: WorkflowRunView }>();
 const unloadedCache = new WeakMap<WorkflowProgress, WorkflowRunView>();
 const lastList = new WeakMap<object, WorkflowRunView[]>();
@@ -72,8 +64,7 @@ function runsOf(owner: object, s: SessionChatState | undefined): WorkflowRunView
   for (const [id, progress] of Object.entries(runs)) {
     const tool = s.toolCalls.get(id);
     if (!tool) {
-      // WHY (2026-12-19): after a reload, or on a phone, a workflow started further back than the loaded part of the chat
-      // vanished from the bar while still running. A finished one needs no chip, so it stays out.
+      // A running workflow older than the loaded chat still shows; a finished one does not.
       if (progress.over) continue;
       let view = unloadedCache.get(progress);
       if (!view) {
@@ -93,10 +84,10 @@ function runsOf(owner: object, s: SessionChatState | undefined): WorkflowRunView
   return list;
 }
 
-/** Every workflow this chat ran while open here, oldest first (the Workflow chip). */
+/** Oldest first. */
 export function useWorkflowRuns(sessionId: string | null | undefined): WorkflowRunView[] {
   const store = useChatStore();
-  // One remembered list per hook (its owner object), so two sessions' chips never trade lists.
+  // One remembered list per hook instance.
   const [owner] = useState(() => ({}));
   const get = useCallback(() => (sessionId ? runsOf(owner, store.getSession(sessionId)) : EMPTY), [owner, store, sessionId]);
   const sub = useCallback((l: () => void) => (sessionId ? store.subscribeSession(sessionId, l) : () => {}), [store, sessionId]);

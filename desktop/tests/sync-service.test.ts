@@ -9,11 +9,8 @@ import { setClaudeDirForTests, readWarnings, writeWarnings, dismissWarning } fro
 // Each section owns a throwaway home and points sync-state at it in its own hooks,
 // so no section reads another's warnings file.
 
-// Simplification audit W12: the periodic sync health check did a DNS lookup of
-// github.com and re-read config every minute — window hidden, sync off, no
-// matter what — and its only reader is the status push. It now runs every five
-// minutes, only while main.ts's gate says someone is looking, and only when
-// some sync is configured.
+// The periodic health check (DNS lookup, config read) runs every five minutes, only while
+// someone is looking and some sync is configured.
 describe('SyncService periodic health check', () => {
   const tmpHome = path.join(os.tmpdir(), `sync-service-${process.pid}-${Date.now()}`);
   const FIVE_MIN = 5 * 60_000;
@@ -107,10 +104,8 @@ describe('SyncService periodic health check', () => {
     const probe = vi.spyOn(svc as any, 'probeInternet').mockImplementation(async () => net.online);
     svc.setHealthCheckGate(() => true);
     const codes = async () => (await readWarnings()).map((w) => w.code);
-    // The real check writes the warnings file (real I/O), and only reschedules
-    // once it has: wait for the next health timer to exist before moving the
-    // clock (the hourly snapshot timer is also pending, so the timer COUNT is
-    // no signal), and wait on the file for the positive assertions.
+    // The check does real I/O before rescheduling: wait for the next health timer itself (the
+    // snapshot timer makes the timer count useless) before moving the clock.
     const advance = async (ms: number) => {
       await vi.waitFor(() => expect((svc as any).healthTimer).not.toBeNull());
       await vi.advanceTimersByTimeAsync(ms);
@@ -152,24 +147,9 @@ describe('SyncService periodic health check', () => {
 });
 
 /**
- * The startup health check must describe the sync system the user actually has.
- *
- * Regression (fixed 2026-07-24): runHealthCheck() only ever looked at the LEGACY
- * additional-backup backends (`storage_backends` in toolkit-state/config.json —
- * Drive/iCloud). GitHub sync spaces, the app's PRIMARY sync since Phase 1, keeps
- * its own state file, so a machine syncing happily to GitHub with no Drive/iCloud
- * backend was told "No sync configured — your backups aren't set up" at
- * danger level, non-dismissible, which the StatusBar paints as a red
- * "Sync Failing" chip. Reported on a fresh macOS install of 1.3.0-beta.9. Older
- * installs masked it through autoDetectBackend(), whose `rclone lsd gdrive:…`
- * probe succeeds on a machine that used the legacy backups years ago (and skips
- * the warning without enabling anything). New installs have no rclone, so they
- * take the warning — which is the whole release population.
- *
- * These tests drive a REAL SpaceManager at its default path, which is the point:
- * SyncService reads that file by path rather than importing the sync-spaces
- * service (which would drag the engine, chokidar and electron into a health
- * check). If either side ever moves the file, case 1 fails.
+ * The startup health check must count GitHub sync spaces, not only the legacy backends, or
+ * a healthy install shows a red "Sync Failing". A REAL SpaceManager at its default path:
+ * SyncService reads that state file by path, so moving it must fail here.
  */
 describe('runHealthCheck — primary (GitHub sync spaces) vs additional backups', () => {
   const tmpHome = path.join(os.tmpdir(), `sync-health-primary-${process.pid}-${Date.now()}`);
@@ -271,21 +251,8 @@ describe('runHealthCheck — primary (GitHub sync spaces) vs additional backups'
 });
 
 /**
- * Health-check-owned warnings must clear themselves when their cause goes away.
- *
- * Bug (reported by Destin 2026-08-11, from his live app): the Backup & sync
- * popup showed a red "No internet · Can't reach the network" card directly
- * under a green "All synced · GitHub · 1m ago" header. runHealthCheck() ran
- * exactly once — at the end of SyncService.start() — so a launch that lost the
- * race with the WiFi coming up (or any transient DNS failure) wrote OFFLINE
- * into .sync-warnings.json and nothing ever re-evaluated it. The warning
- * outlived its cause by the whole app session.
- *
- * The 2026-07-26 fix (PR #254) made the Settings row read the live file instead
- * of a mount-time snapshot, which was a real bug — but it could only ever show
- * the file faithfully, and the FILE was the stale thing. That entry said so:
- * "any transient warning (a real OFFLINE at launch) still pins the row red
- * until restart."
+ * Health-check warnings must clear themselves when their cause goes away (an OFFLINE from
+ * a launch race must not stay under "All synced" for the whole session).
  */
 describe('runHealthCheck — resolved warnings clear themselves', () => {
   const tmpHome = path.join(os.tmpdir(), `sync-warning-self-clear-${process.pid}-${Date.now()}`);
@@ -296,12 +263,8 @@ describe('runHealthCheck — resolved warnings clear themselves', () => {
   // sections point sync-state at THEIR homes, so this one re-points it when it starts.
   beforeAll(() => { setClaudeDirForTests(tmpHome); });
 
-  /**
-   * ONE service whose two shell-outs are stubbed — one instance per test, the way
-   * production has one per app run. That matters: the OFFLINE warning needs two
-   * consecutive failed probes, and the counter lives on the instance.
-   * `net.online` flips mid-test to simulate the network coming and going.
-   */
+  /** One service with both shell-outs stubbed, one per test: the OFFLINE warning needs two
+   *  consecutive failed probes counted on the instance. */
   function makeService(online: boolean) {
     const net = { online };
     const svc = new SyncService(tmpHome);
@@ -357,8 +320,7 @@ describe('runHealthCheck — resolved warnings clear themselves', () => {
     await setPrimarySync(true);
     const { svc, net } = makeService(false);
 
-    // A single failure is the launch race / resolver hiccup that produced the
-    // bogus card in the 2026-08-11 report. It must not warn on its own.
+    // A single failed probe (launch race, resolver hiccup) must not warn.
     await svc.runHealthCheck({ probeBackends: false });
     expect(await codes()).not.toContain('OFFLINE');
 
@@ -434,13 +396,7 @@ describe('runHealthCheck — resolved warnings clear themselves', () => {
     expect(await codes()).toEqual(['AUTH_FAILED']);
   });
 
-  /**
-   * The load-bearing test. Every assertion above passes on the pre-fix code
-   * too, because the sweep-and-rewrite logic was always there — what was
-   * missing is anything that RUNS it a second time. start() called
-   * runHealthCheck exactly once and then only scheduled the hourly snapshot
-   * push, so the warnings file was frozen for the rest of the app's uptime.
-   */
+  /** The load-bearing test: start() must RE-run the check, or the warnings file is frozen. */
   it('start() keeps re-checking, and stop() ends it', async () => {
     vi.useFakeTimers();
     try {
@@ -465,12 +421,8 @@ describe('runHealthCheck — resolved warnings clear themselves', () => {
       svc.stop();
       await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
       expect(health).toHaveBeenCalledTimes(2);
-      // WHY: the interval-fired check does real async fs I/O that
-      // advanceTimersByTimeAsync does not wait for, and stop() only clears the
-      // interval — it doesn't await the in-flight check. Without this, that
-      // check's writeWarnings leaked into the NEXT test and raced its own
-      // atomicWrite (the cross-OS ENOENT-on-rename CI flake). Drain every
-      // runHealthCheck promise before the test ends so nothing escapes.
+      // Drain every check before the test ends: stop() does not await an in-flight one, and its
+      // write raced the next test (ENOENT on rename).
       await Promise.allSettled(health.mock.results.map((r) => r.value));
     } finally {
       vi.useRealTimers();
@@ -496,8 +448,7 @@ describe('runHealthCheck — resolved warnings clear themselves', () => {
   });
 });
 
-// Final review F33: a cycle whose only backups are GitHub ones (which copy nothing on a computer)
-// must not stamp a fresh "last backup".
+// GitHub backups copy nothing on a computer, so they must not stamp a fresh "last backup".
 describe('SyncService push with only GitHub backups', () => {
   const tmpHome = path.join(os.tmpdir(), `sync-service-gh-${process.pid}-${Date.now()}`);
   beforeEach(() => {
@@ -552,17 +503,9 @@ describe('SyncService push marker only moves on a successful backup', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Backup fixes 2026-11-18 — the backup lock (D-18 / B-3), phone handling (item 2), and the
-// saved-settings file never being wiped by a failed read (D-5).
+// The backup lock, phone handling, and a saved-settings file never wiped by a failed read.
 // ---------------------------------------------------------------------------
-import { spawnSync } from 'child_process';
 import { setRunningOnPhone } from '../src/main/backup-platform';
-
-/** A process id that belonged to a process that has ended — certain to be dead. */
-function deadPid(): number {
-  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
-  return parseInt(r.stdout, 10);
-}
 
 describe('SyncService warning clearing', () => {
   const tmpHome = path.join(os.tmpdir(), `sync-service-lock-${process.pid}-${Date.now()}`);
@@ -670,8 +613,8 @@ describe('SyncService never wipes the saved backups after a failed read', () => 
 });
 
 // ---------------------------------------------------------------------------
-// Backup fixes 2026-11-18, B-3 (every Drive copy counts), B-4 (success stamp only on real success),
-// B-2 (the health check repairs / reports the saved-settings file).
+// Every Drive copy counts, success is stamped only on real success, and the health check
+// repairs or reports the saved-settings file.
 // ---------------------------------------------------------------------------
 describe('SyncService Drive snapshot counts every copy (B-3)', () => {
   const tmpHome = path.join(os.tmpdir(), `sync-service-drive-${process.pid}-${Date.now()}`);

@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-//
-// Pins the composer's attachment card (components/AttachmentChip.tsx — design
-// C, Destin 2026-08-27, ledger P-19): name strip + type glyph for every kind,
-// a RENDERED markdown preview (a `##` heading becomes an <h2>, never literal
-// `##` text — Destin's rule), a failed image load falling back to the glyph,
-// the ✕ present without hover and keeping its accessible name, and the head
-// read being capped at the shared default and cached per path.
+// The composer's attachment card: name strip and glyph, a RENDERED markdown preview, image-load fallback,
+// an always-present labelled ✕, and a capped, cached head read.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, within, cleanup, fireEvent, act } from '@testing-library/react';
 import { AttachmentChip, clearFileHeadCache } from '../src/renderer/components/AttachmentChip';
@@ -141,9 +136,7 @@ describe('AttachmentChip', () => {
   });
 });
 
-// Fix (2026-08-27 sweep): a tile is itself a <button>; the preview must never put a
-// button or a link inside it — React logged "<button> cannot be a descendant of <button>"
-// on every Projects screen when the code-block Copy button rode along.
+// A tile is a <button>, so its preview must hold no button or link.
 import { render as renderPreview } from '@testing-library/react';
 import { MarkdownHeadPreview } from '../src/renderer/components/HeadPreview';
 describe('MarkdownHeadPreview is inert', () => {
@@ -156,8 +149,7 @@ describe('MarkdownHeadPreview is inert', () => {
   });
 });
 
-// A preview whose read failed (a phone's connection dropping mid-read) used to stay failed
-// for the page's life: the failure was cached with the path.
+// A failed read must not be cached with the path, or the preview stays failed for the page's life.
 describe('AttachmentChip after a failed read', () => {
   const PATH = '/home/destin/Documents/notes.txt';
 

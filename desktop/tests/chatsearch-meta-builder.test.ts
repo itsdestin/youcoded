@@ -112,7 +112,7 @@ describe('buildMetaFile', () => {
     expect(out.conversations.x).toBeUndefined();
   });
 
-  // Tombstones (decided 2026-08-05): a deleted transcript keeps its row.
+  // Tombstones: a deleted transcript keeps its row.
   it('marks a record whose transcript is gone as a tombstone, and keeps it', () => {
     const out = buildMetaFile({ ...base, records: [rec()], transcriptExists: () => false });
     expect(out.conversations.c1).toBeDefined();

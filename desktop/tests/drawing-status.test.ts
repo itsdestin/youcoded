@@ -1,5 +1,5 @@
-// main/drawing-status.ts — Chromium's compositing answer decides "drawing without the graphics chip", and the offer's
-// claim is handed to one window per launch (card #351).
+// main/drawing-status.ts: Chromium's compositing answer decides "drawing without the graphics chip", and the
+// offer's claim goes to one window per launch.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 let status: Record<string, string> = { gpu_compositing: 'enabled' };

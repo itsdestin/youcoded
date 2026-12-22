@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import { bridgeSource } from './helpers/bridge-source';
 
 // Keep the in-app installer request and push surface in parity across bridges.
 // Add a channel here first to prove that missing plumbing is detected.
@@ -25,10 +26,9 @@ function read(relPath: string): string {
 }
 
 describe('in-app update installer IPC parity', () => {
-  const preload = read('src/main/preload.ts');
-  const shim    = read('src/renderer/remote-shim.ts');
-  // WHY (2026-09-30 one-core R3-2): the handlers are channel-table entries (main/ipc/update.ts,
-  // by IPC constant); the progress push is sent by update-service.ts.
+  const preload = bridgeSource('preload');
+  const shim    = bridgeSource('shim');
+  // Handlers are channel-table entries (main/ipc/update.ts); update-service.ts sends progress.
   const handler = read('src/main/ipc/update.ts') + read('src/main/update-service.ts');
   const constFor = (ch: string) => 'IPC.' + ch.toUpperCase().replace(/[:-]/g, '_');
 

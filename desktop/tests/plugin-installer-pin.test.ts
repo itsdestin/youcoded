@@ -1,12 +1,6 @@
-// Pins the "install exactly what the catalog listed" behaviour (marketplace
-// overhaul Task 17).
-//
-// WHY this test exists: a `git clone --depth 1` lands on whatever the default
-// branch happens to be at that second, which is NOT necessarily the commit the
-// catalog listed and scanned. Pinning closes that gap. The third test is the
-// important one: it guards against the tempting `?? entry.sourceSha` fallback,
-// which would freeze 236 of the 302 live registry entries at a months-old commit
-// forever and turn Update into a no-op that reports success.
+// Install exactly what the catalog listed: `git clone --depth 1` takes whatever the branch is now,
+// not the scanned commit. The third test guards against an `?? entry.sourceSha` fallback, which would
+// freeze entries at an old commit and make Update a no-op that reports success.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';

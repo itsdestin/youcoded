@@ -1,14 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { buildOutgoingMessage } from '../src/renderer/components/outgoing-message';
 
-// Why: the optimistic USER_PROMPT bubble is confirmed by an EXACT content
-// match against the transcript's user message (chat-reducer
-// TRANSCRIPT_USER_MESSAGE). The PTY send replaces newlines with spaces (so
-// Shift+Enter text doesn't submit early), so the optimistic content MUST be
-// built from the same sanitized string — otherwise a multiline message can
-// never be confirmed, `pending` stays set forever, and useSubmitConfirmation
-// fires a stray recovery `\r` into the PTY 8s later (which can auto-answer a
-// live permission/AskUserQuestion menu).
+// The optimistic bubble is confirmed by EXACT content match with the transcript, and the PTY send
+// replaces newlines with spaces, so both must come from the same sanitized string. Otherwise it stays
+// pending and a stray recovery `\r` can auto-answer a permission menu.
 
 describe('buildOutgoingMessage', () => {
   it('display content and PTY text are identical for a plain message', () => {
@@ -25,9 +20,7 @@ describe('buildOutgoingMessage', () => {
     expect(out!.content).toBe(out!.ptyText);
   });
 
-  // Destin, 2026-09-23: text copied from a table carries TABs between cells. Written to
-  // the PTY, Claude Code takes each one as the Tab KEY (it recorded "Purpose\tPath" as
-  // "PurposePath"), so the bubble could never be confirmed and stayed pinned at the bottom.
+  // Tabs written to the PTY act as the Tab KEY in Claude Code, so the bubble could never be confirmed.
   it('replaces tabs with spaces in BOTH content and ptyText', () => {
     const out = buildOutgoingMessage('Purpose\tPath\nnotes.md\t\tdone', []);
     expect(out!.ptyText).toBe('Purpose Path notes.md  done');

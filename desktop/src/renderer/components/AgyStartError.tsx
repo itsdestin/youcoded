@@ -1,7 +1,6 @@
-// AgyStartError — the existing <ErrorState> for an Antigravity chat that would not start, with the buttons the code allows.
-// No new visual: ErrorState draws the red notice box; Try again / Report bug are its own actions (docs/error-message-standards.md).
-// Not signed in is the one failure the app can fix on the spot, so it gets the sign-in itself (the same flow and words as the chat's card).
-import React, { useEffect, useRef, useState } from 'react';
+// The <ErrorState> for an Antigravity chat that would not start. Not signed in is
+// fixable on the spot, so it gets the sign-in itself.
+import { useEffect, useRef, useState } from 'react';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import { Callout, ErrorState } from './ui';
 import { BugReportPopup } from './development/BugReportPopup';
@@ -23,22 +22,21 @@ export function AgyStartError({ copy, onRetry, onSignedIn = onRetry, variant = '
   const [reporting, setReporting] = useState(false);
   const agyInstall = useAgyInstall();
   const notInstalled = copy.code === 'not-installed' && getCapabilities().openExternal;
-  // WHY asked: only the computer knows whether YouCoded installs Antigravity itself there (Linux, macOS, Windows). Until it says, Google's page.
+  // Only the computer knows whether YouCoded installs Antigravity there; until it says, Google's page.
   const [installHere, setInstallHere] = useState(false);
   useEffect(() => {
     if (!notInstalled) return;
     let live = true;
-    const api = (window as any).claude?.antigravity as { status?: () => Promise<AgyAccountStatus> } | undefined;
+    const api = window.claude?.antigravity as { status?: () => Promise<AgyAccountStatus> } | undefined;
     void api?.status?.().then((s) => { if (live) setInstallHere(s.installHere === true); }, () => { /* benign: Google's page stays offered */ });
     return () => { live = false; };
   }, [notInstalled]);
   if (copy.code === 'auth-required' && onSignedIn && getCapabilities().openExternal) return <AgyStartSignIn copy={copy} onSignedIn={onSignedIn} />;
   const retry = copy.canRetry ? onRetry : undefined;
-  // WHY the fallback: ErrorState refuses an error with no action; a code that cannot be retried or reported still gets Report bug.
+  // ErrorState refuses an error with no action, so the fallback is Report bug.
   const report = copy.canReport || !retry ? () => setReporting(true) : undefined;
   const actions = retry ? { onRetry: retry, ...(report ? { onReportBug: report } : {}) } : { onReportBug: () => setReporting(true) };
-  // WHY Google's installer here where it is offered: the chat starts again by itself once it is installed. Only on the computer itself
-  // (a phone's install is refused: it would run on the computer, out of sight).
+  // A phone's install is refused: it would run on the computer, out of sight.
   const canInstall = notInstalled && installHere;
   const installThenRetry = async () => { if (await agyInstall.install()) onRetry?.(); };
   const moreActions = canInstall ? [{ label: agyInstall.installing ? 'Installing…' : 'Install Antigravity', onClick: () => { void installThenRetry(); } }]
@@ -57,9 +55,9 @@ export function AgyStartError({ copy, onRetry, onSignedIn = onRetry, variant = '
 function AgyStartSignIn({ copy, onSignedIn }: { copy: AgyErrorCopy; onSignedIn: () => void }) {
   const phase = useSignInPhase('antigravity').phase;
   const card = useSignInCard('antigravity', { expiredLine: copy.message, alreadyBack: false, signInLabel: 'Sign in with Google' });
-  // WHY forget an earlier outcome first: Antigravity has just said nobody is signed in, whatever this run of the app saw before.
+  // Forget any earlier outcome: Antigravity just said nobody is signed in.
   useEffect(() => { resetSignIn('antigravity'); }, []);
-  // WHY only after a wait seen HERE: an old "signed in" must not restart the chat in a loop. A sign-in begun in another chat counts too.
+  // Only after a wait seen HERE: an old "signed in" must not restart in a loop.
   const waited = useRef(false);
   useEffect(() => {
     if (phase === 'checking' || phase === 'waiting') waited.current = true;

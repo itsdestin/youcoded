@@ -63,7 +63,7 @@ describe('the read-aloud store', () => {
     expect(t.bridge.speak).toHaveBeenCalledWith(expect.objectContaining({ sentences: ['One.', 'Two.'], from: 0 }));
   });
 
-  // 2026-12-21: Kokoro was dropped. A choice saved as 'builtin' must read as the basic voice with the default speaker (Bella, "1"), never reach the backend as a Kokoro tier.
+  // A saved 'builtin' choice (a dropped voice) reads as the basic voice with speaker "1", never as a backend tier.
   it("a choice saved as 'builtin' (the dropped Kokoro) reads with the basic voice, not as a missing voice", async () => {
     const t = setup(status(), undefined, { prefs: { mode: 'builtin' as any, builtinVoice: 9 } as any });
     await t.store.start('m1', 'One.');
@@ -361,7 +361,7 @@ describe('a basic-voice reading is never ended by the device engine (owner run, 
   });
 });
 
-// 2026-12-20: the YouCoded basic voice as a fourth voice, and the setting card's per-voice sample (a reading with a voice that is not saved).
+// The YouCoded basic voice, and the setting card's per-voice sample (a voice that is not saved).
 describe('the YouCoded basic voice and voice samples', () => {
   it('reads with the basic voice and the saved speaker when basic is chosen', async () => {
     const t = setup(status(), undefined, { prefs: { mode: 'basic', basicVoice: '6' } });
@@ -402,7 +402,7 @@ describe('the YouCoded basic voice and voice samples', () => {
   });
 });
 
-// 2026-12-21: talking speed is saved per device and goes with every reading, whichever voice reads it (samples included, since they read with the saved prefs).
+// Talking speed is saved per device and goes with every reading, samples included.
 describe('talking speed', () => {
   it('reads every kind of voice at the saved speed (1 when never set), samples too', async () => {
     const t = setup(status(), undefined, { prefs: { mode: 'basic', speed: 1.8 } });

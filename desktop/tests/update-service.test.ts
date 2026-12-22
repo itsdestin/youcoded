@@ -360,9 +360,8 @@ describe('update service downloads', () => {
     expect(started).not.toHaveBeenCalled();
   });
 
-  // WHY (card #186): an install owned by another pacman package (AUR youcoded-bin) cannot take the
-  // official file, so the main process itself must refuse, even when the click lands before startup
-  // finished working out the install facts (the call is made straight after load, not after a check).
+  // An install owned by another pacman package cannot take the official file: main refuses,
+  // even before startup has worked out the install facts.
   it('refuses to download for an install managed by another package, even straight after startup', async () => {
     mocks.kind = 'pacman-other';
     const s = await load();
@@ -456,7 +455,7 @@ describe('update service downloads', () => {
     await expect(s.fetchUrlToBuffer('https://github.com/manifest', 1024)).rejects.toMatchObject({ code: 'network-failed', httpStatus: 404 });
   });
 
-  // ---- failures, races and the guards behind them (T2 review) ----
+  // ---- failures, races and the guards behind them ----
 
   it('tells every window when a download dies, so the popup leaves "Downloading…"', async () => {
     started.mockRejectedValue(new Error('boom'));

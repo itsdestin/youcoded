@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-// WHY (error inventory 2026-09-10, Settings rows 59 and 96): when the installed or recommended model
-// list could not be read, the groups silently vanished and downloaded models looked gone.
-import React from 'react';
+// An unreadable installed or recommended list must say so, or downloaded models look gone.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
-import { LocalModelBrowser } from '../src/renderer/components/LocalModelsSection';
+import { LocalModelBrowser } from '../src/renderer/components/LocalModelBrowser';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 

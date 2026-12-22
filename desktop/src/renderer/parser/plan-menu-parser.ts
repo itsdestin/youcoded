@@ -1,19 +1,13 @@
 // plan-menu-parser.ts — read Claude Code's REAL plan-approval menu off the screen.
 //
-// WHY this exists (2026-09-23): the plan card used to draw four FIXED buttons
-// and send "down-arrow × index, then Enter". Claude Code's real menu varies plan
-// to plan — a "Yes, clear context …" row appears first when that setting is on,
-// an Ultraplan row can appear, the keep-context row's wording changes with the
-// session's modes, and "Tell Claude what to change" is a TEXT INPUT row, not a
-// button. So "No, refine plan" could land on "Yes, manually approve edits" and
-// APPROVE the plan. The card now builds its buttons from this parse, using
-// Claude Code's own wording, and each button types the NUMBER printed next to
-// its own row — so a click can only ever pick the row it is labelled with.
+// The menu varies plan to plan (a "Yes, clear context …" row, an Ultraplan row, changing keep-context wording,
+// and "Tell Claude what to change" is a TEXT INPUT row), so fixed buttons sent by position can approve a plan
+// the user meant to refine. The card builds its buttons from this parse, in Claude Code's wording, and each
+// types the NUMBER printed next to its own row.
 //
-// Measured on Claude Code 2.1.281 (fixtures: tests/fixtures/plan-menu/, captured
-// by test-conpty/capture-plan-menu.mjs). The screen text is what
-// terminal-registry.getScreenText produces: xterm rows, wrapped rows joined,
-// trailing spaces trimmed, EMPTY ROWS DROPPED. A real frame looks like:
+// Measured on Claude Code 2.1.281 (fixtures: tests/fixtures/plan-menu/, captured by
+// test-conpty/capture-plan-menu.mjs). The text is terminal-registry.getScreenText's: wrapped rows joined,
+// trailing spaces trimmed, EMPTY ROWS DROPPED. A real frame:
 //
 //    Claude has written up a plan and is ready to execute. Would you like to proceed?
 //    ❯ 1. Yes, clear context (5% used) and auto-accept edits
@@ -23,12 +17,11 @@
 //         shift+tab to approve with this feedback
 //    ctrl+g to edit in nano · ~/.claude/plans/….md
 //
-// On a narrow terminal Claude Code itself wraps a long row onto extra lines
-// indented to the label column — those are joined back with one space.
+// On a narrow terminal Claude Code wraps a long row onto lines indented to the label column; they are joined
+// back with one space.
 //
-// FAIL-SAFE CONTRACT: anything this parser is not sure of comes back as
-// 'unreadable', never as a best guess. The card then says so and points at the
-// terminal view; it never falls back to fixed buttons or positions.
+// FAIL-SAFE CONTRACT: anything unsure comes back 'unreadable', never a best guess. The card says so and points
+// at the terminal view; never fixed buttons or positions.
 
 const ANSI = /\u001b\[[0-9;?<>=]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b./g;
 
@@ -100,13 +93,9 @@ export function parsePlanMenu(screenText: string | null | undefined): PlanMenuRe
     if (window.endsWith(PLAN_MENU_QUESTION)) { questionEnd = i; break; }
   }
   if (questionEnd < 0) {
-    // The empty-plan variant ("Exit plan mode?" / "Claude wants to exit plan
-    // mode" / Yes / No) is a real plan prompt with no reliable anchor for its
-    // options — say "unreadable" so the card points at the terminal rather than
-    // pretending nothing is being asked.
-    // Only when that prompt is LIVE: its body line directly followed by
-    // numbered rows with a cursor. The phrase alone (say, in scrollback after
-    // the prompt closed) must not keep a menu "present" (review 2026-09-23).
+    // The empty-plan variant ("Exit plan mode?" Yes/No) has no reliable anchor for its options: say
+    // "unreadable" so the card points at the terminal. Only when that prompt is LIVE (its body line directly
+    // followed by numbered rows with a cursor); the phrase alone, e.g. in scrollback, must not count.
     for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) {
       if (!norm(lines[i]).includes(EMPTY_PLAN_BODY)) continue;
       const after = lines.slice(i + 1, i + 6).filter((l) => l.trim());
@@ -124,10 +113,8 @@ export function parsePlanMenu(screenText: string | null | undefined): PlanMenuRe
   const raw: RawOption[] = [];
   for (let i = questionEnd + 1; i < lines.length; i++) {
     const line = lines[i];
-    // The gap Claude Code leaves between the question and the rows is a row of
-    // SPACES in the app's real xterm (drawn cells, so not trimmed away), unlike
-    // the headless replay where it vanishes. Found in the dev-instance run
-    // 2026-09-23: without this skip every plan read as "unreadable".
+    // The gap between question and rows is a row of SPACES in the real xterm (not trimmed), though the headless
+    // replay drops it. Without this skip every plan reads as "unreadable".
     if (raw.length === 0 && !line.trim()) continue;
     const m = OPTION_LINE.exec(line);
     if (m) {
@@ -152,9 +139,7 @@ export function parsePlanMenu(screenText: string | null | undefined): PlanMenuRe
   for (let k = 0; k < raw.length; k++) {
     if (raw[k].number !== k + 1) return { status: 'unreadable', reason: 'numbering' };
   }
-  // A row numbered 10+ cannot be picked by typing its number: the "1" alone
-  // would already select row 1 (review 2026-09-23, F3). No 2.1.281 plan menu
-  // has more than five rows; refuse rather than type a two-digit number.
+  // A row numbered 10+ cannot be picked by typing its number ("1" alone selects row 1): refuse.
   if (raw.length > 9) return { status: 'unreadable', reason: 'two-digit-row' };
   const selected = raw.filter((r) => r.selected);
   if (selected.length !== 1) return { status: 'unreadable', reason: 'cursor' };

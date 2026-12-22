@@ -1,16 +1,11 @@
 // @vitest-environment jsdom
-// A code block the browser has not drawn yet (content-visibility: auto) holds a placeholder height. When
-// that placeholder was a flat 8rem, a 43-line block grew by ~750px the instant a fast scroll brought it
-// near the screen, and everything below it jumped (first-draw-stability journey under CPU load,
-// 2026-10-23: "scrolling up moved the entry in view by 855px"). The placeholder is now the block's real
-// height, computed from its line count. jsdom has no layout, so this pins the two halves separately: the
-// block carries its line count, and the stylesheet turns the count into the real height. The pixel-exact
-// proof (placeholder == drawn height) is the first-draw-stability journey.
+// An undrawn code block (content-visibility: auto) must hold its real height, or everything below jumps when a
+// fast scroll draws it. jsdom has no layout, so the two halves are pinned separately (line count on the block,
+// stylesheet turning it into height); the first-draw-stability journey proves the pixels.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { join } from 'path';
 import { RENDERER, readSource } from './helpers/guard-scope';
-import React from 'react';
 import MarkdownContent, { codeLineCount, placeholderRem } from '../src/renderer/components/MarkdownContent';
 
 afterEach(cleanup);

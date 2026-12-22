@@ -1,8 +1,5 @@
-// The model FAMILIES Antigravity (`agy`) offered (and each family's thinking levels), kept between runs so the model picker can list them without starting agy.
-// WHY a cache at all: the only place agy names its models is the answer to `session/new`, and a probe session leaves an empty
-// conversation in agy's own history, so the picker must never probe on every open. We record the list from every chat that
-// starts and probe at most once, when nothing is cached yet.
-// Plain data only (ids and display names agy itself sent); no credentials. Atomic write (temp + rename), owner-only file.
+// Model families and levels agy offered, kept between runs: only `session/new` names them, and a probe session leaves an empty
+// conversation in agy's history. No credentials; atomic, owner-only write.
 import fs from 'node:fs';
 import { atomicWrite } from '../atomic-write';
 import type { AcpSessionSetup } from './acp-types';
@@ -10,17 +7,14 @@ import { choices, levelsFromComposite, parseConfigOptions } from './config-optio
 import { isRecord } from './acp-types';
 import type { AgyFamily } from '../../shared/agy-model-types';
 
-/** `current` is agy's OWN default pair (what a chat that never chose gets), not any one chat's choice. */
+/** `current` is agy's own default pair, not a chat's choice. */
 export interface AgyModelList { families: AgyFamily[]; current: { family: string; level?: string } }
 export interface AgyModelCacheData extends AgyModelList { at: number }
 
 export const AGY_MODELS_FILE = 'agy-models.json';
 
-/**
- * The family list inside a `session/new` / resume answer, in agy's own order. Null when agy offered none.
- * WHY two lists: `configOptions` names every family but only the CURRENT family's levels; the other families' levels show only in
- * the composite ids of `models.availableModels` (suffix low|medium|high|xhigh).
- */
+/** Null when none offered. `configOptions` has every family but only the current one's levels; the rest come from the composite
+ *  ids in `models.availableModels`. */
 export function parseAgyModels(setup: Partial<AcpSessionSetup> | null | undefined): AgyModelList | null {
   const view = parseConfigOptions(setup?.configOptions);
   if (!view) return null;
@@ -45,7 +39,7 @@ function parseSaved(data: unknown): AgyModelList | null {
 export class AgyModelCache {
   constructor(private readonly file: string, private readonly now: () => number = Date.now) {}
 
-  /** The saved list, or null when there is none or the file is unreadable (a torn file is "no cache", never an error). */
+  /** Null when missing or torn. */
   async read(): Promise<AgyModelCacheData | null> {
     let raw: string;
     try { raw = await fs.promises.readFile(this.file, 'utf8'); } catch { return null; /* benign: no file yet */ }
@@ -57,10 +51,8 @@ export class AgyModelCache {
     } catch { return null; /* benign: a torn or foreign file counts as no cache; the next start rewrites it */ }
   }
 
-  /**
-   * Save the list a successful start/resume/probe answered. An answer with no models never replaces a good list.
-   * `keepCurrent`: the answer came from RESUMING a chat, so its current pair is that chat's own choice, not agy's default; the saved default stays.
-   */
+  /** An answer with no models never replaces a list. `keepCurrent` (a resume): its pair is that chat's choice, so keep the saved
+   *  default. */
   async record(setup: Partial<AcpSessionSetup> | null | undefined, opts: { keepCurrent?: boolean } = {}): Promise<AgyModelCacheData | null> {
     const list = parseAgyModels(setup);
     if (!list) return null;

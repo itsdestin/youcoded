@@ -1,7 +1,6 @@
-// agy-side-update.ts — the payload of the `agy:side-update` push: everything an Antigravity chat's stream carries that is NOT a
-// transcript line (the translator's side updates, minus permission asks, which travel as hook:event cards, and the title,
-// which goes through the existing rename path). Types only: the renderer draws them; main publishes them.
-// WHY a payload of its own: no existing push fits - session:live's kinds are Claude/native facts the renderer switches over exhaustively.
+// The payload of the `agy:side-update` push: everything an Antigravity chat's stream carries that is not a transcript line
+// (permission asks travel as hook:event cards, the title through the rename path). Types only.
+// WHY its own payload: session:live's kinds are Claude/native facts the renderer switches over exhaustively.
 import type { AgyConfigState } from './agy-model-types';
 import type { AcpCommand, AcpPlanEntry } from '../main/agy/acp-types';
 
@@ -9,7 +8,7 @@ export type AgySideUpdate =
   | { kind: 'usage'; used?: number; size?: number }
   | { kind: 'commands'; commands: AcpCommand[] }
   | { kind: 'mode'; currentModeId: string }
-  /** A mode chosen while a reply runs counts from the next message (agy 1.6.0, v160-auto-midturn): which one, or null once that reply ended. */
+  /** A mode chosen while a reply runs counts from the next message: which one, or null once that reply ended. */
   | { kind: 'mode-later'; mode: string | null }
   /** The family and thinking level this chat is on, and the levels its family offers (sent after every start/resume and every switch). */
   | ({ kind: 'config' } & AgyConfigState)

@@ -93,7 +93,7 @@ describe('TtsService in other languages', () => {
     expect(t.svc.voiceState('de')).toEqual({ state: 'ready' });
     expect(t.pushed.every(([, e]) => e.type === 'readiness' && e.lang === 'de')).toBe(true);
   });
-  // Measured 2026-12-22: about 260 MB of memory per loaded language.
+  // About 260 MB of memory per loaded language.
   it('keeps two languages loaded; a third starts a fresh process, so memory is given back', async () => {
     const t = build();
     for (const v of ['1', 'es/sofia', '2', 'es/pablo']) await t.svc.speak(1, speak({ readId: `r-${v.replace('/', '')}`, basicVoice: v }));
@@ -233,7 +233,8 @@ describe('TtsService', () => {
 
 });
 
-// Owner report 2026-12-19: one very long piece held the engine for minutes; stop and every later speak queued behind it and nothing was ever heard.
+// One very long piece can hold the engine for minutes, with stop and later speaks queued
+// behind it.
 describe('TtsService: an engine that is stuck', () => {
   const MIN = 1000;
   it('a new reading while the engine has made nothing for a while gets a fresh process, and the replaced reading is not reported as a crash', async () => {
@@ -292,7 +293,7 @@ describe('TtsService: an engine that is stuck', () => {
     expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([]);
     expect(t.workers[0].killed).toBe(false);
   });
-  // Real-engine check 2026-12-19: on a slow machine the reading is slow but alive; the limit is about silence while the page is waiting, not the length of the reading.
+  // The limit is about silence while the page waits, not the length of the reading.
   const chunk = (n: number) => ({ type: 'chunk', readId: 'r1', seq: n, sentence: 0, sampleRate: 22050, samples: new Float32Array([0.1]) });
   it('counts a minute from the last sign of life, so a slow reading is not cut mid-way but one that goes quiet for a minute ends', async () => {
     vi.useFakeTimers();

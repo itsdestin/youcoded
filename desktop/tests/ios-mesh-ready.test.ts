@@ -1,7 +1,5 @@
-// The iPhone app and YouCoded Mesh are built on separate branches. WHY this file: when the two meet, two Mesh lines that
-// still say "Android" stop the Mesh from ever starting on an iPhone, silently (it logs "refused" and carries on). A trial on
-// 2026-11-27 (iPhone-mode backend on Node 18 with the JIT off, paired with a computer backend through the local relay) passed
-// only after both were changed. Until the Mesh code is present these checks have nothing to look at and are skipped.
+// The iPhone app and YouCoded Mesh are on separate branches: two Mesh lines that say only "Android" would silently stop
+// the Mesh starting on an iPhone. Skipped until the Mesh code is present.
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';

@@ -1,7 +1,4 @@
-// Background-status accuracy for NATIVE specialists (audit 2026-10-22, work item 1):
-// B1 Stop is "interrupted" not "failed", B2/B3 resume facts, B5 replay window,
-// B7 retried outcome writes, B8 report-not-yet-read fact, B9 seq across restarts.
-// One file because every case drives the same real host + real ledger on disk.
+// Background-status accuracy for native specialists, driving the real host and ledger.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -121,7 +118,7 @@ describe('B8: the run says when its report has not reached the assistant', () =>
     await ledger().recordStart(root, 'root-1', rec({ childId: 'done-1', status: 'completed', endedAt: Date.now() }));
     host.interrupt('root-1');
     // The hand-over itself is out of scope here: make it deliver nothing, so the report stays unread.
-    (host as any).drainDeliveries = async () => {};
+    (host as any).deliveries.drainDeliveries = async () => {};
     const events: any[] = [];
     host.on('specialists-event', (e) => events.push(e));
     host.send('root-1', 'carry on');
@@ -160,7 +157,7 @@ describe('B2/B3: a resumed specialist says which card shows the live run', () =>
 describe('B7: a failed outcome write is retried and never leaves the run "running" on screen', () => {
   async function runWithFailingWrites(failTimes: number) {
     await boot(scripted([stream(...textChunks('t', 'REPORT: ok'), finishChunk('stop'))]));
-    (host as any).outcomeRetryDelaysMs = [5, 5, 5];
+    (host as any).delegations.outcomeRetryDelaysMs = [5, 5, 5];
     const l = ledger();
     const real = l.update.bind(l);
     let failed = 0; let attempts = 0;

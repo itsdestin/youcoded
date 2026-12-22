@@ -1,8 +1,5 @@
-// pty-thread.ts — runs the backend's terminal worker (desktop/src/main/pty-worker.js) on a THREAD of the app.
-// WHY: on desktop and Android that worker is its own program, which an iPhone app may not start. The worker only
-// talks to its parent through `process.send` / `process.on('message')`, so giving a thread those two is enough to
-// run it unchanged; its terminal library is swapped for the box at build time (node-pty-box.ts, bridge.ts).
-// One thread per session, exactly as there is one worker program per session elsewhere.
+// Runs pty-worker.js on a thread, one per session: iPhone apps cannot start programs, and the worker
+// only needs process.send/on. node-pty is swapped at build.
 import { parentPort } from 'worker_threads';
 import { whenSpawned } from './node-pty-box';
 

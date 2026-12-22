@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 // Every step of the simulation ends the run at once with 3 pipes, so the end-of-run card shows without real play.
@@ -19,7 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-// Destin's N3 for Flappy (the 2048 case is in solo-new-best.test.tsx).
+// Flappy's "New best" (2048's is in solo-new-best.test.tsx).
 describe('Flappy end-of-run "New best"', () => {
   it('shows New best when the run beats a known best', async () => {
     render(<FlappyGame onEnd={vi.fn()} best={1} />);

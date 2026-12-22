@@ -5,50 +5,36 @@ import { SkillEntry } from '../shared/types';
 import { isFirstPartyPluginName } from '../shared/first-party-plugin';
 
 /**
- * Scans the filesystem for installed skills and returns a unified list.
- * Used by both IPC handlers (Electron) and RemoteServer (WebSocket).
+ * Installed skills, in passes:
+ *   1. `~/.claude/plugins/<slug>/skills/` (any dir with plugin.json)
+ *   2. `~/.claude/plugins/installed_plugins.json` (Claude Code installs, any `installPath`)
+ *   3. `~/.claude/skills/` (user-authored, source: 'self')
  *
- * Passes:
- *   1. `~/.claude/plugins/<slug>/skills/` — generic plugin scan (any dir with plugin.json)
- *   2. `~/.claude/plugins/installed_plugins.json` — Claude Code CLI-installed plugins
- *      that may live at non-cache `installPath`s
- *   3. `~/.claude/skills/` — USER-authored local skills (source: 'self')
- *
- * Project-local `.claude/skills/` are scanned separately by scanProjectSkills().
- * A project cwd must never enter this global, cacheable installed-skills inventory.
- *
- * Curated metadata (`skill-registry.json`) is consulted ONLY to enrich entries
- * already discovered on disk — never to inject fake "installed" entries.
- * That earlier behavior caused the marketplace UI to badge uninstalled
- * decomposed packages as "Installed".
+ * Project `.claude/skills/` are scanProjectSkills() only; a project cwd must never enter this
+ * global cacheable list. `skill-registry.json` only enriches what is on disk, never adds entries.
  */
 export function scanSkills(): SkillEntry[] {
   const registry = loadCuratedRegistry();
   const discoveredIds = new Set<string>();
   const skills: SkillEntry[] = [];
 
-  // Helper: add a discovered skill (curated metadata wins when present)
+  // Curated metadata wins when present.
   function addSkill(
     id: string,
     fallbackName: string,
     fallbackDesc: string,
     inferredSource: 'self' | 'project' | 'plugin',
     pluginName?: string,
-    // The directory holding this skill's SKILL.md. Every call site already
-    // computed it to find the skill at all; keeping it lets the native harness
-    // LOAD the instructions instead of re-deriving the on-disk layout in a
-    // second place. Curated metadata never supplies it — it describes the
-    // registry entry, not where this machine installed it — so it is applied
-    // AFTER the spread in both branches.
+    // Folder of SKILL.md, for the native harness to load. Applied AFTER the curated spread:
+    // curated data does not know where this machine installed it.
     skillDir?: string,
-    // Whether the SKILL.md just read was readable. Passed IN from readSkillMeta (the read already happens) instead of a second
-    // file check here: the main process allows no new blocking file calls. True for a commands/ folder, which is a slash command
-    // that may have no SKILL.md at all — not a broken skill.
+    // From readSkillMeta, to avoid another blocking file call. True for commands/ folders, which
+    // need no SKILL.md.
     readable = true,
   ) {
     if (discoveredIds.has(id)) return;
     discoveredIds.add(id);
-    // WHY (waiting-notice T5): a skill whose SKILL.md can't be opened is listed with a mark, instead of failing only when run.
+    // Listed with a mark rather than failing only when run.
     const unreadable = !readable ? { unreadable: true as const } : {};
 
     const curated = registry[id];
@@ -83,9 +69,6 @@ export function scanSkills(): SkillEntry[] {
   const pluginsDir = path.join(claudeDir, 'plugins');
 
   // ── Pass 1: generic plugin scan ──────────────────────────────────────────
-  // Decomposition v3 §9.6: every package lives under ~/.claude/plugins/<id>/.
-  // Scan both marketplace-installed and CLI-installed plugins uniformly;
-  // addSkill() dedupes by id if Pass 2 also picks them up.
   try {
     const pluginEntries = fs.readdirSync(pluginsDir, { withFileTypes: true });
     for (const pluginEntry of pluginEntries) {
@@ -101,22 +84,13 @@ export function scanSkills(): SkillEntry[] {
         const skillEntries = fs.readdirSync(skillsDir, { withFileTypes: true });
         for (const e of skillEntries) {
           if (e.isDirectory() || e.isSymbolicLink()) {
-            // For first-party youcoded-* plugins, keep the bare skill id so
-            // existing favorites/curated defaults referencing bare names
-            // (e.g. "journaling-assistant") continue to resolve. Do NOT drop
-            // this rule: it would silently orphan users' saved favourites.
+            // First-party plugins keep the bare id: saved favourites and curated defaults use it.
             const skillId = isFirstPartyPluginName(pluginEntry.name)
               ? e.name
               : `${pluginEntry.name}:${e.name}`;
-            // WHY always 'plugin': the old legacy-toolkit label belonged to the
-            // archived core plugin; the "YC" badge now keys on pluginName instead.
+            // The "YC" badge keys on pluginName, not source.
             const source = 'plugin';
             const skillDir = path.join(skillsDir, e.name);
-            // WHY: this loop used to pass '' for fallbackDesc, so every plugin
-            // skill without a curated registry entry fell back to the generic
-            // "Run the X skill" string even though its SKILL.md has a real
-            // description (the same one the Skill tool shows Claude). Read it,
-            // same as Pass 3 (user skills) already does below.
             const meta = readSkillMeta(path.join(skillDir, 'SKILL.md'));
             addSkill(skillId, e.name, meta.description || '', source, pluginEntry.name, skillDir, meta.readable);
           }
@@ -126,8 +100,6 @@ export function scanSkills(): SkillEntry[] {
   } catch {}
 
   // ── Pass 2: installed_plugins.json (CLI-installed plugins) ───────────────
-  // Claude Code v2.1+ stores installPath per plugin; the binary's cache dir
-  // is `~/.claude/plugins/` so installed_plugins.json lives inside it.
   try {
     const installedPath = path.join(pluginsDir, 'installed_plugins.json');
     const installed = JSON.parse(fs.readFileSync(installedPath, 'utf8'));
@@ -159,11 +131,7 @@ export function scanSkills(): SkillEntry[] {
           if (entry.isDirectory()) {
             const cmdId = `${pluginSlug}:${entry.name}`;
             const cmdDir = path.join(commandsDir, entry.name);
-            // A commands/ entry is a slash command, not a skill — it may hold no
-            // SKILL.md at all, so meta.description is often empty and the
-            // generic fallback still applies. Recording the directory anyway is
-            // honest: the catalog reports "installed but unreadable" rather than
-            // pretending the entry has no home on disk.
+            // A slash command may hold no SKILL.md; its folder is still recorded.
             const meta = readSkillMeta(path.join(cmdDir, 'SKILL.md'));
             addSkill(cmdId, entry.name, meta.description || '', 'plugin', pluginSlug, cmdDir);
           }
@@ -173,11 +141,7 @@ export function scanSkills(): SkillEntry[] {
   } catch {}
 
   // ── Pass 3: user-authored skills under ~/.claude/skills/ ─────────────────
-  // Skills the user wrote locally (not installed from a marketplace, not
-  // shipped by any plugin). Tagged source: 'self' so the UI can render a
-  // "User Skill" badge instead of "Installed". Skill mirrors from the old
-  // layered layout (symlinks, or directories also shipped by a first-party
-  // youcoded-* plugin) are NOT double-counted as user skills.
+  // Mirrors from the old layout (symlinks, or names a first-party plugin ships) are not user skills.
   try {
     const userSkillsDir = path.join(claudeDir, 'skills');
     const firstPartyPluginDirs = readdirSafe(pluginsDir)
@@ -185,29 +149,22 @@ export function scanSkills(): SkillEntry[] {
       .map(d => path.join(pluginsDir, d.name));
 
     for (const entry of readdirSafe(userSkillsDir)) {
-      // WHY (2026-12-12 iPhone sweep): hidden folders (".trash") are housekeeping, never skills — they were listed as
-      // broken skills with "Reinstall it from the marketplace", which nobody could do.
+      // Hidden folders (".trash") are never skills.
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       const skillDir = path.join(userSkillsDir, entry.name);
 
-      // Skip symlinks — those are toolkit-managed mirrors (legacy layout).
       try { if (fs.lstatSync(skillDir).isSymbolicLink()) continue; } catch { continue; }
 
-      // Skip if a first-party youcoded-* plugin already ships a skill with this
-      // name — the on-disk copy is a mirror, not user-authored content.
       const isToolkitMirror = firstPartyPluginDirs.some(p =>
         fs.existsSync(path.join(p, 'skills', entry.name)),
       );
       if (isToolkitMirror) continue;
 
-      // Skip if Pass 1/2 already discovered this id (edge case: a plugin
-      // named identically to a user skill). Plugin wins.
+      // A plugin of the same id wins.
       if (discoveredIds.has(entry.name)) continue;
 
       const meta = readSkillMeta(path.join(skillDir, 'SKILL.md'));
-      // WHY (same sweep): a folder with NO SKILL.md (a "Synced" folder some other tool left here) is not a skill, so it is
-      // skipped — Claude Code does not load it either. Only a SKILL.md that exists but cannot be opened keeps the
-      // "can't be read" mark (waiting-notice T5), because that one IS a broken skill.
+      // No SKILL.md: not a skill (Claude Code skips it too). Present but unreadable: a broken one.
       if (meta.missing) continue;
       discoveredIds.add(entry.name);
       skills.push({
@@ -219,7 +176,6 @@ export function scanSkills(): SkillEntry[] {
         source: 'self',
         type: 'plugin',
         visibility: 'private',
-        // Already in scope — readSkillMeta just read SKILL.md out of it.
         skillDir,
         ...(meta.readable ? {} : { unreadable: true as const }),
       });
@@ -229,9 +185,7 @@ export function scanSkills(): SkillEntry[] {
   return skills;
 }
 
-/** Scan one project's skills separately: they are a session-scoped capability,
- * not app-wide installed inventory. This prevents the Skills screen / remote
- * client from borrowing workflows from whichever project was active last. */
+/** Project skills are session-scoped, never app-wide inventory. */
 export function scanProjectSkills(projectCwd: string): SkillEntry[] {
   const projectSkillsDir = path.join(projectCwd, '.claude', 'skills');
   const skills: SkillEntry[] = [];
@@ -275,13 +229,11 @@ function readdirSafe(dir: string): fs.Dirent[] {
   try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
 }
 
-/** Minimal SKILL.md frontmatter reader — just `name` and `description`. */
-// `readable` is false when the file is missing, is not a regular file, or can't be opened (waiting-notice T5: the skills list marks those).
-// `missing` is true only when there is no SKILL.md at all (ENOENT): the folder is not a skill, as opposed to a skill whose file is broken.
+/** SKILL.md `name` and `description`. `missing` (ENOENT) means not a skill; `readable: false` alone
+ *  means a broken one. */
 function readSkillMeta(skillMdPath: string): { name?: string; description?: string; readable: boolean; missing?: boolean } {
   try {
-    // WHY (2026-10-01 one-core R6-3): look at the file kind BEFORE reading. A SKILL.md that is a named pipe made this synchronous read
-    // wait forever for a writer and froze the whole main process. statSync follows links, so a link to a regular file still reads.
+    // Check the file kind BEFORE reading: a named pipe would block this sync read forever.
     if (!fs.statSync(skillMdPath).isFile()) return { readable: false };
     const raw = fs.readFileSync(skillMdPath, 'utf8');
     const fm = /^---\s*\n([\s\S]*?)\n---/m.exec(raw);
@@ -294,15 +246,9 @@ function readSkillMeta(skillMdPath: string): { name?: string; description?: stri
   }
 }
 
-// `description:` is sometimes a YAML folded/literal block scalar
-// (`description: >` or `description: |`) rather than a plain scalar on one
-// line — every youcoded-encyclopedia skill uses this form for its long
-// trigger text. A single-line regex captures the block indicator itself
-// (">") instead of the text, which is worse than the generic fallback it was
-// meant to replace, so walk the following indented lines and join them.
+// `description:` may be a YAML block scalar (`>` or `|`): join its indented lines.
 function readFrontmatterDescription(body: string): string | undefined {
-  // WHY: files saved with Windows line endings leave a trailing \r on every line, and `.` does not match \r, so the
-  // description was dropped. The header cut-off also leaves a bare \r on the last line, so drop every \r first.
+  // Drop every \r first: `.` does not match it, which loses CRLF descriptions.
   const lines = body.replace(/\r/g, '').split('\n');
   const idx = lines.findIndex((l) => /^description:\s*/.test(l));
   if (idx === -1) return undefined;

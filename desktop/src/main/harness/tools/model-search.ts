@@ -1,8 +1,6 @@
-// ModelSearch — read-only lookup over the live model catalog, so the
-// orchestrating model can name a SPECIFIC model id for a Task delegation when
-// the user asked for one. It attaches only alongside Task (harness-session.ts's
-// syncTaskTool, same canDelegate && !isSpecialistChild gate) and reads public
-// catalog metadata only — no provider keys, no session state, nothing else.
+// ModelSearch — read-only lookup over the live model catalog, so a model can name a
+// specific model id for a Task delegation. Attached alongside Task; reads public
+// catalog metadata only, never keys or session state.
 import { z } from 'zod';
 import { defineTool } from './registry';
 import type { ToolContext } from './types';
@@ -14,7 +12,7 @@ const inputSchema = z.object({
     + 'punctuation-insensitive — "gpt 5.6" finds "gpt-5.6"). '
     + 'Use this to find the exact id of a specific model the user asked for — not for routine delegation.',
   ),
-}).strict(); // .strict(): an unknown parameter is an error the model can fix, never silently dropped (ledger D-2)
+}).strict(); // .strict(): an unknown parameter is an error the model can fix, never silently dropped
 
 const MAX_RESULTS = 20;
 const MIN_QUERY_CHARS = 2;
@@ -33,14 +31,10 @@ export const ModelSearchTool = defineTool<z.infer<typeof inputSchema>>({
   shortDescription: 'Find a specific model id, for delegating a Task to it by name (user-directed only).',
   inputSchema,
   moreHint: 'narrow the query',
-  // Read-only, no per-argument subject — matches the tool-name-only "always
-  // allowed" grant permission-types.ts gives it (it can never prompt).
+  // Read-only: tool-name-only "always allowed", can never prompt.
   permissionSubject: () => undefined,
   async execute(args, ctx: ToolContext) {
-    // Redundant with any schema-level check a future driver validation pass
-    // might add — same reasoning as task.ts's own MIN_PROMPT_LENGTH floor:
-    // this tool is exercised directly in tests (bypassing driver-side schema
-    // parsing), so the floor has to live here to be a real guarantee.
+    // The floor lives here because tests call this without driver-side parsing.
     const query = args.query.trim();
     if (query.length < MIN_QUERY_CHARS) {
       return { text: `Search query must be at least ${MIN_QUERY_CHARS} characters.`, isError: true };
@@ -50,12 +44,9 @@ export const ModelSearchTool = defineTool<z.infer<typeof inputSchema>>({
     const catalog = models ? await models.catalog() : null;
     if (!catalog) return { text: NO_CATALOG_TEXT, isError: true };
 
-    // Word-by-word, punctuation-insensitive — a model spelled "gpt-5.6" has to
-    // be findable by the query "gpt 5.6", which a plain substring test missed.
+    // Word-by-word, punctuation-insensitive: "gpt 5.6" must find "gpt-5.6".
     const matches = catalog.filter((m) => matchesQuery(query, m.id, m.label));
-    // Sorted by PROMPT price ascending (pricing.in) — a model with no listed
-    // pricing sorts last rather than first, so an unpriced row never crowds
-    // out real cheap-to-expensive ordering.
+    // Cheapest prompt price first; unpriced models last.
     const sorted = [...matches].sort((a, b) => (a.pricing?.in ?? Infinity) - (b.pricing?.in ?? Infinity));
 
     if (sorted.length === 0) {

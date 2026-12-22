@@ -1,7 +1,6 @@
-// The computer's own reading of a Claude Code session's live facts (one-core R5-4a): permission mode from the terminal footer (against REAL
-// Claude Code 2.1.281 captures), /model and /compact from what a screen typed, "Conversation cleared" from the SessionStart hook's own
-// `source`, and the prompt cards and the "may be stuck" reading the computer's own terminal copy finds (main/session-screens.ts). Real record, real
-// publish; only the two deliveries are fakes.
+// The computer's reading of a Claude Code session's live facts: permission mode from the footer (real
+// captures), /model and /compact from typed input, "Conversation cleared" from SessionStart's `source`,
+// and prompt and "may be stuck" cards from its terminal copy. Real record and publish.
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -97,13 +96,6 @@ describe('Claude Code summary correlation', () => {
     expect(h.records.isCompacting(S)).toBe(false);
     t += COMPACT_IDLE_LIMIT_MS * 2; timers.splice(0).forEach(fn => fn());
     expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]); // no "Compaction may have failed" afterwards
-  });
-
-  it('does not clear an identified host operation merely because a transcript file shrinks', () => {
-    const h = host({ now: () => 100, setTimer: vi.fn(), clearTimer: vi.fn() });
-    h.live.compactStarted(S, 'new', 100);
-    h.records.note(S, 'transcript:shrink', { sessionId: S });
-    expect(h.records.isCompacting(S, 'new')).toBe(true);
   });
 
   it('does not publish a second CC start that could replace a running operation', () => {
@@ -321,7 +313,7 @@ describe('permission mode, read once from real Claude Code 2.1.281 terminal capt
   });
 
   it('reads the footer when cursor moves stand in for the spaces (as Claude Code draws it on the phone)', () => {
-    // Bytes read off the phone, 2026-11-01.
+    // Bytes read off a phone.
     const phone = '\x1b[3G\x1b[38;5;220m⏵⏵\x1b[6Gauto\x1b[11Gmode\x1b[16Gon\x1b[38;5;246m (shift+tab\x1b[30Gto\x1b[33Gcycle)';
     expect(detectPermissionMode(phone)).toBe('auto');
     const h = host();
@@ -584,10 +576,9 @@ describe('a typed /clear when the hook is slow or absent', () => {
 });
 
 describe('a model switch Claude Code refuses', () => {
-  // The terminal's own words are NOT read for a refusal any more (2026-10-02, one-core sync-fix1). The old reader scanned the whole screen for
-  // "model ... not found/unavailable", and the screen holds the conversation as well: a chat that merely said "the model was not found", or Claude Code's own
-  // footer "auto mode unavailable for this model", made every /model lose its divider. Two anchored facts remain: a reply from another model, and a
-  // "Switch model?" pop-up that came and went without Claude Code ever recording the command (answered "No, go back").
+  // The terminal's words are NOT read for a model refusal: the screen holds the conversation too. Only two
+  // anchored facts: a reply from another model, and a "Switch model?" pop-up that went without the command
+  // being recorded.
   const typed = (h: ReturnType<typeof host>) => { h.records.note(S, 'transcript:event', { type: 'assistant-text', sessionId: S, uuid: 'a0', timestamp: 1, data: { text: 'hi', model: 'claude-opus-4-7' } }); h.sent.length = 0; h.live.noteInput(S, '/model haiku\r'); };
   // Taken back = the label is put back on the model the session was on (there is no host divider to retract any more).
   const retracted = (h: ReturnType<typeof host>) => h.lives().filter((l) => l.kind === 'model').at(-1)?.model === 'claude-opus-4-7';

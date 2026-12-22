@@ -1,8 +1,4 @@
-// marketplace-config-chain-removed.test.ts — pins the deletion of the unused plugin-settings channels.
-//
-// WHY (card #151 item 5, Destin's decision): `marketplace:get-config` / `marketplace:set-config` outlived the settings form
-// that used them. No screen calls them and no registry entry declares a settings schema, so the whole chain was deleted. This
-// fails if any door (contract, channel table, desktop bridge, phone bridge) grows it back without a decision.
+// The unused marketplace:get-config / set-config chain must not grow back on any door without a decision.
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';

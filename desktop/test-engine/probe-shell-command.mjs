@@ -1,65 +1,10 @@
 #!/usr/bin/env node
-// Probe: a "Run in terminal" command survives being typed into a REAL shell
-// (2026-09-05, local-engine upgrades §F).
-//
-// What is under test is a TIMING rule no unit test can see, because a unit test
-// mocks the PTY. SessionManager holds the command until the PTY's FIRST OUTPUT
-// and writes it then, with NO trailing carriage return, so it sits on the
-// prompt for the user to press Enter themselves.
-//
-// MEASURED, 2026-09-05, on this machine (fish 4, zsh 5, bash 5 — see the run
-// below): writing on spawn ALSO survived on all three, because the kernel's tty
-// line discipline buffers the bytes until the shell starts reading. That is
-// luck, not a guarantee — it depends on no startup path calling tcflush, and it
-// is exactly the kind of thing a shell's rc file or a future release changes.
-// Waiting for the first output costs nothing and does not rely on it, which is
-// why it is the rule that ships. If a shell is ever added here that FAILS the
-// on-spawn row, that row is the evidence, not a regression.
-//
-// FAITHFULNESS MATTERS HERE. A bare node-pty is not a terminal: it answers none
-// of the capability queries a shell asks at startup. fish blocks for TEN SECONDS
-// waiting for a Primary Device Attribute reply before it will even print a
-// prompt (measured on this machine, 2026-09-05), which makes every timing
-// measurement against a bare PTY meaningless. In the real app the other end is
-// xterm.js, which answers. So this probe answers them too — see reply() below.
-//
-// Three rules are measured per shell, so the numbers show what each one costs:
-//   on-spawn            written immediately. Relies on the tty buffering it.
-//   first-output        written on the first output frame. WHAT SHIPS, and the
-//                       only row this probe passes or fails on.
-//   first-output+quiet  written once output has been quiet for QUIET_MS. Kept as
-//                       the fallback to reach for if a shell ever fails the row
-//                       above — it waits for the prompt itself rather than for
-//                       the first capability query.
-// A fourth row, embedded-CR, is the THREAT rather than a rule: it types the
-// same command with a carriage return inside it and shows that it RUNS ITSELF,
-// with nobody touching the keyboard. That is why prepareRunInTerminal refuses a
-// command containing one; this row is the measurement behind that refusal, and
-// it is expected to report "ran on its own = true".
-//
-// HOW ARRIVAL IS MEASURED — by an EFFECT ON DISK, not by reading the output.
-// Reading the output does not work: fish repaints its prompt line with bare
-// carriage returns for autosuggestion and syntax colour, so the typed command is
-// never a contiguous string in the output even when it arrived perfectly, and
-// the repaint fragments happen to spell out any marker you search for (measured
-// — two earlier versions of this probe scored fish wrong in both directions).
-// So the command the probe types WRITES A FILE. The probe types it, waits, and
-// checks the file does NOT exist — proving the app did not press Enter for the
-// user — then presses Enter ITSELF, standing in for the user, and requires the
-// file to appear. The file can only appear if the whole command reached the
-// prompt, in order, uncorrupted.
-//
-// KNOWN LIMIT: this probe RE-IMPLEMENTS the write rule against a bare node-pty
-// rather than driving SessionManager, so it proves the rule works on real
-// shells, NOT that the app still follows it. What pins the app to the rule is
-// the youcoded-dev ast-grep rules run-in-terminal-chunked-write and
-// pty-worker-passthrough-single-write (scripts/ast-grep/rules/), plus
-// tests/pty-worker-writes.test.ts; if those are ever weakened, this probe would
-// still pass. Both are needed.
-//
-// Usage: node test-engine/probe-shell-command.mjs [--shell /usr/bin/fish]...
-// With no --shell it probes fish, zsh, bash and PowerShell, and SAYS which of
-// them are not installed here rather than quietly passing.
+// Probe: a "Run in terminal" command typed into real shells arrives intact and does not run itself.
+// The app writes it at the PTY's first output, with no CR; an embedded CR row shows why CR is refused.
+// Terminal capability queries are answered (fish otherwise blocks 10s), and arrival is judged by a
+// file the command writes, since repaints make output unreadable. It re-implements the write rule;
+// tests/pty-worker-writes.test.ts and the workspace ast-grep rules pin the app to it.
+//   node test-engine/probe-shell-command.mjs [--shell <path>]...
 import { createRequire } from 'module';
 import fs from 'fs';
 import path from 'path';
@@ -70,9 +15,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // node-pty is the native module pty-worker.js itself loads, built for this Node.
 const pty = require(path.join(here, '..', 'node_modules', 'node-pty'));
 
-// Harmless, and its only effect is a file in the temp dir — see the note above
-// on why an on-disk effect is the only reliable evidence here. `echo x > path`
-// is written the same way in fish, zsh, bash and PowerShell.
+// `echo x > path` reads the same in fish, zsh, bash and PowerShell.
 import os from 'os';
 const RUN_FLAG = path.join(os.tmpdir(), `youcoded-shell-probe-${process.pid}-${Date.now()}`);
 /** Output must be silent this long, after the first frame, before we type. */
@@ -113,12 +56,7 @@ function reply(child, chunk) {
   if (/\x1b\[>0?q/.test(chunk)) child.write('\x1bP>|xterm(370)\x1b\\');
   // OSC 11 — background colour.
   if (/\x1b\]11;\?/.test(chunk)) child.write('\x1b]11;rgb:0000/0000/0000\x1b\\');
-  // XTGETTCAP is deliberately NOT answered. fish does not parse a DCS reply it
-  // did not expect and passes the bytes straight through to its line editor —
-  // an earlier version of this probe answered it and watched its own hex payload
-  // get typed onto the prompt in front of the command, which fish then reported
-  // as `Unknown command: 696e646e…`. Leaving it unanswered costs nothing: fish
-  // blocks on the Primary DA above, not on this.
+  // XTGETTCAP is not answered: fish would type the reply onto its prompt.
 }
 
 let flagSeq = 0;
@@ -128,9 +66,7 @@ function run(shell, rule) {
   return new Promise((resolve) => {
     // A fresh flag path per run, so one run can never be credited to another.
     const flag = `${RUN_FLAG}-${flagSeq++}`;
-    // The embedded-CR row types the SAME command with a carriage return in the
-    // middle of it — the app appends none, and this shows why that is not
-    // enough on its own.
+    // The same command with a CR in the middle.
     const COMMAND = rule === 'embedded-CR' ? `echo ran > ${flag}\r:` : `echo ran > ${flag}`;
     try { fs.rmSync(flag, { force: true }); } catch { /* nothing there */ }
     let raw = '';

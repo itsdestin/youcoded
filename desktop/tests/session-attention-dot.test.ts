@@ -1,7 +1,4 @@
-// The dot's colour rule in one pure function, so it can be pinned without
-// mounting the hook. Destin's rule (2026-08-16): AMBER means "this is taking a
-// while and something may be wrong, but I don't know"; RED means "something
-// definitely needs your attention".
+// The dot's colour rule: AMBER is "taking a while, something may be wrong"; RED is "needs your attention".
 import { describe, it, expect } from 'vitest';
 import { attentionDotColor } from '../src/renderer/hooks/useSessionAttention';
 

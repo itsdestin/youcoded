@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // ChatView's queue strip, rendered for an Antigravity chat (its waiting rows are renderer-local; no queue controls). Scaffolding mirrors
 // chatview-empty-response-gate.test.tsx.
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 
@@ -36,7 +35,7 @@ vi.mock('../src/renderer/state/chat-context', () => ({
 }));
 
 vi.mock('../src/renderer/state/ArtifactContext', () => {
-  // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
+  // ChatView reads the artifact store through narrow selectors.
   const state = { drawerOpenBySession: {}, drawerExpanded: false };
   return {
     useArtifactSelector: (select: (s: any) => unknown) => select(state),

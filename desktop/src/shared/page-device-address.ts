@@ -1,26 +1,10 @@
-// What counts as "a device in your home" for a page's device connection.
+// "A device in your home" for a page's device connection: ONE `host` or `host:port`, inside the home or the
+// person's tailnet, never a website. Shared by the approval card and main so they cannot disagree.
 //
-// Decided on the home-device questions deck (2026-10-01, S-only-home): a device
-// connection reaches ONE address, and that address must be inside the home or
-// the person's Tailscale network — never a website. Shared by the approval card
-// (which checks what the person types as they type it) and main (which checks
-// again before anything is stored or fetched), so the two can never disagree
-// about which addresses are allowed.
-//
-// The shape is `host` or `host:port`, where host is either
-//   - an IPv4 address in a private range (10/8, 172.16/12, 192.168/16) or
-//     Tailscale's range (100.64/10), or
-//   - a name that only resolves inside a home: `*.local` (mDNS, e.g.
-//     homeassistant.local), `*.lan`, `*.home.arpa`, `*.internal`, or a
-//     Tailscale MagicDNS name (`*.ts.net`).
-// A name is also re-checked at request time against what it resolves to
-// (net-guard's `requirePrivate`), so `foo.ts.net` pointing at a public address
-// is still refused.
-//
-// IPv6 literals are not accepted yet: nobody has asked for one, and the bracket
-// syntax is easy to get subtly wrong. Loopback (127.x, localhost) is refused —
-// that is this computer, not a device in the home, and the app's own services
-// listen there.
+// host = a private (10/8, 172.16/12, 192.168/16) or Tailscale (100.64/10) IPv4, or a home-only name (`*.local`,
+// `*.lan`, `*.home.arpa`, `*.internal`, `*.ts.net`). Names are re-checked at request time against what they resolve
+// to (net-guard `requirePrivate`). IPv6 is not accepted; loopback is refused (this computer, where the app's own
+// services listen).
 
 /** Name endings that only exist inside a home network or a tailnet. */
 const HOME_NAME_ENDINGS = ['.local', '.lan', '.home.arpa', '.internal', '.ts.net'];
@@ -35,9 +19,7 @@ export function isHomeIpv4(ip: string): boolean {
   if (a === 10) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
-  // WHY 100.100.100.200 is carved out: it sits inside Tailscale's 100.64/10 but is Alibaba Cloud's metadata
-  // address, which the video code's never-dial list (net-guard isNeverDialIp) already refuses. A "home
-  // device" there would let a page reach a cloud metadata service. The only never-dial address inside a home range.
+  // Inside Tailscale's range but Alibaba Cloud's metadata address (net-guard isNeverDialIp).
   if (a === 100 && b === 100 && c === 100 && d === 200) return false;
   if (a === 100 && b >= 64 && b <= 127) return true; // Tailscale / CGNAT
   return false;

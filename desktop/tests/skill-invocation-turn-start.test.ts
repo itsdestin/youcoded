@@ -1,12 +1,5 @@
-// A skill invocation is a TURN START, and the UI has to know that.
-//
-// Destin, 2026-07-28: "invoking a skill needs to act as a user message and begin
-// the thinking indicator and prompt processing/other loading indicators that
-// would show up if i just typed the message normally."
-//
-// The first version only appended a timeline card. Nothing set isThinking, so the
-// session sat visually idle while the model worked — no spinner, no prefill
-// progress, and the stall watchdog had no turn to watch.
+// A skill invocation is a TURN START: it must set isThinking so the spinner, prefill progress and stall
+// watchdog work.
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { SessionChatState, ChatState } from '../src/renderer/state/chat-types';

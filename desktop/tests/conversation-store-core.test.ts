@@ -1,6 +1,4 @@
-// Tests for the PURE Conversation Store record logic (Phase 2a design §1).
-// Plain vitest, no mocks — store-core.ts is a pure module (no fs/path/os), so
-// every behavior is exercised directly on plain objects/strings.
+// The PURE Conversation Store record logic (store-core.ts: no fs/path/os).
 import { describe, it, expect } from 'vitest';
 import {
   RECORD_SCHEMA_VERSION,
@@ -227,12 +225,8 @@ describe('mergeRecords', () => {
     expect(mergeRecords(newer, older).title).toBe('Newer title');
   });
 
-  // LOAD-BEARING convergence test: two devices merging the same pair must get
-  // the SAME result even on an exact lastActive tie. Positional tie-breaking
-  // ("second argument wins") makes merge(a,b) !== merge(b,a), and the healer
-  // fold becomes directory-enumeration-order dependent — devices ping-pong
-  // instead of converging. Ties must break on CONTENT (total order), never on
-  // argument position.
+  // LOAD-BEARING: two devices must merge to the SAME result on an exact lastActive tie, so ties break on
+  // CONTENT, never argument position, or devices ping-pong.
   it('is commutative on an exact lastActive tie (content tiebreak)', () => {
     const same = '2026-07-05T12:00:00.000Z';
     const x = rec({
@@ -249,10 +243,7 @@ describe('mergeRecords', () => {
     });
     const xy = mergeRecords(x, y);
     expect(xy).toEqual(mergeRecords(y, x));
-    // Pin the CONCRETE winner, not just symmetry: the two records' JSON text
-    // first differs at `title` ('Title from laptop' vs 'Title from desktop',
-    // 'l' > 'd'), so x sorts higher and wins the tiebreak. If a future
-    // comparator change silently flips historical tie resolutions, this catches it.
+    // Pin the CONCRETE winner: the JSON first differs at `title` ('l' > 'd'), so x sorts higher.
     expect(xy.device).toBe('Laptop');
     expect(xy.title).toBe('Title from laptop');
     // Flag tie: '{"value":true,...}' sorts above '{"value":false,...}' ('t' > 'f').
@@ -271,9 +262,7 @@ describe('mergeRecords', () => {
     expect(ab).toEqual(flag(true, same));
   });
 
-  // Task 3 (M2 plan): lastUsedModel is portable and merges like a normal
-  // activity-coupled field — a real value never loses to an absent one, but
-  // between two real values the side with the later turn wins.
+  // lastUsedModel: a real value never loses to an absent one; between two, the later turn wins.
   it('lastUsedModel survives parse and travels with the newer side on merge', () => {
     const older = rec({ lastActive: '2026-07-01T00:00:00Z', lastUsedModel: { modelId: 'a', providerType: 'openrouter', providerLabel: 'OpenRouter' } });
     const newer = rec({ lastActive: '2026-07-02T00:00:00Z' });          // no model → keeps older's
@@ -297,11 +286,8 @@ describe('mergeRecords', () => {
   });
 
   it('parseRecord drops a lastUsedModel poisoned with CC\'s <synthetic> placeholder', () => {
-    // Heals records written before the writer was guarded. This matters because
-    // session-browser's store overlay OVERWRITES its transcript scan with the
-    // record's value, so a poisoned record silently defeated the transcript-side
-    // fix — 3 of 1,855 real records were in that state, and they sync to peers.
-    // Filtering on parse means the first load of each one cleans it.
+    // Parse filters it so poisoned records heal on load; session-browser's store overlay would otherwise
+    // override the transcript scan.
     const poisoned = rec({ lastUsedModel: { modelId: '<synthetic>', providerType: 'claude-code', providerLabel: 'Claude Code' } });
     const parsed = parseRecord(JSON.stringify(poisoned));
     expect(parsed).not.toBeNull();
@@ -365,10 +351,8 @@ describe('foldConflictCopies', () => {
     }
   });
 
-  // Contract 8: folding is order-independent. lastActive/device/flags/createdAt
-  // converge via the pairwise merge's total-order picks (timestamp primary,
-  // JSON-content tiebreak); title converges via the fold's SET-BASED pick over
-  // the original inputs (the pairwise title heuristic is not associative).
+  // Folding is order-independent: activity fields use the pairwise total order (timestamp, then JSON
+  // tiebreak); title is a SET-BASED pick over the inputs, since the pairwise heuristic is not associative.
   it('folds copies into the canonical record, order-independently', () => {
     const canonical = rec({
       id: 'sess-1',
@@ -411,13 +395,8 @@ describe('foldConflictCopies', () => {
     expect(foldConflictCopies(canonical, [])).toEqual(canonical);
   });
 
-  // The reviewer's counterexample — NO tie needed: once the accumulator adopts
-  // a title from its first merge partner, that title rides the accumulator's
-  // newest lastActive and beats a NEWER real title arriving in a later fold
-  // step. Pairwise: fold [B,C] healed to 'M-title' while fold [C,B] healed to
-  // 'Q-title' — two devices enumerating the same copies in different directory
-  // orders would heal to different titles and re-conflict forever. The fix is
-  // the fold's set-based title pick: newest REAL title among the inputs wins.
+  // No tie needed: an accumulator that adopts its first partner's title would carry it past a NEWER real
+  // title, healing differently per enumeration order. The newest REAL title among the inputs wins.
   it('heals to the newest real title regardless of copy enumeration order', () => {
     const canon = rec({ lastActive: '2026-07-05T00:00:00.000Z', title: '' });
     const b = rec({ lastActive: '2026-07-01T00:00:00.000Z', title: 'M-title' });
@@ -431,10 +410,7 @@ describe('foldConflictCopies', () => {
     expect(cb.title).toBe('Q-title');
   });
 
-  // Convergence under ties: when canonical and every copy share ONE lastActive
-  // (a real shape — two devices ran the same last turn's clock second), the
-  // fold must still be enumeration-order independent, which requires the
-  // content-based total-order tiebreak inside mergeRecords.
+  // Also with every record tied on lastActive, which needs mergeRecords' content tiebreak.
   it('is order-independent even when all records tie on lastActive', () => {
     const same = '2026-07-05T12:00:00.000Z';
     const canon = rec({ lastActive: same, device: 'Laptop', title: 'Canon' });
@@ -443,12 +419,8 @@ describe('foldConflictCopies', () => {
     expect(foldConflictCopies(canon, [x, y])).toEqual(foldConflictCopies(canon, [y, x]));
   });
 
-  // Residual-corner probe: 3-way exact tie + 'Untitled' placeholder canonical +
-  // real-titled copies straddling it in JSON order. When the record-level pick
-  // ran over the MUTATED reduce accumulator, the fold's title override shrank
-  // the accumulator's JSON and flipped a later tie comparison — device healed
-  // differently per enumeration order. The fix picks the spread-source record
-  // over the ORIGINAL inputs, same as the title pick.
+  // 3-way tie with an 'Untitled' canonical: picks must run over the ORIGINAL inputs, since overriding the
+  // accumulator's title changes its JSON and flips later tie comparisons.
   it('picks activity fields over the original inputs, not the mutated accumulator', () => {
     const same = '2026-07-05T12:00:00.000Z';
     const canon = rec({ lastActive: same, title: 'Untitled', device: 'C-dev' });
@@ -457,10 +429,8 @@ describe('foldConflictCopies', () => {
     const fwd = foldConflictCopies(canon, [alpha, delta]);
     const rev = foldConflictCopies(canon, [delta, alpha]);
     expect(fwd).toEqual(rev);
-    // Concrete winners under the total order (records' JSON first differs at
-    // `title`): 'Untitled' > 'Delta' > 'Alpha', so the canonical is the
-    // spread-source max → device 'C-dev'; the title pick considers only the
-    // REAL-titled inputs, where 'Delta' beats 'Alpha' on the same tiebreak.
+    // Total order: 'Untitled' > 'Delta' > 'Alpha' in JSON, so device 'C-dev'; the title pick sees only real
+    // titles, where 'Delta' beats 'Alpha'.
     expect(fwd.device).toBe('C-dev');
     expect(fwd.title).toBe('Delta');
   });

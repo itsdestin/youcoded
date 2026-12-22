@@ -4,17 +4,10 @@ import { playSound } from '../utils/sounds';
 import { playSoundOncePerBurst } from '../utils/sound-burst';
 
 /**
- * The 'attention' sound: once for every card that halts one of THIS window's sessions, also while that conversation is open, and also for a
- * second card in a conversation that is already red (card #232, deck e1-S-4).
- *
- * WHY the computer's count of cards (`alerts`) and not the colour: a red light that stays red says nothing about a second card. An older
- * computer sends no count, so there the colour turning red is all there is.
- *
- * WHY `oncePerBurst` (phone only): on a reconnect several sessions can already be waiting; together they sound once.
- *
- * WHY it walks `sessions` rather than the whole map (2026-09-07): sessionStatuses also contains sessions OTHER windows own;
- * chiming on those would play the same alert once per open window on top of the owner's own chime.
- */
+* The 'attention' sound: once per card halting one of THIS window's sessions, even a second card on an already-red one (the
+* computer's `alerts` count; an older computer has only the colour). `oncePerBurst`: several on reconnect sound once. Walks
+* `sessions`: statuses also hold other windows' chats.
+*/
 export function useAttentionSound(
   sessions: ReadonlyArray<{ id: string }>,
   statuses: ReadonlyMap<string, string>,
@@ -32,8 +25,7 @@ export function useAttentionSound(
       const alerts = summary?.alerts;
       const was = prev.get(s.id);
       next.set(s.id, { color, alerts: alerts ?? was?.alerts });
-      // Waiting NOW: a card that was answered before this screen heard of it is no news. The first count after a red this screen worked out by
-      // itself is that same card, already heard.
+      // Waiting NOW only, and not the card already heard when this screen first saw red.
       if (alerts !== undefined) raised ||= (summary!.awaitingCount > 0 || summary!.attention === 'stalled') && alerts > (was?.alerts ?? (was?.color === 'red' ? alerts : 0));
       else raised ||= color === 'red' && was?.color !== 'red';
     }

@@ -3,7 +3,7 @@ import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import { Scrim, OverlayPanel, CONTENT_Z } from './overlays/Overlay';
 import { ScreenNotice, type ScreenNoticeData } from './ScreenNotice';
-import { Button, Dialog, Toggle, LoadingState, EmptyState, ErrorState, FilterChip, FilterMenuChip, Checkbox, CheckboxMark, SearchFilterPill, SectionLabel, SettingRow } from './ui';
+import { Button, Dialog, Toggle, LoadingState, EmptyState, ErrorState, FilterChip, FilterMenuChip, Checkbox, CheckboxMark, SearchFilterPill, SectionLabel } from './ui';
 import SessionRenameDialog from './SessionRenameDialog';
 import { namingApi } from './assistant-settings/naming-api';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
@@ -36,25 +36,16 @@ import { resolveNativeBinding } from '../state/welcome-back';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
+import { usePreviewPanes } from './resume-browser/use-preview-panes';
 
-// ── The conversation preview panel (2026-09-10) ─────────────────────────────
-// Every decision below is an answered review-deck step, not a default. Five
-// rounds, in docs/archive/design/2026-09-10-resume-preview-panel/:
-//   R2  the list keeps its cards; it never collapses and never hides itself;
-//       the right half stays one line of text until a row is clicked.
-//   R3  the sheet: heading, conversation and actions on one inset surface with
-//       the window showing all round it.
-//   R4  the header IS the list's card, drawn again, floating at the top of the
-//       sheet; the action card sits at its foot, vertically stacked, and its
-//       switches are the existing resume block rather than a restyled copy.
-//   R5  the whole sheet arrives on a jump (not just the card); the action card
-//       stays open while you read; no folder chip on it — the header card
-//       already says which folder this is.
+// ── The conversation preview panel ──────────────────────────────────────────
+// The list keeps its cards and never collapses or hides (the right half stays one line of text until a row is
+// clicked). The sheet is one inset surface with window all round; its header is the list's card, floating at the
+// top; the action card sits at its foot, stacked, reusing the resume block, stays open while reading, with no
+// folder chip. The whole sheet arrives on a jump.
 
-// Filter menu rows and footer (design guide G-21: 28px rows of mark · label ·
-// right-aligned count at text-xs; actions in a footer under a hairline, where
-// FolderSwitcher and ModelPicker put theirs). One recipe shared by the Projects
-// and Tags menus so the two cannot drift into two looks again (2026-09-10).
+// Filter menu rows and footer (design guide: 28px rows of mark · label · count at text-xs; actions in a footer
+// under a hairline). One recipe for the Projects and Tags menus so they cannot drift.
 const MENU_ROW = 'w-full h-7 px-3 text-xs flex items-center gap-2 text-left text-fg-2 hover:bg-inset transition-colors';
 const MENU_FOOTER = 'border-t border-edge flex divide-x divide-edge';
 const MENU_FOOTER_ACTION = 'flex-1 px-2.5 py-2 text-xs whitespace-nowrap text-fg-dim hover:bg-inset hover:text-fg transition-colors disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-fg-dim';
@@ -64,10 +55,7 @@ function PickLabel({ text, count }: { text: string; count?: number }) {
   return count ? <>{text} <span className="opacity-70 tabular-nums">{count}</span></> : <>{text}</>;
 }
 
-// The sort chip's glyph: three bars with a down arrow, running wide-to-narrow
-// for newest first and narrow-to-wide for oldest first. Destin picked it on the
-// round-2 deck (C-1 "bars") over two-way arrows and words only, after rejecting
-// round 1's single arrow that turned over ("still don't like the arrow").
+// The sort chip's glyph: three bars with a down arrow, wide-to-narrow for newest first, reversed for oldest.
 function SortArrow({ muted, up }: { muted: boolean; up: boolean }) {
   return (
     <svg
@@ -110,10 +98,7 @@ function measureDropdown(
   const el = triggerRef.current;
   if (!el) return null;
   const rect = el.getBoundingClientRect();
-  // Clamp so the dropdown's right edge stays inside the row it hangs from (so
-  // it never pokes past the panel — UX review U15 saw the Tags menu reach to
-  // within 9px of a phone's screen edge) and at least 8px inside the viewport.
-  // If the trigger sits too far right, the dropdown shifts left.
+  // Clamp so the dropdown stays inside the row it hangs from and at least 8px inside the viewport.
   const bounds = boundsRef?.current?.getBoundingClientRect();
   const rightLimit = Math.min(window.innerWidth - 8, bounds ? bounds.right : Infinity);
   const maxLeft = Math.max(8, rightLimit - dropdownWidthPx);
@@ -158,33 +143,11 @@ function useDropdownReposition(
 // padding or its button count changes, this changes with it.
 const ICON_GUTTER = 'pr-14';
 
-// How many list items the browser materializes at a time, and how many more
-// each top-up adds.
-//
-// WHY THIS EXISTS: the list used to render EVERY row on open. Measured against
-// Destin's real scale (1,642 conversations) on 2026-07-31: 37,920 DOM nodes,
-// ~1,050ms to open and ~470ms per search keystroke, scaling linearly with the
-// conversation count. ~23 DOM nodes per card is the multiplier. Roughly half of
-// that was React building the tree and a third was the browser's style+layout
-// for nodes nobody could see.
-//
-// 50 fills the panel (max-h-70vh ≈ 8 rows) several times over, so the first
-// paint is never waiting on rows below the fold, and a top-up lands well before
-// the user scrolls to the end.
-//
-// Deliberately NOT true virtualization: rows here are variable-height, grow when
-// their resume pane or tag sheet opens, and sit in a container whose scroll-fade
-// hook reads real content height. Chunked reveal needs none of that height
-// bookkeeping. The trade: the scrollbar is proportional to what's revealed, not
-// to the whole list, and scrolling through many hundreds of rows re-accumulates
-// DOM. If deep scrolling ever becomes a real usage pattern, a windowed list is
-// the upgrade — see docs/archive/handoffs/2026-07-31-resume-browser-load-time-handoff.md.
-//
-// WHY: the reveal window now lives in hooks/use-chunked-reveal.ts (as
-// `useChunkedReveal`, chunk size `REVEAL_CHUNK`) so every long list shares one
-// implementation (render-cost consolidation 2026-09-18). The mechanics below
-// — reveal count, reset-on-query, scroll-to-top, sentinel observer — are
-// imported from there, not defined locally.
+// List items materialize in chunks (hooks/use-chunked-reveal.ts). Rendering every row of a few thousand
+// conversations (~23 DOM nodes per card) takes about a second to open and half a second per search keystroke.
+// Not true virtualization: rows are variable-height, grow when a pane opens, and the scroll-fade hook reads real
+// content height. The trade: the scrollbar is proportional to what is revealed, and deep scrolling re-accumulates
+// DOM.
 
 // One entry in the flattened list. Grouped mode interleaves project headers
 // with rows, so both modes reduce to a single ordered array — that is what lets
@@ -195,15 +158,9 @@ type ListItem =
   | { kind: 'header'; key: string; label: string; first: boolean }
   | { kind: 'row'; session: PastSession; showPath: boolean };
 
-// FlagName is imported from resume-browser-filters.ts (single source of truth),
-// kept in sync with SESSION_FLAG_NAMES in shared/types.ts (that module is
-// CommonJS so we don't import it directly).
-//
-// The FLAG_ORDER / FLAG_LABEL pair that used to live here is gone: neither
-// reserved flag renders as a generic "flag" any more. Priority is the Pin to top
-// switch and corner pin (pick-menus-2#PM2-3) and Complete is the card's hide icon, so each carries
-// its own label at its own call site and a shared ordered list had nothing to
-// order.
+// FlagName comes from resume-browser-filters.ts (kept in step with SESSION_FLAG_NAMES in shared/types.ts).
+// The two reserved flags are not drawn as generic "flags": priority is the Pin to top switch and complete is the
+// card's hide icon, so each carries its own label.
 
 interface PastSession {
   sessionId: string;
@@ -217,18 +174,15 @@ interface PastSession {
   flags?: Partial<Record<FlagName, boolean>>;
   tags?: string[];   // applied custom-tag ids
   note?: string;
-  // Which runtime owns this session: `'claude'` = a Claude Code transcript;
-  // `'native'` = a YouCoded native-harness session (skips the CC-only resume
-  // options — model / skip-perms). Typed `string` because Conversation-Store
-  // rows (Phase 2a) populate it from a stored string. No longer SHOWN on the
-  // card: the runtime badge was replaced by the model chip (2026-07-31).
+  // Which runtime owns this session: 'claude' = a Claude Code transcript; 'native' = a YouCoded harness session
+  // (skips the CC-only resume options). Typed `string`: Conversation-Store rows populate it from a stored string.
   provider?: string;
   // Native runtime only: the stored harness preset id ('assistant' | 'coder' |
   // legacy 'chat'). Currently unread here — it drove the "Coder"/"Assistant"
   // badge the model chip replaced. Kept because session.browse() returns it and
   // dropping it from the shape would hide it from any future surface.
   harnessId?: string;
-  // Conversation Store (Phase 2a) fields, present on store-fed rows only.
+  // Conversation Store fields, present on store-fed rows only.
   device?: string;   // last device that ran a turn
   // True when the conversation's project folder is not on THIS device (synced
   // in from elsewhere). Resume is disabled — there's no cwd to resume into.
@@ -237,42 +191,26 @@ interface PastSession {
   // into ~/.claude/projects yet (sync in flight). Resume is disabled too —
   // distinct flag so the note can say so accurately.
   notSyncedYet?: boolean;
-  // Task 6: portable reference to the model this conversation last ran a turn
-  // with (Conversation Store, Task 4/5). Pre-fills the native resume selector
-  // below when it matches a model available on THIS device, and drives the
-  // model chip on the card.
-  //
-  // BOTH runtimes carry it now. Native rows get it from noteModelUsed
-  // (main/conversations/service.ts) at bind time; CC rows get it from
-  // session-browser's backwards scan of the transcript's own `message.model`
-  // (readSessionTranscriptMeta), which is also what claudeModelForRow below
-  // reads to open an expanded card's dropdown on the right model. (This
-  // comment said "native only, verified 2026-07-31" long after the CC side
-  // landed — it was stale, not a constraint.)
-  //
-  // Still absent for a conversation whose transcript records no real model —
-  // CC's `<synthetic>` placeholder lines are skipped, and a session that died
-  // on its first turn has nothing else. Do NOT "fix" the blank by falling back
-  // to the app default: that would print a guess as history.
+  // Portable reference to the model this conversation last ran with: pre-fills the resume selector when it
+  // matches a model on THIS device, and drives the model chip. Native rows get it from noteModelUsed
+  // (main/conversations/service.ts); Claude Code rows from session-browser's scan of the transcript's
+  // `message.model`. Absent when the transcript records no real model (`<synthetic>` lines are skipped). Do NOT
+  // fall back to the app default: that would print a guess as history.
   lastUsedModel?: import('../../shared/types').PortableModelRef;
 }
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  // Returns whether a resume actually launched (App's handleResumeSession does).
-  // handleConfirmResume awaits it and closes the browser ONLY on success — a create
-  // that never acked keeps the browser open (App toasts the reason) so the user can
-  // retry, instead of closing over a silent failure (Task 6 review ack-gap). `void`
-  // return kept in the union for any non-awaiting wiring (defaults to "close").
+  // Returns whether a resume actually launched; the browser closes ONLY on success, so a failed create leaves it
+  // open to retry. `void` is kept for non-awaiting wiring (defaults to "close").
   onResume: ResumeHandler;
   defaultModel?: string;
   defaultSkipPermissions?: boolean;
   /** Present = the Welcome back screen: the same browser, limited to the
    *  conversations that were open when the app last closed. */
   welcomeBack?: WelcomeBackMode;
-  /** A failure raised by this screen's own actions (a resume that failed, a handoff that isn't available), shown on the screen
-   *  itself and never in an unrelated chat's strip (Destin, waiting-notice deck R-screen). */
+  /** A failure raised by this screen's own actions, shown on the screen itself, never in a chat's strip. */
   notice?: ScreenNoticeData | null;
   onNoticeDismiss?: () => void;
 }
@@ -283,12 +221,9 @@ interface Props {
  *  check having finished before the press. */
 interface WelcomeBackResumeResult { launched: string[]; needModel: string[] }
 
-/** The Welcome back screen (questions deck 2026-09-24, welcome-back-questions).
- *  WHY the Resume browser and not a new screen: Destin, Q-actions — "this surface
- *  should basically be the full resume browser for the given sessions.
- *  tags/notes/renames/preview/etc." So it is this component with a tick box on
- *  each row, a Resume/Start fresh footer, and no way to dismiss it by accident
- *  (Q-where: it replaces the start screen until you choose). */
+/** The Welcome back screen: this browser (not a new screen, so tags, notes, renames and preview all work) with a
+ *  tick box on each row and a Resume / Start fresh footer. It replaces the start screen until you choose and
+ *  cannot be dismissed by accident. */
 interface WelcomeBackMode { // not exported: only this file's own prop type uses it (knip)
   /** Conversation ids that were open in the strip at the last shutdown. */
   ids: readonly string[];
@@ -299,20 +234,11 @@ interface WelcomeBackMode { // not exported: only this file's own prop type uses
   onDone: () => void;
 }
 
-// How many previewed conversations stay built (the one on screen, recent ones,
-// and one being warmed), and how long the pointer must rest on a row before
-// its conversation starts building — long enough that sweeping across the list
-// warms nothing, short enough to finish before a deliberate click.
-const PANES_KEPT = 4;
-// How long the Resume list may load before the spinner says it still is.
-// Measured 2026-09-26 on a 2,600-conversation history: 0.3-1.5 s normally,
-// ~3 s on the first launch after an update — 6 s is well past ordinary.
+// How many previewed conversations stay built, and how long the pointer must rest on a row before its
+// conversation starts building (long enough that a sweep warms nothing).
+// How long the list may load before the spinner says it still is; a few seconds is normal on a large history.
 const SLOW_LOAD_MS = 6000;
 const WARM_AFTER_MS = 150;
-// How far the previewed conversation must scroll one way before the header card
-// tucks away or comes back. Small enough that a short flick counts, big enough
-// that touchpad jitter at rest moves nothing.
-const TUCK_MIN_PX = 6;
 
 type RowActions = {
   select: (s: PastSession) => void;
@@ -322,12 +248,9 @@ type RowActions = {
   cancelWarm: () => void;
 };
 
-// A list card that re-renders only when something it draws changes. A click
-// here used to re-render every revealed card (~50) five or six times — 13–90 ms
-// a commit (measured 2026-09-11) to move one highlight. `deps` is the complete
-// list of what a CLOSED card reads from the browser's state (see rowDeps); its
-// handlers go through a ref (rowActions), so skipping a render can never leave
-// a card calling an old render's function. The same idea as SkillCard's memo.
+// A list card that re-renders only when something it draws changes. `deps` is the complete list of what a CLOSED
+// card reads from the browser's state (rowDeps); handlers go through a ref (rowActions), so a skipped render
+// cannot leave a card calling an old function.
 const RowMemo = React.memo(
   function RowMemo({ render }: { render: () => React.ReactNode; deps: readonly unknown[] }) {
     return <>{render()}</>;
@@ -349,7 +272,7 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
   visible: boolean;
   onSettled: (id: string) => void;
   onGone: (id: string) => void;
-  /** The floating card's measured height (card #190, see SessionPreviewPane). */
+  /** The floating card's measured height (see SessionPreviewPane). */
   topInset: number;
   onTopReserved: (id: string, reserved: boolean) => void;
 }) {
@@ -372,15 +295,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [launched, setLaunched] = useState<Set<string>>(new Set());
   const [resumingMany, setResumingMany] = useState(false);
-  // Native rows whose last model is not set up on this device, so a Resume
-  // press cannot reopen them by itself. Worked out BEFORE the press and said on
-  // the row (UX review 1, U2/U3) — not discovered afterwards.
+  // Native rows whose last model is not set up on this device. Worked out BEFORE the press and said on the row.
   const [needsModel, setNeedsModel] = useState<Set<string>>(new Set());
-  // U2 (UX review 2026-09-24): a Resume press that reopens some but not all
-  // ticked rows used to say nothing — the panel just shrank and quietly went
-  // from plural to singular copy, which read as the click doing nothing (or
-  // worse, as the other rows being lost). Set once per press, in resumeTicked
-  // below; cleared on the NEXT Resume or Start fresh press, never by a timer.
+  // A Resume press that reopens only some ticked rows must say so. Set per press in resumeTicked; cleared on the
+  // next Resume or Start fresh press, never by a timer.
   const [resumeStatus, setResumeStatus] = useState<string | null>(null);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const tickSeeded = useRef(false);
@@ -408,16 +326,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // reaches the field through it (see the open-effect below).
   const searchRef = useRef<HTMLDivElement>(null);
   const listRef = useScrollFade<HTMLDivElement>();
-  // U1 (UX review 2026-09-24): Welcome back's list shares its column with a
-  // fixed Resume/Start fresh footer. Opening a row's tag/note sheet (or its
-  // resume-options panel) makes that row taller, which can push it partly
-  // past the list's own visible area — the list still scrolls (overflow-y:
-  // auto + the scroll-fade cue), but nothing on screen told a first-time user
-  // that, so the newly-opened controls could read as stuck behind the footer.
-  // Scrolling the row that just grew into view keeps ITS new controls
-  // reachable without requiring that discovery; scrolling further still
-  // reaches any other row exactly as before. Keyed by session id (not a
-  // single ref) because any row can be the one that opens.
+  // A row that grows (tag/note sheet, resume options) can push partly behind Welcome back's fixed footer, so it
+  // is scrolled into view. Keyed by session id since any row can open.
   const rowElRefs = useRef(new Map<string, HTMLDivElement>());
   // Wraps the filter pill row so outside-click can close the active dropdown.
   const filterRowRef = useRef<HTMLDivElement>(null);
@@ -431,179 +341,20 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const projectsDropdownRef = useRef<HTMLDivElement | null>(null);
   const tagsDropdownRef = useRef<HTMLDivElement | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  // The row whose transcript the right panel is showing. Distinct
-  // from expandedId because in variants b/c nothing expands in the list at all.
-  const [previewId, setPreviewId] = useState<string | null>(null);
+  // The header clone's own tags/note sheet (see renderSessionRow).
+  const [cloneOrganizeId, setCloneOrganizeId] = useState<string | null>(null);
+  const { settledRef, shownIdRef, reveal, warmPane, onPreviewSettled, onPreviewGone, onPreviewScroll, headerStripRef, onTopReserved, previewId, setPreviewId, shownId, arrival, headerTucked, setHeaderTucked, paneIds, headerHeight } = usePreviewPanes(open, cloneOrganizeId);
   // WHY: the recovery fixture opens itself; register its own verified capture without opening the everyday browser.
   useScreenOpen('welcome/back', () => {}, undefined, !!welcomeBack);
   // Photo-only build: `shoot` previews the first conversation (the everyday browser only).
   useScreenOpen('chat/resume/preview', () => { const first = filteredRef.current[0]; if (first) handleSelectRef.current?.(first); }, undefined, !welcomeBack);
   const filteredRef = useRef<PastSession[]>([]);
   const handleSelectRef = useRef<((s: PastSession) => void) | null>(null);
-  const [previewSheetOpen, setPreviewSheetOpen] = useState(false); // the Resume options sheet
-  // The header clone's own tags/note sheet (see renderSessionRow).
-  const [cloneOrganizeId, setCloneOrganizeId] = useState<string | null>(null);
-  // ── One arrival, not three ──────────────────────────────────────────────
-  // Everything in the sheet — the header card, the conversation, the action
-  // card — changes at ONE moment, and that moment is after the new transcript
-  // is both read and painted. Three separate moments is what this replaced:
-  // the header and action card swapped on the click (local data), the
-  // transcript blanked and came back a second later (a disk read), and its
-  // bubbles painted a beat after that again (forty markdown blocks take longer
-  // than a frame to build, so the arrival — running on the compositor —
-  // started before they were drawn). Destin, 2026-09-10: "the header/footer
-  // cards switch, THEN the animation happens, THEN the messages pop in."
-  //
-  // So the sheet renders `shownId`, which LAGS `previewId` until the read
-  // settles. The click's acknowledgement is the row lighting up in the list,
-  // which is instant; the previous conversation stays on screen meanwhile,
-  // because the new one is built in its own hidden layer (paneIds, below)
-  // rather than in place of it.
-  //
-  // `staged` is the frame in between: the new content is committed and laid
-  // out while the sheet is still transparent, so the expensive paint happens
-  // invisibly. Only then does `.switch-arrival` go on. Without it the bubbles
-  // paint after the animation has begun, which is the third beat above.
-  const [shownId, setShownId] = useState<string | null>(null);
-  const [arrival, setArrival] = useState<'staged' | 'run' | null>(null);
-  // ── The header card tucks away while you read back (Destin, 2026-09-11) ──
-  // A preview opens on the NEWEST message, so reading it means scrolling UP,
-  // and the floating card covered the top of what you were reading. Scrolling
-  // up slides it out through the top of the sheet; scrolling down brings it
-  // back. `tuckMark` is the position the last decision was made from, so slow
-  // moves add up against it instead of each being judged alone.
-  const [headerTucked, setHeaderTucked] = useState(false);
-  const tuckMark = useRef<{ el: EventTarget | null; top: number; height: number }>({ el: null, top: 0, height: 0 });
-  // ── Conversations kept built ────────────────────────────────────────────
-  // A click used to read and format its conversation from scratch every time,
-  // even one previewed a moment ago: 0.6–1 s from click to settled on large
-  // conversations (measured 2026-09-11). The main chat switches in half a
-  // millisecond because every open conversation stays built and merely hidden;
-  // this keeps the last few previewed the same way, plus the one the pointer is
-  // resting on or pressing (warmPane), so most clicks only reveal a layer that
-  // is already there.
-  //
-  // `paneIds` is in INSERTION order and never reordered — React moving a
-  // layer's DOM node would reset its scroll position. Recency is paneUsedAt.
-  const [paneIds, setPaneIds] = useState<string[]>([]);
-  const paneUsedAt = useRef(new Map<string, number>());
-  // Mounted layers whose first read has finished. A layer that unmounts drops
-  // out (onPreviewGone), so a remounted one is waited on again, not revealed
-  // over its loading line.
-  const settledRef = useRef(new Set<string>());
-  const previewIdRef = useRef<string | null>(null);
-  previewIdRef.current = previewId;
-  const shownIdRef = useRef<string | null>(null);
-  shownIdRef.current = shownId;
-  const reveal = useCallback((id: string) => {
-    setShownId(id);
-    setArrival('staged');
-    // A newly picked conversation always arrives with its card showing — it
-    // is the only thing that says which conversation this is.
-    setHeaderTucked(false);
-    tuckMark.current.el = null;
-  }, []);
-  const warmPane = useCallback((id: string) => {
-    paneUsedAt.current.set(id, performance.now());
-    setPaneIds((prev) => {
-      if (prev.includes(id)) return prev;
-      const next = [...prev, id];
-      // Least recently used goes first — never the conversation on screen,
-      // the one just picked, or the one being warmed.
-      const pinned = new Set([id, previewIdRef.current, shownIdRef.current]);
-      while (next.length > PANES_KEPT) {
-        const victims = next.filter((p) => !pinned.has(p));
-        if (!victims.length) break;
-        const oldest = victims.reduce((a, b) => ((paneUsedAt.current.get(a) ?? 0) <= (paneUsedAt.current.get(b) ?? 0) ? a : b));
-        next.splice(next.indexOf(oldest), 1);
-      }
-      return next;
-    });
-  }, []);
-  const onPreviewSettled = useCallback((id: string) => {
-    settledRef.current.add(id);
-    // A layer warmed by a resting pointer settles silently; only the
-    // conversation the user actually picked is brought on screen.
-    if (id === previewIdRef.current && id !== shownIdRef.current) reveal(id);
-  }, [reveal]);
-  const onPreviewGone = useCallback((id: string) => {
-    settledRef.current.delete(id);
-  }, []);
-  // Moves the header card (headerTucked, above). Caught on the layers' wrapper
-  // in the CAPTURE phase: scroll does not bubble, and the element that scrolls
-  // is inside SessionPreviewPane.
-  const onPreviewScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const el = e.target;
-    if (!(el instanceof HTMLElement)) return;
-    // Card #190: a conversation too short to scroll has room reserved under the
-    // card instead (SessionPreviewPane fitTopInset), so the card stays put —
-    // sliding it away would only leave that room empty.
-    if (el.hasAttribute('data-top-reserved')) return;
-    // Only the conversation on screen counts. A hidden layer jumps itself to
-    // its newest message when its read lands, and that is not the reader moving.
-    if (el.closest('[data-preview-id]')?.getAttribute('data-preview-id') !== shownIdRef.current) return;
-    const mark = tuckMark.current;
-    // The content changed height under the reader: Load older adds messages
-    // ABOVE, and the browser pushes the position down to keep the same message
-    // in view. Nobody scrolled, so take a new bearing and decide nothing —
-    // otherwise pressing Load older would drop the card back over the top.
-    if (mark.el !== el || mark.height !== el.scrollHeight) {
-      tuckMark.current = { el, top: el.scrollTop, height: el.scrollHeight };
-      return;
-    }
-    const moved = el.scrollTop - mark.top;
-    if (Math.abs(moved) < TUCK_MIN_PX) return;
-    mark.top = el.scrollTop;
-    // Its tags/note sheet is open: leave it where it is rather than slide the
-    // thing being edited away.
-    if (cloneOrganizeId) return;
-    setHeaderTucked(moved < 0);
-  };
-  // ── The card's real height, for the room a short conversation reserves ──
-  // (card #190). Measured, never hard-coded: the card grows with tags, a note,
-  // a long title. A callback ref: read when the card mounts (during commit, so
-  // before paint) and again whenever it resizes; 0 while there is no card.
-  const [headerHeight, setHeaderHeight] = useState(0);
-  const headerRo = useRef<ResizeObserver | null>(null);
-  const headerStripRef = useCallback((el: HTMLDivElement | null) => {
-    headerRo.current?.disconnect();
-    headerRo.current = null;
-    setHeaderHeight(el ? el.offsetHeight : 0);
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    headerRo.current = new ResizeObserver(() => setHeaderHeight(el.offsetHeight));
-    headerRo.current.observe(el);
-  }, []);
-  // A layer that has just reserved room is the one on screen: bring its card
-  // back if it was tucked (a resize can turn a scrolled-up conversation into
-  // one that fits, and a tucked card over reserved room would leave a gap).
-  const onTopReserved = useCallback((id: string, reserved: boolean) => {
-    if (!reserved || id !== shownIdRef.current) return;
-    setHeaderTucked(false);
-    tuckMark.current.el = null;
-  }, []);
-  // Closing the browser unmounts every layer. Keep only the one that was on
-  // screen, so reopening re-reads one conversation rather than four. The card
-  // comes back with it rather than reopening tucked away.
-  useEffect(() => {
-    if (!open) {
-      setPaneIds((prev) => prev.filter((id) => id === shownIdRef.current));
-      setHeaderTucked(false);
-      tuckMark.current.el = null;
-    }
-  }, [open]);
   // Cards are memoised (RowMemo), so they reach this render's handlers through
   // a ref that is reassigned every render, never through a captured closure.
   const rowActions = useRef<RowActions | null>(null);
   const warmTimer = useRef<number | null>(null);
   useEffect(() => () => { if (warmTimer.current !== null) clearTimeout(warmTimer.current); }, []);
-  useEffect(() => {
-    if (arrival !== 'staged') return;
-    // Two frames: the first lets React's commit lay the new bubbles out, the
-    // second is the one the animation can start on with them already painted.
-    let inner = 0;
-    const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setArrival('run')); });
-    return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
-  }, [arrival]);
   // The resume controls belong to the row the action card is about to show, so
   // they are derived here rather than on the click — otherwise the card spent
   // the read showing the OLD conversation's name over the NEW one's model.
@@ -615,14 +366,6 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resetFor is
     // redefined every render; the row id is what actually changes here.
   }, [shownId, defaultSkipPermissions]);
-
-  useEffect(() => {
-    if (arrival !== 'run') return;
-    // Just past --dur-switch (380ms). Dropping the class afterwards keeps a
-    // stale animation off the element the next time it re-renders.
-    const t = setTimeout(() => setArrival(null), 420);
-    return () => clearTimeout(t);
-  }, [arrival]);
 
   const narrowViewport = useNarrowViewport();
   // Two reasons the browser stays single-column, and they are different:
@@ -638,10 +381,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Model, Skip permissions, new window and the in-flight resume — shared with
   // the Projects page's preview (ResumeOptions.tsx).
   const resumeOptions = useResumeOptions(defaultModel, defaultSkipPermissions);
-  // Show complete: when off, sessions marked complete are hidden (default).
-  // Deliberately NOT persisted — it resets to off on every open, same as the
-  // project/tag filter pills below. Destin's ruling: a browser that reopens
-  // still showing completed work hides the list he actually came for.
+  // Show complete: completed sessions are hidden by default. Deliberately NOT persisted; resets on every open
+  // like the project/tag filters.
   const [showComplete, setShowComplete] = useState(false);
 
   // Sessions the user flagged Complete during the current open. They stay
@@ -662,8 +403,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Single state instead of two booleans so the dropdowns are mutually exclusive.
   const [openPill, setOpenPill] = useState<'projects' | 'tags' | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  // Below 640px the chips give way to the filter button docked in the search
-  // pill (deck round 1, S-7): one popover holds all three controls.
+  // Below 640px the chips give way to a filter button in the search pill: one popover holds all three.
   const narrow = useNarrowViewport();
   useEffect(() => { if (!narrow) setFiltersOpen(false); }, [narrow]);
   const filtersPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -673,15 +413,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return r ? { top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) } : null;
   };
 
-  // Which card's Organize popover is open (session id), plus its anchor position.
-  //
-  // WHY A POPOVER: flags, tags and the note used to sit in the expanded row,
-  // below the launch controls — so one open card stacked seven form fields and
-  // the Resume button ended up at the bottom of a form. They are a different
-  // JOB from resuming (organizing a conversation you are NOT about to open), so
-  // they moved out here. Side effect worth having: you can now tag or complete a
-  // conversation WITHOUT expanding it, including rows that can't be resumed on
-  // this device at all.
+  // Which card's Organize popover is open (session id) plus its anchor. A popover, not the expanded row:
+  // organizing is a different job from resuming, and works on rows that cannot be resumed here.
   const [organizeId, setOrganizeId] = useState<string | null>(null);
 
   // U1: whichever row just opened its Organize sheet or its resume-options
@@ -697,16 +430,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     rowElRefs.current.get(openId)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [wb, organizeId, expandedId]);
 
-  // Fetch sessions when opened
-  // WHY a failed load is not an empty list: this used to `.catch(() => setSessions([]))`,
-  // so anything going wrong — a dropped connection on a phone, a request that timed out
-  // after thirty seconds — produced "No previous sessions found". A confident, wrong
-  // sentence about someone's own history. Destin hit it over remote access on 2026-09-10:
-  // nothing appeared, then it worked on the second try, and there was no way to tell from
-  // the screen that the first attempt had failed at all.
-  // Past SLOW_LOAD_MS of loading, the spinner gains a "still loading" line.
-  // loadGen restarts the wait on "Try again", which starts a new load while
-  // `loading` is already true.
+  // Fetch sessions when opened. A failed load is not an empty list: never turn an error into "No previous
+  // sessions found".
+  // Past SLOW_LOAD_MS the spinner gains a "still loading" line. loadGen restarts the wait on "Try again", which
+  // starts a new load while `loading` is already true.
   const [loadSlow, setLoadSlow] = useState(false);
   const [loadGen, setLoadGen] = useState(0);
   useEffect(() => {
@@ -720,7 +447,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     setLoadGen((g) => g + 1);
     setLoading(true);
     setLoadError(null);
-    (window as any).claude.session.browse()
+    window.claude.session.browse()
       .then((list: PastSession[]) => { setSessions(list); setLoadError(null); setLoadedOnce(true); })
       .catch((err: any) => {
         setSessions([]);
@@ -746,7 +473,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       setSelectedTagIds(new Set());
       setSortDir('desc');
       loadSessions();
-      // WHY: no autofocus on touch — the on-screen keyboard covered half the list; tapping the box still opens it (2026-11-01 phone test).
+      // No autofocus on touch: the on-screen keyboard covers half the list.
       if (prefersTouchInput()) return;
       const t = setTimeout(() => searchRef.current?.querySelector('input')?.focus(), 50);
       return () => clearTimeout(t);
@@ -765,13 +492,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   }, [organizeId, openPill, expandedId, onClose, wb]);
   useEscClose(open && !renameSession, handleEscClose);
 
-  // Close the active filter dropdown on outside click. Recognizes clicks
-  // inside the trigger row AND the portaled dropdowns (which live in
-  // document.body, outside filterRowRef).
-  // A tap that only meant "close this menu" must not travel on to the scrim
-  // and close the whole browser with the filters in it (UX review 2, U2): the
-  // mousedown that closes a menu arms a one-shot capture listener that swallows
-  // the click that follows it.
+  // Close the active filter dropdown on outside click, counting the portaled dropdowns (in document.body) as
+  // inside. A tap that only closed a menu must not travel on to the scrim and close the browser: the closing
+  // mousedown arms a one-shot capture listener that swallows the click.
   const swallowNextClick = useRef(false);
   useEffect(() => {
     const swallow = (e: MouseEvent) => {
@@ -937,13 +660,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       const first = tickedRows.find((r) => !done.includes(r.sessionId));
       if (first) rowActions.current?.select(first);
       setTicked((prev) => new Set([...prev].filter((id) => !done.includes(id))));
-      // U2: a partial resume used to say nothing — the panel just shrank and
-      // its heading quietly went plural to singular, which read as the click
-      // doing nothing (or worse, as the other rows being lost). The reason
-      // comes from the resume's own result (`needModel`), not from the
-      // up-front check, which may still be loading on a quick press; a row
-      // that didn't reopen for any OTHER reason gets a plain "didn't reopen"
-      // rather than a guessed cause.
+      // A partial resume must say why. The reason comes from the resume's own result (`needModel`, not the up-front
+      // check, which may still be loading); any other failure gets a plain "didn't reopen", never a guessed cause.
       const remaining = tickedRows.filter((r) => !done.includes(r.sessionId));
       if (remaining.length === 0) return;
       const reopenedPart = done.length === 0 ? 'None reopened.' : `${done.length} reopened.`;
@@ -979,8 +697,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     : search.trim() ? { label: 'Clear search', onClick: () => setSearch('') }
     : filtersActive ? { label: 'Clear filters', onClick: () => { setSelectedProjects(new Set()); setSelectedTagIds(new Set()); } }
     : undefined;
-  // One project picked needs no group header — it would repeat the chip's own
-  // label above the only group (UX review U17).
+  // One project picked needs no group header: it would repeat the chip's label.
   const grouped = useMemo(() => {
     if (search.trim() || selectedProjects.size <= 1) return null;
     return groupSessions(filtered, sortDir);
@@ -991,10 +708,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return sortSessions(filtered, sortDir);
   }, [filtered, sortDir]);
 
-  // Flatten whichever mode is active into ONE ordered list of headers + rows.
-  // Both branches used to render inline in the JSX, which meant the grouped
-  // branch had no single index to bound — this is what makes the reveal window
-  // below mode-agnostic.
+  // Both modes flatten into ONE ordered list of headers + rows, so the reveal window is mode-agnostic.
   const items = useMemo<ListItem[]>(() => {
     if (grouped) {
       const out: ListItem[] = [];
@@ -1027,17 +741,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     [...selectedProjects].sort(), [...selectedTagIds].sort(),
   ]), [search, sortDir, showComplete, selectedProjects, selectedTagIds]);
 
-  // WHY: the reveal window now lives in hooks/use-chunked-reveal.ts so every
-  // long list shares one implementation (render-cost consolidation 2026-09-18).
+  // The reveal window is shared by every long list (hooks/use-chunked-reveal.ts).
   const { visible: visibleItems, hasMore, sentinelRef } =
     useChunkedReveal(items, { resetKey: queryKey, rootRef: listRef, active: open });
 
-  // Distinct projects with counts — what the Projects pill dropdown displays.
-  // Derived from the unfiltered session list so the dropdown always shows
-  // every known project, even when the user has narrowed the visible list.
-  // Counts and rows reflect what the list can actually show: with Show complete
-  // off, a finished conversation is not counted and a project with only finished
-  // conversations is not offered (UX review U6: "youcoded 2" then showed one row).
+  // Distinct projects with counts for the Projects dropdown, from the unfiltered list so narrowing never hides a
+  // project. Counts follow Show complete: a project with only finished conversations is not offered.
   const countable = useMemo(
     () => (showComplete ? sessions : sessions.filter((s) => !s.flags?.complete || stickyComplete.has(s.sessionId))),
     [sessions, showComplete, stickyComplete],
@@ -1078,14 +787,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // measurement, which is sync in the click handler).
   useDropdownReposition(openPill === 'projects', projectsTriggerRef, 256, setProjectsDropdownPos, filterRowRef);
   useDropdownReposition(openPill === 'tags', tagsTriggerRef, 208, setTagsDropdownPos, filterRowRef);
-  // The panel re-centres when a pick shrinks or grows the list, which moves the
-  // chips without any scroll or resize event. A menu left at its old spot then
-  // covers the row, and the next click ticks a row nobody chose (UX review U1/U3).
-  // Every setter below keeps the previous object when nothing moved: this
-  // effect lists filtersPos as a dependency (at phone width the chips live
-  // inside the panel, so their menus can only be placed once the panel has
-  // landed — UX review 2, U3), and a fresh object on every run re-fired it
-  // forever ("Maximum update depth exceeded", caught by the grader on R12).
+  // The panel re-centres when a pick changes the list height, moving the chips with no scroll or resize event, so
+  // menus are re-placed. Every setter keeps the previous object when nothing moved: this effect depends on
+  // filtersPos (phone menus live inside the panel), and a fresh object each run loops forever.
   useLayoutEffect(() => {
     if (openPill === 'projects') setProjectsDropdownPos(samePos(measureDropdown(projectsTriggerRef, 256, filterRowRef)));
     if (openPill === 'tags') setTagsDropdownPos(samePos(measureDropdown(tagsTriggerRef, 208, filterRowRef)));
@@ -1138,7 +842,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       });
     };
     try {
-      const res: any = await (window as any).claude.session.setFlag(sessionId, flag, next);
+      const res: any = await window.claude.session.setFlag(sessionId, flag, next);
       if (res && res.ok === false) revert();
     } catch {
       revert();
@@ -1155,7 +859,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         : s));
     apply(next);
     try {
-      const res: any = await (window as any).claude.session.setTag(sessionId, tagId, next);
+      const res: any = await window.claude.session.setTag(sessionId, tagId, next);
       if (res && res.ok === false) apply(!next);
     } catch (e) { apply(!next); console.error('resume: setTag failed', e); }
   };
@@ -1166,7 +870,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       list.map((s) => s.sessionId === sessionId ? { ...s, note: text } : s));
     apply(note);
     try {
-      const res: any = await (window as any).claude.session.setNote(sessionId, note);
+      const res: any = await window.claude.session.setNote(sessionId, note);
       if (res && res.ok === false) apply(prev);
     } catch (e) { apply(prev); console.error('resume: setNote failed', e); }
   };
@@ -1174,7 +878,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Listen for cross-tab / cross-device meta changes while the browser is open.
   useEffect(() => {
     if (!open) return;
-    const sub = (window as any).claude?.on?.sessionMetaChanged;
+    const sub = window.claude?.on?.sessionMetaChanged;
     if (!sub) return;
     const off = sub((sid: string, meta: { flag?: string; value?: boolean; note?: string }) => {
       setSessions((prev) => prev.map((s) => {
@@ -1210,7 +914,6 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // controls live in the transcript pane, so the card itself never expands.
     if (previewOn) {
       setPreviewId(s.sessionId);
-      setPreviewSheetOpen(false);
       setCloneOrganizeId(null);
       setOrganizeId(null);
       warmPane(s.sessionId);
@@ -1269,10 +972,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   };
 
   const handleConfirmResume = async (s: PastSession) => {
-    // Close ONLY when it actually launched. A create that never acked returns
-    // false — keep the browser open (App has toasted the honest reason) so the
-    // user can retry or pick another row (Task 6 review ack-gap).
-    // Welcome back stays up for the rest of the list; the resumed row leaves it.
+    // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
+    // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.
     if (await resumeOptions.resume(s, onResume)) {
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId));
       else onClose();
@@ -1281,20 +982,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
   if (!open) return null;
 
-  // The expanded panel is now INSIDE the card (see renderSessionRow), so it
-  // drops its own border/fill and separates with a rule instead. The old
-  // `bg-inset/50` also had to go: the protection cascade that keeps nested
-  // surfaces opaque inside an overlay is `.layer-surface .bg-inset`
-  // (globals.css:951), and an opacity modifier emits `bg-inset/50` — a
-  // different class the cascade does not match, so it would have gone
-  // translucent on wallpaper themes.
-  // Tags and note. There is no separate "Flags" section: Priority is the Pin to
-  // top switch, and Complete lives on the card's hide icon, since marking something
-  // done is a one-click action that shouldn't cost opening a menu.
-  // The expanded panel answers ONE question: how do I relaunch this? Model,
-  // the two launch toggles, Resume. Flags/tags/note used to be stacked in here
-  // too, which is what made an open card a seven-field form with its primary
-  // action at the bottom.
+  // The expanded panel is INSIDE the card, so no border/fill of its own. No `bg-inset/50`: an opacity modifier is
+  // a different class that the overlay opacity cascade (globals.css `.layer-surface .bg-inset`) misses, so it
+  // goes translucent on wallpaper themes.
+  // The panel answers only "how do I relaunch this?": model, two toggles, Resume.
   const renderExpandedOptions = (s: PastSession, opts?: { flush?: boolean }) => (
     <ResumeOptionsForm session={s} options={resumeOptions} onResume={() => handleConfirmResume(s)} flush={opts?.flush} />
   );
@@ -1335,38 +1026,14 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       }}
       className="px-4 pb-2"
     >
-      {/* Expandable card. The surface is `bg-inset` + `border-edge-dim`, NOT
-          `.layer-surface`.
-          `.layer-surface` is the FLOATING surface — panel fill + border +
-          `0 8px 32px` shadow + the wallpaper glass treatment — and it must
-          appear exactly ONCE per stack. It is right for a card sitting directly
-          on canvas (SkillCard.tsx:117, MarketplaceCard, FilesTab.tsx:393) and
-          for the overlay itself. Nesting one inside another stacks all four:
-          under `[data-wallpaper]` each `.layer-surface` is
-          `color-mix(--panel, panels-opacity%)`, so a card inside the Resume
-          OverlayPanel lays a second helping of --panel over the first and the
-          cards glow brighter than the panel holding them (reported 2026-07-30).
-          CommandDrawer gets away with `.layer-surface` tiles only because its
-          own container is a plain `bg-panel` utility (CommandDrawer.tsx:195),
-          which the wallpaper rule does not touch.
-          `bg-inset` is what every other item nested in an overlay uses —
-          ModelPicker rows, OpenTasksPopup, ContextPopup — and the
-          protection cascade (`.layer-surface .bg-inset`, globals.css:951) keeps
-          it opaque inside a glass panel.
-          Bare `bg-inset` here rather than change 25's `bg-inset/50` in-panel ROW
-          surface (EngineCard.tsx:92, LocalModelsSection, ModelProvidersPopup —
-          24 files): a row is a tint inside a section, a card is an object you
-          click, so it gets the full fill. Worth knowing that the /50 form falls
-          outside the protection cascade above, which matches on `.bg-inset`
-          exactly — so those rows do let a wallpaper through where a bare
-          `bg-inset` would not. That is long-standing and deliberate-looking;
-          it is NOT something to "fix" from this file.
-          `card-interactive` is deliberately absent — its own comment scopes it
-          to cards that ARE a `.layer-surface`, and its hover fill is
-          `var(--inset)`, a no-op on an inset base. Hover moves the border
-          instead, following SettingsPanel.tsx:1833's selectable cards.
-          The card wraps BOTH the trigger and the expanded panel so an open row
-          reads as one object instead of a row with a detached box under it. */}
+      {/* Expandable card: `bg-inset` + `border-edge-dim`, NOT `.layer-surface`. That is the FLOATING surface and
+          must appear ONCE per stack: nested, a second helping of --panel (under [data-wallpaper]) makes cards glow
+          brighter than the panel holding them. `bg-inset` is what other items nested in overlays use, and the
+          protection cascade (`.layer-surface .bg-inset`) keeps it opaque in a glass panel; the `bg-inset/50` ROW
+          surface elsewhere falls outside it (not to be "fixed" from here), but a card gets the full fill.
+          `card-interactive` is deliberately absent: it is for `.layer-surface` cards and its hover is a no-op on an
+          inset base, so hover moves the border. The card wraps the trigger AND the expanded panel so an open row
+          reads as one object. */}
       <div
         // Start building this conversation before the click lands (warmSoon /
         // warmNow). Not on the header clone: its conversation is already shown.
@@ -1390,13 +1057,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           separate keyboard handling. R5-1 keeps both edit cues visible even at rest. */}
       <div
         className={`flex items-center gap-1 px-3 pt-2 ${ICON_GUTTER}`}
-        // The empty space between the name and the tag/complete icons was a
-        // dead zone: the name opens Rename, the icons float over the corner, and
-        // only the lower half of the card was the select button. Clicking there
-        // did nothing (Destin, 2026-09-11). Clicks INSIDE a button are left to
-        // that button — without the check the no-rename fallback button would
-        // select twice, which on a narrow screen expands the card and
-        // immediately collapses it again.
+        // The empty space between name and icons must also select. Clicks INSIDE a button are left to that
+        // button, or the no-rename fallback selects twice and a narrow screen expands then collapses.
         onClick={(e) => {
           if (inert || (e.target as HTMLElement).closest('button')) return;
           rowActions.current?.select(s);
@@ -1410,9 +1072,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             disabled={!canResume}
             onChange={(next) => setTick(s.sessionId, next)}
             aria-label={`Reopen ${s.name}`}
-            // 14px box + 10px = 24px, which pl-9 below adds back under the
-            // name (12px card padding + 24px = 36px), so the tags and the
-            // folder line sit under the name, not the box (review 1, L-1).
+            // 14px box + 10px = the 24px that pl-9 adds back under the name, so tags and folder line align.
             className="mr-2.5"
           />
         )}
@@ -1449,46 +1109,34 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         onClick={() => { if (!inert) rowActions.current?.select(s); }}
         aria-disabled={inert || undefined}
         aria-expanded={inert ? undefined : isExpanded}
-        // WHY an explicit label: the session name used to be this button's only
-        // text, and R12 moved it into the rename control above. Without this the
-        // resume control announces nothing but its metadata line.
+        // Explicit label: the session name is in the rename control, so this button would announce only metadata.
         aria-label={s.name}
         className={`w-full text-left px-3 ${wb && !clone ? 'pl-9 ' : ''}pb-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
           inert ? 'text-fg-dim cursor-default' : isSelected ? 'text-fg' : 'text-fg-dim'
         }`}
       >
         <div className="min-w-0">
-          {/* ICON_GUTTER on the two upper rows, none on the bottom one — that
-              asymmetry is the whole point. The icon buttons are absolutely
-              positioned over the card's top-right corner, so the trigger can
-              span the FULL card width and the timestamp on the bottom row lands
-              flush with the card's right padding. Laying the icons out as flex
-              siblings instead (as this did) shortened the trigger by their
-              width, which left the date visibly short of the right edge. */}
-          {/* Title only. The "YouCoded" + "Coder"/"Assistant" badges that used
-              to lead this line are gone: they named the RUNTIME and the harness
-              preset, which is internal vocabulary, and they pushed the actual
-              conversation title right on every native row. The model chip on
-              the line below says the same thing in the user's terms — a model
-              name — and says it for Claude Code rows too. */}
+              {/* ICON_GUTTER on the two upper rows, none on the bottom one — that
+                  asymmetry is the whole point. The icon buttons are absolutely
+                  positioned over the card's top-right corner, so the trigger can
+                  span the FULL card width and the timestamp on the bottom row lands
+                  flush with the card's right padding. Laying the icons out as flex
+                  siblings instead (as this did) shortened the trigger by their
+                  width, which left the date visibly short of the right edge. */}
+              {/* Title only. The "YouCoded" + "Coder"/"Assistant" badges that used
+                  to lead this line are gone: they named the RUNTIME and the harness
+                  preset, which is internal vocabulary, and they pushed the actual
+                  conversation title right on every native row. The model chip on
+                  the line below says the same thing in the user's terms — a model
+                  name — and says it for Claude Code rows too. */}
           {/* Tag chips after the name. Pinned (the Priority flag) is the pin in the
               corner icons, not a chip. Complete has no chip: its state is the hide
               icon on the right of this row. */}
           <SessionCardTags session={s} tagsById={registry.byId} className={ICON_GUTTER} />
-          {/* Bottom line: one dotted trail of context on the left — project,
-              model, size — then the timestamp on the right.
-              The model sits INSIDE that trail rather than floating right beside
-              the date: it is another fact ABOUT the conversation, and pinning
-              it to the right edge grouped it with the timestamp instead
-              (reported 2026-07-31 with a screenshot).
-              Built as segments joined by "·" rather than a template string,
-              because two of the three are conditional — grouped mode drops the
-              project (the group header names it) and a conversation with no
-              recorded model drops that — and a literal separator would leave
-              stray dots on either.
-              The timestamp lives here rather than on the title line: the two
-              icon buttons own the card's top-right corner, and a third item
-              crowding in beside them read as part of that control cluster. */}
+          {/* Bottom line: one dotted trail of context (project, model, size) on the left, timestamp on the right.
+              The model sits inside the trail because it is a fact about the conversation, not part of the timestamp.
+              Segments joined by "·" rather than a template string, because two are conditional. The timestamp is
+              not on the title line: the two icon buttons own the top-right corner. */}
           <SessionCardMeta session={s} showProject={!!showPath} />
           {/* Welcome back: said before Resume is pressed, not after. */}
           {wb && !clone && needsModel.has(s.sessionId) && (
@@ -1522,8 +1170,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          // Opens Session details as a popup over Resume (resume-sheet-4, Destin
-          // 2026-10-04: an inline sheet never fit the narrow card — "lets try 1").
+          // Opens Session details as a popup over Resume: an inline sheet does not fit the narrow card.
           setOrg(s.sessionId);
         }}
         aria-label={`Organize ${s.name}`}
@@ -1559,15 +1206,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   };
 
 
-  // The action card at the FOOT of the sheet, in the place a real
-  // conversation puts its message box: this is where you act on what you just
-  // read. Its contents are `renderExpandedOptions` verbatim — ResumeOptionsForm,
-  // the same block the expanded card in the list, the Projects preview and the
-  // side panel's preview draw — because
-  // Destin's ruling on the switches was "this should look like it does in our
-  // other existing new/resume surfaces", and re-styling them here is exactly how
-  // three surfaces drift apart. `flush` only drops the top hairline, which would
-  // otherwise double up against the card's own border.
+  // The action card at the FOOT of the sheet, where a conversation has its message box. ResumeOptionsForm
+  // verbatim (as the list's expanded card and the previews draw it), so those surfaces cannot drift. `flush`
+  // only drops the top hairline that would double the card's border.
   const renderActionCard = (s: PastSession) => (
     <div className="shrink-0 p-3 pt-0">
       <div className="rounded-lg border border-edge bg-panel shadow-[0_4px_16px_rgba(0,0,0,0.18)]">
@@ -1579,18 +1220,14 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.
           </div>
         ) : (<>
-        {/* No folder chip here. It was above the model picker until Destin
-            pointed out the header card at the top of the sheet already says
-            which folder this is — the same fact twice, 300px apart. */}
+        {/* No folder chip: the header card at the top of the sheet already names the folder. */}
         {renderExpandedOptions(s, { flush: true })}
         </>)}
       </div>
     </div>
   );
 
-  // The filter row: three chips. Rendered under the search box at desktop width
-  // and INSIDE the phone popover below 640px (deck round 1 S-7, round 2 S-9 —
-  // "project/tags should be dropdowns"), so both widths share one set of controls.
+  // The filter row: three chips, under the search box at desktop width and inside the phone popover below 640px.
   const chipsRow = (
         <div ref={filterRowRef} className={narrow ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-2 mt-2 scroll-mask scroll-mask--chips relative overflow-x-auto overflow-y-hidden scrollbar-none'}>
           {/* Projects: pick-any menu over the distinct project paths in the loaded
@@ -1690,7 +1327,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               className="layer-surface w-52 max-w-[calc(100vw-1rem)] overflow-hidden"
               style={{ position: 'fixed', top: tagsDropdownPos.top, left: tagsDropdownPos.left, zIndex: 60 }}
             >
-              {/* A failed tag read is not "No tags yet" (code review 2026-09-11, F5). */}
+              {/* A failed tag read is not "No tags yet". */}
               {registry.error && registry.tags.length === 0 ? (
                 <div className="px-3 py-3">
                   <ErrorState variant="inline" message={`Couldn't load your tags: ${registry.error}`} onRetry={registry.reload} />
@@ -1724,9 +1361,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                   })}
                 </div>
               )}
-              {/* Footer: Clear only. The route to the tag manager used to sit
-                  here too; Destin removed it (deck round 1, S-4) — a
-                  conversation's Organize popover keeps its "Manage tags…". */}
+              {/* Footer: Clear only. */}
               <div className={MENU_FOOTER}>
                 <button
                   type="button"
@@ -1753,8 +1388,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           >
             <span className="grid">
               <span className="col-start-1 row-start-1">{sortDir === 'desc' ? 'Most recent' : 'Oldest first'}</span>
-              {/* The other label, invisible, so the chip keeps one width when it
-                  flips and the row stops nudging (UX review U19). */}
+              {/* The other label, invisible, so the chip keeps one width when it flips and the row doesn't nudge. */}
               <span className="col-start-1 row-start-1 invisible" aria-hidden="true">{sortDir === 'desc' ? 'Oldest first' : 'Most recent'}</span>
             </span>
             <SortArrow muted={sortDir === 'desc'} up={sortDir === 'asc'} />
@@ -1790,12 +1424,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       <div className="fixed inset-0 flex items-center justify-center p-4 pointer-events-none" style={{ zIndex: CONTENT_Z[1] }}>
         <OverlayPanel
           layer={1}
-          // WHY max-sm (2026-11-01): 70vh left a phone's Resume list ~30% shorter than the screen
-          // allows; on phones it may use the screen minus a scrim margin, then scrolls.
-          // Preview mode swaps max-h for a DEFINITE height. The
-          // note on the list below explains why: with only a max-height, a
-          // flex-1 child does not grow in Chromium, and the transcript column
-          // needs a real height to scroll inside.
+          // max-sm: a phone may use the screen minus a scrim margin. Preview mode needs a DEFINITE height: with
+          // only max-height a flex-1 child does not grow in Chromium, and the transcript column must scroll inside.
           className={`w-full pointer-events-auto flex flex-col ${previewOn
             ? 'max-w-[1000px] h-[76vh]'
             : 'max-w-md max-h-[70vh] max-sm:max-h-[calc(100dvh-3rem)]'}`}
@@ -1813,10 +1443,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           : 'contents'}>
           <div className={previewOn ? 'w-[420px] flex flex-col h-full min-h-0' : 'contents'}>
           {/* Header */}
-          {/* WHY: the 2026-09-23 Resume choice kept Destin's 2026-09-10
-              tapered-line request, but matched the approved 16px medium title
-              and 8%-within-inset divider. CSS scopes it to this list column;
-              the transcript pane and its cards are separate. */}
+          {/* The tapered line and title styling are CSS scoped to this list column, not the transcript pane. */}
           <div data-resume-header className="px-4 pt-4 pb-3 shrink-0 relative">
             {wb ? (
               // Welcome back: a heading that says why this appeared, and none of
@@ -1843,9 +1470,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               {/* Show complete — same toggle pattern as Skip permissions
                   in SessionStrip, but accent-colored to signal "on" rather than "danger". */}
               <div className="flex items-center gap-2">
-                {/* WHY: field caption drops the spaced-caps eyebrow (labels
-                    batch, guide: no spaced capitals). "Show complete" is in
-                    sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
+                {/* Field caption in sentence case, not spaced capitals; "Show complete" uses the same words in its
+                    aria-label, titles and hints. */}
                 <label className="text-xs font-medium text-fg-muted">Show complete</label>
                 {/* Shared Toggle (change 15). role="switch" + aria-checked comes
                     from the primitive, which is strictly better than the
@@ -1857,9 +1483,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 />
               </div>
             </div>
-            {/* Phones get the shared search pill with its docked filter button, which
-                opens the filter panel (deck round 1, S-7). Desktop keeps the box
-                Destin chose over the pill (S-2), with the chips on the next row. */}
+            {/* Phones get the shared search pill with its docked filter button (opens the filter panel); desktop
+                keeps the box, with the chips on the next row. */}
             {narrow ? (
               <SearchFilterPill
                 ref={searchRef}
@@ -1876,7 +1501,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 filterLabel="Filters"
               />
             ) : (
-              // Destin kept this box over the shared search pill (deck round 1, S-2).
+              // Its own box, not the shared search pill (deliberate).
               <div ref={searchRef} className="flex items-center gap-2 bg-inset rounded-lg px-3 py-2 border border-edge-dim">
                 <svg className="w-4 h-4 text-fg-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <circle cx="11" cy="11" r="7" />
@@ -1906,17 +1531,17 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             )}
             {!narrow && chipsRow}
             </>)}
-            {/* WHY no divider element: ResumeBrowser.css draws the tapered line on [data-resume-header] (R-1, 2026-09-23). */}
+            {/* No divider element: ResumeBrowser.css draws the tapered line on [data-resume-header]. */}
           </div>
 
-          {/* WHY here (R-screen): between the filters and the list, where the person is looking when a Resume press fails. */}
+          {/* Between filters and list, where the person is looking when a Resume press fails. */}
           {notice && <ScreenNotice className="px-4 pb-2" notice={notice} onDismiss={onNoticeDismiss} />}
 
-          {/* Session list */}
-          {/* No flex-1: OverlayPanel only has max-h (indefinite height), which breaks
-              flex-grow in Chromium. Using default flex: 0 1 auto lets flex-shrink
-              clamp this div when content exceeds max-h so overflow-y: auto engages
-              and the list really scrolls (and fades). */}
+              {/* Session list */}
+              {/* No flex-1: OverlayPanel only has max-h (indefinite height), which breaks
+                  flex-grow in Chromium. Using default flex: 0 1 auto lets flex-shrink
+                  clamp this div when content exceeds max-h so overflow-y: auto engages
+                  and the list really scrolls (and fades). */}
           {/* WHY: the app's one content fade (.scroll-mask), not a painted band on
               glass. Keep the scroll container unpadded and the inner wrapper
               padded so the fade meets the list edge. */}
@@ -1925,23 +1550,18 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               {loading ? (
                 <div className="flex flex-col items-center">
                   <LoadingState what="sessions" />
-                  {/* WHY (Destin, 2026-09-25: the first Resume open "can seemingly
-                      load indefinitely"): a spinner alone never says whether
-                      anything is still happening. After a few seconds it says so
-                      and offers a fresh try; no cause is claimed, because none is
-                      known (docs/error-message-standards.md). */}
+                  {/* A spinner alone never says whether anything is still happening; after a few seconds offer a
+                      fresh try. No cause is claimed (docs/error-message-standards.md). */}
                   {loadSlow && (
                     <div className="flex flex-col items-center gap-2 -mt-4 pb-6">
                       <span className="text-xs text-fg-muted">Still loading — this is taking longer than usual.</span>
-                      {/* WHY filled (final review F51): the only action here — Try again is the main one. */}
+                      {/* Filled: Try again is the only, and main, action. */}
                       <Button variant="primary" size="sm" onClick={loadSessions}>Try again</Button>
                     </div>
                   )}
                 </div>
               ) : loadError !== null ? (
-                // WHY mx-4 (error-notices-1#EN-2, 2026-10-12: "spacing on left/right margins might
-                // be a bit odd"): the list has no side padding of its own, so the box ran edge to
-                // edge of the pane. It now lines up with the search box and filters above (px-4).
+                // mx-4: the list has no side padding, so this lines the box up with the search and filters.
                 loadError ? (
                   <ErrorState className="mx-4" mode="recoverable" message={`Couldn\u2019t load your conversations: ${loadError}`} onRetry={loadSessions} variant="inline" />
                 ) : (
@@ -1994,15 +1614,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               one press will do. */}
           {wb && (
             <div className="shrink-0 relative px-4 py-3 flex flex-col gap-2">
-              {/* WHY 16px insets + 8% taper: the same divider as this list's approved
-                  header line (ResumeBrowser.css, Resume R-1 2026-09-23). */}
+              {/* 16px insets + 8% taper: the same divider as this list's header line (ResumeBrowser.css). */}
               <div
                 aria-hidden
                 className="absolute inset-x-4 top-0 h-px"
                 style={{ background: 'linear-gradient(to right, transparent, var(--edge-card) 8%, var(--edge-card) 92%, transparent)' }}
               />
-              {/* Stacked, full width, primary over secondary — the app's dialog
-                  footer (review round 2, C-1: "stacked"). */}
+              {/* Stacked, full width, primary over secondary, like the app's dialog footer. */}
               <Button variant="primary" className="w-full py-2.5" onClick={resumeTicked} disabled={tickedRows.length === 0 || resumingMany}>{resumeLabel}</Button>
               {/* U2: Start fresh also retires the last press's status line —
                   it is a fresh choice, not a continuation of the last one. */}
@@ -2028,27 +1646,18 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                   <EmptyState message="Pick a conversation to read it here before you resume." />
                 </div>
               )}
-              {/* preview-backdrop on the WHOLE sheet, not per pane: the action
-                  card sits below the conversation, and a pane-only surface left
-                  the plain sheet showing around it (Destin, 2026-09-16). The
-                  panes are told not to paint their own (backdrop={false}). */}
+              {/* preview-backdrop on the WHOLE sheet, not per pane (backdrop={false}): the action card sits below
+                  the conversation, and a pane-only surface leaves plain sheet around it. */}
               <div className={`relative flex-1 min-h-0 flex flex-col overflow-hidden rounded-lg border border-edge-dim preview-backdrop${
                 !s || arrival === 'staged' ? ' opacity-0' : arrival === 'run' ? ' switch-arrival' : ''
               }`}>
                 {s && (
                   <>
-                    {/* The header IS the list's card, drawn again — Destin, round
-                        four: "a clone of the card on the lefthand side ... floats at
-                        the top of the window inside the container". Floating, not
-                        welded: older messages pass under it as you scroll back.
-                        pointer-events-none on the strip, auto on the card, so the
-                        gutter beside it does not swallow scroll wheels.
-                        preview-header-slide / data-tucked: it slides up out of the
-                        sheet while you scroll back, and down again when you scroll
-                        toward the newest message (onPreviewScroll). data-still on
-                        the staged frame, so a card coming back for a newly picked
-                        conversation is simply there, not sliding in under the
-                        arrival. The open tags/note sheet holds it on screen. */}
+                    {/* The header is the list's card drawn again, floating so older messages pass under it.
+                        pointer-events-none on the strip and auto on the card, so the gutter beside it does not
+                        swallow scroll wheels. preview-header-slide / data-tucked slides it away while scrolling
+                        back (onPreviewScroll); data-still on the staged frame stops a card for a newly picked
+                        conversation sliding in. The open tags/note sheet holds it on screen. */}
                     <div
                       ref={headerStripRef}
                       className="preview-header-slide absolute inset-x-0 top-0 z-10 pt-2 pointer-events-none"
@@ -2101,6 +1710,5 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   );
 }
 
-// WHY (2026-10-05): mounted by the shell all the time, so every session switch rebuilt this closed popup.
-// memoWhileClosed ignores prop changes until `open` flips (memo-while-closed.ts).
+// Mounted by the shell all the time; memoWhileClosed ignores prop changes until `open` flips.
 export default memoWhileClosed(ResumeBrowser);

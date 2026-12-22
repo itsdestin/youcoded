@@ -1,8 +1,4 @@
-/**
- * Phase 3b: semver-ish comparison. Returns true if `latest` is a greater
- * version than `installed`. Falls back to strict inequality for non-numeric
- * version strings (different = update available).
- */
+/** True if `latest` is a greater version than `installed`; non-numeric versions compare by inequality. */
 export function isNewerVersion(installed: string | undefined, latest: string | undefined): boolean {
   if (!installed || !latest) return false;
   const stripV = (v: string) => v.replace(/^v/i, '').trim();
@@ -12,7 +8,7 @@ export function isNewerVersion(installed: string | undefined, latest: string | u
   const parse = (v: string) => v.split(/[.\-+]/).map(p => /^\d+$/.test(p) ? parseInt(p, 10) : NaN);
   const pa = parse(a);
   const pb = parse(b);
-  // If any segment is NaN, fall back to string inequality (different = update)
+  // Non-numeric segment: different = update.
   if (pa.some(isNaN) || pb.some(isNaN)) return a !== b;
   const len = Math.max(pa.length, pb.length);
   for (let i = 0; i < len; i++) {

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The REAL App: an Antigravity chat that could not start or reopen because nobody is signed in, and what runs again after the sign-in.
-import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -306,10 +305,9 @@ describe('the very first chat: the notice, then the sign-in, then the chat', () 
   });
 });
 
-// Main's real order (read 2026-12-16): SessionManager.createSession emits `session-created`, which ipc-handlers forwards on the next tick,
-// BEFORE Antigravity or the built-in assistant has started (`startSession`, ipc-handlers.ts). When that start fails, destroySession sends
-// `session:destroyed`, and only then does the create reject. Claude Code has no such second step: its create answers right after the
-// announcement, or throws before there is one. A conversation already open answers `reused` with no announcement at all.
+// Main emits `session-created` before Antigravity or the built-in assistant has started; a failed start
+// sends `session:destroyed` and only then does the create reject. Claude Code has no such second step; an
+// already-open conversation answers `reused` with no announcement.
 const PROVIDERS = ['antigravity', 'claude', 'native'] as const;
 const WIDTHS = [['a wide window', false], ['a phone-width window', true]] as const;
 const CASES = WIDTHS.flatMap(([width, isNarrow]) => PROVIDERS.map((provider) => [provider, width, isNarrow] as const));
@@ -831,9 +829,8 @@ describe('a past chat another computer holds', () => {
   });
 });
 
-// Re-review R1 (task 40): a family picked on an unopened Antigravity chat's chip applies to that one continue. The past tab's id
-// is the same each time the chat is opened unopened, so a pick left behind would come back, be applied again and (main saves it)
-// overwrite a choice made live in between.
+// A family picked on an unopened chat's chip applies to that one continue: the past tab's id is reused, so
+// a pick left behind would return and overwrite a choice made live in between.
 describe('a family picked on an unopened Antigravity chat', () => {
   const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'antigravity' as const };
   const info = () => agySession({ id: 'past-1', name: CHAT.name, cwd: '/past' });
@@ -869,10 +866,8 @@ describe('a family picked on an unopened Antigravity chat', () => {
   });
 });
 
-// Re-review RR2-1 (task 40): a Claude pick on an unopened chat also sets the chip's model under the tab id. Left without sending,
-// the pick is dropped, so the chip must not keep showing it on a later open of that chat. (The chip is the only way to pick on an
-// unopened chat, so the chat first opens on a known model; the later open has a model the app cannot name, which leaves the chip's
-// value to whatever was kept under the tab id.)
+// A Claude pick on an unopened chat also sets the chip's model under the tab id; left unsent it must not
+// show on a later open. The later open has a model the app cannot name, exposing a leftover.
 describe('a Claude model picked on an unopened chat, then left unsent', () => {
   const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'claude' as const };
   const shown = (id: string) => waitFor(() => expect(document.querySelector(`[data-chat-session-id="${id}"]:not([aria-hidden="true"])`)).not.toBeNull());

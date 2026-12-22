@@ -1,15 +1,5 @@
-// net-commands.ts — network commands for the iPhone's built-in shell: nslookup/host/dig, ifconfig/ip, nc -z, ping,
-// and netscan (which also answers `arp -a` and `ip neigh`).
-//
-// WHY (2026-12-07, Destin's first week on a real iPhone, card #89): asked to "check on my network", the assistant
-// tried `ip neigh` and `arp -a`, got "command not found" twice and gave up. An iPhone cannot run those programs, but
-// the app itself can do most of what they do, so each is rebuilt here in JavaScript.
-//
-// Two things here need the phone itself, and are asked of the app through `askApp` (adapter.ts relays it):
-//   - real ping (ICMP). Node has no way to send one. Without the app, "is it there?" is answered by knocking on a
-//     few common ports instead: a device that refuses the knock is just as present as one that accepts it.
-//   - devices that announce themselves (TVs, speakers, light hubs, printers). iOS only lets its own browser hear those.
-// What an iPhone can never give: hardware (MAC) addresses. iOS hides them from every app, so there is no maker column.
+// nslookup, dig, ifconfig, nc -z, ping, netscan/arp rebuilt in JavaScript. Real ping and device
+// announcements are asked of the app (askApp); without it, knock on ports. iOS hides MAC addresses.
 import dns from 'dns';
 import net from 'net';
 import os from 'os';

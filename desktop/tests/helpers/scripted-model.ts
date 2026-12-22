@@ -1,16 +1,8 @@
-// Shared scripted-mock helper for HarnessSession tests (extracted from
-// harness-session-loop.test.ts so the loop test AND the history-rebuild test
-// drive the exact same mock model). These builders emit the RAW LanguageModelV4
-// stream-part shape (per the ai@7 contract test): text needs
-// stream-start/text-start/delta/text-end framing; a tool-call's input is a JSON
-// STRING; finish carries finishReason as { unified, raw } plus nested usage.
-// streamText transforms all of these for the fullStream the driver consumes.
+// Scripted mock model emitting RAW LanguageModelV4 stream parts (tool input is a JSON string, finishReason is
+// { unified, raw }, usage is nested).
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 
-/** text-start/delta/end framing for one text bubble with the given part id.
- *  A single delta per block → ONE assistant-text event emitted per call, so the
- *  raw emitted stream already matches what SessionStore.readEvents coalesces
- *  (one event per partId). */
+/** One text bubble, one delta, so the emitted stream matches what SessionStore.readEvents coalesces. */
 export function textChunks(id: string, text: string) {
   return [
     { type: 'text-start', id },
@@ -19,11 +11,7 @@ export function textChunks(id: string, text: string) {
   ];
 }
 
-/** Multi-delta variant of textChunks: emits ONE text-delta part per string in
- *  `texts`, all sharing `id`. Used to script a child that streams a report
- *  across multiple chunks — regression coverage for the reducer's
- *  same-partId coalescing (chat-reducer.ts applySubagentEvent), which
- *  textChunks' single-delta framing can't exercise. */
+/** One text-delta part per string, sharing `id`, to exercise same-partId coalescing. */
 export function multiDeltaTextChunks(id: string, ...texts: string[]) {
   return [
     { type: 'text-start', id },
@@ -32,11 +20,7 @@ export function multiDeltaTextChunks(id: string, ...texts: string[]) {
   ];
 }
 
-/** reasoning-start/delta/end framing for one reasoning (thinking) block —
- *  mirrors textChunks. Raw LanguageModelV4 part shape verified against
- *  @ai-sdk/provider typings: { type: 'reasoning-delta', id, delta }.
- *  Added for the empty-step-recovery suite: a step that THINKS and then says
- *  nothing must classify as empty (spec 2026-08-21, §4 Part 1). */
+/** reasoning-start/delta/end framing for one thinking block. */
 export function reasoningChunks(id: string, text: string) {
   return [
     { type: 'reasoning-start', id },
@@ -51,12 +35,8 @@ export function toolCallChunk(toolCallId: string, toolName: string, input: unkno
   return { type: 'tool-call', toolCallId, toolName, input: JSON.stringify(input) };
 }
 
-/** tool-input-start / delta(s) / end framing for ONE tool call's argument
- *  stream, using the RAW provider part shape (`id` + `delta`, NOT the
- *  UIMessageChunk `toolCallId` + `inputTextDelta`). streamText forwards these
- *  onto fullStream unchanged. Pair with toolCallChunk() for the completed call:
- *  a real provider emits both, and the driver needs the completed part to
- *  actually run the tool. */
+/** Raw provider tool-input stream parts for one call (`id` + `delta`). Pair with toolCallChunk(): the call only runs
+ *  when the completed part arrives. */
 export function toolInputChunks(toolCallId: string, toolName: string, ...deltas: string[]) {
   return [
     { type: 'tool-input-start', id: toolCallId, toolName },

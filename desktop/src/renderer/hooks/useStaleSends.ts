@@ -1,15 +1,11 @@
-// useStaleSends — the clock for stale-sends.ts: every few seconds, look at the end of each conversation for a sent bubble that has waited too long
-// for its echo, and hand it to the reducer (SENDS_STALE). One timer per chat store (main window, buddy window), never per bubble or per tab.
-// WHY a poll and not a timer per send: a bubble can also come back from a reload or a reconnect fill, long after its send; the poll sees those too.
-// Cost: a backward look over at most the last 60 rows per conversation, every 5 s, dispatching only when something is due (performance.md rule 4).
+// The clock for stale-sends.ts: one timer per chat store finds sent bubbles waiting too long for their echo (SENDS_STALE).
+// A poll, not a timer per send, so reloaded and refilled bubbles are seen too.
 import { useEffect } from 'react';
 import { useChatDispatch, useChatStore } from '../state/chat-context';
 import { dueStaleSends } from '../state/stale-sends';
 
 const CHECK_EVERY_MS = 5_000;
-/** After the window is shown again, how long its own catch-up gets before anything is judged stale. WHY (code review, 2026-11-18): a phone
- *  back from the background fills in what it missed over a few seconds; judging at once flashed a doubt note on a message whose echo was
- *  still on its way. */
+/** Grace after the window is shown again, while it catches up. */
 const SHOWN_GRACE_MS = 15_000;
 
 export function useStaleSends(): void {
@@ -19,7 +15,7 @@ export function useStaleSends(): void {
     let shownAt = 0;
     const onVisibility = () => { if (!document.hidden) shownAt = Date.now(); };
     const tick = () => {
-      // Hidden means idle (performance.md rule 2): nobody can see a pinned bubble in a hidden window.
+      // Hidden means idle.
       if (document.hidden) return;
       const now = Date.now();
       if (now - shownAt < SHOWN_GRACE_MS) return;

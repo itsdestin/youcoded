@@ -1,7 +1,6 @@
-// Freeze hunt 2026-10-24: fitSummaryToolOutputs re-sized the WHOLE history inside every step of its
-// binary search, so trimming many tool outputs of a long conversation froze the main thread for seconds.
-// Two pins: (1) the result is exactly what the old whole-history version returned, (2) the work no
-// longer grows with (messages x outputs x search steps).
+// fitSummaryToolOutputs must not re-size the whole history at every step of its binary search (it freezes the
+// main thread). Pinned: same result as whole-history sizing, and work that does not grow with
+// messages x outputs x steps.
 import { describe, it, expect } from 'vitest';
 import type { ModelMessage } from 'ai';
 import { fitSummaryToolOutputs } from '../src/main/harness/compaction';

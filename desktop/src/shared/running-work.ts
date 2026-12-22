@@ -1,10 +1,6 @@
-// running-work.ts — what a Claude Code conversation has running in the background RIGHT NOW (2026-12-19).
-//
-// WHY: the status-bar chips used to work this out from the cards on screen. A long chat loads only its recent part, so a
-// helper started days ago and given new work today was invisible and the chip said "8 finished" while two helpers worked.
-// The computer now keeps one list from Claude Code's own messages (main/running-work-tracker.ts) and publishes it as a
-// `session:live running-work` fact, so every window and phone reads the same thing however far it has scrolled.
-// Types only: nothing here runs.
+// What a Claude Code conversation has running in the background now. The computer keeps one list from Claude Code's own
+// messages (main/running-work-tracker.ts) and publishes it as a `session:live running-work` fact: the cards on screen
+// cannot say, since a long chat loads only its recent part. Types only.
 
 export interface RunningWorkItem {
   /** Claude Code's task id — the same id a card's launch receipt and end notice carry. */

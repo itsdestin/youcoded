@@ -3,7 +3,7 @@ import { ChatIcon, TerminalIcon } from './Icons';
 import { Tooltip } from './ui';
 import { ON_INSET_CONTROL } from './header/control-states';
 
-export type ViewMode = 'chat' | 'terminal';
+type ViewMode = 'chat' | 'terminal';
 
 export interface WideViewToggleProps {
   viewMode: ViewMode;
@@ -53,13 +53,8 @@ export function endpointsEqual(
   );
 }
 
-// WHY: the visible row and both sizing rows must share these layout primitives
-// exactly — any drift in padding, gap, icon size, or label maximums silently
-// produces endpoints that don't match where the buttons actually land. ROW_CLASS
-// deliberately omits `position` so each consumer can add its own (`relative` for
-// the visible row, `absolute` for the inert copies) without the two competing:
-// Tailwind emits `.relative` after `.absolute`, so a combined string would leave
-// the sizing rows in normal flow.
+// The visible row and both sizing rows must share these exactly or the endpoints land wrong.
+// No `position` here: Tailwind emits `.relative` after `.absolute`, which would win.
 const ROW_CLASS = 'flex bg-inset rounded-md p-0.5 gap-0.5';
 const CONTAINER_CLASS = `relative ${ROW_CLASS}`;
 const BUTTON_LAYOUT_CLASS = 'px-1.5 sm:px-2.5 py-1 rounded-[var(--radius-toggle)] flex items-center gap-1.5';
@@ -68,18 +63,9 @@ const ICON_CLASS = 'w-3.5 h-3.5 shrink-0';
 const CHAT_LABEL_MAX = '3rem';
 const TERMINAL_LABEL_MAX = '4.5rem';
 
-// WHY: `shrink-0` is load-bearing, not cosmetic. An endpoint box must always
-// report the width its option WOULD occupy when active. The sizing rows are
-// `inset-0`, so they inherit the container's current width — which is sized by
-// the visible row, where only one label is expanded. The row whose label is
-// expanded therefore wants more width than the container has, and a shrinkable
-// box would be squeezed to fit and measured too narrow. Worse, its width would
-// then track the container, which animates for 300ms during the label rollout —
-// reintroducing exactly the live-follow stutter this component exists to avoid
-// (see the failed attempts named below). It overflows instead; the row is
-// invisible and the app root is `overflow: hidden`, so nothing is visible.
-// Kept off BUTTON_LAYOUT_CLASS deliberately: that constant is shared with the
-// visible buttons, which must keep their normal flex behavior.
+// `shrink-0` is load-bearing: an endpoint box must measure its active width, not be squeezed to
+// the container (which animates during the label rollout). Not on BUTTON_LAYOUT_CLASS, which
+// visible buttons share.
 const ENDPOINT_BOX_CLASS = `${BUTTON_LAYOUT_CLASS} shrink-0`;
 
 interface EndpointRowProps {
@@ -88,12 +74,8 @@ interface EndpointRowProps {
   activeRef: React.RefObject<HTMLDivElement | null>;
 }
 
-/**
- * One inert copy of the toggle in a completed state: the row's own mode has its
- * label fully rolled out, the other is collapsed. Nothing here transitions, so a
- * ResizeObserver on the active box sees only real environmental geometry
- * changes (font, theme, zoom, label mode) — never a frame of the 300ms rollout.
- */
+/** An inert copy of the toggle in a finished state (no transitions), so the ResizeObserver sees
+ *  only real geometry changes. */
 function EndpointRow({ mode, showLabels, activeRef }: EndpointRowProps) {
   const chatActive = mode === 'chat';
   return (
@@ -151,14 +133,10 @@ export default function WideViewToggle({
       chat: chat.getBoundingClientRect(),
       terminal: terminal.getBoundingClientRect(),
     });
-    // WHY: an invalid sample (detached, zero-sized, mid-teardown) is ignored
-    // rather than committed — otherwise it would overwrite good geometry with
-    // zeros and make a correctly-placed indicator collapse to nothing.
+    // Ignore an invalid sample (detached, zero-size), or the indicator collapses.
     if (!next || endpointsEqual(endpointsRef.current, next)) return;
 
-    // WHY: font/theme/zoom corrections are geometry maintenance, not user
-    // selections. Suppress the slide for this commit so the indicator cannot
-    // visibly chase a newly loaded font, then re-arm selection motion next frame.
+    // Geometry maintenance, not a selection: suppress the slide for this commit.
     endpointsRef.current = next;
     setGeometrySyncing(true);
     setEndpoints(next);
@@ -183,22 +161,15 @@ export default function WideViewToggle({
     const terminal = terminalEndpointRef.current;
     if (!container || !chat || !terminal) return;
 
-    // WHY: stable endpoint copies change for every relevant cause—font load,
-    // theme, zoom, label mode, or container geometry—without observing the
-    // visible 300ms label animation that caused the historical stutter.
-    // Never observe the visible buttons or the container: commits ae5776ee,
-    // 68462e9b, and a0103014 each tried gluing the indicator to the animating
-    // active button and produced a stutter or a teleport. That history is the
-    // reason this inert sizing layer exists — don't "simplify" it away.
+    // Measure these inert copies, never the visible buttons or container: following the
+    // animating button stutters or teleports.
     measure();
     const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(chat);
     observer.observe(terminal);
     return () => {
       observer.disconnect();
-      // Null after cancelling: a stale non-null id would make scheduleMeasure
-      // think a frame is still pending (and geometry-sync mode never end) if
-      // this effect were ever re-run on the same instance.
+      // Null it, or a re-run would think a frame is still pending.
       if (measureFrameRef.current !== null) cancelAnimationFrame(measureFrameRef.current);
       measureFrameRef.current = null;
       if (syncEndFrameRef.current !== null) cancelAnimationFrame(syncEndFrameRef.current);
@@ -206,13 +177,11 @@ export default function WideViewToggle({
     };
   }, [measure, scheduleMeasure]);
 
-  // WHY: read at render time, so a correction that lands mid-selection always
-  // resolves against the newest viewMode instead of one captured in a closure.
+  // Read at render, so a mid-selection correction uses the newest viewMode.
   const activeEndpoint = endpoints?.[viewMode] ?? null;
 
   return (
-    // data-view-toggle: what ViewToggleHint's coach mark points at. Both toggle
-    // variants carry it so the hint follows the narrow-breakpoint swap.
+    // data-view-toggle: ViewToggleHint's target (both variants carry it).
     <div
       ref={containerRef}
       data-testid="wide-view-toggle"
@@ -226,13 +195,11 @@ export default function WideViewToggle({
         style={{
           left: activeEndpoint ? `${activeEndpoint.left}px` : undefined,
           width: activeEndpoint ? `${activeEndpoint.width}px` : undefined,
-          // Hidden until this mount has measured its own geometry — a fresh
-          // wide mount must never inherit a prior node's readiness.
+          // Hidden until this mount has measured itself.
           opacity: activeEndpoint ? 1 : 0,
         }}
       />
-      {/* The hint matters most in icon-only mode (<560px header), where the
-          visible label is hidden. aria-label still supplies the a11y name. */}
+      {/* Tooltip matters in icon-only mode. */}
       <Tooltip text="Chat" placement="bottom">
       <button
         type="button"
@@ -269,9 +236,7 @@ export default function WideViewToggle({
         >Terminal</span>
       </button>
       </Tooltip>
-      {/* Inert measuring layer: absolute + invisible + pointer-events-none, so it
-          has real geometry but never paints, never takes a tab stop, and never
-          contributes to the container's intrinsic width. */}
+      {/* Inert measuring layer: never paints, takes no tab stop, adds no intrinsic width. */}
       <div
         data-testid="toggle-sizing-layer"
         data-labels={showLabels ? 'shown' : 'hidden'}

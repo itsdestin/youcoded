@@ -1,14 +1,5 @@
-// What a CLAUDE CODE chat is allowed to claim.
-//
-// The rule this file exists to hold: **say what we know, leave out what we
-// don't, and never let the second look like the first.** Claude Code assembles
-// its own instructions. YouCoded can name the files it reads and the skills it
-// can reach, because both are on this machine and the app installed them — but
-// its system prompt, its tool list and its own trimming are not ours to report.
-//
-// A tool list recited from memory would be the "never invent an error cause"
-// failure applied to a capability list: confidently wrong, and wrong in the
-// direction that makes someone trust a thing that cannot do what it says.
+// What a Claude Code chat may claim: the files it reads and the skills it can reach (both on this
+// machine), never its system prompt, tool list or trimming, which are not ours to report.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 
@@ -61,8 +52,7 @@ describe('what a Claude Code chat is allowed to claim', () => {
     scanProjectSkills.mockReturnValue([{ id: 'proj', displayName: 'proj', description: 'local', source: 'project' }]);
     const skills = buildClaudeCodeContext(dir, null).skills;
     expect(skills?.map((s) => s.id)).toEqual(['a:one', 'proj']);
-    // WHY pinned (#251 code review F1): the pop-up's Global context and Project context
-    // tabs sort on this. Without it every skill silently lands on Global and nothing fails.
+    // WHY: the pop-up's Global and Project context tabs sort on this; without it every skill lands on Global.
     expect(skills?.map((s) => s.scope)).toEqual(['global', 'project']);
   });
 

@@ -1,18 +1,9 @@
-/* ── Mascot rig idle loops + scene-companion animations (spec §5) ──
-   Loaded globally (globals.css) — the rig renders in the main window (welcome
-   screen, gates) AND the buddy mascot window.
+/* Mascot companion animations (mascots/README.md). The rig's body loops are not keyframes: MascotRig draws them at
+   30fps, because a smooth CSS loop draws at the panel's full refresh rate. */
 
-   The rig's idle BODY loops (breathe, bounce, float, sleep, dizzy sway) are no
-   longer keyframes here: MascotRig draws them on #rig-root in its own 30 fps
-   update (components/mascot/rig-body-loop.ts). WHY (2026-09-26): a smooth CSS
-   loop made the browser draw at the panel's full refresh rate — 180/s on
-   Destin's screen — and was most of an idle welcome screen's graphics cost. */
+/* Theme companion SVGs carry these class names; the app owns the keyframes. */
 
-/* ── Scene companions (MascotScene) ──
-   Sanctioned intra-companion animation classes — theme companion SVGs carry
-   these class names; the app owns the keyframes (mascots/README.md contract). */
-
-/* Companion SVGs ship with only a viewBox — size them to their holder. */
+/* Companion SVGs have only a viewBox. */
 .mascot-comp > svg { width: 100%; height: 100%; display: block; }
 
 @keyframes comp-twinkle {
@@ -36,10 +27,7 @@
 }
 .mascot-comp .comp-bob { transform-box: fill-box; transform-origin: center; animation: comp-bob 3.6s ease-in-out infinite; }
 
-/* Whole-companion idle float on static surfaces (welcome screen) — the buddy
-   window drives companion positions with springs instead (follow-up: window
-   padding redesign). --bob-pct is the amplitude as % of the companion's own
-   height; --bob-ms the period; --bob-delay staggers siblings. */
+/* Idle float on static surfaces; --bob-pct is amplitude (% of height), --bob-ms period, --bob-delay stagger. */
 @keyframes mascot-comp-float {
   0%, 100% { translate: 0 0; }
   50% { translate: 0 calc(var(--bob-pct, 0%) * -1); }
@@ -49,18 +37,14 @@
   animation-delay: var(--bob-delay, 0ms);
 }
 
-/* Reduced effects: companions pin statically, internal shimmer stops. */
+/* Reduced effects: pinned. */
 .mascot-scene[data-effects-off='1'] .mascot-comp,
 .mascot-scene[data-effects-off='1'] .mascot-comp * {
   animation: none !important;
 }
 
-/* Hidden document: stop the companion keyframe loops. These are character
-   motion and so are exempt from steps() budgeting — this rule is what makes
-   that exemption honest, since an unpaused smooth loop presents at the panel's
-   full refresh rate whether or not anyone is looking. (The rig body loop stops
-   with MascotRig's update, which pauses while the document is hidden.)
-   Set by index.tsx on visibilitychange. */
+/* Hidden document: stop the loops. This is what lets them skip steps() budgeting (an unpaused smooth loop draws at full
+   refresh rate). */
 html[data-doc-hidden='1'] .mascot-comp,
 html[data-doc-hidden='1'] .mascot-comp * {
   animation-play-state: paused;

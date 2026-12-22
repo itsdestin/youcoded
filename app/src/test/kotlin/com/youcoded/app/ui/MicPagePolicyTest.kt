@@ -4,7 +4,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pins who may use the phone's microphone inside the WebView (card 267 task 10, recordings). */
+/** Who may use the microphone inside the WebView. */
 class MicPagePolicyTest {
     private val page = AppWebView.PAGE_ORIGIN
     private val audio = listOf(MicPagePolicy.AUDIO_CAPTURE)
@@ -22,7 +22,7 @@ class MicPagePolicyTest {
         assertFalse(MicPagePolicy.allows("https://example.com", audio, osAllowed = true))
         assertFalse(MicPagePolicy.allows("$page.evil.com", audio, osAllowed = true))
         assertFalse(MicPagePolicy.allows("", audio, osAllowed = true))
-        // A sandboxed preview or Page frame has no origin of its own (review 2026-12-13): it arrives as "null" and is refused.
+        // A sandboxed frame's origin arrives as "null" and is refused.
         assertFalse(MicPagePolicy.allows("null", audio, osAllowed = true))
         assertFalse(MicPagePolicy.allows("http://127.0.0.1:9950", audio, osAllowed = true))
     }

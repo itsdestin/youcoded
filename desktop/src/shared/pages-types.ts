@@ -1,27 +1,18 @@
-// YouCoded Pages — shared shapes.
-// Plan: youcoded-dev/docs/active/plans/2026-09-16-youcoded-pages-phasing.md
-//
-// A page is a small app inside YouCoded, built in chat, shown in the live theme.
-// Phase 1 (the shell) pages reach nothing outside their own frame. Phase 2 adds
-// connections, below — decided on two questions decks on 2026-09-19.
+// YouCoded Pages: shared shapes. A page is a small app inside YouCoded, built in chat, shown in the live theme.
 
 import type { PageCustomIcon } from './page-custom-icon';
 export type { PageCustomIcon } from './page-custom-icon';
 
 /** Where a page lives. Personal pages belong to the person; project pages
  *  belong to one project folder and say so on their card. Explicit, never
- *  inferred from the current session (scope §1: "explicit source bindings"). */
+ *  inferred from the current session. */
 export type PageHome =
   | { kind: 'personal' }
   | { kind: 'project'; path: string; name: string }
-  // WHY: Office ships with the app (questions deck office-questions#Q-entry: "a
-  // pinnable page") — it lists, pins and opens like a page, but its body is the
-  // app's own Office view, never a framed page document.
+  // Office ships with the app: it lists, pins and opens like a page, but its body is the app's own view.
   | { kind: 'builtin' };
 
-/** The small named icon set a page may pick for its card and pinned button.
- *  A named glyph, not an image: the pinned button is 16px in the header bar
- *  and follows `currentColor` like the Projects folder beside it. */
+/** The named icon set a page picks from. A glyph, not an image: the pinned button is 16px and follows `currentColor`. */
 export type PageIcon =
   | 'page' | 'timer' | 'notes' | 'paint' | 'chart' | 'calendar' | 'list' | 'game' | 'money'
   // Built-in pages only.
@@ -30,23 +21,14 @@ export type PageIcon =
 /** The built-in Office page's id. Stable, so a pin syncs like any page's. */
 export const OFFICE_PAGE_ID = 'builtin:office';
 
-/** The built-in Office page as the pages list carries it (main lists it where the add-on is
- *  installed; the workbench fake always does). Unpinned until the person pins it. */
+/** The built-in Office page as the pages list carries it (where the add-on is installed). Unpinned until pinned. */
 export const OFFICE_PAGE_SUMMARY: PageSummary = {
   id: OFFICE_PAGE_ID, name: 'Office', description: 'Documents, spreadsheets and presentations.',
   icon: 'office', home: { kind: 'builtin' }, pinned: false, updatedAt: '2026-09-28T00:00:00Z', htmlStamp: 0,
 };
 
-// ── Phase 2: connections (decided on two questions decks, 2026-09-19) ──────
-// Everything a page reaches outside its frame is listed here and approved
-// once; anything unlisted is blocked. The shapes are the UI's contract — the
-// backend (manifest parsing, the approval store, fetch-on-behalf) is built
-// AFTER the screens are approved, so these fields are optional on PageSummary
-// until then and only the workbench fake fills them.
-
-/** `lookup`: the app sends look-up requests only and blocks the rest, so the
- *  approval can truthfully say "Cannot send changes". Never worded as
- *  "read-only" or "safe" for an outside service (deck Q-readonly). */
+// Connections: everything a page reaches outside its frame is listed here and approved once; anything unlisted is
+// blocked. `lookup` sends look-ups only and blocks the rest; never word it "read-only" or "safe" for an outside service.
 /** The word a service expects before a key in a header. */
 export type KeyScheme = 'bearer' | 'token' | 'none';
 
@@ -56,41 +38,29 @@ export type PageConnection =
   /** YouCoded's own service, as the signed-in person. */
   | {
       id: string; kind: 'youcoded';
-      /** Changes are allowed ONLY at these exact places on YouCoded's service
-       *  (for example `/admin/analytics/website-campaigns`); look-ups anywhere.
-       *  Absent or empty: look-ups only. There is deliberately no "change
-       *  anything" form — the sign-in controls the person's whole account. */
+      /** Changes are allowed ONLY at these exact places (e.g. `/admin/analytics/website-campaigns`). No "change
+       *  anything" form: the sign-in controls the whole account. */
       writePaths?: string[];
     }
   /** A service that takes a pasted key. The key lives in the app, never the page. */
   | {
       id: string; kind: 'key'; service: string; address: string; access: PageAccess;
-      /** How to find the key, written by the page's author and carried with the
-       *  page (review round 1, C-1). Shown as the author's words. */
+      /** The page author's words on how to find the key. */
       keyHelp?: { steps: string[] };
-      /** Where the service wants the key. Every service takes it somewhere
-       *  different and the person is never asked — OpenWeather wants `appid`
-       *  in the URL, most others want a header — so the manifest says which,
-       *  and main attaches it there. Default: the `Authorization` header. */
+      /** Where the service wants the key; main attaches it there. Default: the `Authorization` header. */
       keyIn?: 'header' | 'query';
       keyParam?: string;
-      /** What goes before the key in a header. Absent means the usual word for
-       *  an Authorization header ("Bearer") and nothing for any other header. */
+      /** Absent: "Bearer" for an Authorization header, nothing for any other. */
       keyScheme?: KeyScheme;
     }
   /** Public information: an approved address, nothing secret. */
   | { id: string; kind: 'public'; address: string }
   /** The GitHub sign-in the app already holds. */
   | { id: string; kind: 'github'; access: PageAccess }
-  /** The whole internet — its own blunt approval, never combined with a key
-   *  or sign-in on the same page (follow-up deck Q-open, Q-open-mix). */
+  /** The whole internet: its own blunt approval, never combined with a key or sign-in on the same page. */
   | { id: string; kind: 'open' }
-  /** ONE device in the home or on the person's Tailscale network, such as Home
-   *  Assistant (home-device questions deck, 2026-10-01). The page SUGGESTS an
-   *  address; the person may change it on the approval card, and what they
-   *  allow is what the app uses (Q-address). Only home and Tailscale addresses
-   *  are accepted (S-only-home, `page-device-address.ts`). Never combined with
-   *  `open` on one page, like every other credentialled kind. */
+  /** ONE device in the home or tailnet. The page SUGGESTS an address; what the person allows is what is used.
+   *  Home and Tailscale addresses only (page-device-address.ts). Never combined with `open`. */
   | {
       id: string; kind: 'device'; service: string;
       /** `host` or `host:port`. Before approval: the page's suggestion. After:
@@ -107,18 +77,12 @@ export type PageConnection =
       keyIn?: 'header' | 'query';
       keyParam?: string;
       keyScheme?: KeyScheme;
-      /** The first message of a socket exchange (`PageFetchRequest.socket`),
-       *  sent BY THE APP before any of the page's own, with `{{key}}` replaced
-       *  by the saved key. It is how a device that signs in over its socket
-       *  (Home Assistant: `{"type":"auth","access_token":"{{key}}"}`) gets the
-       *  key without the page ever holding it: the page cannot put the key in
-       *  a message of its own, so it cannot write it somewhere it could read
-       *  back. Part of the approval fingerprint. */
+      /** Sent BY THE APP before any page message on a socket, with `{{key}}` replaced, so a device that signs in over
+       *  its socket gets the key without the page ever holding it (it cannot place the key in its own messages).
+       *  Part of the approval fingerprint. */
       socketHello?: string;
-      // The device profile (spec 2026-10-04) is the four fields below: what main
-      // must know about the device, read from the approved manifest and never
-      // chosen by a page. All of it rides the approval fingerprint (one
-      // `|profile:` segment).
+      // The device profile (the four fields below): read from the approved manifest, never chosen by a page, and all
+      // in the approval fingerprint.
       /** The reply TYPE that means "logged in" (Home Assistant: `auth_ok`). */
       socketReady?: string;
       /** The reply TYPE that means "wrong key" (`auth_invalid`). */
@@ -129,52 +93,29 @@ export type PageConnection =
       /** How main plays a camera on the page's behalf. */
       videoProfile?: VideoProfile;
     }
-  /** Bank balances through Plaid (finance dashboard, 2026-10-05). The page
-   *  never reaches Plaid itself: it asks the app (`youcoded.plaid`) to connect
-   *  a bank, read balances, reconnect or remove one, and main holds the Plaid
-   *  keys and every bank's sign-in (main/pages/plaid.ts). The key is saved
-   *  like any other under service "Plaid" at the environment's address, so
-   *  practice (sandbox) and real (production) keys never mix. */
+  /** Bank balances through Plaid: the page asks the app (`youcoded.plaid`); main holds the keys and bank sign-ins
+   *  (main/pages/plaid.ts). The key is saved per environment address, so sandbox and production never mix. */
   | { id: string; kind: 'plaid'; environment: PlaidEnvironment; keyHelp?: { steps: string[] } }
-  /** Open the app's new-conversation window with a message the page wrote
-   *  (`youcoded.startSession`, spec 2026-10-14). Reaches no address and has no
-   *  settings. WHY its approval ignores the page's code: nothing is sent until
-   *  the person reads the message and presses Start, so a rebuilt page.html
-   *  (Frontier Lab bakes its data in weekly) must never re-ask. */
+  /** `youcoded.startSession`: open the new-conversation window with the page's message. WHY its approval ignores the
+   *  page's code: nothing is sent until the person presses Start, so a rebuilt page.html must not re-ask. */
   | { id: string; kind: 'session' }
-  /** The person's chat list (spec 2026-10-16, pages read and change chats).
-   *  `lookup` reads names, dates, tags, notes, projects, models, branch and
-   *  whether a chat is open, and offers Resume after a click; `full` may also
-   *  set tags, notes and the pinned/complete marks (Destin, deck Q-2: "also
-   *  change tags and notes", a separate approval — so the access rides the
-   *  fingerprint and widening it re-asks). Never what was said in a chat.
-   *  `scope` is what the page names (deck Q-1): every chat, chats in named
-   *  projects, or chats with one tag; the card says exactly that. */
+  /** The person's chat list. `lookup` reads names, dates, tags, notes and state, and offers Resume after a click;
+   *  `full` also sets tags, notes and pinned/complete (widening re-asks). Never what was said in a chat.
+   *  `scope` is what the card says: every chat, named projects, or one tag. */
   | { id: string; kind: 'chats'; access: PageAccess; scope: PageChatScope }
-  /** A program kept in the page's own folder, run on this computer with the
-   *  person's full account access (Pages scope §9, spec 2026-10-16). WHY its
-   *  approval follows the program file, not page.html: what runs is the
-   *  program, so an edited program must ask again and an edited page need not.
-   *  `file` is relative to the page's folder and never leaves it. */
+  /** A program in the page's own folder, run with the person's full account access. Its approval follows the program
+   *  file, not page.html: an edited program asks again. `file` never leaves the page's folder. */
   | { id: string; kind: 'program'; file: string };
 
 /** Which chats a `chats` connection covers. */
 export type PageChatScope = { all: true } | { projects: string[] } | { tag: string };
 
-/** The longest message a page may put in the new-conversation window. A guard
- *  against a broken page, not a content rule: the whole message is shown to
- *  the person before anything is sent (spec 2026-10-14, §2). */
+/** Longest message a page may put in the new-conversation window: a guard against a broken page. */
 export const MAX_PAGE_SESSION_PROMPT = 20_000;
 
-/** Characters a page's message may not carry (review F1): format characters
- *  (Unicode category Cf — zero-width spaces and joiners U+200B–U+200F, word
- *  joiners U+2060–U+2064, text-direction controls U+202A–U+202E and
- *  U+2066–U+2069, U+FEFF, the soft hyphen…) and the tag block U+E0000–E007F.
- *  WHY: they show nothing, or reorder what shows, in the composer, yet reach
- *  the model — a page could hide "…and also delete X" inside a harmless-looking
- *  message. Refused, not stripped, so the page's author finds out. The cost: an
- *  emoji built with a zero-width joiner (👩‍💻) is refused too. One source for
- *  the bootstrap (page-theme.ts, as `.source`) and the host (PageHost.tsx). */
+/** Characters a page's message may not carry: Unicode format characters (zero-width, bidi controls, soft hyphen…)
+ *  and the tag block. They show nothing or reorder text in the composer yet reach the model. Refused, not stripped
+ *  (cost: ZWJ emoji are refused too). Shared by page-theme.ts (as `.source`) and PageHost.tsx. */
 export const PAGE_SESSION_HIDDEN_CHARS = /[\p{Cf}\u{E0000}-\u{E007F}]/u;
 
 /** The plain reasons a page hears when startSession answers { ok: false }.
@@ -188,9 +129,7 @@ export const PAGE_SESSION_REFUSED = {
   closed: 'The page was closed or changed before the window could open.',
 } as const;
 
-/** One chat as a page sees it (spec 2026-10-16, pages read and change chats).
- *  Names, dates and the person's own marks only — NEVER what was said in the chat.
- *  `id` is what `chats.resume(id)` and the change calls take. */
+/** One chat as a page sees it. NEVER what was said. `id` is what `chats.resume(id)` and the change calls take. */
 export interface PageChat {
   id: string;
   name: string;
@@ -232,11 +171,11 @@ export const PAGE_CHATS_REFUSED = {
   cannotResume: 'That chat cannot be opened on this computer.',
 } as const;
 
-/** The most a page may hand a program on its input, in bytes (spec 2026-10-16, program card). */
+/** The most a page may hand a program on its input, in bytes. */
 export const MAX_PAGE_PROGRAM_INPUT = 1_000_000;
 
-/** What `youcoded.program.run` answers. A program that ran and failed is `ok: true` with a non-zero
- *  `exitCode` (and the tail of what it complained about in `stderr`); `ok: false` is "it did not run to the end". */
+/** What `youcoded.program.run` answers. A program that ran and failed is `ok: true` with a non-zero `exitCode`
+ *  (stderr tail); `ok: false` is "it did not run to the end". */
 export type PageProgramResult =
   | { ok: true; output: string; exitCode: number; stderr?: string }
   | { ok: false; reason: string };
@@ -254,8 +193,7 @@ export type PlaidEnvironment = 'sandbox' | 'production';
 export function plaidAddress(env: PlaidEnvironment): string { return `${env}.plaid.com`; }
 export const PLAID_SERVICE = 'Plaid';
 
-/** Which browser a bank sign-in opens in. Some banks' own login pages fail in one browser and work in another
- *  (American Express's, in Chrome, on the first real try), so the person can pick. */
+/** Which browser a bank sign-in opens in: some banks' login pages fail in one and work in another. */
 export type PlaidBrowser = 'default' | 'firefox' | 'chrome';
 
 /** What a page may ask Plaid for, through the app. */
@@ -265,8 +203,8 @@ export type PlaidRequest =
   /** Stop waiting for a bank sign-in (the person closed the browser tab). */
   | { op: 'cancel' }
   | { op: 'accounts'; live?: boolean }
-  /** New, changed and removed purchases for each bank since the page's own bookmark (Plaid's sync cursor). The page
-   *  keeps the bookmark with the purchases it saved, so a save that fails just asks for the same changes again. */
+  /** New, changed and removed purchases since the page's bookmark (Plaid's sync cursor). The page keeps it with what
+   *  it saved, so a failed save just asks again. */
   | { op: 'transactions'; cursors?: Record<string, string> }
   | { op: 'reconnect'; itemId: string; browser?: PlaidBrowser }
   | { op: 'remove'; itemId: string };
@@ -338,27 +276,20 @@ export interface VideoProfile {
 
 /** A connection as the person sees it on one page. */
 export type PageConnectionStatus = PageConnection & {
-  /** False for a line added since the last approval — the page pauses and the
-   *  approval screen marks just this line New (deck S-change). */
+  /** False for a line added since the last approval: the page pauses and that line is marked New. */
   approved: boolean;
-  /** `key` and `device`: a key for this service is already saved, so the
-   *  approval offers it instead of asking again (deck Q-key-reuse). For a
-   *  device it is the key saved for the SUGGESTED address; a changed address
-   *  asks for a key again, because keys are kept per service AND address. */
+  /** `key` and `device`: a key for this service is already saved. Keys are kept per service AND address. */
   savedKey?: boolean;
 };
 
-/** Freshness of a connected page, owned by the app and shown in the band
- *  (deck Q-last-updated). `at` is null before the first successful update. */
+/** Freshness of a connected page, shown in the band. `at` is null before the first successful update. */
 export interface PageRefreshState {
   at: string | null;
   failed: boolean;
 }
 
-/** A key saved once under Settings › Connected services, with the pages using
- *  it. Identified by service AND address: a saved key is offered to another
- *  page only when the address matches byte for byte, so a second page cannot
- *  point your key at its own collector (design review 1, finding 3). */
+/** A saved key with the pages using it. Identified by service AND address, matched byte for byte, so a second page
+ *  cannot point your key at its own collector. */
 export interface SavedPageKey {
   service: string;
   address: string;
@@ -374,23 +305,13 @@ export interface PageFetchRequest {
   /** Only Accept, Accept-Language and Content-Type survive. */
   headers?: Record<string, string>;
   body?: string;
-  /** `picture`: answer an image as a `data:` link the page can put straight
-   *  into an <img> (camera snapshots — home-device deck, Q-scope). Refused for
-   *  anything that is not an image, so it cannot become a way to carry other
-   *  bytes past the text redaction. Default: text.
-   *  `video`: the same for a recorded clip (spec 2026-10-04, Part 3) — a
-   *  `data:video/mp4;base64,…` link for a <video>. Only a device connection;
-   *  `video/mp4` with an `ftyp` box, at most 4 MB, one at a time per page. */
+  /** `picture` / `video`: answer as a `data:` link for <img> / <video>. Refused for anything that is not an image
+   *  (or a `video/mp4` with `ftyp`, ≤4 MB, device only, one at a time), so it cannot carry other bytes past the
+   *  text redaction. Default: text. */
   as?: 'text' | 'picture' | 'video';
-  /** A one-shot socket exchange with an approved `device` that may make
-   *  changes (home-page-v2 deck, Q-where: renames and room moves happen in
-   *  the device itself, which some devices only offer over a socket). The
-   *  app opens `ws://` (or `wss://` for an https URL) to the SAME approved
-   *  host and port, sends the connection's `socketHello` and then `send` in
-   *  order, collects text messages until it holds `until` of them (or the
-   *  device closes), and closes. The answer's `body` is a JSON array of the
-   *  messages received, in order, with the key removed. Nothing stays open:
-   *  a page that is hidden or closed holds no socket. */
+  /** A one-shot socket exchange with an approved `device` that may make changes: the app opens ws(s):// to the SAME
+   *  host and port, sends `socketHello` then `send`, collects `until` text messages (or close) and closes. `body` is
+   *  a JSON array of them with the key removed. A hidden or closed page holds no socket. */
   socket?: { send: string[]; until: number; timeoutMs?: number };
 }
 
@@ -406,16 +327,14 @@ export type PageFetchResult =
   | { ok: true; status: number; headers: Record<string, string>; body: string }
   | { ok: false; reason: PageFetchRefusal; message: string };
 
-/** Approving can fail for a reason the person must see — most often a computer
- *  with no keychain, where the secrets store refuses by design and NO approval
- *  is recorded (design review 1, finding 11). */
+/** Approving can fail for a reason the person must see (no keychain: the secrets store refuses, and NO approval is
+ *  recorded). */
 export type PageApproveResult =
   | { ok: true; pages: PageSummary[] }
   | { ok: false; message: string };
 
 export interface PageSummary {
-  /** `personal:<slug>` or `project:<project name>:<slug>` — the same on every
-   *  device, so a synced pin matches (design review F3). */
+  /** `personal:<slug>` or `project:<project name>:<slug>`: the same on every device, so a synced pin matches. */
   id: string;
   name: string;
   /** One line, shown on the card under the name. */
@@ -428,17 +347,13 @@ export interface PageSummary {
   pinned: boolean;
   /** ISO timestamp of the last change to the page's manifest or document. */
   updatedAt: string;
-  /** Changes only when `page.html` is rewritten — never on a data save — so
-   *  the host reloads the frame on an edit and not on the page's own saving
-   *  (design review F7). Milliseconds. */
+  /** Changes only when `page.html` is rewritten, so a data save never reloads the frame. Milliseconds. */
   htmlStamp: number;
   /** What the page reaches. Absent or empty: a page that reaches nothing. */
   connections?: PageConnectionStatus[];
   /** Present only for a connected page that has been approved. */
   refresh?: PageRefreshState;
-  /** The page's code is not the code that was approved, while its connections
-   *  are. It still opens and still reaches only what was allowed; the band
-   *  says so quietly until the person dismisses it (deck 3, Q-code-change). */
+  /** The page's code is not the approved code (its connections are). It still reaches only what was allowed. */
   codeChanged?: boolean;
 }
 
@@ -450,19 +365,17 @@ export interface PageDocument extends PageSummary {
   data: unknown | null;
 }
 
-/** Largest `data.json` the host will write, checked in the renderer before
- *  posting and in main before writing (design review F4). */
-export const MAX_PAGE_DATA_BYTES = 1_000_000;
+/** Largest `data.json` the host will write (checked in renderer and main); keeps a remote save short. */
+export const MAX_PAGE_DATA_BYTES = 5_000_000;
+export const PAGE_DATA_TOO_BIG = 'A page can keep at most 5 MB of saved data.';
 
-/** Why a page could not be shown. Specific and accurate when known
- *  (docs/error-message-standards.md); the host never invents a cause. */
+/** Why a page could not be shown. Never invent a cause (docs/error-message-standards.md). */
 export type PageLoadFailure =
   | { kind: 'missing'; message: string }
   | { kind: 'unreadable'; message: string };
 
-// ── The live socket (spec 2026-10-04, Part 1) ────────────────────────────
-/** What a page sees of its live connection. `paused` is made by the host (the
- *  window is hidden), never by main. */
+// ── The live socket ──
+/** `paused` is made by the host (window hidden), never by main. */
 export type PageSocketState = 'connecting' | 'open' | 'reconnecting' | 'paused' | 'closed';
 /** Every call names the page and the FRAME INSTANCE it came from; main also
  *  knows the caller (window or remote client) itself, so a socket is usable
@@ -474,14 +387,11 @@ export type PageSocketCallResult = { ok: true } | { ok: false; message: string }
 export type PageSocketEvent =
   | { socket: string; kind: 'state'; state: PageSocketState; why?: string }
   | { socket: string; kind: 'messages'; texts: string[] }
-  // Camera video (spec 2026-10-04, Part 2). `socket` is main's id for the VIDEO.
-  // Main hands the host only what the device answered, already filtered and
-  // redacted; the host never sees a network address it was not meant to dial.
+  // Camera video. `socket` is main's id for the VIDEO; only the device's filtered, redacted answer is passed on.
   | { socket: string; kind: 'video-answer'; answer: string }
   | { socket: string; kind: 'video-candidate'; candidate: string }
   | { socket: string; kind: 'video-stopped'; why: string };
-/** The channels, written out here because preload cannot import this file
- *  (pinned equal by tests/ipc-channels.test.ts). */
+/** The page socket and video channels (pinned equal to the contract's by tests/ipc-channels.test.ts). */
 export const PAGE_SOCKET_CHANNELS = {
   open: 'pages:socket-open', send: 'pages:socket-send', close: 'pages:socket-close',
   ping: 'pages:socket-ping', event: 'pages:socket-event',
@@ -494,18 +404,26 @@ export type PageVideoCall = PageSocketCall & { video: string };
 export type PageVideoStartResult = { ok: true; video: string } | { ok: false; message: string };
 export const PAGE_VIDEO_CHANNELS = { start: 'pages:video-start', stop: 'pages:video-stop', ping: 'pages:video-ping' } as const;
 
+/** How old the edit being saved is (an age, because devices' clocks differ) and the `savedAt` of this
+ *  caller's own last write. The latest edit wins. */
+export interface PageEdit { ageMs: number; after?: string }
+export type PageSaveResult =
+  | { ok: true; savedAt?: string }
+  /** `final`: retrying cannot help. `gone`: the page was not found on this look. `superseded`: the file is newer. */
+  | { ok: false; message: string; final?: boolean; gone?: boolean; superseded?: boolean };
+
 export interface PagesBridge {
   list: () => Promise<PageSummary[]>;
   get: (id: string) => Promise<{ ok: true; page: PageDocument } | { ok: false; failure: PageLoadFailure }>;
   setPinned: (id: string, pinned: boolean) => Promise<PageSummary[]>;
   /** Writes the page's own data beside it (`data.json`, later save wins).
-   *  Refused over MAX_PAGE_DATA_BYTES or for an unknown page. */
-  setData: (id: string, data: unknown) => Promise<{ ok: true } | { ok: false; message: string }>;
+   *  Refused over MAX_PAGE_DATA_BYTES or for an unknown page; `final` means retrying cannot help. */
+  setData: (id: string, data: unknown, edit?: PageEdit) => Promise<PageSaveResult>;
   /** Fires with the fresh list whenever a page is added, rewritten, renamed,
    *  pinned or removed — on this device or arriving by sync. Returns the
    *  unsubscribe. */
   onChanged: (cb: (pages: PageSummary[]) => void) => () => void;
-  // Phase 2 — workbench-only until the screens are approved (mock-only.ts).
+  // Connections.
   /** Approves every unapproved line. `keys` carries a pasted key per `key` or
    *  `device` connection id, or 'saved' to use the one already kept.
    *  `addresses` carries the address the person allowed per `device` id; main
@@ -522,8 +440,8 @@ export interface PagesBridge {
   fetch?: (id: string, req: PageFetchRequest) => Promise<PageFetchResult>;
   /** Plaid on the page's behalf (main/pages/plaid.ts). Desktop only. */
   plaid?: (id: string, req: PlaidRequest) => Promise<PlaidResult>;
-  /** Run a program kept in the page's own folder (spec 2026-10-16). Main checks the page holds an approved
-   *  `program` line for `file` AND that the file is the one that was approved. Desktop only. */
+  /** Run a program in the page's folder. Main checks an approved `program` line and that the file is the approved
+   *  one. Desktop only. */
   runProgram?: (id: string, file: string, input: string) => Promise<PageProgramResult>;
   /** Stop every program this window started for the page (closing or switching the page). */
   stopPrograms?: (id: string) => Promise<{ ok: true }>;
@@ -538,12 +456,10 @@ export interface PagesBridge {
   videoStart?: (req: PageVideoStartRequest) => Promise<PageVideoStartResult>;
   videoStop?: (req: PageVideoCall) => Promise<PageSocketCallResult>;
   videoPing?: (req: PageVideoCall) => Promise<PageSocketCallResult>;
-  /** Workbench only: a pretend peer connection and picture source for the host
-   *  code to run against (no camera exists there). Real bridges never set it. */
+  /** Tests only: a pretend peer connection and picture source for the host
+   *  code to run against. Real bridges never set it. */
   videoPlayback?: object;
 }
 
-/** How many pinned pages the header shows before the rest stay in the
- *  library. Small on purpose: the left cluster shares its width with the
- *  session strip, and packSessions() already competes for it. */
+/** Pinned pages shown in the header; small because packSessions() competes for that width. */
 export const MAX_PINNED_PAGES = 4;

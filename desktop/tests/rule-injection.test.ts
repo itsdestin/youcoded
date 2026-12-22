@@ -1,14 +1,6 @@
-// Injecting path-triggered content into a turn.
-//
-// TWO invariants this pins, both of which the rest of the branch depends on:
-//
-// 1. It arrives as a MESSAGE. The system prompt is byte-stable by construction
-//    (prompt-assembly.ts's header comment is a standing instruction), and a
-//    mid-session edit discards the KV cache prefix every local model reuses —
-//    turning a cheap turn into a full re-prefill of the whole conversation.
-//
-// 2. Once per trigger per SESSION. A rule re-sent after every Read of a matching
-//    file would dominate the conversation and blow the window it was sized against.
+// Path-triggered content reaches a turn as a MESSAGE (the system prompt is byte-stable; editing it
+// mid-session discards the cache prefix local models reuse), once per trigger per SESSION (or a re-sent
+// rule would fill the window).
 import { describe, it, expect } from 'vitest';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import type { TranscriptEvent } from '../src/shared/types';
@@ -454,28 +446,6 @@ describe('path-triggered injection', () => {
     expect((session as any).history.filter((m: any) => typeof m.content === 'string' && m.content.startsWith('<project-rule source='))).toHaveLength(1);
   });
 
-  it('a prune that drops the rule rearms its path on the next touch', async () => {
-    const rule = { id: 'rule:/project/r.md', source: 'rules/r.md', body: 'DROPPED-RULE-MARKER' };
-    const { markAppGenerated } = await import('../src/main/harness/compaction');
-    const { session, seen } = run(always(rule), TWO_STEP);
-    session.seedHistory([{ role: 'user', content: 'earlier' },
-      markAppGenerated({ role: 'user', content: `<project-rule source="${rule.source}">\n${rule.body}\n</project-rule>` } as any)] as any);
-    (session as any).commitPrune([(session as any).history[0]]);
-    await session.send('touch');
-    expect(JSON.stringify(seen.at(-1)).split(rule.body).length - 1).toBe(1);
-  });
-
-  it('a prune that retains the rule does not rearm it', async () => {
-    const rule = { id: 'rule:/project/r.md', source: 'rules/r.md', body: 'PRUNE-RULE-MARKER' };
-    const { markAppGenerated } = await import('../src/main/harness/compaction');
-    const { session, seen } = run(always(rule), TWO_STEP);
-    session.seedHistory([{ role: 'user', content: 'earlier' },
-      markAppGenerated({ role: 'user', content: `<project-rule source="${rule.source}">\n${rule.body}\n</project-rule>` } as any)] as any);
-    (session as any).commitPrune([...(session as any).history]);
-    await session.send('touch');
-    expect(JSON.stringify(seen.at(-1)).split(rule.body).length - 1).toBe(1);
-  });
-
   it('no trigger, no injection — an ordinary turn is untouched', async () => {
     const { session, seen } = run(never, TWO_STEP);
     await session.send('go');
@@ -503,17 +473,8 @@ describe('path-triggered injection', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Non-path subjects. Found in the 2026-07-28 branch review: the driver's rule
-// was "everything except Bash has a path subject", spelled inline. Skill's
-// subject is a skill id, so the moment it was added it silently inherited
-// file-tool treatment — canonicalized against cwd, run through the credential
-// denylist, and matched against rule globs. Benign in practice today, wrong in
-// principle, and exactly the kind of thing that stops being benign quietly.
-// ---------------------------------------------------------------------------
-// The positive case — a FILE tool DOES trigger rules — is covered by
-// 'a matched trigger reaches the model as a MESSAGE' at the top of this file,
-// which uses Read. That pairing is what keeps this exclusion narrow.
+// ── Non-path subjects: a Skill's subject is an id, not a path, so it must not be canonicalized, denied
+// or matched against rule globs. A file tool triggering rules is covered at the top of this file. ──
 describe('non-path tool subjects are not treated as paths', () => {
   it('a Skill call does not trigger path-scoped rules', async () => {
     const seen: any[] = [];

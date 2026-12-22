@@ -81,11 +81,8 @@ function providerOptions(options: OpenAIOptions | undefined): { openai: OpenAIOp
   return options ? { openai: options } : undefined;
 }
 
-/**
- * Copies only completed assistant content understood by the pinned Responses
- * converter. Tool messages are deliberately rejected: the harness owns local
- * execution and adds exactly one result for each accepted call.
- */
+// Copies only completed assistant content the Responses converter understands. Tool messages are
+// rejected: the harness owns execution and adds one result per accepted call.
 export function openAIContinuationMessages(responseMessages: ModelMessage[], reasoningTokens: number | undefined): ModelMessage[] {
   const out: ModelMessage[] = [];
   for (const message of responseMessages) {
@@ -100,9 +97,7 @@ export function openAIContinuationMessages(responseMessages: ModelMessage[], rea
         if (options) content.push({ type: 'reasoning', text: part.text, providerOptions: options });
       } else if (part?.type === 'tool-call'
         && typeof part.toolCallId === 'string' && typeof part.toolName === 'string') {
-        // WHY: ai@7 can leave the item id and expanded-wrapper ownership on
-        // different metadata aliases. Validate each alias independently, then
-        // copy only the converter-supported fields into providerOptions.
+        // ai@7 can split item id and wrapper ownership across metadata aliases: validate each.
         const fromOptions = openAIOptions(part.providerOptions, 'tool-call');
         const fromMetadata = openAIOptions(part.providerMetadata, 'tool-call');
         const merged = fromOptions || fromMetadata ? {
@@ -123,9 +118,8 @@ export function openAIContinuationMessages(responseMessages: ModelMessage[], rea
     const tagged = { role: 'assistant', content } as TaggedAssistantMessage;
     const hasReasoning = content.some(part => part.type === 'reasoning');
     if (hasReasoning) {
-      // WHY: ciphertext bytes are opaque storage, not tokens. This private,
-      // non-enumerable tag keeps the per-step provider count beside the accepted
-      // message without leaking into SDK provider options or public transcript data.
+      // Ciphertext length is not tokens: a private non-enumerable tag keeps the provider count,
+      // out of provider options and the transcript.
       Object.defineProperty(tagged, CONTINUATION, {
         value: {
           ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
@@ -157,8 +151,7 @@ export function durableContinuationSizing(message: ModelMessage): ContinuationSi
 }
 
 export function restoreContinuationSizing(message: ModelMessage, sizing: ContinuationSizing): void {
-  // WHY: the durable manifest is private, while the live association remains
-  // non-enumerable so SDK serialization and public transcript paths cannot see it.
+  // Non-enumerable so serialization and transcripts cannot see it.
   Object.defineProperty(message as TaggedAssistantMessage, CONTINUATION, { value: { ...sizing } });
 }
 

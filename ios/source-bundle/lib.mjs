@@ -1,9 +1,5 @@
-// lib.mjs — the pure parts of the iPhone "source bundle" (build.mjs fetches and packs; this reads and writes text).
-//
-// WHY this exists (legal review item 1, 2026-12-21): the iPhone app carries GPL software (the Linux kernel inside
-// unkernel.wasm, BusyBox, and the Alpine packages in the box's image). The GPL makes us hand out the exact matching source
-// for every build we distribute, TestFlight builds included. Everything that can be decided from text alone lives here so a
-// unit test can prove it on a fixture without any network (desktop/tests/ios-source-bundle.test.ts).
+// The text-only parts of the source bundle, so tests can check them offline
+// (tests/ios-source-bundle.test.ts). The GPL requires matching source for every distributed build.
 import { createHash } from 'node:crypto';
 
 /** The tag (and release name) of one build's source bundle. Keep in step with desktop/src/shared/ios-source.ts, which the
@@ -164,10 +160,12 @@ export function oversizedAssets(files) {
   return files.filter((f) => f.bytes > MAX_ASSET_BYTES).map((f) => f.name);
 }
 
-/** The README that goes in the release and beside the files.
+/**
+ * The release's README.
  *  `model`: { version, build, repoSha, repoUrl, tag, unkernel: {version, commit, wasmSha256}, kernel: {version, commit, file},
- *  packages: groupOrigins(...) result with `files` added, packageSource: 'image'|'recipe', notes: [string], files: [{name, bytes, sha256, what}],
- *  pyodide: {version, file}|null, retention } */
+ *  packages: groupOrigins(...) with `files`, packageSource: 'image'|'recipe', notes, files: [{name, bytes, sha256, what}],
+ *  pyodide: {version, file}|null, retention }
+ */
 export function renderReadme(m) {
   const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
   const L = [];

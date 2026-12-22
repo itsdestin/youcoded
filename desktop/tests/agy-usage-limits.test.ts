@@ -1,6 +1,5 @@
-// When the plan's limits are read, and what a failed turn says when they are used up. Real manager and host over the fake agy.
-// WHAT IS NOT ON RECORD: the error agy sends when a limit is used up. The scripts use a plain JSON-RPC error, and the used-up reading is the
-// real `agy usage --json` answer with one `remaining_fraction` set to 0.
+// When plan limits are read and what a used-up turn says. NOT ON RECORD: agy's error for a used-up limit;
+// a plain JSON-RPC error stands in, with one `remaining_fraction` set to 0.
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';

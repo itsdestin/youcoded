@@ -1,5 +1,5 @@
-// Cut-off recovery, empty-reply reminder, quiet endings and repeat steering (recovery piece, 2026-12-18).
-// Pins every rule of plan §3 (docs/active/specs/2026-12-18-native-reasoning-harness-plan.md).
+// Cut-off recovery, empty-reply reminder, quiet endings and repeat steering
+// (docs/active/specs/2026-12-18-native-reasoning-harness-plan.md §3).
 import { describe, it, expect } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { HarnessSession } from '../src/main/harness/harness-session';
@@ -67,7 +67,7 @@ describe('truncationRecovery decisions', () => {
     expect(reasoningMetadataIsSigned({ openai: { itemId: 'rs_1', reasoningEncryptedContent: 'x' } })).toBe(true);
     expect(reasoningMetadataIsSigned({ anthropic: { signature: '' } })).toBe(false);
     expect(reasoningMetadataIsSigned(undefined)).toBe(false);
-    // review F12: OpenRouter's signatures live inside reasoning_details entries
+    // OpenRouter's signatures live inside reasoning_details entries.
     expect(reasoningMetadataIsSigned({ openrouter: { reasoning_details: [{ type: 'reasoning.text', text: 'x', signature: 'S' }] } })).toBe(true);
     expect(reasoningMetadataIsSigned({ openrouter: { reasoning_details: [{ type: 'reasoning.encrypted', data: 'abc' }] } })).toBe(true);
     expect(reasoningMetadataIsSigned({ openrouter: { reasoning_details: [{ type: 'reasoning.text', text: 'plain' }] } })).toBe(false);
@@ -178,7 +178,7 @@ describe('HarnessSession cut-off recovery', () => {
     expect(lastStop(events)).toBe('thinking_exhausted');
   });
 
-  // ---- review fixes (F2, F5, F6, F11, F12) -------------------------------------------------------------------
+  // ---- signed reasoning and retry edges ----
   const signedCut = () => stream(...[{ type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', delta: 'hmm', providerMetadata: { anthropic: { signature: 'sig' } } }, { type: 'reasoning-end', id: 'r' }], finishChunk('length'));
   const claudeSession = (model: any, levels: string[], canTurnOff: boolean) => new HarnessSession(makeOpts({
     binding: { providerId: 'anthropic', modelId: 'claude-opus-4-8' },
@@ -224,7 +224,7 @@ describe('HarnessSession cut-off recovery', () => {
     expect(prompts.map(p => p.maxOutputTokens)).toEqual([32_000, 64_000, 19_936]);
   });
 
-  // ---- Destin: "a costly attempt gets one retry at most" (retry-cost.ts, used by withRetry) --------------------
+  // ---- a costly attempt gets one retry at most (retry-cost.ts) ----
   const failing503 = () => stream(...textChunks('t', 'partial words'), { type: 'error', error: Object.assign(new Error('temporary'), { statusCode: 503 }) });
   const runFailing = async (pricing: any, free = false) => {
     const prompts: any[] = [];

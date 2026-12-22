@@ -1,32 +1,10 @@
 // @vitest-environment jsdom
 //
-// Pins the first-run wizard's "Log in with ChatGPT" half (design
-// docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md §5, §8):
-//
-//   - FirstRunManager.handleChatGptLogin: the waiting line, then every outcome
-//     of the browser round-trip — signed-in finishes setup exactly like the
-//     Claude path; timed-out / cancelled / { error } put the buttons back with
-//     one accurate line; a THROW from signIn() (port 1455 held, no keychain) is
-//     folded into lastError verbatim (review R3-3 — both IPC handlers swallow
-//     throws, so without this the button would silently do nothing).
-//   - handleOpenRouterLogin: the OpenRouter button signs in through the browser
-//     and finishes setup on OpenRouter; every other outcome puts the buttons back.
-//   - FirstRunView's completion path: a ChatGPT-only install remembers 'native'
-//     as its runtime default and seeds the model picker with the plan's first
-//     model only when the catalog already has one (review R2-12) — and never
-//     blocks the hand-off to the app on the catalog.
-//   - The ChatGPT button vanishes under the kill switch (chatgpt.supported).
-//   - setupIsUsable: the launch-time "can this install start a session?" test
-//     that main.ts asks on every launch after setup. It used to live inline in
-//     main.ts where nothing could reach it; reverting it to the Claude-only
-//     question would lock a ChatGPT-only install out of its own app on EVERY
-//     launch, and this branch removed the Skip link, so there is no way out.
-//   - markSetupCompleted: forcing the wizard back to AUTHENTICATE must not
-//     demote an established install to "brand new machine" on the next launch.
-//   - The wizard's state folder honours YOUCODED_TOOLKIT_STATE_DIR, so a dev
-//     instance cannot overwrite the installed app's setup state.
-//   - Settings' Claude Code row does not claim a Claude account after a
-//     ChatGPT-only first run.
+// Pins the first-run wizard's ChatGPT and OpenRouter sign-ins (design
+// docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md §5, §8): every outcome of the browser round
+// trip (a THROW from signIn() becomes lastError, or the button silently does nothing), completion for a
+// ChatGPT-only install without blocking on the model catalog, the kill switch, setupIsUsable (false locks a
+// user out), markSetupCompleted, YOUCODED_TOOLKIT_STATE_DIR, and Settings' Claude Code row.
 import React from 'react';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
@@ -36,10 +14,8 @@ import { render, screen, cleanup, waitFor, act, fireEvent } from '@testing-libra
 import type { FirstRunState } from '../src/shared/first-run-types';
 import { INITIAL_PREREQUISITES } from '../src/shared/first-run-types';
 
-// FirstRunManager persists its state under ~/.claude/toolkit-state at every
-// transition. Point homedir at a scratch directory so the test never reads or
-// writes the real wizard state on this machine. The path is computed inside
-// the factory (vi.mock is hoisted above every top-level const).
+// FirstRunManager persists under ~/.claude/toolkit-state, so homedir is a scratch directory (computed inside
+// the factory: vi.mock is hoisted).
 vi.mock('os', async (importOriginal) => {
   const real = await importOriginal<typeof import('os')>();
   const pathMod = await import('path');
@@ -56,7 +32,7 @@ vi.mock('../src/main/network-check', () => ({ checkInternet: vi.fn(async () => t
 vi.mock('../src/main/prerequisite-installer', () => ({
   detectNode: vi.fn(), detectGit: vi.fn(), detectClaude: vi.fn(), detectAuth: vi.fn(),
   installNode: vi.fn(), installGit: vi.fn(), installClaude: vi.fn(),
-  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), submitApiKey: vi.fn(),
+  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(),
   checkDiskSpace: vi.fn(),
 }));
 
@@ -65,7 +41,7 @@ import {
 } from '../src/main/first-run';
 import type { ChatGptSignInAuth } from '../src/main/first-run';
 import FirstRunView from '../src/renderer/components/FirstRunView';
-import { ClaudeCodeBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { ClaudeCodeBlock } from '../src/renderer/components/ModelProviderBlocks';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-chatgpt-test-home-${process.pid}`);
 
@@ -184,7 +160,7 @@ describe('FirstRunManager.handleChatGptLogin', () => {
     expect(seen!.prerequisites.find((p) => p.name === 'auth')!.status).toBe('installing');
     expect(auth.signIn).toHaveBeenCalledWith({ timeoutMs: 300_000 });
     expect(CHATGPT_FIRST_RUN_TIMEOUT_MS).toBe(300_000);
-    // The scratch home really is where state went — not Destin's ~/.claude.
+    // The state went to the scratch home, not the real ~/.claude.
     await flushFirstRunWrites();
     expect(existsSync(join(SCRATCH_HOME, '.claude', 'toolkit-state', 'first-run-state.json'))).toBe(true);
   });
@@ -265,8 +241,7 @@ describe('FirstRunManager.handleChatGptLogin', () => {
   });
 });
 
-// Sign in with OpenRouter (2026-09-18) — replaced the "coming in a later
-// update" line the button used to answer with.
+// Sign in with OpenRouter.
 describe('FirstRunManager.handleOpenRouterLogin', () => {
   const auth = (outcome: Awaited<ReturnType<Parameters<FirstRunManager['handleOpenRouterLogin']>[0]['waitForSignIn']>>, throwOnSignIn?: string) => ({
     signIn: vi.fn(async (_o?: { timeoutMs?: number }) => { if (throwOnSignIn) throw new Error(throwOnSignIn); return true; }),
@@ -306,8 +281,8 @@ describe('FirstRunManager.handleOpenRouterLogin', () => {
   });
 });
 
-// Every way setup can go wrong or be abandoned reports ONE fixed word, never the error text (which can hold a key,
-// a path or a user name). Before 2026-11-25 these left an install looking like it had simply stopped.
+// Every way setup can fail or be abandoned reports ONE fixed word, never the error text (which can hold a key,
+// a path or a user name).
 describe('FirstRunManager — setup problems are reported by a fixed word only', () => {
   const sent = () => noteMilestone.mock.calls.map((c) => c[0] as string).filter((n) => n.startsWith('setup_failed_'));
   const SECRET = 'sk-or-v1-SECRET /home/someone';
@@ -363,7 +338,7 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     const chose = noteMilestone.mock.calls.map((c) => c[0] as string).filter((n) => n.startsWith('setup_chose_'));
     expect(chose).toEqual(['setup_chose_openrouter']);
   });
-  // The four Antigravity words (card #374): a rename of the step name or the word template would change or drop them silently.
+  // A renamed step or word template would silently change or drop these words.
   it('Antigravity: its way in is setup_chose_antigravity, and its failures name it (start, timeout, error)', async () => {
     const agy = (outcome: Outcome, opts: { throwOnSignIn?: string } = {}) => ({ ...fakeAuth(outcome, opts), status: vi.fn(async () => ({ state: 'signed-out' as const })) });
     const m = managerAtAuth();
@@ -383,14 +358,12 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
 });
 
 // ---------------------------------------------------------------------------
-// setupIsUsable — the launch-time lock-out test (main.ts calls this on every
-// launch after setup). Answering `false` puts the user back on the sign-in
-// screen, and this branch removed the Skip link, so `false` means locked out.
+// setupIsUsable, asked by main.ts on every launch after setup. There is no Skip link, so `false` means locked
+// out.
 // ---------------------------------------------------------------------------
 
-// The wait screen's Cancel (Destin, 2026-10-03 VM test: "no way to go back/cancel once i click
-// log in with openrouter"). Cancelling returns to the choices with no error, stops the browser
-// round, and a late answer from the cancelled round changes nothing.
+// The wait screen's Cancel returns to the choices with no error, stops the browser round, and ignores that
+// round's late answer.
 describe('FirstRunManager.cancelAuth', () => {
   function pending() {
     let answer!: (o: Outcome) => void;
@@ -477,14 +450,11 @@ describe('setupIsUsable', () => {
 });
 
 // ---------------------------------------------------------------------------
-// markSetupCompleted — forcing the wizard back to AUTHENTICATE must not turn
-// an install that has worked for months into a "brand new machine".
+// markSetupCompleted: forcing the wizard back to AUTHENTICATE must not make a working install "brand new".
 // ---------------------------------------------------------------------------
 
 describe('markSetupCompleted and isFirstRun', () => {
-  // WHY changed (backup fixes 2026-11-18): reaching COMPLETE now records setup_completed itself, so the
-  // launch-time "sign in again" nudge can no longer demote a finished install back into the wizard
-  // (this used to rely on one caller remembering to call markSetupCompleted first).
+  // Reaching COMPLETE records setup_completed itself, so a later forced sign-in cannot demote the install.
   it('reaching COMPLETE keeps the next launch out of the wizard even after forceStep', async () => {
     const m = new FirstRunManager();
     m.skip(); // reaches COMPLETE, which is what a finished setup looks like
@@ -517,10 +487,8 @@ describe('markSetupCompleted and isFirstRun', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Where the wizard's state file lives. `scripts/run-dev.sh` shifts Electron's
-// userData but cannot shift HOME, so without this override a dev instance
-// walking the setup wizard overwrites the INSTALLED app's setup state — and
-// Destin's real app opens on the setup wizard at its next launch.
+// Where the wizard's state file lives. `run-dev.sh` cannot shift HOME, so without this override a dev instance
+// overwrites the INSTALLED app's setup state.
 // ---------------------------------------------------------------------------
 
 describe('YOUCODED_TOOLKIT_STATE_DIR', () => {
@@ -859,8 +827,7 @@ describe('FirstRunView — the ChatGPT button and the kill switch', () => {
     delete (window as any).claude;
   });
 
-  // Sign-in asks for a kind first (deck first-run-2 P2-3): the plan buttons live behind
-  // the "A plan you already pay for" row, the OpenRouter one behind "Pay as you go".
+  // Sign-in asks for a kind first: plan buttons and the OpenRouter one sit behind their rows.
   async function openKind(title: string) {
     fireEvent.click(await screen.findByText(title));
   }
@@ -1013,18 +980,11 @@ describe('FirstRunView — a ChatGPT sign-in still in progress seeds nothing', (
 });
 
 // ---------------------------------------------------------------------------
-// Settings → Cloud providers: the Claude Code card reads the LIVE sign-in
+// Settings → Cloud providers: the Claude Code card reads the LIVE sign-in (`claude-code:status`). The wizard's
+// `firstRun.getState()` carries no auth fields after the first launch.
 // ---------------------------------------------------------------------------
-//
-// This block used to drive the card through `firstRun.getState()` — the setup
-// wizard's saved notes. That was the bug found on 2026-09-09: on every launch
-// after the first, main answers that call with a bare `{currentStep:'COMPLETE'}`
-// carrying no auth fields at all, so a signed-in install read as signed-out and
-// the card said "Not set up yet" while every Claude model in the picker was
-// greyed out with "Sign in to use". The card now asks Claude Code itself
-// (`claude-code:status`), so these tests drive that channel instead.
 
-describe('ModelProvidersPopup — the Claude Code card reads the live sign-in', () => {
+describe('Cloud providers — the Claude Code card reads the live sign-in', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
   /** Just enough window.claude for the card to mount. `claudeCode.status` is
@@ -1092,9 +1052,8 @@ describe('ModelProvidersPopup — the Claude Code card reads the live sign-in', 
   });
 });
 
-// Connection trust (2026-09-18): "Use an API key" with an OpenRouter key checks
-// the key BEFORE saving it. A made-up key used to finish setup, because the old
-// check asked OpenRouter's public model list, which answers any key.
+// An OpenRouter key is checked BEFORE saving: OpenRouter's public model list answers any key, so it cannot be
+// the check.
 describe('FirstRunManager.handleNativeApiKey — OpenRouter', () => {
   function deps(verdict: 'verified' | 'rejected' | 'unchecked') {
     const setKey = vi.fn(async () => {});

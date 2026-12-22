@@ -1,5 +1,5 @@
-// Security hardening 2026-10-30: the assistant's file tools follow symlinks before judging a path,
-// refuse the app's own secret files and common secret files, and protect their own settings files.
+// The assistant's file tools follow symlinks before judging a path, refuse the app's and common secret
+// files, and protect their own settings files.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

@@ -1,6 +1,6 @@
 // Who may type while a session is starting.
 import { describe, it, expect } from 'vitest';
-import { composerDisabled, promptShowMeansStarted } from '../src/renderer/state/startup-dialog-store';
+import { composerDisabled } from '../src/renderer/state/startup-dialog-store';
 
 describe('composerDisabled', () => {
   const base = { moved: false, started: false, terminalTouch: false };
@@ -16,11 +16,6 @@ describe('composerDisabled', () => {
 
   it('a moved session still switches it off everywhere', () => {
     expect(composerDisabled({ ...base, started: true, terminalTouch: true, moved: true })).toBe(true);
-  });
-
-  it('only Android\'s ready signal counts as "started"', () => {
-    expect(promptShowMeansStarted('_session_ready')).toBe(true);
-    expect(promptShowMeansStarted('menu_x')).toBe(false);
   });
 });
 

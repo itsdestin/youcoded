@@ -1,23 +1,10 @@
-// reply-attention.ts — the ONE place that decides whether a finished reply is waiting for the person ("Response ready", blue)
-// and whether it chimes (card #232, notifications part 1).
-//
-// WHY here and not in each screen: every window and phone used to keep its own in-memory "looked at" list, recorded only when you
-// SWITCHED conversations. So blue lights vanished and came back on a restart, a second window or the phone disagreed, and a reply
-// could chime at someone already reading it. Now screens only report where they are; the computer keeps one saved record and tells
-// everybody the answer in the per-session summary (session-summary-types.ts `ready` / `holding`).
-//
-// The rules (Destin's signed deck, docs/active/design/2026-11-11-notifications in the workspace):
-//  - seen = the conversation is showing in a window or phone that is in front AND the person used that device in the last 3 minutes;
-//    seen on one screen is seen on all;
-//  - a reply is ready when the assistant stopped and nothing it started still runs (session-record.ts works out "holding");
-//  - after background work ends, wait 2 s: the assistant usually picks up again at once;
-//  - one chime per 1.5 s burst, none for a reply that was seen as it landed, none for a second reply in a conversation already blue.
-//
-// Electron-free, clock and timers injected, so tests drive every rule without waiting.
+// The ONE place that decides whether a finished reply waits for the person ("Response ready") and chimes.
+// Screens only report where they are; the answer goes out in the session summary. Seen on one screen is seen
+// on all. Electron-free, with injected clock and timers.
 import { SOUND_BURST_WINDOW_MS } from '../shared/sound-burst-window';
 import { NEEDS_ANSWER_LABEL } from '../shared/notify-user';
 
-/** No input for this long and nobody is counted as reading (Destin: "about three minutes"). */
+/** No input for this long and nobody counts as reading. */
 export const IDLE_AFTER_MS = 180_000;
 /** After background work ends: how long the assistant gets to pick up again before the conversation turns blue. */
 export const READY_GRACE_MS = 2_000;
@@ -26,8 +13,7 @@ const UNSEEN_MAX = 500;
 /** A desktop window (its webContents id) or a phone (its negative audience id). Both only as long as the screen exists. */
 export type ScreenDoor = 'desktop' | 'remote';
 
-/** What waits unseen in a conversation: a finished reply (blue "Response ready"), the assistant's own notification (blue, its words), or a
- *  reply that failed (amber). One of them at a time: the newest. */
+/** A finished reply (blue), the assistant's own notification (blue) or a failure (amber); only the newest. */
 export interface Unseen { at: number; kind: 'reply' | 'note' | 'failure'; label?: string }
 /** On disk a plain reply is just its time, the form older versions read; they skip the other two. */
 export type SavedUnseen = Record<string, number | Unseen>;
@@ -98,8 +84,7 @@ export class ReplyAttention {
   private readonly unseen = new Map<string, Unseen>();
   private readonly sessions = new Map<string, SessionState>();
   private readonly screens = new Map<string, Screen>();
-  /** Last input in ANY window of this computer. WHY one clock (deck row p-oneidle): typing in one window means you are here,
-   *  so a conversation showing on your second screen counts as watched too. */
+  /** One clock for all windows: typing in one means a conversation on your second screen is watched too. */
   private computerInputAt = -Infinity;
   private lastChimeAt = -Infinity;
   /** The phone app's own word on whether it is on screen (its web page can say "visible" in the background). undefined = never said. */
@@ -164,11 +149,11 @@ export class ReplyAttention {
       return;
     }
     if (!st?.busy) {
-      // It was not doing anything: a conversation merely appearing is not a reply. One that broke while idle is news all the same.
+      // A conversation merely appearing is not a reply; a failure while idle is still news.
       if (facts.failed) this.mark(sessionId, { at: this.now(), kind: 'failure' });
       return;
     }
-    // WHY a question waits too: the assistant usually picks up what the background work brought, and red with its alert would come and go.
+    // Questions wait the grace too, or the red alert would flicker when the assistant resumes.
     if (st.held && (facts.readable || facts.asking)) {
       st.graceUntil ??= this.now() + READY_GRACE_MS;
       if (this.now() < st.graceUntil) { this.arm(sessionId, st, st.graceUntil); return; }
@@ -177,8 +162,7 @@ export class ReplyAttention {
     this.sessions.delete(sessionId);
     if (facts.readable) {
       const waiting = this.unseenOf(sessionId);
-      // WHY: an unread plain reply stays as it is, no second chime. The assistant's own words stay too when they announced this very ending;
-      // an earlier checkpoint gives way, because the END of the work is always announced (deck e1-S-2).
+      // No second chime for an unread reply, or a note that announced this ending. An earlier note gives way.
       if (waiting?.kind === 'reply' || (waiting?.kind === 'note' && facts.announced)) return;
       this.mark(sessionId, { at: this.now(), kind: 'reply' });
     } else if (facts.failed) this.mark(sessionId, { at: this.now(), kind: 'failure' });
@@ -223,7 +207,7 @@ export class ReplyAttention {
     this.unseen.set(conversation, unseen);
     this.trim();
     this.deps.save();
-    if (silent || unseen.kind === 'failure') return; // amber is silent (deck e2-R-12)
+    if (silent || unseen.kind === 'failure') return; // amber is silent
     const now = this.now();
     if (now - this.lastChimeAt < SOUND_BURST_WINDOW_MS) return;
     this.lastChimeAt = now;

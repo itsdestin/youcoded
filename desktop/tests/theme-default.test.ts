@@ -1,6 +1,5 @@
-// Pins final review F1 (blocker), the computer's half: the YouCoded default theme reaches NEW installs
-// only. main.ts records, once and before any window reads the appearance file, which default this install
-// is on; appearance:get waits for that answer, and a recorded answer never changes on a later launch.
+// The YouCoded default theme reaches NEW installs only: main.ts records once, before any
+// window reads the appearance file, which default this install is on.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

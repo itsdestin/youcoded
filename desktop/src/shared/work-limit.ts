@@ -1,9 +1,6 @@
-// One limit on how much work judging ONE command may take, shared by every permission check.
-//
-// WHY (2026-12-16): the checks run on the app's main thread before any card is drawn, on text an assistant wrote. Each slow spelling that
-// was fixed on its own left another one, and each stopped every chat and window. So the checks count what they do (`spend`), and when one
-// command has used up its share the whole judgement stops: the person is asked with the "can't be confirmed" card, and nothing is offered
-// for remembering. Counted in steps and not in time, so the same command always gets the same answer, on every computer.
+// One limit on the work of judging ONE command, shared by every permission check: they run on the main thread on text an
+// assistant wrote, where a slow spelling freezes every window. When it is used up the person is asked ("can't be
+// confirmed") and nothing is offered for remembering. Counted in steps, not time, so every computer answers the same.
 
 /** One step is about one character looked at. Storing one file of 125,000 characters takes nearly all of it, an ordinary command a few thousand. */
 export const WORK_LIMIT = 4_000_000;
@@ -21,10 +18,7 @@ let stopAt = Infinity;
 const known = new Map<string, unknown>();
 
 const forgetters: Array<() => void> = [];
-/**
- * A memory of one's own, emptied when a judgement ends. WHY emptied: one kept for the next judgement makes the same command cheaper the
- * second time, and a long command that asked then ran unasked when it was tried again.
- */
+/** A memory of one's own, emptied when a judgement ends, or a command that asked would run unasked on a second try. */
 export const forgetAfterwards = (empty: () => void): void => { forgetters.push(empty); };
 const forget = (): void => { known.clear(); for (const empty of forgetters) empty(); };
 

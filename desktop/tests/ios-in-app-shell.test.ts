@@ -1,8 +1,6 @@
-// The iPhone's built-in command line, desktop half: the hooks desktop code gained for it (shell-registry's in-app spawner,
-// the Bash tool's iPhone behaviour, the tool list, the prompt) and the adapter that makes a worker thread look like a
-// started program. WHY these run here: they need none of the shell's own packages (just-bash, just-git live only in
-// ios/runtime). The shell itself is judged against the built bundle by ios/runtime/shell/conformance-run.mjs and, inside the
-// real app, by the simulator job.
+// The iPhone's built-in command line, desktop half: the in-app spawner, the Bash tool's iPhone behaviour, tool list,
+// prompt and the worker adapter. Needs none of the shell's packages; the shell itself is judged by
+// ios/runtime/shell/conformance-run.mjs and the simulator job.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -243,9 +241,9 @@ describe('the Bash tool on an iPhone', () => {
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/`python FILE`/);
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/`node FILE`/);
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/Grep tool/);
-    // The network commands must be named, or the model looks for `arp`, finds a scan it did not expect, or gives up (2026-12-07).
+    // Network commands must be named, or the model looks for `arp` or gives up.
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/netscan/);
-    // Raised from 130 on 2026-12-07 for that sentence and the ones about `node` and `python`. Every session on an iPhone pays for each word here.
+    // Every iPhone session pays for each word here.
     expect(IPHONE_SHELL_PARAGRAPH.split(/\s+/).length).toBeLessThan(200);
   });
 

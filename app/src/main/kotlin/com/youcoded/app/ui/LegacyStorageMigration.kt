@@ -12,17 +12,9 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 
 /**
- * One-time copy of the page's saved look settings from the old address to the new one.
- *
- * WHY (2026-10-30 security audit A2): the app's page used to be file:///android_asset/web and is now served from
- * https://appassets.androidplatform.net so the WebView can have file access switched off. A WebView keeps saved settings (theme,
- * layout, last conversation, ...) PER ADDRESS, so without this every phone would open to the default look once after updating.
- *
- * How: a throwaway, invisible WebView opens a blank bundled page at the OLD address and reads its saved settings; they are held in
- * memory only (never written to a file), handed to the new page by a start-up script that fills in ONLY settings the new address
- * does not have yet, and the script is removed once the page has loaded. Every step is allowed to fail: then the app opens exactly
- * as it would on a first install (default look), and the next launch tries again until one attempt completes. The old address's
- * copy is left in place (harmless, and a way back).
+ * Copies look settings saved by the old file:// page (app 1.3.3 and earlier) to the https address,
+ * because WebView storage is per address. Held in memory, fills only missing keys; any failure means
+ * default look and a retry next launch.
  */
 object LegacyStorageMigration {
     private const val PREFS = "legacy_page_storage"

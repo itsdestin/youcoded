@@ -1,16 +1,6 @@
-// python-worker.mjs — runs ONE Python program, inside a worker of the iPhone app's page.
-//
-// WHY in the page (2026-12-07, card #89, "closer desktop/android parity"): Python here is Pyodide, CPython compiled
-// to WebAssembly. The backend's Node on an iPhone has no WebAssembly at all (Apple allows the fast engine only inside
-// a web view), and the page is a web view. So the built-in shell's `python` asks the app, the app asks the page
-// (python-page.js), and the page starts this worker. One program per worker: ending the worker is how Stop works,
-// and every run starts from a clean interpreter.
-//
-// Files: the interpreter has its own in-memory disk. The shell sends the working folder's files in with the job and
-// this sends back the ones the program changed, made or removed; the shell writes those to the real disk.
-// Packages: one that Pyodide publishes (numpy, pandas, …) is fetched when the program imports it; anything else is
-// tried from PyPI when it is plain Python. Nothing is installed for good: a later run fetches again (the web view's
-// own cache makes that quick).
+// Runs ONE Python program (Pyodide) in a worker of the app's page: the backend's Node has no
+// WebAssembly. One worker per run, so ending it is Stop. The shell sends the folder's files and writes
+// back changes. Packages are fetched at import and not kept.
 import { loadPyodide } from './pyodide.mjs';
 
 const b64ToBytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));

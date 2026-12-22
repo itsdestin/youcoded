@@ -1,8 +1,5 @@
-// The sync, syncspaces and github channels (one-core R3-4): one table entry each, served to the
-// computer's windows and to a phone by the same handler. The generic "same handler on both doors"
-// and "nothing left behind" checks are in channel-table-families.test.ts and cover these names
-// automatically; this file pins what those cannot see: who may call what, the one door-specific
-// branch (open-folder), and the device/lease guards that must hold for a phone too.
+// The sync, syncspaces and github channels: who may call what, the open-folder branch and
+// the device/lease guards. channel-table-families.test.ts covers the generic checks.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -102,7 +99,7 @@ describe('sync spaces: leases and devices behave the same for a phone', () => {
       expect(await run(IPC.SYNC_SPACES_LEASE_FORCE, { claudeSessionId: 'x' })).toEqual({ ok: false });
     }
   });
-  // Card #134 round 4: the failure answer carries the real reason, so the screen's "Couldn't rename this device" has Details.
+  // The failure answer carries the real reason, for the screen's Details.
   it('a rename that fails passes the real error message back; a rename that works says ok with no error', async () => {
     expect(await asDesktop(IPC.SYNC_SPACES_RENAME_DEVICE, { id: 'other', name: 'Desk' })).toEqual({ ok: true });
     fs.rmSync(path.join(personalRoot!, 'Devices'), { recursive: true, force: true });

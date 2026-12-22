@@ -2,23 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { parseInkSelect, menuToButtons } from '../src/shared/ink-select-parser';
 
 /**
- * The keystroke contract, per menu shape.
- *
- * This file used to assert the anchor-then-navigate sequence
- * (`UP×(n+2) + DOWN×index + \r`). That sequence was measured against the real CC
- * CLI (2.1.220) on 2026-07-26 and is wrong twice over:
- *
- *   - Arrows in a write that ends with `\r` are DISCARDED. CC acts on the Enter
- *     alone, confirming whatever option is highlighted. Every button on a menu
- *     therefore answered option 1 — on Resume Session that runs /compact, which
- *     is why "all options just compact the session" was reported.
- *   - The menus WRAP rather than clamp, so overshooting UP does not anchor at the
- *     top; `UP×5` on a 3-option menu moves index 0 → 1.
- *
- * So the contract is now: **type the option's printed number**. One byte, no
- * Enter, no dependence on cursor position. These tests pin that across the menu
- * shapes CC actually renders, and pin the "no arrows + CR in one write" rule that
- * the old sequence violated.
+ * The keystroke contract per menu shape: **type the option's printed number** (one byte, no Enter).
+ * Claude Code discards arrows in a write ending with `\r` (so the highlighted option is confirmed), and its menus
+ * wrap, so anchor-then-navigate picks the wrong option.
  */
 describe('keystroke contract', () => {
   const UP = '\u001b[A';
@@ -135,11 +121,8 @@ Enter to confirm`;
     });
 
     it('an unnumbered menu gets NO fixed keystroke — it is answered by verified navigation', () => {
-      // CC 2.1.281's startup dialogs have no numbers and ignore typed digits.
-      // A fixed "DOWN × n, then Enter" from the cursor seen when the card was
-      // drawn was blind (a moved cursor → the wrong option, which here can mean
-      // trusting a folder), so these buttons carry `pick` and type nothing
-      // until state/ink-menu-driver.ts has checked the screen.
+      // The startup dialogs have no numbers and ignore digits. A blind arrow sequence could trust a folder, so these
+      // buttons carry `pick` and type nothing until ink-menu-driver.ts has checked the screen.
       const buttons = menuToButtons({
         id: 'test',
         title: 'test',

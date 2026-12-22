@@ -1,8 +1,6 @@
-// Pins the invisible data-safety fixes in first-run.ts (backup fixes 2026-11-18):
-//   - setup_completed is written with the settings file kept whole: a file that cannot be read or parsed
-//     is NEVER treated as "empty" and written back (that wiped the saved backup destinations);
-//   - the settings file and the setup state file are written atomically (never left half-written);
-//   - reaching the COMPLETE step records setup_completed (it was only ever written on a rare path).
+// Data safety in first-run.ts: a settings file that cannot be read or parsed is NEVER treated as empty and
+// written back (that wipes saved backup destinations), both files are written atomically, and reaching
+// COMPLETE records setup_completed.
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';

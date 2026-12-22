@@ -1,15 +1,6 @@
-// session-summary-push.ts — the small per-session facts a session strip and its dots need, pushed to everyone.
-//
-// WHY (2026-10-01 one-core R5-1): today a phone draws a session's dot from that session's OWN events, so it can
-// only be right about sessions whose events it receives. Per-session delivery (R5-3) stops sending an unwatched
-// session's events, so something small about EVERY session has to keep flowing. This is that push. It is sent
-// alongside `attentionMap` (status:data, unchanged). Every screen reads it
-// (renderer/hooks/useSessionSummaries.ts): a phone draws all its dots from it, and the computer's own windows take "response ready",
-// "still running in the background" and the idle time from it (card #232).
-//
-// Its own message type (`session:summary`) rather than a field on status:data: status:data is deduplicated as one
-// blob, so a working/idle flip inside it would make every status push differ and the existing payload would
-// change shape. A phone from before this run ignores an unknown push type (remote-shim's switch has no default).
+// The small facts about EVERY session, pushed to every screen for its dots: a phone gets no events for sessions it
+// is not watching (renderer/hooks/useSessionSummaries.ts). Its own message type, so status:data's
+// whole-blob dedup is not defeated by working/idle flips.
 import { IPC } from '../shared/backend-contract';
 import type { SessionRecords } from './session-record';
 import type { SessionSummaryPayload } from '../shared/session-summary-types';
@@ -32,20 +23,16 @@ export interface SessionSummaryPushOptions {
 export interface SessionSummaryPush {
   /** Build now and deliver unless identical to the last delivery. */
   push(): void;
-  /**
-   * A session's summary changed (SessionRecords.onSummaryChange): push it within a few milliseconds.
-   * WHY (one-core R5-3): a phone draws its dots and plays its attention sound from this push alone, so waiting for the 10 s timer
-   * would show a session that just needs an answer as idle for ten seconds. The timer stays as the safety net (and carries what
-   * no event announces, like the queue length).
-   */
+  /** A summary changed: push within milliseconds, since a phone's dots and sound come only from
+   *  here. The timer covers what no event announces (queue length). */
   notify(): void;
-  /** Deliver even if nothing changed: a window that just opened or came back has not heard the last one (card #232). */
+  /** Deliver even if unchanged, for a window that just opened or came back. */
   resend(): void;
   stop(): void;
 }
 
-/** What decides "did anything change". WHY the time is softened (card #232): the last message moves with every streamed word, and the
- *  pill says "Working" then and whole minutes after, so an exact time would make every 10 s tick a message to every screen. */
+/** Change detection. lastMessageAt is softened: it moves with every streamed word, and the pill
+ *  only shows "Working" or whole minutes. */
 const comparable = (payload: SessionSummaryPayload): string => JSON.stringify(payload, function (this: any, key, value) {
   if (key !== 'lastMessageAt' || typeof value !== 'number') return value;
   return this.working || this.holding ? undefined : Math.floor(value / 60_000);
@@ -69,8 +56,7 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
 
   const timer = setInterval(() => { if (opts.hasAudience()) push(); }, opts.intervalMs ?? 10_000);
   let pending: ReturnType<typeof setTimeout> | null = null;
-  // WHY it goes out with every window minimised too (card #232): the window plays the alert from this push, and the buddy, still on screen then,
-  // draws the light the window works out from it; a light that was only told half of it stuck on red. It is one small message per change.
+  // Sent even with every window minimised: they play the alert and the buddy's light from it.
   const notify = (): void => {
     if (stopped || pending) return;
     pending = setTimeout(() => {

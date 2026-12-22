@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The renderer side of `agy:side-update` (slice 2b): the store, the two chat notes, the command drawer's own list, the status-bar chips, the
 // context popup wording, the runtime label, and that no Antigravity chat shows PTY-only UI.
-import React from 'react';
+import { createDrawerFilterStore } from '../src/renderer/state/drawer-filter-store';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';
@@ -106,8 +106,10 @@ describe('the quiet chat notes', () => {
   });
 });
 
+const filterWith = (text: string) => { const store = createDrawerFilterStore(); store.set(text); return store; };
+
 describe('the command drawer lists the agent\'s own commands', () => {
-  const baseProps = { open: true, searchMode: true, externalFilter: '/', onSelect: () => {}, onClose: () => {}, onOpenManager: () => {}, onOpenMarketplace: () => {} };
+  const baseProps = { open: true, searchMode: true, filterStore: filterWith('/'), onSelect: () => {}, onClose: () => {}, onOpenManager: () => {}, onOpenMarketplace: () => {} };
   it('turns agy\'s list into drawer entries that run as `/name args` prompt text (not interpreted here)', () => {
     const e = agyCommandEntries([{ name: 'compact', description: 'Compact now' }, { name: 'goal', input: { hint: 'the goal' } }]);
     expect(e[0]).toMatchObject({ name: '/compact', source: 'filesystem', clickable: true });
@@ -177,8 +179,7 @@ describe('the message box runs an Antigravity command chosen in the drawer', () 
     expect(ask(S)).toBe(true);
     expect(ask('other')).toBe(false);
   });
-  // WHY (2026-12-17): Build new theme goes through runSettingsCommand to this message box; the "wasn't sent" toast must come only when no box
-  // took it, never alongside a real send.
+  // Build new theme goes through this message box: the "wasn't sent" toast shows only when no box took it.
   it('Build new theme in an Antigravity chat is sent by its box with no toast, and toasts once the box is gone', async () => {
     const send = vi.fn().mockResolvedValue({ status: 'sent' });
     mountBox('antigravity', send);

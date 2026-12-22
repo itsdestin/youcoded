@@ -1,17 +1,9 @@
 import Foundation
 import NodeMobile
 
-/// Starts the desktop backend inside this app and reports when it is ready.
-///
-/// WHY in-process (the one big difference from Android): Android starts `node` as a separate program
-/// (BackendService.kt). iOS does not let an app start programs at all, so Node runs as a library on its own thread
-/// (nodejs-mobile's `node_start`). Three consequences this file handles:
-///   1. Node can be started ONCE per app launch. There is no "restart the backend": if it stops, the screen says
-///      to reopen the app (RootViewController's failed state).
-///   2. Node's console is this process's own stdout/stderr, so those are pointed at a pipe that is copied to
-///      `backend.log` and watched for the backend's "ready" line.
-///   3. The owner token and the secrets key are handed over on stdin (one JSON line), exactly as on Android — the
-///      backend already reads them that way (headless-main.ts) and keeps them out of its environment.
+/// Runs the backend inside this app (iOS cannot start programs): Node as a library on its own thread.
+/// It can start once per launch; its stdout is piped to backend.log and watched for "ready"; the owner
+/// token and secrets key go in on stdin (headless-main.ts).
 final class BackendRunner {
     enum State: Equatable {
         case starting
@@ -159,11 +151,8 @@ final class BackendRunner {
             try? fm.moveItem(at: AppPaths.backendLog, to: old)
         }
         if !fm.fileExists(atPath: path) { fm.createFile(atPath: path, contents: nil) }
-        // WHY the log also appears in the Files app, under YouCoded › Logs (Destin, 2026-12-06): the log lives in
-        // a private folder nothing outside the app can read, so the only way to send it was the failure screen's
-        // Details, and a USB cable could not reach it either. This is a second NAME for the same file (a hard
-        // link), not a copy: it costs no space and is always current. Remade at each launch because a rotation
-        // above replaces the file. Best effort: without it the app works exactly as before.
+        // A hard link in Documents/Logs so the log can be read from Files or over a cable; remade each launch
+        // because rotation replaces the file.
         let shown = AppPaths.home.appendingPathComponent("Logs", isDirectory: true)
         try? fm.createDirectory(at: shown, withIntermediateDirectories: true)
         let link = shown.appendingPathComponent("backend.log")

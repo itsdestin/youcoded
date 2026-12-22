@@ -2,10 +2,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { applyThemeToDom } from '../src/renderer/themes/theme-engine';
 
-// WHY: tests/theme-engine.test.ts is a pure-function suite with no DOM: it can't
-// assert on injected <style> elements. This file exercises applyThemeToDom's
-// DOM side effects directly (jsdom environment), mirroring the minimal theme
-// shape from theme-validator.test.ts's "accepts a minimal valid theme" case.
+// applyThemeToDom's <style> side effects (theme-engine.test.ts has no DOM).
 const minimalTheme = {
   name: 'Test Theme',
   slug: 'test-theme',
@@ -64,22 +61,16 @@ describe('Reduced Effects neutralises theme-injected animation', () => {
 
   it('survives a theme with no custom_css', () => {
     applyThemeToDom({ ...minimalTheme, custom_css: undefined } as any, true);
-    // WHY no `?.` / `?? ''`: they let this case pass with the whole feature
-    // deleted (a missing element read as ''). applyThemeToDom attaches
-    // #theme-custom-reduced on EVERY apply, so it must exist, sit in <head>, and
-    // be empty — a theme with no custom CSS has nothing to override.
+    // No `?.` / `?? ''`: they pass with the feature deleted. #theme-custom-reduced exists and is
+    // empty on every apply.
     const reducedEl = document.getElementById('theme-custom-reduced');
     expect(reducedEl).not.toBeNull();
     expect(document.head.contains(reducedEl)).toBe(true);
     expect(reducedEl!.textContent).toBe('');
   });
 
-  // WHY (controller decision 2): #theme-custom is only created lazily, on the
-  // first apply that HAS custom_css. If an earlier apply had none, the reduced
-  // sheet gets created first and inserted at the end of <head> (nothing to sit
-  // after yet) — a later apply that adds custom_css must then MOVE the reduced
-  // sheet so it still sits immediately after #theme-custom, or the override
-  // would silently lose to the theme's own rules of equal specificity.
+  // #theme-custom is created lazily, so the reduced sheet can precede it and must be MOVED
+  // after it, or it loses to the theme's equal-specificity rules.
   it('keeps #theme-custom-reduced immediately after #theme-custom across theme sequences', () => {
     applyThemeToDom({ ...minimalTheme, custom_css: undefined } as any, true);
     applyThemeToDom(theme as any, true);
@@ -90,10 +81,7 @@ describe('Reduced Effects neutralises theme-injected animation', () => {
     expect(reducedEl!.previousElementSibling).toBe(customEl);
   });
 
-  // WHY (controller decision 4): sanitizeCSS does not strip vendor prefixes, so
-  // a community theme is free to ship -webkit-animation / -webkit-animation-name
-  // (Golden Sunbreak already ships other -webkit- properties in custom_css). The
-  // unprefixed-only regex would silently miss these under Reduced Effects.
+  // sanitizeCSS keeps vendor prefixes, so -webkit-animation must be caught too.
   it('also catches -webkit-animation and -webkit-animation-name', () => {
     const webkitTheme = { ...minimalTheme, custom_css: `
       .legacy-badge { -webkit-animation: theme-spin 1s linear infinite; }
@@ -105,8 +93,7 @@ describe('Reduced Effects neutralises theme-injected animation', () => {
   });
 });
 
-// Reduce visual effects makes every surface fully solid (Destin, 2026-12-12, lighter-effects deck: "enabling reduce
-// effects should just make everything fully opaque"; card #351). Seen red by removing the `reducedEffects ? 1 :`.
+// Reduce visual effects makes every surface fully opaque.
 describe('Reduce visual effects: every surface fully solid', () => {
   const glassTheme = { ...minimalTheme, background: { type: 'gradient', value: 'linear-gradient(#000,#111)', 'panels-blur': 12, 'bubble-blur': 12, 'panels-opacity': 0.6, 'bubble-opacity': 0.5, 'terminal-opacity': 0.85 } };
   const v = (name: string) => document.documentElement.style.getPropertyValue(name);

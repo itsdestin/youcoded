@@ -1,11 +1,7 @@
 name: Website
 
-# Publishes the website (docs/) and, on every publish, rebuilds its live demo (docs/site) and the
-# demo's stills (docs/media/embed-*) from the NEWEST OFFICIAL RELEASE -- so the demo always shows the
-# app people download, with nothing to remember at release time (Destin, 2026-10-21).
-# Runs when the site changes on master, after every successful Desktop Release (the last platform to
-# finish uploading), and on demand. The committed docs/site is only the fallback copy; this job
-# replaces it in what it publishes. Requires Settings -> Pages -> Source: GitHub Actions.
+# Publishes docs/ and rebuilds the live demo and stills from the newest release, not master; the
+# committed docs/site is only a fallback. Needs Pages source set to GitHub Actions.
 on:
   push:
     branches: [master]
@@ -55,6 +51,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: git worktree add --detach "$RUNNER_TEMP/app" "$RELEASE_TAG"
+      - name: Use the made-up sample home in 1.3.6
+        # 1.3.6 was released before its sample home was made up; every later release has it.
+        if: steps.release.outputs.tag == 'v1.3.6'
+        run: |
+          set -o pipefail
+          git diff --binary 202eda32b^ 202eda32b -- desktop/src/renderer | git -C "$RUNNER_TEMP/app" apply --3way
       - name: Install the release's app dependencies
         working-directory: ${{ runner.temp }}/app/desktop
         env:
@@ -72,10 +74,8 @@ jobs:
         # The page generator and site tests load react/jsdom from desktop/node_modules.
         run: ln -s "$RUNNER_TEMP/app/desktop/node_modules" desktop/node_modules
       - name: On a pull request, the committed text pages must match their Markdown
-        # WHY: the rebuild below hides a stale committed copy, so release PRs that edited
-        # CHANGELOG.md alone (1.3.4, 1.3.6) left docs/changelog.html a release behind, and
-        # legal-pages.test.mjs then failed for everyone running it locally. Catch it in the PR,
-        # where `node docs/tools/gen-legal-pages.mjs` fixes it. Publishes are never blocked.
+        # The rebuild hides a stale committed changelog page, so catch it on the PR.
+        # Fix: node docs/tools/gen-legal-pages.mjs.
         if: github.event_name == 'pull_request'
         run: node docs/tools/gen-legal-pages.mjs --check
       - name: Rebuild the text pages from their Markdown

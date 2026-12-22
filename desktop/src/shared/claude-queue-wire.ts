@@ -7,10 +7,9 @@ const READ_FOOTER = 'Use Read before answering; read large text in chunks if nee
 const ATTACHED = 'Attached: ';
 
 /**
- * Assemble the wire. `mentioned` = files the person named with @ (each gets the read instruction Destin chose, 2026-10-19);
- * `attached` = files attached to the message (pasted images, dropped or picked files).
- * WHY attachments go at the END as plain "Attached:" lines (Destin, 2026-10-22): the read instruction was meant for @ references
- * only, and a message that STARTS with a bare path sent mid-reply was held until the reply ended (2026-10-19 probe).
+ * Assembles the wire. `mentioned` = files named with @ (each gets a read instruction); `attached` = files attached to the
+ * message. Attachments go at the END as "Attached:" lines: the instruction is only for @ references, and a message that
+ * STARTS with a bare path sent mid-reply is held until the reply ends.
  */
 export function formatQueueWire(body: string, mentioned: readonly string[], attached: readonly string[]): string {
   let wire = body;

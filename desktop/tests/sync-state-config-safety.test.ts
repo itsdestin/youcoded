@@ -1,4 +1,4 @@
-// A damaged settings file must never be read as "no backups" and written back (backup fixes 2026-11-18, D-5).
+// A damaged settings file must never be read as "no backups" and written back.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -66,7 +66,6 @@ describe('a missing settings file', () => {
   });
 });
 
-const entry = (id: string) => ({ id, type: 'drive', label: id, syncEnabled: true, config: {} });
 /** Make every write that replaces config.json fail, like a full disk (the write goes through a temp file and a rename). */
 const failConfigWrites = () => {
   const real = fs.promises.rename.bind(fs.promises);

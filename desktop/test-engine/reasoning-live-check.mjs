@@ -1,33 +1,13 @@
 #!/usr/bin/env node
-// A small PAID test of the native harness's reasoning work, against the real OpenRouter.
-//
+// PAID check of the harness's reasoning layer against real OpenRouter, through the app's provider
+// registry (harness-eval.mjs sends no thinking settings).
 //   node test-engine/reasoning-live-check.mjs --list
-//   node test-engine/reasoning-live-check.mjs --dry-run --test all [--out report.json]      # free, no key
-//   node test-engine/reasoning-live-check.mjs --test southpark --key-file <path> --max-usd 1 --out report.json
-//
-// Flags: --test <name[,name]|all>   southpark | memory-ab | effort-claude | afford-402
-//        --key-file <path>          OpenRouter key, alone in a file (required to spend)
-//        --max-usd <n>              hard spending cap, default 1.00, summed from provider-reported cost
-//        --out <path>               JSON report
-//        --dry-run                  every test against a pretend OpenRouter (no spending, no key)
-//        --yes                      confirm the spend without a prompt (needed when stdin is not a terminal)
-//        --catalog <file>           read the model catalog from a saved /api/v1/models JSON instead of fetching it
-//        --deepseek-model/--claude-model/--opus-model <id>   override a test's model
-//        --memory-repeats <n>       runs per arm in memory-ab (default 2)
-//        --timeout <seconds>        per run wall clock (default 600)
-//        --run-anyway               afford-402: send the request even if the key's credit would not refuse it
-// Exit codes: 0 every test passed or was inconclusive · 1 a test failed · 2 usage/config error · 3 stopped by the cap.
-//
-// WHY this exists next to harness-eval.mjs: that evaluator builds its model with the OLD OpenAI-compatible client and
-// sends no thinking settings, so it cannot test the reasoning layer. Here every run is a HarnessSession built through
-// the app's real provider registry (src/main/harness/eval/reasoning-live.ts).
-//
-// THE KEY arrives by file or not at all, never by environment variable, and this process REFUSES to start when
-// OPENROUTER_API_KEY is set: the model's Bash tool spawns descendants that can read /proc/<pid>/environ of every
-// ancestor, and `delete process.env.X` does not rewrite it. The config (key included) goes to each worker over stdin;
-// the worker gets an allowlisted environment and an EMPTY home folder, so nothing of the app's (~/.youcoded, userData,
-// ~/.claude) is reachable by name from the run. The mechanism is shared with harness-eval.mjs (loadApiKey, workerEnv,
-// scrubProcessTitle). Guard: tests/reasoning-live-check-key-leak.test.ts.
+//   ... --test <name[,name]|all> --dry-run                      # free
+//   ... --test southpark --key-file <path> --max-usd 1 --out r.json
+// Flags: --yes --catalog <file> --deepseek-model/--claude-model/--opus-model <id> --memory-repeats <n>
+// --timeout <s> --run-anyway. Exit 0 ok/inconclusive, 1 failed, 2 usage, 3 cap.
+// The key comes by file only; it refuses OPENROUTER_API_KEY in the environment (see harness-eval.mjs).
+// Guard: tests/reasoning-live-check-key-leak.test.ts.
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';

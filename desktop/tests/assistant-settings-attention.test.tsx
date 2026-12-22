@@ -1,17 +1,6 @@
 // @vitest-environment jsdom
-/**
- * The red "needs attention" dot on Settings → Assistant settings.
- *
- * Design review 1, R1-5: the dot was permanently ON for every Android install.
- * Android answers `engine:status` honestly with
- * `{ ok: false, error: 'not-implemented-on-mobile' }`, and the hook read any
- * `error` field as trouble — so every phone showed a red dot pointing at a
- * Local models page Android does not have, with no way to clear it.
- *
- * A dot that cannot be cleared is worse than no dot: it is the one signal this
- * row has, and it only works if it is rare and true.
- */
-import React from 'react';
+// The red "needs attention" dot on Settings → Assistant settings must be rare and true: Android answers
+// engine:status with `not-implemented-on-mobile`, which is not trouble.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { act, render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -46,7 +35,7 @@ describe('Assistant settings — Android provider pages', () => {
   it('offers Cloud providers on Android when its backend supports native sessions', async () => {
     vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     stub({ native: { supported: true } });
-    render(<AssistantSettingsRow defaults={DEFAULTS} onDefaultsChange={() => {}} platform="android" />);
+    render(<AssistantSettingsRow defaults={DEFAULTS} onDefaultsChange={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
     expect(await screen.findByRole('button', { name: /Cloud providers/ })).toBeInTheDocument();
   });
@@ -98,14 +87,7 @@ describe('Assistant settings — the attention dot', () => {
   });
 });
 
-/**
- * The Settings row's one-line summary.
- *
- * Design review 2, R2-3: `startSummary` accepted a label map that its only
- * caller never passed, so EVERY non-Claude default rendered as a raw model id
- * — "gpt-5.6-2026-04-01" sitting under "Assistant settings" like a filename.
- * The picker knows the words it displayed; they are stored at pick time.
- */
+/** The row's one-line summary uses the words the picker stored, never a raw model id. */
 describe('Assistant settings — the row summary', () => {
   // WHY a stand-in: Node 26's own localStorage hides jsdom's here (helpers/queue-browser-storage.ts).
   beforeEach(() => { vi.stubGlobal('localStorage', queueBrowserStorage()); });
@@ -155,10 +137,7 @@ describe('Assistant settings — the row summary', () => {
   });
 });
 
-/**
- * Settings > General's default-model picker. Where Antigravity is set up its models are offered, as in the new-chat forms, so the default it
- * names can be chosen again; elsewhere they are not.
- */
+/** Settings > General's default model offers Antigravity only where it is set up. */
 describe('Assistant settings — the default model offers Antigravity where it is set up', () => {
   beforeEach(() => { vi.stubGlobal('localStorage', queueBrowserStorage()); });
   afterEach(() => { cleanup(); delete (window as any).claude; vi.unstubAllGlobals(); });
@@ -231,8 +210,7 @@ describe('Assistant settings — the default model offers Antigravity where it i
     }));
   });
 
-  // WHY (2026-12-17, combining round 2): the same model name can come from Antigravity and from a cloud provider; each pick must save its own
-  // provider, and the closed picker must name the one saved, not the other.
+  // The same model name can come from Antigravity and a cloud provider: each pick saves and names its own.
   it('beside a cloud provider and Claude, each model with the same name keeps its own provider when picked', async () => {
     const onDefaultsChange = vi.fn();
     const asked = vi.fn(async () => ({ state: 'signed-in' }));

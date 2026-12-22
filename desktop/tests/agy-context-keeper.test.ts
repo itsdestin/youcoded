@@ -1,6 +1,6 @@
-// "What the assistant was given" for an Antigravity chat, delivered: a real AgyManager over the fake agy publishes the record on start
-// and on resume, merges what agy reports (version, plan, model, effort, mode, window, offered commands) and publishes again only when
-// the record changed. Rows can only be read from files the chat's own record names.
+// "What the assistant was given" for an Antigravity chat: a real AgyManager over the fake agy publishes the
+// record on start and resume, merges what agy reports and republishes only on change. Rows are read only
+// from files the chat's own record names.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -6,8 +6,7 @@ import { useAnchoredMenu } from './useAnchoredMenu';
 
 afterEach(cleanup);
 
-// Android's Back button only reaches things registered on the Esc stack; the header menu used to close on the
-// keyboard Escape yet was not on the stack, so Back with it open left the app.
+// Android's Back reaches only what is on the Esc stack, so an open menu must be on it.
 describe('useAnchoredMenu and the Back button', () => {
   it('Back (useDismissTop) closes an open menu', () => {
     let dismiss: () => void = () => {};

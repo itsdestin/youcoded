@@ -1,13 +1,8 @@
 // ios-compat.ts — fills the gaps between the Node the backend is written for and the Node an iPhone can run.
 //
-// WHY (2026-11-25, iPhone app, card #89): the desktop and the Android app run this backend on a current Node (24).
-// The only Node that runs inside an iPhone app is nodejs-mobile's Node 18 build, with V8's JIT off (Apple forbids
-// runtime code generation). That leaves three kinds of gap, all filled here so no backend file has to know:
-//   1. `fetch` cannot work (it needs WebAssembly, which a JIT-less V8 lacks)  → ios-fetch.ts.
-//   2. Globals Node 18 keeps behind a flag or lacks (`crypto`, `File`, `AbortSignal.any`, `navigator`).
-//   3. A few JavaScript library methods newer than Node 18's V8 (`toSorted`, `Object.groupBy`, …).
-// Every fill is "only if missing", so loading this on a current Node (the laptop test run, unit tests) changes
-// nothing. This file MUST be the first import of the iPhone entry (ios-main.ts): later imports use these at load.
+// The iPhone's Node is nodejs-mobile's Node 18 with no JIT: no WebAssembly (so no built-in fetch),
+// no ICU, missing globals and newer library methods. Every fill is "only if missing".
+// MUST be the first import of ios-main.ts: later imports use these at load.
 import nodeCrypto from 'crypto';
 import { Blob as NodeBlob } from 'buffer';
 import { iosFetch } from './ios-fetch';
@@ -27,19 +22,14 @@ export function builtinFetchIsBroken(): boolean {
 }
 
 // ── Unicode property escapes (`\p{…}`) ───────────────────────────────────────────────────────────────────────────────
-// WHY (2026-11-25): nodejs-mobile builds Node for iOS WITHOUT the Unicode data library (ICU, `--with-intl=none`), and
-// without it V8 rejects every regular expression that names a Unicode property — `\p{Extended_Pictographic}`,
-// `\p{Cc}` — with a SyntaxError. Several libraries the backend loads build such an expression AS THEY LOAD (zod's emoji
-// check among them), so the backend could not even start. The build (ios/runtime/build-backend.mjs) finds every
-// property the bundle names, works out its code-point ranges on the build machine (whose Node has the data), and
-// hands them over here as __YC_UNICODE_TABLES__; this turns `\p{Name}` into those plain ranges before the expression
-// reaches V8. Literals are covered too: the build makes esbuild write them as `new RegExp(...)` calls.
+// Without ICU, V8 throws on `\p{…}`, and some libraries build one as they load. The build
+// (ios/runtime/build-backend.mjs) supplies ranges as __YC_UNICODE_TABLES__ and turns literals
+// into `new RegExp(...)` calls so this can rewrite them.
 
 /** Property name → the body of a character class (ranges as `\u{…}` escapes), e.g. `Cc` → `\u{0}-\u{1F}\u{7F}-\u{9F}`. */
 export type UnicodeTables = Record<string, string>;
 declare const __YC_UNICODE_TABLES__: UnicodeTables | undefined;
 
-/** Does this runtime understand `\p{…}` itself? */
 export function unicodePropertiesWork(): boolean {
   try { new RegExp('\\p{L}', 'u'); return true; } catch { return false; }
 }
@@ -59,8 +49,7 @@ export function rewriteUnicodeProperties(pattern: string, tables: UnicodeTables)
         const body = end > 0 ? tables[pattern.slice(i + 3, end)] : undefined;
         if (body !== undefined && end > 0) {
           if (next === 'p') out += inClass ? body : `[${body}]`;
-          // "Not this property" can only be written as its own class; inside another class there is no plain
-          // spelling, so that one case is left for V8 to refuse loudly.
+          // `\P` inside a class has no plain spelling: left for V8 to refuse loudly.
           else if (!inClass) out += `[^${body}]`;
           else { out += pattern.slice(i, end + 1); }
           i = end;
@@ -78,7 +67,6 @@ export function rewriteUnicodeProperties(pattern: string, tables: UnicodeTables)
   return out;
 }
 
-/** Make `new RegExp(pattern)` accept `\p{…}` on a runtime without Unicode data. No-op where it already works. */
 export function installRegExpPropertyFallback(tables: UnicodeTables, force = false): void {
   if (!force && unicodePropertiesWork()) return;
   const Native = RegExp as RegExpConstructor & { __ycPatched?: boolean };
@@ -98,35 +86,26 @@ export function installRegExpPropertyFallback(tables: UnicodeTables, force = fal
   (globalThis as unknown as { RegExp: RegExpConstructor }).RegExp = Patched;
 }
 
-/** Node 18 loads its whole built-in fetch (undici) the first time ANY of `Headers`, `Request`, `Response` or
- *  `FormData` is touched — and that load starts compiling the WebAssembly HTTP parser, which without WebAssembly
- *  becomes an unhandled rejection in the log on every launch ("WebAssembly is not defined"). The parser is never
- *  used (ios-fetch.ts does the networking), so the load is done once here with a stand-in whose compile simply
- *  never finishes, then the stand-in is removed so nothing else mistakes the phone for one that has WebAssembly. */
+/** Touching `Headers` loads undici, which compiles WebAssembly and logs an unhandled rejection.
+ *  Load it once with a never-finishing stand-in, then remove the stand-in. */
 function quietBuiltinFetchLoad(): void {
   const never = () => new Promise<never>(() => {});
   g.WebAssembly = { compile: never, instantiate: never, Module: class {}, Instance: class {} };
   try { void new Headers(); } catch { /* benign: this only pre-loads a library to keep one line out of the log; fetch itself is ios-fetch.ts */ } finally { delete g.WebAssembly; }
 }
 
-/** What must be true for the backend to live inside an app instead of being a program of its own. Call once, from
- *  the iPhone entry only.
- *  - An uncaught error is logged, never fatal: on a computer a crashed backend is restarted by its host; here the
- *    "crash" would be the whole app disappearing from the person's hand.
- *  - `process.exit` cannot be allowed to run on the phone (it ends the app without a word). It prints a line the
- *    app watches for (BackendRunner.swift shows "close and reopen YouCoded") and then holds this thread still, so
- *    code that asked to exit really does stop running. */
+/** The backend shares the app's process: an uncaught error is only logged, and `process.exit`
+ *  prints a line the app watches for (BackendRunner.swift) and holds the thread.
+ *  Call once, from the iPhone entry only. */
 export function installInProcessGuards(): void {
   process.on('uncaughtException', (e) => console.error('[ios] uncaught exception:', e));
-  // WHY the backend's own SIGTERM/SIGINT handlers are refused in-process (found in the simulator, 2026-11-25): on a
-  // computer they shut the backend down and exit. Inside the app the signal is meant for the APP (iOS or Xcode ending
-  // it); a handler here would run the exit guard below and leave a half-alive app that ignores being closed. With no
-  // handler, the signal ends the process as the sender intended.
+  // Refuse SIGTERM/SIGINT handlers: the signal is meant for the app, and a handler would hit
+  // the exit guard and leave a half-alive app that ignores being closed.
   if (process.env.YOUCODED_IN_PROCESS === '1' || (process.platform as string) === 'ios') {
     const on = process.on.bind(process);
     process.on = ((event: string, listener: (...a: unknown[]) => void) => (event === 'SIGTERM' || event === 'SIGINT' ? process : on(event as never, listener as never))) as typeof process.on;
   }
-  // Only when the backend really is inside an app (the Swift shell says so); a laptop run of this entry exits like any program.
+  // A laptop run of this entry exits normally.
   if (process.env.YOUCODED_IN_PROCESS !== '1' && (process.platform as string) !== 'ios') return;
   const hold = (code?: number | string | null): never => {
     try { require('fs').writeSync(1, `YOUCODED_HEADLESS_EXIT ${code ?? 0}\n`); } catch { /* benign: if the line cannot be written the app's own start timeout still shows the same screen */ }
@@ -137,30 +116,21 @@ export function installInProcessGuards(): void {
   (process as unknown as { reallyExit: unknown }).reallyExit = hold;
 }
 
-/** Does this Node accept a text decoder that REFUSES bad input (`fatal: true`)? Not when built without ICU. */
 export function fatalTextDecoderWorks(): boolean {
   try { void new TextDecoder('utf-8', { fatal: true }); return true; } catch { return false; }
 }
 
-/** Does this Node have the one-byte Western text encoding ("ascii", "latin1", "windows-1252" — one encoding, many names)? */
+/** "ascii", "latin1" and "windows-1252" name one encoding. */
 export function westernTextDecoderWorks(): boolean {
   try { void new TextDecoder('ascii'); return true; } catch { return false; }
 }
 
-/** The names browsers and Node accept for that encoding (the ones code actually writes). */
 const WESTERN_LABELS = new Set(['ascii', 'us-ascii', 'latin1', 'l1', 'iso-8859-1', 'iso8859-1', 'iso_8859-1', 'cp1252', 'windows-1252', 'x-cp1252', 'ansi_x3.4-1968']);
 /** Bytes 0x80–0x9F in that encoding; every other byte is the character with the same number. */
 const WESTERN_HIGH = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009DžŸ';
 
-/** WHY (found 2026-11-27 by the first runs of the built-in shell on the phone's own engine): a Node built without the
- *  Unicode data library has a text decoder for UTF-8 and UTF-16 only, and even those refuse the strict form:
- *   - `new TextDecoder('utf-8', { fatal: true })` throws "fatal option is not supported". Code asks for that form to
- *     learn whether bytes are real text (the shell does before every command; three places in the backend do too).
- *     Stand-in: decode leniently, turn the text back into bytes, and if they are not the bytes that came in, the input
- *     was not valid UTF-8 — throw the same TypeError the real one throws.
- *   - `new TextDecoder('ascii')` throws "encoding is not supported" (`tar` reads file names that way). Stand-in: the
- *     encoding is one byte per character, so it is decoded here from its own small table.
- *  Each is replaced only where the platform lacks it; everything else is the platform's own decoder. */
+/** Without ICU, `fatal: true` and `ascii` throw (the shell and `tar` use them). Strict UTF-8 is
+ *  emulated by re-encoding and comparing bytes; the Western encoding has its own table. */
 export function installTextDecoderFills(force = false): void {
   const Native = g.TextDecoder as typeof TextDecoder & { __ycPatched?: boolean };
   if (Native.__ycPatched) return;
@@ -177,7 +147,7 @@ export function installTextDecoderFills(force = false): void {
       const l = norm(label);
       const western = needWestern && WESTERN_LABELS.has(l);
       const strict = needStrict && !!options?.fatal && isUtf8(l);
-      // The platform decoder underneath is only a stand-by for the forms answered here (it must be one it can build).
+      // The base decoder must be given a form the platform can build.
       super(western ? 'utf-8' : label, strict || western ? { ...options, fatal: false } : options);
       this.strict = strict;
       this.western = western;
@@ -187,11 +157,10 @@ export function installTextDecoderFills(force = false): void {
     decode(input?: Parameters<TextDecoder['decode']>[0], options?: TextDecodeOptions): string {
       if (this.western) {
         if (input === undefined) return '';
-        // Every byte is a character in this encoding, so nothing can be invalid and a stream needs no memory.
         return toBuffer(input).toString('latin1').replace(/[\x80-\x9F]/g, (c) => WESTERN_HIGH[c.charCodeAt(0) - 0x80]);
       }
       const text = super.decode(input, options);
-      // A chunk of a longer stream can end mid-character, so it cannot be judged on its own; whole inputs can.
+      // A stream chunk can end mid-character, so only whole inputs are judged.
       if (!this.strict || options?.stream || input === undefined) return text;
       const bytes = toBuffer(input);
       // The decoder drops a leading byte-order mark (unless told not to); set it aside before comparing.
@@ -208,27 +177,23 @@ export function installTextDecoderFills(force = false): void {
 }
 
 export function installIosCompat(opts: { forceFetch?: boolean } = {}): void {
-  // 0. Regular expressions first: modules loaded after this build `\p{…}` expressions as they load.
+  // Regular expressions first: later modules build `\p{…}` as they load.
   installRegExpPropertyFallback(typeof __YC_UNICODE_TABLES__ === 'undefined' ? {} : __YC_UNICODE_TABLES__);
 
-  // 0b. The text decoder's strict form and its one-byte Western encoding, which the same Node lacks.
   installTextDecoderFills();
 
-  // 1. fetch. WHY replaced only when broken: on a runtime where the built-in works, it stays the one in use, so a
-  // laptop run of this entry behaves like the desktop.
+  // fetch is replaced only when broken, so a laptop run behaves like the desktop.
   if (opts.forceFetch || builtinFetchIsBroken()) {
     g.fetch = iosFetch;
   }
   if (builtinFetchIsBroken()) quietBuiltinFetchLoad();
 
-  // 2. Globals.
-  // Node 18 has Web Crypto but only as require('crypto').webcrypto; Node 19+ (and all backend code) uses the global.
+  // Node 18 has Web Crypto only as require('crypto').webcrypto.
   if (typeof g.crypto === 'undefined') {
     Object.defineProperty(g, 'crypto', { value: nodeCrypto.webcrypto, writable: true, configurable: true });
   }
   if (typeof g.Blob === 'undefined') g.Blob = NodeBlob;
   if (typeof g.File === 'undefined') {
-    // Node 20 added the global. Same shape: a Blob with a name and a modified time.
     const B = g.Blob as typeof Blob;
     g.File = class File extends B {
       readonly name: string;
@@ -244,7 +209,6 @@ export function installIosCompat(opts: { forceFetch?: boolean } = {}): void {
   }
   const AS = AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal };
   if (typeof AS.any !== 'function') {
-    // Node 20.3 added it: one signal that aborts when the first of several does, with that signal's reason.
     AS.any = (signals: AbortSignal[]): AbortSignal => {
       const controller = new AbortController();
       const list = Array.from(signals);
@@ -265,7 +229,7 @@ export function installIosCompat(opts: { forceFetch?: boolean } = {}): void {
     };
   }
 
-  // 3. JavaScript library methods newer than Node 18's V8 (10.2).
+  // Library methods newer than Node 18's V8.
   fill(Array.prototype, 'toSorted', function <T>(this: T[], cmp?: (a: T, b: T) => number): T[] { return [...this].sort(cmp); });
   fill(Array.prototype, 'toReversed', function <T>(this: T[]): T[] { return [...this].reverse(); });
   fill(Array.prototype, 'toSpliced', function <T>(this: T[], ...args: [number, number, ...T[]]): T[] { const c = [...this]; c.splice(...args); return c; });
@@ -299,7 +263,6 @@ export function installIosCompat(opts: { forceFetch?: boolean } = {}): void {
     return { promise, resolve, reject };
   });
   fill(String.prototype, 'isWellFormed', function (this: string): boolean {
-    // A lone surrogate is the only way a JavaScript string is not valid Unicode.
     return !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(String(this));
   });
   fill(String.prototype, 'toWellFormed', function (this: string): string {

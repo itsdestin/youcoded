@@ -1,9 +1,7 @@
-// What Antigravity's sub-agents are doing, put on the call that started them. Two sources describe one chat: ACP (always
-// there, but silent about a sub-agent's own work) and the reporter plugin's reports (report-channel.ts; may be late, doubled, out of
-// order or missing). Every event of the chat passes `fromAcp`, every report `report`, and out come the events the chat already knows
-// how to draw: the stamped child events and `background-task` ends of a Claude Code helper. With no reports, `fromAcp` only marks a sub-agent as at work, and as over when the turn ends.
-// A report is only ever extra detail about something finished. It is not trusted further: a command run in the chat could send one. So a
-// step ACP has drawn (which is every step that asks for approval) is changed, finished or ended by ACP alone.
+// Puts what agy's sub-agents do on the call that started them. ACP is always there but silent about their work; the plugin's
+// reports may be late, doubled, reordered or missing. Out come the child events and `background-task` ends the chat already draws.
+// Reports are untrusted detail (a command in the chat could send one): a step ACP has drawn, so every one that asks approval, is
+// changed, finished or ended by ACP alone.
 import { randomUUID } from 'node:crypto';
 import { stampSubagent, type StampableEvent, type TranscriptEvent } from '../../shared/types';
 import { AcpTranslator } from './acp-translator';
@@ -15,22 +13,22 @@ import { AGY_NO_ANSWER, AGY_SAID_NO, AGY_UNHEARD } from '../../shared/agy-subage
 export interface AgyAskOwner { childId: string; agentType: string; title: string; parentToolCallId: string }
 
 type EndStatus = 'completed' | 'failed' | 'stopped' | 'ended';
-/** `unreported` = the turn ended and nothing ever said how this one did; `unheard` = and no report of any kind came in that turn. */
+/** `unreported` = nothing said how it ended; `unheard` = and no report at all came that turn. */
 interface End { status: EndStatus; summary?: string; unreported?: boolean; unheard?: boolean }
 interface Child {
   id: string;
   launch: Launch;
-  /** Started by another sub-agent: it shows on the same card, but the card does not wait for it. */
+  /** Started by another sub-agent: shows on the same card, which does not wait for it. */
   nested: boolean;
-  /** Two launches were reported to have started it, so one report is false and we cannot tell which. */
+  /** Two launches claim it: one report is false. */
   disputed?: boolean;
   ended?: End;
-  /** The last thing it sent to the agent that started it: its final report once it has ended. */
+  /** Last thing it sent its parent: its final report once ended. */
   message?: string;
-  /** Its steps by row id. `open` / `closed` = drawn by ACP; `reported` = drawn, finished, from a report. */
+  /** Steps by row id: `open`/`closed` drawn by ACP, `reported` from a report. */
   rows: Map<string, 'open' | 'closed' | 'reported'>;
 }
-/** One `invoke_subagent` call of the main agent. Google documents that one call can start several sub-agents; they share its card. */
+/** One `invoke_subagent` call of the main agent; it may start several, sharing its card. */
 interface Launch { callId: string; children: Child[]; /** The id its card knows it by: the sub-agent's own, or the call's when the card had ended before we learned it. */ taskId: string; /** Set while we do not know its sub-agents: how it ended. */ over?: End; /** The call the next end answers: the launch, or the message that woke a finished sub-agent. */ latestCallId: string; lastEnd?: string }
 /** What a call of the main agent that ACP draws carries besides its own result. */
 type Extra = { result?: string; backgroundTaskId?: string; resumedTaskId?: string };
@@ -42,15 +40,12 @@ const LIMITS = new Set(['MAX_INVOCATIONS', 'MAX_FORCED_INVOCATIONS', 'MAX_TOKEN_
 /** ACP's `kind` for the tool names a hook gives (as recorded); ACP sends it, hooks do not. Anything else is `other`. */
 const KINDS: Record<string, string> = { read_file: 'read', write_file: 'edit', edit_file: 'edit', run_command: 'execute', call_mcp_tool: 'execute', search_web: 'search' };
 
-/** Reported step text kept per chat (characters). Past it a step still shows, without its output: the saved chat must not grow without end. */
+/** Characters per chat; past it a step shows without output, so the saved chat stays bounded. */
 const MAX_KEPT_CHARS = 10_000_000;
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 interface Asker { title: string; type: string }
-/**
- * Who a launch call starts, from ACP's own announcement of it as the card has it (tool-shapes.ts). `invoke_subagent` took {Prompt, Role,
- * TypeName} in every recording; Google's page shows a `Subagents` list of the same, which the card keeps as raw text in place of the prompt.
- */
+/** Recorded form is {Prompt, Role, TypeName}; Google documents a `Subagents` list, which the card keeps as raw text. */
 function askersOf(input: Record<string, unknown>): Asker[] {
   let list = isRecord(input.otherArguments) ? input.otherArguments.Subagents : undefined;
   if (!list && !input.description) {
@@ -64,37 +59,35 @@ export class AgySubagents {
   private readonly children = new Map<string, Child>();
   /** Every sub-agent call ACP has answered or a report has explained. */
   private readonly launches = new Map<string, Launch>();
-  /** Steps the person said No to, and the sub-agents of which any other step came to an end. WHY kept by id and not on the sub-agent:
-   *  both can be known before anyone has said whose the sub-agent is. */
+  /** By id, since both can be known before the sub-agent's owner is. */
   private readonly refusals = new Set<string>();
-  /** Steps agy gave up on because nobody answered their approval in time (`<child>:<call>`). Like a No, they did not run. */
+  /** Unanswered approvals: like a No, they did not run. */
   private readonly unanswered = new Set<string>();
   private readonly worked = new Set<string>();
-  /** The main agent's calls that ACP has drawn. A report adds to a call only once it is on screen. */
+  /** Main-agent calls ACP has drawn; a report adds to a call only once on screen. */
   private readonly drawn = new Map<string, 'open' | 'empty' | 'answered' | 'failed'>();
-  /** Result text of this turn's answered calls: adding a mark to a card sends its result again, which must not blank it. Emptied as the turn ends. */
+  /** This turn's result texts: marking a card resends its result, which must not blank it. */
   private readonly texts = new Map<string, string>();
   private readonly extras = new Map<string, Extra>();
-  /** The calls that start sub-agents, as ACP announced them. WHY from ACP: a report naming another call could put an approval on a card that shows none. */
+  /** From ACP only: a report naming another call could put an approval on the wrong card. */
   private readonly askers = new Map<string, Asker[]>();
-  /** The calls ACP announced as web searches: only these may be given a reported result, or a false one could be written onto a command. */
+  /** Web searches ACP announced: only these take a reported result, or a false one could be written onto a command. */
   private readonly searches = new Set<string>();
   private keptChars = 0;
-  /** Reports that cannot be shown yet (see `hold`). Bounded; dropped as the turn ends. */
+  /** Reports not yet showable; bounded, dropped at turn end. */
   private waiting: AgyReport[] = [];
   private waitingChars = 0;
   private readonly translator: AcpTranslator;
-  /** Has any report come since the turn began? WHY by what is heard and not by whether the plugin is installed: on Windows, with an older
-   *  Antigravity or with the plugin removed nothing comes, and then every sub-agent ends without a word although nothing went wrong. */
+  /** Any report this turn? Judged by hearing, not installation: without reports every sub-agent ends silently and nothing is wrong. */
   private heard = false;
-  /** How the last turn ended, until the next message. WHY: a report that arrives after the end must not open something nothing will close. */
+  /** A late report must not open something nothing will close. */
   private turnEnd: 'completed' | 'stopped' | null = null;
 
   constructor(private readonly sessionId: string, private readonly emit: (event: TranscriptEvent) => void,
     /** Gives YouCoded's own tool servers their plain names, as ACP's calls get them (mcp-calls.ts). */
     private readonly shown: (call: AcpToolCallFields) => AcpToolCallFields = (call) => call,
     ownFile?: (path: string) => boolean) {
-    // WHY a translator of its own: a sub-agent's step gets the same name, input and result text as the main agent's, from the same code.
+    // Own translator, so a sub-agent's step is named and worded like the main agent's.
     this.translator = new AcpTranslator({ sessionId, ownFile });
   }
 
@@ -106,7 +99,7 @@ export class AgySubagents {
         const id = event.data.toolUseId;
         const child = this.childOfRow(id);
         if (child) {
-          // WHY drawn again whatever we have: ACP's name and arguments replace anything a report said about this step.
+          // ACP's name and arguments replace a report's.
           if (child.rows.get(id) !== 'closed') { child.rows.set(id, 'open'); this.emitFor(child, event); }
           return;
         }
@@ -131,8 +124,7 @@ export class AgySubagents {
         }
         this.noteWork(id); // a sub-agent's step, when nobody has said yet whose it is
         const launched = !event.data.isError && this.askers.has(id);
-        // WHY a sub-agent call is marked as still at work, report or not: its own result only says it was started, and drew a finished
-        // tick on one that was refused, or that nobody ever heard from again.
+        // Its own result only says it started, so it is marked still at work.
         const extra = event.data.isError ? undefined : this.extraFor(id) ?? (launched ? { backgroundTaskId: this.launchOf(id).taskId } : undefined);
         const full = extra ? withExtra(event, extra) : event;
         if (full.data.toolResult) this.texts.set(id, full.data.toolResult);
@@ -141,8 +133,7 @@ export class AgySubagents {
         if (launched && this.turnEnd) this.settle(this.turnEnd);
         return;
       }
-      // WHY the end of a turn settles sub-agents: agy answers a prompt only once they are all done (recording h-sub), so one still
-      // open here lost its last report, was refused or was stopped. It is not called finished; a late real report still corrects it.
+      // agy answers a prompt only once sub-agents are done, so one still open lost its report: not called finished.
       case 'turn-complete': this.endTurn(event.data.stopReason === 'end_turn' ? 'completed' : 'stopped'); break;
       case 'user-interrupt': case 'session-error': this.endTurn('stopped'); break;
       case 'user-message': this.turnBegan(); break;
@@ -151,11 +142,11 @@ export class AgySubagents {
     this.emit(event);
   }
 
-  /** The sub-agent behind an ask, from its tool call id `<child>:<call>`. Undefined = draw the ask as the main agent's, as without reports. */
+  /** From tool call id `<child>:<call>`; undefined = draw as the main agent's. */
   ownerOf(toolUseId: string): AgyAskOwner | undefined {
     const child = this.childOfRow(toolUseId);
     if (!child) return undefined;
-    // WHY no name for a disputed one: an approval must not be put in the mouth of the wrong sub-agent.
+    // Disputed: never attribute an approval to the wrong sub-agent.
     const asker = child.disputed ? undefined : this.askers.get(child.launch.callId)?.[child.launch.children.indexOf(child)]; // none for a sub-agent's own sub-agent
     return { childId: child.id, agentType: asker?.type || 'subagent', title: asker?.title || 'A subagent', parentToolCallId: child.launch.callId };
   }
@@ -170,13 +161,13 @@ export class AgySubagents {
     if (row.includes(':') && event.type === 'tool-result' && event.data.isError && event.data.toolResult === AGY_NO_ANSWER) this.unanswered.add(row);
   }
 
-  /** A step came to an end. WHY an error counts too: a command that ran and failed did run, and "Not run" would deny it. */
+  /** An error counts too: it did run. */
   private noteWork(row: string): void {
     const colon = row.indexOf(':');
     if (colon > 0 && !this.refusals.has(row) && !this.unanswered.has(row)) this.worked.add(row.slice(0, colon));
   }
 
-  /** Work has begun again: from here a report may start something. Called by the host for a Compact, which shows no message of its own. */
+  /** From here a report may start something (also called for a Compact). */
   turnBegan(): void {
     if (this.turnEnd) this.heard = false; // not for a message sent into a running turn
     this.turnEnd = null;
@@ -188,7 +179,7 @@ export class AgySubagents {
     this.texts.clear();
   }
 
-  /** End every sub-agent still running, and every step: the turn ended, or the chat's process did. */
+  /** The turn or the process ended. */
   settle(status: 'completed' | 'stopped'): void {
     const stopped = status === 'stopped';
     for (const child of this.children.values()) {
@@ -196,13 +187,13 @@ export class AgySubagents {
         if (state !== 'open') continue;
         child.rows.set(row, 'closed');
         this.noteWork(row);
-        // WHY an error only when it was stopped: a finished sub-agent's step did end, we were just not told how.
+        // An error only when stopped.
         this.emitFor(child, this.event('tool-result', { toolUseId: row, toolResult: stopped ? 'This step did not finish.' : '', isError: stopped }) as StampableEvent);
       }
       child.ended ??= stopped ? { status } : { status: 'ended', unreported: true };
     }
     for (const launch of this.launches.values()) {
-      // WHY not 'stopped' with the turn: never heard of, it may have finished long before the person pressed Stop.
+      // Not 'stopped': never heard of, it may have finished long before.
       if (!launch.children.length) launch.over ??= { status: 'ended', unreported: true, unheard: !this.heard };
       this.endLaunch(launch);
     }
@@ -210,7 +201,7 @@ export class AgySubagents {
     this.waitingChars = 0;
   }
 
-  /** WHY a known child only, and not one whose step is already drawn on its own: a step must not move or double halfway through. */
+  // Not one already drawn on its own: a step must not move or double.
   private childOfRow(rowId: string): Child | undefined {
     const colon = rowId.indexOf(':');
     if (colon < 0 || this.drawn.has(rowId)) return undefined;
@@ -235,7 +226,7 @@ export class AgySubagents {
   private hold(report: AgyReport): void {
     this.waiting.push(report);
     this.waitingChars += sizeOf(report);
-    // WHY the oldest go: those of a sub-agent we will never learn about (from before a restart) must not cost a new one its steps.
+    // Oldest first, so unknown sub-agents cannot cost a new one its steps.
     while (this.waiting.length > MAX_WAITING || this.waitingChars > MAX_WAITING_CHARS) this.waitingChars -= sizeOf(this.waiting.shift()!);
   }
 
@@ -273,7 +264,7 @@ export class AgySubagents {
     if (this.turnEnd) this.settle(this.turnEnd); // this report came after the turn had ended
   }
 
-  /** The main agent wrote to a sub-agent that had finished: it works again. (Documented by Google; not in our recordings.) */
+  /** Writing to a finished sub-agent wakes it (documented, not recorded). */
   private wake(child: Child | undefined, callId: string): void {
     if (!child?.ended || this.turnEnd) return;
     child.ended = undefined;
@@ -287,13 +278,12 @@ export class AgySubagents {
     this.add(callId, { resumedTaskId: child.launch.taskId });
   }
 
-  /** Put something on a main-agent call: with ACP's own result when that is still to come, else as a second result for the same card. */
+  /** With ACP's result when still to come, else as a second result. */
   private add(callId: string, extra: Extra): void {
     this.extras.set(callId, extra);
     if (!this.extraFor(callId)) return;
     const drawn = this.drawn.get(callId);
     const text = this.texts.get(callId) ?? '';
-    // Nothing to send again for a failed call, for one whose text is gone with its turn, or when ACP already gave the text.
     if (drawn !== 'empty' && !(drawn === 'answered' && text && !extra.result)) return;
     const again = withExtra(this.event('tool-result', { toolUseId: callId, toolResult: text, isError: false }) as ToolResult, extra);
     if (again.data.toolResult) { this.drawn.set(callId, 'answered'); this.texts.set(callId, again.data.toolResult); }
@@ -317,7 +307,7 @@ export class AgySubagents {
     if (!answer) this.noteWork(row); // before the next line: a step ACP drew on its own is work too
     if (this.drawn.has(row) || child.rows.has(row)) return; // ACP has this step, or we were told already
     child.rows.set(row, 'reported');
-    // WHY words, not a step: what a sub-agent sends to the agent that started it is its answer.
+    // What a sub-agent sends its parent is its answer.
     if (answer) { this.say(child, str(call.args.Message)); return; }
     this.keptChars += sizeOf(report);
     const output = report.error ?? (this.keptChars > MAX_KEPT_CHARS ? '[shortened by YouCoded]' : report.result ?? '');
@@ -345,7 +335,7 @@ export class AgySubagents {
   /** Tell the card how its work ended, once every sub-agent of the call has; again only if a later report changes the answer. */
   private endLaunch(launch: Launch): void {
     if (launch.children.length ? launch.children.some((c) => !c.ended) : !launch.over) return;
-    // WHY it waits for ACP's open steps: one of them may be asking for approval, and a report must not make the card read finished over it.
+    // An open ACP step may be asking approval.
     for (const c of this.children.values()) if (c.launch === launch && [...c.rows.values()].includes('open')) return;
     const result = launch.children.map((c) => c.message).filter(Boolean).join('\n\n');
     const backgroundTask = { taskIds: [launch.taskId], ...this.howItEnded(launch, !!result), ...(result ? { result } : {}) };
@@ -355,7 +345,7 @@ export class AgySubagents {
     this.emit(this.event('background-task', { toolUseId: launch.latestCallId, backgroundTask }));
   }
 
-  /** What is known about how a card's sub-agents ended. Finished only when each of them said so and none was refused. */
+  /** Finished only when each said so and none was refused. */
   private howItEnded(launch: Launch, said: boolean): Pick<BackgroundTaskEnd, 'status' | 'summary' | 'ending'> {
     const { children } = launch;
     const ends = children.length ? children.map((c) => c.ended!) : [launch.over!];
@@ -365,14 +355,14 @@ export class AgySubagents {
     const unreported = ends.some((e) => e.unreported);
     const stopped = ends.find((e) => e.status === 'stopped');
     if (stopped) return plain(stopped);
-    // WHY everyone on the card, a sub-agent's own sub-agents too: that is where the person said No.
+    // Nested sub-agents too: a No may have been there.
     const all = [...this.children.values()].filter((c) => c.launch === launch);
     const refused = all.filter((c) => [...this.refusals].some((row) => row.startsWith(`${c.id}:`)));
     if (refused.length) {
       if (refused.length === all.length && !all.some((c) => this.worked.has(c.id))) return { status: 'stopped', ending: 'not-run', summary: AGY_SAID_NO };
       return { status: 'ended', ending: 'partly-run', summary: `You said No to one of its steps.${unreported && !said ? ' It ended without a report.' : ''}` };
     }
-    // WHY after a No and in the same shape: agy treats an unanswered approval as "did not run", like a No, but the reason differs.
+    // Also "did not run", for another reason.
     const timedOut = all.filter((c) => [...this.unanswered].some((row) => row.startsWith(`${c.id}:`)));
     if (timedOut.length) {
       if (timedOut.length === all.length && !all.some((c) => this.worked.has(c.id))) return { status: 'stopped', ending: 'not-run', summary: AGY_NO_ANSWER };
@@ -402,7 +392,7 @@ const sizeOf = (r: AgyReport): number => (r.result?.length ?? 0) + JSON.stringif
 
 type BackgroundTaskEnd = Extract<TranscriptEvent, { type: 'background-task' }>['data']['backgroundTask'];
 type ToolResult = Extract<TranscriptEvent, { type: 'tool-result' }>;
-/** WHY ACP's own text wins: the day Antigravity sends search results itself, ours must not replace them. */
+/** ACP's own text wins, should agy start sending results. */
 function withExtra(event: ToolResult, { result, ...marks }: Extra): ToolResult {
   return { ...event, data: { ...event.data, toolResult: event.data.toolResult || result || '', ...marks } };
 }
@@ -410,7 +400,7 @@ function withExtra(event: ToolResult, { result, ...marks }: Extra): ToolResult {
 /** `manage_task` -> `Manage task`: a hook gives no title for a step, ACP would. */
 const words = (name: string): string => { const s = name.replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); };
 
-/** An edit's old and new text, which ACP carries as a diff and a hook as arguments. Not sent as a diff: its line numbers would be invented. */
+/** From hook arguments; not a diff, whose line numbers would be invented. */
 function withEditText(event: TranscriptEvent, args: Record<string, unknown>): TranscriptEvent {
   if (event.type !== 'tool-use' || event.data.toolName !== 'Edit' || typeof args.Target !== 'string' || 'old_string' in event.data.toolInput) return event;
   return { ...event, data: { ...event.data, toolInput: { ...event.data.toolInput, old_string: args.Target, new_string: str(args.Replacement) } } };

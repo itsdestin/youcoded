@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// An Antigravity permission ask reuses the existing card (slice 2b). main publishes it as a hook:event PermissionRequest carrying the CC-style
-// suggestion 'agy:always-allow'; this pins that the card shows Yes / No / Always allow for it and that each press reaches permission:respond
-// (session.respondToPermission) with the shape main's AgyPermissions.respond reads.
-import React from 'react';
+// An Antigravity ask reuses the existing card: main publishes a PermissionRequest with the suggestion
+// 'agy:always-allow', and each of Yes / No / Always allow reaches permission:respond in the shape
+// AgyPermissions.respond reads.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';

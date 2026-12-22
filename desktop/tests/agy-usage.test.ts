@@ -1,5 +1,5 @@
-// The Antigravity plan's limits: the real `agy usage --json` answer (fixtures/agy/usage.json, agy 1.5.32), the one shared reader, and the
-// used-up sentence. An exhausted answer was never recorded: those cases lower `remaining_fraction` in the real one and say so.
+// Antigravity plan limits: the recorded `agy usage --json` answer, the shared reader and the used-up
+// sentence. Exhausted cases lower `remaining_fraction` in the recording.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

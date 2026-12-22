@@ -1,14 +1,7 @@
-// Prompt-cache request shaping (cache follow-ups A1, 2026-09-10).
-//
-// Providers only discount the repeated part of a request when the caller asks
-// (Anthropic) or when the conversation keeps landing on the server that holds
-// the cache (OpenRouter). Both asks live in the provider registry as a model
-// middleware keyed on the harness `cacheKey`, so the harness stays
-// provider-ignorant and a caller without a key (session naming) gets nothing.
-//
-// Every assertion here is on the REAL request body as the real SDK provider
-// serializes it — the only layer where "cache_control sits on the system block"
-// is a fact rather than an intention.
+// Prompt-cache request shaping: providers discount the repeated part only when asked (Anthropic) or
+// when a conversation keeps landing on the server holding the cache (OpenRouter). The registry adds both
+// as middleware keyed on `cacheKey`; no key (session naming) gets nothing. Asserted on the REAL request
+// body the SDK serializes.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { generateText } from 'ai';
@@ -121,8 +114,7 @@ describe('prompt-cache request shaping', () => {
     });
   });
 
-  // OpenAI caches automatically; `prompt_cache_key` routes a session's requests
-  // to the machine already holding its prefix — the key the ChatGPT plan sends.
+  // OpenAI caches automatically; `prompt_cache_key` routes a session to the machine holding its prefix.
   describe('OpenAI direct key', () => {
     it('a harness request carries the session as prompt_cache_key', async () => {
       expect((await sent(await openai({ cacheKey: 's1' }), RESPONSES_REPLY)).prompt_cache_key).toBe('s1');

@@ -1,8 +1,5 @@
-// DelegatedModels + resolveDelegatedBinding (Task 14) — the storage for the
-// two user-designated tiers (budget/frontier) and the pure resolver that
-// decides what a Task delegation actually runs on. Real filesystem (temp dir
-// per test), same fixture style as permission-store.test.ts / delegation-
-// ledger.test.ts: NativeHome(dir) against a fresh temp root, no fs mocking.
+// DelegatedModels and resolveDelegatedBinding: the budget/frontier tiers and what a Task delegation runs on.
+// Real temp dirs.
 import { describe, it, expect, beforeEach } from 'vitest';
 import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
 import { NativeHome } from '../src/main/native-home';
@@ -223,12 +220,7 @@ describe('resolveRequestedModel — priority ordering', () => {
     expect(resolveRequestedModel('gpt-5', undefined)).toEqual({ modelId: 'gpt-5' });
   });
 
-  // Fix pass, Finding 2: an explicit `model: "parent"` ARGUMENT (not just an
-  // unset arg falling through to the definition's preference) must resolve
-  // to the literal 'parent' passthrough, same as the specialistPreference
-  // channel already does above — never fall into the specific-id branch and
-  // get looked up as a model literally named "parent" (which would always
-  // refuse: "parent" is not an available model).
+  // An explicit `model: "parent"` argument resolves to 'parent', never a lookup of a model named "parent".
   it('an explicit model: "parent" ARGUMENT resolves to \'parent\', not a specific-id lookup', () => {
     expect(resolveRequestedModel('parent', undefined)).toBe('parent');
     // The arg still wins over a configured definition preference, exactly

@@ -1,7 +1,5 @@
-// session-open-types.ts — the ask and the answer of `session:open`, shared by the computer (main/session-open.ts), the phone's page
-// (remote-shim.ts) and the renderer's fill (state/session-fill.ts). Types only: nothing here runs.
-//
-// WHY here and not in main/ (one-core R5-2): the renderer applies the answer, and renderer code does not import from main/.
+// The ask and answer of `session:open`, shared by main (session-open.ts), the phone (remote-shim.ts) and the
+// renderer's fill (session-fill.ts). Types only; here because renderer code does not import from main/.
 import type { TranscriptPageResult } from './types';
 
 /** One push as a screen would receive it live: replayed through the same handler. */
@@ -19,9 +17,8 @@ export interface OpenRequest {
   /** Refresh: ignore `have` and send a fresh page. */
   fresh?: boolean;
   /**
-   * Phone only (one-core sync-fix2): answer with the terminal alone, at once. No page is read, nothing is held, and the chat is NOT subscribed; the phone
-   * is only added to this session's terminal stream (frames carry epoch + offset, so they can be drawn before the chat is filled). The ordinary open
-   * follows and fills the chat.
+   * Phone only: just add the phone to this session's terminal stream and answer at once (no page read, chat not
+   * subscribed); frames carry epoch + offset so they draw before the ordinary open fills the chat.
    */
   ptyOnly?: boolean;
 }
@@ -29,8 +26,7 @@ export interface OpenRequest {
 interface OpenFacts {
   /** A turn is in flight, as the record folded it. A page read from disk cannot say. */
   working: boolean;
-  // WHY no `attention` (sync-fix3): it was sent and applied nowhere. A late screen gets stalled / error / stuck from the fill's own events (the tail, the
-  // `attention` live fact), which is where the reducer reads them, so a second copy here could only disagree.
+  // No `attention` field: a late screen gets it from the fill's own events, where the reducer reads it.
 }
 
 export type OpenReply =

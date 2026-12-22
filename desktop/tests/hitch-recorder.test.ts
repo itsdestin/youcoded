@@ -471,7 +471,7 @@ describe('traceIpc with once/off', () => {
   });
 });
 
-// ── Switch marks (2026-10-05) ─────────────────────────────────────────────────────────────────────────────────────────
+// ── Switch marks ──────────────────────────────────────────────────────────────────────────────────────────────────────
 const swLine = (over: Record<string, unknown> = {}) => ({ t: NOW, cause: 'pill', vm: 'chat', dk: 'claude', str: false, cold: false, open: 4, ff: 30, st: 150, end: 'settled', e1: 9, e2: 9, mut: 0, ls: 0, lsv: 0, loaf: 0, loafMs: 0, ind: null, gap: null, drain: null, ...over });
 describe('switch lines', () => {
   it('writes one kind:"switch" line each, with the window id, an interrupted flag derived from the ending, and no id of any session', () => {

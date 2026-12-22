@@ -2,7 +2,6 @@
 // The PDF viewer draws only the pages near the view; every page still takes its size so the list keeps its length.
 // pdf.js is mocked as in pdf-page-failure.test.tsx; IntersectionObserver is stubbed so only the first two pages are "near".
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// The remote shim (src/renderer/remote-shim.ts) — how it refuses: a host failure rejects rather
-// than resolving, an unbridged channel is announced in plain words, the phone's own bridge
-// refuses as "on the phone", and voice typing exists only on that bridge.
-// WHY a separate file: these cases need jsdom (window events, location); remote-shim.test.ts runs in node.
+// How the shim refuses: a host failure rejects, an unbridged channel is announced in plain words, the
+// phone's bridge refuses as "on the phone", voice exists only there. Needs jsdom.
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,12 +12,10 @@ import {
 } from '../src/renderer/remote-shim';
 import { REMOTE_UNSUPPORTED_EVENT } from '../src/renderer/remote-unsupported';
 import { TABLE_ERROR_FLAG } from '../src/shared/backend-contract';
+import { bridgeSource } from './helpers/bridge-source';
 
-// WHY each section starts with isolateGlobals(): every section below was its own file, so each
-// began with a clean global object and a fresh module graph. The sections install fakes on
-// globalThis (WebSocket, window, location, localStorage, document…) and not all of them remove
-// every one; putting the globals back after each section, and dropping the loaded shim, keeps
-// one section's fakes from leaking into the next.
+// Each section starts with isolateGlobals(): they install fakes on globalThis and do not all remove
+// them, so globals are restored and the loaded shim dropped after each.
 const ISOLATED_GLOBALS = ['WebSocket', 'window', 'location', 'localStorage', 'document', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'claude'];
 function isolateGlobals() {
   let saved: [string, PropertyDescriptor | undefined][] = [];
@@ -36,19 +32,12 @@ function isolateGlobals() {
 describe('remote-shim — rejecting failures', () => {
   isolateGlobals();
 
-  // WHY this file exists: remote-server.ts answers `{ ok:false, error }` when a
-  // handler throws, and the shim RESOLVES that for any channel not on this list —
-  // handing the caller a failure object dressed as a success. Deleting an entry
-  // silently restores a screen that lies to the user, and until this test existed
-  // the whole suite stayed green while it did.
-  // WHY .replace(): git checks these sources out with CRLF on Windows, and the
-  // scans below look for LF-anchored shapes — `indexOf('\n}\n')` returns -1, so
-  // `slice(0, -1)` silently widens "inside applyResponse" to the whole file and
-  // the settle-site count reads 5 instead of 3. Normalise at the read, the way
-  // every other source-scanning test in this suite does.
+  // The shim RESOLVES an `{ ok:false }` answer for any channel not on this list, handing the caller a
+  // failure dressed as success. Sources are CRLF-normalised: on Windows `indexOf('\n}\n')` returns -1 and
+  // the scan silently widens to the whole file.
   const read = (rel: string) =>
     fs.readFileSync(path.join(__dirname, rel), 'utf8').replace(/\r\n/g, '\n');
-  const shim = read('../src/renderer/remote-shim.ts');
+  const shim = bridgeSource('shim');
   const server = read('../src/main/remote-server.ts');
 
   /** Every channel remote-server can answer `{ ok:false, error }` to: a `case`
@@ -67,12 +56,10 @@ describe('remote-shim — rejecting failures', () => {
       if (body.includes('{ ok: false, error:'))
         for (const channel of starts[i][0]) out.add(channel);
     }
-    // WHY (2026-09-30 one-core R3-4): session:create moved into the channel table; its `{ ok:false }`
-    // answers now come from the entry's phone guard and soft failure answer, not from a `case`.
+    // session:create's `{ ok:false }` comes from the entry's phone guard and soft failure answer.
     if (/IPC\.SESSION_CREATE[\s\S]*?remoteGuard[\s\S]*?ok: false[\s\S]*?remoteOnError[\s\S]*?ok: false/.test(read('../src/main/ipc/session.ts'))) out.add('session:create');
-    // WHY (2026-09-30 one-core R3-5): handoff:* moved into the table; the phone's failure answer is the
-    // entry's remoteOnError ({ ok:false, error }). The four native settings reads/writes moved too: a table
-    // handler that throws answers { ok:false, error } for ANY channel (the table's generic failure answer).
+    // handoff:* answer through remoteOnError; a table handler that throws answers { ok:false, error } for
+    // ANY channel.
     const handoffEntries = read('../src/main/ipc/handoff.ts');
     if (/phoneFailure = [^\n]*ok: false/.test(handoffEntries) && /remoteOnError: phoneFailure/.test(handoffEntries))
       for (const a of ['begin', 'status', 'wait', 'retry', 'saved-copy', 'force', 'cancel', 'create-params']) out.add(`handoff:${a}`);
@@ -80,9 +67,8 @@ describe('remote-shim — rejecting failures', () => {
     for (const [c, constant] of [['native:get-step-guard', 'NATIVE_GET_STEP_GUARD'], ['native:set-step-guard', 'NATIVE_SET_STEP_GUARD'],
       ['native:get-context-preferences', 'NATIVE_GET_CONTEXT_PREFERENCES'], ['native:set-context-preferences', 'NATIVE_SET_CONTEXT_PREFERENCES']])
       if (nativeEntries.includes(`IPC.${constant}`)) out.add(c);
-    // WHY (2026-09-30 one-core R3-6): the engine and model-manager channels moved into the table too. A table
-    // handler that throws answers { ok:false, error } carrying the failure marker for ANY channel, so each of
-    // these still can fail on the phone's door.
+    // Engine and model-manager channels: a throwing table handler answers { ok:false, error } with the
+    // failure marker, so each can still fail on the phone's door.
     const engineEntries = read('../src/main/ipc/engine.ts') + read('../src/main/ipc/models.ts') + read('../src/main/ipc/claude-code.ts');
     for (const [c, constant] of [['claude-code:install', 'CLAUDE_CODE_INSTALL'], ['engine:run-in-terminal', 'ENGINE_RUN_IN_TERMINAL'],
       ['engine:set-config', 'ENGINE_SET_CONFIG'], ['engine:prereqs', 'ENGINE_PREREQS'], ['models:settings', 'MODELS_SETTINGS'],
@@ -90,20 +76,17 @@ describe('remote-shim — rejecting failures', () => {
       ['models:add-folder', 'MODELS_ADD_FOLDER'], ['models:remove-folder', 'MODELS_REMOVE_FOLDER'],
       ['models:set-download-folder', 'MODELS_SET_DOWNLOAD_FOLDER']])
       if (engineEntries.includes(`name: IPC.${constant},`)) out.add(c);
-    // WHY (2026-10-01 one-core R3-8): the last phone channels moved into the table. The four host-administration refusals are the
-    // entries that carry `refusal: hostAdminRefusal` ({ ok:false, error: HOST_ADMIN_REFUSAL }); the document-comment watch pair, the
-    // theme and command lists and the favourite themes can throw, and a table handler that throws answers { ok:false, error }
-    // carrying the failure marker for ANY channel.
+    // Host-administration entries carry `refusal: hostAdminRefusal`; doc-comment watch, theme and command
+    // lists and favourites can throw into the same failure answer.
     const adminEntries = read('../src/main/ipc/remote-admin.ts');
     for (const [c, constant] of [['remote:set-password', 'REMOTE_SET_PASSWORD'], ['remote:set-config', 'REMOTE_SET_CONFIG'],
       ['remote:devices:rename', 'REMOTE_DEVICES_RENAME'], ['remote:devices:unpair', 'REMOTE_DEVICES_UNPAIR']])
       if (new RegExp(`name: IPC\\.${constant}, kind: 'handle', remoteAllowed: false, refusal: hostAdminRefusal`).test(adminEntries)) out.add(c);
-    if (read('../src/main/ipc/doc-comments.ts').includes('DOC_COMMENTS_IPC.WATCH')) { out.add('docComments:watch'); out.add('docComments:unwatch'); }
+    if (read('../src/main/ipc/doc-comments.ts').includes('IPC.DOC_COMMENTS_WATCH')) { out.add('docComments:watch'); out.add('docComments:unwatch'); }
     if (read('../src/main/ipc/appearance.ts').includes('name: IPC.THEME_LIST')) out.add('theme:list');
     if (read('../src/main/ipc/appearance.ts').includes('name: IPC.APPEARANCE_GET_FAVORITE_THEMES')) out.add('appearance:get-favorite-themes');
     if (read('../src/main/ipc/ui.ts').includes('name: IPC.COMMANDS_LIST')) out.add('commands:list');
-    // Check for new models (custom providers, 2026-10-21): its table handler throws before the runtime exists,
-    // and a throwing table handler answers { ok:false, error } for any channel.
+    // refresh-catalog's table handler throws before the runtime exists.
     if (/name: IPC\.PROVIDER_REFRESH_CATALOG[\s\S]*?throw new Error/.test(read('../src/main/ipc/provider.ts'))) out.add('provider:refresh-catalog');
     return out;
   }
@@ -124,15 +107,11 @@ describe('remote-shim — rejecting failures', () => {
     it('lists every channel of this feature whose success shape is a plain object', () => {
       expect([...REJECT_ON_NOT_OK].sort()).toEqual([
         'appearance:get-favorite-themes',
-        // Install Claude Code (first-run local models, 2026-09-14): success is
-        // { success, error? }, so a phone's { ok:false } refusal must reject, or the
-        // Settings card would read it as an install that finished.
+        // Success is { success, error? }, so a phone's { ok:false } refusal must reject or Settings reads it as
+        // installed.
         'claude-code:install',
         'commands:list',
-        // Document comments watch/unwatch (T3, design §1.6, review 1 F10): new
-        // channels with no existing caller convention to match, unlike
-        // artifacts:watch-project — a failed watch must reject to the
-        // comments pane's catch, never resolve as "subscribed, no changes yet".
+        // A failed doc-comments watch must reject, never resolve as "subscribed, no changes yet".
         'docComments:unwatch',
         'docComments:watch',
         'engine:prereqs',
@@ -140,7 +119,6 @@ describe('remote-shim — rejecting failures', () => {
         'engine:set-config',
         'handoff:begin',
         'handoff:cancel',
-        'handoff:create-params',
         'handoff:force',
         'handoff:retry',
         'handoff:saved-copy',
@@ -156,11 +134,9 @@ describe('remote-shim — rejecting failures', () => {
         'native:get-step-guard',
         'native:set-context-preferences',
         'native:set-step-guard',
-        // Check for new models (custom providers, 2026-10-21): success is { added, failed }, so a failure must
-        // reject to the picker's error box — never resolve as "the model list is up to date".
+        // Success is { added, failed }, so a failure must reject, never read as "up to date".
         'provider:refresh-catalog',
-        // Joined after a review found Unpair showing a false success on a phone: the host
-        // refuses both, and without an entry the refusal resolved as an ordinary value.
+        // The host refuses both, and an unlisted refusal would read as a successful Unpair.
         'remote:devices:rename',
         'remote:devices:unpair',
         // Host administration is refused over the remote socket. Without these the refusal
@@ -169,9 +145,7 @@ describe('remote-shim — rejecting failures', () => {
         'remote:set-config',
         'remote:set-password',
         'session:create',
-        // Reads a phone loads at start, answered by the host since 2026-09-11 (with the two at the
-        // top of this list). Success is an ARRAY, which can never be { ok:false } either, so a
-        // failure must reach the caller's catch; resolved, it would render as an empty list.
+        // Reads a phone loads at start: success is an ARRAY, so an unrejected failure renders as an empty list.
         'theme:list',
       ]);
     });
@@ -199,10 +173,8 @@ describe('remote-shim — rejecting failures', () => {
       expect(responseOutcome('models:settings', { ok: false, unsupported: true })).toBe('unsupported');
     });
 
-    // WHY (2026-09-30 one-core R3-2): a table handler that throws answers the phone
-    // { ok:false, error, <TABLE_ERROR_FLAG>:true }. The flag, not a per-channel list, is what
-    // makes the shim reject, so a channel moved into the table can never hand its caller a
-    // failure object where the type promises a list, a record or a boolean.
+    // The table's error flag, not a per-channel list, makes the shim reject, so a channel moved into the
+    // table never hands its caller a failure object.
     it('rejects ANY channel\u2019s reply carrying the table\u2019s error flag, listed or not', () => {
       const reply = { ok: false, error: 'disk trouble', [TABLE_ERROR_FLAG]: true };
       expect(REJECT_ON_NOT_OK.has('defaults:set')).toBe(false);
@@ -265,10 +237,8 @@ describe('remote-shim — rejecting failures', () => {
       const seen: any[] = [];
       const onNotice = (e: any) => seen.push(e.detail);
       window.addEventListener(REMOTE_UNSUPPORTED_EVENT, onNotice);
-      // The notice is silent for the first seconds of a connection — that window is the
-      // app's own mount fetches, and announcing them greeted a new phone with a list of
-      // what does not work. This case is a person hitting the feature later, so it marks a
-      // connection and steps past that window. Only the clock is faked.
+      // The first seconds of a connection are the app's own mount fetches and are silent, so step past that
+      // window (only the clock is faked).
       vi.useFakeTimers({ toFake: ['Date'] });
       markConnectedForNotices();
       vi.setSystemTime(Date.now() + 10_000);
@@ -277,10 +247,8 @@ describe('remote-shim — rejecting failures', () => {
         applyResponse({ resolve, reject }, 'models:settings', { ok: false, unsupported: true });
         expect(resolve).not.toHaveBeenCalled();
         expect(reject.mock.calls[0][0].message).toBe('remote-unsupported: models:settings');
-        // The notice is the whole reason this is a separate case from 'failure':
-        // on a phone the caller's rejection is invisible, and this sentence is
-        // what the user actually reads. It must name the FEATURE, never the
-        // channel id.
+        // On a phone the rejection is invisible and this sentence is what the user reads: it names the FEATURE,
+        // never the channel id.
         expect(seen).toHaveLength(1);
         expect(seen[0].message).toBe("The local model manager isn't available via remote access yet.");
       } finally {
@@ -315,9 +283,7 @@ describe('remote-shim — rejecting failures', () => {
       const inApplyResponse = body.slice(0, body.indexOf('\n}\n'));
       const settlesEverywhere = [...shim.matchAll(/entry\.(resolve|reject)\(/g)].length;
       const settlesInApplyResponse = [...inApplyResponse.matchAll(/entry\.(resolve|reject)\(/g)].length;
-      // The ones outside it are connection-drop paths, which settle nothing about a response:
-      // switching servers ('Server switched', two) and a drop cutting off requests already sent
-      // (failRequestsCutOffByDrop, added 2026-09-11, one).
+      // The ones outside are connection-drop paths: switching servers (two) and failRequestsCutOffByDrop (one).
       const outside = shim.split('\n').filter((l) => /entry\.(resolve|reject)\(/.test(l) && !inApplyResponse.includes(l));
       expect(settlesInApplyResponse).toBe(3);
       expect(settlesEverywhere - settlesInApplyResponse).toBe(3);
@@ -332,11 +298,8 @@ describe('remote-shim — rejecting failures', () => {
   });
 });
 
-// The remote server answers unbridged channels with {ok:false, unsupported:true}
-// instead of dropping them. The shim turns that into a plain-language
-// announcement, because the call sites themselves mostly don't check the
-// payload (ProjectView's .then() has no .catch(); account-context calls
-// reloadFromStore() as `void`) and would otherwise render an empty panel.
+// The server answers unbridged channels {ok:false, unsupported:true}; the shim announces it, since call
+// sites mostly don't check and would render an empty panel.
 describe('remote-shim — unsupported channels', () => {
   isolateGlobals();
 
@@ -381,10 +344,8 @@ describe('remote-shim — unsupported channels', () => {
       };
       shim = await import('../src/renderer/remote-shim');
       const { REMOTE_UNSUPPORTED_EVENT } = await import('../src/renderer/remote-unsupported');
-      // Keep a handle so afterEach can remove it. jsdom's window persists across
-      // tests in a file, and the closure reads the shared `events` binding — a
-      // leaked listener from an earlier test pushes into the CURRENT array and
-      // inflates the count, which reads exactly like a broken dedupe.
+      // Keep a handle so afterEach removes it: jsdom's window persists, and a leaked listener pushes into the
+      // current array and looks like broken dedupe.
       listener = (e: any) => events.push(e.detail);
       window.addEventListener(REMOTE_UNSUPPORTED_EVENT, listener);
       unsupportedEvent = REMOTE_UNSUPPORTED_EVENT;
@@ -395,11 +356,7 @@ describe('remote-shim — unsupported channels', () => {
       ws.receive({ type: 'auth:ok', token: 'tok', platform: 'browser' });
       await connectPromise;
       shim.installShim();
-      // Past the boot-quiet window. These tests are about what a PERSON ran into — they
-      // open a panel and it is empty, and the notice explains why. The first seconds after
-      // a connection are the app's own mount fetches, which are deliberately silent now:
-      // ten of them announced at once was the first thing a new phone showed Destin.
-      // Only the clock is faked; the shim's own timers are real.
+      // Step past the boot-quiet window: these are about what a PERSON ran into. Only the clock is faked.
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(Date.now() + 10_000);
     });
@@ -442,15 +399,8 @@ describe('remote-shim — unsupported channels', () => {
       expect(events[0].message).toBe("Friends and challenges isn't available via remote access yet.");
     });
 
-    // This test previously asserted the OPPOSITE — that the call resolves "so the
-    // caller does not crash". That was the bug, not the safeguard: resolving hands
-    // the caller {ok:false,unsupported:true} where it expects the channel's real
-    // shape. marketplace-context does
-    //   theme.marketplace.list().catch(() => [])
-    // so the object survived `themes || []`, and the next
-    // `for (const theme of themeEntries)` threw "undefined is not a function",
-    // blanking the whole screen on a phone. Rejecting is what makes every
-    // existing `.catch(() => [])` do its job.
+    // Must REJECT: resolving hands the caller a failure object where it expects a list, so
+    // `.catch(() => [])` never runs and iterating it blanks the screen.
     it('rejects so callers fall back through their existing .catch()', async () => {
       const { result, error } = await callUnsupported(() =>
         (window as any).claude.social.listFriends(),
@@ -476,8 +426,7 @@ describe('remote-shim — unsupported channels', () => {
       expect(() => { for (const _t of themes) { /* iterate */ } }).not.toThrow();
     });
 
-    // The load-bearing one: useAttentionClassifier polls a channel every second.
-    // Announcing per response would put a toast on screen permanently.
+    // A screen may ask on a loop; announcing per response would keep a toast on screen.
     it('announces a feature only once no matter how often it is called', async () => {
       for (let i = 0; i < 5; i++) {
         await callUnsupported(() => (window as any).claude.social.listFriends());
@@ -505,20 +454,9 @@ describe('remote-shim — phone refusals', () => {
   isolateGlobals();
 
   /**
-   * The phone's OWN bridge as a refusing host (2026-09-10).
-   *
-   * Two behaviours, both born from the same bug: SessionService.kt's catch-all
-   * used to answer an unknown channel with a bare `{error}` object, which the shim
-   * RESOLVES as an ordinary value — Project View crashed on a sync "status" with
-   * no `spaces`, and the chat reducer threw on every launch when the first
-   * transcript page came back as junk.
-   *
-   *  1. A refusal from the phone reads "on the phone", never "via remote access".
-   *  2. The two channels asked for AUTOMATICALLY (transcript:page on launch,
-   *     syncspaces:status on opening Settings / Project View) are refused by the
-   *     shim itself, quietly: they reject like any unsupported channel, but no
-   *     notice fires and nothing is sent to the bridge.
-   */
+  * The phone's OWN bridge as a refusing host: a refusal reads "on the phone", and the two channels asked
+  * for automatically (transcript:page at launch, syncspaces:status) are refused quietly, never sent.
+  */
 
   class FakeWebSocket {
     static instances: FakeWebSocket[] = [];
@@ -596,10 +534,7 @@ describe('remote-shim — phone refusals', () => {
 
     it('a refusal from the phone says "on the phone", not "via remote access"', async () => {
       const ws = await connectPhone();
-      // WHY the clock moves: nothing is announced for the first seconds after a connection,
-      // because the app's own boot fetches are not something the person did
-      // (the unsupported-channels section above covers that window). This test is about a tap the
-      // user made AFTER the app settled, so it has to happen after the window closes.
+      // Nothing is announced in the first seconds after a connection, so move past that window.
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(Date.now() + 10_000);
       const p = (window as any).claude.syncSpaces.enable(true);
@@ -617,8 +552,7 @@ describe('remote-shim — phone refusals', () => {
       expect(notices[0].message).toBe("Syncing across your devices isn't available on the phone yet.");
     });
 
-    // WHY (2026-10-14, Android clean rebuild): the phone's own bridge is now the desktop backend itself, so the
-    // channels it used to refuse quietly (it had no pager and no Sync Spaces) are sent to it like any other.
+    // The phone's own bridge is the desktop backend, so these are sent to it like any other.
     it('sends transcript:page and syncspaces:status to the phone\'s own backend', async () => {
       const ws = await connectPhone();
       void (window as any).claude.syncSpaces.status().catch(() => {});
@@ -647,24 +581,10 @@ describe('remote-shim — phone refusals', () => {
   });
 });
 
-// Voice typing is the one part of the shared `window.claude` shape that the
-// remote-browser client deliberately does NOT get (contract row R7). This file
-// pins the two halves of that decision, because both are easy to weaken by
-// accident and neither shows up in a type check:
-//
-//  1. The NAMESPACE is only installed for the Android app talking to its own
-//     on-device bridge — `file:` page AND no remote target. `!targetUrl` alone
-//     is also true of a plain browser tab, which is exactly where the mic must
-//     not appear (questions deck Q-7: a browser only grants the microphone on
-//     the desktop has no voice over that bridge; disconnecting brings it back).
-//  2. Every method REFUSES at call time once a target is set, because pairing
-//     to a desktop mid-session flips a variable without rebuilding
-//     `window.claude` — a phone that paired mid-session would otherwise keep a
-//     live microphone pointed at a host with no voice handlers.
-//
-// Built on the unsupported-channels section's harness (a fake WebSocket plus a
-// stubbed localStorage), which is the only way to install the real shim in a
-// test without an Electron main process.
+// Voice typing is withheld from the remote-browser client. The namespace is installed only for the
+// Android app on its own bridge (`file:` page AND no remote target; `!targetUrl` alone also matches a
+// browser tab), and every method refuses at call time once a target is set, because pairing does not
+// rebuild `window.claude`.
 describe('remote-shim — voice gate', () => {
   isolateGlobals();
 
@@ -698,13 +618,8 @@ describe('remote-shim — voice gate', () => {
   /** connectToHost() awaits a dynamic import before it opens its socket, so the
    *  fake instance does not exist on the next line. Wait for it. */
   async function waitForSocket(count: number): Promise<FakeWebSocket> {
-    // Bounded by TIME, not by a count of event-loop turns. Fifty turns is however
-    // long fifty turns happen to take, and with the whole suite running in
-    // parallel that was measured at less than one dynamic import (this file failed
-    // inside a full run on 2026-09-05 and passed on its own straight after).
-    // Rule: .claude/rules/test-suite-hygiene.md → "Never let a fixed sleep stand
-    // in for a signal" — there is no event to wait on here, so a generous deadline
-    // is the honest second best.
+    // Bounded by TIME, not event-loop turns, which under load take less than one dynamic import. There is
+    // no event to wait on.
     const deadline = Date.now() + 10_000;
     while (FakeWebSocket.instances.length < count && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 1));
@@ -826,10 +741,8 @@ describe('remote-shim — voice gate', () => {
       });
     });
 
-    // The other direction: on the phone, with no remote target, the calls really do go to the Android app
-    // (its speech recognizer), through the host object its WebView injects — never over the socket, which
-    // now leads to the backend. Without this the refusal tests above could pass with a namespace that
-    // refuses ALWAYS.
+    // On the phone with no target the calls really reach the Android app, so the refusal tests cannot pass
+    // with a namespace that always refuses.
     it('on the phone the calls actually reach the Android app', async () => {
       const calls: Array<{ id: string; type: string; payload: unknown }> = [];
       (window as any).YouCodedHost = { invoke: (id: string, type: string, json: string) => calls.push({ id, type, payload: JSON.parse(json) }) };

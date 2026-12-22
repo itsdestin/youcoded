@@ -1,4 +1,4 @@
-// Pinning tests for the output-limit rules (plan 2026-12-18 §2). Each rule names its source.
+// Pins the output-limit rules; each rule names its source.
 import { describe, it, expect } from 'vitest';
 import { outputCapFor, thinkingBudgetFor, boostedOutputCap, affordableTokensFrom402, availableOutputTokensFromError, clampedRetryCap } from '../src/main/providers/output-cap';
 import { capRetryFor } from '../src/main/harness/output-cap-retry';

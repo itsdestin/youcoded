@@ -1,24 +1,22 @@
-// agy-side-store.ts — what an Antigravity chat's stream carries that is NOT a transcript line (shared/agy-side-update.ts), per chat.
-// WHY a small external store and not the chat reducer: usage, the command list and the mode are live facts several surfaces read (status bar,
-// context popup, command drawer), they change rarely and never belong in a saved transcript. Readers subscribe to ONE chat's slice
-// (performance.md rule 3: a selector store, never a whole-map context).
+// What an Antigravity stream carries that is not a transcript line (shared/agy-side-update.ts).
+// A small external store, not the chat reducer: live facts several surfaces read, never saved.
 import { useSyncExternalStore } from 'react';
 import type { AgyConfigState } from '../../shared/agy-model-types';
 import type { AgySideUpdateEvent } from '../../shared/agy-side-update';
 import type { AcpCommand } from '../../main/agy/acp-types';
 
 export interface AgySideState {
-  /** Live context size from agy (tokens used / window). ACP gives NO per-turn token totals, so nothing else is kept. */
+  /** Live context size; ACP gives no per-turn totals. */
   usage?: { used?: number; size?: number };
-  /** The agent's own slash commands (names without the slash). */
+  /** The agent's slash commands, without the slash. */
   commands: AcpCommand[];
   /** Antigravity's own mode id ('default', 'accept-edits', ...). */
   modeId?: string;
   /** A mode change was asked for and Antigravity has not answered yet. */
   modePending?: boolean;
-  /** A mode chosen during the running reply, which Antigravity applies from the next message (the chip notes it). */
+  /** Chosen during a running reply; applies from the next message. */
   modeLater?: string;
-  /** The family and thinking level agy reports for this chat, and the levels that family offers (undefined until agy has reported). */
+  /** Family, thinking level and the levels on offer, once agy reports. */
   config?: AgyConfigState;
 }
 
@@ -27,19 +25,19 @@ const states = new Map<string, AgySideState>();
 const listeners = new Set<() => void>();
 const notify = () => { for (const l of listeners) l(); };
 
-/** Percent of the model's window still free, from agy's live context size; null until agy has sent both numbers. One sum for the bar and the usage card. */
+/** Percent of the window free; null until both numbers arrive. */
 export function agyContextLeft(side: AgySideState): number | null {
   const { used, size } = side.usage ?? {};
   return used != null && size ? Math.max(0, Math.min(100, Math.round(100 - (used / size) * 100))) : null;
 }
 
-/** Antigravity's mode id in its own words ('accept-edits' -> 'Accept edits'). WHY derived, not looked up: the id is what agy sends on every change. */
+/** 'accept-edits' -> 'Accept edits', derived because agy sends the id. */
 export function agyModeWords(id: string): string {
   const spaced = id.replace(/[-_]+/g, ' ').trim();
   return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : id;
 }
 
-/** Fold one side update into the chat's state. Returns the new state, or the same object when nothing changed. Pure; exported for tests. */
+/** Fold one update; the same object when nothing changed. */
 export function reduceAgySide(prev: AgySideState, update: AgySideUpdateEvent['update']): AgySideState {
   switch (update.kind) {
     case 'usage': {
@@ -53,15 +51,15 @@ export function reduceAgySide(prev: AgySideState, update: AgySideUpdateEvent['up
       const { modeLater: _drop, ...rest } = prev;
       return mode ? { ...rest, modeLater: mode } : rest;
     }
-    // WHY the `config` report wins once it names a mode: the host sends one at every mode change, after a saved mode is put back too; this older
-    // message can repeat what a conversation OPENED in (Default), and the chip would claim more asking than there is.
+    // `config` wins once it names a mode: this older message can repeat the mode a conversation
+    // OPENED in, claiming more asking than there is.
     case 'mode': return prev.modeId === update.currentModeId || prev.config?.mode ? prev : { ...prev, modeId: update.currentModeId };
-    // WHY the whole state replaced: it is one fact (family + level + that family's levels) that always changes together.
+    // Family, level and levels change together: replace.
     case 'config': return {
       ...prev, ...(update.mode ? { modeId: update.mode } : {}),
       config: { family: update.family, levels: update.levels, ...(update.level ? { level: update.level } : {}), ...(update.mode ? { mode: update.mode } : {}), ...(update.modes ? { modes: update.modes } : {}) },
     };
-    // The rest is not stored: each becomes (or takes back) a line in the chat (agy-side-feed.ts). A kind only a newer computer sends is skipped.
+    // The rest become chat lines (agy-side-feed.ts); unknown kinds are skipped.
     default: return prev;
   }
 }
@@ -74,7 +72,7 @@ export function applyAgySideUpdate(e: AgySideUpdateEvent): void {
   notify();
 }
 
-/** The chip is dimmed while a mode change waits for its answer. WHY a chat that is gone is left alone: it would come back as an empty entry. */
+/** Dims the chip while a change waits. A gone chat is left alone. */
 export function setAgyModePending(sessionId: string, modePending: boolean): void {
   const prev = states.get(sessionId);
   if (!prev || !!prev.modePending === modePending) return;
@@ -86,10 +84,7 @@ export function getAgySide(sessionId: string | null | undefined): AgySideState {
   return (sessionId ? states.get(sessionId) : undefined) ?? EMPTY;
 }
 
-/**
- * Drop one chat's side state. WHY: a resumed chat REUSES its id, so without this it would show the old chat's commands, mode
- * and usage until agy happened to resend each. Called when a chat is destroyed or removed locally.
- */
+/** Forget a chat: a resumed chat reuses its id and would show the old one's state. */
 export function forgetAgySide(sessionId: string): void {
   if (!states.delete(sessionId)) return;
   notify();
@@ -97,7 +92,7 @@ export function forgetAgySide(sessionId: string): void {
 
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
 
-/** One chat's side state. A null id (a chat that is not Antigravity) reads the shared empty state and never re-renders for others. */
+/** A null id reads the shared empty state. */
 export function useAgySide(sessionId: string | null | undefined): AgySideState {
   return useSyncExternalStore(subscribe, () => getAgySide(sessionId), () => EMPTY);
 }

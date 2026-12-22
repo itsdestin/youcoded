@@ -1,16 +1,6 @@
-// First-time warnings — the data half of <FirstTimeWarning>.
-//
-// Spec: docs/archive/specs/2026-09-10-first-run-guide-design.md §1 item 7, §4
-// (`youcoded-warned-<kind>`), §5 "Warnings". Four gates, each shown ONCE per
-// install: turning on Skip permissions, picking Full auto, and starting a
-// session on a small model (and, since, picking Auto in an Antigravity chat). The dialog lives in FirstTimeWarning.tsx; this
-// module holds the copy, the acknowledgement flag and the small-model test so
-// they can be unit-tested without a DOM.
-//
-// Copy stance (Destin's note on Q-4): honest, not scary, in words a college
-// student knows. Nothing here promises a safety net the app does not have —
-// SkipPermissionsCaption's own fact is "executes tools without asking for
-// approval", and these paragraphs say the same thing at greater length.
+// The data half of <FirstTimeWarning> (FirstTimeWarning.tsx draws it): copy, acknowledgement
+// flag and small-model test, testable without a DOM. Each warning shows once per install.
+// Copy is honest, not scary, and never promises a safety net the app does not have.
 
 import { ALWAYS_ASKS } from './PermissionsSection';
 import { AGY_NOTICE_TITLE, agyNoticeWords } from '../../shared/agy-notice';
@@ -19,18 +9,13 @@ export type WarningKind = 'skip-permissions' | 'full-auto' | 'small-model' | 'ag
 
 export interface WarningCopy {
   title: string;
-  /** One paragraph per entry. */
   body: string[];
-  /** Bullet list rendered after the FIRST paragraph (Full auto's always-asks). */
   bullets?: readonly string[];
-  /** When present, Continue stays disabled until this box is ticked. */
   checkbox?: string;
   continueLabel: string;
 }
 
-// The two dangerous kinds share one checkbox sentence on purpose: it is the
-// exact consequence the person is agreeing to, and it should read the same
-// wherever they meet it.
+// Both dangerous kinds share one checkbox sentence on purpose.
 const I_UNDERSTAND = 'I understand the assistant can change or delete files without asking';
 
 export const WARNING_COPY: Record<WarningKind, WarningCopy> = {
@@ -47,19 +32,17 @@ export const WARNING_COPY: Record<WarningKind, WarningCopy> = {
   'full-auto': {
     title: 'Before you pick Full auto',
     body: [
-      // WHY the second sentence (Destin, 2026-10-31, security audit): the always-asks list matches
-      // known dangerous commands, so it cannot be complete. The warning must not imply it is.
+      // The second sentence matters: the always-asks list cannot be complete, so never imply it is.
       'Full auto lets the assistant work without checking with you, except for the few things it always asks about. Those stops catch the most dangerous commands, but they can’t catch everything.',
       'Anything else it can do on its own, including changing and deleting files, and a mistake reaches your files before you see it.',
       'Keep your own backups of anything you cannot replace.',
     ],
-    // Verbatim from the Permissions page so the two never disagree about what
-    // Full auto still stops for.
+    // Verbatim from the Permissions page so the two never disagree.
     bullets: ALWAYS_ASKS,
     checkbox: I_UNDERSTAND,
     continueLabel: 'Use Full auto',
   },
-  // Antigravity's Auto. WHY facts only: what it stops for is Antigravity's own judgement, so nothing here says what it will ask about.
+  // Antigravity's Auto: facts only, since what it stops for is Antigravity's own judgement.
   'agy-auto': {
     title: 'Before you pick Auto',
     body: [
@@ -78,17 +61,14 @@ export const WARNING_COPY: Record<WarningKind, WarningCopy> = {
     ],
     continueLabel: 'Got it',
   },
-  // WHY no useFirstTimeGate for this kind: its answer belongs to the computer, not to one screen's own storage (state/agy-notice.ts), and whether
-  // the plugin is named depends on the computer, so <AgyNoticeDialog> passes the body.
+  // No useFirstTimeGate here: the answer belongs to the computer (state/agy-notice.ts), so
+  // <AgyNoticeDialog> passes the body.
   antigravity: { title: AGY_NOTICE_TITLE, body: agyNoticeWords(true), continueLabel: 'Continue' },
 };
 
 // ── Acknowledgement flag ─────────────────────────────────────────────────────
-//
-// localStorage, like every other renderer UI preference (spec §4). try/catch on
-// every access: the renderer also runs inside the Android WebView and remote
-// browsers, where storage can be disabled or throw on access, and a warning
-// that cannot record itself must still show rather than crash the form.
+// Storage can be disabled or throw (Android WebView, remote): a warning that cannot record
+// itself must still show, not crash the form.
 
 export function warnedKey(kind: WarningKind): string {
   return `youcoded-warned-${kind}`;
@@ -106,33 +86,20 @@ export function markAcknowledged(kind: WarningKind): void {
   try {
     localStorage.setItem(warnedKey(kind), '1');
   } catch {
-    // Storage unavailable: the warning will show again next time, which is the
-    // safe direction to fail in.
   }
 }
 
 // ── Small-model test ─────────────────────────────────────────────────────────
-//
-// "Small" = 40 billion parameters or fewer (spec §5). The parameter count is
-// read out of the model's id or label first, because names are the one thing
-// every provider gives us; the local file size is the fallback for a local
-// model whose name carries no count.
+// "Small" = at most 40B parameters, read from the model id or label; the file size is the
+// fallback for a local model whose name has no count.
 
-export const SMALL_MODEL_MAX_PARAMS_B = 40;
-export const SMALL_MODEL_MAX_LOCAL_BYTES = 30e9;
+const SMALL_MODEL_MAX_PARAMS_B = 40;
+const SMALL_MODEL_MAX_LOCAL_BYTES = 30e9;
 
-// A parameter count looks like "9b", "12B", "32b", "235b" — digits (with an
-// optional decimal) directly followed by a b/B, and NOT preceded by another
-// digit or letter (so "a3b" in "30b-a3b" and "3b" in "llama3b-vision" do not
-// match on their own). Examples that must parse: "qwen3-32b" → 32,
-// "gemma-3-27b-it" → 27, "qwen3-235b-a22b" → 235, "qwen3-30b-a3b" → 30.
-//
-// A MoE name ("30b-a3b") lists total then active parameters; the FIRST count is
-// the total, which is what decides whether the model is small. Taking the first
-// match handles it without knowing anything about MoE.
+// Matches "9b", "32b", not "a3b" or "llama3b". In a MoE name ("30b-a3b") the FIRST count is
+// the total, which is what decides, so the first match is taken.
 const PARAM_COUNT = /(?<![a-z0-9])(\d+(?:\.\d+)?)b(?![a-z])/i;
 
-/** The parameter count in billions named by an id or label, or null. */
 export function parseParamCountB(name: string | undefined): number | null {
   if (!name) return null;
   const m = PARAM_COUNT.exec(name);
@@ -150,8 +117,7 @@ export function isSmallModel({
   modelLabel?: string;
   localSizeBytes?: number;
 }): boolean {
-  // The id is the more reliable of the two names (labels are sometimes just
-  // "Qwen 3"), so it is asked first; the label only speaks when the id is silent.
+  // The id is the more reliable name, so it is asked first.
   const fromName = parseParamCountB(modelId) ?? parseParamCountB(modelLabel);
   if (fromName !== null) return fromName <= SMALL_MODEL_MAX_PARAMS_B;
   if (typeof localSizeBytes === 'number' && Number.isFinite(localSizeBytes)) {

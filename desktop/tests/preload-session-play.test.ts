@@ -1,9 +1,7 @@
-// The desktop window's `session.play` is the REAL preload, run here as the window runs it: a filled window hears only what that
-// function hands its listeners. WHY this test exists: the earlier fix put an Antigravity chat's mode, model
-// and context size into the computer's fill (session-open.test.ts) and every renderer test stood in for `play` with "hand on everything",
-// so all passed while a reloaded or second window still showed no mode, model or limits: the preload's allow-list dropped the kind.
+// `session.play` as the REAL preload exposes it: a filled window hears only what that function hands
+// its listeners, and its allow-list can drop a kind that renderer tests with a fake `play` miss.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { SessionRecords, SESSION_SCOPED_PUSHES } from '../src/main/session-record';
 import { openSession, type OpenDeps } from '../src/main/session-open';
 import { bootPreload } from './helpers/preload-vm';
@@ -42,7 +40,7 @@ describe('the desktop preload replays a fill to the same listeners a live push r
     expect(reached).toEqual([...replayable]);
   });
 
-  // The phone's replay (remote-shim playPushes) hands every push to routePush, whose switch drops a kind it has no case for, as the
+  // The phone's replay (remote-shim playPushes) hands every push to routePush, which drops a kind it has no case or list entry for, as the
   // preload's allow-list did. WHY read from the source: the list is main's (session-record.ts) and the switch the phone page's; no
   // ast-grep rule relates a constant list in one file to case labels in another, and booting the page's shim needs a socket and a host.
   it('the phone replays every session push the computer keeps for a late screen, too', () => {
@@ -51,6 +49,10 @@ describe('the desktop preload replays a fill to the same listeners a live push r
     const start = shim.indexOf('function routePush(');
     const body = shim.slice(start, shim.indexOf('\n}\n', start));
     const handled = new Set([...body.matchAll(/^\s*case '([^']+)':/gm)].map((m) => m[1]));
+    // The kinds with no case of their own are handled by the default branch from one list.
+    expect(body).toContain('if (PLAIN_PUSHES.has(type)) dispatchEvent(type, payload);');
+    const plain = /const PLAIN_PUSHES[^\n]*\[([\s\S]*?)\n\]\);/.exec(shim)![1];
+    for (const m of plain.replace(/\/\/.*$/gm, '').matchAll(/'([^']+)'/g)) handled.add(m[1]);
     expect(SESSION_SCOPED_PUSHES.filter((t) => !handled.has(t))).toEqual([]);
   });
 });

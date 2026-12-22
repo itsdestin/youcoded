@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// The Reduce visual effects offer (card #351, lighter-effects deck W-3 / D-4, all ticked by Destin 2026-12-12):
-// shows once when the computer draws without its graphics chip, never with the chip, never when the setting is
-// already on, never again after Don't ask again; Enable turns the setting on; the background is dimmed, never blurred.
-import React from 'react';
+// The Reduce visual effects offer: shows once when drawing without the graphics chip, never otherwise, never after
+// Don't ask again; Enable turns the setting on; the background is dimmed, never blurred.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -109,8 +107,7 @@ describe('Reduce visual effects offer', () => {
 });
 
 describe('the dim-only rule survives the production build', () => {
-  // WHY: written with a -webkit- twin after it, the CSS minifier kept only the prefixed line, which Chromium ignores,
-  // so the blur stayed (grader's screenshot, 2026-12-12). The rule must name the standard property alone.
+  // With a -webkit- twin after it the CSS minifier keeps only the prefixed line, which Chromium ignores.
   it('names backdrop-filter without a -webkit- twin', async () => {
     const css = (await import('node:fs')).readFileSync('src/renderer/styles/globals.css', 'utf8');
     const rule = css.match(/\.layer-scrim\.layer-scrim--dim-only \{([^}]*)\}/)![1];

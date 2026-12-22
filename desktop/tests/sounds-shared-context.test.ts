@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// Freeze hunt 2026-10-22: building an AudioContext waits on the main process, and the end-of-reply
-// chime built one at the moment a long reply finished (1.5-20 s freeze). The context is now built once,
+// Building an AudioContext waits on the main process (seconds-long freezes at reply end), so it is built once,
 // ahead of time, and reused.
 const store = new Map<string, string>();
 let built = 0;

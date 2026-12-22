@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// The remote shim (src/renderer/remote-shim.ts) — files over remote: downloads open through an
-// <a download> link, and the file lists and watchers come back after a reconnect.
-// WHY a separate file: these cases need jsdom (anchors, React hooks); remote-shim.test.ts runs in node.
+// Files over remote: downloads through an <a download> link, and file lists and watchers coming back
+// after a reconnect. Needs jsdom (remote-shim.test.ts runs in node).
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import React from 'react';
 import { render } from '@testing-library/react';
@@ -9,11 +8,8 @@ import { REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';
 import { useProjectWatch } from '../src/renderer/hooks/useProjectWatch';
 import { encodeBinaryFrame } from '../src/shared/binary-frame';
 
-// WHY each section starts with isolateGlobals(): every section below was its own file, so each
-// began with a clean global object and a fresh module graph. The sections install fakes on
-// globalThis (WebSocket, window, location, localStorage, document…) and not all of them remove
-// every one; putting the globals back after each section, and dropping the loaded shim, keeps
-// one section's fakes from leaking into the next.
+// Each section starts with isolateGlobals(): they install fakes on globalThis and do not all remove
+// them, so globals are restored and the loaded shim dropped after each.
 const ISOLATED_GLOBALS = ['WebSocket', 'window', 'location', 'localStorage', 'document', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'claude'];
 function isolateGlobals() {
   let saved: [string, PropertyDescriptor | undefined][] = [];
@@ -27,12 +23,8 @@ function isolateGlobals() {
   });
 }
 
-// Remote access batch 3, design §10 — the phone's half of Download: the shim
-// asks the host for a link, makes it ABSOLUTE (the paired target's origin when
-// one is stored, else the page's own), and opens it through an `<a download>`
-// click so the browser's own download UI shows progress and the finished file
-// (contract R9, R18). A download is saved, never displayed (R20): the anchor
-// carries `download`, and the host's headers do the rest.
+// The phone's half of Download: ask for a link, make it ABSOLUTE (paired target's origin, else the
+// page's), and click an `<a download>` so the browser saves rather than displays it.
 describe('remote-shim — downloads', () => {
   isolateGlobals();
 
@@ -59,7 +51,7 @@ describe('remote-shim — downloads', () => {
   let shim: typeof import('../src/renderer/remote-shim');
   let clicks: { href: string; download: string }[];
 
-  async function loadShim(storedTarget: string | null, authExtras: Record<string, unknown> = {}) {
+  async function loadShim(storedTarget: string | null, authExtras: Record<string, unknown> = {}, protocol = 'http:') {
     vi.resetModules();
     FakeWebSocket.instances = [];
     (globalThis as any).WebSocket = FakeWebSocket;
@@ -72,7 +64,7 @@ describe('remote-shim — downloads', () => {
     };
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { protocol: 'http:', search: '', host: 'desk:9900', origin: 'http://desk:9900', href: 'http://desk:9900/' },
+      value: { protocol, search: '', host: 'desk:9900', origin: 'http://desk:9900', href: 'http://desk:9900/' },
     });
     delete (window as any).claude;
     // jsdom does not navigate on an anchor click; record what would have opened.
@@ -133,7 +125,7 @@ describe('remote-shim — downloads', () => {
     });
   });
 
-  // 2026-12-21 phone speed — file bytes as a binary frame, with a base64 fallback for a computer that is older than this page.
+  // File bytes as a binary frame, with a base64 fallback for an older computer.
   describe('window.claude.artifacts.readBinary raw over remote', () => {
     it('says it reads binary frames at sign-in, and reads its answers as ArrayBuffers', async () => {
       const ws = await loadShim(null, { binaryFrames: true });
@@ -237,6 +229,19 @@ describe('remote-shim — downloads', () => {
     });
   });
 
+  // The other side of the same test: only the phone app's own page asks its backend for a picker (no AndroidHost here).
+  describe('window.claude.dialog.openFile on the phone app page with no computer', () => {
+    it('asks its own backend, and opens no browser picker', async () => {
+      const ws = await loadShim(null, {}, 'file:');
+      const click = vi.spyOn(HTMLInputElement.prototype, 'click');
+      const pending = (window as any).claude.dialog.openFile();
+      const req = ws.frames().find((f) => f.type === 'dialog:open-file');
+      ws.receive({ type: 'dialog:open-file:response', id: req.id, payload: { paths: ['/sdcard/a.txt'] } });
+      await expect(pending).resolves.toEqual(['/sdcard/a.txt']);
+      expect(click).not.toHaveBeenCalled();
+    });
+  });
+
   // Card #134 — a picture pasted on a phone is uploaded through the same 'file:upload' route as the Attach button.
   describe('window.claude.dialog.saveClipboardImage over remote', () => {
     it('uploads the pasted picture to the computer and returns the computer-side path', async () => {
@@ -290,14 +295,8 @@ describe('remote-shim — downloads', () => {
   });
 });
 
-// Remote access batch 3, design test 8 (the phone's half) — after a reconnect a watcher
-// event still reaches the phone, the page is told, and the Files screen's watcher hook
-// re-subscribes and reloads its own list (technical design 2026-09-10 §8 "Live refresh";
-// contract row R12).
-//
-// WHY the shim itself re-asks nothing: it used to re-send the file lists (and skills,
-// / commands, the remote settings) on every reconnect, but those answers settled no caller
-// and reached no screen, while the screens' own reconnect listeners asked again anyway.
+// After a reconnect a watcher event still reaches the phone, the page is told, and the Files hook
+// re-subscribes and reloads. The shim itself re-asks nothing: the screens' listeners do.
 describe('remote-shim — files after a reconnect', () => {
   isolateGlobals();
 

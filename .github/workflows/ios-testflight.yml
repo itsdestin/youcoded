@@ -1,25 +1,11 @@
 name: iOS TestFlight
 
-# Builds the PUBLIC iPhone app, signs it with the company's Apple account and uploads it to TestFlight (Apple's own way to
-# put a not-yet-released app on a phone).
-#
-# When it runs:
-#   - with every release: the same vX.Y.Z tag that starts desktop-release.yml and android-release.yml starts this.
-#     WHY its own workflow: nothing waits for it, so a slow or failed iPhone build never holds up or half-publishes a
-#     desktop and Android release. Fix it and run it again on its own ("Re-run jobs").
-#   - "Run workflow": a build between releases, numbered like the next beta.
-# It only uploads. Handing a build to outside testers is ios-beta.yml; the App Store is done by hand.
-# Our own copy with the cable test tools is never built here (ios-cable.yml), so testers cannot be given one by mistake.
-#
-# What must be true first (none of it can be done from this repository):
-#   1. The app exists in App Store Connect with the bundle id com.youcoded.app (a one-time form on Apple's site).
-#   2. The iPhone's own Apple API key is in the `macos-signing` environment as APPLE_IOS_API_KEY_ID (a variable)
-#      and APPLE_IOS_API_KEY_BASE64 (a secret), with the role Admin, so it may create signing certificates and
-#      upload builds. WHY its own key: the Mac app's key (APPLE_API_KEY_*) has the role Developer, enough to get
-#      a Mac build approved but not to sign an iPhone build, and Apple does not let a key's role be raised.
-#      Keeping two keys also means revoking one never breaks the other platform's releases.
-#   3. The `macos-signing` environment allows the branch or tag this runs from (master and v* tags).
-# Keep this file's name: the build number is this workflow's run counter, and Apple needs it to keep rising.
+# Builds the public iPhone app, signs it and uploads to TestFlight, on every v* tag or by hand.
+# Its own workflow so a failed iPhone build never holds up the other releases. Outside testers:
+# ios-beta.yml.
+# Needs, outside this repo: the com.youcoded.app record in App Store Connect; an Admin-role API key
+# (APPLE_IOS_API_KEY_ID, APPLE_IOS_API_KEY_BASE64) in `macos-signing`, separate from the Mac key.
+# Keep this file's name: the build number is its run counter and must keep rising.
 on:
   push:
     tags: ['v*']
@@ -61,10 +47,7 @@ jobs:
           cache-dependency-path: |
             desktop/package-lock.json
             ios/runtime/package-lock.json
-      # WHY: Apple refuses uploads built with anything older than the iOS 26 tools ("SDK version issue", second
-      # run, 2026-12-01), and this image's default Xcode is older. Apple raises that floor every April (next: the
-      # iOS 27 tools from April 2027), so the number here has to move with it. WHY not the macos-26 image, whose
-      # default is already right: GitHub had no such machine free (third run, cancelled after 15 minutes queued).
+      # Apple refuses builds from tools older than iOS 26 and raises the floor every April.
       - name: Use the Xcode Apple accepts uploads from
         run: |
           set -euo pipefail
@@ -113,11 +96,8 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/YouCoded.xcarchive" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGNING_ALLOWED=NO | tail -40
-          # WHY the archive is left unsigned: signing it here makes Xcode ask Apple for a *development* profile,
-          # which Apple refuses unless a test iPhone is registered on the team ("Your team has no devices", first
-          # run, 2026-12-01). A TestFlight build needs no registered device. The export step below does the only
-          # signing that matters, with the store certificate Apple creates for the key. This is safe only while
-          # the app declares no special permissions file (entitlements): an unsigned archive would drop them.
+          # Archived unsigned: signing here needs a development profile, which needs a registered device.
+          # Export does the signing. Safe only while the app has no entitlements file.
           if grep -rq 'CODE_SIGN_ENTITLEMENTS\|entitlements:' ios/project.yml; then
             echo "ios/project.yml now declares entitlements; an unsigned archive would lose them. Sign the archive instead." >&2; exit 1
           fi
@@ -142,15 +122,9 @@ jobs:
             "${AUTH[@]}" | tail -40
           echo "Uploaded build $YOUCODED_IOS_BUILD_NUMBER. It appears in TestFlight after Apple finishes processing it (usually 10-30 minutes)."
 
-  # The open-source code inside this build (the GPL Linux kernel and BusyBox, Alpine's packages, MPL Pyodide), attached to a
-  # GitHub release named ios-source-<version>-<build>. Legal review 2026-12-21, item 1: the GPL makes us hand out the exact
-  # matching source for every build we distribute, TestFlight builds included. What it makes: ios/source-bundle/.
-  # WHY its own job, after the upload: fetching source from kernel.org, Alpine and GitHub can fail for reasons that have
-  # nothing to do with the app, and a failure there must never stop (or un-do) the TestFlight upload. It is loud instead:
-  # the run turns red, the failure step writes an error, and a push notification goes out when NTFY_TOPIC is set.
-  # "Re-run failed jobs" runs only this job again, with the same version and build number.
-  # WHY a prerelease that is never "latest": the desktop updater and the site read the releases list; this release carries no
-  # installer, so it must never look like a new app version.
+  # Publishes the GPL/MPL source matching this build, which every distributed build requires. A
+  # separate job so a fetch failure never blocks the upload. A prerelease, never "latest", so the
+  # updater and site ignore it.
   source:
     name: Publish the open-source code of this build
     needs: upload
@@ -178,10 +152,7 @@ jobs:
           set -euo pipefail
           [ -n "$VERSION" ] || { echo "the upload job gave no version" >&2; exit 1; }
           node ios/source-bundle/build.mjs --out "$RUNNER_TEMP/source" --version "$VERSION" --build "$BUILD" --require-image --repo-sha "$GITHUB_SHA" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-      # WHY a draft until the last step: scripts/release-watch.mjs raises an urgent alarm for any file changed on a PUBLISHED release
-      # more than 6 hours after it went out. A late "re-run failed jobs" would do exactly that, so files only ever go onto a
-      # draft, which nobody can see, and publishing is the final step. A release that is already published was finished by an
-      # earlier run, so a re-run leaves it alone.
+      # Draft until the end: release-watch.mjs alarms on files changed on a published release.
       - name: Attach it to the release ios-source-<version>-<build>
         run: |
           set -euo pipefail

@@ -5,7 +5,7 @@ import { render } from '@testing-library/react';
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
 import { SubagentTimeline } from '../src/renderer/components/tool-views/SubagentTimeline';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
-import { StatusPill } from '../src/renderer/components/SessionStrip';
+import { StatusPill } from '../src/renderer/components/header/session-marks';
 import { notifyFieldsOf, isNotifyUserToolName, NOTIFY_INSTRUCTION } from '../src/shared/notify-user';
 import { syncNotifyTool, NotifyUserTool } from '../src/main/harness/tools/notify-user';
 import { resolveProfile } from '../src/main/harness/capability-profile';
@@ -86,7 +86,9 @@ describe('in the chat', () => {
 
 describe('in the list', () => {
   it('its words replace the usual ones', () => {
-    expect(render(<StatusPill color="blue" isActive={false} label="Draft ready" />).container.textContent).toBe('Draft ready');
+    expect(render(<StatusPill color="blue" isActive={false} note="Draft ready" />).container.textContent).toBe('Draft ready');
     expect(render(<StatusPill color="amber" isActive={false} />).container.textContent).toBe('May need you');
+    // Words written for one light are not shown on another.
+    expect(render(<StatusPill color="red" isActive={false} note="Draft ready" />).container.textContent).not.toContain('Draft ready');
   });
 });

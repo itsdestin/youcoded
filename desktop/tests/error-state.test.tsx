@@ -1,19 +1,7 @@
 // @vitest-environment jsdom
-// Pins the widened <ErrorState> (audit E-10, unit A task A6).
-//
-// WHY this test exists: ErrorState used to be a discriminated union — `recoverable`
-// carried message + onRetry, `general` carried title + explainer + onReportBug +
-// onDiagnose — so an app-side fault that is BOTH worth retrying and worth reporting
-// could not be expressed. Widening it risks two regressions, and both are pinned here:
-//
-//   1. The five existing general-mode sites must not shift. They render Report bug
-//      (secondary) then Diagnose with the assistant (primary), in that order.
-//   2. The type must still refuse a dead-end error (no action) and a silent one
-//      (no text). Those two are @ts-expect-error pins rather than runtime assertions,
-//      because a runtime test only catches the dead end someone remembered to write —
-//      the type fires on code nobody tested. `tsconfig.tests.json` includes tests/,
-//      and scripts/verify.sh type-checks it, so a pin that stops being an error fails
-//      the build.
+// Pins <ErrorState> carrying both retry and report, without (1) shifting general mode (Report bug, then
+// Diagnose with the assistant) or (2) letting the type accept an error with no action or no text: compile-time
+// pins below, checked by tsconfig.tests.json.
 
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -68,8 +56,7 @@ describe('ErrorState — what the widening adds', () => {
       />,
     );
     const names = screen.getAllByRole('button').map(b => b.textContent);
-    // Destin, batch 1 deck (E-1c): "switch retry/bug positions" — Retry, the primary, sits
-    // last, at the right-hand end of the row.
+    // The primary (Retry) sits last, at the right-hand end.
     expect(names).toEqual(['Report bug', 'Try again']);
     expect(screen.getByRole('button', { name: 'Try again' }).className).toContain('bg-accent');
     expect(screen.getByRole('button', { name: 'Report bug' }).className).toMatch(/(^| )border-edge-strong( |$)/); // outlined (secondary) button — round 2, 2026-09-28
@@ -101,8 +88,7 @@ describe('ErrorState — what the widening adds', () => {
 
 describe('ErrorState — where the buttons sit (G-28)', () => {
   it('puts its actions on the right, never at the bottom left', () => {
-    // Destin, 2026-09-10: "buttons should either be full modal width or on the
-    // righthand side." A filled button at the bottom left reads as stray.
+    // Buttons are full width or on the right; bottom left reads as stray.
     const { container } = render(
       <ErrorState title="Setup didn’t finish" explainer="No network." onRetry={() => {}} onReportBug={() => {}} />,
     );
@@ -122,12 +108,7 @@ describe('ErrorState — where the buttons sit (G-28)', () => {
 });
 
 describe('ErrorState — it IS the notice box (error-notices-1)', () => {
-  // WHY this guard (2026-10-12): ErrorState was a neutral grey box with a red dot
-  // ("Option C") while the design guide made every error the one red-tinted notice
-  // box. The two drifted for weeks because nothing tied them together: new screens
-  // followed the component, not the guide. These pins compare ErrorState with the
-  // shared notice box itself, so the two cannot drift again — change the box and
-  // every error follows; hand-draw a box here and this fails.
+  // ErrorState must be the shared notice box itself; comparing with it stops the two drifting apart.
   const outer = (el: React.ReactElement) => {
     const { container, unmount } = render(el);
     const box = container.firstElementChild as HTMLElement;
@@ -164,9 +145,7 @@ describe('ErrorState — it IS the notice box (error-notices-1)', () => {
   });
 
   it('centres a one-sentence error beside its buttons', () => {
-    // error-notices-1#EN-1 (2026-10-12: "the spacing is very odd"): with the words at the
-    // top edge and the taller button hanging lower, a one-line error looked misaligned.
-    // Only a title + body keeps the buttons level with the title (top-aligned).
+    // A one-line error is centred beside its buttons; only title + body is top-aligned.
     const one = render(<ErrorState message="Could not read the file." onRetry={() => {}} />);
     expect(one.container.querySelector('button')!.parentElement!.parentElement!.className).toContain('items-center');
     one.unmount();
@@ -182,10 +161,7 @@ describe('ErrorState — it IS the notice box (error-notices-1)', () => {
 
 describe('ErrorState — the refusals', () => {
   it('refuses an error with no action, and an error with no text', () => {
-    // These two never render; they exist so `tsc` fails if the type loosens.
-    // An error with no action is a dead end the user cannot act on, and an error
-    // with no text says nothing — both are what docs/error-message-standards.md
-    // exists to prevent.
+    // Never rendered: these exist so `tsc` fails if the type loosens (docs/error-message-standards.md).
     const deadEnd = () => (
       // @ts-expect-error an error with no action is a dead end
       <ErrorState message="Fetch failed" />

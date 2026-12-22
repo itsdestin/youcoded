@@ -1,15 +1,8 @@
-// The phone's first-session screen (Destin, 2026-12-13, on his iPhone: "i want the 'Create your first session' screen
-// to be replaced with basically the sessions tab and a new session box. 'active sessions/previous sessions/etc' can be
-// hidden. the new session box will be stuck open for first session, and 'new session' should instead read 'create your
-// first session' ... the X at the top right of each tab would be unavailable until the first session has been
-// created, since there is no chat to exit back to").
-//
-// WHY z-20: it is the page itself, not a popup over one (z-30 and up is what Escape closes), and only needs to sit over
-// the empty welcome screen it replaces.
-// WHY its own piece, drawn by App over the welcome screen: the phone's Sessions tab is SessionStrip's menu, which only
-// exists once there is a chat to open it from. This draws the same head (the logo, with no ✕ until there is a chat), the same
-// first-level card under the same heading the Sessions tab's new-session card has, and the same tab bar, around the
-// welcome form's own fields (App passes them in), so creating the first session is exactly the welcome form's Create.
+// The phone's first-session screen: the Sessions tab with a stuck-open "Create your
+// first session" card around the welcome form's own fields, so Create is the same.
+// Its own piece (drawn by App over the welcome screen) because the Sessions tab only
+// exists once there is a chat. No ✕ until then: there is no chat to go back to.
+// z-20: it is the page itself (z-30 and up is what Escape closes).
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import React from 'react';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
@@ -17,8 +10,8 @@ import { ThemeWordmark } from '../brand/theme-wordmark';
 import { PhonePlaceFoot, PhonePlaceTop } from './phone-place-nav';
 import { ScreenMark } from '../../shoot-mode';
 
-// "No chat yet": true while the first-session screen is the phone's home. Every phone screen's ✕ ("Back to chat") reads
-// it and is hidden meanwhile, and the Sessions tab then simply shows this screen (App's phone navigator).
+// "No chat yet": every phone screen's ✕ ("Back to chat") hides while true, and the
+// Sessions tab shows this screen instead (App's phone navigator).
 let noChat = false;
 const noChatListeners = new Set<() => void>();
 export function setPhoneNoChatYet(v: boolean): void {
@@ -49,8 +42,8 @@ function PhoneFirstSession({ children, firstEver, settingsBadge, settingsDangerB
   settingsDangerBadge?: boolean;
 }) {
   return (
-    // data-tab-scope + data-tab-push (below): the pull-up tab bar hides the part of the page it rises over (PhoneTabBar
-    // pushParts). Unmarked, the card showed straight through the bar's glass (Destin's iPhone, 2026-12-13).
+    // data-tab-scope + data-tab-push (below): the pull-up tab bar hides the part of the page it rises over
+    // (PhoneTabBar pushParts); unmarked, the card shows through the bar's glass.
     <div data-tab-scope className="phone-page fixed inset-0 z-20 flex flex-col bg-panel" style={{ paddingBottom: 'var(--kb-offset, 0px)' }}>
       <ScreenMark name="welcome/phone-first-session" />
       <WallpaperBackdrop />

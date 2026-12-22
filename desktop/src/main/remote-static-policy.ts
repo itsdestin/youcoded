@@ -1,14 +1,5 @@
-// Static-asset serving policy for remote access (compression + caching).
-//
-// Why this is a separate, dependency-free module: RemoteServer.handleHttpRequest
-// is private and `http` is mocked wholesale in tests/remote-server.test.ts, so
-// the rules below could not be pinned by a test if they lived inline. Same
-// reasoning as remote-static-policy's sibling, remote-unsupported.ts.
-//
-// Measured 2026-07-20 on a real `vite build`: the entry chunk is 2,016 kB and
-// the stylesheet 128 kB — ~2.14 MB on the critical path, previously served
-// uncompressed with no caching headers on EVERY page load. gzip takes that to
-// ~590 kB (3.6x), and immutable caching takes a repeat connect to ~0.
+// Compression and caching policy for remote-access static files. Separate and dependency-free so tests can
+// reach it (RemoteServer's handler is private and `http` is mocked there).
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html',
@@ -44,19 +35,8 @@ export function mimeTypeFor(ext: string): string {
 }
 
 /**
- * Vite emits every hashed bundle into `assets/` with a content hash in the
- * filename (index-CuRzLGx0.js), so the contents can never change under a given
- * URL — those are safe to pin forever.
- *
- * index.html deliberately is NOT immutable: it is the one unhashed entry point, and
- * marking it immutable would strand a client on a stale build permanently with
- * no way to recover short of clearing site data.
- *
- * WHY it is kept a week (2026-10-22 phone speed): asking for it again on every open
- * cost a phone a round trip (~0.5 s) before any code ran. The page itself checks,
- * after loading from that copy, that the computer still serves the same version and
- * reloads once if not (the inline script in index.html), so an update still arrives
- * on the first open after it. A reload asks the computer again regardless.
+ * Hashed files in `assets/` can be pinned forever. index.html must NOT be immutable (a client would be
+ * stranded on a stale build); it is kept a week because its inline script checks the version and reloads.
  */
 export function cacheControlFor(urlPath: string): string {
   const normalized = urlPath.replace(/\\/g, '/');
@@ -64,15 +44,7 @@ export function cacheControlFor(urlPath: string): string {
   return normalized === '/' || normalized === '/index.html' ? 'private, max-age=604800' : 'no-cache';
 }
 
-/**
- * Picks an encoding from the client's Accept-Encoding.
- *
- * Brotli is preferred (meaningfully smaller than gzip on JS), and its cost is
- * acceptable only because callers cache the compressed bytes — assets are
- * immutable, so each file is compressed at most once per encoding per process.
- * Compressing a 2 MB chunk at brotli's default quality (11) on every request
- * would be far slower than the transfer it saves.
- */
+/** Brotli first. Its cost is acceptable only because callers cache the compressed bytes. */
 export function negotiateEncoding(acceptEncoding: string | undefined): ContentEncoding {
   const accepted = (acceptEncoding || '').toLowerCase();
   if (accepted.includes('br')) return 'br';

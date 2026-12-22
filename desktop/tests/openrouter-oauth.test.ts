@@ -1,8 +1,6 @@
-// Sign in with OpenRouter (connection-trust design §3.5). Pins the round-trip:
-// the browser link carries an S256 challenge over the verifier actually sent at
-// exchange, a callback on any path but the round's own is ignored, the key goes
-// through acceptKey (check, then save) and never into the status, and Cancel /
-// timeout close the listener.
+// Sign in with OpenRouter: the link carries an S256 challenge over the verifier sent at exchange, a
+// callback on any path but the round's own is ignored, the key is checked then saved and never put
+// in the status, and Cancel / timeout close the listener.
 import { describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { OpenRouterSignIn, type CallbackHandler, type CallbackResponse } from '../src/main/providers/openrouter-oauth';
@@ -85,8 +83,8 @@ describe('OpenRouterSignIn', () => {
     }
   });
 
-  // WHY (Destin, final review Q-12): on the phone the browser must hand the person back to YouCoded when it is done,
-  // exactly once, and never for a stray request, a cancel or a timeout.
+  // On a phone the browser hands the person back to YouCoded exactly once, and never for a stray
+  // request, a cancel or a timeout.
   it('tells the app to come back once when the browser finishes, signed in or not', async () => {
     const ok = harness();
     await ok.s.signIn();

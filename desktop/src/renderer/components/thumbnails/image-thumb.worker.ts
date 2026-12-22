@@ -1,22 +1,13 @@
-// Shrinks one picture into a small preview, off the page's thread (image-thumbs.ts sends the work here).
-//
-// WHY (2026-12-21, owner report: "opening the session files pane with a lot of image files" freezes the app): every
-// preview card read the WHOLE picture as base64 text, turned it back into bytes with a character loop on the page's
-// thread, and the browser then decoded and drew a full-size screenshot (often 4-20 MB) into a small card, for every
-// card at once. Here the decode and the shrink happen in a worker; the page only receives a small WebP.
-//
-// Looks the same as before:
-//   - SIZE: cards crop to fill (object-cover) and can stretch to ~400 px wide on a high-density screen, so the SHORTER
-//     edge is kept at SHORT_EDGE (cropping keeps the full height or width of that edge) and the longer one capped at
-//     LONG_EDGE_CAP. A picture already smaller is never enlarged.
-//   - ORIENTATION: photos are turned upright from their camera tag, as <img> does (explicit: some WebViews default off).
-//   - TRANSPARENCY: WebP keeps it.
-//   - MOTION: an animated WebP or PNG (and every GIF, decided by the loader) is passed through as it is, so it still moves.
+// Shrinks one picture into a small WebP off the page's thread (sent by image-thumbs.ts).
+//  - SIZE: cards crop to fill, so the SHORTER edge is kept at SHORT_EDGE, the longer capped;
+//    never enlarged.
+//  - ORIENTATION: from the camera tag, explicitly (some WebViews default off).
+//  - MOTION: animated WebP/PNG (and every GIF, per the loader) pass through unchanged.
 import { isAnimated, previewScale } from './thumb-shape';
 
 export interface ThumbRequest {
   id: number;
-  /** Raw bytes (desktop) or base64 text (a phone over remote access, whose bridge carries JSON only). */
+  /** Raw bytes (desktop) or base64 (a phone, whose bridge carries only JSON). */
   bytes?: ArrayBuffer;
   base64?: string;
   mime: string;
@@ -25,7 +16,7 @@ export interface ThumbRequest {
 }
 export type ThumbReply = { id: number; ok: true; blob: Blob } | { id: number; ok: false; error: string };
 
-/** A picture within the size limits and this light is shown as it is: no re-encode, exact original. */
+/** A picture this small is shown as is, with no re-encode. */
 const KEEP_ORIGINAL_BYTES = 256 * 1024;
 
 const scope = globalThis as unknown as {
@@ -60,7 +51,7 @@ scope.onmessage = async ({ data: req }) => {
     const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 });
     scope.postMessage({ id: req.id, ok: true, blob });
   } catch (e: any) {
-    // The loader then builds the picture on the page as before, so a format this worker cannot decode still shows.
+    // The loader then builds the picture on the page, so an unsupported format still shows.
     scope.postMessage({ id: req.id, ok: false, error: String(e?.message ?? e) });
   }
 };

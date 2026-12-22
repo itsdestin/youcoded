@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-//
-// SessionDrawer's preview header calls this hook UNCONDITIONALLY (rules of
-// hooks — it sits above an early return), passing `[]` whenever nothing is
-// previewed. Before the 2026-08-26 fix that still round-tripped
-// `chatsearch.resolve([])` on every idle drawer render; this pins that an
-// empty id list makes zero calls, with the non-empty case as the positive
-// control so the bail can't be mistaken for the hook just not calling out at all.
+// SessionDrawer calls this hook unconditionally with `[]` when nothing is previewed, so an empty list
+// must make no call; the non-empty case is the control.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, waitFor, cleanup } from '@testing-library/react';
 import { useResolvedConversations } from './useResolvedConversations';

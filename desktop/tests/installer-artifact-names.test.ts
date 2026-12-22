@@ -6,18 +6,10 @@ import { parse as parseYaml } from 'yaml';
 import { findCachedDownload, deriveDownloadFilename } from '../src/main/update-installer';
 import { readSource } from './helpers/guard-scope';
 
-// WHY this file exists: the installer names in electron-builder.yml are read by
-// three things that never import the config — the in-app updater's "already
-// downloaded?" lookup, its per-platform extension check, and the website's
-// download buttons (docs/index.html). A rename that breaks any of them ships
-// silently: the build is green and users just re-download, or get no button.
-// So each test expands the REAL pattern from the config and feeds the result to
-// the same checks those readers apply.
+// electron-builder.yml's installer names are matched by the updater's downloaded-file lookup and extension check and by
+// the website's download buttons; a rename breaks them silently. Each test expands the REAL pattern.
 
-// WHY a real parser: the hand-rolled line scanner returned null for every key on a
-// CRLF checkout and made two "must be absent" cases pass for the wrong reason
-// (Windows CI, 2026-09-16 review). electron-builder reads this file with a YAML
-// parser; so does this test now.
+// A real YAML parser, as electron-builder uses: a line scanner returned null on CRLF and passed "must be absent" cases.
 const CONFIG: Record<string, any> = parseYaml(readSource(path.join(__dirname, '..', 'electron-builder.yml')));
 function sectionValue(section: string, key: string): string | null {
   const v = CONFIG?.[section]?.[key];

@@ -1,7 +1,5 @@
-// Pins the placeholder-name predicate. The resumed-session title bug existed
-// because 'Resuming…' was a bare string literal in App.tsx that the main
-// process had never heard of — so hasTitle mistook it for a real title and
-// blocked auto-title generation forever. One definition, tested, is the fix.
+// The placeholder-name predicate: an unknown placeholder such as 'Resuming…' counts as a real title and
+// blocks auto-title for good, so there is one definition.
 import { describe, it, expect } from 'vitest';
 import {
   RESUMING_NATIVE,

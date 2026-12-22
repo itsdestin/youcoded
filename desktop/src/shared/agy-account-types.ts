@@ -1,4 +1,4 @@
-// What the app knows about this computer's Antigravity sign-in (main/agy/account.ts). No token, email or plan is ever in it: Antigravity
+// What the app knows about this computer's Antigravity sign-in. No token, email or plan is ever in it: Antigravity
 // owns its sign-in, and YouCoded only learns "yes", "no" or "cannot tell" from Antigravity's own answers.
 export interface AgyAccountStatus {
   /** `signed-out` ONLY after Antigravity itself answered "Authentication required"; `unknown` = nothing observed, and never blocks anything. */
@@ -11,7 +11,6 @@ export interface AgyAccountStatus {
   signInFailed?: string;
   /** This is a test copy of the app, which must not change the computer's sign-in: signing in and out are refused. */
   testCopy?: true;
-  /** Only with `not-installed`: YouCoded can install Antigravity itself on this computer (main/agy/install.ts inAppInstallHere: Linux, macOS and Windows);
-   *  without it, Google's install page is linked. */
+  /** Only with `not-installed`: YouCoded can install Antigravity itself on this computer; without it, Google's install page is linked. */
   installHere?: true;
 }

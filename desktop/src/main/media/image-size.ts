@@ -1,6 +1,4 @@
-// Width/height/mime from the first bytes of a returned picture (PNG, JPEG, WebP).
-// WHY: the chat reserves the picture's height before it loads (performance rule 12), so every
-// result must carry real dimensions; reading the header avoids decoding the image and never blocks.
+// Dimensions and mime from a picture's header (PNG, JPEG, WebP): the chat reserves height before load, without decoding.
 export interface ImageInfo { mime: string; width: number; height: number }
 
 const MAX_EDGE = 16384;
@@ -9,12 +7,12 @@ const SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb,
 export function readImageInfo(b: Uint8Array): ImageInfo | null {
   const buf = Buffer.from(b.buffer, b.byteOffset, b.byteLength);
   const ok = (mime: string, width: number, height: number): ImageInfo | null =>
-    // WHY the 16384 cap: a lying header must not reserve an absurd box in the chat.
+    // Capped: a lying header must not reserve an absurd box.
     width > 0 && height > 0 && width <= MAX_EDGE && height <= MAX_EDGE ? { mime, width, height } : null;
 
-  // PNG: 8-byte signature, then IHDR with big-endian width/height at 16 and 20.
+  // PNG: signature, then IHDR width/height at 16 and 20.
   if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a) {
-    // IHDR must be the first chunk (PNG spec); anything else is not a picture we trust.
+    // IHDR must be first.
     if (buf.toString('ascii', 12, 16) !== 'IHDR') return null;
     return ok('image/png', buf.readUInt32BE(16), buf.readUInt32BE(20));
   }
@@ -36,7 +34,7 @@ export function readImageInfo(b: Uint8Array): ImageInfo | null {
     }
     return null;
   }
-  // WebP: RIFF....WEBP then one of three chunk layouts.
+  // WebP: three chunk layouts.
   if (buf.length >= 30 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
     const kind = buf.toString('ascii', 12, 16);
     if (kind === 'VP8X') return ok('image/webp', 1 + buf.readUIntLE(24, 3), 1 + buf.readUIntLE(27, 3));

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Stands in for `agy` on PATH and passes everything through to the real one, writing down the ACP conversation.
-// WHY a separate program and not a hook inside the app: the app must run exactly the code it ships; it cannot tell this from `agy`.
-// Started by the small `agy` script run.mjs writes: record.mjs <real agy> <recordings folder> <agy arguments…>
-// Each `agy acp` gets one file, in the shape of tests/fixtures/agy/*.jsonl: {t, dir: in|out|err|exit, msg}. `in` = agy said it.
-// The name starts with the time, so `ls` lists them in the order they started; `<name>.pid` holds the REAL agy's pid (the kill test).
+// Stands in for `agy` on PATH, passing through to the real one and recording the ACP conversation,
+// so the app runs exactly its shipped code.
+// record.mjs <real agy> <recordings folder> <agy args…>
+// One {t, dir: in|out|err|exit, msg} file per `agy acp` (`in` = agy said it), named by start time;
+// <name>.pid holds the real agy's pid.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

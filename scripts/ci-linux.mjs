@@ -187,10 +187,7 @@ async function nativeMetadata(format, installer, payload, directory, expected) {
     scripts = ['postinst', 'postrm'].map(key => fs.readFileSync(path.join(metadata, key), 'utf8')).join('\n');
     for (const key of ['postinst', 'postrm']) await run('bash', ['-n', path.join(metadata, key)]);
   } else {
-    // WHY rpm2cpio (corrected 2026-11-11, card #247): ubuntu-26.04 ships rpm 6, which builds the new "v6" rpm. Its
-    // inner file list is packed in a form (cpio magic 07070X) that bsdtar cannot read, even bsdtar 3.8.5: it says
-    // "Unrecognized archive format". The rpm is not broken: rpm's own rpm2cpio (the `rpm` package installed beside it)
-    // turns it into a plain cpio stream that bsdtar reads, and dnf/zypper install it on old and new systems alike.
+    // rpm 6 builds v6 rpms that bsdtar cannot list; rpm2cpio turns them into cpio it can read.
     if (format === 'rpm') await run('bash', ['-c', 'set -o pipefail; rpm2cpio "$1" | bsdtar -xpf - -C "$2"', 'rpm-unpack', installer, payload]);
     else await run('bsdtar', ['-xpf', installer, '-C', payload]);
     if (format === 'rpm') {
@@ -243,10 +240,7 @@ export async function extractSquashfs(installer, destination, offset) {
   await run('timeout', ['120s', 'unsquashfs', '-no-progress', '-o', String(offset), '-d', destination, installer]);
 }
 export async function appImagePayload(installer, payload, post, directory, expected) {
-  // WHY: the checksummed FUSE2 runtime's --appimage-extract recreates every
-  // directory as 0700, discarding the stored 0755/0750 modes. Read its filesystem
-  // offset only, then preserve the actual stored modes with unsquashfs. Never
-  // normalize or exempt directory permissions, and never launch AppRun/Electron.
+  // --appimage-extract loses directory modes, so read the offset and use unsquashfs. Never exempt modes.
   const offset = (await run('timeout', ['120s', installer, '--appimage-offset'], payload)).toString().trim();
   assert.match(offset, /^[1-9][0-9]*$/, 'AppImage runtime did not return a filesystem offset');
   const app = path.join(payload, 'squashfs-root');

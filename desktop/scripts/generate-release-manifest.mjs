@@ -1,20 +1,7 @@
-// generate-release-manifest.mjs — build + sign the release manifest the in-app
-// updater verifies (2026-09-10 security review, #7).
-//
-// Produces two files next to the installers:
-//   youcoded-release.json      { version, assets: [{ name, sha256, size }] }
-//   youcoded-release.json.sig  detached ed25519 signature of that file's bytes
-//
-// The desktop app embeds the matching PUBLIC key and, before running any
-// downloaded installer, checks this signature, then each installer's SHA-256 and
-// size, then that the version matches the tag and is newer than what's running.
-//
-// CLI (run by the release workflow's sign-manifest step):
+// Builds and signs youcoded-release.json (+ .sig), which the in-app updater verifies before it runs
+// an installer: signature, then each SHA-256 and size, then a newer version.
 //   node scripts/generate-release-manifest.mjs --dir <assets> --version <v> [--key <pemfile>]
-// The private key is read from --key, or the UPDATE_SIGNING_KEY env var (PEM).
-//
-// The build/sign functions are exported so a test can round-trip them against the
-// app's verifier (tests/release-manifest-roundtrip.test.ts).
+// Key from --key or UPDATE_SIGNING_KEY. Pinned by tests/release-manifest-roundtrip.test.ts.
 
 import fs from 'fs';
 import path from 'path';
@@ -106,11 +93,7 @@ function main(argv) {
   const manifest = buildManifest(dir, version);
   const bytes = serializeManifest(manifest);
   const sig = signManifest(bytes, privateKeyPem);
-  // WHY --verify-with (2026-09-11): a WRONG private key signs just as happily as
-  // the right one; only the public key built into the app can tell them apart,
-  // and without this check the first sign of a bad UPDATE_SIGNING_KEY secret
-  // would be every user's Update button refusing the release. Nothing is
-  // written unless the signature verifies.
+  // A wrong key signs happily; only the app's public key can tell. Nothing is written unless it verifies.
   if (args['verify-with']) {
     const publicKeyPem = publicKeyPemFrom(fs.readFileSync(args['verify-with'], 'utf8'));
     if (!signatureMatches(bytes, sig, publicKeyPem)) {
@@ -126,11 +109,7 @@ function main(argv) {
   for (const a of manifest.assets) console.log(`  ${a.name}  ${a.size} bytes  ${a.sha256}`);
 }
 
-// Run as a CLI only when invoked directly (not when imported by a test).
-// WHY pathToFileURL (2026-09-11): hand-built `file://` + a path is only right on
-// Unix. On Windows `process.argv[1]` is `D:\a\...`, whose real URL is
-// `file:///D:/a/...`, so the comparison failed, the CLI silently did nothing, and
-// the test that runs it went red on the Windows build leg.
+// pathToFileURL: a hand-built file:// string never matches on Windows.
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2));
 }

@@ -1,13 +1,5 @@
-// The visible half of the /clear fix. Entries above a `clear` marker must render
-// faded and archived, exactly as entries above a `compact` marker already did —
-// keeping the timeline is pointless if nothing signals those messages are out of
-// the model's context.
-//
-// This imports the SAME function ChatView renders with. An earlier draft of this
-// test re-implemented the loop locally and passed against its own copy; that is
-// the trap this branch has already hit three times (a stored-but-never-compared
-// key, an exported-but-never-called monotonic, a five-green-test helper nothing
-// invoked), so the logic lives in a module both sides import.
+// Entries above a `clear` marker render faded and archived, like those above `compact`, so it shows they are
+// out of context. Imports the same function ChatView renders with.
 import { describe, it, expect } from 'vitest';
 import { findArchiveBoundary, archivedTooltip } from '../src/renderer/state/archive-boundary';
 import type { TimelineEntry } from '../src/renderer/state/chat-types';

@@ -1,41 +1,9 @@
-// The docx/xlsx pending-mutation queue's main-process half (T9b, design
-// docs/archive/specs/2026-09-26-doc-comments-build-design.md §9.2) — started
-// for every Claude Code session (it's harmless, cheap idle-refcount overhead
-// for a session whose assistant never touches a Word/Excel comment) and
-// stopped when the session ends. WHY wired via listeners rather than inside
-// session-manager.ts's own createSession/destroySession (where the doc-
-// comments MCP server's DEPLOYMENT itself lives, since that affects the
-// spawned CLI args directly): session-manager.test.ts constructs a bare
-// `SessionManager` with no listeners attached and reuses a single shared
-// `os.tmpdir()` as `cwd` across dozens of tests — starting a real chokidar
-// watcher on that shared directory from inside createSession would leak a
-// live filesystem watch into every one of those tests. Wiring it as a
-// listener instead (called from ipc-handlers.ts's registerIpcHandlers, which
-// is where this used to live inline before being extracted here to keep that
-// file under its own line budget) means it only ever runs where a real (or
-// sufficiently real) SessionManager actually emits these events.
+// Starts and stops the Word/Excel request queue with each Claude Code chat. Done with listeners, not in
+// SessionManager, so SessionManager tests (which share os.tmpdir() as cwd) start no real watcher.
 //
-// `docCommentsQueueCwds` tracks each session's own cwd from creation through
-// exit: `destroySession`'s multiple emit sites don't consistently leave
-// `getSession(id)` answerable by the time 'session-exit' fires (some already
-// delete the entry first), so this listener keeps its own record rather than
-// depending on that.
-//
-// WHY `doc-comments-mcp-attached`, not `session-created` (adversarial review
-// 2026-09-27, finding #1): the queue needs this session's own request-
-// authentication token, minted only on a SUCCESSFUL doc-comments MCP deploy —
-// `session-created` fires for every session regardless of whether that
-// deploy succeeded, and carries no token at all (a PRIVATE event
-// specifically so the token/server id never reach the renderer-facing
-// `SESSION_CREATED` broadcast — see session-manager.ts's own emit-site
-// comment). A session whose deploy failed simply never gets a queue, which
-// is correct: nothing legitimate could ever submit a request for it anyway.
-//
-// `docCommentsDeployDirs` is finding #3 (T9c/T20 adversarial review): this
-// session's own deploy directory (config + token) is deleted wholesale on
-// session-exit; a crash/kill that skips this is swept on the next deploy in
-// a fresh process instead (claude-code-doc-comments-mcp.ts's own
-// sweepStaleDeploysOnce).
+// It hangs off `doc-comments-mcp-attached`, not `session-created`: only that private event carries the
+// chat's secret token, and only after a successful deploy. Each chat's cwd and deploy folder are
+// remembered here because `session-exit` can fire after getSession(id) is already empty.
 import fs from 'fs';
 import type { SessionManager } from '../session-manager';
 import { log } from '../logger';

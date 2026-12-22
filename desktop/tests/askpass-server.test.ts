@@ -1,11 +1,6 @@
-// askpass-server.test.ts — design §9: a REAL unix socket in a temp dir,
-// with `verify()` injected (so this exercises AskpassServer's OWN protocol
-// logic — the 5-step handshake, byte cap, attempt counting, deliver/
-// refuse/withdraw — independent of real /proc state or a real sudo).
-// `resolvePeerPid` is left at its REAL implementation: the test client and
-// this server run in the SAME process, so the kernel's own SO_PEERCRED
-// genuinely reports `process.pid` for every connection here, which is also
-// what proves the startup self-test (peer-cred.ts's `selfTest`) for real.
+// AskpassServer's own protocol (handshake, byte cap, attempts, deliver/refuse/withdraw) on a real unix
+// socket with `verify()` injected. resolvePeerPid stays real: client and server are one process, which also
+// exercises peer-cred's selfTest.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -18,14 +13,8 @@ import { RunningCalls } from '../src/main/harness/askpass/running-calls';
 import type { ProcReader, ProcStat, PidHandle } from '../src/main/harness/askpass/proc-info';
 import type { VerifyResult } from '../src/main/harness/askpass/verify';
 
-/** Only the three methods AskpassServer's own post-harden re-check calls
- *  directly (startTime, tracerPid, environ) matter here — `verify()` itself
- *  is injected per test, so this reader never feeds the identity chain.
- *  Every connection in this file is this SAME test process talking to
- *  itself, so there's only ever one real pid in play; the fake ignores
- *  which pid it's asked about and answers "still the same untraced,
- *  now-hardened process" unconditionally, which is exactly the state a
- *  real hardened helper would be in when everything is healthy. */
+/** Only what the post-harden re-check calls (startTime, tracerPid, environ) matters: always "the same
+ *  untraced, hardened process". */
 function makeHealthyReader(): ProcReader {
   const FIXED_START_TIME = 4242;
   return {
@@ -47,11 +36,8 @@ interface TrackedPin {
   closed: boolean;
 }
 
-/** Wraps a reader so every `pidfdOpen` call returns a real, trackable
- *  handle instead of null — the fake readers elsewhere in this file never
- *  return one, which means the server's own pin-holding logic (kept open
- *  through the harden round-trip, closed only by deliver/refuse/withdraw)
- *  is otherwise completely untested from this side. */
+/** Makes `pidfdOpen` return trackable handles, to check the pin is held through the harden round-trip and
+ *  closed by deliver/refuse/withdraw. */
 function withTrackablePins(base: ProcReader): { reader: ProcReader; pins: TrackedPin[] } {
   const pins: TrackedPin[] = [];
   const reader: ProcReader = {
@@ -196,10 +182,7 @@ function waitForAsk(server: AskpassServer): Promise<AskpassAskEvent> {
   return new Promise((resolve) => server.once('ask', resolve));
 }
 
-/** Runs steps 1–4 of the real protocol (handshake, verify, harden
- *  round-trip) and returns once the server has emitted 'ask' — i.e. right
- *  where a test wants to take over and call deliver()/refuse(), or close
- *  the client to exercise withdrawal. */
+/** Runs the protocol up to the 'ask' event, where a test takes over. */
 async function driveToAsk(server: AskpassServer, socketPath: string): Promise<{ client: TestClient; ask: AskpassAskEvent }> {
   const client = new TestClient(socketPath);
   await client.connect();
@@ -222,13 +205,7 @@ const OK_VERIFY_RESULT = (overrides?: Partial<Extract<VerifyResult, { ok: true }
   ...overrides,
 });
 
-// WHY these platform skips: the admin-password feature only ever starts on
-// Linux (admin-password-startup.ts — macOS stays off, Windows has no sudo).
-// The suites below drive a REAL Unix-socket server, the real /bin/sh wrapper
-// or POSIX exec bits; on Windows the socket listen is refused (EACCES) and the
-// helper waits out the 30 s timeout, and on macOS the kernel peer-pid self-test
-// and the OS-injected __CF_USER_TEXT_ENCODING variable make them fail for
-// reasons no user can reach. Suites that hold on every platform still run.
+// Platform skips: the feature starts only on Linux (see askpass-helper.test.ts).
 const NOT_LINUX = process.platform !== 'linux';
 
 describe.skipIf(NOT_LINUX)('AskpassServer: happy path', () => {
@@ -455,7 +432,7 @@ describe.skipIf(NOT_LINUX)('AskpassServer: the helper pin stays open through the
     runningCalls.register(222, 1, { sessionId: 'sess-1', toolCallId: 'tool-1' });
     setVerifyResult(OK_VERIFY_RESULT());
 
-    const { client, ask } = await driveToAsk(server, server.socketPath!);
+    const { client } = await driveToAsk(server, server.socketPath!);
     const withdrawnPromise = new Promise<string>((resolve) => server.once('withdrawn', resolve));
     client.destroy();
     await withdrawnPromise;
@@ -597,22 +574,13 @@ describe('AskpassServer: startup self-test (real, on Linux)', () => {
   });
 });
 
-// Coordinator, 2026-09-26: a crashed app, or a test that started a real
-// AskpassServer and never stopped it, left askpass-<pid>.sock files behind
-// with no owning process — 11 of them were found in Destin's real
-// $XDG_RUNTIME_DIR/youcoded/. start() now sweeps its own directory for
-// exactly that shape on every startup. This test runs the sweep ONLY
-// against `makeTempDir()`'s own temp dir (never the real default socket
-// dir), which is also what keeps it from ever touching a live dev
-// instance's real socket file.
+// A crashed app or test leaves askpass-<pid>.sock files behind; start() sweeps them. Run only against a
+// temp dir, never the real socket dir.
 describe.skipIf(NOT_LINUX)('AskpassServer: start() sweeps dead askpass-<pid>.sock files from its own directory', () => {
   it('removes a dead pid\'s socket file, keeps a live pid\'s and an unrelated file untouched', async () => {
     const dir = makeTempDir();
 
-    // A genuinely dead pid: spawn a trivial child and wait for it to exit —
-    // its pid number is then guaranteed to belong to no running process
-    // (modulo the same pid-reuse race every other pid check in this feature
-    // accepts as a residual risk, documented at the top of askpass-server.ts).
+    // A genuinely dead pid: a child that has exited.
     const deadChild = spawn(process.execPath, ['-e', '']);
     const deadPid: number = await new Promise((resolve, reject) => {
       deadChild.once('spawn', () => {
@@ -666,15 +634,8 @@ describe.skipIf(NOT_LINUX)('AskpassServer: start() sweeps dead askpass-<pid>.soc
   });
 });
 
-// Guard, coordinator 2026-09-26: the source of the 11 leaked sockets was
-// test code constructing a real AskpassServer against the real default
-// dir. sweepDeadSockets() above is the last line of defense; this is the
-// first — a cross-file discipline check no type or runtime assertion can
-// express, since it has to look at every OTHER test file's source text.
-// Isolation is either direct (`socketDirOverride`) or, for a test that
-// triggers the real production wiring indirectly (no handle to the
-// internally-constructed server to pass an option to), redirecting
-// `XDG_RUNTIME_DIR` before the call.
+// Cross-file guard: no test may construct an AskpassServer against the real socket dir (that leaks socket
+// files). Isolate with socketDirOverride, or XDG_RUNTIME_DIR for the production wiring.
 describe('AskpassServer: no test file constructs one without isolating its socket dir', () => {
   it('every "new AskpassServer(" in tests/ shares its file with socketDirOverride or an XDG_RUNTIME_DIR override', () => {
     const testsDir = path.resolve(__dirname);
@@ -699,8 +660,8 @@ describe('AskpassServer: no test file constructs one without isolating its socke
   });
 });
 
-// 2026-10-22: every native session's Bash env carries one askpass socket path for
-// the whole run; a deleted file is re-created as sessions start (socket-repair.ts).
+// Every native session's Bash env carries one socket path for the whole run, so a deleted file is re-created
+// (socket-repair.ts).
 describe.skipIf(NOT_LINUX)('AskpassServer.ensureListening', () => {
   it('re-creates a deleted socket file that clients can reach again', async () => {
     const { server } = await startTestServer();

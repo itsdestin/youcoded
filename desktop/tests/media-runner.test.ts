@@ -846,10 +846,7 @@ describe('making a sound', () => {
   });
 });
 
-// Card 267: "an automatic test spends fake money in a chat, restarts, and checks the total and the limit card."
-// WHY here and not only in media-ledger.test.ts: the ledger tests restart the ledger alone; this one restarts the
-// whole stack a chat touches (ledger, ask book, runner) over one real ledger file, and checks what he would SEE —
-// the limit card — not just a number.
+// Restarts the whole stack (ledger, ask book, runner) over one real ledger file and checks the limit card shows.
 describe('the spending limit holds across closing and reopening the app', () => {
   const DEAD_PID = 2_000_001;
   const ledgerFile = () => path.join(home, '.youcoded', 'media-spend.json');

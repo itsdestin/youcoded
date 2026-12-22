@@ -80,10 +80,8 @@ describe('private request diagnostics', () => {
 
   it('drops a scan that did not walk every item instead of reporting differing requests as identical', async () => {
     const rows: any[] = [];
-    // A scanner that reads the top level faithfully but silently loses the LAST array
-    // item and says so. Real bodies cannot provoke this (valid JSON always walks), so a
-    // stub is the only way to hand dispatch the shortfall the buffer sizing used to
-    // paper over with zero blocks — two DIFFERENT requests comparing equal.
+    // Valid JSON always walks, so only a stub can make the scanner drop the last array item; a short
+    // fingerprint would make two different requests compare equal.
     const scan = (items: string[]) => ((text: string, array = false) => array
       ? { entries: items.slice(0, -1).map((v, i) => [String(i), v] as [string, string]), complete: false }
       : { entries: [['input', `[${items.join(',')}]`], ['model', '"gpt-5"']] as Array<[string, string]>, complete: true });

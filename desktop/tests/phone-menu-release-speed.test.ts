@@ -1,5 +1,5 @@
-// WHY: on an iPhone the swipe that closes the phone menu "bounced back open" half the time (Destin, 2026-12-10).
-// The release speed was read off the last two finger positions only, and an iPhone often reports a last, still one.
+// The swipe closing the phone menu must not bounce back: an iPhone often reports a last, still finger
+// position, so speed cannot come from the last two only.
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -26,7 +26,7 @@ describe('phone menu swipe: speed at release', () => {
   });
 });
 
-// The phone menu's slide hint (Destin, 2026-12-14: "sliding the menu open/closed feels a bit stuttery").
+// The phone menu's slide hint.
 describe('the phone menu slide hint', () => {
   const panel = fs.readFileSync(path.join(__dirname, '../src/renderer/components/header/phone-session-menu.tsx'), 'utf8');
   it('tells the browser the panel will move only while it slides', () => {

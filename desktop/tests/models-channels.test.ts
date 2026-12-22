@@ -1,8 +1,6 @@
-// The providers, ChatGPT / OpenRouter / Claude Code sign-in, search keys, local engine and model-manager
-// channels that moved into the channel table (one-core R3-6). channel-table-families.test.ts proves every entry
-// runs ONE handler for both doors and that no hand-written copy is left. This file pins what that cannot see:
-// what a phone may still do, the two sign-ins a phone is refused, that no key is ever in an answer, the answers
-// a phone gets before the runtime exists, and the one place the doors differ (run-in-terminal).
+// Provider, sign-in, search-key, engine and model channels in the channel table. channel-table-families.test.ts covers
+// one handler per entry; this pins what a phone may do or is refused, that no key is ever in an answer, the
+// pre-runtime answers, and run-in-terminal where the doors differ.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
@@ -10,7 +8,7 @@ import { bindSessionOps } from '../src/main/ipc/session';
 
 const FAMILY = /^(models|engine|provider|search|chatgpt|openrouter|claude-code|endpoints):/;
 // Pushes are never entries.
-const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.ENGINE_MODELS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
+const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
 const desktopCtx = (runtime: any, extra: any = {}): any => ({ door: 'desktop', runtime, broadcast: () => {}, windowId: 1, ...extra });
 const phoneCtx = (runtime: any, extra: any = {}): any => ({ door: 'remote', runtime, broadcast: () => {}, clientId: 'phone-a', ...extra });
 const call = (name: string, payload: unknown, ctx: any) => findChannel(name)!.handler(payload, ctx);
@@ -21,8 +19,8 @@ afterEach(() => { bindSessionOps(null); vi.restoreAllMocks(); });
 describe('what is in the table and who may call it', () => {
   it('every request name in the contract for these families has an entry; the pushes have none', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
-    const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && v !== IPC.ENGINE_MODELS_CHANGED);
-    // 17 models (13 + 4 folder channels, card #333) + 9 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
+    const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
+    // 17 models + 9 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
     // a new one must be decided here.
     expect(names.length).toBe(52);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
@@ -36,7 +34,7 @@ describe('what is in the table and who may call it', () => {
     expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in', 'provider:agy-skills-status']);
     // Slice 4: the Antigravity skills status describes THIS computer's agy; a phone is answered null ("nothing to show"), never an error.
     expect(await serve('provider:agy-skills-status', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
-    // Asking for newer Antigravity limits is open to a phone (Destin, Q-phone-status 2026-12-18, "both"): it reads, as the computer's card does.
+    // Asking for newer Antigravity limits only reads, so a phone may.
     const usage = { fiveHour: { usedPercent: 12 } };
     const refreshUsage = vi.fn(async () => usage);
     expect(await serve('provider:agy-refresh-usage', undefined, phoneCtx({ agy: { refreshUsage } }))).toEqual({ reply: true, payload: usage });

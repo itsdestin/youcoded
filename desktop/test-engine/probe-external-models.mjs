@@ -1,16 +1,8 @@
 #!/usr/bin/env node
-// Probe: models that live OUTSIDE --models-dir (card #333, external drives). The app serves them by
-// writing one preset section per model — `[id]` + `model = <absolute path>` (+ `mmproj = <path>` for
-// a vision model) — instead of copying anything into the models dir. model-folders.ts and
-// model-presets.ts assume exactly what this asserts against the pinned binary:
-//   1. a `model =` path works at any depth and with spaces in the path, and the model is listed
-//      with source 'preset' and its child command line carrying `--model <path>`;
-//   2. a path that does NOT exist is not fatal at startup (an unplugged drive must not stop the engine);
-//   3. `mmproj = <path>` becomes `--mmproj <path>` and the model reports image input — only run
-//      when test-engine/cache/ also holds an `mmproj*.gguf` (optional: --mmproj <file> overrides).
-// Cheap: GET /models shows each model's command line WITHOUT loading it.
-// Usage: node test-engine/probe-external-models.mjs --binary <llama-server>
-//        (a small .gguf — or a symlink to one — in test-engine/cache/ first)
+// Probe: models outside --models-dir via preset `model =` paths (model-folders.ts, model-presets.ts):
+// spaces and depth work, a missing path is not fatal, `mmproj =` gives image input.
+//   node test-engine/probe-external-models.mjs --binary <llama-server> [--mmproj <file>]
+//   (needs a small .gguf in test-engine/cache/)
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';

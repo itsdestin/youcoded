@@ -1,18 +1,15 @@
 import { useEffect, useState } from 'react';
 
 /**
- * Saved Fast + Effort values for the status-bar chips. `read` stays false until a real answer has arrived,
- * so the chips can stay hidden instead of showing "auto / off" as if the user had chosen that
- * (card #134 round 4, Destin Q-1). A failed or non-object answer (including a phone's "not available here")
- * leaves `read` as it was: hidden if never read, last real values if read before. No error is shown.
- * Re-reads whenever `reloadKey` changes (the model picker closing).
- */
+* Saved Fast and Effort for the status chips. `read` stays false until a real answer, so chips hide instead of showing
+* defaults as a choice; a failed answer keeps what is there. Re-reads when `reloadKey` changes.
+*/
 export function useModelModes(reloadKey: unknown) {
   const [fast, setFast] = useState(false);
   const [effort, setEffort] = useState('auto');
   const [read, setRead] = useState(false);
   useEffect(() => {
-    const api = (window.claude as any)?.modes;
+    const api = window.claude?.modes;
     if (!api) return;
     let cancelled = false;
     Promise.resolve(api.get()).then((m: { fast?: boolean; effort?: string }) => {

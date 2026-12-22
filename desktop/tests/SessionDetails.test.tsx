@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// desktop/tests/SessionDetails.test.tsx
-//
-// Session details' "In your lists" card (close-session-2#CS2-2 "lists", #CS2-5 "follow" +
-// "also add the complete toggle here"): Pin to top and Mark complete sit together under their
-// own label — not in an unlabelled card that read as part of "Tags" — and Mark complete is
-// offered on every Session details surface, not only the close prompt.
+// Session details' "In your lists" card: Pin to top and Mark complete together under their own label, and
+// Mark complete on every Session details surface.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -42,7 +38,6 @@ describe('Session details — "In your lists"', () => {
     fireEvent.click(sw);
     expect(onComplete).toHaveBeenCalledWith(false);
     expect(onPin).not.toHaveBeenCalled();
-    // Destin's wording for both popups (close-session-3#CS3-3; Pin to top says "resumable" since final-review#Q-3).
     expect(screen.getByText('Hides this session from your resumable sessions list')).toBeInTheDocument();
     expect(screen.getByText('Keeps this session at the top of your resumable sessions list')).toBeInTheDocument();
   });

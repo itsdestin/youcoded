@@ -1,20 +1,9 @@
-// The Browser's ask card, drawn in the chat under the latest message while the
-// assistant waits on the person (spec §1 "Asking first", "The assistant needs
-// you"). ONE card for both session kinds: the asks are the Browser's own rules,
-// not the session's permission system (design review 1 #1).
+// The Browser's ask card, under the latest message while the assistant waits on the person. One card for
+// both session kinds: the asks are the Browser's own rules, not the session's permission system.
 //
-// Kinds: site permission (once per site per chat), form submit (until "Always allow"), final step (every time),
-// home-network address, "needs you" hand-off, and "no browser — download one".
-// WHY the four permission asks are drawn by ToolCard itself (Destin, 2026-11-02, after two
-// look-alike attempts were rejected: "this still doesn't match any other permission card. we
-// should reuse the existing style"): site, form, final step and home-network address are
-// permission asks, so they render THROUGH ToolCard's own ask card (header line, Yes / Always
-// allow / No, note, Enter and arrow keys) inside the same frosted PendingAskBubble the chat's
-// tool asks sit in. Nothing here draws a button or a box for them. The "needs you" and
-// download cards are not permission asks, so they keep their own buttons, but sit in the
-// same bubble so they are frosted too.
-// Copy follows the spec glossary; buttons sit on the right with one primary
-// (design guide G-4, G-28).
+// Site, form, final step and home-network address are permission asks, so they render THROUGH ToolCard's
+// own ask card inside the chat's PendingAskBubble; no button or box for them is drawn here. "Needs you"
+// and "no browser" are not permission asks and keep their own buttons in the same bubble.
 import { memo, useCallback, useMemo, useState } from 'react';
 import type { BrowserPrompt, PromptAnswer } from '../../../shared/browser-types';
 import { openBrowserPane, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
@@ -24,7 +13,7 @@ import ToolCard from '../ToolCard';
 import { PendingAskBubble } from '../PendingAskBubble';
 import type { ToolCallState } from '../../../shared/types';
 
-function bridge() { return (window as any).claude.browser; }
+function bridge() { return window.claude.browser; }
 
 interface Copy { title: string; body: string }
 
@@ -65,14 +54,12 @@ const ASK_LABEL: Partial<Record<BrowserPrompt['kind'], string>> = {
   local: 'Home-network address',
 };
 
-/** The four permission asks, drawn by ToolCard itself (see the file header). The ask is shaped as a
- *  tool call that is waiting for an answer; ToolCard's `ask` prop swaps in our words and sends the
- *  answer to the browser instead of the session's permission socket. */
+/** The four permission asks, shaped as a waiting tool call: ToolCard's `ask` prop swaps in our words and
+ *  sends the answer to the browser instead of the session's permission socket. */
 function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer) => Promise<void> }) {
   const host = p.host ?? '';
   const copy = browserCardCopy(p);
-  // WHY memoised: ToolCard is a memo component; a fresh object on every render would redraw it
-  // for nothing and reset its focus ring.
+  // Memoised: ToolCard is memo'd; a fresh object would redraw it and reset its focus ring.
   const tool = useMemo<ToolCallState>(() => ({
     toolUseId: `browser-ask-${p.id}`,
     toolName: 'BrowserAsk',
@@ -82,8 +69,7 @@ function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; pr
     requestId: `native-browser-${p.id}`,
     permissionMode: 'ask',
   }), [p.id]);
-  // What "Yes" means differs by ask: a form or final step is one time; a site or home-network
-  // address covers the chat (the buttons' old "Allow for this chat").
+  // What "Yes" means differs: a form or final step is one time; a site or home address covers the chat.
   const yes: PromptAnswer = p.kind === 'form' || p.kind === 'final' ? 'once' : 'allow_chat';
   const canAlways = (p.kind === 'site' || p.kind === 'form') && p.allowAlways !== false && !!host;
   const ask = useMemo(() => ({
@@ -108,11 +94,9 @@ function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; pr
 }
 
 /**
- * The same card on a PHONE (card #205; Destin 2026-10-26: "build in remote browser approvals like every other approval card"). A phone has no
- * Browser of its own (capabilities.assistantBrowser is false), so the card comes from the conversation's `browserAsk` fact the computer
- * publishes and the answer goes back over `browser:answer`, the one Browser channel a phone may use. The four permission asks draw through
- * the very same ToolCard ask as on the computer. A hand-off needs the browser itself, so the phone says where to do it and offers only
- * "I can't do this"; "no browser" asks to download, which the phone cannot do from here, so it offers Not now only.
+ * The same card on a PHONE, which has no Browser of its own: it comes from the conversation's `browserAsk`
+ * fact and the answer goes back over `browser:answer`, the one Browser channel a phone may use. A hand-off
+ * needs the browser, so it offers only "I can't do this"; "no browser" cannot download from here.
  */
 export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId, prompt: p }: { sessionId: string; prompt: BrowserPrompt }) {
   const [sending, setSending] = useState(false);
@@ -192,7 +176,7 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId }: { sessionId: 
     case 'handoff':
       actions = (
         <>
-          {/* Outlined, never bare text (guide "Buttons": everything less important is outlined). */}
+          {/* Outlined, never bare text. */}
           <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer('cant')}>I can't do this</Button>
           {!state?.windowShown && !state?.myChrome && (
             <Button variant="secondary" size="sm" disabled={sending} onClick={() => void openWindow()}>Show window</Button>

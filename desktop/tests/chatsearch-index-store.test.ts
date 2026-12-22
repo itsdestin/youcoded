@@ -137,11 +137,8 @@ describe('refreshTurns', () => {
     expect(st.conversations.a.lastTurnTs).toBe('2026-07-09T00:00:00.000Z');
   });
 
-  // Finding 1: refreshTurns writes turns THEN state. If a process dies in
-  // between, the turns are on disk but the offset that would prevent
-  // re-reading them was never committed. `turnsBytes` in the state file lets
-  // the next cycle detect and truncate the orphaned tail before it can be
-  // duplicated.
+  // refreshTurns writes turns THEN state. If a process dies between, `turnsBytes` in the state file
+  // lets the next cycle truncate the orphaned tail before it is duplicated.
   it('repairs an interrupted write on the next refresh', async () => {
     const p = writeTranscript('t/a.jsonl', ccLine('first') + ccLine('second'));
     const conversations = [{ id: 'a', transcriptPath: p }];
@@ -171,10 +168,8 @@ describe('refreshTurns', () => {
     const conversations = [{ id: 'a', transcriptPath: p }];
     const size = fs.statSync(p).size;
 
-    // Write both files directly, as if produced by code that predates
-    // turnsBytes: the conversation's offset already covers the whole
-    // transcript, so a normal refresh is a no-op — the only way to observe a
-    // regression here is if the truncation guard fired anyway.
+    // Files without turnsBytes: the offset already covers the transcript, so a refresh is a no-op
+    // unless the truncation guard wrongly fires.
     fs.writeFileSync(
       turnsPath(dir, 'claude'),
       JSON.stringify({ c: 'a', t: 1, ts: '2026-01-01T00:00:00.000Z', x: 'legacy' }) + '\n',
@@ -194,11 +189,8 @@ describe('refreshTurns', () => {
     expect(fs.readFileSync(turnsPath(dir, 'claude'), 'utf8')).toBe(before);
   });
 
-  // MINOR finding (final review): a transcript bigger than MAX_CHUNK_BYTES only
-  // gets partially read in one cycle (the rest catches up on the next trigger),
-  // but the recorded `size` was the FULL file size regardless — so the reported
-  // sizeBytes claimed the whole conversation was indexed when only the first
-  // chunk actually was. It must report what was actually consumed instead.
+  // A transcript over MAX_CHUNK_BYTES is read over several cycles; the recorded size must be what was
+  // actually consumed.
   it('reports only what was actually consumed when a transcript exceeds one chunk', async () => {
     // MAX_CHUNK_BYTES is 8MB; a handful of large lines clears that without
     // needing thousands of tiny ones (keeps the test fast).
@@ -271,22 +263,9 @@ describe('acquireBuildLock', () => {
     release!();
   });
 
-  // MINOR finding (final review): the live app and a run-dev.sh instance
-  // sharing ~/.youcoded/ is the normal case, so two builders can both observe
-  // the same stale lock. The old rmSync-then-mkdirSync takeover was not
-  // atomic across them — one builder's rmSync could delete the lock directory
-  // the OTHER had just recreated, so both would believe they held it. The fix
-  // renames the stale lock to a unique claim path first; renameSync is a
-  // single atomic syscall, so only one process can ever win it.
-  //
-  // acquireBuildLock's body has no real await point (every fs call is sync),
-  // so two calls in the SAME process cannot genuinely interleave mid-function
-  // — reproducing the actual cross-process race needs real OS concurrency,
-  // which is disproportionate machinery for this fix. What IS deterministically
-  // testable here is the failure path the fix relies on: if the atomic claim
-  // step itself cannot complete (for any reason, including a concurrent
-  // builder already occupying that exact path), acquireBuildLock must back off
-  // cleanly with null rather than throw or leave a half-taken-over lock.
+  // The live app and a dev instance share ~/.youcoded/, so two builders can see the same stale lock. The
+  // takeover renames it to a unique claim path (atomic), so only one wins. A real cross-process race is
+  // not reproducible here; this pins that a failed claim backs off with null instead of throwing.
   it('backs off cleanly instead of throwing when the atomic stale-lock claim cannot complete', async () => {
     vi.useFakeTimers();
     try {
@@ -296,11 +275,7 @@ describe('acquireBuildLock', () => {
       const old = now - 10 * 60_000;
       fs.utimesSync(lock, new Date(old), new Date(old));
 
-      // Pre-occupy the exact claim path this takeover would rename into, with
-      // real content inside it — POSIX rename() onto a NON-empty existing
-      // directory fails, which is the same shape of failure a losing
-      // concurrent renameSync would hit (ENOENT on the source instead, but
-      // either way the claim step fails and must be handled the same way).
+      // rename() onto a NON-empty directory fails, standing in for a lost race on the claim.
       const claim = `${lock}.stale-${process.pid}-${now}`;
       fs.mkdirSync(claim, { recursive: true });
       fs.writeFileSync(path.join(claim, 'occupied'), 'x');

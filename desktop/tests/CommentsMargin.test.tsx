@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
-// T6 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §2.3): CommentsMargin's handling of a comment T14's real
-// anchoring pass (use-quote-marks.ts) could not find text/a cell for —
-// ordering (grouped after the anchored ones), that clicking it never tries to
-// scroll to a highlight that doesn't exist, and that the narrow marker rail
-// gives it its own reachable spot instead of piling it at the very top with
-// every other marker.
-import React from 'react';
+// CommentsMargin with a comment whose text/cell cannot be found, and its render cost at high counts.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, afterEach, vi } from 'vitest';
@@ -46,10 +39,7 @@ function mountContent(text: string): HTMLDivElement {
   return root;
 }
 
-/** Gives a just-`addComment`-ed draft its note text via the real hook API
- *  (`setCommentText` is intentionally not a bare export — see doc-comments-
- *  store.ts's own WHY) so CommentCard renders it as a real comment, not an
- *  empty draft. */
+// Gives an `addComment`-ed draft its text through the hook, so it renders as a real comment.
 function writeNote(path: string, id: string, text: string): void {
   const { result } = renderHook(() => useDocComments(path));
   act(() => { result.current.setCommentText(id, text); });
@@ -65,7 +55,7 @@ describe('CommentsMargin — a comment resolveSelector could not anchor', () => 
     writeNote(path, detachedId, 'This is the detached note.');
 
     const containerRef = { current: content };
-    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} narrow={false} />);
+    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} />);
 
     const text = container.textContent ?? '';
     expect(text.indexOf('This is the anchored note.')).toBeGreaterThanOrEqual(0);
@@ -82,7 +72,7 @@ describe('CommentsMargin — a comment resolveSelector could not anchor', () => 
     writeNote(path, detachedId, 'A note on missing text.');
 
     const containerRef = { current: content };
-    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} narrow={false} />);
+    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} />);
 
     // jsdom has no real scrollIntoView; stub it so a call is observable.
     const calls: HTMLElement[] = [];
@@ -101,34 +91,6 @@ describe('CommentsMargin — a comment resolveSelector could not anchor', () => 
     Element.prototype.scrollIntoView = original;
   });
 
-  it('narrow mode: a detached comment has no marker position and gets its own bottom group, muted and dashed', () => {
-    const path = 'doc3.md';
-    const content = mountContent('alpha ANCHORED beta');
-    const anchoredId = addComment(path, 'ANCHORED', 'label', { prefix: '', suffix: '', occurrence: 0 });
-    const detachedId = addComment(path, 'gone text', 'label', { prefix: '', suffix: '', occurrence: 0 });
-    writeNote(path, anchoredId, 'anchored note');
-    writeNote(path, detachedId, 'detached note');
-
-    const containerRef = { current: content };
-    const { container } = render(<CommentsMargin containerRef={containerRef} path={path} narrow />);
-
-    const anchoredMarker = container.querySelector(`[data-marker-id="${anchoredId}"]`) as HTMLElement;
-    const detachedMarker = container.querySelector(`[data-marker-id="${detachedId}"]`) as HTMLElement;
-    expect(anchoredMarker).toBeTruthy();
-    expect(detachedMarker).toBeTruthy();
-
-    // The anchored marker is absolutely positioned by its own top offset.
-    expect(anchoredMarker.className).toMatch(/\babsolute\b/);
-    expect(anchoredMarker.style.top).not.toBe('');
-    // The detached one sits inside the dedicated bottom group instead (laid
-    // out by that group's own flex column, not its own top offset), and
-    // reads as visually distinct (muted, dashed) rather than a normal marker.
-    expect(detachedMarker.className).not.toMatch(/\babsolute\b/);
-    expect(detachedMarker.style.top).toBe('');
-    expect(detachedMarker.className).toMatch(/border-dashed/);
-    expect(detachedMarker.getAttribute('aria-label')).toMatch(/text no longer found/i);
-  });
-
   it('a detached comment is still counted as OPEN (Ask Your Assistant / summary counts)', () => {
     const path = 'doc4.md';
     const content = mountContent('irrelevant document text');
@@ -143,41 +105,15 @@ describe('CommentsMargin — a comment resolveSelector could not anchor', () => 
   });
 });
 
-// Code review 2026-09-27, desktop F3 (renderer-lists.md): this component's
-// own header comment claimed comment counts are "small (a handful per file)"
-// and exempted it from renderer-lists.md's 1,000-item stress-pin requirement
-// — a judgment call, not a measured one. These two tests are that
-// measurement: a synthetic 1,000-comment text file (renderer-lists.md's own
-// literal bar) and the elden-ring golden fixture's REAL busiest sheet (315
-// cell comments — a real user's file, not a seeded worst case). Both mount
-// the full component (markAll's tree walk / per-cell querySelector,
-// useAnchorTops's ResizeObserver, useQuoteMarks's per-mark listeners) and
-// assert CPU time (never wall clock — test-suite-hygiene.md), not a chunked
-// count: unlike a Resume/Conversations row list, every comment here can be
-// scrolled to individually from its own highlight, so hiding rows below a
-// chunk boundary would silently break "click a highlight, see its card."
-// This test file's own wall-clock budget for the two stress tests below
-// (test-suite-hygiene.md's "budgets are measured, not guessed" — a named
-// constant, not the 30s suite default). Each does real work seven times over
-// (1 warm-up + 3 best-of-3 trials each of two sizes), and under
-// `verify.sh --full`'s own heavy concurrent load (every other check running
-// at once — 2026-09-28) ReadingHighlights.test.tsx's identical shape hit the
-// file's default 30s vitest timeout even though every individual mount
-// stayed well under its own CPU budget — wall clock under contention can
-// inflate far past CPU time alone. Same fix applied here defensively.
+// Every comment stays mounted (each is scrolled to from its highlight, so no chunking). These measure the
+// cost instead: 1,000 synthetic comments, and the golden fixture's busiest sheet (315 cell comments). The
+// wall-clock budget is wide because a loaded full run inflates wall time far past CPU time.
 const STRESS_TEST_BUDGET_MS = 90_000;
 
 describe('CommentsMargin — render cost at a realistic high comment count', () => {
   it('renders 1,000 text comments in one pass, with work growing in line with the count', () => {
-    // WHY counted work, not time (2026-10-01, one-core R4-3): this pin measured CPU time as a
-    // 1,000-vs-200 ratio over best-of-5 mounts and still failed under `verify.sh --full` on a busy
-    // machine (a 90 s timeout at load average 70), after earlier rounds of widening the bound and
-    // adding trials. Process CPU time includes the engine's helper threads, which inflate with
-    // load. Same fix as ReadingHighlights.test.tsx (R3-4): count the document text nodes the
-    // anchoring pass visits. That count does not change with load, so one mount per size is
-    // enough. The pass reads the document's text once and resolves every comment against it, so
-    // 1,000 comments visit about ten times the nodes of 100; anchoring that rewalked the document
-    // per comment would visit about a hundred times as many. 30x sits well clear of both.
+    // Counts document text nodes visited, not time: time grows with machine load. One pass reads the text
+    // once, so 1,000 comments visit about 10x the nodes of 100; per-comment rewalking would be about 100x.
     const mountWith = (path: string, count: number) => {
       // One <p> per quote: a rendered markdown document is many block elements, never one flat
       // text blob, so this is the realistic DOM shape.
@@ -199,7 +135,7 @@ describe('CommentsMargin — render cost at a realistic high comment count', () 
       walkerProto.nextNode = function (this: unknown) { visits++; return realNextNode.call(this); };
       let rendered: ReturnType<typeof render>;
       try {
-        rendered = render(<CommentsMargin containerRef={containerRef} path={path} narrow={false} />);
+        rendered = render(<CommentsMargin containerRef={containerRef} path={path} />);
       } finally { walkerProto.nextNode = realNextNode; }
       // Every comment anchored: proves the full pass ran, not an early bail-out.
       expect(content.querySelectorAll('mark')).toHaveLength(count);
@@ -216,21 +152,12 @@ describe('CommentsMargin — render cost at a realistic high comment count', () 
   }, STRESS_TEST_BUDGET_MS);
 
   it('renders the elden-ring fixture\'s busiest real sheet (315 cell comments), with cost growing in line with the count', () => {
-    // WHY a ratio, not a fixed ceiling: same fix as the synthetic case above
-    // (fdd3db1b9) — a fixed 5s CPU ceiling here (10x the ~0.5s measured alone
-    // on 2026-09-27) still tripped in a full-suite run on a loaded machine
-    // (2026-09-28), because CPU time itself inflates under contention, not
-    // just wall clock. Measuring a real subset of this SAME fixture (the
-    // first 60 of its 315 cell comments) against the full sheet in one run
-    // cancels out machine load instead of guessing a bigger fixed number.
+    // Compares a 60-comment subset of this fixture with all of it in one run, rather than a fixed ceiling.
     const allCellComments = eldenBossListCellComments();
     expect(allCellComments.length).toBeGreaterThan(300); // the real number this test exists to cover — see fixture read above
     const SMALL_COUNT = 60;
 
-    // A distinct path per mount — same reason CommentsMargin's synthetic
-    // 1,000-comment fix uses a distinct path per size: addComment always
-    // APPENDS (never dedupes by cell), so reusing one path across mounts
-    // would pile every earlier slice's comments onto the later ones.
+    // A path per mount: addComment always appends.
     const mountWith = (pathSuffix: string, cellComments: Array<{ cell: string; sheet: string }>) => {
       const path = `reports/elden-ring-completionist-checklist-${pathSuffix}.xlsx`;
       // A minimal stand-in for XlsxView's rendered grid: one <td data-cell>
@@ -250,13 +177,8 @@ describe('CommentsMargin — render cost at a realistic high comment count', () 
       }
 
       const containerRef = { current: grid };
-      // WHY counted work, not CPU time (2026-10-01, one-core R5-2): this ratio of CPU time tripped
-      // again in a full-suite run on a busy machine, after widening the bound and adding trials.
-      // CPU time includes the engine's helper threads, which inflate with load. Count the
-      // document searches the pass makes instead (every querySelector / querySelectorAll call).
-      // That count does not change with load, so one mount per size is enough. The pass makes a
-      // fixed handful of searches per comment, so cost grows in line with the count; a pass that
-      // searched once per cell per comment would multiply it by the cell count.
+      // Counts document searches (querySelector/All), not time, which grows with load. The pass makes a fixed
+      // handful per comment; one per cell per comment would multiply by the cell count.
       const proto = Element.prototype;
       const realOne = proto.querySelector;
       const realAll = proto.querySelectorAll;
@@ -265,7 +187,7 @@ describe('CommentsMargin — render cost at a realistic high comment count', () 
       proto.querySelectorAll = function (this: Element, sel: string) { searches++; return realAll.call(this, sel); } as typeof realAll;
       let rendered: ReturnType<typeof render>;
       try {
-        rendered = render(<CommentsMargin containerRef={containerRef} path={path} narrow={false} />);
+        rendered = render(<CommentsMargin containerRef={containerRef} path={path} />);
       } finally { proto.querySelector = realOne; proto.querySelectorAll = realAll; }
       expect(rendered.container.querySelectorAll('[data-comments-list] > div')).toHaveLength(cellComments.length);
       rendered.unmount();

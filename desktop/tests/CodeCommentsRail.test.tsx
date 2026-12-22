@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
-// T6 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §2.3): code files get the SAME "text no longer found"
-// treatment as markdown/docx — this pins that a comment `resolveSelector`
-// can't anchor against the live CodeMirror document is grouped after every
-// anchored one (not wherever its stale creation-time line number happens to
-// land it), and gets no click-to-jump wiring since there is no line to jump to.
-import React, { Profiler } from 'react';
+// A code comment that cannot be anchored in the live document is grouped after the anchored ones and gets
+// no click-to-jump.
+import { Profiler } from 'react';
 import { describe, it, expect, afterEach, beforeAll } from 'vitest';
 import { act, render, cleanup, waitFor, renderHook } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
@@ -22,10 +18,7 @@ import { quoteContextAt } from '../src/shared/doc-comments-anchor';
 const PATH = 'src/example.ts';
 
 beforeAll(() => {
-  // jsdom never lays out real geometry — ref-line-highlight.ts's own
-  // `visibleEditorFor` (reused by use-code-comment-anchors.ts) picks the
-  // VISIBLE copy of an editor via `getClientRects().length > 0`, which every
-  // element fails under jsdom. Same precedent as use-code-comment-anchors.test.tsx.
+  // jsdom has no layout, and visibleEditorFor picks the editor copy with client rects.
   Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
 });
 
@@ -57,10 +50,7 @@ afterEach(() => {
 
 describe('CodeCommentsRail — a comment the live editor can no longer anchor', () => {
   it('is grouped AFTER every anchored comment, regardless of its stale creation-time line', async () => {
-    // The detached comment's OWN stale startLine (from a selection made
-    // before the edit below) would sort it FIRST if `visible`'s stale sort
-    // were used for rendering — the fix re-sorts by the LIVE line and puts
-    // anything with no live line last.
+    // The detached comment's stale startLine would sort it first; sort by the live line, unanchored last.
     const original = 'TARGET LINE\nline two\nline three';
     const start = original.indexOf('TARGET LINE');
     const ctx = quoteContextAt(original, start, start + 'TARGET LINE'.length);
@@ -109,14 +99,8 @@ describe('CodeCommentsRail — a comment the live editor can no longer anchor', 
   });
 });
 
-// F5 (T14 review): a render-count guard for the EXACT bug class T14's own
-// commit already fixed once (an unmemoized `visible` array fed a fresh
-// reference into useCodeCommentAnchors's effect deps on every render,
-// including one its own setState caused — "Maximum update depth exceeded" in
-// the real workbench). A render storm here would either throw that error or,
-// worse, silently commit far more times than a settled comments pane ever
-// should — this pins a bounded render count so a regression can't return
-// silently.
+// Render-count guard: an unmemoized `visible` array in useCodeCommentAnchors's effect deps loops
+// ("Maximum update depth exceeded").
 describe('CodeCommentsRail — settles instead of looping (F5)', () => {
   it('commits a small, bounded number of times and never throws "Maximum update depth exceeded"', async () => {
     const original = 'TARGET LINE\nline two\nline three';
@@ -139,10 +123,7 @@ describe('CodeCommentsRail — settles instead of looping (F5)', () => {
       );
       await waitFor(() => expect(container.textContent).toContain('a settled note'));
 
-      // A settled pane commits a handful of times (mount, the anchoring
-      // pass's own state update, maybe one retry) — nowhere near the
-      // hundreds/thousands an infinite update loop would produce before
-      // React throws. This bound proves the loop can't return silently.
+      // A settled pane commits a handful of times; a loop makes hundreds.
       expect(commits).toBeLessThan(20);
     } finally {
       teardown(view, host);

@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// Pins the HTML-preview asset inlining (review finding: index.html referencing
-// styles.css / game.js rendered unstyled and inert — srcDoc frames have no
-// base URL, so relative refs can never load without inlining).
+// HTML-preview asset inlining: srcDoc frames have no base URL, so relative refs load only if inlined.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as platform from '../src/renderer/platform';
 import { inlineLocalAssets, resolveRelativeRef } from '../src/renderer/components/artifact-views/html-inline-assets';

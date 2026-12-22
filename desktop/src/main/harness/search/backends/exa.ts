@@ -1,47 +1,25 @@
-// Exa search backend — the keyless default of the WebSearch chain.
-// Shape pinned by tests/fixtures/search/* captured via test-search/probe-*.mjs
-// (2026-07-16). See tests/search-backends.test.ts.
-//
-// WHAT the probe found (test-search/probe-exa.mjs):
-//   - Endpoint https://mcp.exa.ai/mcp is a stateless JSON-RPC 2.0 MCP server:
-//     a bare tools/call works with NO initialize handshake and no session id.
-//   - The HTTP body is SSE-framed ("event: message\ndata: {json}\n\n"), though
-//     it may also arrive as plain JSON — we handle BOTH defensively.
-//   - Success payload: result.content[0].text is a HUMAN-READABLE PLAIN-TEXT
-//     block (NOT JSON): records separated by "\n\n---\n\n", each formatted as
-//         Title: <title>
-//         URL: <url>
-//         Published: <date | N/A>
-//         Author: <author | N/A>
-//         Highlights:
-//         <snippet text, may span multiple lines>
-//   - A tool-level failure is still HTTP 200 but sets result.isError:true with
-//     the message inside content[0].text.
-//   - A JSON-RPC failure returns an { error } object instead of a result.
-//   - An API key (optional) rides on the URL as ?exaApiKey=<key>.
+// Exa search backend, the keyless default of the WebSearch chain. Shape pinned by
+// tests/fixtures/search/*.
+//   - https://mcp.exa.ai/mcp is stateless JSON-RPC: a bare tools/call works with
+//     no initialize handshake. Body is SSE-framed or plain JSON.
+//   - result.content[0].text is PLAIN TEXT: records separated by "\n\n---\n\n",
+//     with Title:, URL:, Published:, Author:, Highlights:.
+//   - A tool failure is HTTP 200 with result.isError; a JSON-RPC failure is { error }.
+//   - An optional key rides on the URL as ?exaApiKey=.
 import { SearchBackend, SearchBackendError, SearchResult } from './types';
 
 const ENDPOINT = 'https://mcp.exa.ai/mcp';
 const HOST = 'mcp.exa.ai';
 const MAX_RESULTS = 8;
 
-// Streamable-HTTP MCP responses arrive as plain JSON or as an SSE stream. A
-// stream can carry MORE THAN ONE event (e.g. a progress/notification frame
-// before the result frame) — we must NOT concatenate every data: line and parse
-// once, or a legal multi-event response corrupts into "{...}{...}" and throws.
-// Instead: split on blank-line event boundaries; within one event join its
-// data: lines with "\n" (SSE spec); parse each event independently; return the
-// LAST event whose data is a JSON-RPC response carrying `result` or `error`.
-// Frames that parse to neither (bare notifications) are ignored. Mirrors
-// parseBody() in test-search/probe-exa.mjs.
+// An SSE stream can carry several events (notifications before the result), so
+// parse each event separately and keep the LAST one with `result` or `error`.
 function parseBody(text: string): any {
   const t = text.trim();
   if (t.startsWith('{') || t.startsWith('[')) return JSON.parse(t);
   let selected: any = null;
   for (const event of t.split(/\r?\n\r?\n/)) {
-    // Join this event's data: lines with "\n" and strip one optional leading
-    // space per the SSE field-value rule (don't trim — that could corrupt a
-    // multi-line JSON string value).
+    // SSE: join data: lines with "\n", strip one leading space; don't trim.
     const data = event
       .split(/\r?\n/)
       .filter((l) => l.startsWith('data:'))
@@ -58,19 +36,16 @@ function parseBody(text: string): any {
   return selected;
 }
 
-// Scrape the plain-text result block into structured records. We only need the
-// Title and URL to build a result; Highlights becomes the optional snippet.
+// Scrape Title, URL and Highlights from the plain-text block.
 function parseRecords(text: string): SearchResult[] {
   const results: SearchResult[] = [];
   // Records are separated by a "---" divider line (tolerate surrounding space).
   for (const block of text.split(/\n\s*---\s*\n/)) {
     const title = block.match(/^\s*Title:\s*(.*)$/m)?.[1]?.trim();
     const url = block.match(/^\s*URL:\s*(.*)$/m)?.[1]?.trim();
-    // Skip anything without a usable http(s) URL — a record with no link is not
-    // a result we can hand back to the model.
+    // A record with no http(s) URL is not a result.
     if (!url || !/^https?:/i.test(url)) continue;
-    // Everything after the "Highlights:" label (to the end of the record) is the
-    // snippet; it may be absent or span multiple lines.
+    // The snippet may be absent or span lines.
     const highlights = block.match(/^\s*Highlights:\s*\n([\s\S]*)$/m)?.[1]?.trim();
     results.push({ title: title || url, url, ...(highlights ? { snippet: highlights } : {}) });
     if (results.length >= MAX_RESULTS) break;
@@ -99,7 +74,7 @@ export const exaBackend: SearchBackend = {
         signal,
       });
     } catch (err) {
-      // NEVER swallow an abort — the caller cancelled on purpose; rethrow as-is.
+      // NEVER swallow an abort.
       if (signal.aborted) throw err;
       throw new SearchBackendError(`Could not reach ${HOST} — check the network connection.`);
     }
@@ -108,8 +83,7 @@ export const exaBackend: SearchBackend = {
 
     let body: any;
     try {
-      // res.text() is inside the try too: a timeout/cancel DURING the body read
-      // surfaces here, and must propagate as the abort — not a parse failure.
+      // res.text() is inside the try: a cancel during the body read must stay an abort.
       body = parseBody(await res.text());
     } catch (err) {
       if (signal.aborted || (err as { name?: string })?.name === 'AbortError') throw err;

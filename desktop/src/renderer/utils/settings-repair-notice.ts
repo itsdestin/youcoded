@@ -1,26 +1,45 @@
-// The one-time heads-up that YouCoded replaced a damaged Claude Code settings file (card #11 a).
-//
-// WHY a toast with a "Show file" button: the same shape as the plugin off-switch (plugin-off-notice.ts) and
-// signed-out (session-lost-notice.ts) heads-ups — the app's own Toast draws above the message box on every
-// screen and takes one button. Words live here so the photo-only build (dev/workbench/ToastPractice) shows the
-// very same toast.
-//
-// WHY the words claim no cause (docs/error-message-standards.md): all YouCoded knows is that the file did not
-// read as settings. It does not say why it was damaged, or that anything was lost beyond "your old settings are saved in a file". Wording and button
-// approved by Destin (2026-11-14), who asked for plain words.
+// Says that a damaged saved file was replaced, and where the old one is. Never guesses at a cause.
 import { announce } from './announce';
 import { isAndroid, isRemoteMode } from '../platform';
+import type { DamagedFileNotice } from '../../shared/prefs-types';
 
-export const SETTINGS_REPAIR_MESSAGE = "Your Claude Code settings couldn't be read, so YouCoded reset them. Your old settings are saved in a file.";
-const SHOW_BUTTON = 'Show file';
+// What a person calls each file. Always plural, to fit the sentence below.
+const NAMES: Record<string, string> = {
+  'config.json': 'Your YouCoded settings',
+  'providers.json': 'Your model providers',
+  'native-secrets.json': 'Your saved keys',
+  '.remote-devices.json': 'Your paired devices',
+  'search-providers.json': 'Your web search settings',
+  'permissions.json': 'Your saved permission choices',
+  'permission-modes.json': "Your chats' permission settings",
+  'effort-levels.json': "Your chats' effort settings",
+  'context-sizes.json': "Your chats' context size settings",
+  'delegated-models.json': 'Your specialist model choices',
+  'mcp.json': 'Your connected tools',
+  'page-connections.json': "Your pages' connections",
+  'preferences.json': 'Your browser settings',
+  'youcoded-skills.json': 'Your favorites and quick chips',
+  'data.json': "One page's saved entries",
+  'installed_plugins.json': 'Your plugin records',
+  'known_marketplaces.json': 'Your plugin records',
+  'marketplace.json': 'Your plugin records',
+  'youcoded-folders.json': 'Your saved folders',
+  'youcoded-defaults.json': 'Your new-chat defaults',
+  'youcoded-favorites.json': 'Your game preferences',
+  'youcoded-remote.json': 'Your remote access settings',
+  'youcoded-performance.json': 'Your performance settings',
+  'youcoded-appearance.json': 'Your appearance settings',
+  'youcoded-model-modes.json': 'Your model settings',
+};
 
-/** 30 s: it is about a file that changed behind the person's back, so someone who looks up late should still see it. */
-export function announceSettingsRepaired(backupPath: string, durationMs = 30_000): void {
-  // WHY no button on a phone or the Android app (card #11 a, deck C-1): the file is on the computer, and a phone's
-  // showItemInFolder does nothing, so the button would be a dead tap. The words alone still tell the person.
+export function announceDamagedFile(notice: DamagedFileNotice): void {
+  const claude = 'backupPath' in notice;
+  const copy = claude ? notice.backupPath : notice.copyPath;
+  const name = claude ? 'Your Claude Code settings' : NAMES[notice.file] ?? 'Some saved settings';
+  // No button on a phone: the file is on the computer.
   const canShow = !isAndroid() && !isRemoteMode();
-  announce(SETTINGS_REPAIR_MESSAGE, { durationMs, untilClosed: true, action: canShow ? {
-    label: SHOW_BUTTON,
-    onClick: () => { void (window as any).claude?.shell?.showItemInFolder?.(backupPath); },
-  } : undefined }); // WHY untilClosed (K-7): a file changed behind the person's back; it stays until closed
+  announce(`${name} couldn't be read, so YouCoded reset them. ${claude ? 'Your old settings are' : 'The old version is'} saved in a file.`, {
+    untilClosed: true,
+    action: canShow ? { label: 'Show file', onClick: () => { void window.claude?.shell?.showItemInFolder?.(copy); } } : undefined,
+  });
 }

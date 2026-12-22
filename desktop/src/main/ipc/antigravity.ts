@@ -1,24 +1,17 @@
-// antigravity.ts — this computer's Antigravity sign-in: read it, sign in with Google, cancel, sign out; and
-// YouCoded's optional plugin inside Antigravity: is it there, add it, remove it. One table entry each.
-//
-// WHY desktopOnly for the sign-in: the Google page opens on the computer running YouCoded, so a visiting phone or browser cannot finish it
-// (the same refusal Claude Code's and ChatGPT's sign-ins give; its card says to sign in on the host computer). The STATUS is open to a phone
-// (Destin, Antigravity after-walkthrough Q-phone-status 2026-12-18, "both"): it only reads, so a phone stops showing "cannot tell".
-// The plugin entries stay refused (widening the pinned list is Destin's decision, phone-open-set.test.ts); a phone's card says to set
-// Antigravity up on the computer. The first-use NOTICE is not
-// here: a phone may accept it, as it does every other first-time notice, and the answer rides on session:create.
+// This computer's Antigravity sign-in and YouCoded's optional plugin inside Antigravity.
+// Sign-in is desktopOnly: the Google page opens on this computer. STATUS is read-only and open to phones.
+// Opening more to phones is an owner decision (phone-open-set.test.ts).
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 const INSTALL_UNAVAILABLE = { success: false as const, error: 'Install Antigravity on the computer running YouCoded.' };
 const PLUGIN_UNAVAILABLE = { ok: false as const, reason: 'failed' as const };
 
-/** How often phones may make the computer ask Antigravity afresh (each ask starts a short `agy` process). The computer's own Settings is not limited. */
+/** Phones only: each fresh status ask starts an `agy` process. */
 const PHONE_STATUS_CHECK_MS = 60_000;
 let lastPhoneCheck = Number.NEGATIVE_INFINITY;
 
-/** WHY limited for phones only: a phone's page can re-ask on every open, and each fresh ask runs a program on the computer; in between it gets
- *  the last reading, which every fresh ask (any window's) keeps current. */
+/** A phone re-asks on every open; between fresh asks it gets the last reading. */
 function phoneMayCheck(): boolean {
   const now = Date.now();
   if (now - lastPhoneCheck < PHONE_STATUS_CHECK_MS) return false;
@@ -31,7 +24,7 @@ export const antigravityChannels: MainChannelDef[] = [
     name: IPC.ANTIGRAVITY_STATUS, kind: 'handle',
     handler: (opts, ctx) => {
       if (!ctx.runtime) return { state: 'unknown' as const };
-      // WHY willCheck first: a fresh ask Antigravity would skip anyway (a sign-in under way) must not use up the phones' minute.
+      // willCheck first: an ask that would be skipped must not use up the phones' minute.
       const refresh = opts?.refresh === true && (ctx.door !== 'remote' || (ctx.runtime.agy.account.willCheck() && phoneMayCheck()));
       return ctx.runtime.agy.account.status(refresh);
     },
@@ -49,7 +42,7 @@ export const antigravityChannels: MainChannelDef[] = [
     name: IPC.ANTIGRAVITY_SIGN_OUT, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: false },
     handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.account.signOut() : false,
   }),
-  // WHY desktopOnly: it installs a program on the computer running YouCoded; a visiting phone's card is hidden and is told to use the computer.
+  // desktopOnly: installs a program on this computer.
   defineChannel({
     name: IPC.ANTIGRAVITY_INSTALL, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: INSTALL_UNAVAILABLE },
     handler: async (opts, ctx) => (await ctx.runtime?.agy.install({ noticeAccepted: opts?.noticeAccepted === true })) ?? INSTALL_UNAVAILABLE,

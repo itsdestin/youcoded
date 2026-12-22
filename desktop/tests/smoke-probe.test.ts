@@ -1,7 +1,5 @@
-// The installer launch check (scripts/smoke-test.js) and the app's answer to it
-// (src/main/smoke-probe.ts) must agree on two exact lines. The check is plain JS
-// and cannot import the TS constants, so this pins the copies together — the
-// old check silently broke when the log line it borrowed was moved.
+// The installer launch check (scripts/smoke-test.js, plain JS) and smoke-probe.ts must agree on two exact
+// lines.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';

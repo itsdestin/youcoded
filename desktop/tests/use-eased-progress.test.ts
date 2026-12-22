@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { easeProgress, GLIDE_MS, CREEP_MS } from '../src/renderer/hooks/use-eased-progress';
 
-// Setup's bar (Destin, 2026-12-14): "quickly skips 10 tools, waits around forever on 1 or 2 ... more consistent movement".
-// Run the easing the way the screen does: 16 ms frames.
+// Setup's bar must move steadily. Run the easing in 16 ms frames, as the screen does.
 function run(shown: number, target: number, ceiling: number, ms: number): number[] {
   const out = [shown];
   for (let t = 0; t < ms; t += 16) { shown = easeProgress(shown, target, ceiling, 16); out.push(shown); }

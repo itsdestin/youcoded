@@ -1,8 +1,5 @@
-// remote-timings.ts — the computer's log lines for how long a phone waited (2026-10-22 phone speed).
-//
-// WHY: a phone that felt slow left no number anywhere. The phone sends one `remote:timings` report per connection once its
-// conversations are drawn (renderer/remote-timings.ts); the computer adds how long it took to answer each conversation and how
-// big that answer was. Both go to desktop.log through logDevice, so real phones are measured without any tool on the phone.
+// desktop.log lines for how long a phone waited: the phone's `remote:timings` report (renderer/remote-timings.ts)
+// plus how long the computer took to answer each conversation and how big the answer was.
 
 /** Steps in the order a connection goes through them; anything else the phone sends is ignored. */
 const STEPS: Array<[string, string]> = [
@@ -34,5 +31,5 @@ export function describeAnswer(type: string, payload: unknown, tookMs: number, c
 }
 
 function kb(n: number): string {
-  return formatBytes(n, { kbDecimals: 0 }); // 1000-based (card #143)
+  return formatBytes(n, { kbDecimals: 0 });
 }

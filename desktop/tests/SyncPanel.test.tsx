@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -9,25 +8,9 @@ import SyncSection from '../src/renderer/components/SyncPanel';
 // SyncSection) against a hand-built `window.claude`; each section keeps its own fake
 // inside its describe, because the fakes answer differently on purpose.
 
-/**
- * Backup & sync must never report a success the backend did not confirm.
- *
- * Error inventory 2026-09-10, the first two of the seventeen false messages
- * (youcoded-dev docs/active/investigations/2026-09-10-error-inventory/README.md):
- *
- *   1. A backup warning's Retry read "Uploaded!" after `sync.pushBackend` answered
- *      `{ success: false }` — the handler never looked at the answer. The "Upload now"
- *      menu item beside it always did.
- *   2. Adding a backup read "You're all set! Your first backup is syncing now.
- *      Backups happen automatically every 15 minutes." when the save had thrown
- *      (SyncPanel's `catch {}` swallowed it, so the wizard's own error box never ran),
- *      when the first backup failed, and even when auto-backup was OFF — in which case
- *      nothing was uploaded at all. The 15-minute timer was deleted long ago.
- *
- * Every test here drives the REAL SyncPanel: the wizard is reached through a warning's
- * "Fix it" button, which is SyncPanel's own route into it, so SyncPanel's `onComplete`
- * is what runs — not a stand-in written for the test.
- */
+/** Backup & sync never reports a success the backend did not confirm: a Retry answered
+ *  `{ success: false }`, a failed save or first backup, or auto-backup off must not read as done.
+ *  Every test drives the real SyncPanel (the wizard is reached by a warning's "Fix it"). */
 
 const DRIVE = { id: 'drive-1', type: 'drive', label: 'My Drive', syncEnabled: true, config: {}, connected: true, lastPushEpoch: null, lastError: null };
 const ICLOUD = { id: 'icloud-1', type: 'icloud', label: 'My iCloud', syncEnabled: true, config: {}, connected: false, lastPushEpoch: null, lastError: null };
@@ -113,9 +96,8 @@ describe('Backup & sync reports only what the backend confirmed', () => {
     expect(screen.queryByText('Uploaded!')).toBeNull();
   });
 
-  // Destin, batch 1 deck (E-1, then E-1b): a bare "Error" is unhelpful, and every error state
-  // offers an action — a failed upload is a full error block with Retry, plus Report bug
-  // wherever the cause is not known. It stays until the next upload.
+  // A failed upload is a full error block with Retry (plus Report bug if the cause is unknown), until the
+  // next upload.
   async function retryAndFindAlert(pushBackend: ReturnType<typeof vi.fn>, text: RegExp) {
     const api = stub({ pushBackend }, [RETRY_WARNING]);
     render(<SyncSection autoOpen />);
@@ -241,7 +223,7 @@ describe('Backup & sync reports only what the backend confirmed', () => {
   });
 });
 
-// B-1 (backup fixes 2026-11-18): the wizard closes at once; the first upload runs in the background and the ROW says so.
+// The wizard closes at once; the first upload runs in the background and the ROW says so.
 describe('the first upload after adding a backup runs in the background', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -310,9 +292,7 @@ describe('the saved-settings notices', () => {
     await waitFor(() => expect(startFresh).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(api.getStatus.mock.calls.length).toBeGreaterThan(1));
   });
-  // Destin (backup-fixes deck U-3..U-6): the words run full width and the notice's button sits on its own line at the
-  // bottom right. In the shared Callout that is the 'below' layout, where the button row is a direct child of the box
-  // (the default layout nests it beside the words, inside a flex-wrap row).
+  // The notice's words run full width with its button at the bottom right (Callout's 'below' layout).
   const buttonsAtBottomRight = (name: string) => {
     const row = screen.getByRole('button', { name }).closest('[data-parts-agree]') as HTMLElement;
     expect(row.className).toContain('justify-end');
@@ -379,25 +359,9 @@ describe('opening the panel after a background upload failed, and the write-fail
   });
 });
 
-// Regression test for "YouCoded failed to start" when opening Backup & sync
-// (reported by Destin 2026-09-04, seen on the PUBLIC landing page's live demo).
-//
-// WHAT HAPPENED: the workbench mock shim answers an unimplemented channel with
-// `[]`. `[]` is TRUTHY, so `sync.getStatus()` handed SyncPopup an ARRAY where it
-// expected a status OBJECT. The popup guarded that field with `status &&` only —
-// `status.syncedCategories.length` threw TypeError on the undefined field, and
-// because SyncSection renders inside the always-mounted settings drawer the
-// RootErrorBoundary took the WHOLE APP down rather than just this panel.
-//
-// Two independent fixes, both pinned here:
-//   1. the mock shim now hand-writes the `sync` namespace (mock-shim.ts);
-//   2. the popup optional-chains every field the other side might omit, so a
-//      partial status can never again escalate into an app-wide crash.
-//
-// Test 2 is the load-bearing one: the real main process could ship a status
-// shape this renderer version doesn't know about (an older remote host over the
-// remote shim, a partial reply mid-migration), and "the panel renders without
-// that section" must always beat "the app dies".
+// A partial or wrong-shaped status must never crash the app: SyncSection sits in the always-mounted
+// settings drawer, so a throw takes the whole app down. The workbench mock answers unimplemented channels
+// with `[]` (truthy), and an older remote host may send a partial status.
 describe('Backup & sync — a partial status must not crash the app', () => {
   function spacesStatus() {
     return {
@@ -458,7 +422,7 @@ describe('Backup & sync — a partial status must not crash the app', () => {
     expect(document.body.textContent).toContain(`${explanation} They appear in the same folder as the affected file.`);
   });
 
-  // The exact payload the workbench catch-all used to return.
+  // The workbench catch-all's payload.
   it('survives getStatus() answering [] (the workbench catch-all default)', async () => {
     installClaudeMock([]);
     await renderOpen();
@@ -478,9 +442,7 @@ describe('Backup & sync — a partial status must not crash the app', () => {
       syncingBackendId: null,
     });
     await renderOpen();
-    // The legacy category strip is the section that used to throw — it must be absent, not
-    // fatal. (small-fixes-3: it now reads "Also includes …" under Additional backups; the GitHub
-    // card's own "Includes Conversations · Personal folder · Projects" is fixed text.)
+    // The legacy category strip must be absent, not fatal, with no categories.
     expect(document.body.textContent).not.toContain('Also includes');
   });
 
@@ -501,24 +463,8 @@ describe('Backup & sync — a partial status must not crash the app', () => {
   });
 });
 
-// Regression test for the Settings → "Backup & sync" row freezing on the
-// warnings it read at APP LAUNCH (reported by Destin 2026-07-26).
-//
-// The row lives in SyncSection, which mounts with the app — DesktopSettings
-// renders unconditionally inside the always-mounted, translate-hidden settings
-// drawer — and fetches getSyncStatus() exactly once, 350ms in. That fetch lands
-// ~35s BEFORE SyncService.runHealthCheck() finishes rewriting
-// ~/.claude/.sync-warnings.json, so the row captures the PREVIOUS session's
-// warnings and then never refetches: its status:data handler patched only the
-// recency fields, and the popup's refreshStatus only auto-fires when the LEGACY
-// .sync-marker epoch advances (a file that doesn't exist on a spaces-only
-// install). Result: red "Sync failing · 2" for the whole app run while the
-// popup two clicks away reads green "All synced" off a fresh fetch.
-//
-// The fix takes warnings from the same authoritative 10s status:data push that
-// App.tsx's gear danger-dot already uses (buildStatusData reads the warnings
-// file every cycle). These tests pin BOTH directions — a push must be able to
-// clear a stale warning AND raise a fresh one.
+// The Settings row must take warnings from the 10s status:data push, not only its one launch fetch: the
+// health check rewrites the warnings file long after that. A push both clears and raises.
 describe('Settings row — Backup & sync warnings freshness', () => {
   // Two danger warnings — the pair runHealthCheck leaves behind when a launch
   // finds no network and no legacy backend (OFFLINE + PERSONAL_NOT_CONFIGURED),
@@ -646,9 +592,8 @@ describe('Settings row — Backup & sync warnings freshness', () => {
   });
 });
 
-// small-fixes-2 (Destin "yes, proceed"): on a computer a GitHub backup copies nothing — its
-// backend was removed — so one set up earlier is shown as no longer supported, with Remove, and
-// its settings are left alone; the add-a-backup picker no longer offers it.
+// On a computer a GitHub backup copies nothing, so an old one shows as no longer supported, with Remove,
+// and the add picker does not offer it.
 describe('GitHub backups on a computer', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -676,8 +621,7 @@ describe('GitHub backups on a computer', () => {
   });
 });
 
-// WHY (error inventory 2026-09-10, Settings row 75): a sync log that could not be read said
-// "No sync log entries yet." - the same words as a log that is truly empty.
+// An unreadable sync log must not say "No sync log entries yet.".
 describe('Sync log that cannot be read', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -699,11 +643,11 @@ describe('Sync log that cannot be read', () => {
   });
 });
 
-// Card #134: Backup & Sync actions that used to end in `catch {}` now say which one failed.
+// A failed action says which one failed.
 describe('Backup & sync actions that fail', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
-  // Destin's N2: a new failure scrolls its notice into view, once, and respects reduced motion.
+  // A new failure scrolls its notice into view once, respecting reduced motion.
   describe('scrolling to a failure', () => {
     const scrollSpy = vi.fn();
     const failingDismiss = () => vi.fn().mockRejectedValueOnce(new Error('locked')).mockResolvedValue(undefined);

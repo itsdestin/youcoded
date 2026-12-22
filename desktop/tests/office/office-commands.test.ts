@@ -309,8 +309,7 @@ describe.skipIf(!HAS_ADDON)('office commands with the bundled x2t', () => {
     const before = await readFile(s.path);
     const onSaved = vi.fn(async () => {});
     const run = createOfficeCommands({ root: ROOT, sessions, onSaved });
-    // WHY the old date is set BEFORE the open (card #34): a file whose date changes after the open now counts as
-    // "changed outside", which has its own test below.
+    // The old date is set BEFORE the open: a date that changes after it counts as "changed outside".
     const old = new Date('2020-01-01T00:00:00Z');
     await utimes(s.path, old, old);
     const b64 = (await run(s.token, 'open_file', {})) as string;
@@ -660,9 +659,8 @@ describe('office save errors, round two', () => {
   );
 });
 
-// Fix round 1 (Task 5 review): closing a document removes its temp folder, so a close must
-// wait for a save still queued for it — and, past the cap, that save must give up rather
-// than land late.
+// Closing removes the temp folder, so a close waits for a queued save; past the cap that save gives
+// up rather than landing late.
 describe('closing a document while its save is translating', () => {
   it('waits for the save, which still lands, before removing the temp folder', async () => {
     const closable = createSessions(path.join(dir, 'closable'), { drain: (x) => drainSession(x) });
@@ -717,9 +715,8 @@ describe('closing a document while its save is translating', () => {
   });
 });
 
-// Final review, finding 4: a window (or tab) that closes lets go of a save already with main —
-// the renderer counts it as saved. The close must then give that save as long as x2t itself
-// allows, not 5 s: nothing on screen waits for it, and stopping it would lose those edits.
+// A closed window or tab leaves a save the renderer already counts as saved, so the close gives it as
+// long as x2t is allowed, not the short cap.
 describe('closing a document whose save is slow (not a quit)', () => {
   afterEach(() => { vi.useRealTimers(); });
 
@@ -756,7 +753,6 @@ describe('closing a document whose save is slow (not a quit)', () => {
   });
 });
 
-// Fix round 2 (Task 5 re-review).
 describe('re-opening a file while its last tab is closing', () => {
   const PK = Buffer.from('PK\x03\x04');
   // Opening copies the file into Editor.bin as-is; saving writes PK + Editor.bin, held by
@@ -944,9 +940,7 @@ describe.skipIf(!HAS_ADDON)('saving a copy when the file itself cannot be saved'
   });
 });
 
-// Save As / Download as / Export to PDF (finish plan Task 2): the editor's save-as writes a
-// separate file through the same safe path as "Save a copy"; the open document, its session and
-// its autosave stay on the file the person opened.
+// Save As writes a separate file; the open document, its session and autosave stay on the original.
 describe('Save As writes a separate file and leaves the document on its own', () => {
   /** A session whose editor has just handed over its edits (bridge.js's first Save As step). */
   async function editedSession(convert: Parameters<typeof createOfficeCommands>[0]['convert'] = fakeDoc) {
@@ -987,7 +981,7 @@ describe('Save As writes a separate file and leaves the document on its own', ()
     expect(existsSync(path.join(dir, 'bad.pdf'))).toBe(false);
   });
 
-  // Task 2 fix round 1: the editor's CSV and PDF choices reach x2t — checked (x2t.ts exportParams).
+  // The editor's CSV and PDF choices are checked before they reach x2t (x2t.ts exportParams).
   it("hands x2t the editor's checked export choices, and nothing for a format that takes none", async () => {
     const seen: unknown[] = [];
     const csvOut = async (_r: string, _f: string, to: string, _fmt: number, _t: string, _s?: AbortSignal, extra?: unknown) => { seen.push(extra); await writeFile(to, to.endsWith('.csv') ? 'a;b\n' : 'PK\x03\x04zip'); };
@@ -1217,7 +1211,7 @@ describe('a copy from an editor kept across a restore', () => {
   });
 });
 
-// Print (finish plan Task 3): the PDF the print window shows.
+// The PDF the print window shows.
 describe.skipIf(!HAS_ADDON)('the PDF made for printing, with the bundled x2t', () => {
   const PAGES = fileURLToPath(new URL('./fixtures/pages.docx', import.meta.url));
   const pageCount = async (file: string) => ((await readFile(file)).toString('latin1').match(/\/Type\s*\/Page(?!s)/g) ?? []).length;

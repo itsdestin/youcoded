@@ -1,12 +1,5 @@
-// Child ask routing (plan 1b, Task 8). Replaces child-ask-policy.ts's
-// deny-everything stub: a child's ask now rides the SAME broker a root
-// session's ask does, re-registered under the PARENT's sessionId so the
-// existing permission card renders it (with the specialist labelled) — the
-// child has no window of its own to raise a card under.
-//
-// Scope of THIS file: the router + broker contract only (no HarnessSession,
-// no NativeSessionHost). Since 2026-09-16 a routed ask waits for the person
-// with no time limit, exactly like a root session's own ask — pinned below.
+// Child ask routing: a child's ask rides the same broker as a root session's, re-registered under the PARENT's
+// sessionId so the existing card renders it. Router and broker contract only. A routed ask waits with no limit.
 import { describe, it, expect, vi } from 'vitest';
 import { childAskRouter, BUDGET_ASK_TOOL_NAMES } from '../src/main/harness/specialists/child-ask-router';
 import { PermissionBroker } from '../src/main/harness/permission-broker';
@@ -87,11 +80,7 @@ describe('childAskRouter', () => {
     expect(firstPayload(emitted).specialist.parentToolCallId).toBe('tc-42');
   });
 
-  // PINNING TEST (2026-09-16 decision): a helper's ask used to be answered
-  // FOR it after five minutes ("still pending, carry on without it"). It must
-  // now wait for the person exactly like the main assistant's own ask — no
-  // timeout options reach the broker, and the router's promise stays open
-  // far past the old deadline until a real answer arrives.
+  // A helper's ask waits for the person like the main assistant's: no timeout options reach the broker.
   it('a routed ask stays pending long past the old 5-minute mark and resolves only when answered', async () => {
     vi.useFakeTimers();
     try {
@@ -159,19 +148,8 @@ describe('childAskRouter', () => {
     expect(emitted).toEqual([]);
   });
 
-  // Fix (Important 6, final review): the router used to hand-build
-  // `{tool, pattern: subject, action:'allow', specialist}` itself instead of
-  // calling the shared rememberedRuleFor() builder (harness-session.ts) — the
-  // SAME function a root session's own ask uses. Two consequences of that
-  // divergence, both pinned here:
-  //  1. The grant WIDTH the user picked (grantScope: 'wide') was discarded —
-  //     an exact-match rule was stored regardless, so the specialist would
-  //     re-ask on the next call the wide grant should have covered, and
-  //     Settings would show a row that doesn't say what the user approved.
-  //  2. The builder's "never rememberable" cases weren't enforced — a bare
-  //     `git push` (whose target isn't in the command and changes underneath
-  //     the grant) would get remembered anyway, exactly the hole
-  //     rememberedRuleFor's own Bash branch exists to close.
+  // The router must use the same rememberedRuleFor() builder as a root ask, so the user's grant width is kept
+  // and never-rememberable cases (a bare `git push`) are refused.
   describe('"Always allow" routes through the shared rememberedRuleFor builder', () => {
     it('a WIDE grant persists the DERIVED wide rule, not the raw exact command', async () => {
       const broker = new PermissionBroker();

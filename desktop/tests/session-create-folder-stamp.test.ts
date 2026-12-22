@@ -1,4 +1,4 @@
-// Card #143 b (review 2026-11-13): only a session the PERSON starts moves a folder up the list.
+// Only a session the PERSON starts moves a folder up the list.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 const stamp = vi.hoisted(() => vi.fn());

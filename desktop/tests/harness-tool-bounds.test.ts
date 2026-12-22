@@ -1,6 +1,5 @@
-// Regression pins for the 2026-08-01 harness tool-honesty review (Tasks 6-9):
-// Grep's error advice, Grep/Glob path-format agreement, Grep's per-file/output
-// caps, and Glob's "newest first" claim.
+// Tool-honesty pins: Grep's error advice, Grep/Glob path-format agreement,
+// Grep's output caps and Glob's "newest first".
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -40,15 +39,8 @@ describe('grepErrorMessage', () => {
     expect(out).not.toContain('does not exist');
   });
 
-  // Regression pin (2026-08-11 review): `--path-separator /` on the rg
-  // invocation only rewrites ripgrep's OWN stdout. `resolvedPath` here is
-  // built locally with Node's `path` module (backslash on Windows) and never
-  // passes through rg, so it bypassed that flag entirely. This is a
-  // pure-function unit test fed a literal backslash string, so — unlike the
-  // integration tests below — it exercises the SAME code on every platform,
-  // including Linux: it fails against the pre-fix code regardless of host OS.
-  // `cwd` deliberately keeps its own spelling (2026-08-11 CI revert) — pass a
-  // plain posix cwd here so this assertion isolates the path, not the cwd.
+  // `--path-separator /` only rewrites rg's own stdout; paths built with Node's
+  // `path` need normalizing too. A literal backslash input tests it on any OS.
   it('normalizes a backslash-separated path to forward slashes in the "does not exist" message', () => {
     const winP = 'C:\\ws\\youcoded\\desktop\\src\\main';
     const cwd = '/ws';
@@ -71,11 +63,7 @@ describe('Grep and Glob agree on path format', () => {
 
   it('Grep returns workspace-relative paths for targets inside the workspace', async () => {
     const r = await GrepTool.execute({ pattern: 'marker', output_mode: 'files_with_matches' }, makeCtx(dir));
-    // Tightened (Critical 2, 2026-08-06 review): `.toContain('src/a.ts')` was
-    // satisfied by "./src/a.ts" too, so this passed against the buggy code
-    // that omitted the path arg's fix. Assert the exact line AND the absence
-    // of the "./" prefix ripgrep emits when handed '.' explicitly, so this
-    // fails again if that regresses.
+    // Exact match: `toContain` would accept rg's "./" prefix.
     expect(r.text).toBe('src/a.ts');
     expect(r.text).not.toContain('./');
     expect(r.text).not.toContain(dir);
@@ -87,13 +75,8 @@ describe('Grep and Glob agree on path format', () => {
   });
 
   it('Glob returns absolute paths when the search root is outside the workspace, matching Grep', async () => {
-    // Regression pin for Important 3: `base` (search-root-relative to cwd)
-    // starts with '..' here since `dir` (the search root) is OUTSIDE the
-    // workspace passed as ctx.cwd. The buggy rebase() returned the
-    // search-root-relative string unchanged ("src/a.ts"), which reads as a
-    // workspace file when it is not one.
-    // Widened 2026-08-11: the absolute form is now forward-slashed too, so the
-    // whole harness speaks one path vocabulary instead of two.
+    // A search root outside the workspace must give absolute, forward-slashed
+    // paths, not root-relative ones that look like workspace files.
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'glob-workspace-'));
     try {
       const r = await GlobTool.execute({ pattern: '**/*.ts', path: dir }, makeCtx(workspace));
@@ -105,9 +88,7 @@ describe('Grep and Glob agree on path format', () => {
     }
   });
 
-  // Added 2026-08-11: the external-directory agreement was asserted for Glob
-  // only, so `--path-separator` could have silently split the two tools apart
-  // on Windows with every test still green. Pins BOTH directions.
+  // Grep must agree with Glob on outside-workspace paths.
   it('Grep returns absolute paths when the search root is outside the workspace, matching Glob', async () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-workspace-'));
     try {
@@ -133,10 +114,7 @@ describe('Grep declares no bounds when nothing was dropped', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('a one-file, one-match search reports no bounds at all', async () => {
-    // Regression pin for Critical 1: the old `totalChars > out.length` check
-    // compared against a TRIMMED string, so ripgrep's own trailing '\n' made
-    // this fire on every non-empty result — including this one, which held
-    // everything. A real fix must declare `bounds: undefined` here.
+    // rg's trailing newline must not count as dropped output.
     const r = await GrepTool.execute({ pattern: 'marker', output_mode: 'content' }, makeCtx(dir));
     expect(r.bounds).toBeUndefined();
     expect(r.text).not.toContain('showing');
@@ -153,9 +131,7 @@ describe('Glob honesty on cancellation', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('reports cancellation instead of a truncated partial list, matching Grep', async () => {
-    // Regression pin for Important 4: an aborted walk used to return silently,
-    // so a cancelled search that had gathered fewer than RESULT_LIMIT hits
-    // declared NO bounds and handed back whatever it found as if complete.
+    // A cancelled walk must declare bounds, not pass as complete.
     const ac = new AbortController();
     ac.abort();
     const ctx: ToolContext = { sessionId: 'test', cwd: dir, signal: ac.signal, readRegistry: new Map(), todos: [] };
@@ -181,27 +157,16 @@ describe('filesAtMaxCount', () => {
     expect(filesAtMaxCount('src/a.ts\nsrc/b.ts\n', 'files_with_matches', 500)).toEqual([]);
   });
 
-  // Regression pin (2026-08-10 review, Claim 4, GPT-5.6's specific call): ripgrep
-  // omits the filename column ENTIRELY when the search target IS a single file
-  // rather than a directory -- content-mode lines are bare "N:matchtext", not
-  // "file:N:matchtext". The old parser read the first colon-delimited token as
-  // the filename, so it silently treated each LINE NUMBER as a distinct "file"
-  // (never reaching maxCount under any one key) and the cap-hit disclosure note
-  // never rendered for single-file Grep calls, even though the same 500-match
-  // cap fired identically. Fixed by passing the known single-file label in.
+  // On a single-file target rg omits the filename column, so lines are
+  // "N:text"; the cap must still be disclosed, naming that file.
   it('names the single file when content-mode output has no filename prefix (single-file target)', () => {
     const out = Array.from({ length: 500 }, (_, i) => `${i + 1}:hit`).join('\n');
     expect(filesAtMaxCount(out, 'content', 500, 'src/big-module.ts')).toEqual(['src/big-module.ts']);
   });
 });
 
-// New (2026-08-10 review): content-mode Grep was the harness's last oversized
-// tool result — a live run measured 17,860-17,898 chars from ONE search,
-// flagged by name (Grok 4.5). Per the prior-art doc's Grep-specific
-// recommendation (docs/active/investigations/2026-08-10-harness-output-
-// truncation-prior-art.md, "Grep / search-result policy"), a grep result's
-// value is COMPLETENESS of matches, so the fix caps by MATCH COUNT (~100),
-// not chars/lines — mirroring OpenCode's shipped 100-match cap.
+// Content-mode Grep caps by MATCH count, not chars/lines: its value is
+// completeness of matches.
 describe('Grep content mode: match-count cap', () => {
   let dir: string;
   afterEach(() => {
@@ -210,10 +175,7 @@ describe('Grep content mode: match-count cap', () => {
 
   it('caps content mode at 100 matches with an EXACT total when nothing else was dropped', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-matchcap-'));
-    // 400 matches, one file, well under both the 24k head-buffer window and
-    // ripgrep's own 500-per-file --max-count — so the ONLY thing that trims
-    // this result is our new match cap, and 400 is a real, measured total
-    // (not a floor), so bounds.total must be the exact number, not null.
+    // Only the match cap trims this, so bounds.total is exact.
     const lines = Array.from({ length: 400 }, (_, i) => `export const MATCH_${i} = ${i};`);
     fs.writeFileSync(path.join(dir, 'big.ts'), lines.join('\n') + '\n');
     const r = await GrepTool.execute({ pattern: 'MATCH', output_mode: 'content' }, makeCtx(dir));
@@ -233,11 +195,8 @@ describe('Grep content mode: match-count cap', () => {
 
   it('reports an UNKNOWN total (never a false exact number) when ripgrep\'s own per-file cap also fired', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-matchcap-unknown-'));
-    // 600 matches in one file: ripgrep itself stops counting this file at its
-    // own 500-match --max-count BEFORE our 100-match display cap ever sees
-    // the rest, so the true total is unknowable from what we captured. The
-    // 2026-08-06 review's "total: null" precedent (composeNotice) applies:
-    // never claim an exact total when a DIFFERENT cap already excluded data.
+    // rg's own --max-count stops first, so the true total is unknown: never
+    // claim one.
     const lines = Array.from({ length: 600 }, (_, i) => `MATCH line ${i}`);
     fs.writeFileSync(path.join(dir, 'single.ts'), lines.join('\n') + '\n');
     const r = await GrepTool.execute({ pattern: 'MATCH', path: 'single.ts', output_mode: 'content' }, makeCtx(dir));
@@ -253,15 +212,8 @@ describe('Grep content mode: match-count cap', () => {
 
   it('never truncates a KEPT match\'s context, even when -C multiplies volume enough to trip the line-safety margin first', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-matchcap-context-'));
-    // 60 matches, each carrying 5 lines of context on both sides (-C 5 = 11
-    // content lines + 1 "--" group separator = 12 lines/match), spaced 40
-    // filler lines apart so ripgrep never merges neighboring context windows.
-    // 60 * 12 = 720 lines of REAL ripgrep output would sail past the 200-line
-    // safety margin (CONTENT_LINE_SAFETY in grep.ts) well before 100 matches
-    // are reached — this is the exact "-C legitimately multiplies volume"
-    // scenario the task flagged. The property under test: whichever match is
-    // the LAST one shown must have its FULL trailing context intact — a cap
-    // that silently ate context would be its own honesty problem.
+    // With -C 5 the line safety margin bites before 100 matches; the last match
+    // shown must still have its full trailing context.
     const C = 5;
     const NUM_MATCHES = 60;
     const GAP = 40;
@@ -283,10 +235,7 @@ describe('Grep content mode: match-count cap', () => {
     expect(shownCount).toBeLessThan(100);
     expect(shownCount).toBeLessThan(NUM_MATCHES);
     expect(r.bounds?.shown).toBe(shownCount);
-    // Nothing beyond the ~200-line margin was silently dropped mid-file: the
-    // per-file cap never fired here (60 << 500), and the buffer never
-    // overflowed (720 real output lines is well under the 24k-char window),
-    // so the total is exact, not "unknown" — same honesty guarantee as above.
+    // Neither the per-file cap nor the buffer dropped anything, so the total is exact.
     expect(r.bounds?.total).toBe(NUM_MATCHES);
 
     // The defining assertion: the LAST shown match's full trailing context
@@ -312,10 +261,8 @@ describe('Glob completeness', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('returns the genuinely newest N when it caps, not an arbitrary N', async () => {
-    // 2,100 files. The NEWEST is written last and lives in a directory the walk
-    // reaches late, so the old implementation — which aborted the walk at 2,000
-    // hits BEFORE sorting by mtime — could not have included it, while still
-    // claiming "newest first". Regression pin for that false claim.
+    // The newest file is one the walk reaches late: results must be sorted before
+    // the hit cap, or "newest first" is false.
     fs.mkdirSync(path.join(dir, 'a'));
     fs.mkdirSync(path.join(dir, 'z'));
     for (let i = 0; i < 2_050; i++) fs.writeFileSync(path.join(dir, 'a', `f${i}.ts`), '');

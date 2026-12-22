@@ -33,7 +33,7 @@ describe('formatFor', () => {
   });
 });
 
-// Save As / Export (finish plan Task 2): what each kind of document may be written as.
+// What each kind of document may be exported as.
 describe('exportFormatFor', () => {
   it('offers each kind its own formats and PDF, case-insensitively', () => {
     expect(exportFormatFor('/d/a.docx', '/e/b.PDF')).toBe(FORMAT.pdf);
@@ -57,7 +57,7 @@ describe('exportFormatFor', () => {
   });
 });
 
-// Task 2 fix round 1: the editor's export choices, checked before x2t sees them.
+// The editor's export choices are checked before x2t sees them.
 describe('printParams', () => {
   it('passes a document or presentation page list, and nothing for the whole document', () => {
     expect(printParams('docx', JSON.stringify({ nativeOptions: { pages: '2-3,5', printer: 'Office', copies: 3 } }))).toEqual({ json: '{"nativeOptions":{"pages":"2-3,5"}}' });
@@ -141,9 +141,8 @@ describe.skipIf(!HAS_ADDON)('convert with the bundled x2t', () => {
     expect((await stat(back)).size).toBeGreaterThan(1024);
   });
 
-  // WHY each check (measured 2026-09-29): without the add-on's matching native.js x2t's PDF
-  // renderer crashed and wrote nothing; without font data listing real font files it wrote a
-  // PDF whose every character was glyph 0 — a blank page. So the test reads the glyphs back.
+  // Without the add-on's matching native.js x2t's PDF renderer crashes; without font data listing real
+  // font files every glyph is 0 (a blank page). So the test reads the glyphs back.
   it('writes a real PDF, with its text drawn, from the editor form', async () => {
     const bin = path.join(dir, 'Editor.bin');
     const pdf = path.join(dir, 'out.pdf');
@@ -162,7 +161,6 @@ describe.skipIf(!HAS_ADDON)('convert with the bundled x2t', () => {
     expect(glyphs.some((g) => g !== '0000')).toBe(true);
   }, X2T_WARMUP_BUDGET_MS);
 
-  // Measured before this was written (2026-09-29): x2t reads these exactly so.
   it("writes a CSV in the chosen encoding with the chosen delimiter", async () => {
     const bin = path.join(dir, 'Editor.bin');
     await convert(ROOT, LEDGER, bin, FORMAT.bin, dir);
@@ -217,7 +215,7 @@ describe.skipIf(!HAS_ADDON)('convert with the bundled x2t', () => {
     expect((await stat(bin)).size).toBeGreaterThan(0);
   });
 
-  // ── Defensive hardening (2026-10-01): x2t must not read outside its job, nor reach the network ──
+  // ── x2t must not read outside its job, nor reach the network ──
 
   // A normal picture still round-trips: the containment copies the session's media into the job and
   // the embedded picture back out. WHY this guards the new code: the folder nesting relocates the
@@ -232,11 +230,8 @@ describe.skipIf(!HAS_ADDON)('convert with the bundled x2t', () => {
     expect(media.length).toBeGreaterThan(0);
   }, X2T_WARMUP_BUDGET_MS);
 
-  // (a) A "../" picture name in the save data must not pull a file from outside the job into the
-  // saved document. The editor form stores the picture name as length-prefixed UTF-16LE, so a
-  // same-length swap ("image1.png" → "../big.png", both 10 chars) plants a traversal without
-  // disturbing any length field. Under the old code x2t resolved <session>/media/../big.png = the
-  // planted file and embedded it; the nesting now resolves it inside an empty private folder.
+  // (a) A "../" picture name in the save data must not pull an outside file into the document. Names
+  // are length-prefixed UTF-16LE, so a same-length swap ("image1.png" → "../big.png") plants one.
   it('does not embed a file a "../" picture name points outside the job at', async () => {
     const seed = path.join(dir, 'Editor.bin');
     await convert(ROOT, PICTURE, seed, FORMAT.bin, dir);
@@ -388,8 +383,7 @@ describe.skipIf(process.platform === 'win32')('convert failure shapes with a sta
     expect((err as X2tError).code).toBe('stopped');
   });
 
-  // Task 2 fix round 1: the PDF font list runs through the same spawn-and-classify helper as a
-  // translation, so it too is stopped at quit (and reports a timeout as 'timeout', same code path).
+  // The PDF font list uses the same spawn helper as a translation, so quit stops it too.
   it('stops a running font-list job at quit and reports it as stopped', async () => {
     await fakeX2t('echo started; exec sleep 30');
     const pending = pdfFontData(root, root).catch((e) => e);
@@ -399,12 +393,8 @@ describe.skipIf(process.platform === 'win32')('convert failure shapes with a sta
     expect((err as X2tError).code).toBe('stopped');
   });
 
-  // Add-on v0.1.37: a presentation that took one of PowerPoint's standard themes points at the
-  // theme's pictures as "theme<N>/media/…", which x2t finds under the task's theme folder.
-  // Folder containment (2026-10-01): that folder is now a hardlinked copy INSIDE the job (under the
-  // instance temp base), never the add-on in place, so a crafted theme-relative "../" name cannot
-  // escape it. The fake x2t writes to the m_sFileTo the task names, proving the job's own paths are
-  // what x2t is handed.
+  // A presentation with a standard PowerPoint theme refers to "theme<N>/media/…" under the task's theme
+  // folder. That folder is a hardlinked copy INSIDE the job, so a crafted "../" name cannot escape it.
   it('hands x2t a theme folder contained inside the job, and writes the output x2t is told to', async () => {
     const task = path.join(root, 'task.xml');
     const out = path.join(root, 'out.pptx');

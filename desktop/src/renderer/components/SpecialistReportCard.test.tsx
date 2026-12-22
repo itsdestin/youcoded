@@ -6,11 +6,8 @@ import SpecialistReportCard from './SpecialistReportCard';
 
 afterEach(cleanup);
 
-// 2026-08-16 (Destin, 1b hands-on): a delivered specialist report is a
-// user-ROLE turn on the wire (the parent model reads it). It first rendered
-// as the user's own accent bubble, then as a full notice; Destin's ruling:
-// "these reports just shouldn't be rendering at all in chat … should only
-// register as a 'task completion' toolcard." This pins the compact card.
+// A delivered specialist report is a user-role turn on the wire (the parent model reads it), but in chat
+// it shows only as a compact task-completion card.
 const TEXT = '[Background specialist finished] Briar the Worthy Worker (worker) completed the task you delegated ("Create and delete test file", started 0m ago, 2 steps).\n\n## Report from Briar the Worthy Worker (worker)\n\n- Created and deleted the marker file.';
 const message = { id: 'm1', role: 'user' as const, timestamp: 1_700_000_000_000, content: TEXT };
 const meta = { childId: 'c1', title: 'Briar the Worthy Worker', agentType: 'worker', description: 'Create and delete test file', status: 'completed' as const, steps: 2 };

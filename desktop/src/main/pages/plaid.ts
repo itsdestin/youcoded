@@ -1,25 +1,11 @@
-// Plaid, on a page's behalf (finance dashboard, 2026-10-05).
+// Plaid for a Money page. A page never talks to Plaid: it takes two secrets plus a token per bank, none
+// of which may reach the page or its data, so the page asks and main does the whole exchange.
 //
-// A Money page shows bank balances through Plaid. Plaid does not fit the
-// ordinary `key` connection: it wants TWO secrets (client id + secret) in the
-// JSON body of every call, and every bank the person connects adds a third —
-// an access token — that must never reach the page or its saved data. So the
-// page never talks to Plaid at all. It asks the app for one of four things
-// (connect a bank, reconnect one, read balances, remove one) and main does the
-// whole exchange here, holding every secret itself.
+// Bank sign-in uses Plaid's Hosted Link in the person's browser (a page's CSP cannot run Plaid's
+// script, and there is no callback server); main polls `/link/token/get`.
 //
-// Signing in to a bank happens in the person's own web browser through Plaid's
-// Hosted Link page: a page cannot run Plaid's script (its CSP allows inline
-// script only, and no frames), and we have no web server to receive a callback.
-// Main opens the link, then asks Plaid every two seconds whether the session has
-// finished (`/link/token/get`), which is Plaid's documented no-webhook path.
-//
-// What is stored where:
-//   - client id + secret: the page connection's saved key (connections-store,
-//     encrypted by SecretsStore), as one JSON string.
-//   - each bank's access token: SecretsStore, under a ref kept in
-//     <userData>/plaid-items.json beside the bank's name, logo and colour.
-//     Never synced: an access token is machine-bound ciphertext, like a key.
+// Client id and secret are the connection's saved key (one JSON string). Each bank's access token is in
+// SecretsStore, referenced from <userData>/plaid-items.json; never synced.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
@@ -33,9 +19,7 @@ const HOSTS: Record<PlaidEnvironment, string> = {
   sandbox: 'https://sandbox.plaid.com',
   production: 'https://production.plaid.com',
 };
-/** How long main waits for the person to finish signing in to a bank. Plaid's
- *  own link lasts four hours; nobody takes that long, and a forgotten browser
- *  tab should not leave a request hanging all afternoon. */
+/** Bank sign-in wait; Plaid's link lasts four hours, but a forgotten tab should not hang that long. */
 const LINK_WAIT_MS = 20 * 60_000;
 const POLL_MS = 2_000;
 const CALL_TIMEOUT_MS = 30_000;
@@ -145,10 +129,7 @@ export interface PlaidContext {
   signal?: AbortSignal;
 }
 
-/** One Plaid call. Plaid always answers JSON; an error answer carries
- *  error_code / error_message / display_message, and we show Plaid's own words
- *  rather than inventing a cause (docs/error-message-standards.md). The
- *  secrets are put in the body here and nowhere else. */
+/** One Plaid call: errors carry Plaid's own words, and secrets go in the body here only. */
 async function plaidCall<T>(ctx: PlaidContext, endpoint: string, body: Record<string, unknown>): Promise<T> {
   const f = ctx.fetchImpl ?? fetch;
   const ctrl = new AbortController();
@@ -201,16 +182,12 @@ async function runHostedLink(ctx: PlaidContext, accessToken?: string): Promise<L
   };
   if (accessToken) body.access_token = accessToken;
   else {
-    // WHY these products: `transactions` is what nearly every bank, card and
-    // loan supports, so Link offers the widest list of institutions; it also
-    // makes cached balances available. `liabilities` adds credit limits, due
-    // dates and loan details wherever the bank has them, without refusing a
-    // bank that has none (a checking-only bank still connects).
+    // `transactions` gives the widest bank list and cached balances; `liabilities` adds limits and due
+    // dates where available without refusing other banks.
     body.products = ['transactions'];
     body.required_if_supported_products = ['liabilities'];
     body.optional_products = ['investments'];
-    // Two years of purchases (Plaid's maximum) for spending charts and finding repeating bills; a bank only sends
-    // what it has. Banks connected before this was raised keep the 30 days they started with.
+    // Plaid's maximum history. Banks connected under the old value keep their 30 days.
     body.transactions = { days_requested: 730 };
   }
   const created = await plaidCall<{ link_token: string; hosted_link_url?: string }>(ctx, '/link/token/create', body);
@@ -219,8 +196,7 @@ async function runHostedLink(ctx: PlaidContext, accessToken?: string): Promise<L
 
   const sleep = ctx.sleep ?? ((ms: number) => sleepOrAbort(ms, ctx.signal));
   const deadline = Date.now() + (ctx.linkWaitMs ?? LINK_WAIT_MS);
-  // WHY a way out: closing the browser tab tells Plaid nothing, so the session never "finishes" and this loop
-  // would hold the page's Connect button for the full 20 minutes (seen on the first real Amex try).
+  // Closing the browser tab tells Plaid nothing, so cancel is the way out of this loop.
   const cancelled = (): LinkOutcome => ({ publicTokens: [], finished: false, exited: false, cancelled: true });
   while (Date.now() < deadline) {
     if (ctx.signal?.aborted) return cancelled();

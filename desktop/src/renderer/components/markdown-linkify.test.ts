@@ -63,7 +63,7 @@ describe('detectLinkTokens', () => {
   });
 
   it('does not turn a URL tail into a file path', () => {
-    // The whole point of URL-wins-ties: /docs/plan.md here belongs to the URL.
+    // URL wins ties: /docs/plan.md here belongs to the URL.
     const found = detectLinkTokens('https://example.com/docs/plan.md', { filepaths: true });
     expect(found.map((t) => t.kind)).toEqual(['url']);
   });
@@ -75,11 +75,8 @@ describe('detectLinkTokens', () => {
     for (const t of found) expect(text.slice(t.start, t.end)).toBe(t.text);
   });
 
-  // GUARDS THE FAST PATH. detectLinkTokens returns early for text holding
-  // neither "/" nor "\", which is only sound while every token shape requires
-  // one. If a future change makes a bare `file.txt` or `www.example.com`
-  // linkable, this test goes red FIRST — and the early return has to go with
-  // it, or that new shape would silently never be found in ordinary prose.
+  // Guards detectLinkTokens' early return for text with no "/" or "\": if a bare `file.txt` or
+  // `www.example.com` becomes linkable, this goes red and the early return must go with it.
   it('no slash means no token — the fast path is sound', () => {
     const slashless = [
       'file.txt', 'a.b.c.d', 'README.md', 'const x = 1; // comment',

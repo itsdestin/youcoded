@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The photo helper for Read aloud (`?readAloudDemo=`) must do nothing in the real app (card 267 task 11): only the workbench may start a pretend reading.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render } from '@testing-library/react';
 

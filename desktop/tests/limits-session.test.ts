@@ -1,5 +1,4 @@
-// Session-level pinning tests for the limits work (plan 2026-12-18 §2, §4, §5, §6): each drives a real HarnessSession
-// over a scripted model and asserts what is SENT or SHOWN, not how it is built.
+// Session-level limits tests: a real HarnessSession over a scripted model, asserting what is SENT or SHOWN.
 import { describe, it, expect } from 'vitest';
 import { APICallError } from '@ai-sdk/provider';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';

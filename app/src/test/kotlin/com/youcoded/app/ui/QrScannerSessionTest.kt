@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pins "closing the QR scanner stops the camera" (review 2026-11-18 B-5). */
+/** Closing the QR scanner stops the camera. */
 class QrScannerSessionTest {
     @Test fun `release stops the camera, closes the scanner and shuts the thread down`() {
         val calls = mutableListOf<String>()

@@ -1,15 +1,8 @@
-// The paid reasoning check: builds a HarnessSession the way production builds one for an OpenRouter chat, runs one
-// scripted task, and reports what the wire and the biller said. Driven by test-engine/reasoning-live-check.mjs.
-//
-// WHY a new runner instead of eval/run-case.ts: that one talks to OpenRouter through the OLD OpenAI-compatible client
-// (openrouter-factory.ts) and passes no thinking settings, so it cannot exercise what the reasoning work built:
-//   - the model is built by the REAL ProviderRegistry 'openrouter' branch (official @openrouter/ai-sdk-provider, prompt-cache
-//     wrapper, the 402/401/403 turn-fetch), fed an in-memory key and an in-memory provider list, so nothing is read from
-//     the app's saved keys, settings or ~/.youcoded;
-//   - the thinking facts, output maximum and context window come from the live OpenRouter catalog row, parsed by the
-//     app's own catalog code (openrouterRow);
-//   - the chat's thinking level is set per run (the old "remember thinking" switch is gone).
-// It never imports Electron and never touches userData; the .mjs worker also points HOME at an empty folder.
+// The paid reasoning check, driven by test-engine/reasoning-live-check.mjs: one
+// scripted task on a session built as production builds an OpenRouter chat (real
+// ProviderRegistry, live catalog row, in-memory key and provider list). eval/run-case.ts
+// cannot do this: it uses another client and sends no thinking settings.
+// Never imports Electron or touches userData.
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -35,7 +28,7 @@ import { makeMockFetch, type MockScenario } from './reasoning-live-mock';
 import type { RequestRecord, Verdict } from './reasoning-live-types';
 
 export type LiveTestName = 'southpark' | 'memory-ab' | 'effort-claude' | 'afford-402';
-/** Dry-run only: proves the key is unreachable by the model's own Bash tool. Never priced, never real. */
+/** Dry run only: proves the key is unreachable from the model's Bash tool. */
 export type SelfTestName = 'selftest-leak';
 
 // ---- models -----------------------------------------------------------------------------------------------
@@ -46,7 +39,7 @@ export interface LiveModelInfo {
   facts: ReasoningFacts | undefined;
   contextLength: number | null;
   maxOutputTokens: number | null;
-  /** USD per token. null = the catalog publishes no price, so a spending cap cannot be enforced: the run is refused. */
+  /** USD per token. null = no published price, so no cap can be enforced: the run is refused. */
   prices: { inPerToken: number; outPerToken: number } | null;
 }
 
@@ -66,8 +59,7 @@ export interface ModelChoices { deepseek: ModelChoice; claude: ModelChoice; opus
 
 const stable = (r: any) => typeof r?.id === 'string' && !r.id.includes(':');
 
-/** Which catalog ids each test uses. Overrides win; otherwise the ids the plan and the investigation name, then a
- *  catalog search so a renamed model still resolves (and says how it was found). Throws naming what is missing. */
+/** Catalog ids per test: overrides, then the named ids, then a search. Throws naming what is missing. */
 export function chooseModels(rows: any[], overrides: Partial<Record<keyof ModelChoices, string>> = {}): ModelChoices {
   const byId = new Map(rows.filter((r) => typeof r?.id === 'string').map((r) => [r.id as string, r]));
   const price = (r: any) => Number(r?.pricing?.completion ?? Infinity);
@@ -82,24 +74,21 @@ export function chooseModels(rows: any[], overrides: Partial<Record<keyof ModelC
     throw new Error(`No catalog model found for the ${key} tests (looked for ${exact.join(', ')}). Pass --${key}-model <id>.`);
   };
   return {
-    // The investigation's chat ran on `~deepseek/deepseek-flash-latest`.
     deepseek: pick('deepseek', ['~deepseek/deepseek-flash-latest'], () => rows.filter((r) => stable(r) && /deepseek.*flash/.test(r.id)).sort((a, b) => (b.created ?? 0) - (a.created ?? 0))[0]),
     // Cheapest current Claude that takes a thinking level.
     claude: pick('claude', ['anthropic/claude-haiku-5.5'], () => rows
       .filter((r) => stable(r) && r.id.startsWith('anthropic/claude-') && !r.id.includes('latest') && Array.isArray(r.reasoning?.supported_efforts) && r.reasoning.supported_efforts.includes('low') && r.reasoning.supported_efforts.includes('high'))
       .sort((a, b) => price(a) - price(b))[0]),
-    // Expensive: its reserved reply allowance is what makes OpenRouter answer 402 on a small credit limit.
+    // Expensive: its reserved reply allowance triggers OpenRouter's 402 on a small credit limit.
     opus: pick('opus', ['anthropic/claude-opus-5.5'], () => rows.filter((r) => stable(r) && /claude-opus/.test(r.id)).sort((a, b) => price(b) - price(a))[0]),
   };
 }
 
 // ---- tests ------------------------------------------------------------------------------------------------
 
-/** The request from the investigation, word for word (including the typo). */
+/** Word for word, typo included. */
 export const SOUTH_PARK_REQUEST = 'i want you to make me a 1v1 street fightter style game. avatars should be donald trump and joe biden in south-park trump style';
-// WHY a puzzle with real work in it (2026-12-19): on the one-line train question Haiku 5.5 thought 155 tokens at low and
-// 101 at high, so a single run could not tell the levels apart. On this one, three runs each gave low 747-997 and high
-// 1,317-1,730: the levels no longer overlap.
+// Needs real thinking: on easier puzzles low and high effort overlap.
 const ONE_LINE_EFFORT_PROMPT = 'A farmer has 17 sheep in 3 pens. Pen A has twice pen B, pen C has 3 fewer than pen A plus pen B. Find each pen, then list every other way to split 17 sheep into 3 non-empty pens where A > B > C and A is even. Show your checking.';
 const AFFORD_PROMPT = 'Reply with exactly the word OK.';
 const MEMORY_PROMPT = [
@@ -118,12 +107,12 @@ export interface RunSpec {
   modelId: string;
   prompt: string;
   effort: ChatEffort;
-  /** Forces the reply cap (profile.outputCap). Absent = the app's own policy (the model's published maximum, up to 128,000). */
+  /** Forces the reply cap. Absent = the app's own policy. */
   capOverride?: number;
   maxSteps: number;
   timeoutMs: number;
   fixture: FixtureKind;
-  /** Tool names the session gets; [] = a plain chat. */
+  /** [] = a plain chat. */
   tools: string[];
   inflightGuard: boolean;
   maxRequests: number;
@@ -142,10 +131,9 @@ export function planRuns(test: LiveTestName | SelfTestName, models: ModelChoices
     case 'memory-ab': {
       const runs: RunSpec[] = [];
       for (let repeat = 1; repeat <= (o.memoryRepeats ?? 2); repeat++) {
-        // One arm: earlier thinking is always kept now (the Settings switch was removed, Destin 2026-12-19).
         {
           runs.push({ test, arm: 'thinking-kept', repeat, modelId: models.deepseek.id, prompt: MEMORY_PROMPT, effort: 'auto',
-            // 32,000 not the app's 128,000: the steps here are small, and a smaller allowance keeps each request's worst case (what the cap checks) low.
+            // Below the app's 128,000 to keep each request's worst case (what the cap checks) low.
             capOverride: 32_000, maxSteps: 25, timeoutMs, fixture: 'stats-bug', tools: FILE_TOOLS, inflightGuard: false, maxRequests: 30,
             typical: { requests: 9, inputPerRequest: 14_000, outputPerRequest: 1_500 } });
         }
@@ -157,8 +145,7 @@ export function planRuns(test: LiveTestName | SelfTestName, models: ModelChoices
         capOverride: 8_000, maxSteps: 2, timeoutMs, fixture: 'none' as const, tools: [], inflightGuard: false, maxRequests: 3,
         typical: { requests: 1, inputPerRequest: 4_000, outputPerRequest: 1_500 } }));
     case 'afford-402':
-      // No capOverride: the point is the app's own full-maximum reply allowance. Thinking at `low` keeps a one-line reply cheap
-      // once a request is accepted; the stream guard cuts it off at the cap regardless.
+      // No capOverride: the full-maximum reply allowance is the point. `low` thinking keeps it cheap.
       return [{ test, arm: 'full-maximum', repeat: 1, modelId: models.opus.id, prompt: AFFORD_PROMPT, effort: 'low', maxSteps: 2, timeoutMs, fixture: 'none',
         tools: [], inflightGuard: true, maxRequests: 3, typical: { requests: 1, inputPerRequest: 4_000, outputPerRequest: 800 } }];
     case 'selftest-leak':
@@ -169,8 +156,7 @@ export function planRuns(test: LiveTestName | SelfTestName, models: ModelChoices
 
 export interface RunEstimate { typicalUsd: number; ceilingUsd: number; ceilingNote: string }
 
-/** Dollars from catalog prices. Typical = the stated request/token guess; ceiling = every allowed request at its full input and full reply cap
- *  (what the cap check assumes). The ceiling is a worst case the meter will not let a run pass, not a prediction. */
+/** Typical = the stated guess; ceiling = every allowed request at full input and cap, a worst case. */
 export function estimateRun(spec: RunSpec, info: LiveModelInfo, maxUsd: number): RunEstimate {
   const p = info.prices;
   if (!p) return { typicalUsd: NaN, ceilingUsd: NaN, ceilingNote: 'no published price' };
@@ -190,13 +176,13 @@ interface RunConfig {
   catalogRow: unknown;
   maxUsd: number;
   dryRun: boolean;
-  /** Dry run: the mock's pretend credit for the 402 test. */
+  /** Dry run: pretend credit for the 402 test. */
   mockAffordableTokens?: number;
 }
 
 interface RunResult {
   test: string; arm: string; repeat: number; modelId: string;
-  /** How the run ended: complete = the turn finished; budget-stop = the meter ended it; error = the session failed. */
+  /** complete = turn finished; budget-stop = the meter ended it; error = session failed. */
   outcome: 'complete' | 'budget-stop' | 'error' | 'timeout';
   error?: string;
   stopReasons: string[];
@@ -221,13 +207,13 @@ function seedFixture(kind: FixtureKind): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reasoning-live-'));
   if (kind === 'stats-bug') {
     fs.writeFileSync(path.join(root, 'readings.json'), '[32, 98.6, 212]\n');
-    // The planted bug: the divisor is one too small.
+    // Planted bug: the divisor is one too small.
     fs.writeFileSync(path.join(root, 'summary.mjs'), '// Average of a list of numbers.\nexport function average(values) {\n  let total = 0;\n  for (const v of values) total += v;\n  return total / (values.length - 1);\n}\n');
   }
   return fs.realpathSync(root);
 }
 
-/** Memory-test success, decided by running the files the model wrote: nothing is taken from the model's own account. */
+/** Decided by running the model's files, never by its own account. */
 function checkMemoryFixture(root: string): { ok: boolean; why: string } {
   const run = (args: string[]) => spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 10_000, env: { PATH: process.env.PATH ?? '' } });
   const main = run(['main.mjs']);
@@ -239,7 +225,7 @@ function checkMemoryFixture(root: string): { ok: boolean; why: string } {
   return { ok: true, why: 'main.mjs output and summary.mjs average are both right' };
 }
 
-/** Which recovery the harness took, read off the wire (independent of the harness's own bookkeeping). */
+/** Read off the wire, independent of the harness's bookkeeping. */
 export function recoveryPathsOf(records: RequestRecord[], stopReasons: string[]): string[] {
   const out = new Set<string>();
   records.forEach((r, i) => {
@@ -283,8 +269,7 @@ function judge(spec: RunSpec, r: Omit<RunResult, 'verdict' | 'notes'>): { verdic
       const accepted = reqs.length > 0 && reqs.every((q) => q.status === 200);
       if (!accepted) return { verdict: 'fail', notes: [`a request was refused: ${reqs.find((q) => q.status !== 200)?.errorText ?? 'no request was sent'}`] };
       notes.push(`sent verbosity=${JSON.stringify(reqs[0].verbosityParam)} reasoning=${JSON.stringify(reqs[0].reasoningParam)}; reasoning tokens ${r.reasoningTokens}; thinking text ${reqs[0].reasoningChars} characters`);
-      // WHY thinking text is part of the verdict (Destin, 2026-12-19: "show thinking summaries for ChatGPT and Claude"):
-      // the first paid run passed with 77 reasoning tokens and 0 characters of text, so the thinking bubble was blank.
+      // Thinking TEXT is part of the verdict: billed reasoning tokens with no text means a blank bubble.
       if (r.reasoningTokens > 0 && reqs.every((q) => q.reasoningChars === 0)) return { verdict: 'fail', notes: [...notes, 'Claude thought but no thinking text arrived: the thinking bubble would be empty'] };
       return { verdict: 'pass', notes };
     }
@@ -305,7 +290,7 @@ function judge(spec: RunSpec, r: Omit<RunResult, 'verdict' | 'notes'>): { verdic
   }
 }
 
-/** The probe the leak self-test runs through the model's own Bash tool. Prints only counts, never the key. */
+/** Run through the model's Bash tool; prints only counts, never the key. */
 function leakProbeCommand(needleFile: string, orchPid: number, workerPid: number, controlPid: number): string {
   const lines: string[] = [];
   const probe = (name: string, pid: number) => {
@@ -330,11 +315,11 @@ export async function runLiveRun(cfg: RunConfig, env: { apiKey: string; realFetc
   let probeControl: ReturnType<typeof import('child_process').spawn> | undefined;
   let needleFile: string | undefined;
 
-  // The meter sits in front of whatever answers: the mock in a dry run, OpenRouter in a real one.
+  // The meter sits in front of the mock or OpenRouter.
   const mockScenario: MockScenario = spec.test === 'selftest-leak' ? 'leak-probe' : (spec.test as MockScenario);
   let probeCommand: string | undefined;
   if (spec.test === 'selftest-leak') {
-    // A process that really holds the canary in its environment: the probe must see THIS one leak, or it proves nothing.
+    // A control process holding the canary: the probe must see THIS one, or it proves nothing.
     const { spawn } = await import('child_process');
     probeControl = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { env: { PATH: process.env.PATH ?? '', CONTROL_CANARY: env.apiKey }, stdio: 'ignore' });
     needleFile = path.join(os.tmpdir(), `reasoning-live-needle-${process.pid}`);
@@ -350,14 +335,14 @@ export async function runLiveRun(cfg: RunConfig, env: { apiKey: string; realFetc
     onStop: () => { try { session?.interrupt(); } catch { /* benign: the session may already be over; stopping it twice changes nothing */ } },
   });
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = meter.fetch;   // WHY global: the registry's OpenRouter branch reads `fetch` when it builds the model, so this is how production code is metered unchanged.
+  globalThis.fetch = meter.fetch;  // global: the registry reads `fetch` when it builds the model
 
   try {
-    // The REAL registry, with in-memory stand-ins for its two stores (never the app's files): one enabled OpenRouter row, one key.
+    // Real registry, in-memory stores (never the app's files).
     const providers = { v: 1, providers: [{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true, secretRef: 'live-check' }] };
     const home = { readJson: (rel: string) => (rel === 'providers.json' ? providers : null) } as unknown as ConstructorParameters<typeof ProviderRegistry>[0];
     const secrets = { get: async () => env.apiKey } as unknown as ConstructorParameters<typeof ProviderRegistry>[1];
-    // A turn refused with 401/402/403 goes through the production turn-fetch; this stand-in only answers "which reason" for a 401.
+    // Refused turns go through the production turn-fetch; this only names a 401's reason.
     const health = { recordTurnRejection: () => 'openrouter-key-rejected' } as unknown as NonNullable<ConstructorParameters<typeof ProviderRegistry>[4]>;
     const registry = new ProviderRegistry(home, secrets, null, null, health, null);
     const modelFactory: ModelFactory = (binding, opts) => registry.languageModel(binding, opts);
@@ -379,7 +364,7 @@ export async function runLiveRun(cfg: RunConfig, env: { apiKey: string; realFetc
       systemPrompt: assembleSystemPrompt({ presetBody: resolvePreset('assistant').body, cwd, appVersion: 'live-check', projectInstructionFiles }),
       reasoning: { factsFor: async () => info.facts ?? null, chatEffort: () => spec.effort },
       tools,
-      // The fixture jail, as in run-case.ts: decide is permissive, askUser denies everything (external paths, doom loops, step gate).
+      // Fixture jail as in run-case.ts: decide is permissive, askUser denies.
       decide: async () => ({ action: 'allow', denyListed: false }),
       askUser: async (_req: AskRequest): Promise<AskDecision> => ({ behavior: 'deny' }),
       skillCatalog: EMPTY_SKILLS,
@@ -405,7 +390,7 @@ export async function runLiveRun(cfg: RunConfig, env: { apiKey: string; realFetc
     }
     await meter.settle();
 
-    // Everything the model said after its last tool result: its answer.
+    // The answer is what follows the last tool result.
     let lastToolResult = -1;
     events.forEach((e, i) => { if (e.type === 'tool-result') lastToolResult = i; });
     const finalText = events.filter((e, i) => e.type === 'assistant-text' && i > lastToolResult).map((e) => (e.type === 'assistant-text' ? e.data.text ?? '' : '')).join('').trim();
@@ -430,7 +415,7 @@ export async function runLiveRun(cfg: RunConfig, env: { apiKey: string; realFetc
       costUsd: totals.costUsd, costUnreportedRequests: totals.unreportedCostRequests, wallMs: Date.now() - startedAt,
       finalText: finalText.slice(0, 600), recoveryPaths: recoveryPathsOf(meter.records, stopReasons), checks, dryRun: cfg.dryRun,
     };
-    // A request refused by the key's own limit is a result, not an error, for the 402 test.
+    // A refusal by the key's limit is the 402 test's result, not an error.
     const { verdict, notes } = judge(spec, base);
     return { ...base, verdict, notes };
   } finally {

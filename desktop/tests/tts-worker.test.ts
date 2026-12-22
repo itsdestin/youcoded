@@ -19,7 +19,7 @@ function setup(opts: { fail?: (text: string) => boolean } = {}) {
 const chunks = (s: TtsWorkerOut[]) => s.filter((m): m is Extract<TtsWorkerOut, { type: 'chunk' }> => m.type === 'chunk');
 
 describe('TtsWorkerCore: long text and bookkeeping', () => {
-  // Owner report 2026-12-19: one very long "sentence" (a list line, a table row) went to the engine whole and held the voice for minutes under load.
+  // One very long "sentence" (list line, table row) must not go to the engine whole.
   it('never hands the engine more than 250 characters at once, and every part keeps its sentence number', async () => {
     const { core, sent, made } = setup();
     const long = Array.from({ length: 80 }, (_, i) => `word${i},`).join(' '); // ~ 700 characters, no sentence end
@@ -37,7 +37,7 @@ describe('TtsWorkerCore: long text and bookkeeping', () => {
     expect(cs.map((c) => c.seq)).toEqual(cs.map((_, i) => i));
     expect(sent.filter((m) => m.type === 'done')).toHaveLength(1);
   });
-  // Real-engine check 2026-12-19 under load: a 220-character part took ~30 s to make, so the first sound must come from a short part.
+  // A 220-character part can take ~30 s on a loaded machine, so the first part is short.
   it('starts a reading with a short part (80 characters at most, cut at commas first) and keeps later parts to 150', async () => {
     const { core, sent, made } = setup();
     const clause = 'and then the next thing happens here'; // 36 chars

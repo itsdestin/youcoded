@@ -1,15 +1,8 @@
-// createRuntime — the assistant runtime builds and runs with NO Electron in reach.
-//
-// WHY (2026-09-29 one-core R1, first proof point for the Android core): create-runtime.ts used to
-// be an inline block of registerIpcHandlers and reached Electron directly (app.getPath, shell,
-// safeStorage, BrowserWindow via the sync service). Two guards, because each catches what the
-// other cannot:
-//   1. STATIC — walk every file create-runtime.ts imports (relative imports, require(), dynamic
-//      import()) and fail on any `electron` import, naming the file. Catches a new leak the moment
-//      it is written, even in a branch no test executes.
-//   2. RUNTIME — replace the `electron` module with one that THROWS when loaded, then build a real
-//      runtime in a temp profile folder with a fake Platform and use it. Catches an Electron call
-//      that hides behind a global or a computed require, which a text scan cannot see.
+// createRuntime builds and runs with NO Electron in reach (the Android core needs it). Two guards, each
+// catching what the other cannot:
+//   1. STATIC: walk every file create-runtime.ts imports and fail on any `electron` import.
+//   2. RUNTIME: an `electron` mock that throws, then build and use a real runtime with a fake Platform
+//      (catches globals and computed requires).
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -221,14 +214,9 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     expect(settled).toBe(true);
   });
 
-  // The per-event trap. WHY: three per-event paths each ended in the same synchronous walk of the whole native
-  // sessions folder (readdir + lstat of every file) for any id that is not a live native session — every Claude
-  // Code chat: the transcript watcher's folder scan (youcoded#803), the record's live source (hitch audit
-  // 2026-11-27) and the automatic namer's identity check (2026-11-29, found by the desktop lane's engine profile:
-  // ~1.4 s per 90 s with four chats replying over 1,820 files). This drives EVERY per-event entry the window door
-  // calls for a streamed transcript event — the session record AND the namer (ipc-handlers sessionNamer.noteEvent)
-  // — plus a summaries tick, and counts folder listings. It counts; it never times. A new per-event path that
-  // lists the folder fails here whatever the history size, because the count must be zero.
+  // Per-event paths must not walk the native sessions folder (any non-native id, i.e. every Claude Code chat,
+  // would pay a synchronous readdir + lstat of all history). Drives every per-event entry plus a summaries tick
+  // and counts listings, never times.
   it('records and names streaming Claude Code chats, and builds summaries, without listing the native sessions folder', async () => {
     const { NativeHome } = await import('../src/main/native-home');
     const list = vi.spyOn(NativeHome.prototype, 'listSessionFiles');

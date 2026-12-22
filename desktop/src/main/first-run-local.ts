@@ -1,24 +1,13 @@
-// First-run local models (design youcoded-dev docs/archive/design/2026-09-14-first-run-local-models).
-//
-// The pure decisions behind "Use a local model" on the setup card, kept apart
-// from FirstRunManager and ipc-handlers so a test can pin them without a
-// machine, a download or an engine:
-//   - which curated model setup suggests for this computer (Q-3);
-//   - the record of the download setup finished on, and what the band above
-//     the message box says about it (Q-4/Q-7, round 3 review B-5/B-6).
+// The pure decisions behind "Use a local model" on the setup card: which model to suggest, and what the band
+// above the message box says about the setup download.
 import fs from 'fs';
 import path from 'path';
 import type { CuratedModel, DownloadProgress, InstalledLocalModel } from '../shared/model-manager-types';
+import { atomicWriteSync } from './atomic-write';
 
 const GiB = 1024 ** 3;
 
-/**
- * The curated model setup suggests. WHY never a 'large' one: those are tens of
- * gigabytes, the wrong first download for someone who has not tried a local
- * model yet — the full list is one button away for anyone who wants one.
- * Below 16 GB the small tier (the smallest of it under 12 GB, whose memory an
- * 8 GB laptop's OS already half-fills); otherwise the first everyday model.
- */
+/** Never a 'large' one: tens of gigabytes is the wrong first download. */
 export function pickSuggestedModel(curated: CuratedModel[], totalMemoryBytes: number): CuratedModel | null {
   if (curated.length === 0) return null;
   const small = curated.filter((m) => m.tier === 'small');
@@ -48,27 +37,20 @@ export function readSetupDownload(dir: string): SetupDownloadRecord | null {
 }
 
 export function writeSetupDownload(dir: string, record: SetupDownloadRecord): void {
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, RECORD_FILE), JSON.stringify(record, null, 2));
+  atomicWriteSync(path.join(dir, RECORD_FILE), JSON.stringify(record, null, 2));
 }
 
 export function clearSetupDownload(dir: string): void {
   try { fs.rmSync(path.join(dir, RECORD_FILE), { force: true }); } catch { /* nothing to clear */ }
 }
 
-/** What the band above the message box shows — shape shared with the renderer's strip. */
-// WHY (2026-09-30 one-core R3-3): declared once in shared/first-run-types.ts (also read by the strip).
 import type { SetupDownloadStatus } from '../shared/first-run-types';
 export type { SetupDownloadStatus };
 
 const pct = (received: number, total: number | null | undefined) =>
   total && total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
 
-/**
- * The band's answer. Null means "show nothing", and it is null whenever anything
- * else can already answer (round 3 review B-5: only the first download, when the
- * app would otherwise be unusable — never an ordinary download from Settings).
- */
+/** Null = show nothing. Only the first download, while nothing else can answer; never one from Settings. */
 export function computeSetupDownloadStatus(input: {
   record: SetupDownloadRecord | null;
   otherUsable: boolean;
@@ -88,8 +70,7 @@ export function computeSetupDownloadStatus(input: {
     const { receivedBytes, totalBytes } = live.latest;
     const elapsed = now - live.first.at;
     const rate = elapsed > 0 ? (receivedBytes - live.first.bytes) / elapsed : 0; // bytes per ms
-    // WHY a 5-second floor: the first seconds of a download are a burst that
-    // would promise a time the rest of it cannot keep.
+    // 5-second floor: the opening burst would promise a time it cannot keep.
     const minutesLeft = elapsed >= 5000 && rate > 0 && totalBytes > receivedBytes
       ? Math.max(1, Math.ceil((totalBytes - receivedBytes) / rate / 60000))
       : null;

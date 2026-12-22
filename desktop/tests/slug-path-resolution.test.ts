@@ -1,10 +1,6 @@
-// Slug → path resolution for the Resume Browser (fix 2026-07-12).
-// A CC project slug encodes the cwd with '-' for every path separator, so a
-// folder whose own name contains a hyphen ('youcoded-dev') is indistinguishable
-// from a nested pair ('youcoded/dev'). walkSlugParts must prefer the LONGEST
-// leading folder that exists on disk, or a stray sibling ('youcoded') makes it
-// greedily resolve to a nonexistent '…/youcoded/dev' — which made resume fall
-// back to $HOME (every hyphenated-folder session "resumed from the home dir").
+// Slug → path for the Resume Browser: the slug writes '-' for every separator, so walkSlugParts must prefer
+// the LONGEST leading folder that exists, or a sibling makes 'youcoded-dev' resolve to 'youcoded/dev' and
+// resume falls back to $HOME.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -47,13 +43,8 @@ describe('walkSlugParts', () => {
   });
 });
 
-// forwardResolveSlug's walk enumerates REAL directory entries (fs.readdirSync),
-// so its result can only ever match a canonical path — on macOS os.tmpdir() is
-// a symlink (/var/folders/... -> /private/var/folders/...) and on Windows CI
-// it can resolve through an 8.3 short name, so the RAW mkdtemp path is never
-// what the walk finds. Canonicalize once here and derive the walk's root
-// override from the SAME canonical value, per-platform (posixRoot is
-// meaningless on Windows, where slugs encode a drive letter instead).
+// The walk reads real directory entries, so it only matches a canonical path (macOS tmpdir is a symlink,
+// Windows may use an 8.3 name). Canonicalize once and derive the root override from it.
 function rootsFor(real: string): { posixRoot?: string; winRoot?: string } {
   return process.platform === 'win32'
     ? { winRoot: path.parse(real).root }
@@ -77,14 +68,8 @@ describe('inversion chain', () => {
     expect(await forwardResolveSlug(ccProjectSlug(real), rootsFor(real))).toBe(real);
   });
 
-  // The fixture above doesn't actually exercise backtracking: 'a-b' has the
-  // LONGER encoding ('a-b', len 3) than 'a' (len 1), so longest-first picks
-  // the winner on the very first try — a greedy "take the top sorted
-  // candidate, never retry" walk passes it too (verified by hand while
-  // implementing). This fixture inverts it: the decoy 'a-b' sorts FIRST
-  // (longer encoding) but is a dead end (no child matches what's left of the
-  // slug), so only genuine backtracking — unwinding to try the shorter 'a'
-  // and descending into its real 'b-c' child — reaches the real path.
+  // Forces backtracking: the decoy 'a-b' sorts FIRST (longer encoding) but dead-ends, so only unwinding to 'a'
+  // and descending into 'b-c' finds the path.
   it('BACKTRACKS off a longer-encoded decoy that dead-ends, onto the shorter real path', async () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'inv-')));
     fs.mkdirSync(path.join(root, 'a-b', 'zzz'), { recursive: true }); // decoy: longer encoding, no matching child
@@ -107,10 +92,7 @@ describe('inversion chain', () => {
     const dir = path.join(projects, ccProjectSlug(long));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 's.jsonl'), JSON.stringify({ type: 'user', cwd: long }) + '\n');
-    // Pin platform explicitly: the fixture's local cwd is a POSIX path, so
-    // leaving this on process.platform would silently fail on Windows CI
-    // (see transcript-cwd.test.ts's same seam — adapted here per Task 8's
-    // platform-seam review fix, which the brief's original snippet predates).
+    // Pin the platform: the fixture cwd is POSIX, so process.platform would fail on Windows CI.
     expect(await r1CwdForDir(dir, 'linux')).toBe(long);
   });
 });

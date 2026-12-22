@@ -16,26 +16,22 @@ import {
 
 export { AcpRpcError, AgyProcessError } from './acp-types';
 
-// WHY the whole environment, less a short list: agy runs the person's own commands, and with only a few
-// names let through, git over SSH (SSH_AUTH_SOCK) and Android or Java builds (ANDROID_HOME, JAVA_HOME) failed in an Antigravity chat
-// but worked in a Claude one. Same rule as Claude Code sessions (inherited-session-env.ts), plus the two lists below.
-// The sign-in needs it too: agy opens its page with `xdg-open`, which picks the browser from the desktop's variables. Without
-// KDE_SESSION_VERSION it runs a program Plasma 6 no longer has and still reports success, so no page opened (measured 2026-12-16).
+// WHY the whole environment minus a short list: agy runs the person's commands (git over SSH, Android/Java builds need their
+// variables), and its sign-in opens the browser with `xdg-open`, which needs the desktop's (without KDE_SESSION_VERSION it
+// silently opens nothing on Plasma 6).
 
-// Variables that would make agy work under another account than the subscription the person signed in with: an API key, the switches
-// to Google Cloud billing, another server. All are names found in the 1.5.32 program. GOOGLE_APPLICATION_CREDENTIALS and
-// GOOGLE_CLOUD_PROJECT stay: they are the person's own cloud tools' settings, and agy's messages tie that sign-in to AGY_ADC_AUTH.
+// Would make agy use another account than the signed-in subscription. GOOGLE_APPLICATION_CREDENTIALS and GOOGLE_CLOUD_PROJECT
+// stay: they belong to the person's own cloud tools.
 const OTHER_SIGN_IN = new Set([
   'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AGY_ADC_AUTH', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GENAI_USE_ENTERPRISE', 'GOOGLE_GEMINI_BASE_URL',
-  // WHY: the 1.5.32 program logs "Overriding CloudCodeServerURL via CLOUD_CODE_URL"; set, it would send the chat to another server.
+  // Would send the chat to another server.
   'CLOUD_CODE_URL',
 ]);
-// The app's private channels and another chat's identity. For a Claude session pty-worker.js REPLACES the CLAUDE_DESKTOP_ pair; agy gets
-// none, so an inherited one would report into a stranger's chat. ANTIGRAVITY_ names are what agy gives the commands it runs (`misc`
-// recording: conversation id, CSRF token...), inherited when the app is started from inside an Antigravity chat.
+// The app's private channels and another chat's identity (else agy reports into a stranger's chat). ANTIGRAVITY_* is inherited
+// when the app is started from inside an Antigravity chat.
 const APP_PRIVATE_PREFIX = ['YOUCODED_', 'CLAUDE_DESKTOP_', 'CLAUDE_CODE_MESSAGING_', 'ANTIGRAVITY_'];
 
-/** The environment for `agy`: the app's own, minus the above, plus what the caller adds (a caller may name a YOUCODED_ variable on purpose). */
+/** The app's env minus the above, plus `extra` (which may set a YOUCODED_ variable on purpose). */
 export function buildAgyEnv(parent: NodeJS.ProcessEnv, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   const never = (name: string) => isInheritedSessionVar(name) || OTHER_SIGN_IN.has(name.toUpperCase());
@@ -46,16 +42,16 @@ export function buildAgyEnv(parent: NodeJS.ProcessEnv, extra: Record<string, str
 }
 
 export interface AgyClientOptions {
-  /** Path to the `agy` program. Injectable so tests run a fake; resolved by the caller (never read from ~/.gemini). */
+  /** Path to `agy`. Tests run a fake. */
   binaryPath?: string;
-  /** Turns a bare program name into a full path (default: the app's PATH lookup, `prerequisite-installer.resolveCommand`). Skipped when `binaryPath` is absolute. */
+  /** Bare program name to full path. Skipped when `binaryPath` is absolute. */
   resolveCommand?: (command: string) => string;
   /** Arguments after the program. Default `['acp']`. */
   args?: string[];
   cwd: string;
   /** EXTRA variables for the child, added to the app's own environment (see buildAgyEnv). */
   env?: Record<string, string | undefined>;
-  /** The environment passed on, before buildAgyEnv removes what must not go further. Default `process.env`; tests inject a poisoned one. */
+  /** Env passed on, before buildAgyEnv filters it. */
   parentEnv?: NodeJS.ProcessEnv;
   /** Bytes of stderr kept (newest). Default 16 KiB. */
   stderrLimit?: number;
@@ -63,7 +59,7 @@ export interface AgyClientOptions {
   maxLineBytes?: number;
   /** After close() ends stdin, how long the program may take to exit before it is killed. Default 2000 ms. */
   closeGraceMs?: number;
-  /** How long a startup call (initialize, session/new, resume, load, a setting) may wait for agy's answer. Default 60000 ms. A prompt never times out. */
+  /** Startup calls only; a prompt never times out. */
   handshakeTimeoutMs?: number;
   /** Crash backstop: told the child's process group at spawn and when it ends (see orphan-groups.ts). Absent = none. */
   groups?: AgyGroupRecorder;
@@ -73,11 +69,8 @@ export interface AgyNotification { method: string; params: unknown }
 export interface AgyAgentRequest { id: JsonRpcId; method: string; params: unknown }
 export interface AgyExit { code: number | null; signal: NodeJS.Signals | null; stderr: string }
 
-/**
- * Answers an agent->client request. Return the JSON-RPC `result`, or throw `AcpRpcError` for an error answer.
- * Any other throw becomes -32603. With no handler set, a permission ask or a question is answered cancelled and any other
- * method -32601, so the agent is never left waiting on us.
- */
+/** Answers an agent->client request with the JSON-RPC `result`; throw `AcpRpcError` for an error answer. With no handler, asks
+ *  and questions are cancelled and the rest get -32601, so agy is never left waiting. */
 export type AgyRequestHandler = (request: AgyAgentRequest) => unknown | Promise<unknown>;
 
 const METHOD_NOT_FOUND = -32601;
@@ -88,12 +81,8 @@ const CLOSE_HARD_CAP_MS = 3000;
 const EXIT_DRAIN_MS = 250;
 
 /**
- * A narrow ACP stdio client: newline-delimited JSON-RPC 2.0 to ONE `agy acp` process (one per chat).
- * WHY narrow: Antigravity owns its agent loop, tools and sandbox; this module only speaks its documented protocol
- * and never touches its credentials or files (Terms §6; investigation 03-the-map.md §7).
- *
- * Events: 'notification' (AgyNotification), 'exit' (AgyExit), 'protocol-error' (Error).
- * No event is named 'error', so an unlistened one can never throw out of the emitter.
+ * ACP stdio client: newline-delimited JSON-RPC 2.0 to ONE `agy acp` process per chat. It only speaks the documented protocol and
+ * never touches agy's credentials or files (Terms §6). No event is named 'error', so none can throw out of the emitter.
  */
 export class AgyAcpClient extends EventEmitter {
   private readonly child: ChildProcessWithoutNullStreams;
@@ -121,36 +110,31 @@ export class AgyAcpClient extends EventEmitter {
     this.closeGraceMs = options.closeGraceMs ?? 2000;
     this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 60_000;
     this.groups = options.groups;
-    // WHY resolve here: a bare 'agy' fails on Windows when it is a .cmd shim; other spawn sites go through the same
-    // PATH lookup (github-client, claude-account). An absolute binaryPath is used as given.
+    // A bare 'agy' fails on Windows when it is a .cmd shim.
     const requested = options.binaryPath ?? 'agy';
     const program = path.isAbsolute(requested) ? requested : (options.resolveCommand ?? resolveOnPath)(requested);
     this.child = spawn(program, options.args ?? ['acp'], {
       cwd: options.cwd, env: buildAgyEnv(options.parentEnv ?? process.env, options.env), stdio: ['pipe', 'pipe', 'pipe'],
-      // WHY: Node refuses .cmd/.bat without a shell (CVE-2024-27980 → spawn EINVAL); the args are fixed words, never user text.
+      // Node refuses .cmd/.bat without a shell (spawn EINVAL); args are fixed words, never user text.
       shell: shouldUseShell(program, process.platform),
-      // WHY its own process group on POSIX: agy runs the user's tools as children; killing only agy left a `sleep 40` running under init
-      // (confirmed with the real agy). As group leader, a kill of -pid reaches the tools too, and never our own group. Windows: taskkill /T.
+      // Own process group on POSIX: agy's tool children outlive it, and kill(-pid) reaches them without hitting ours. Windows: taskkill /T.
       detached: process.platform !== 'win32', windowsHide: true,
     });
-    // WHY recorded at spawn: if YouCoded crashes, nothing else knows this group exists; the next launch sweeps what is left (orphan-groups.ts).
+    // If YouCoded crashes, the next launch sweeps recorded groups (orphan-groups.ts).
     if (this.child.pid && process.platform !== 'win32') void this.groups?.record(this.child.pid);
     this.child.stdout.on('data', (chunk: Buffer) => {
-      // WHY any output restarts the startup limit: a slow cold start or the replay of a long chat streams lines for longer than the
-      // limit; only true silence (nothing at all from agy for the whole limit) means it is not answering.
+      // Any output restarts the startup limit: replaying a long chat takes longer than the limit.
       for (const waiting of this.pending.values()) waiting.rearm?.();
       this.consume(this.decoder.write(chunk));
     });
     this.child.stderr.on('data', (chunk: Buffer) => {
       this.stderr = (this.stderr + this.errDecoder.write(chunk)).slice(-this.stderrLimit);
     });
-    // WHY: a write to a process that already died raises EPIPE on stdin; unhandled it would crash main.
+    // Writing to a dead process raises EPIPE, which unhandled would crash main.
     this.child.stdin.on('error', () => { /* benign: the exit handler reports the death and fails pending requests */ });
-    // WHY: 'error' means spawn failure (e.g. ENOENT) — no 'exit' follows one.
+    // Spawn failure: no 'exit' follows.
     this.child.once('error', (error) => { void this.spawnFailed(options.cwd, error); });
-    // WHY wait for stdout to close (bounded): 'exit' can fire before the last stdout bytes are read, and a crash
-    // would otherwise drop the final streamed lines. A child that keeps the pipe open (a grandchild holding it)
-    // must not hold us forever, so the wait is capped.
+    // 'exit' can fire before the last stdout bytes; the wait is capped because a grandchild may hold the pipe open.
     this.child.once('exit', (code, signal) => {
       const done = () => this.finish(code, signal, new AgyProcessError(`agy ACP exited (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr, code ?? signal ?? null));
       if (this.child.stdout.destroyed || this.child.stdout.readableEnded) { done(); return; }
@@ -160,7 +144,7 @@ export class AgyAcpClient extends EventEmitter {
     });
   }
 
-  /** WHY the folder is looked up: the system reports a missing folder exactly like a missing program (ENOENT, naming the program). */
+  /** A missing folder reports the same ENOENT as a missing program, so the folder is checked. */
   private async spawnFailed(cwd: string, error: Error): Promise<void> {
     const gone = await stat(cwd).then(() => false, (e: NodeJS.ErrnoException) => e.code === 'ENOENT' || e.code === 'ENOTDIR');
     this.finish(null, null, gone ? new AgyProcessError(agyFolderMissing(cwd), 'folder-missing') : new AgyProcessError(`agy could not be started: ${error.message}`, 'spawn-failed', this.stderr));
@@ -169,13 +153,9 @@ export class AgyAcpClient extends EventEmitter {
   get stderrTail(): string { return this.stderr; }
   get running(): boolean { return !this.closed && !this.exited; }
 
-  /** Install the one handler that answers the agent's own requests (permission asks, and any fs/terminal ask). */
   setRequestHandler(handler: AgyRequestHandler | null): void { this.requestHandler = handler; }
 
-  /**
-   * `timeoutMs` is for STARTUP calls only (the handshake); a prompt stays open-ended (a turn can run for as long as the work does).
-   * WHY a timeout at all: an agy that never answers `initialize`/`session/new` left the chat on "starting" forever with no message.
-   */
+  /** `timeoutMs` is for startup calls only (a silent agy left the chat "starting" forever); a turn can run as long as the work does. */
   request<T = unknown>(method: string, params: unknown = {}, timeoutMs?: number): Promise<T> {
     if (!this.running || !this.child.stdin.writable) return Promise.reject(new AgyProcessError('agy ACP process is not running', 'not-running', this.stderr));
     const id = this.nextId++;
@@ -185,7 +165,7 @@ export class AgyAcpClient extends EventEmitter {
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
           if (!this.pending.delete(id)) return;
-          // WHY only what was observed: no answer within the limit is all we know; the cause is not guessed.
+          // Say only what was observed; the cause is unknown.
           reject(new AgyProcessError(`agy did not answer ${method} in ${Math.round((timeoutMs ?? 0) / 1000)} s`, 'timed-out', this.stderr));
         }, timeoutMs);
         (timer as { unref?: () => void }).unref?.();
@@ -197,22 +177,21 @@ export class AgyAcpClient extends EventEmitter {
         ...(timeoutMs !== undefined ? { rearm: arm } : {}),
       });
       this.write({ jsonrpc: '2.0', id, method, params }, (error) => {
-        if (error && this.child.pid === undefined) return; // it never started: spawnFailed answers, with the reason
+        if (error && this.child.pid === undefined) return; // it never started: spawnFailed answers
         if (error && this.pending.delete(id)) { if (timer) clearTimeout(timer); reject(error); }
       });
     });
   }
 
-  /** Fire-and-forget notification. Returns false (never throws) when the process is gone. */
+  /** Returns false, never throws, when the process is gone. */
   notify(method: string, params: unknown = {}): boolean {
     if (!this.running || !this.child.stdin.writable) return false;
     this.write({ jsonrpc: '2.0', method, params });
     return true;
   }
 
-  // The client does not declare fs or terminal: the agent runs its own tools in its own sandbox and nothing of
-  // ours executes a command for it (map §2). `auth.terminal` false = browser sign-in only.
-  // WHY `elicitation.form`: without it agy's question tool never asks (it stays `pending`); `url` is not declared, so agy sends no link forms.
+  // No fs or terminal: agy runs its own tools in its own sandbox. `auth.terminal` false = browser sign-in only.
+  // Without `elicitation.form` agy's question tool never asks; no `url`, so it sends no link forms.
   initialize(): Promise<AcpInitializeResult> {
     return this.request<AcpInitializeResult>('initialize', {
       protocolVersion: 1,
@@ -221,48 +200,39 @@ export class AgyAcpClient extends EventEmitter {
     }, this.handshakeTimeoutMs);
   }
 
-  /** Browser sign-in: agy opens the browser itself; this resolves when it finishes. Never reads or stores a token. */
+  /** agy opens the browser; resolves when sign-in finishes. */
   authenticate(methodId = 'oauth-personal'): Promise<unknown> { return this.request('authenticate', { methodId }); }
-  /** ACP `logout`: agy forgets its own saved sign-in, for every program on this computer that uses it. Only when agy offers `auth.logout`. */
+  /** Signs agy out for every program on this computer. */
   logout(): Promise<unknown> { return this.request('logout', {}, this.handshakeTimeoutMs); }
 
   newSession(cwd: string, systemPromptAppend?: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> {
-    // WHY _meta.antigravity.systemPrompt.append: Phase 0 (05-answers-and-phase0.md, row 11) proved it carries context into a new
-    // conversation, while the spec's own `systemPrompt` field is accepted and silently ignored. Used to re-seed a moved/lost chat.
+    // Carries context into a new conversation; the spec's `systemPrompt` field is accepted and silently ignored.
     const meta = systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: systemPromptAppend } } } } : {};
     return this.request<AcpSessionSetup>('session/new', { cwd, mcpServers, ...meta }, this.handshakeTimeoutMs);
   }
-  /**
-   * ACP `session/set_config_option` (configId 'model' = a FAMILY id, 'thought_level' = a level). agy answers the FULL updated configOptions
-   * (measured 2026-12-14); a rejected value is a JSON-RPC error in agy's own words.
-   */
+  /** configId 'model' takes a FAMILY id, 'thought_level' a level. A rejected value is a JSON-RPC error in agy's words. */
   setConfigOption(sessionId: string, configId: string, value: string): Promise<{ configOptions?: unknown[] }> {
     return this.request('session/set_config_option', { sessionId, configId, value }, this.handshakeTimeoutMs);
   }
-  /** Resolves when the turn ENDS (stop reason); output streams meanwhile as 'notification' events. A second call mid-turn steers the running turn. */
+  /** Resolves when the turn ENDS; a second call mid-turn steers the running turn. */
   prompt(sessionId: string, prompt: AcpContentBlock[]): Promise<AcpPromptResult> { return this.request<AcpPromptResult>('session/prompt', { sessionId, prompt }); }
-  /** Ask the agent to stop the turn; the pending prompt then resolves with stop reason `cancelled`. */
+  /** The pending prompt then resolves `cancelled`. */
   cancel(sessionId: string): boolean { return this.notify('session/cancel', { sessionId }); }
-  /** Re-attach with no replay (the agent remembers the earlier turns itself). */
+  /** Re-attach with no replay. */
   resume(sessionId: string, cwd: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/resume', { sessionId, cwd, mcpServers }, this.handshakeTimeoutMs); }
-  /** Re-attach AND replay the whole conversation as user/agent chunk notifications. */
+  /** Re-attach and replay the conversation as chunk notifications. */
   load(sessionId: string, cwd: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/load', { sessionId, cwd, mcpServers }, this.handshakeTimeoutMs); }
-  /** Conversations agy has saved for a folder (only ones made through the CLI/ACP; editor-made ones are absent). */
+  /** Only conversations made through the CLI/ACP. */
   list(cwd: string): Promise<{ sessions?: Array<{ sessionId: string; cwd?: string; title?: string; updatedAt?: string }> }> { return this.request('session/list', { cwd }, this.handshakeTimeoutMs); }
   closeSession(sessionId: string): Promise<unknown> { return this.request('session/close', { sessionId }); }
 
-  /**
-   * Clean shutdown: end stdin (agy exits when its pipe closes), wait for the exit, and kill only if it does not
-   * leave within `closeGraceMs`. Resolves once the process is gone; pending requests reject with AgyProcessError.
-   * WHY not a 'shutdown' request: that is not an ACP method, and the old code always waited out its failure.
-   */
+  /** Ends stdin (agy exits when the pipe closes), kills only after `closeGraceMs`. There is no ACP 'shutdown' method. */
   async close(): Promise<void> {
     if (this.exited) return;
     this.closed = true;
     const gone = new Promise<void>((resolve) => this.exitWaiters.push(resolve));
     try { this.child.stdin.end(); } catch { /* benign: already closed */ }
-    // WHY escalation: a wedged agy ignores its closed pipe. SIGKILL the whole group (POSIX) / taskkill the tree (Windows: with shell:true a
-    // plain kill() reaches only the shell). WHY a hard cap: quit awaits every close, so a process that survives even a kill must not hang it.
+    // A wedged agy ignores its closed pipe: kill the whole tree. Hard cap because quit awaits every close.
     let hardCap: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       this.killTree();
@@ -275,14 +245,14 @@ export class AgyAcpClient extends EventEmitter {
     if (hardCap) clearTimeout(hardCap);
   }
 
-  /** Kill agy and everything it started. Never our own group: the child is its own group leader (detached), so -pid is its group alone. */
+  /** The child is its own group leader, so -pid never hits our group. */
   private killTree(): void { killTree(this.child); }
 
   private write(message: JsonRpcMessage, done?: (error?: Error | null) => void): void {
     this.child.stdin.write(`${JSON.stringify(message)}\n`, done);
   }
 
-  /** WHY bytes, not characters: the limit is in bytes and non-ASCII text is up to 3 bytes per UTF-16 unit. The exact count is only taken when the length alone cannot decide (it is then cheap enough). */
+  /** The limit is in bytes; counted exactly only when the length cannot decide. */
   private overLimit(text: string): boolean {
     if (text.length > this.maxLineBytes) return true; // every unit is at least one byte
     if (text.length * 3 <= this.maxLineBytes) return false; // no unit is more than three
@@ -294,7 +264,7 @@ export class AgyAcpClient extends EventEmitter {
     for (;;) {
       const newline = this.input.indexOf('\n');
       if (newline < 0) {
-        // A line with no end in sight past the cap is dropped (and its tail skipped) so memory stays bounded.
+        // An endless line is dropped, and its tail skipped, to bound memory.
         if (this.overLimit(this.input)) {
           this.input = '';
           if (!this.skippingOversizedLine) this.emit('protocol-error', new Error('ACP line exceeded the size limit'));
@@ -305,7 +275,7 @@ export class AgyAcpClient extends EventEmitter {
       const raw = this.input.slice(0, newline);
       this.input = this.input.slice(newline + 1);
       if (this.skippingOversizedLine) { this.skippingOversizedLine = false; continue; }
-      // A complete line over the cap is refused too (it arrived in one piece, so the check above never saw it).
+      // A complete over-long line arriving in one piece.
       if (this.overLimit(raw)) { this.emit('protocol-error', new Error('ACP line exceeded the size limit')); continue; }
       const line = raw.trim();
       if (line) this.dispatch(line);
@@ -322,7 +292,7 @@ export class AgyAcpClient extends EventEmitter {
     if (hasId && method === undefined) { this.settle(id, message as unknown as JsonRpcMessage); return; }
     if (typeof method === 'string' && hasId) { void this.answerAgentRequest({ id, method, params: message.params }); return; }
     if (typeof method === 'string') { this.emit('notification', { method, params: message.params } satisfies AgyNotification); return; }
-    // Anything else (no method, no usable id) is a kind we do not know; ignoring it is the contract.
+    // Unknown message kinds are ignored.
   }
 
   private settle(id: JsonRpcId, message: JsonRpcMessage): void {
@@ -337,9 +307,8 @@ export class AgyAcpClient extends EventEmitter {
     const reply = (message: JsonRpcMessage) => { if (this.running && this.child.stdin.writable) this.write(message); };
     try {
       if (!this.requestHandler) {
-        // WHY cancelled, never an allow: with no handler nobody has decided, and the safe answer to a permission ask is "no".
+        // Nobody can decide, so a permission ask is never allowed.
         if (request.method === 'session/request_permission') { reply({ jsonrpc: '2.0', id: request.id, result: { outcome: { outcome: 'cancelled' } } }); return; }
-        // Same for a question: nobody is there to answer it.
         if (request.method === 'elicitation/create') { reply({ jsonrpc: '2.0', id: request.id, result: { action: 'cancel' } }); return; }
         reply({ jsonrpc: '2.0', id: request.id, error: { code: METHOD_NOT_FOUND, message: `Method not found: ${request.method}` } });
         return;
@@ -356,15 +325,12 @@ export class AgyAcpClient extends EventEmitter {
     if (this.exited) return;
     this.exited = true;
     this.closed = true;
-    // WHY a sweep when agy is gone: its tool children keep running after agy exits by itself or crashes (the group outlives its leader).
-    // WHY the existence probe first: the leader is already reaped, so a pid number could be reused by a stranger's process. A process group
-    // id stays reserved while ANY member lives (the kernel never hands that number out as a new pid), so a group that still answers is
-    // ours; one that does not is gone and must not be signalled. (Not skipped after a clean exit: an agy that exits on its closed pipe
-    // can leave its tool children behind, which is exactly what this sweep is for - the probe is what makes that safe.)
+    // agy's tool children outlive it, even after a clean exit. Probe first: a live group's id cannot be reused as a pid, so a group
+    // that still answers is ours; one that does not must not be signalled.
     if (process.platform !== 'win32' && this.child.pid) {
       try { process.kill(-this.child.pid, 0); process.kill(-this.child.pid, 'SIGKILL'); } catch { /* benign: no member left */ }
     }
-    // WHY forgotten here: the group was just swept (or was already gone), so a clean close leaves nothing for the next launch to judge.
+    // Swept, so nothing is left for the next launch.
     if (this.child.pid && process.platform !== 'win32') void this.groups?.remove(this.child.pid);
     for (const { reject } of this.pending.values()) reject(reason);
     this.pending.clear();

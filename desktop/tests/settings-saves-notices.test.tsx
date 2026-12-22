@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// Card #134 round 4: the Settings panel's small saves, rendered through the REAL SettingsPanel.
-//  - new-session defaults on the Android and desktop screens ("Couldn't save this setting." and the control returns to the last saved value)
-//  - Android plan tier ("Couldn't change the plan tier.")
-//  - Remote access password ("Couldn't set the password.", typed text kept; closing the panel clears it)
-// Each failure has a no-false-alarm partner (success, and an "unsupported here" rejection).
-import React from 'react';
+// The Settings panel's small saves (new-session defaults, remote password) through the REAL SettingsPanel:
+// each failure says so and has a no-false-alarm partner (success, and "unsupported here").
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';
@@ -57,7 +53,7 @@ function claude(over: Record<string, any> = {}) {
 }
 
 const panel = (open = true) => (
-  <AccountProvider pollIntervalMs={10}><SettingsPanel open={open} onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} /></AccountProvider>
+  <AccountProvider pollIntervalMs={10}><SettingsPanel open={open} onClose={() => {}} onSendInput={() => {}} /></AccountProvider>
 );
 async function mount(open = true) {
   let r!: ReturnType<typeof render>;
@@ -120,8 +116,6 @@ describe.each([['desktop', false], ['Android', true]])('new-session defaults on 
   });
 });
 
-// The Android "Package tier" row was removed on 2026-12-07 (neither phone could act on the choice), and its
-// save-failure tests with it.
 
 
 // ── Remote access password ──────────────────────────────────────────────────

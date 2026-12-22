@@ -1,26 +1,13 @@
-// Repeated-tool-call guard (recovery piece, 2026-12-18; ported from Hermes
-// https://github.com/NousResearch/hermes-agent/blob/main/agent/tool_guardrails.py). Pure: the tool loop keeps the window, this judges it.
-//
-// BEFORE: the third identical call in a row raised a "keep repeating?" question to the
-// person (or, with nobody to ask, failed the call), and a loop that ALTERNATED calls
-// (read A, read B, read A, read B ...) was never noticed at all.
-// NOW:
-//  - at the profile's threshold (3 for cloud models, 2 for small local ones) of the same call
-//    in a row, or three full rounds of a cycle of 2-4 different calls, the call is NOT run
-//    again and its RESULT carries a steering note telling the model to change approach.
-//    The turn goes on: a model that is told usually stops, which a question card never taught it.
-//  - if it keeps going anyway (twice the threshold, or six rounds of a cycle) the old person
-//    question is the backstop, so a model that ignores every note still cannot spin forever
-//    (a helper has no step limit to stop it).
-// WHY the window is the caller's array (not owned here): runOneTool already shares one array per
-// turn across a step's parallel calls, and its bookkeeping must stay synchronous.
+// Repeated-tool-call guard (pure). At the profile's threshold of identical calls, or three rounds of a
+// 2-4 call cycle, the call is not run and its result tells the model to change approach; at twice that
+// the user is asked, as a backstop (a helper has no step limit). The window is the caller's array,
+// shared per turn across parallel calls.
 
-/** Longest cycle of different calls looked for (Hermes: "cycles of up to 4"). */
 const MAX_CYCLE_LENGTH = 4;
-/** Full rounds of a cycle before the steering note. A cycle of 2 needs 6 calls. */
+// A cycle of 2 needs 6 calls.
 const CYCLE_ROUNDS_TO_STEER = 3;
 const CYCLE_ROUNDS_TO_ASK = 6;
-/** The window never needs more than the longest cycle seen the most times. */
+// Longest cycle seen the most times.
 const LOOP_WINDOW = MAX_CYCLE_LENGTH * CYCLE_ROUNDS_TO_ASK;
 
 export type LoopVerdict =
@@ -30,20 +17,19 @@ export type LoopVerdict =
 
 function nameOf(sig: string): string { const i = sig.indexOf(':'); return i < 0 ? sig : sig.slice(0, i); }
 
-/** How many times the newest call has now been made in a row. */
 function trailingRun(window: readonly string[]): number {
   let n = 0;
   for (let i = window.length - 1; i >= 0 && window[i] === window[window.length - 1]; i--) n++;
   return n;
 }
 
-/** The best full-round count of any cycle (length 2..4, at least two different calls) ending at the newest call. */
+// Most full rounds of any 2-4 cycle ending at the newest call.
 function cycleRounds(window: readonly string[]): { length: number; rounds: number } | null {
   let best: { length: number; rounds: number } | null = null;
   for (let len = 2; len <= MAX_CYCLE_LENGTH; len++) {
     if (window.length < len * 2) continue;
     const block = window.slice(-len);
-    if (new Set(block).size < 2) continue;   // one call over and over is the identical-call case
+    if (new Set(block).size < 2) continue;   // that is the identical-call case
     let rounds = 1;
     while (window.length >= (rounds + 1) * len) {
       const prev = window.slice(window.length - (rounds + 1) * len, window.length - rounds * len);
@@ -55,7 +41,7 @@ function cycleRounds(window: readonly string[]): { length: number; rounds: numbe
   return best;
 }
 
-/** Record `sig` in `window` (capped) and judge it. `threshold` = the profile's identical-call count. */
+// `threshold` = the profile's identical-call count.
 export function judgeToolCall(window: string[], sig: string, threshold: number): LoopVerdict {
   window.push(sig);
   while (window.length > Math.max(LOOP_WINDOW, threshold * 2)) window.shift();

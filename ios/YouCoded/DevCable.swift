@@ -1,26 +1,13 @@
 import UIKit
 import WebKit
 
-// OUR COPY ONLY (compile flag DEV_TOOLS, set by build-resources.sh when YOUCODED_IOS_TOOLS=1). Destin, 2026-12-11:
-// "we should still retain those tools for our own use ... most future development/updates/etc will be built
-// autonomously this way". The copy outside testers and the App Store get is built without the flag, so none of
-// this code is in it: these tools let a plugged-in computer drive the app, which is right for our test phone only.
+// OUR COPY ONLY (DEV_TOOLS): lets a plugged-in computer drive the app. The testers' and App Store
+// builds contain none of it.
 #if DEV_TOOLS
-/// TEST TOOLING, in our own copy of the app only (see the note above `#if DEV_TOOLS`).
-///
-/// WHY (Destin, 2026-12-11: "feels like we're wasting a lot of time here brother between iterations"): every look at
-/// a change on the real phone cost a 15-minute TestFlight build, an update by hand, and Destin describing the screen
-/// in words; two builds went out with a fault nobody at the desk could see. Over the USB cable (the app's Documents
-/// folder, which only a trusted, unlocked computer can reach) the desk can now:
-///   - put a newer copy of the page in `Documents/Logs/web-test/` (used instead of the bundled page while its
-///     `index.html` exists; delete the folder to go back), and
-///   - leave `Documents/Logs/dev-request.json`, read every two seconds while the app is on screen:
-///       {"shot": true}     the screen as a picture       -> Logs/dev-screen.png
-///       {"js": "..."}      run in the page                -> Logs/dev-result.txt (the value, or the error)
-///       {"reload": true}   load the page again
-///       {"log": 200}       the last 200 KB of the backend's log -> Logs/dev-backend-tail.log
-///     Each request is removed when done and answered in `Logs/dev-done.json`.
-/// Nothing here runs unless such a file is put there.
+/// TEST TOOLING over the cable:
+///   Documents/Logs/web-test/          a newer page, used while its index.html exists
+///   Documents/Logs/dev-request.json   read every 2s: {"shot":true} -> dev-screen.png, {"js":"..."} ->
+///   dev-result.txt, {"reload":true}, {"log":200} -> dev-backend-tail.log. Answered in dev-done.json.
 final class DevCable {
     static let shared = DevCable()
     private static let logs = AppPaths.home.appendingPathComponent("Logs", isDirectory: true)
@@ -46,10 +33,7 @@ final class DevCable {
     private var holdingAwake = false
 
     private func poll(webView: WKWebView, view: UIView) {
-        // An empty file Documents/Logs/stay-awake keeps the screen from sleeping while the app is on screen, for
-        // long test runs over the cable (Destin, 2026-12-11: "is there a way to prevent the iphone from
-        // sleeping/locking so you can like test overnight"). Removing the file gives the screen back to the app's
-        // own rule (awake only while the assistant is working).
+        // Documents/Logs/stay-awake keeps the screen on for long test runs.
         let wanted = FileManager.default.fileExists(atPath: Self.logs.appendingPathComponent("stay-awake").path)
         if wanted { UIApplication.shared.isIdleTimerDisabled = true; holdingAwake = true }
         else if holdingAwake { UIApplication.shared.isIdleTimerDisabled = false; holdingAwake = false }

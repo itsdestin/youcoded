@@ -1,15 +1,7 @@
-// ui.ts — the small singles: platform:get, commands:list, ui:action (both directions), system:notify-stack-state and
-// terminal:get-screen-text.
+// ui.ts — the small singles: platform:get, commands:list, ui:action (both directions), and system:notify-stack-state.
 //
-// WHY (2026-10-01 one-core R3-8): each was an ipcMain handler in ipc-handlers.ts and, for four of them, a `case` in
-// remote-server.ts. What the phone sees is unchanged except where noted:
-//   - platform:get answers the COMPUTER's platform on both doors (the screens that ask are about what can be installed
-//     or run there).
-//   - commands:list: a failure now answers the generic error the phone's page rejects, not a bare `{ ok:false }`.
-//   - ui:action (a phone's screen action) and ui:action:broadcast (a window's) are two names for the two directions of
-//     one relay: phone to the other phones and this computer's windows, window to every phone.
-//   - system:notify-stack-state and terminal:get-screen-text are the computer's alone (the phone door refuses them from
-//     the table, with the same answer the old default gave; the shim already stops polling the second one).
+// platform:get answers the COMPUTER's platform on both doors. ui:action (from a phone) and ui:action:broadcast
+// (from a window) are the two directions of one relay.
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -23,8 +15,7 @@ let deps: UiDeps | null = null;
 export function bindUi(next: UiDeps): void { deps = next; }
 
 export const uiChannels: MainChannelDef[] = [
-  // Reports process.platform so the renderer can gate UI (hide Install buttons on macOS-only integrations on Windows).
-  // The raw Node code: the renderer humanises it (platform-display.ts).
+  // The raw Node code, for gating UI; the renderer humanises it (platform-display.ts).
   defineChannel({ name: IPC.PLATFORM_GET, kind: 'handle', handler: () => process.platform }),
 
   // The merged slash-command list for the CommandDrawer (and the phone's / menu). Before main hands it over: empty.
@@ -47,21 +38,4 @@ export const uiChannels: MainChannelDef[] = [
   // No-op: Electron has no hardware back button. Kept so the channel exists on every surface.
   defineChannel({ name: IPC.SYSTEM_NOTIFY_STACK_STATE, kind: 'on', desktopOnly: true, handler: () => {} }),
 
-  // window.claude.terminal.getScreenText — reads the visible xterm buffer for the given session. The read happens in the
-  // renderer (xterm lives there), so main calls back via executeJavaScript, ~1s cadence under the attention classifier.
-  defineChannel({
-    name: IPC.TERMINAL_GET_SCREEN_TEXT, kind: 'handle', desktopOnly: true,
-    handler: async ({ sessionId, tailRows }, ctx) => {
-      try {
-        // Tail read: serialising the full 1000+-row scrollback every second was pure waste. The caller says how many
-        // buffer rows it wants (the attention classifier asks for 40 — audit W24); one that omits it gets the 120-row
-        // tail this handler always used. Only a positive integer is honoured — anything else falls back to the default.
-        const rows = Number.isInteger(tailRows) && (tailRows as number) > 0 ? (tailRows as number) : 120;
-        const sender = ctx.sender as unknown as { executeJavaScript(code: string): Promise<string> };
-        return await sender.executeJavaScript(`window.__terminalRegistry?.getScreenText(${JSON.stringify(sessionId)}, ${rows}) ?? ''`);
-      } catch {
-        return '';
-      }
-    },
-  }),
 ];

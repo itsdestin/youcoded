@@ -1,20 +1,12 @@
-// Chat half of "a chip points back at its source" (Destin, 2026-09-24:
-// hover/click worked for document chips but "not for message text").
-// use-ref-source-highlight.ts handles chips from FILES; this handles chips
-// made by "Ask about this" on a chat message or code block: hovering tints
-// the quoted words in that message, clicking scrolls the chat to them and
-// flashes them.
-//
-// WHY one module-level listener pair, not one per ChatView: every session's
-// ChatView stays mounted, and hidden tabs must not hold listeners
-// (performance.md rule 2). The handlers pick the VISIBLE copy of the entry.
+// Chat half of "a chip points back at its source" (use-ref-source-highlight.ts does files):
+// hover tints the quoted words in the message, click scrolls there and flashes them.
+// One module-level listener pair, not one per ChatView: hidden tabs stay mounted and must not
+// hold listeners (performance.md rule 2).
 import { findQuote } from '../comments/use-quote-marks';
 import { paint, scrollToRange, HOVER_NAME, FLASH_NAME, FLASH_MS } from '../comments/use-ref-source-highlight';
 import type { ComposeRef } from './compose-ref';
 
-// A far-off message may be folded into a spacer (useEntryFolding), with no
-// text in it until it scrolls near — so a click scrolls to the entry first
-// and then retries finding the words.
+// A far-off message may be folded into a spacer with no text, so scroll there, then retry.
 const RETRY_MS = 150;
 const RETRIES = 12;
 
@@ -22,9 +14,7 @@ function visible(el: Element): boolean {
   return el.getClientRects().length > 0;
 }
 
-/** The visible element to search: the message's own timeline entry, or —
- *  for a chip with no entry key (made before keys were recorded) — the
- *  whole visible chat. */
+/** The visible timeline entry to search; a chip with no entry key searches the visible chat. */
 function searchRoot(ref: ComposeRef): HTMLElement | null {
   if (ref.entryKey) {
     const all = document.querySelectorAll<HTMLElement>(`[data-entry-key="${CSS.escape(ref.entryKey)}"]`);

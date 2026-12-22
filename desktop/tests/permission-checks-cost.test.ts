@@ -78,7 +78,7 @@ const CRAFTED: Array<[string, (n: number) => string]> = [
 /** Shapes for the limit on the whole judgement only: several grow with the length of the folder names they build. */
 const LONGER: typeof CRAFTED = [
   ...CRAFTED,
-  // Found by the review of the first fix: each freed one check and left another, up to two minutes for one command.
+  // Each shape frees one check and leaves another to take minutes.
   ['letters in a find set', (n) => `find . -path '*[${'q'.repeat(n)}]*é'`],
   ['letters in a nested find set', (n) => `${'find . -exec '.repeat(14)}find . -path '*[${'q'.repeat(n)}]*é' {a,b} | xargs cat`],
   ['nested find paths', (n) => `${'find . -exec '.repeat(14)}find . ${'-path "*a*/b?*" '.repeat(n)}`],

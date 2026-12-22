@@ -2,17 +2,13 @@ import { BrowserWindow } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { imageToPng } from './png-encode';
-// WHY (audit F10): the preview page is built from a theme's own stylesheet; run it through the same filter the app uses.
+// Theme CSS goes through the same filter the app uses.
 import { sanitizeCSS } from '../renderer/themes/theme-validator';
 
 const PREVIEW_WIDTH = 800;
 const PREVIEW_HEIGHT = 500;
 
-// WHY: a theme's manifest names its own wallpaper/pattern files, and a hand-made
-// theme could name one outside its folder (a ../ path, an absolute path, or a
-// link pointing elsewhere). Resolve the name against the theme folder, follow
-// links, and refuse anything that lands outside. null = treated exactly like a
-// missing file (the preview just renders without that image).
+// Asset names come from the manifest: follow links and accept only files inside the theme folder.
 async function resolveInsideTheme(themeDir: string, rel: string): Promise<string | null> {
   const isInside = (root: string, target: string) => {
     const r = path.relative(root, target);
@@ -28,13 +24,7 @@ async function resolveInsideTheme(themeDir: string, rel: string): Promise<string
   }
 }
 
-/**
- * Generates a preview PNG for a theme by rendering a mock YouCoded UI
- * with the theme's tokens applied, then capturing it as an image.
- *
- * Uses Electron's offscreen rendering to avoid flashing a visible window.
- * Returns the path to the generated preview.png.
- */
+/** Renders a mock UI in a hidden window and writes preview.png; returns its path. */
 export async function generateThemePreview(
   themeDir: string,
   manifest: Record<string, any>,
@@ -50,19 +40,10 @@ export async function generateThemePreview(
     hasGradient: manifest.background?.type === 'gradient',
     hasPattern: !!manifest.background?.pattern,
   });
-  // WHY: buildPreviewHTML reads the theme's wallpaper/pattern assets off disk
-  // — awaiting here keeps this whole generator off fs.*Sync while
-  // the caller (skills:generate-theme-preview IPC) already awaits this fn.
   const html = await buildPreviewHTML(manifest, themeDir);
   const outputPath = path.join(themeDir, 'preview.png');
 
-  // Use a real hidden window (show: false) rather than offscreen rendering.
-  // capturePage() on offscreen windows is racy: the JS event loop (and our
-  // __previewReady flag) runs independently from the offscreen compositor, so
-  // capture can fire before the GPU has committed a frame — producing empty
-  // or corrupt PNGs that render as a broken-image icon in the share sheet.
-  // Real hidden windows paint on the normal compositor schedule and
-  // capturePage() is reliable once the JS ready gate has fired.
+  // A real hidden window, not offscreen rendering, where capturePage() can fire before a frame exists.
   const win = new BrowserWindow({
     width: PREVIEW_WIDTH,
     height: PREVIEW_HEIGHT,
@@ -70,11 +51,9 @@ export async function generateThemePreview(
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
-      // WHY explicit (audit F10): this window has no preload and renders theme-supplied content; say so rather than rely on the default.
+      // Theme-supplied content: sandboxed explicitly.
       sandbox: true,
-      // Hidden windows skip paints by default in Electron 20+ — without this,
-      // capturePage returns empty buffers because no frame was ever composited.
-      // Option is real but missing from this Electron version's type defs.
+      // Without this a hidden window never paints and captures are empty. Missing from the type defs.
       ...({ paintWhenInitiallyHidden: true } as any),
     },
   });
@@ -83,28 +62,19 @@ export async function generateThemePreview(
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
     log('loaded');
 
-    // Wait for an event-based ready signal (fonts + wallpaper/pattern decoded).
-    // The old 300ms fixed delay raced large base64 wallpapers — Chromium's
-    // image decode can easily exceed that, producing previews that were either
-    // missing the wallpaper or captured mid-paint.
+    // A ready signal, not a fixed delay: large wallpapers take long to decode.
     const readyResult = await waitForPreviewReady(win, 3000);
     log('ready-gate', readyResult);
 
-    // One frame of settle after decode so layout + any reflow from late
-    // background-size:cover computation has flushed.
+    // Let late reflow flush.
     await new Promise(r => setTimeout(r, 50));
 
-    // Capture the page. On hidden (non-offscreen) windows, capturePage produces
-    // a valid frame as long as the window has a compositor surface — which it
-    // does by default for BrowserWindow with show:false + paintWhenInitiallyHidden.
     const image = await win.webContents.capturePage();
     const size = image.getSize();
     const pngBuffer = await imageToPng(image);
     log('captured', { pngBytes: pngBuffer.length, w: size.width, h: size.height, empty: image.isEmpty() });
 
-    // Validate: a zero-byte or tiny PNG means capture fired before paint.
-    // 800x500 solid color still compresses to ~200-400 bytes, so 150 is a safe
-    // "something went wrong" floor without false positives on clean themes.
+    // A tiny PNG means capture beat paint; a solid 800x500 is still over 150 bytes.
     if (image.isEmpty() || pngBuffer.length < 150) {
       throw new Error(`Preview capture produced empty/tiny PNG (${pngBuffer.length} bytes, isEmpty=${image.isEmpty()}) — window did not paint in time.`);
     }
@@ -120,12 +90,7 @@ export async function generateThemePreview(
   }
 }
 
-/**
- * Poll the offscreen window for a `window.__previewReady` flag that the
- * injected preview HTML sets once fonts + wallpaper + pattern images have all
- * resolved their decode() promises. Returns as soon as the flag is true, or
- * after `capMs` as a hard fallback so a broken theme can't hang publish.
- */
+/** Polls `window.__previewReady`, capped so a broken theme cannot hang publishing. */
 async function waitForPreviewReady(
   win: BrowserWindow,
   capMs: number,
@@ -137,27 +102,16 @@ async function waitForPreviewReady(
       const ready = await win.webContents.executeJavaScript('window.__previewReady === true');
       if (ready) return { ready: true, elapsedMs: Date.now() - start, pollErrors };
     } catch {
-      // Page not navigated yet or window destroyed — loop and recheck
+      // Not navigated yet, or destroyed.
       pollErrors++;
     }
     await new Promise(r => setTimeout(r, 50));
   }
-  // Cap hit — proceed anyway with whatever's rendered. Validation below will
-  // reject if the result is obviously empty.
+  // Cap hit: proceed; the size check rejects an empty result.
   return { ready: false, elapsedMs: Date.now() - start, pollErrors };
 }
 
-/**
- * Builds a self-contained HTML string that mocks the YouCoded UI
- * using the theme's color tokens.
- *
- * WHY async (Task 2, perf/main-thread-async-reads): the wallpaper/pattern
- * existence checks and reads below used to run on fs.*Sync, blocking the
- * main thread for however long the disk read took. The base64 ENCODE itself
- * (Buffer.toString('base64')) still runs synchronously on main — it's pure
- * CPU work, single-digit ms for a typical wallpaper image — only the disk
- * wait that used to precede it has moved off-thread.
- */
+/** Self-contained mock UI using the theme's tokens. */
 async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string): Promise<string> {
   const tokens = manifest.tokens || {};
   const dark = manifest.dark ?? true;
@@ -165,12 +119,10 @@ async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string)
   const bubbleStyle = manifest.layout?.['bubble-style'] || 'default';
   const inputStyle = manifest.layout?.['input-style'] || 'default';
 
-  // Build CSS variables from tokens
   const cssVars = Object.entries(tokens)
     .map(([key, val]) => `--${key}: ${val};`)
     .join('\n      ');
 
-  // Shape variables
   const shape = manifest.shape || {};
   const shapeVars = Object.entries(shape)
     .map(([key, val]) => `--${key}: ${val};`)
@@ -179,11 +131,9 @@ async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string)
   const isPill = bubbleStyle === 'pill';
   const isFloating = inputStyle === 'floating';
 
-  // Wallpaper support: embed image as base64 data URI if available
   const bg = manifest.background || {};
   let wallpaperDataUri = '';
   if (bg.type === 'image' && bg.value) {
-    // Resolve asset path — strip theme-asset:// protocol or use relative path
     let assetRelPath = bg.value;
     if (assetRelPath.startsWith('theme-asset://')) {
       const url = new URL(assetRelPath);
@@ -206,7 +156,6 @@ async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string)
   const panelsOpacity = bg['panels-opacity'] ?? 1;
   const hasGlass = panelsBlur > 0 && (hasWallpaper || hasGradient);
 
-  // Compute semi-transparent panel color for glassmorphism
   const panelColor = tokens.panel || '#1a1a1a';
   const glassPanel = hasGlass
     ? `color-mix(in srgb, ${panelColor} ${Math.round(panelsOpacity * 100)}%, transparent)`
@@ -215,7 +164,6 @@ async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string)
     ? `backdrop-filter: blur(${panelsBlur}px) saturate(1.2); -webkit-backdrop-filter: blur(${panelsBlur}px) saturate(1.2);`
     : '';
 
-  // Pattern overlay: embed SVG as base64 data URI if available
   let patternDataUri = '';
   const patternPath = bg.pattern;
   if (patternPath) {
@@ -232,7 +180,6 @@ async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string)
   }
   const patternOpacity = bg['pattern-opacity'] ?? 0.06;
 
-  // Body background: wallpaper image, gradient, or solid canvas
   let bodyBg = 'var(--canvas)';
   if (hasWallpaper) {
     bodyBg = `url("${wallpaperDataUri}") center/cover no-repeat`;
@@ -240,7 +187,6 @@ async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string)
     bodyBg = bg.value;
   }
 
-  // Inject custom_css for body::after overlays (patterns, etc.)
   const customCss = sanitizeCSS(String(manifest.custom_css || ''));
 
   return `<!DOCTYPE html>

@@ -13,11 +13,7 @@ import { AgyTermsLink } from './AgyTermsLink';
 import { phoneOs } from '../android-page';
 import { iosSourceUrl } from '../../shared/ios-source';
 
-// Shared About popup for Desktop and Android settings. Previously this was an
-// inline collapsible inside SettingsPanel on both platforms, which didn't match
-// the rest of the settings menu popups (PreferencesPopup, ModelPicker, etc.).
-// Now it's a proper layer-2 overlay: centered, theme-driven glass surface,
-// scrim-to-dismiss, Escape-to-close.
+// About popup for desktop and Android settings.
 
 interface AboutPopupProps {
   open: boolean;
@@ -29,8 +25,7 @@ interface AboutPopupProps {
   channel?: string;
 }
 
-// WHY: the website provides the approved reading experience on both platforms;
-// its pages are generated from the canonical Markdown, not separate legal copy.
+// The site's legal pages are generated from the canonical Markdown.
 const PRIVACY_POLICY_URL = 'https://youcoded.ai/privacy.html';
 const TERMS_OF_SERVICE_URL = 'https://youcoded.ai/terms.html';
 
@@ -44,33 +39,30 @@ const DESKTOP_LIBS: { lib: string; license: string; source: string }[] = [
   { lib: 'highlight.js', license: 'BSD 3-Clause', source: 'github.com/highlightjs/highlight.js' },
   { lib: 'partysocket', license: 'MIT / ISC', source: 'github.com/partykit/partykit' },
   { lib: 'Cascadia Code', license: 'SIL OFL', source: 'github.com/microsoft/cascadia-code' },
-  // WHY listed here: the YouCoded basic voice is the KittenTTS nano models (Apache-2.0; other languages use KittenTTS 2 nano, same maker and licence). It is not part of the app: it is downloaded on first use into its own folder, with its licence text beside it.
-  // (The speech data the model reads has no entry of its own; see the notes in main/voice/tts-pin.ts. Kokoro, an earlier bigger voice, was dropped 2026-12-21.)
+  // The basic voice (KittenTTS nano) is downloaded on first use with its licence.
+  // Its speech data has no entry: see main/voice/tts-pin.ts.
   { lib: 'KittenTTS (YouCoded basic voice, downloaded on first use)', license: 'Apache 2.0', source: 'github.com/KittenML/KittenTTS' },
 ];
 
-// The iPhone app's own pieces (2026-11-25): the page and backend are the desktop's; the shell adds Node for iOS, and the built-in command line below.
+// The iPhone app's own pieces.
 const IOS_LIBS: { lib: string; license: string; source: string }[] = [
   { lib: 'Node.js for Mobile Apps (nodejs-mobile)', license: 'MIT', source: 'github.com/nodejs-mobile/nodejs-mobile' },
   { lib: 'Node.js, V8, OpenSSL and their bundled libraries', license: 'MIT / BSD / Apache 2.0', source: 'nodejs.org' },
   { lib: 'React', license: 'MIT', source: 'github.com/facebook/react' },
   { lib: 'Tailwind CSS', license: 'MIT', source: 'github.com/tailwindlabs/tailwindcss' },
   { lib: 'highlight.js', license: 'BSD 3-Clause', source: 'github.com/highlightjs/highlight.js' },
-  // The built-in command line (2026-11-26): a shell and a git, both written in JavaScript, so the assistant can run commands
-  // where an iPhone cannot start programs. Their licence texts ship inside the app (legal/ in the backend bundle).
+  // A shell and git in JavaScript, since an iPhone cannot start programs.
   { lib: 'just-bash', license: 'Apache 2.0', source: 'github.com/vercel-labs/just-bash' },
   { lib: 'just-git', license: 'MIT', source: 'github.com/blindmansion/just-git' },
   { lib: 'Pyodide (Python)', license: 'MPL-2.0 / PSF', source: 'github.com/pyodide/pyodide' },
-  // The small Linux computer Claude Code runs in on iPhone ("the box", card #89). WHY listed (Destin, 2026-12-12 deck
-  // iphone-app-store Q-2 "comply-ship"): the Linux kernel inside unkernel and much of Alpine are GPL-2.0, which
-  // requires naming them and saying where their source is. Versions: ios/runtime/package-lock.json, ios/runtime/pins.env.
+  // GPL parts must be named with where their source is. Versions:
+  // ios/runtime/package-lock.json, ios/runtime/pins.env.
   { lib: 'unkernel, with the Linux kernel', license: 'MIT / GPL-2.0', source: 'github.com/pithings/unkernel' },
   { lib: 'Alpine Linux (BusyBox, musl and other packages)', license: 'GPL-2.0 / MIT / others', source: 'alpinelinux.org' },
 ];
 
 const ANDROID_LIBS: { lib: string; license: string; source: string }[] = [
-  // Termux's LICENSE.md carves terminal-emulator out as Apache 2.0 (the rest of
-  // termux-app is GPLv3). terminal-view is no longer linked — see app/build.gradle.kts.
+  // Termux licenses terminal-emulator as Apache 2.0 (the rest is GPLv3).
   { lib: 'Termux terminal-emulator', license: 'Apache 2.0', source: 'github.com/termux/termux-app' },
   { lib: 'AndroidX / Jetpack Compose', license: 'Apache 2.0', source: 'developer.android.com' },
   { lib: 'Apache Commons Compress', license: 'Apache 2.0', source: 'commons.apache.org' },
@@ -80,20 +72,16 @@ const ANDROID_LIBS: { lib: string; license: string; source: string }[] = [
   { lib: 'Cascadia Mono', license: 'SIL OFL', source: 'github.com/microsoft/cascadia-code' },
 ];
 
-// Opt-out toggle for anonymous analytics.
-// Matches the shape of the skip-permissions toggle in SettingsPanel — label row
-// + description row + <Toggle>. Default ON; single click flips. No confirmation
-// dialog (parallel with skip-permissions and reduced-effects). No destructive red.
+// Opt-out toggle for anonymous analytics; default on, no confirmation.
 function AnalyticsOptInToggle() {
   const [optIn, setOptIn] = useState<boolean | null>(null);
   const { run, notice } = useSaveNotice(true); // always mounted while the popup is open; unmounts with it
-  // Last value known to be saved, and what the switch shows now (see apply below). Declared before the early return: hooks keep their order.
+  // Last saved value and what the switch shows. Declared before the early return (hook order).
   const saved = useRef<boolean | null>(null);
   const current = useRef<boolean | null>(null);
   if (saved.current === null && optIn !== null) { saved.current = optIn; current.current = optIn; }
 
-  // Card #134 round 4: a read that failed left this row missing with no word. `readFailed` is set only by a real failure of the
-  // newest read (unmount cancels it) and cleared by a successful read, i.e. Try again.
+  // Set only by a real failure of the newest read; cleared by a successful one.
   const [readFailed, setReadFailed] = useState(false);
   const [readTry, setReadTry] = useState(0);
   useEffect(() => {
@@ -109,12 +97,11 @@ function AnalyticsOptInToggle() {
   if (optIn === null && readFailed) {
     return <ErrorState variant="inline" message="Couldn't load the usage stats setting." onRetry={() => setReadTry((n) => n + 1)} />;
   }
-  // Don't render until we know the state — avoids a visible flicker from OFF → ON.
+  // No render until known, or it flickers OFF → ON.
   if (optIn === null) return null;
 
-  // N1 (Destin): a failed save is said inside this popup, under the row, and the switch goes back to the last value KNOWN to be saved
-  // (not to "the opposite of what was just clicked", which is wrong when two quick clicks both fail). `current` is what the switch
-  // shows now; Try again re-sends it.
+  // A failed save returns to the last SAVED value, not "the opposite of the click"
+  // (wrong when two quick clicks both fail). Try again re-sends.
   const apply = (next: boolean) => {
     current.current = next;
     setOptIn(next);  // optimistic
@@ -140,10 +127,7 @@ function AnalyticsOptInToggle() {
   );
 }
 
-/**
- * The Antigravity first-use notice, to read again (Destin, after-walkthrough Q-notice-where: "in the about tab somewhere"). The same words
- * and link as the notice itself, the Settings card's (i) and the chat's Context popup; only where Antigravity is set up on this computer.
- */
+/** The Antigravity first-use notice, to read again; only where it is set up. */
 function AgyNoticeFold() {
   const setUp = useAgySetUp({ fresh: false });
   const plugin = useSyncExternalStore(subscribeAgyNotice, getAgyNotice).plugin;
@@ -160,13 +144,11 @@ function AgyNoticeFold() {
 
 export default function AboutPopup({ open, onClose, platform, version, build, channel }: AboutPopupProps) {
 
-  // Escape-to-close, matching PreferencesPopup/ModelPickerPopup convention.
   useEscClose(open, onClose);
 
   if (!open) return null;
 
-  // WHY `ios`: the iPhone app shows the phone layout of this screen, but its bundled programs, downloads and usage
-  // messages are not Android's, and saying they are would be untrue.
+  // The iPhone's programs, downloads and usage messages are not Android's.
   const ios = phoneOs() === 'ios';
   const libs = platform === 'desktop' ? DESKTOP_LIBS : ios ? IOS_LIBS : ANDROID_LIBS;
   const versionLine = formatVersionLine({ version, build, channel });
@@ -174,13 +156,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
   return createPortal(
     <>
       <Dialog screen="settings/about" open onClose={onClose} title="About" size="panel">
-          {/* WHY cards + fold-outs (popup-spacing SP-2, Destin: "each of the text
-              sections below a header could go in a card… make some sections
-              collapsible so this is easier to navigate and more concise"). Every
-              sentence is the approved copy, unchanged (privacy copy needs
-              re-approval to edit); only its arrangement moved. The policy links are
-              outlined buttons, since underlined text is only for links inside a
-              sentence (guide, Buttons). */}
+          {/* Cards and fold-outs. The privacy copy needs re-approval to edit. */}
           <section>
             <SectionLabel className="mb-2">Disclaimer</SectionLabel>
             <div className={`${CARD_LEVEL_1} px-3 py-2.5 space-y-1.5`}>
@@ -218,7 +194,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                   <li>Country and approximate region (e.g. US state), derived from your IP address by Cloudflare. IP addresses are never stored.</li>
                 </ul>
                   )}
-                  {/* WHY (analytics deck U-2/U-6, 2026-10-31): the two one-time messages analytics-service.ts can send besides the daily one. */}
+                  {/* The other one-time messages analytics-service.ts can send. */}
                   <p className="text-2xs text-fg-dim leading-relaxed">Two more kinds of message are sent at most once each: while you first set up the app, how far setup got (reaching sign-in, which way you chose to sign in, setup finishing, your first chat opening, your first message) and a one-word name for a step that failed or that you cancelled; and if you turn this off, one last notice saying so, without the device hash.</p>
                   <p className="text-2xs text-fg-dim leading-relaxed">No message content, no usernames, no tokens, no file paths. The collection of this information helps improve YouCoded for yourself and future users. You may disable this below at any time.</p>
                 </div>
@@ -269,18 +245,13 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                   ))}
                 </div>
               </FoldRow>
-              {/* WHY (legal review 2026-12-21, item 1): the GPL parts of the iPhone app (Linux kernel, BusyBox) need their exact
-                  source offered to every recipient. One outlined button, the same kind as the policy links below, goes to
-                  this build's source release. */}
+              {/* The iPhone app's GPL parts need their exact source offered to every recipient. */}
               {ios && (
                 <Button variant="secondary" size="sm" className="w-full" onClick={() => void window.claude.shell.openExternal(iosSourceUrl(version, build))}>Source code for the Linux parts</Button>
               )}
             </div>
           </section>
-          {/* WHY at the bottom, buttons full width (nothing-bare#NB-2, Destin: text
-              and buttons inline when they fit, and when stacked "centered/full width
-              instead of right aligned"; "put it at the bottom of the page"). The
-              version still leads this card; the popup now opens on Disclaimer. */}
+          {/* At the bottom, buttons full width. */}
           <section>
             <SectionLabel className="mb-2">Version and policies</SectionLabel>
             <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>

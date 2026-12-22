@@ -1,11 +1,6 @@
-// Candidate "is a Claude Code pop-up holding the keyboard?" detectors, scored
-// against real captures by tests/popup-detector-bench.test.ts.
-//
-// WHY several: we want the one that catches every pop-up — known or not — and
-// never fires on an ordinary screen (a reply that QUOTES a menu, a numbered
-// list streaming in, a tool running). Each reads exactly what the app's
-// detector reads: terminal-registry.getVisibleScreenText (rows joined, blank
-// rows dropped).
+// Candidate "is a Claude Code pop-up holding the keyboard?" detectors, scored against real captures by
+// popup-detector-bench.test.ts: catch every pop-up, never fire on an ordinary screen (a quoted menu, a
+// streaming list, a running tool). Each reads what terminal-registry.getVisibleScreenText gives.
 import { parseInkSelect, readStartupDialog } from '../../src/shared/ink-select-parser';
 import { readInputFocus, inputIsBlocked } from '../../src/shared/cc-input-focus';
 
@@ -28,12 +23,8 @@ function rows(screen: string): string[] {
   return screen.replace(ANSI, '').split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() !== '');
 }
 
-/**
- * Is Claude Code's ordinary message box on screen, near the bottom?
- * Shape: a rule, an input row ("❯ …", possibly followed by more typed lines),
- * a rule; then at most a handful of status rows (mode line, hints, the
- * slash-command suggestion list).
- */
+/** Is Claude Code's ordinary message box near the bottom? A rule, an input row ("❯ …" plus typed
+*  lines), a rule, then at most a few status rows. */
 export function hasMessageBox(screen: string, { maxBelow = 14, maxInput = 30 } = {}): boolean {
   const r = rows(screen);
   const n = r.length;
@@ -55,13 +46,9 @@ export function hasMessageBox(screen: string, { maxBelow = 14, maxInput = 30 } =
  *  inside replies and inside pop-ups are indented, so they never match. */
 const EDGE = /^[─━]{20,}\s*$/;
 
-/**
- * v2: the box is the LAST column-0 rule on screen, with the rule above it and
- * the column-0 input row ("❯ …" / "! …") directly under that one. Nothing is
- * assumed about what is below it — the slash-command and @-file suggestion
- * lists hang 20+ rows under the box. A pop-up replaces the box with its own
- * single column-0 rule, and the row under THAT is the pop-up's indented body.
- */
+/** v2: the box is the LAST column-0 rule, with the rule above it and the column-0 input row under
+*  that one. Assumes nothing below (suggestion lists hang many rows under). A pop-up replaces the box
+*  with its own single rule, under which the row is indented. */
 export function hasMessageBoxV2(screen: string): boolean {
   const r = rows(screen);
   let last = -1;

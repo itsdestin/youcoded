@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// This repo defaults vitest to the 'node' environment per-file — jsdom is
-// opt-in via this docblock (must be line 1), or `document`/`window` don't exist.
 //
-// Project View's preview is the shared SessionPreviewPane (2026-09-16): it
-// must read the conversation through chatsearch:read with the row's own lane
-// and folder, and keep Resume as its only action.
+// Project View's preview is the shared SessionPreviewPane: it reads through chatsearch:read with the row's own
+// lane and folder, and Resume is its only action.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ConversationPreview } from '../src/renderer/components/project-view/ConversationPreview';
@@ -72,13 +69,13 @@ describe('ConversationPreview organize controls', () => {
   });
 
   it('puts the date in the action card at the foot, with the Resume button', async () => {
-    const { container } = render(<ConversationPreview session={{ ...session, lastModified: Date.now() - 3 * 3600_000 }} onClose={() => {}} onResume={() => {}} />);
+    render(<ConversationPreview session={{ ...session, lastModified: Date.now() - 3 * 3600_000 }} onClose={() => {}} onResume={() => {}} />);
     await screen.findByText('why is sync broken');
     const resume = screen.getByRole('button', { name: 'Resume session' });
     const date = screen.getByText('3h ago');
     // Same card: the date sits above the Resume button, not under the title.
     const card = resume.closest('.bg-panel');
     expect(card && card.contains(date)).toBe(true);
-    expect(container.querySelector('header')?.textContent).not.toContain('3h ago');
+    expect(document.querySelector('header')?.textContent).not.toContain('3h ago');
   });
 });

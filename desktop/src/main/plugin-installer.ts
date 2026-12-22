@@ -1,5 +1,6 @@
 import { canRunPrograms } from './headless/host-bridge';
 import { gitFromSnapshots } from './git-snapshot';
+import { STALLED_DOWNLOAD } from './fetch-idle';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -14,39 +15,19 @@ import { isBundledPlugin } from '../shared/bundled-plugins';
 import { getBundledPin, PIN_MARKER_FILE } from './bundled-plugin-sync';
 
 /**
- * Installs Claude Code plugins under our own marketplace root at
- * ~/.claude/marketplaces/youcoded/plugins/<name>/ and wires them into all
- * four Claude Code registries (settings.json, installed_plugins.json,
- * known_marketplaces.json, marketplace.json) so /reload-plugins picks them
- * up as first-class plugins.
- *
- * Prior versions of this file installed to ~/.claude/plugins/<name>/ and
- * relied on filesystem auto-discovery. Claude Code v2.1+ does NOT scan the
- * filesystem — plugins must be registered in the four files above or they
- * are invisible to the loader. See claude-code-registry.ts for details.
- *
- * Three source types:
- * - "local": copy from a cached clone of the marketplace repo
- * - "url": git clone an external repository
- * - "git-subdir": git clone + sparse checkout a subdirectory
+ * Installs Claude Code plugins under our own marketplace root (YOUCODED_PLUGINS_DIR). Claude Code v2.1+ does
+ * not scan the filesystem: a plugin must also be in all four registries (claude-code-registry.ts).
  */
 
-// All YouCoded-installed plugins now live under the marketplace root so
-// Claude Code's non-cache plugin loader (t71) can resolve `<marketplace>/<source>`.
+// Under the marketplace root so Claude Code can resolve `<marketplace>/<source>`.
 const PLUGINS_DIR = YOUCODED_PLUGINS_DIR;
 const CACHE_DIR = path.join(os.homedir(), '.claude', 'youcoded-marketplace-cache');
 const MARKETPLACE_REPO = 'https://github.com/anthropics/claude-plugins-official.git';
-// 5 min — large skill repos (themes with bundled assets, plugins with vendored
-// binaries) can take well over 2 min on a slow connection. The previous 2 min
-// value would silently SIGTERM mid-clone and surface as a generic install
-// failure with no diagnostic context.
+// Large repos can take well over 2 minutes on a slow connection.
 const GIT_TIMEOUT = 5 * 60 * 1000;
-// Hoisted from installFromLocal so refreshLocalMarketplaceCache (Task B2) and
-// installFromLocal share ONE read of the env var instead of two call sites
-// that could theoretically disagree mid-process.
 const marketplaceBranch = process.env.YOUCODED_MARKETPLACE_BRANCH || 'master';
 
-// Security: only allow safe characters in plugin IDs to prevent path traversal
+// Only safe characters in plugin ids: they become folder names.
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
 /** Validate that a resolved path stays within an expected base directory. */
@@ -56,15 +37,7 @@ function isContainedIn(child: string, parent: string): boolean {
   return resolvedChild.startsWith(resolvedParent + path.sep) || resolvedChild === resolvedParent;
 }
 
-// WHY only 'youcoded': the archived legacy core plugin used to be a second
-// "own marketplace" value. No live marketplace index carries it any more (only
-// 'youcoded' and 'anthropic'), so the extra check was dead code.
-/**
- * WHY: isContainedIn only compares path text. A folder in a downloaded repo that is itself a
- * symlink (e.g. `evil` -> ~/.ssh) passes that check, and copyDirSync then trusts the link's
- * target as its root and copies everything in it. Resolving both sides to real locations
- * first closes that hole (and keeps macOS /var vs /private/var comparisons consistent).
- */
+/** isContainedIn compares path text only; this resolves links first (and macOS /var vs /private/var). */
 async function isRealPathContainedIn(child: string, parent: string): Promise<boolean> {
   try {
     return isContainedIn(await fs.promises.realpath(child), await fs.promises.realpath(parent));
@@ -73,11 +46,7 @@ async function isRealPathContainedIn(child: string, parent: string): Promise<boo
   }
 }
 
-/**
- * Phase 3a: Map sourceMarketplace to its git repo URL.
- * YouCoded/YouCoded local entries live in the itsdestin/wecoded-marketplace
- * repo, while Anthropic upstream entries live in anthropics/claude-plugins-official.
- */
+/** YouCoded's entries live in wecoded-marketplace; others in Anthropic's collection. */
 function getMarketplaceRepo(sourceMarketplace?: string): string {
   if (sourceMarketplace === 'youcoded') {
     return 'https://github.com/itsdestin/wecoded-marketplace.git';
@@ -85,7 +54,7 @@ function getMarketplaceRepo(sourceMarketplace?: string): string {
   return MARKETPLACE_REPO;
 }
 
-/** Our own marketplace repo (exempt from per-install pinning; built-ins pin via bundled-plugin-pins). */
+/** Exempt from per-install pinning; built-ins pin via bundled-plugin-pins. */
 function isOwnMarketplace(sourceMarketplace?: string): boolean {
   return sourceMarketplace === 'youcoded';
 }
@@ -97,26 +66,11 @@ function getCacheRepoName(sourceMarketplace?: string): string {
   return 'claude-plugins-official';
 }
 
-// Task B3 review fix (Finding 2): the launch-time reconciler in skill-provider.ts
-// was hand-building this same path with 'wecoded-marketplace' hardcoded, which
-// silently disagreed with getCacheRepoName() the moment a bundled entry ever
-// carried a different sourceMarketplace. Exporting the single source of truth
-// both installFromLocal/upgradePluginFromLocal and the reconciler now share.
+// The one builder of this path; the launch reconciler uses it too.
 export function marketplaceCacheDir(sourceMarketplace: string | undefined, sourceRef: string): string {
   return path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace), sourceRef);
 }
 
-export interface InstallMeta {
-  installedAt: string;
-  installedFrom: string;
-  installPath: string;
-  sourceType: string;
-  sourceRef: string;
-  sourceSubdir?: string;
-}
-
-// WHY (2026-09-30 one-core R3-3): the shape lives in shared/skills-types.ts so the skills:install
-// channel row can name it; re-exported here so every existing import keeps working.
 import type { InstallResult } from '../shared/skills-types';
 export type { InstallResult };
 
@@ -126,35 +80,20 @@ interface MarketplaceEntry {
   sourceRef: string;
   sourceSubdir?: string;
   sourceMarketplace?: string;
-  // Marketplace overhaul: the exact upstream commit the catalog listed — the
-  // files that were actually scanned. Absent for local (our own repo) sources
-  // and for any entry with no catalog block, which keeps installing latest.
+  // The upstream commit the catalog scanned. Absent for our own repo and for entries with no catalog block.
   sourceCommit?: string;
   description?: string;
   author?: string;
-  // Used to detect when a cached local-source package has drifted from the
-  // marketplace index (see installFromLocal). Optional — missing version
-  // falls through to pure time-based cache refresh.
+  // A newer version here refreshes the cache early (installFromLocal).
   version?: string;
-  // Decomposition v3: shell command run after install. Only executed when
-  // sourceRef URL points to a trusted GitHub org — see installPlugin().
+  // Shell command run after install, for trusted owners only.
   postInstall?: string;
-  // Decomposition v3: soft recommendations (surfaced in marketplace UI, not
-  // enforced). `provides` / `optionalIntegrations` are read from the installed
-  // plugin.json by the integration reconciler, not from the marketplace entry.
+  // Soft recommendations, shown in the marketplace.
   recommends?: string[];
 }
 
-// Decomposition v3 §9.5: postInstall scripts run arbitrary shell — restrict
-// to entries whose sourceRef URL points to a trusted GitHub org. Do NOT trust
-// `sourceMarketplace` alone; it comes from fetchable JSON and can be spoofed
-// if the registry is compromised. This is an allowlist on the canonical
-// repo URL the code was actually fetched from.
-// WHY exact owner match (2026-10 security audit SC-6): the old check was
-// `sourceRef.includes('github.com/itsdestin/')`, which also passes
-// `https://evil.example/github.com/itsdestin/x.git` or a query string that merely
-// contains the text. We now parse the URL and require https, host github.com
-// and the first path segment to equal a trusted owner exactly.
+// postInstall runs arbitrary shell, so judge the URL the code was fetched from, parsed, with an exact owner
+// match. Never trust `sourceMarketplace`: it is fetched JSON.
 const TRUSTED_POSTINSTALL_ORGS = ['itsdestin', 'destinationunknown'];
 
 export function isPostInstallTrusted(entry: MarketplaceEntry): boolean {
@@ -186,16 +125,12 @@ function runShell(command: string, cwd: string): Promise<{ ok: boolean; output: 
 const installsInProgress = new Set<string>();
 
 function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
-  // WHY (2026-11-25, iPhone app): an iPhone cannot start git (or any program). The same command lines are answered
-  // there from GitHub's commit archives (git-snapshot.ts), so every install path below stays one path.
+  // An iPhone cannot start git; git-snapshot.ts answers the same command lines from GitHub archives.
   if (!canRunPrograms()) return gitFromSnapshots(args);
   return new Promise((resolve) => {
     execFile('git', args, { timeout: GIT_TIMEOUT, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
-        // WHY: when git itself never ran (e.g. not installed), stderr/stdout
-        // are both empty and `printed` collapses to '' — the caller's message
-        // becomes "fetch failed: " with nothing after it. Fall back to the OS
-        // error (err.message, e.g. "spawn git ENOENT") so the user sees why.
+        // When git never ran, both streams are empty: show the OS error instead.
         const printed = `${stderr}\n${stdout}`.trim();
         resolve({ ok: false, output: printed || err.message });
       } else {
@@ -205,14 +140,8 @@ function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
   });
 }
 
-/**
- * WHY (2026-10 security audit SC-10): a cloned plugin repo can contain symlinks
- * such as `notes.txt -> ~/.ssh/id_rsa`. fs.copyFileSync FOLLOWS symlinks, so the
- * private file's contents would be copied into the plugin folder where the
- * model can read them. We never follow a link out of the plugin: links whose
- * real target is outside the source root are skipped; links to a file inside
- * the root are copied as plain files; links to folders are skipped (cycles).
- */
+/** Never follows a link out of the plugin (fs.copyFileSync would). Inside links: files are copied, folders
+ *  skipped (cycles). */
 export function copyDirSync(src: string, dest: string, rootReal?: string): void {
   const root = rootReal ?? fs.realpathSync(src);
   fs.mkdirSync(dest, { recursive: true });
@@ -237,11 +166,7 @@ export function copyDirSync(src: string, dest: string, rootReal?: string): void 
   }
 }
 
-/**
- * Same protection for `url` plugins, which are cloned straight into place (so
- * copyDirSync never runs): delete any symlink whose real target is outside the
- * plugin folder. The .git folder is left alone.
- */
+/** The same for `url` plugins, cloned straight into place. .git is left alone. */
 export function removeEscapingSymlinks(dir: string): number {
   let removed = 0;
   let root: string;
@@ -263,18 +188,11 @@ export function removeEscapingSymlinks(dir: string): number {
   return removed;
 }
 
-/**
- * WHY (2026-10 security audit SC-4): a third-party git plugin must be installed
- * at the exact commit the catalog scanned. The fallback index.json has no
- * commit, so with the catalog server unreachable we would install whatever the
- * upstream repo's HEAD is right now. Refuse instead. YouCoded's own marketplace
- * entries (sourceMarketplace "youcoded") are exempt; they are our own repos.
- */
+/** Third-party code installs only at the commit the catalog scanned; with none (catalog unreachable), refuse.
+ *  Our own marketplace is exempt. */
 const UNVERIFIABLE_PLUGIN_ERROR = "Can't verify this plugin right now, try again later.";
 function needsPinButHasNone(entry: MarketplaceEntry): boolean {
-  // WHY (security apparatus, 2026-11): `local` entries from someone else's marketplace repo (the
-  // official Anthropic collection) are third-party code too. They used to install from that
-  // repo's branch head, not the scanned commit, so they need a commit like any git plugin.
+  // `local` entries from someone else's marketplace repo are third-party code too.
   if (entry.sourceType === 'local') {
     if (isBundledPlugin(entry.id) || isOwnMarketplace(entry.sourceMarketplace)) return false;
     return !entry.sourceCommit;
@@ -284,10 +202,8 @@ function needsPinButHasNone(entry: MarketplaceEntry): boolean {
   return !entry.sourceCommit;
 }
 
-/** Check if a plugin is already installed via Claude Code's /plugin install.
- * Claude Code's plugin cache dir (`tW()` in the CLI) is `~/.claude/plugins/`,
- * so `installed_plugins.json` lives there — not at `~/.claude/`. Skip keys
- * ending in `@youcoded` since those are ours, not a foreign conflict. */
+/** Installed via Claude Code's /plugin install? Its registry is ~/.claude/plugins/installed_plugins.json;
+ * `@youcoded` keys are ours. */
 function hasConflict(id: string): boolean {
   try {
     const installedPath = path.join(os.homedir(), '.claude', 'plugins', 'installed_plugins.json');
@@ -302,7 +218,6 @@ function hasConflict(id: string): boolean {
   }
 }
 
-/** Ensure the plugin has a .claude-plugin/plugin.json file. */
 function ensurePluginJson(id: string, entry: MarketplaceEntry): void {
   const targetDir = path.join(PLUGINS_DIR, id);
   const dotDir = path.join(targetDir, '.claude-plugin');
@@ -312,7 +227,6 @@ function ensurePluginJson(id: string, entry: MarketplaceEntry): void {
   const rootJson = path.join(targetDir, 'plugin.json');
   if (fs.existsSync(rootJson)) return;
 
-  // Neither exists — create from marketplace entry
   fs.mkdirSync(dotDir, { recursive: true });
   const meta: Record<string, any> = {
     name: id,
@@ -322,11 +236,7 @@ function ensurePluginJson(id: string, entry: MarketplaceEntry): void {
   fs.writeFileSync(dotJson, JSON.stringify(meta, null, 2));
 }
 
-// Decomposition v3 §9.4: cache refresh rate-limit window. Local-source packages
-// (encyclopedia, inbox, etc.) live in the marketplace repo as subdirs — without
-// a periodic `git pull` the cached copy diverges from master and users never
-// see updates. 1 hour is frequent enough for iteration, low-volume enough to
-// avoid hammering GitHub.
+// How often the cached marketplace clone is pulled, so local-source plugins see updates.
 const CACHE_REFRESH_MS = 60 * 60 * 1000; // 1 hour
 
 function getCacheTimestamp(cacheRepo: string): number {
@@ -343,12 +253,7 @@ function setCacheTimestamp(cacheRepo: string): void {
   } catch { /* non-fatal — just means we'll retry next install */ }
 }
 
-// Renamed from readCachedPluginVersion + exported: Task B3's launch-time
-// reconciler needs this to read the REAL installed version off disk (not
-// the hardcoded '1.0.0' installPlugin used to write), and to read the
-// cache's version to decide whether an upgrade is available.
 export function readPluginVersion(dir: string): string | null {
-  // Check both standard plugin.json layouts.
   const candidates = [
     path.join(dir, 'plugin.json'),
     path.join(dir, '.claude-plugin', 'plugin.json'),
@@ -362,28 +267,20 @@ export function readPluginVersion(dir: string): string | null {
   }
   return null;
 }
-// Private alias so the existing call sites below compile unchanged.
 const readCachedPluginVersion = readPluginVersion;
 
-/**
- * WHY (2026-10 security audit, item 24): put exactly `commit`'s copy of `sourceRef` into the
- * marketplace cache and refuse anything else. The commit is fetched by id when this machine
- * does not already have it, then confirmed to be that very commit before a single file is
- * used. When the commit is already on disk (an earlier launch) nothing is downloaded, so a
- * launch with no internet still works. Any failure leaves the cache folder untouched.
- */
+/** Puts exactly `commit`'s copy of `sourceRef` in the cache, verified before any file is used. A commit
+ *  already on disk needs no network. */
 export async function materializePinnedSource(cacheRepo: string, commit: string, sourceRef: string, sourceMarketplace = 'youcoded'): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!/^[0-9a-f]{40}$/.test(commit)) return { ok: false, error: 'Invalid pinned commit' };
   const sourceDir = path.join(cacheRepo, sourceRef);
   if (!isContainedIn(sourceDir, cacheRepo) || path.resolve(sourceDir) === path.resolve(cacheRepo)) {
     return { ok: false, error: 'Invalid source ref (path traversal blocked)' };
   }
-  // Cache clone missing (never created, or deleted): create it, then fetch the pin below.
   const cacheExists = await fs.promises.access(cacheRepo).then(() => true, () => false);
   if (!cacheExists) {
     await fs.promises.mkdir(CACHE_DIR, { recursive: true });
-    // WHY: our repo's branch is `master` (or the test override); someone else's repo is cloned at its
-    // own default branch (the Anthropic collection's is `main`). Either way the pin below decides.
+    // Someone else's repo is cloned at its own default branch; the pin below decides either way.
     const cloned = isOwnMarketplace(sourceMarketplace)
       ? await runGit('clone', '--depth', '1', '--branch', marketplaceBranch, getMarketplaceRepo(sourceMarketplace), cacheRepo)
       : await runGit('clone', '--depth', '1', getMarketplaceRepo(sourceMarketplace), cacheRepo);
@@ -417,20 +314,13 @@ export async function readPinMarker(dir: string): Promise<string | null> {
 }
 
 async function installFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, expectedVersion?: string, commit?: string): Promise<InstallResult> {
-  // Phase 3a: source-aware repo selection — YouCoded entries clone from
-  // itsdestin/wecoded-marketplace, not the Anthropic upstream repo.
-  // YOUCODED_MARKETPLACE_BRANCH overrides the branch for test harnesses
-  // (e.g., running the decomposition-v3 branch on a scratch machine).
-  // WHY: a built-in plugin comes from the pinned commit of OUR marketplace repo only. The
-  // folder and repo are taken from the pin, not from the (remotely fetched) index entry.
+  // A built-in takes folder and repo from the pin, never from the fetched index.
   const pin = isBundledPlugin(id) ? getBundledPin(id) : undefined;
   if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This app build has no pinned version for this built-in plugin.' };
   if (pin) { sourceRef = pin.sourceRef; sourceMarketplace = 'youcoded'; }
   const cacheRepo = path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace));
   const repoUrl = getMarketplaceRepo(sourceMarketplace);
-  // WHY (security apparatus, 2026-11): a plugin from someone else's marketplace repo installs the
-  // exact commit the catalog scanned, never that repo's branch head. This also fixes those installs
-  // outright: the old path asked the Anthropic repo for a `master` branch it does not have.
+  // Someone else's marketplace repo: the scanned commit, never its branch head.
   const thirdPartyPin = !pin && !isOwnMarketplace(sourceMarketplace);
   if (thirdPartyPin) {
     if (!commit) return { status: 'failed', error: UNVERIFIABLE_PLUGIN_ERROR };
@@ -439,14 +329,8 @@ async function installFromLocal(id: string, sourceRef: string, sourceMarketplace
     return copyLocalSource(id, cacheRepo, sourceRef, commit);
   }
 
-  // Ensure marketplace repo is cloned, or refresh it if:
-  //   (a) it's been >1h since the last pull (time-based refresh), OR
-  //   (b) the cached copy's plugin.json version doesn't match the version
-  //       declared in the marketplace index (version-based refresh).
-  // (b) catches the case where a critical fix bumped a package version within
-  // the 1h time window — without it, users would stay on the old copy until
-  // their timer elapsed. Pull failures fall back to the cached copy
-  // (offline-safe) and skip updating the timestamp so the next install retries.
+  // Refresh after an hour, or at once when the index lists a different version. A failed pull uses the cached
+  // copy and leaves the timestamp so the next install retries.
   let shouldRefresh = false;
   if (!fs.existsSync(cacheRepo)) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
@@ -457,9 +341,7 @@ async function installFromLocal(id: string, sourceRef: string, sourceMarketplace
     shouldRefresh = Date.now() - getCacheTimestamp(cacheRepo) > CACHE_REFRESH_MS;
     if (!shouldRefresh && expectedVersion) {
       const cachedVersion = readCachedPluginVersion(path.join(cacheRepo, sourceRef));
-      // Version present and mismatched → refresh. Missing version → fall back
-      // to time-based refresh only (don't thrash the cache on manifests that
-      // never declare a version).
+      // A manifest with no version must not refresh every time.
       if (cachedVersion && cachedVersion !== expectedVersion) shouldRefresh = true;
     }
   }
@@ -467,14 +349,9 @@ async function installFromLocal(id: string, sourceRef: string, sourceMarketplace
   if (shouldRefresh) {
     const fetchResult = await runGit('-C', cacheRepo, 'fetch', 'origin');
     if (fetchResult.ok) {
-      // Default branch is master per workspace convention; YOUCODED_MARKETPLACE_BRANCH
-      // overrides. If a marketplace repo later standardizes on `main`, detect
-      // origin/HEAD here.
       const resetResult = await runGit('-C', cacheRepo, 'reset', '--hard', `origin/${marketplaceBranch}`);
       if (resetResult.ok) setCacheTimestamp(cacheRepo);
-      // Reset failure → proceed with cached copy, don't bump stamp
     }
-    // Fetch failure (offline, rate-limited) → proceed with cached copy
   }
 
   if (pin) {
@@ -490,14 +367,13 @@ async function installFromLocal(id: string, sourceRef: string, sourceMarketplace
  * given, is reported back so the marketplace's Update check can compare it with the catalog's. */
 async function copyLocalSource(id: string, cacheRepo: string, sourceRef: string, commit?: string): Promise<InstallResult> {
   const sourceDir = path.join(cacheRepo, sourceRef);
-  // Security: prevent sourceRef from escaping the cache directory (e.g. "../../.ssh")
+  // sourceRef must not leave the cache, by path or by link.
   if (!isContainedIn(sourceDir, cacheRepo)) {
     return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
   }
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
     return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
   }
-  // WHY: a sourceRef that is a symlink out of the clone must not be copied (SC-10).
   if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) {
     return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
   }
@@ -508,15 +384,8 @@ async function copyLocalSource(id: string, cacheRepo: string, sourceRef: string,
   return commit ? { status: 'installed', commit } : { status: 'installed' };
 }
 
-/**
- * Task B2: refresh the marketplace cache clone on its own, independent of
- * an install. Task B3's launch-time reconciler calls this before comparing
- * versions, so a bundled plugin's upgrade can be detected without the user
- * ever re-running the install flow. Clones if the cache is missing; otherwise
- * only fetches/resets once the 1 h gate (CACHE_REFRESH_MS) has elapsed —
- * reconcile runs on EVERY launch, so without the gate that's a GitHub
- * round-trip on every app start.
- */
+/** Refreshes the cache without installing, for the launch reconciler. Gated to CACHE_REFRESH_MS because that
+ *  runs on every launch. */
 export async function refreshLocalMarketplaceCache(sourceMarketplace?: string): Promise<{ ok: boolean; refreshed: boolean; error?: string }> {
   const cacheRepo = path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace));
   const repoUrl = getMarketplaceRepo(sourceMarketplace);
@@ -536,28 +405,8 @@ export async function refreshLocalMarketplaceCache(sourceMarketplace?: string): 
   return { ok: true, refreshed: true };
 }
 
-/**
- * Task B2: replace an already-installed plugin's tree with the cache
- * clone's copy, in place. Never deletes the live install directory before
- * the new copy is staged — a crash mid-copy must not leave the user with no
- * plugin at all. The old tree is parked under `.old-<id>-<pid>` until the
- * swap fully succeeds, and is put BACK if anything throws in between.
- */
-/** Update a plugin that came from git (`url` or `git-subdir`).
- *
- *  WHY THIS EXISTS: `update()` re-runs `installPlugin`, which returns
- *  `already_installed` as soon as the plugin directory exists — before it reaches any
- *  clone. Only `local` sources had a real upgrade path, so pressing Update on a git
- *  plugin rewrote nothing at all. That was 237 of the 302 live registry entries
- *  (measured 2026-08-31): the large majority of the store.
- *
- *  The order is deliberate and is the whole safety story: clone into a STAGING
- *  directory, and only once the clone AND the pin have both succeeded swap it into
- *  place — retiring the old tree first so it can be put back if the swap dies
- *  half-way. A failed update therefore leaves the working install exactly as it was,
- *  which a plain "delete then re-clone" could not promise. Mirrors
- *  upgradePluginFromLocal's staging/retire/rollback dance.
- */
+/** Update a `url` or `git-subdir` plugin (installPlugin would just answer already_installed). Clone and pin in
+ *  STAGING, then swap with rollback, so a failed update leaves the working install untouched. */
 export async function upgradePluginFromGit(entry: MarketplaceEntry): Promise<InstallResult> {
   const { id, sourceType, sourceRef } = entry;
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
@@ -575,43 +424,38 @@ export async function upgradePluginFromGit(entry: MarketplaceEntry): Promise<Ins
     ? await installFromUrl(id, sourceRef, entry.sourceCommit, staging)
     : await installFromGitSubdir(id, sourceRef, entry.sourceSubdir || '', entry.sourceCommit, staging);
 
-  // Nothing on disk has been touched yet — return the real git message untouched.
   if (fetched.status !== 'installed') {
     fs.rmSync(staging, { recursive: true, force: true });
     return fetched;
   }
 
   try {
-    // WHY: a retired folder left by an earlier update whose cleanup failed (e.g. antivirus
-    // holding a file) would make the rename below fail until the app restarts.
+    // A leftover retired folder (antivirus holding a file) would make the rename fail.
     try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
     if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
     fs.renameSync(staging, targetDir);
   } catch (err: unknown) {
-    // Put the old tree back if the swap died half-way — a user must never end up
-    // with the plugin directory entirely gone.
+    // Put the old tree back: the plugin must never be left missing.
     if (!fs.existsSync(targetDir) && fs.existsSync(retired)) {
       try { fs.renameSync(retired, targetDir); } catch { /* nothing better to do */ }
     }
     fs.rmSync(staging, { recursive: true, force: true });
     return { status: 'failed', error: `upgrade swap failed: ${err instanceof Error ? err.message : String(err)}` };
   }
-  // Cleanup AFTER the swap already succeeded; a failure here is not an upgrade failure.
-  // WHY: the new version is already live, so a locked file in the old tree (Windows antivirus)
-  // must not make the update report failure and keep the Update badge showing.
+  // The new version is live: a locked old file must not report the update as failed.
   try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: harmless leftover, cleared before the next swap or at startup */ }
   return { status: 'installed', commit: fetched.commit };
 }
 
+/** Stages the new copy before touching the live install, which is restored if the swap throws. */
 export async function upgradePluginFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string): Promise<InstallResult> {
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
-  // WHY (audit item 24): built-in plugins only ever move to the commit this app was built with.
+  // Built-ins only ever move to the commit this app was built with.
   const pin = isBundledPlugin(id) ? getBundledPin(id) : undefined;
   if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This app build has no pinned version for this built-in plugin.' };
   if (pin) { sourceRef = pin.sourceRef; sourceMarketplace = 'youcoded'; }
   const cacheRepo = path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace));
-  // WHY (security apparatus, 2026-11): third-party `local` plugins update to the catalog's scanned
-  // commit only (see installFromLocal); no commit means no update rather than an unscanned one.
+  // Third-party: the scanned commit or no update.
   const thirdPartyPin = !pin && !isOwnMarketplace(sourceMarketplace);
   if (thirdPartyPin && !commit) return { status: 'failed', error: UNVERIFIABLE_PLUGIN_ERROR };
   const pinned = pin ? { commit: pin.commit, sourceRef: pin.sourceRef, from: 'youcoded' }
@@ -621,78 +465,57 @@ export async function upgradePluginFromLocal(id: string, sourceRef: string, sour
     if (!m.ok) return { status: 'failed', error: m.error };
   }
   const sourceDir = path.join(cacheRepo, sourceRef);
-  // Security: prevent sourceRef from escaping the cache directory (e.g. "../../.ssh")
+  // sourceRef must not leave the cache, by path or by link.
   if (!isContainedIn(sourceDir, cacheRepo)) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
-  // WHY: same symlink-escape guard as copyLocalSource, for the upgrade copy path.
   if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
   fs.mkdirSync(PLUGINS_DIR, { recursive: true });
   const targetDir = path.join(PLUGINS_DIR, id);
   const staging = path.join(PLUGINS_DIR, `.upgrade-${id}-${process.pid}`);
   const retired = path.join(PLUGINS_DIR, `.old-${id}-${process.pid}`);
   try {
-    // Stale leftovers from a killed prior attempt (same id, same pid never
-    // recurs in practice, but be defensive) must not make copyDirSync merge
-    // into a half-written staging dir.
+    // Never merge into a half-written staging folder.
     fs.rmSync(staging, { recursive: true, force: true });
     copyDirSync(sourceDir, staging);
     if (pin) await writePinMarker(staging, pin.commit);
-    // WHY: clear a retired folder left by an earlier update whose cleanup failed, or the rename below fails.
+    // A leftover retired folder would make the rename fail.
     try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
     if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
     fs.renameSync(staging, targetDir);
   } catch (err: any) {
-    // WHY: put the old tree back if the swap died half-way — a user must
-    // never end up with the plugin directory entirely gone.
+    // Put the old tree back: the plugin must never be left missing.
     if (!fs.existsSync(targetDir) && fs.existsSync(retired)) {
       try { fs.renameSync(retired, targetDir); } catch { /* nothing better to do */ }
     }
     fs.rmSync(staging, { recursive: true, force: true });
     return { status: 'failed', error: `upgrade copy failed: ${err?.message || String(err)}` };
   }
-  // WHY: deleting the retired tree is cleanup AFTER the swap already
-  // succeeded — the new files are live at targetDir at this point. A
-  // failure here (e.g. Windows still holding a file in the old tree open)
-  // must not be reported as an upgrade failure: the upgrade DID work, and
-  // reporting 'failed' would both lie about what's on disk and skip
-  // registerPluginInstall below, leaving installed_plugins.json stuck on
-  // the old version forever (the app would retry the "upgrade" every
-  // launch). Leaving `.old-<id>-<pid>` behind is harmless clutter, not a
-  // correctness problem, so this is swallowed rather than surfaced.
+  // The new files are live: failing here would skip the registry write below, and the upgrade would be retried
+  // every launch.
   try {
     fs.rmSync(retired, { recursive: true, force: true });
   } catch {
-    /* best-effort cleanup only — see WHY above */
+    /* best-effort cleanup only */
   }
-  // Register with the REAL version read off the newly-swapped-in disk copy,
-  // not a hardcoded '1.0.0' — this is the whole point of the upgrade path.
+  // Register the version actually on disk.
   const version = readPluginVersion(targetDir) ?? '1.0.0';
   try {
     await registerPluginInstall({ id, installPath: targetDir, version });
   } catch (err: any) {
     return { status: 'failed', error: `Registry write failed: ${err?.message || String(err)}` };
   }
-  // A third-party pin reports the commit it landed on so the Update badge clears (see skill-provider).
+  // Reporting the commit clears the Update badge.
   return thirdPartyPin ? { status: 'installed', commit } : { status: 'installed' };
 }
 
-/**
- * Fix (Track B final review, Finding F1): remove stale `.old-<id>-<pid>` /
- * `.upgrade-<id>-<pid>` directories left behind by an upgradePluginFromLocal()
- * that was killed mid-swap. Name-PREFIX match only (`.old-` / `.upgrade-`,
- * not the full name) — desktop's staging names carry a `-<pid>` suffix that
- * a kill leaves permanently mismatched with the current process's pid, so an
- * exact-name check would never find it. Deliberately narrow so a real
- * plugin id — which SAFE_ID_RE forbids from starting with "." — can never be
- * swept by mistake. Matches Android's LocalSkillProvider.sweepStaleUpgradeDirs()
- * (Task B5 review round 2, Finding 1b).
- */
+/** Removes folders left by an upgrade killed mid-swap. Matched by prefix (the pid suffix never matches again);
+ *  no plugin id can start with ".". */
 export function sweepStaleUpgradeDirs(): void {
   let children: fs.Dirent[];
   try {
     children = fs.readdirSync(PLUGINS_DIR, { withFileTypes: true });
   } catch {
-    return; // directory doesn't exist yet — nothing to sweep
+    return; // no folder yet
   }
   for (const child of children) {
     if (!child.isDirectory()) continue;
@@ -706,38 +529,37 @@ export function sweepStaleUpgradeDirs(): void {
   }
 }
 
-// After a `--depth 1` clone, HEAD is whatever the default branch is right now;
-// the catalog listed (and scanned) one specific commit. GitHub serves any
-// reachable sha to a shallow fetch, so fetch that sha and detach onto it.
-// On failure git's own output is returned untouched — "unknown sha" and
-// "network is down" read completely differently and the user must see which.
+// A shallow clone lands on today's HEAD; fetch the catalog's commit and detach onto it. git's output is
+// returned untouched so "unknown sha" and "network down" stay distinct.
 export async function pinToCommit(dir: string, commit: string): Promise<{ ok: boolean; output: string; commit?: string }> {
   const fetched = await runGit('-C', dir, 'fetch', '--depth', '1', 'origin', commit);
   if (!fetched.ok) return fetched;
   const checked = await runGit('-C', dir, 'checkout', '--detach', commit);
   if (!checked.ok) return checked;
-  // Report the FULL sha we landed on: the package record stores it and the
-  // marketplace's Update check reads it back against the catalog's sourceCommit,
-  // which is a full sha — comparing a short sha to a full one never matches.
+  // The FULL sha: the Update check compares it with the catalog's.
   const head = await runGit('-C', dir, 'rev-parse', 'HEAD');
   return { ok: true, output: checked.output, commit: head.ok ? head.output.trim() : commit };
 }
 
+// A stalled download is its own sentence; the git step it happened in means nothing to the person.
+function gitError(step: string, output: string): string {
+  return output === STALLED_DOWNLOAD ? output : `${step}: ${output.slice(0, 200)}`;
+}
+
 async function installFromUrl(id: string, url: string, commit?: string, targetOverride?: string): Promise<InstallResult> {
-  // Security: only allow HTTPS git URLs to prevent ext::, file://, ssh:// attacks
+  // HTTPS only: other git transports are refused.
   if (!url.startsWith('https://')) {
     return { status: 'failed', error: 'Only HTTPS git URLs are supported' };
   }
-  // targetOverride lets upgradePluginFromGit clone into a STAGING directory so a
-  // failed update never touches the copy the user already has installed.
+  // targetOverride is the upgrade's staging folder.
   const targetDir = targetOverride ?? path.join(PLUGINS_DIR, id);
   if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
 
   const { ok, output } = await runGit('clone', '--depth', '1', url, targetDir);
-  if (!ok) return { status: 'failed', error: `git clone failed: ${output.slice(0, 200)}` };
+  if (!ok) return { status: 'failed', error: gitError(`git clone failed`, output) };
   if (commit) {
     const pinned = await pinToCommit(targetDir, commit);
-    if (!pinned.ok) return { status: 'failed', error: `could not check out the listed version ${commit}: ${pinned.output.slice(0, 200)}` };
+    if (!pinned.ok) return { status: 'failed', error: gitError(`could not check out the listed version ${commit}`, pinned.output) };
     removeEscapingSymlinks(targetDir);
     return { status: 'installed', commit: pinned.commit };
   }
@@ -747,7 +569,7 @@ async function installFromUrl(id: string, url: string, commit?: string, targetOv
 
 async function installFromGitSubdir(id: string, repoUrl: string, subdir: string, commit?: string, targetOverride?: string): Promise<InstallResult> {
   if (!subdir) return { status: 'failed', error: 'Missing sourceSubdir for git-subdir source' };
-  // Security: only allow HTTPS git URLs
+  // HTTPS only.
   if (!repoUrl.startsWith('https://')) {
     return { status: 'failed', error: 'Only HTTPS git URLs are supported' };
   }
@@ -755,31 +577,27 @@ async function installFromGitSubdir(id: string, repoUrl: string, subdir: string,
   const tmpDir = path.join(os.tmpdir(), `plugin-staging-${id}-${Date.now()}`);
   try {
     const cloneResult = await runGit('clone', '--depth', '1', '--filter=blob:none', '--sparse', repoUrl, tmpDir);
-    if (!cloneResult.ok) return { status: 'failed', error: `git clone failed: ${cloneResult.output.slice(0, 200)}` };
+    if (!cloneResult.ok) return { status: 'failed', error: gitError(`git clone failed`, cloneResult.output) };
 
     const sparseResult = await runGit('-C', tmpDir, 'sparse-checkout', 'set', subdir);
-    if (!sparseResult.ok) return { status: 'failed', error: `sparse-checkout failed: ${sparseResult.output.slice(0, 200)}` };
+    if (!sparseResult.ok) return { status: 'failed', error: gitError(`sparse-checkout failed`, sparseResult.output) };
 
-    // Pin AFTER the sparse paths are configured, never before: `checkout --detach`
-    // materialises whatever the sparse config allows at that moment, so pinning
-    // first would defeat the sparse clone and pull down the whole tree.
+    // Pin AFTER sparse-checkout is set, or the checkout pulls the whole tree.
     let pinnedCommit: string | undefined;
     if (commit) {
       const pinned = await pinToCommit(tmpDir, commit);
-      if (!pinned.ok) return { status: 'failed', error: `could not check out the listed version ${commit}: ${pinned.output.slice(0, 200)}` };
+      if (!pinned.ok) return { status: 'failed', error: gitError(`could not check out the listed version ${commit}`, pinned.output) };
       pinnedCommit = pinned.commit;
     }
 
     const sourceDir = path.join(tmpDir, subdir);
-    // WHY: audit SC-10 — never copy from outside the checkout even if `subdir` holds `..`.
+    // Never copy from outside the checkout, by path or by link.
     if (!isContainedIn(sourceDir, tmpDir)) return { status: 'failed', error: 'Invalid plugin subdirectory' };
     if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
       return { status: 'failed', error: `Subdirectory not found after checkout: ${subdir}` };
     }
-    // WHY: `subdir` may itself be a symlink to a folder outside the checkout (SC-10).
     if (!(await isRealPathContainedIn(sourceDir, tmpDir))) return { status: 'failed', error: 'Invalid plugin subdirectory' };
 
-    // See installFromUrl: targetOverride is the staging path used by upgrades.
     const targetDir = targetOverride ?? path.join(PLUGINS_DIR, id);
     if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
     copyDirSync(sourceDir, targetDir);
@@ -791,39 +609,30 @@ async function installFromGitSubdir(id: string, repoUrl: string, subdir: string,
 
 export async function installPlugin(entry: MarketplaceEntry): Promise<InstallResult> {
   const { id, sourceRef } = entry;
-  // WHY (audit item 24): a built-in plugin is always our own marketplace folder at the pinned
-  // commit, whatever the fetched index says about its source.
+  // A built-in is always our pinned folder, whatever the fetched index says.
   const sourceType = isBundledPlugin(id) ? 'local' : entry.sourceType;
   if (!id) return { status: 'failed', error: 'Missing plugin id' };
-  // Security: validate plugin ID to prevent path traversal (e.g. "../../.ssh")
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
 
-  // Refuse before touching anything (see needsPinButHasNone).
+  // Refuse before touching anything.
   if (needsPinButHasNone(entry)) return { status: 'failed', error: UNVERIFIABLE_PLUGIN_ERROR };
 
-  // Guard: already in progress
   if (installsInProgress.has(id)) return { status: 'installing' };
   installsInProgress.add(id);
 
-  // WHY: set only once the "already installed" guards below have passed, i.e. once we know
-  // no working install of this plugin exists. Every failure path after that point may
-  // safely delete this folder; a failure before it must never touch an existing install.
+  // Set only once no working install is known to exist: only then may a failure delete the folder.
   let ownedTargetDir: string | null = null;
-  // Async rm: the main process must not block (performance rule 1 / blocking-call ratchet).
   const discardFailedInstall = async () => {
     if (!ownedTargetDir) return;
     try { await fs.promises.rm(ownedTargetDir, { recursive: true, force: true }); } catch { /* best effort */ }
   };
 
   try {
-    // Guard: already installed via Claude Code
     if (hasConflict(id)) return { status: 'already_installed', via: 'Claude Code' };
 
-    // Ensure the marketplace plugins dir exists — git clone and sparse checkout
-    // both fail if parent dirs are missing.
+    // git clone fails if parent folders are missing.
     fs.mkdirSync(PLUGINS_DIR, { recursive: true });
 
-    // Guard: already installed via YouCoded
     const targetDir = path.join(PLUGINS_DIR, id);
     const dotJson = path.join(targetDir, '.claude-plugin', 'plugin.json');
     if (fs.existsSync(targetDir) && (fs.existsSync(dotJson) || fs.existsSync(path.join(targetDir, 'plugin.json')))) {
@@ -834,8 +643,6 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
     let result: InstallResult;
     switch (sourceType) {
       case 'local':
-        // Phase 3a: pass sourceMarketplace so the installer clones the right repo.
-        // Pass entry.version so the cache refreshes when a package bumped mid-TTL.
         result = await installFromLocal(id, sourceRef, entry.sourceMarketplace, entry.version, entry.sourceCommit);
         break;
       case 'url':
@@ -848,41 +655,26 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
         result = { status: 'failed', error: `Unknown source type: ${sourceType}` };
     }
 
-    // WHY: a failed clone/pin can leave a half-written folder that already holds a
-    // plugin.json, which the guard above reads as "installed" on every retry.
+    // A half-written folder with a plugin.json would read as "installed" on every retry.
     if (result.status === 'failed') await discardFailedInstall();
 
     if (result.status === 'installed') {
       ensurePluginJson(id, entry);
-      // Wire the plugin into Claude Code's four registries. Without this,
-      // /reload-plugins reports "0 new plugins" because the loader never scans
-      // the filesystem — it only iterates enabledPlugins from settings.json.
       try {
         await registerPluginInstall({
           id,
           installPath: path.join(PLUGINS_DIR, id),
-          // WHY: read the version that just landed on disk first — installFromLocal
-          // may have refreshed the cache to a newer copy than entry.version knew
-          // about. Fall back to the marketplace entry, then a static default,
-          // so Task B3's reconciler always has a real number to compare against
-          // instead of a permanent, never-updating '1.0.0'.
+          // Disk first: the refreshed cache may be newer than entry.version.
           version: readPluginVersion(path.join(PLUGINS_DIR, id)) ?? entry.version ?? '1.0.0',
           description: entry.description,
           author: entry.author,
         });
       } catch (err: any) {
-        // WHY: the files are on disk but Claude Code was never told about them. Leaving
-        // them made every retry answer "already installed" (the guard looks for
-        // plugin.json), so the user could never fix it. Safe to delete: the guard proved
-        // no working install existed before this attempt.
+        // Unregistered files would answer "already installed" on every retry.
         await discardFailedInstall();
         return { status: 'failed', error: `Registry write failed: ${err?.message || String(err)}` };
       }
-      // Decomposition v3 §9.5: run postInstall AFTER registry wiring so a
-      // failing script never leaves orphan registry entries pointing at a
-      // half-installed plugin. Gated on the trusted-org allowlist. Failures
-      // log but don't fail the install — files and registry are already in
-      // place.
+      // After registration; a failing script is logged, not fatal.
       if (isPostInstallTrusted(entry)) {
         const { ok, output } = await runShell(entry.postInstall!, path.join(PLUGINS_DIR, id));
         if (!ok) {
@@ -893,7 +685,6 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
 
     return result;
   } catch (err: any) {
-    // WHY: same stale-folder trap if anything threw after files were copied.
     await discardFailedInstall();
     return { status: 'failed', error: err?.message || 'Unknown error' };
   } finally {
@@ -902,20 +693,16 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
 }
 
 /**
- * What an uninstall did. `ok:false` has three reasons, and only ONE is a failure the person should hear about (card #134 round 4):
- *  - 'id-refused' / 'path-refused': the id failed the safety check or resolved outside the plugins folder. Nothing was deleted
- *    and nothing could be — the settings entry should still be cleared by the caller, exactly as before.
- *  - 'delete-failed': a delete was attempted and the folder is STILL there afterwards. `unregistered` says whether Claude Code's
- *    own registries had already let go of it (so a retry only has the folder left to do).
+ * Only 'delete-failed' (the folder is STILL there) is a failure to tell the person; on a refused id or path
+ * nothing was deleted and the caller still clears the settings entry.
  */
 export type UninstallOutcome =
   | { ok: true }
   | { ok: false; reason: 'id-refused' | 'path-refused' }
-  // `detail` is PLAIN words for the screen ("permission denied"), or '' when the error code is not one we can explain —
-  // never the raw system message, which carries a file path. The raw message goes to the log only.
+  // `detail` is plain words or '', never the raw system message (it carries a path).
   | { ok: false; reason: 'delete-failed'; unregistered: boolean; detail: string };
 
-/** The error code of a failed delete in plain words, or '' when unknown (better no reason than a made-up one). */
+/** '' when unknown: better no reason than a made-up one. */
 function plainDeleteReason(err: unknown): string {
   switch ((err as { code?: string } | null)?.code) {
     case 'EBUSY': return 'it is in use by another program';
@@ -926,32 +713,26 @@ function plainDeleteReason(err: unknown): string {
 }
 
 export async function uninstallPlugin(id: string): Promise<UninstallOutcome> {
-  // Security: validate plugin ID to prevent path traversal → arbitrary directory deletion
+  // The id picks a folder to delete.
   if (!SAFE_ID_RE.test(id)) return { ok: false, reason: 'id-refused' };
   let unregistered = false;
   const stillThere = (p: string) => fs.promises.stat(p).then(() => true, () => false);
   const attempted: string[] = [];
   let firstErr: unknown;
-  // WHY collected, not thrown at once (round 4 review): a legacy folder whose delete threw used to be reported ok because only the
-  // main folder was checked afterwards. Every folder we tried is now checked at the end.
-  // Async delete (also takes the two blocking rmSync calls off the main process's one thread).
+  // Errors are collected: every folder tried is checked at the end.
   const tryRemove = async (dir: string) => {
     attempted.push(dir);
     try { await fs.promises.rm(dir, { recursive: true, force: true }); }
     catch (err) { if (firstErr === undefined) firstErr = err; }
   };
   try {
-    // Remove from all four Claude Code registries first so /reload-plugins
-    // stops trying to load a directory we're about to delete.
+    // Unregister first so /reload-plugins stops loading it.
     try { await unregisterPluginInstall(id); unregistered = true; } catch {}
 
     const targetDir = pluginInstallDir(id);
-    // Double-check: resolved path must stay within plugins directory
     if (!isContainedIn(targetDir, PLUGINS_DIR)) return { ok: false, reason: 'path-refused' };
     if (fs.existsSync(targetDir)) await tryRemove(targetDir);
-    // Clean up stale install locations from earlier YouCoded versions:
-    //   (a) ~/.claude/plugins/<id>/                         (pre-registry)
-    //   (b) ~/.claude/marketplaces/youcoded/plugins/<id>/ (first registry fix, wrong path)
+    // Install locations of earlier versions.
     const legacyDirs = [
       path.join(os.homedir(), '.claude', 'plugins', id),
       path.join(os.homedir(), '.claude', 'marketplaces', 'youcoded', 'plugins', id),
@@ -960,19 +741,19 @@ export async function uninstallPlugin(id: string): Promise<UninstallOutcome> {
       const parent = path.dirname(legacyDir);
       if (fs.existsSync(legacyDir) && isContainedIn(legacyDir, parent)) await tryRemove(legacyDir);
     }
-    // A delete that threw is only a failure if one of the folders is still there; a folder gone anyway is nothing to report.
+    // A delete that threw only matters if the folder is still there.
     for (const dir of attempted) {
       if (await stillThere(dir)) throw firstErr ?? new Error('folder still present');
     }
     return { ok: true };
   } catch (err) {
-    console.warn(`[plugin-installer] could not delete ${id}: ${err instanceof Error ? err.message : String(err)}`);   // raw message (has a path): log only
+    console.warn(`[plugin-installer] could not delete ${id}: ${err instanceof Error ? err.message : String(err)}`);   // raw (has a path): log only
     return { ok: false, reason: 'delete-failed', unregistered, detail: plainDeleteReason(err) };
   }
 }
 
 export function isPluginInstalled(id: string): boolean {
-  if (!SAFE_ID_RE.test(id)) return false; // Security: reject invalid IDs
+  if (!SAFE_ID_RE.test(id)) return false;
   const targetDir = pluginInstallDir(id);
   return fs.existsSync(targetDir) && (
     fs.existsSync(path.join(targetDir, '.claude-plugin', 'plugin.json')) ||

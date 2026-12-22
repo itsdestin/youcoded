@@ -37,10 +37,7 @@ describe('engine log', () => {
   });
 
   it('close() resolves only once the file is on disk, so nothing lands after it', async () => {
-    // WHY (CI flake, engine-manager-router T23): the open and the writes are async, so
-    // a stopped engine used to create/append engine.log after stop() returned and a
-    // temp-folder cleanup raced it (ENOTEMPTY). Nothing here waits or sleeps: close()
-    // itself is the thing awaited, and the file must be complete the instant it resolves.
+    // WHY: open and writes are async; close() must leave the file complete, or a temp-folder cleanup races it.
     const file = path.join(dir, 'engine.log');
     const log = openEngineLog(file);
     log.begin(['llama-server']);

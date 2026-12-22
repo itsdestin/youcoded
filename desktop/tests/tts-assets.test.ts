@@ -267,7 +267,7 @@ describe('voice installs that replace an older set in the same folder', () => {
   });
 });
 
-// 2026-12-21: the YouCoded basic voice is KittenTTS nano v0.8 (fp32), from the sherpa-onnx release, run by the runtime voice typing also uses. Kokoro, the bigger voice, was dropped the same day. (It was eSpeak NG as WebAssembly until then.)
+// The YouCoded basic voice is KittenTTS nano v0.8 (fp32), run by the voice-typing runtime.
 describe('the YouCoded basic voice download (KittenTTS)', () => {
   it('pins the exact archive from the sherpa-onnx release, with its sha256 and real size', () => {
     const b = basicFileSet('/u');

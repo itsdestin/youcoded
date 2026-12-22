@@ -1,19 +1,8 @@
 /**
- * MarketplaceContext — unified data layer for the marketplace and library screens.
- *
- * Mounted at the app root (so ThemeScreen's favourites star can read it), but
- * it fetches NOTHING until the first consumer calls useMarketplace() — the
- * marketplace screen, the library, the appearance screen or the / drawer.
- * That first demand loads the skills and themes registry indexes (index.json), the featured
- * curation and the packages map; install/uninstall/update work for any
- * content type. WHY (2026-09-16 audit W16): the chat screen used to pay for
- * seven marketplace calls at every launch for screens that were not open.
- *
- * Installed skills and favourites are NOT fetched here (audit W17): they are
- * read from SkillContext, which the command drawer already loads at boot,
- * so there is one copy instead of two kept in step by hand.
- *
- * Does NOT replace SkillContext (command drawer) or ThemeContext (DOM theming).
+ * MarketplaceContext: the data layer for the marketplace and library screens. Mounted at the
+ * root, but fetches nothing until the first useMarketplace() consumer, so launch pays nothing.
+ * Installed skills and favourites are read from SkillContext (one copy). SkillContext (command
+ * drawer) and ThemeContext (DOM theming) are separate.
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -26,14 +15,11 @@ import { useSkills } from './skill-context';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 
 // window.claude is typed for skills but not for theme.marketplace — cast via any
-const claude = () => (window as any).claude;
-/** Marks a failed read of the installed-packages map, so it is told apart from a real empty one. */
+const claude = () => window.claude;
+/** A failed read of the installed-packages map, told apart from an empty one. */
 const PACKAGES_UNREAD = Symbol('packages-unread');
 
-// WHY: isNewerVersion moved to src/shared so the Electron main process can use the
-// SAME comparison when deciding whether a bundled plugin needs upgrading at launch.
-// One copy, one answer — a second implementation would drift and show a badge the
-// upgrade path disagrees with.
+// Shared with main's launch upgrade check, so the badge and the upgrade cannot disagree.
 import { isNewerVersion } from '../../shared/version-compare';
 import { isBundledPlugin } from '../../shared/bundled-plugins';
 import { isHiddenMaker, useHiddenMakers } from './hidden-makers';
@@ -41,33 +27,15 @@ import { themeFingerprint, themeFilesChanged } from '../../shared/theme-fingerpr
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-export type MarketplaceTab = 'installed' | 'skills' | 'themes';
-
-export interface MarketplaceEntry {
-  id: string;
-  type: 'plugin' | 'prompt' | 'theme';
-  displayName: string;
-  description: string;
-  category?: string;
-  author?: string;
-  version?: string;
-  source?: string; // marketplace, user, external
-  installed?: boolean;
-  installedVersion?: string;
-  updateAvailable?: boolean;
-}
-
 interface MarketplaceState {
   // Raw index data
   skillEntries: SkillEntry[];
   themeEntries: ThemeRegistryEntryWithStatus[];
-  // Marketplace redesign Phase 1: hero + rails curation. Empty-default so UIs
-  // that don't need it can ignore this field entirely.
+  // Hero and rails curation; empty by default.
   featured: FeaturedData;
-  // Phase 3a: packages map from youcoded-skills.json — tracks installed
-  // versions, sources, and component paths for update detection + uninstall
+  // packages map from youcoded-skills.json: versions, sources and component paths.
   packages: Record<string, PackageInfo>;
-  // Phase 3b: map of entry id → whether a newer version is in the marketplace
+  // Entry id → a newer version exists.
   updateAvailable: Record<string, boolean>;
   // Installed content (merged from all sources)
   installedSkills: SkillEntry[];
@@ -84,15 +52,11 @@ interface MarketplaceState {
   // Loading/error state
   loading: boolean;
   error: string | null;
-  /** Why the marketplace's OWN catalog read failed, or null. WHY separate from `error` (review of the N4 strip): `error` also folds in
-   *  a failed read of the INSTALLED skills (skillsLoadError), and a strip saying "couldn't refresh the marketplace" for that is false. */
+  /** Why the catalog read failed. Separate from `error`, which also carries skillsLoadError. */
   registryError: string | null;
-  /** Why the installed-theme list alone failed to load, or null. Only the Library's
-   *  Themes tab reports it — the rest of the marketplace loaded fine. */
+  /** Why the installed-theme list alone failed; only the Library's Themes tab reports it. */
   themesError: string | null;
-  /** Why the check for plugin and theme updates could not be read, or null. WHY: a failed read used
-   *  to look like "everything is up to date" - update badges just vanished (error inventory
-   *  2026-09-10, Marketplace row 10). */
+  /** Why the update check could not be read: a failed read must not look like "up to date". */
   packagesError: string | null;
 }
 
@@ -102,18 +66,16 @@ interface MarketplaceActions {
   uninstallSkill: (id: string) => Promise<void>;
   installTheme: (slug: string) => Promise<void>;
   uninstallTheme: (slug: string) => Promise<void>;
-  // Phase 3b: update an installed entry to the latest marketplace version
+  // Update an installed entry to the latest version
   update: (id: string, type: 'skill' | 'theme') => Promise<any>;
   // Favorites
   setFavorite: (id: string, favorited: boolean) => Promise<void>;
   favoriteTheme: (slug: string, favorited: boolean) => Promise<void>;
   // Refresh data
   refresh: () => Promise<void>;
-  // Phase 4a: publish a user-created skill to the community marketplace via PR
+  // Publish a user-created skill to the community marketplace via PR
   publishSkill: (id: string) => Promise<{ prUrl: string }>;
-  /** Start the first fetch if it has not run yet. useMarketplace() calls this
-   *  on mount, so any consumer is a demand; exposed for callers that want the
-   *  data warm before a consumer mounts. */
+  /** Start the first fetch if none has run, for data wanted before a consumer mounts. */
   ensureLoaded: () => void;
 }
 
@@ -124,11 +86,8 @@ type MarketplaceContextValue = MarketplaceState & MarketplaceActions;
 const MarketplaceContext = createContext<MarketplaceContextValue | null>(null);
 
 /**
- * @param demand Whether this consumer counts as a reason to load. The first
- *   demanding consumer starts the fetch; later ones find it running or done.
- *   A component that is MOUNTED while hidden (the / drawer lives under every
- *   session, open or not) passes its `open` flag, so mounting it is not a
- *   demand but opening it is — otherwise the seven calls fire at boot anyway.
+ * @param demand Whether mounting counts as a reason to load. A component mounted while hidden
+ *   (the / drawer) passes its `open` flag, or the fetches fire at launch.
  */
 export function useMarketplace(demand: boolean = true): MarketplaceContextValue {
   const ctx = useContext(MarketplaceContext);
@@ -140,13 +99,8 @@ export function useMarketplace(demand: boolean = true): MarketplaceContextValue 
 
 // ── Provider ─────────────────────────────────────────────────────────────────
 
-// The one place the install-progress key is spelled. Both halves of the
-// "Installing…" indicator — the writer here and every reader (MarketplaceCard,
-// MarketplaceDetailOverlay, InstallingFooterStrip) — must go through this, or
-// the reader silently asks for a key that is never set.
-// The `skill:` / `theme:` prefix is load-bearing beyond equality:
-// InstallingFooterStrip splits on it to decide which registry holds the
-// display name for the item being installed.
+// The one spelling of the install-progress key, for writer and readers. InstallingFooterStrip
+// splits on the `skill:` / `theme:` prefix to find the display name.
 export function installTrackingKey(kind: 'skill' | 'theme', idOrSlug: string): string {
   return `${kind}:${idOrSlug}`;
 }
@@ -157,12 +111,8 @@ export type InstallOp = 'install' | 'uninstall' | 'update';
 export type InstallFailure = { op: InstallOp; message: string; at: number };
 
 /**
- * The failure a mutation channel ANSWERED, or null when it answered success.
- *
- * WHY (error inventory 2026-09-10, false message 14): skills:install and the theme
- * install/uninstall channels resolve { status: 'failed', error }; skills:update, theme
- * update and a bundled-plugin uninstall resolve { ok: false, error }. None of them
- * throws for these, so a provider that only catches reports every one as nothing.
+ * The failure a mutation channel answered, or null. Install/uninstall resolve
+ * { status: 'failed' }, update and bundled uninstall { ok: false }: none of them throws.
  */
 function answeredFailure(res: unknown): string | null {
   const r = res as { status?: unknown; ok?: unknown; error?: unknown } | null | undefined;
@@ -170,13 +120,8 @@ function answeredFailure(res: unknown): string | null {
   return typeof r.error === 'string' && r.error ? r.error : 'no reason was given';
 }
 
-/** The themes built into the app, as catalog rows, so the Library and the Marketplace
- *  list them beside downloaded themes.
- *  WHY (Destin, 2026-10-22: "we should also show the built ins in the marketplace and
- *  library"): the theme catalog only held downloadable themes, so a built-in reached the
- *  screen only through the favorites-only Appearance panel — unstar one and it was gone
- *  for good. Cached per theme object: the built-ins never change while the app runs, so
- *  each keeps one row object and the cards' memo stays intact. */
+/** Built-in themes as catalog rows, so the Library and Marketplace list them. Cached per theme
+ *  object so each keeps one row and the cards' memo holds. */
 const builtinRowCache = new WeakMap<LoadedTheme, ThemeRegistryEntryWithStatus>();
 function builtinThemeEntry(t: LoadedTheme): ThemeRegistryEntryWithStatus {
   const cached = builtinRowCache.get(t);
@@ -219,21 +164,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // Guard against stale fetchAll responses when rapid install/uninstall triggers concurrent fetches
   const fetchGeneration = useRef(0);
 
-  // Fix: theme install writes files to disk, but ThemeProvider's userThemes
-  // list only updates via the chokidar watcher's debounced theme:reload event
-  // (~200ms after files settle). Without an explicit reload, the user can
-  // click "Apply theme" before the theme is in userThemes — the active-theme
-  // fallback effect then misses the slug and reverts to the default theme,
-  // producing a "briefly applies then unapplies" flicker. Force a reload
-  // synchronously after install/uninstall/update so the lookup always succeeds.
+  // Reload themes right after install/uninstall/update: the file watcher is ~200ms late, and
+  // "Apply theme" before it would revert to the default theme.
   const { reloadUserThemes, allThemes } = useTheme();
-  // The catalog plus the built-in themes, which is what every screen lists. Appended
-  // AFTER the catalog so the Marketplace still leads with themes you can get. A catalog
-  // row sharing a built-in's slug is dropped: applying that slug always picks the
-  // built-in (theme-context looks built-ins up first), so its row is the true one.
-  // `allThemes ?? []` because some tests stand in a theme context without it.
-  // Makers hidden from the Report dialog (hidden-makers.ts): their items leave every list here, except what is
-  // already installed, which stays in the Library.
+  // The catalog plus built-ins, built-ins last so downloadable themes lead. A catalog row sharing
+  // a built-in slug is dropped (applying it picks the built-in). `?? []` for tests.
+  // Hidden makers' items leave every list except what is installed.
   const hiddenMakers = useHiddenMakers();
   const themeEntriesWithBuiltins = useMemo(() => {
     const builtins = (allThemes ?? []).filter(t => t.source === 'youcoded-core').map(builtinThemeEntry);
@@ -245,11 +181,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     () => (hiddenMakers.length === 0 ? skillEntries : skillEntries.filter(e => !!packages[e.id] || !isHiddenMaker(e.author, hiddenMakers))),
     [skillEntries, packages, hiddenMakers],
   );
-  // SkillContext owns the installed list and the favourites (audit W17):
-  // this context READS them and exposes them under its old names, and every
-  // mutator below awaits refreshInstalled() before clearing its progress key
-  // — that refresh is now what flips a card from Installing to Installed, so
-  // clearing first would flash Install → Installed.
+  // SkillContext owns the installed list and favourites. Each mutator awaits refreshInstalled()
+  // before clearing its progress key, or the card flashes Install → Installed.
   const {
     installed: installedSkills,
     favorites,
@@ -259,13 +192,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     loadError: skillsLoadError,
     retryLoad: retrySkillsLoad,
   } = useSkills();
-  // First-demand gate (audit W16): fetchAll runs once, on the first consumer.
+  // fetchAll runs once, on the first consumer.
   const demanded = useRef(false);
 
-  // Why the theme list alone failed to load, or null. WHY separate from `error` (code review
-  // 2026-09-11, F4): the theme list is deliberately non-blocking — a failure must not blank
-  // the plugins — so it was caught to [] and the Library's Themes tab said "No themes
-  // installed yet." to someone with themes. Kept apart so only the Themes tab reports it.
+  // The theme list is non-blocking; its failure is kept so the Themes tab does not claim no
+  // themes are installed.
   const [themesError, setThemesError] = useState<string | null>(null);
   // Why the installed-packages map (the source of every Update badge) could not be read, or null.
   const [packagesError, setPackagesError] = useState<string | null>(null);
@@ -276,11 +207,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     setLoading(true);
     setError(null);
     try {
-      // Phase 3a: include packages map so update detection works on first load
-      const marketplaceApi = (window as any).claude.marketplace;
-      // Marketplace redesign Phase 1: featured is additive and non-blocking;
-      // fall back to empty hero/rails if the endpoint isn't available (older
-      // app versions) or the network call fails.
+      // packages map included so update detection works on first load
+      const marketplaceApi = window.claude.marketplace;
+      // featured is additive: fall back to empty on an older app or a failed call.
       const featuredCall =
         (window.claude.skills as any).getFeatured?.().catch(() => ({ hero: [], rails: [] }))
           ?? Promise.resolve({ hero: [], rails: [] });
@@ -292,12 +221,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         feat,
       ] = await Promise.all([
         window.claude.skills.listMarketplace(),
-        // WHY each theme read lands the moment it answers, not with the batch
-        // (2026-12-09, "all of the theme cards pop-in 1-2s after opening the appearance
-        // panel"): the Appearance panel's cards need only the favorites (a local file)
-        // and the theme list (one registry fetch, then cached), but they used to wait
-        // for every call here — the skill marketplace's network fetch included. The
-        // batch below still sets them too, so a stale or failed answer changes nothing.
+        // Each theme read lands as it answers: the Appearance panel's cards need only these and must
+        // not wait for the whole batch.
         claude().theme.marketplace.list()
           .then((list: unknown) => {
             if (gen === fetchGeneration.current) {
@@ -320,9 +245,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             return favs;
           })
           .catch(() => []),
-        // WHY the failure is kept (error inventory 2026-09-10, Marketplace row 10): swallowing it as {}
-        // made every Update badge vanish, which reads as "everything is up to date". A failed read
-        // leaves the packages already known in place and is reported by the Library.
+        // A failed read keeps the known packages and is reported: {} would hide every Update badge.
         marketplaceApi?.getPackages?.()
           .then((p: unknown) => { if (gen === fetchGeneration.current) setPackagesError(null); return p; })
           .catch((err: any) => {
@@ -335,18 +258,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       // Discard stale response — a newer fetchAll was triggered while we were awaiting
       if (gen !== fetchGeneration.current) return;
 
-      // Filter out entries sync.js flagged as deprecated — they refer to
-      // upstream plugins that no longer exist (e.g. pre-decomposition
-      // journaling-assistant prompt stubs). Metadata is preserved in the
-      // registry but shouldn't surface in the install UI.
-      // Also filter integrationOnly entries — those plugins (e.g. imessage,
-      // google-services) are surfaced through the Integrations tile instead
-      // and would double-list if shown in the plugins grid too.
-      // `|| []` is not enough: a non-array OBJECT is truthy and sails through,
-      // then dies at the next `for (const … of …)`. That is exactly how an
-      // unbridged remote channel resolving {ok:false,unsupported:true} crashed
-      // the marketplace screen on a phone. Guard on shape, not truthiness —
-      // these five all feed iteration or .filter() below.
+      // Drop deprecated entries (plugins that no longer exist) and integrationOnly ones (shown in
+      // the Integrations tile).
+      // Guard on shape: an unsupported remote channel resolves a truthy object that breaks iteration.
       const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
       setSkillEntries(
@@ -370,21 +284,15 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     void fetchAll();
   }, [fetchAll]);
 
-  // After a remote reconnect, a marketplace that has loaded but came back with a failure
-  // (the whole load, or the theme list alone) asks again. WHY: it loads once, on first
-  // demand, so a read lost during a phone's drop left the Themes tab empty or in error until
-  // the page reloaded (2026-09-11 phone pass sweep). A load that succeeded is not re-asked —
-  // a reconnect should not cost five requests for data nothing lost. Nor is a list the
-  // computer does not offer over remote access at all (`remote-unsupported: …`, today the
-  // theme catalogue) — asking again cannot change that answer.
+  // After a remote reconnect, ask again only if the last load failed (not for lists the computer
+  // does not offer remotely: `remote-unsupported:`).
   const lastLoadFailed = useRef(false);
   lastLoadFailed.current = !!error || (!!themesError && !/^remote-unsupported:/.test(themesError));
   useOnRemoteReconnect(() => {
     if (demanded.current && lastLoadFailed.current) void fetchAll();
   });
 
-  // A Retry from the Library covers BOTH lists: the marketplace's own and the
-  // installed one SkillContext failed to load.
+  // Retry covers both lists: the marketplace's and SkillContext's installed one.
   const refresh = useCallback(async () => {
     if (skillsLoadError) retrySkillsLoad();
     await fetchAll();
@@ -392,34 +300,20 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   // ── Actions ──────────────────────────────────────────────────────────────
 
-  // Renderer-only install-tracking. Keys are built by `installTrackingKey`
-  // (exported above) — never hand-spelled. MarketplaceCard used to ask for a
-  // bare marketplace id here while this file wrote `skill:<id>`, so the two
-  // strings could never match and a plugin install showed no progress at all.
-  // Cleared in `finally` AFTER `fetchAll()` resolves — clearing before would
-  // briefly flash Install → Installed because installed-state derivation
-  // hasn't caught up.
-  // WHY the operation is recorded with the key (error inventory 2026-09-10, false
-  // message 14): only the key was kept, so InstallingFooterStrip said "Installing" and
-  // "Failed to install" for uninstalls and updates too.
+  // Install tracking. Keys come from installTrackingKey. Cleared in `finally` after fetchAll(),
+  // or the card flashes Install → Installed. The operation is kept so the footer can name it.
   const markInstalling = useCallback((key: string, op: InstallOp) => {
     setInstallingIds(prev => { const n = new Set(prev); n.add(key); return n; });
     setInstallOps(prev => { const n = new Map(prev); n.set(key, op); return n; });
-    // A new attempt on this item (Retry, or another install / update / uninstall) replaces
-    // its old failure — the one moment a failure leaves without being dismissed.
+    // A new attempt on the item replaces its old failure.
     setInstallError(prev => { if (!prev.has(key)) return prev; const n = new Map(prev); n.delete(key); return n; });
   }, []);
   const clearInstalling = useCallback((key: string) => {
     setInstallingIds(prev => { const n = new Set(prev); n.delete(key); return n; });
     setInstallOps(prev => { const n = new Map(prev); n.delete(key); return n; });
   }, []);
-  // WHY no timer (Destin approved, 2026-10-05): a failure used to clear itself after 6 seconds,
-  // so the detail page's "Couldn't install" notice — and its reason, the only explanation —
-  // vanished and left a plain Install button, as if nothing had happened (found by photographing
-  // the practice failure after 8s). A failure now stays until the person retries or starts
-  // another operation on that item (markInstalling), dismisses it (the footer's Dismiss), or
-  // closes the page that showed it (MarketplaceDetailOverlay). One state, so every surface —
-  // desktop, Android and remote run this same renderer — keeps it the same way.
+  // A failure stays until retried, superseded, dismissed or its page closed: it is the only
+  // explanation the person gets.
   const recordInstallError = useCallback((key: string, op: InstallOp, message: string) => {
     setInstallError(prev => { const n = new Map(prev); n.set(key, { op, message, at: Date.now() }); return n; });
   }, []);
@@ -427,26 +321,15 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     setInstallError(prev => { if (!prev.has(key)) return prev; const n = new Map(prev); n.delete(key); return n; });
   }, []);
 
-  // Every mutation below has the same two halves, for the same two reasons
-  // (error inventory 2026-09-10, false message 14):
-  //   1. The ANSWER is read. These channels mostly RESOLVE their failures —
-  //      { status: 'failed', error } or { ok: false, error } — instead of throwing,
-  //      and the old code awaited them and carried on: no message, install
-  //      telemetry posted for installs that never happened, a failed theme starred.
-  //   2. The screen refresh runs AFTER the mutation's own try. Inside it, a refresh
-  //      that failed was recorded as "Failed to install" for an install that worked.
-  //      fetchAll reports its own failures through `error`.
+  // Every mutation below: read the ANSWER (these channels mostly resolve their failures), and
+  // refresh AFTER the mutation's own try, or a failed refresh reads as a failed install.
   const installSkill = useCallback(async (id: string) => {
     const key = installTrackingKey('skill', id);
     markInstalling(key, 'install');
     try {
       const failure = answeredFailure(await window.claude.skills.install(id));
       if (failure) throw new Error(failure);
-      // Fire install telemetry after successful local install. Non-blocking — we
-      // never fail a local install because the Worker is down. Skip silently when
-      // signed out (anonymous installs = no telemetry).
-      // Cast via claude() (any) because marketplaceApi + account are exposed
-      // in preload/remote-shim but not yet reflected in window.claude's TS type.
+      // Install telemetry: only when signed in, and never fails the install.
       try {
         const signedIn = await claude().account.signedIn();
         if (signedIn) {
@@ -462,8 +345,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       throw err;
     }
     try {
-      await fetchAll();  // Refresh state BEFORE clearing installing flag
-      await refreshDrawerSkills();  // Keep CommandDrawer in sync after install
+      await fetchAll(); // refresh before clearing the installing flag
+      await refreshDrawerSkills();
     } catch (err) {
       console.warn('[marketplace] refresh after install failed:', err);
     } finally {
@@ -475,7 +358,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const key = installTrackingKey('skill', id);
     markInstalling(key, 'uninstall');
     try {
-      // A bundled plugin is refused with the code 'bundled' — a word, not a reason.
+      // A bundled plugin is refused with the code 'bundled', not a reason.
       const failure = answeredFailure(await window.claude.skills.uninstall(id));
       if (failure) throw new Error(failure === 'bundled' ? 'it comes with YouCoded and cannot be removed' : failure);
     } catch (err: any) {
@@ -485,7 +368,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     }
     try {
       await fetchAll();
-      await refreshDrawerSkills();  // Keep CommandDrawer in sync after uninstall
+      await refreshDrawerSkills();
     } catch (err) {
       console.warn('[marketplace] refresh after uninstall failed:', err);
     } finally {
@@ -497,16 +380,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const key = installTrackingKey('theme', slug);
     markInstalling(key, 'install');
     try {
-      // theme-marketplace:install RESOLVES { status: 'failed' } for a theme that never
-      // landed on disk. Stopping here keeps it out of the download count AND out of
-      // favorites — both used to happen for a failed install.
+      // A theme install resolves { status: 'failed' }: stop, so it is neither counted nor favorited.
       const failure = answeredFailure(await claude().theme.marketplace.install(slug));
       if (failure) throw new Error(failure);
-      // Task 22: tell the Worker a theme was installed, so theme cards can show
-      // a download count. Themes are recorded under a `theme:<slug>` id, which
-      // is how /stats tells them apart from plugins. Same rules as the skill
-      // path above: only when signed in, never blocks, and a Worker failure is
-      // logged but never fails the install the user actually asked for.
+      // Count the theme install as `theme:<slug>`. Same rules as the skill path.
       try {
         const signedIn = await claude().account.signedIn();
         if (signedIn) {
@@ -524,13 +401,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       throw err;
     }
     try {
-      // Fix: reload ThemeProvider's userThemes BEFORE fetchAll flips the
-      // "Apply theme" button on. Otherwise the user can click Apply before
-      // chokidar's debounced theme:reload event fires (~200ms), and the
-      // active-theme fallback effect reverts to the default theme.
+      // Reload themes before fetchAll enables "Apply theme" (see above).
       await reloadUserThemes();
       await fetchAll();
-      await refreshDrawerSkills();  // Keep CommandDrawer in sync after theme install
+      await refreshDrawerSkills();
     } catch (err) {
       console.warn('[marketplace] refresh after theme install failed:', err);
     } finally {
@@ -550,12 +424,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       throw err;
     }
     try {
-      // Fix: same reasoning as installTheme — keep userThemes in sync with
-      // disk so the active-theme fallback can correctly detect the removed
-      // slug and revert to the default theme.
+      // Same as install: the theme fallback must see the slug is gone.
       await reloadUserThemes();
       await fetchAll();
-      await refreshDrawerSkills();  // Keep CommandDrawer in sync after theme uninstall
+      await refreshDrawerSkills();
     } catch (err) {
       console.warn('[marketplace] refresh after theme uninstall failed:', err);
     } finally {
@@ -563,9 +435,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     }
   }, [fetchAll, reloadUserThemes, refreshDrawerSkills, markInstalling, clearInstalling, recordInstallError]);
 
-  // Phase 3b: update an installed package (skill plugin or theme) by re-downloading
-  // from source and overwriting files at the same install path. Config in
-  // ~/.claude/youcoded-config/<id>.json is untouched.
+  // Re-downloads over the same install path; ~/.claude/youcoded-config/<id>.json is untouched.
   const update = useCallback(async (id: string, type: 'skill' | 'theme') => {
     const key = installTrackingKey(type, id);
     markInstalling(key, 'update');
@@ -573,9 +443,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     try {
       result = type === 'theme'
         ? await claude().theme.marketplace.update(id)
-        : await (window as any).claude.skills.update(id);
-      // Both update channels answer { ok: false, error }. Rejecting carries the same
-      // reason to UpdateButton, which shows a rejection's message beside the button.
+        : await window.claude.skills.update(id);
+      // Rejecting hands UpdateButton the reason to show.
       const failure = answeredFailure(result);
       if (failure) throw new Error(failure);
     } catch (err: any) {
@@ -584,11 +453,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       throw err;
     }
     try {
-      // Fix: theme update overwrites manifest + assets on disk; reload so
-      // the in-memory theme picks up the new tokens/assets immediately.
+      // The theme's files changed on disk: reload.
       if (type === 'theme') await reloadUserThemes();
       await fetchAll();
-      await refreshDrawerSkills();  // Keep CommandDrawer in sync after update — plugin update can change skill manifest
+      await refreshDrawerSkills(); // a plugin update can change the skill manifest
     } catch (err) {
       console.warn('[marketplace] refresh after update failed:', err);
     } finally {
@@ -597,54 +465,32 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return result;
   }, [fetchAll, reloadUserThemes, refreshDrawerSkills, markInstalling, clearInstalling, recordInstallError]);
 
-  // SkillContext's setFavorite already writes through and updates the one
-  // favourites list both contexts now read (audit W17).
   const setFavorite = setSkillFavorite;
 
   const favoriteTheme = useCallback(async (slug: string, favorited: boolean) => {
     await claude().appearance.favoriteTheme(slug, favorited);
-    // Optimistic update — broadcast from main will reconcile any drift.
+    // Optimistic; main's broadcast reconciles.
     setThemeFavoritesState(prev =>
       favorited ? [...new Set([...prev, slug])] : prev.filter(s => s !== slug)
     );
   }, []);
 
-  // Phase 4a: publish a user-created skill to the community marketplace.
-  // Calls the skills:publish IPC which forks the marketplace repo, uploads
-  // files, and opens a PR via `gh` CLI.
+  // Forks the marketplace repo and opens a PR with `gh`.
   const publishSkill = useCallback(async (id: string) => {
     const result = await window.claude.skills.publish(id);
     return result;
   }, []);
 
-  // Phase 3b: compute update-available map by comparing marketplace versions
-  // against installed package versions. Themes use the "theme:<slug>" key
-  // prefix in the packages map to avoid colliding with skill ids.
-  //
-  // Today this is ONE signal: the version string an author bumps by hand. Two
-  // known sharp edges follow from that, and neither is fixed here:
-  //   • an entry with no version is recorded as '1.0.0' (the `|| '1.0.0'`
-  //     fallbacks in skill-provider.ts), so it can be flagged spuriously;
-  //   • an author who changes files without bumping the version is invisible.
-  // Two independent signals, OR'd — "either differs" means there is something
-  // new to fetch (marketplace overhaul, Tasks 1 + 17):
-  //   • the VERSION is what an author bumps deliberately;
-  //   • the COMMIT is what actually changed in the repo. Half the catalog
-  //     mirrors projects whose authors never touch the version, so without this
-  //     their updates were invisible.
-  // Kept separate on purpose, and the commit check only ever ADDS a badge:
-  //   • no commit recorded on the package (every install made before Task 17)
-  //     contributes nothing, so an old library never lights up all at once;
-  //   • no commit listed by the catalog (a Worker outage falls back to
-  //     index.json, which has no catalog block) contributes nothing either,
-  //     rather than reading as "downgraded".
+  // Update available = the hand-bumped version differs OR the repo commit differs (half the
+  // catalog never bumps versions). No recorded commit, or none in the catalog (index.json
+  // fallback), adds nothing. Themes use the "theme:<slug>" key. An entry with no version is
+  // recorded as '1.0.0', so it can be flagged spuriously.
   const updateAvailable = useMemo<Record<string, boolean>>(() => {
     const result: Record<string, boolean> = {};
     for (const entry of skillEntries) {
       const pkg = packages[entry.id];
       if (!pkg) continue; // not installed via marketplace
-      // WHY (audit item 24): built-in plugins only move with an app update, so the registry's
-      // newer copy must not light an "Update" badge the button could not honour.
+      // Built-in plugins only move with an app update: no badge the button could not honour.
       if (isBundledPlugin(entry.id)) continue;
       const listedCommit = entry.catalog?.sourceCommit;
       const commitMoved = !!pkg.commit && !!listedCommit && pkg.commit !== listedCommit;
@@ -655,8 +501,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     for (const theme of themeEntries) {
       const pkg = packages[`theme:${theme.slug}`];
       if (!pkg) continue;
-      // WHY: also flag a theme whose listed files changed with no version bump (Morning Rounds).
-      // Only fires when this install recorded a stamp of the same kind; older installs stay quiet.
+      // Also flag changed theme files without a version bump; only installs that recorded a stamp.
       if (isNewerVersion(pkg.version, theme.version)
         || themeFilesChanged(pkg.themeFingerprint, themeFingerprint(theme))) {
         result[theme.slug] = true;
@@ -665,19 +510,15 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return result;
   }, [skillEntries, themeEntries, packages]);
 
-  // Multi-window sync: when another Electron window toggles a theme favorite,
-  // the main-process handler broadcasts `{themeFavoritesChanged: Date.now()}`
-  // on `appearance:sync`. Refetch the list to stay in sync — the payload is
-  // just a signal, not the updated data.
+  // Another window toggled a theme favorite: the payload is only a signal, so refetch.
   useEffect(() => {
-    const onSync = (window as any).claude?.appearance?.onSync;
+    const onSync = window.claude?.appearance?.onSync;
     if (typeof onSync !== 'function') return;
     const unsub = onSync(async (prefs: any) => {
-      // Before the first demand there is no copy to keep in sync — the first
-      // fetch reads the current list anyway.
+      // Before the first demand there is nothing to keep in sync.
       if (prefs?.themeFavoritesChanged && demanded.current) {
         try {
-          const favs = await (window as any).claude.appearance.getFavoriteThemes();
+          const favs = await window.claude.appearance.getFavoriteThemes();
           setThemeFavoritesState(favs || []);
         } catch { /* best-effort refresh */ }
       }
@@ -685,16 +526,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return () => { try { unsub?.(); } catch {} };
   }, []);
 
-  // Local user themes are surfaced in themeEntries via on-the-fly synthesis
-  // in the main-process listThemes(). When the theme-watcher fires a reload
-  // (chokidar detected a change in ~/.claude/wecoded-themes/), the merged
-  // list may have changed — refetch so the Library reflects new/deleted/
-  // edited user themes immediately rather than at next mount.
+  // The theme watcher fired: refetch so user theme changes show.
   useEffect(() => {
-    const onReload = (window as any).claude?.theme?.onReload;
+    const onReload = window.claude?.theme?.onReload;
     if (typeof onReload !== 'function') return;
     const unsub = onReload(() => {
-      // Same gate: nothing to refresh until a consumer has asked once.
       if (demanded.current) fetchAll();
     });
     return () => { try { unsub?.(); } catch {} };
@@ -716,9 +552,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     installOps,
     installError,
     dismissInstallError,
-    // The installed list rides SkillContext (W17), so its load state folds in
-    // here: the Library's installed tab keeps saying "loading" / "couldn't
-    // load" exactly as it did when this context fetched that list itself.
+    // The installed list comes from SkillContext, so its load state folds in here.
     loading: loading || skillsLoading,
     error: error ?? skillsLoadError,
     registryError: error,

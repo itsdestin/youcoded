@@ -1,33 +1,23 @@
-// CodeCommentsRail — Comments mode for code files. Same panel as text
-// documents (CommentsPaneFrame: title row, Show Resolved switch, Ask Your
-// Assistant floating at the bottom) — polish pass, Destin: code comments
-// should get "the same close look as markdown".
-//
-// What differs, and why: CodeMirror 6 virtualises its DOM (only lines near
-// the viewport exist), so there are no in-text <mark> highlights to link a
-// card to. Instead a card links to its LINES through CodeMirror's own line
-// decorations (ref-line-highlight.ts): hovering a card washes its lines,
-// clicking one scrolls there and flashes them.
+// Comments mode for code files, in the same CommentsPaneFrame as text documents.
+// CM6 virtualises its DOM, so there are no in-text <mark>s: a card links to its lines through
+// ref-line-highlight.ts (hover washes them, click scrolls there and flashes).
 import { useMemo, useState } from 'react';
 import { CommentCard } from './CommentCard';
 import { CommentsPaneFrame } from './CommentsPaneFrame';
 import { EmptyState } from '../ui/states';
 import { useDocComments, type DocComment } from '../../state/doc-comments-store';
 import { dispatchRefHover, jumpToRef, type ComposeRef } from '../context-menu/compose-ref';
-// T14 (§2.2/§2.3): a card's lines come from the LIVE anchoring pass, not the
-// comment's own stale creation-time startLine/endLine — see the hook's WHY.
+// A card's lines come from the live anchoring pass, not the comment's creation-time line numbers.
 import { useCodeCommentAnchors, type ResolvedLines } from './use-code-comment-anchors';
 
 interface Props {
   path: string;
-  /** T5: forwarded to `useDocComments` for the real docComments:* IPC. */
+  /** Forwarded to `useDocComments`. */
   projectRoot?: string;
 }
 
-/** A card's CURRENTLY-resolved lines as a ref, so the chip highlighter lights
- *  the right lines even after an edit moved them. `null` (no jump/hover
- *  wiring at all) when `resolveSelector` couldn't anchor this comment right
- *  now — §2.3: a detached comment gets no highlight, never a stale one. */
+/** A card's currently resolved lines as a ref, so highlights follow edits. `null` (no
+ *  hover or jump) when the comment can't be anchored: never a stale highlight. */
 function linesRef(c: DocComment, path: string, resolved: Map<string, ResolvedLines>): ComposeRef | null {
   const lines = resolved.get(c.id);
   if (!lines) return null;
@@ -40,27 +30,15 @@ export function CodeCommentsRail({ path, projectRoot }: Props) {
     editComment, editReply, deleteComment, deleteReply,
   } = useDocComments(path, projectRoot);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // T14 fix: this MUST be memoized, not recomputed on every render — it now
-  // feeds `useCodeCommentAnchors`'s effect deps below, and an unmemoized
-  // `.filter().sort()` hands that effect a BRAND NEW array reference on
-  // every render (including one that hook's OWN `setResolved` just caused),
-  // retriggering it forever (`Error: Maximum update depth exceeded`, found
-  // running this in the workbench). CommentsMargin.tsx/ReadingHighlights.tsx
-  // already memoize their own equivalent `visible` for the same reason.
+  // Must stay memoized: it feeds `useCodeCommentAnchors`'s effect deps, and a new array every
+  // render loops forever ("Maximum update depth exceeded").
   const visible = useMemo(
     () => comments.filter((c) => showResolved || !c.resolved).sort((a, b) => (a.startLine ?? 0) - (b.startLine ?? 0) || a.createdAt - b.createdAt),
     [comments, showResolved],
   );
   const resolvedLines = useCodeCommentAnchors(path, visible);
-  // T6 (design §2.3): `visible` above is sorted by each comment's STALE
-  // creation-time `startLine` — fine as `useCodeCommentAnchors`'s input (order
-  // doesn't affect what it resolves), but wrong for what the user actually
-  // sees: a comment `resolveSelector` can no longer anchor has no live line to
-  // sort by at all, so it needs to drop out of "document order" rather than
-  // sit wherever its old line number happens to land it. Anchored comments
-  // are re-sorted by their CURRENT line (an edit above them may have shifted
-  // it since `visible` was sorted); detached ones are grouped after, in the
-  // order they were already in.
+  // What the user sees is ordered by CURRENT line (edits shift them); comments that can't be
+  // anchored go last, in their existing order.
   const ordered = useMemo(() => {
     const anchored = visible.filter((c) => resolvedLines.has(c.id));
     anchored.sort((a, b) => resolvedLines.get(a.id)!.startLine - resolvedLines.get(b.id)!.startLine);

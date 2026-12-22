@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-// A chat message must never be typed into a Claude Code pop-up (one-core R6-4 fix). Found 2026-10-01 in a dev instance: after a typed /model, Claude Code
-// shows "Switch model?" (a confirmation no hook reports); "hi" was typed into it, its Enter answered "Yes", and the chat showed a sent bubble and
-// "Simmering" forever while Claude Code never received the message. origin/master refuses such a send; the one-core branch had lost that gate.
+// A chat message must never be typed into a Claude Code pop-up (e.g. "Switch model?", which no hook
+// reports): its Enter answers the pop-up and the message is lost.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
@@ -139,8 +138,7 @@ describe('held back, shown in the strip', () => {
   const setup = () => {
     (window as any).claude = { capabilities: { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true } };
     (window as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-    const chatState = { current: new Map() };
-    const hook = renderHook(() => useBlockedSend({ openTerminal: vi.fn(), chatState }),
+    const hook = renderHook(() => useBlockedSend({ openTerminal: vi.fn() }),
       { wrapper: ({ children }) => <ChatProvider>{children}</ChatProvider> });
     return { ...hook, announced };
   };
@@ -177,7 +175,7 @@ describe('held back, shown in the strip', () => {
     expect(getChatNotice('c1')).toBeUndefined();
   });
 
-  // Destin, wording pass: "we can drop the floating notice for 'held back in another chat' on different chats".
+  // A chat not on screen gets no floating notice.
   it('a chat that is not on screen gets only its strip, no floating notice', () => {
     const { result, announced } = setup();
     setScreenInputBlock('c2', POPUP_BLOCK);

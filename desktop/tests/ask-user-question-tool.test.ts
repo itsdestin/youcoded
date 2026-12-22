@@ -54,10 +54,8 @@ describe('formatAnswers', () => {
     expect(text).toMatch(/no selection|did not answer/i);
   });
   it('is TOTAL on untrusted answer shapes (array / number) — never throws, produces a sensible pairing', () => {
-    // updatedInput is UNTRUSTED (renderer AND remote WS clients). An array is the
-    // natural way a client might encode a multi-select answer; a number is junk.
-    // A throw here would skip the role:'tool' history push → dangling tool_call →
-    // bricked session. formatAnswers MUST stay total.
+    // updatedInput is untrusted (renderer and remote clients): formatAnswers must never throw, or the tool
+    // result is skipped, leaving a dangling tool_call that bricks the session.
     let text = '';
     expect(() => {
       text = formatAnswers(
@@ -76,9 +74,7 @@ describe('formatAnswers', () => {
   });
 });
 
-// Ledger G-2 (2026-08-26 harness comparison): the card can send a typed "Other"
-// answer and a per-question note. The model must be able to tell an own answer
-// from a listed label, and must see the note.
+// The model must tell a typed "Other" answer from a listed label, and see the note.
 describe('formatAnswers — Other and notes (G-2)', () => {
   it('flags an answer that is not one of the listed labels as the user\'s own', () => {
     const text = formatAnswers({ questions: [q()] } as any,

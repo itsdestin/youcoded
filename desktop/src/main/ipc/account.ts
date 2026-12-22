@@ -1,18 +1,8 @@
 // account.ts — the YouCoded account (sign-in, profile, export), one body for both doors.
 //
-// WHY (2026-09-30 one-core R3-2): the ten account:* handlers lived inside
-// registerMarketplaceApiHandlers, and remote-server.ts kept its own two-line copies of
-// signed-in / user. Before/after for a phone:
-//   - signed-in: same answer as before (is a token stored).
-//   - user: the phone used to get only the CACHED profile; the computer's body also heals an
-//     empty cache by asking /auth/me. One body now, so a phone gets the healed profile too. (A
-//     dead session found while healing signs the computer out, as it already did for the computer.)
-//   - start, poll, refresh, sign-out, update-profile, set-handle, delete, export: a phone was
-//     refused. Kept exactly (`remoteAllowed:false`): they open a browser here, change who this
-//     computer is signed in as, or open a save dialog here.
-// The token, the API client and the store are built by registerMarketplaceApiHandlers in main.ts
-// startup, so the handlers reach them through bindAccountDeps; before that runs they answer
-// "signed out" (the same fallback remote-server had when no store was injected).
+// A phone may only read signed-in and user; the rest (`remoteAllowed:false`) open a browser or save
+// dialog here or change who this computer is signed in as. Token, client and store come from
+// registerMarketplaceApiHandlers via bindAccountDeps; until then the answer is "signed out".
 import fs from 'fs';
 import path from 'path';
 import { app, dialog } from 'electron';
@@ -53,8 +43,7 @@ function need(): AccountDeps {
   return deps;
 }
 
-// Worker may return avatar_url: null (GitHub always sets one); the store type uses a plain string.
-// Accounts Phase 1: also carry display_name/handle (both optional on a pre-Phase-1 /auth/me).
+// Worker may return avatar_url: null; the store type wants a string. display_name/handle are optional.
 function toStoredUser(me: { id: string; login: string; avatar_url: string | null; display_name?: string; handle?: string | null }) {
   return { id: me.id, login: me.login, avatar_url: me.avatar_url ?? '', display_name: me.display_name, handle: me.handle ?? null };
 }
@@ -73,9 +62,7 @@ export const accountChannels: MainChannelDef[] = [
     handler: () => wrap(async () => {
       const { client } = need();
       closeAllSigninListeners();
-      // WHY returnToApp (Destin, final review Q-12): on the phone, bring YouCoded back when the browser finishes
-      // the YouCoded sign-in. It does nothing unless the Android app started this backend, so computers and
-      // remote browsers are untouched.
+      // returnToApp brings YouCoded back from the phone's browser; a no-op unless Android started this backend.
       const listener = await startSigninListener(undefined, returnToApp);
       let out;
       try {
@@ -93,9 +80,8 @@ export const accountChannels: MainChannelDef[] = [
     handler: ({ deviceCode }) => wrap(async () => {
       const { client, store, installedSkillSource } = need();
       const listener = signinListeners.get(deviceCode);
-      // Bound to this computer: the Worker only hands over the session to an app holding the secret its browser
-      // redirect delivered to our listener. Every secret that arrived is tried once (junk sent to the port is
-      // answered "pending" by the Worker and dropped); the real one completes the sign-in.
+      // The Worker hands over the session only to the holder of the secret its redirect sent our listener;
+      // each secret received is tried once.
       let res: Awaited<ReturnType<typeof client.authPoll>> = { status: 'pending' };
       if (!listener) {
         res = await client.authPoll(deviceCode); // an older flow with no listener: nothing local to wait for
@@ -104,12 +90,11 @@ export const accountChannels: MainChannelDef[] = [
           res = await client.authPoll(deviceCode, secret);
           if (res.status === 'complete') break;
         }
-        // WHY an error instead of "pending" forever: if the listener has shut down with no working secret, the
-        // browser never reached this computer (a different computer, a blocked local address, or a sign-in service
-        // that has not been updated) and waiting longer cannot help.
+        // Listener shut down with no working secret: the browser never reached this computer, so error
+        // rather than stay "pending" forever.
         if (res.status !== 'complete' && listener.isClosed()) {
           signinListeners.delete(deviceCode);
-          // WHY backendDeviceNoun(): on the Android app this same backend runs inside the phone, so "this computer" was wrong there.
+
           throw new Error(`YouCoded didn't hear back from your web browser. Finish signing in on this ${backendDeviceNoun()}, then try again.`);
         }
       }
@@ -126,7 +111,7 @@ export const accountChannels: MainChannelDef[] = [
       return res;
     }),
   }),
-  // "No store yet" reports signed-out rather than hanging (what remote-server always did).
+  // No store yet reports signed-out rather than hanging.
   defineChannel({ name: IPC.ACCOUNT_SIGNED_IN, kind: 'handle', handler: () => !!deps?.store.getToken() }),
   defineChannel({
     name: IPC.ACCOUNT_USER, kind: 'handle',
@@ -135,8 +120,7 @@ export const accountChannels: MainChannelDef[] = [
       const { store, client } = deps;
       const cached = store.getUser();
       if (cached) return cached;
-      // Heal path: a token stored before profile storage existed has no user. Fetch it once from
-      // /auth/me and persist. Any failure returns null; the token stays untouched.
+      // A stored token may have no profile: fetch it once. Any failure returns null, token untouched.
       const token = store.getToken();
       if (!token) return null;
       try {
@@ -145,13 +129,12 @@ export const accountChannels: MainChannelDef[] = [
         return stored;
       } catch (e) {
         // 401 = the token is dead server-side: clear the local session so the UI flips to signed-out.
-        if (e instanceof MarketplaceApiError && e.status === 401) clearSessionAfter401(store, 'account:user', e.message); // logs + raises the "signed out" notice (card #216)
+        if (e instanceof MarketplaceApiError && e.status === 401) clearSessionAfter401(store, 'account:user', e.message); // logs + raises the "signed out" notice
         return null;
       }
     },
   }),
-  // Force-revalidate the cached profile against /auth/me so a change made on another device
-  // reaches this client without a sign-out/in (knowledge-debt #8).
+  // Revalidate the cached profile so a change from another device arrives without sign-out.
   defineChannel({
     name: IPC.ACCOUNT_REFRESH, kind: 'handle', remoteAllowed: false,
     handler: async () => {
@@ -165,7 +148,7 @@ export const accountChannels: MainChannelDef[] = [
       } catch (e) {
         // 401 = dead session. Any OTHER failure keeps the token and cached profile: a network
         // blip must not blank a signed-in UI.
-        if (e instanceof MarketplaceApiError && e.status === 401) { clearSessionAfter401(store, 'account:refresh', e.message); return null; } // logs + notice (card #216)
+        if (e instanceof MarketplaceApiError && e.status === 401) { clearSessionAfter401(store, 'account:refresh', e.message); return null; } // logs + notice
         return store.getUser();
       }
     },
@@ -181,9 +164,8 @@ export const accountChannels: MainChannelDef[] = [
       clearArcadeCache(); // and forget the cached friends leaderboard
     },
   }),
-  // WHY (Destin, 2026-10-31, security audit): "Sign out" only ends THIS computer's sign-in. This ends
-  // every device's. Unlike sign-out it is NOT best-effort: if the server cannot be reached we stay
-  // signed in and say so, because clearing locally would look like success while other devices still work.
+  // Ends every device's sign-in. NOT best-effort: if the server is unreachable stay signed in and say so,
+  // since a local clear would look like success.
   defineChannel({
     name: IPC.ACCOUNT_SIGN_OUT_ALL, kind: 'handle', remoteAllowed: false,
     handler: () => {
@@ -246,7 +228,7 @@ export const accountChannels: MainChannelDef[] = [
         return await saveExport(data);
       } catch (e) {
         if (e instanceof MarketplaceApiError) {
-          if (e.status === 401) clearSessionAfter401(store, 'account:export', e.message); // dead session: flip UI signed-out, log it, raise the notice (card #216)
+          if (e.status === 401) clearSessionAfter401(store, 'account:export', e.message); // dead session: sign out, log, notify
           return { ok: false as const, status: e.status, error: e.message };
         }
         return { ok: false as const, status: 0, error: e instanceof Error ? e.message : String(e) };
@@ -255,16 +237,13 @@ export const accountChannels: MainChannelDef[] = [
   }),
 ];
 
-/** Save the export file where this device can. WHY the phone branch: the phone's backend has no save dialog (its stand-in
- *  always answers "cancelled"), so "Download my data" silently did nothing there. It writes the file into the app's own
- *  temp folder and asks the phone to open it (a preview with the iPhone's Share / Save to Files button). The empty
- *  `path` keeps the page from printing a meaningless internal folder under the button. */
+/** Save the export. The phone has no save dialog (it always answers "cancelled"), so there the file goes to
+ *  temp and the phone opens it; empty `path` keeps the page from showing an internal folder. */
 export async function saveExport(data: unknown): Promise<{ path: string } | { canceled: true } | { ok: false; status: number; error: string }> {
   const stamp = new Date().toISOString().slice(0, 10);
   const name = `youcoded-account-export-${stamp}.json`;
   const body = JSON.stringify(data, null, 2);
-  // WHY iOS only: Android's host (BackendService.kt) has no 'openPath', so this path would only error there; it keeps
-  // the save-dialog route exactly as before.
+  // iOS only: Android's host has no 'openPath', so it keeps the save-dialog route.
   if (hostOs() === 'ios') {
     const file = path.join(app.getPath('temp'), name);
     await fs.promises.writeFile(file, body, 'utf8');

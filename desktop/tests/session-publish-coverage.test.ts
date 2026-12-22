@@ -1,12 +1,7 @@
-// Coverage: every session-scoped push leaves the core through `publish` (one-core R5-1).
-//
-// WHY: a missed site is a silent gap later — the record would be missing that event, and (R5-3) a phone that only
-// receives what it watches would never hear it. Three source scans, each fed by the real tree:
-//  1. every push in SESSION_SCOPED_PUSHES is sent by a `publish(...)` call, and by nothing else on the windows' side;
-//  2. every phone-side send in src/main is either `publish`, a GLOBAL push (not about one session), or a listed
-//     split-delivery exception — so a NEW push has to be classified the day it is added;
-//  3. the exceptions are real (a stale entry fails too).
-// The ast-grep rule no-paired-session-send-and-broadcast is the same invariant in executable form for a new pair of calls.
+// Every session-scoped push leaves the core through `publish`: a missed site leaves a hole in the session
+// record. Source scans: each SESSION_SCOPED_PUSHES entry is sent only by publish; every phone send is
+// publish, a global push or a listed exception; stale exceptions fail. The ast-grep rule
+// no-paired-session-send-and-broadcast covers new pairs.
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative } from 'path';
@@ -52,23 +47,22 @@ const ALLOWED: Array<{ file: string; type: string; scope: 'global' | 'split'; wh
   { file: 'remote-server.ts', type: "'session:created'", scope: 'global', why: 'the session list: everyone needs it' },
   { file: 'remote-server.ts', type: "'session:destroyed'", scope: 'global', why: 'the session list: everyone needs it' },
   { file: 'remote-server.ts', type: 'channel', scope: 'global', why: 'a change a phone made through the channel table, handed to every phone (tags and similar)' },
-  { file: 'headless/headless-boot.ts', type: "'syncspaces:event'", scope: 'global', why: 'sync state is about the device, not a session (same as main.ts)' },
+  { file: 'launch-chores.ts', type: "'syncspaces:event'", scope: 'global', why: 'sync state is about the device, not a session' },
   { file: 'headless/headless-boot.ts', type: 'IPC.FIRST_RUN_STATE', scope: 'global', why: 'setup progress is about the app, not a session (the phone backend has no window to send it to)' },
   { file: 'ipc-handlers.ts', type: 'IPC.TAGS_CHANGED', scope: 'global', why: 'tags are shared by every conversation' },
-  { file: 'ipc-handlers.ts', type: 'SESSION_SUMMARY_CHANNEL', scope: 'global', why: 'the per-session summary goes to everyone by design' },
+  { file: 'status-feed.ts', type: 'SESSION_SUMMARY_CHANNEL', scope: 'global', why: 'the per-session summary goes to everyone by design' },
   { file: 'ipc-handlers.ts', type: 'IPC.ATTENTION_CHIME', scope: 'global', why: 'one sound for however many replies finished together; it names no session' },
   { file: 'ipc-handlers.ts', type: 'IPC.SESSION_MOVED', scope: 'global', why: 'reaches every main window, not the owner (the 2026-07-18 moved-pill bug)' },
-  { file: 'ipc-handlers.ts', type: "'engine:install-progress'", scope: 'global', why: 'the local engine, not a session' },
-  { file: 'ipc-handlers.ts', type: "'engine:status-changed'", scope: 'global', why: 'the local engine, not a session' },
-  { file: 'ipc-handlers.ts', type: "'models:download-progress'", scope: 'global', why: 'a download, not a session' },
+  { file: 'local-model-pushes.ts', type: "'engine:install-progress'", scope: 'global', why: 'the local engine, not a session' },
+  { file: 'local-model-pushes.ts', type: "'engine:status-changed'", scope: 'global', why: 'the local engine, not a session' },
+  { file: 'local-model-pushes.ts', type: "'models:download-progress'", scope: 'global', why: 'a download, not a session' },
   { file: 'ipc-handlers.ts', type: "'session:renamed'", scope: 'global', why: 'the session list: everyone needs the new name' },
   { file: 'ipc-handlers.ts', type: 'IPC.GITHUB_CONNECT_DONE', scope: 'global', why: 'an account flow' },
-  { file: 'ipc-handlers.ts', type: 'ARTIFACT_IPC.CHANGED', scope: 'global', why: 'files, not a session' },
+  { file: 'ipc-handlers.ts', type: 'IPC.ARTIFACTS_CHANGED', scope: 'global', why: 'files, not a session' },
   { file: 'ipc-handlers.ts', type: 'IPC.PAGES_CHANGED', scope: 'global', why: 'pages, not a session' },
   { file: 'ipc-handlers.ts', type: 'channel', scope: 'global', why: 'the channel table\'s own "every screen" push (tags and similar)' },
-  { file: 'main.ts', type: "'syncspaces:event'", scope: 'global', why: 'sync, not a session' },
   { file: 'ipc/ui.ts', type: "'ui:action'", scope: 'global', why: 'a screen-level action' },
-  { file: 'doc-comments/ipc-handlers.ts', type: 'DOC_COMMENTS_IPC.CHANGED', scope: 'global', why: 'document comments, not a session' },
+  { file: 'doc-comments/ipc-handlers.ts', type: 'IPC.DOC_COMMENTS_CHANGED', scope: 'global', why: 'document comments, not a session' },
   { file: 'ipc/appearance.ts', type: 'IPC.APPEARANCE_SYNC', scope: 'global', why: 'the theme' },
 ];
 

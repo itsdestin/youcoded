@@ -7,7 +7,6 @@ import { renderHook, act } from '@testing-library/react';
 vi.mock('../src/renderer/utils/sounds', () => ({ playSound: vi.fn() }));
 import { playSound } from '../src/renderer/utils/sounds';
 import { useAttentionSound } from '../src/renderer/hooks/useAttentionSound';
-import { useSessionSummaries } from '../src/renderer/hooks/useSessionSummaries';
 import { SOUND_BURST_WINDOW_MS } from '../src/renderer/utils/sound-burst';
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `s${i}` }));

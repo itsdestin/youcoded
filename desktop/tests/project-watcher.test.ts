@@ -1,16 +1,7 @@
-// Pins the project-watcher invariants from the 2026-07-20 spec §8:
-// - ignore predicate agrees with project-file-discovery (skip dirs, dot dirs,
-//   *.tmp) so the watcher never emits events for files the UI will not list
-// - events carry by:'external' and NEVER 'agent' (a watcher cannot know who wrote)
-// - the app's own writes are suppressed (save→watch→reload loop, §8.4)
-// - refcounting: last unsubscribe (or a dead renderer) PARKS the watcher, and
-//   it closes only after the grace period — a resubscribe inside the grace must
-//   reuse the same chokidar instance, never start a second walk
-// - nested git repositories are not watched (they are separate projects, their
-//   files are never listed here, and walking them is what made starts expensive)
-// - tracked files resolve to their SIDECAR id, not their path — without this the
-//   renderer's `evt.artifactId === artifact.id` filter never matches and the
-//   conflict banner stays dead for exactly the files that matter
+// Project-watcher invariants: ignores what discovery ignores; events are by:'external', never 'agent';
+// own writes are suppressed; the last unsubscribe PARKS the watcher for a grace period so a resubscribe
+// reuses it; nested git repos are not watched; tracked files resolve to their SIDECAR id (or the
+// renderer's artifactId filter never matches and the conflict banner stays dead).
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs, { type Stats } from 'fs';
 import chokidar, { FSWatcher } from 'chokidar';
@@ -57,13 +48,7 @@ describe('isWatchIgnoredPath', () => {
     expect(isWatchIgnoredPath(root, '/proj')).toBe(false);
   });
   it('skip-dir set stays in lockstep with project-file-discovery', () => {
-    // The discovery SKIP_DIRS is not exported (it is a walk-stop detail), so pin
-    // the agreement textually: every entry there must be in WATCH_SKIP_DIRS and
-    // vice versa. A mismatch means the watcher emits events for files the UI
-    // never lists (or goes blind to listed ones).
-    // WHY still a text read (Plan B, 2026-09-16): equality of two sets in two files,
-    // one of them unexported, is a cross-file check no ast-grep rule can express.
-    // readSource normalises CRLF so a Windows checkout reads the same entries.
+    // Discovery's SKIP_DIRS is not exported, so agreement with WATCH_SKIP_DIRS is pinned textually.
     const src = readSource(path.join(__dirname, '../src/main/artifacts/project-file-discovery.ts'));
     const block = src.match(/const SKIP_DIRS = new Set\(\[([\s\S]*?)\]\)/);
     expect(block, 'SKIP_DIRS not found in project-file-discovery.ts').toBeTruthy();
@@ -285,31 +270,14 @@ describe('project watcher lifecycle', () => {
   let events: ExternalChangeEvent[];
   let probes: ExternalChangeEvent[];
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  // Used ONLY before a negative assertion ("nothing arrived"), and only after a
-  // positive signal has proved the watcher is delivering: awaitWriteFinish
-  // stability is 500ms, so this is the window in which an unwanted event would
-  // have shown up. Never used to wait FOR an event — see untilLive / seen.
+  // Only before a negative assertion, after a positive signal proved delivery: awaitWriteFinish is
+  // 500ms, so this is the window for an unwanted event. Never used to wait FOR one.
   const settle = () => wait(1200);
 
-  // WHY signals instead of fixed sleeps (2026-09-18): this block failed on macOS
-  // CI only, a different case each run — `expected [] to include 'src/app.ts'`,
-  // `expected 0 to be greater than 0`, `expected ['add'] to include 'edit'` —
-  // while Linux and Windows passed. Two separate causes, both timing:
-  //  1. On macOS a DIRECTORY watch is not live when chokidar says 'ready'. Node's
-  //     fs.watch goes through libuv's FSEvents backend, whose uv__fsevents_init
-  //     only SIGNALS a CoreFoundation thread and returns; that thread later
-  //     destroys the process's one FSEventStream and recreates it with the new
-  //     path list, starting at kFSEventStreamEventIdSinceNow (libuv
-  //     src/unix/fsevents.c). A write that lands before the new stream exists is
-  //     never reported — no wait, however long, sees it. inotify (Linux) and
-  //     ReadDirectoryChangesW (Windows) are armed synchronously, hence mac-only.
-  //  2. Every event passes chokidar's awaitWriteFinish (500ms stable + 100ms
-  //     polls on stat), so the delay to emit is load-dependent, and 1200ms was a
-  //     guess. When the 'add' of a.ts had not finished stabilising before the
-  //     second write, chokidar folded that write into the pending add
-  //     (`_pendingWrites` → lastChange) and no 'edit' ever came: `['add']`.
-  // So each case first proves the watch is delivering (untilLive), then waits
-  // for the event it is about (seen). Neither changes what is asserted.
+  // Signals, not sleeps: (1) on macOS a directory watch is not live at chokidar's 'ready' (FSEvents
+  // restarts its stream on another thread and earlier writes are never reported); (2) awaitWriteFinish
+  // delay depends on load, and a second write before the 'add' settles is folded into it, so no 'edit'
+  // comes. Each case first proves delivery (untilLive), then waits for its event (seen).
   const PROBE = /(^|\/)watch-probe-\d+\.txt$/;
   const record = (evt: ExternalChangeEvent) =>
     (PROBE.test(evt.artifactId ?? '') ? probes : events).push(evt);
@@ -538,10 +506,8 @@ describe('project watcher lifecycle', () => {
       if (starting) { await seen(() => expect(startFinished).toBe(true)); await starting; }
       await untilLive(late);
       await settle(); // late directory is live; settle for unwanted startup adds
-      // WHY: ignoreInitial suppresses discovery ADDs, not native CHANGE events.
-      // macOS can deliver an edit during setup; suppressing it in production
-      // would hide a real concurrent edit. The ready assertion above and this
-      // add-only assertion pin the startup-discovery regression precisely.
+      // ignoreInitial suppresses discovery ADDs, not native CHANGE events, which macOS can deliver during
+      // setup; suppressing those would hide a real concurrent edit. So only adds are asserted.
       if (phase === 'startup') expect(events.filter((event) => event.kind === 'add')).toEqual([]);
       else await seen(() => expect(events.some((event) => event.kind === 'add' && event.artifactId === 'populated-parent/late/startup.txt')).toBe(true));
       expect(removals).not.toContain(path.resolve(early));
@@ -622,10 +588,7 @@ describe('project watcher lifecycle', () => {
   });
 
   it('re-subscribing inside the grace reuses the watcher instead of rebuilding it', async () => {
-    // THE tab-thrash fix: Files → Conversations → Files unsubscribes and
-    // resubscribes, and a rebuild would re-walk the whole project tree on the
-    // main thread. Inverting parkEntry back to an immediate close makes the
-    // count 4 and this test red.
+    // Files → Conversations → Files resubscribes, and a rebuild re-walks the whole tree on the main thread.
     __setWatchGraceMsForTest(10_000);
     const before = __watchersStartedForTest();
     await watchProject(root, 1);
@@ -651,12 +614,8 @@ describe('project watcher lifecycle', () => {
   });
 
   it('still watches a project root that is ITSELF a git repo', async () => {
-    // The failure this guards is silent and total: the nested-repo rule applied
-    // to the root would ignore the root, chokidar would watch nothing, and the
-    // only symptom is that the file list quietly stops noticing outside edits.
-    // Most real projects ARE repos, so this is the common case, not an edge one.
-    // (A root the watcher ignores never delivers the probe either, so untilLive
-    // fails by name in that case — the guard is intact.)
+    // The nested-repo rule applied to the root would watch nothing, silently, and most projects are repos.
+    // (untilLive fails by name in that case.)
     await fs.promises.mkdir(path.join(root, '.git'), { recursive: true });
     await fs.promises.mkdir(path.join(root, 'src'), { recursive: true });
     await watchProject(root, 1);
@@ -692,11 +651,8 @@ describe('project watcher lifecycle', () => {
   });
 
   it('leaving mid-walk and coming back does not abandon the walk in flight', async () => {
-    // The worst version of the reported symptom: click away DURING the initial
-    // scan and back again. The entry exists but has no watcher yet, and treating
-    // "no watcher" as "nothing to keep" would throw the half-finished walk away
-    // and start a second one — the restart this whole change removes. No timing
-    // here: watchProject registers its entry synchronously, before it awaits.
+    // Click away during the initial scan and back: the entry has no watcher yet but must not be dropped
+    // and restarted. No timing: watchProject registers synchronously.
     __setWatchGraceMsForTest(10_000);
     const before = __watchersStartedForTest();
     const first = watchProject(root, 1);   // deliberately NOT awaited
@@ -710,10 +666,8 @@ describe('project watcher lifecycle', () => {
   });
 
   it('does not watch inside a NESTED git repo, but does watch its siblings', async () => {
-    // youcoded-dev holds 43 worktrees and several clones: 9,583 directories
-    // within the depth cap, 4 s to chokidar-ready with 300 ms+ event-loop
-    // freezes. Discovery already stops at a nested .git, so those files are
-    // never listed — watching them was pure cost.
+    // Discovery stops at a nested .git, so watching those trees is pure cost (huge worktree folders freeze
+    // the event loop).
     const nested = path.join(root, 'vendored');
     await fs.promises.mkdir(path.join(nested, 'src'), { recursive: true });
     await fs.promises.writeFile(path.join(nested, '.git'), 'gitdir: /elsewhere'); // worktree form
@@ -732,8 +686,7 @@ describe('project watcher lifecycle', () => {
     expect(events.map((e) => e.artifactId)).not.toContain('clone/inside.ts');
   });
 
-  // 2026-09-16 C8: an event names the windows subscribed to its root, so the
-  // sink sends it to those and not to every window in the app.
+  // An event goes only to the windows subscribed to its root.
   it('hands the sink the subscriber ids of the changed root only', async () => {
     const delivered: number[][] = [];
     initProjectWatchers((evt, subscriberIds) => { record(evt); delivered.push(subscriberIds); });
@@ -753,7 +706,7 @@ describe('project watcher lifecycle', () => {
   });
 });
 
-// 2026-09-16 C8: own-write markers under no watcher used to stay forever.
+// Own-write markers under no watcher must expire.
 describe('own-write markers expire', () => {
   afterEach(() => { vi.useRealTimers(); __resetProjectWatchersForTest(); });
 
@@ -768,8 +721,7 @@ describe('own-write markers expire', () => {
   });
 });
 
-// 2026-09-16 C9: the seeded Home project is watched two levels deep, every
-// other root at the discovery depth.
+// The seeded Home project is watched two levels deep, other roots at discovery depth.
 describe('watchDepthFor', () => {
   it('is shallow for the home folder itself and full depth for a project inside it', () => {
     const home = path.join(os.tmpdir(), 'ycd-home');

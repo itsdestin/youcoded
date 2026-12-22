@@ -1,7 +1,5 @@
-// The dev window's name on the welcome screen (dev windows only: run-dev.sh --label → preload's devLabel, which is
-// null in the built app). The status bar already names a dev window, but it only appears once a session is open —
-// with several dev windows up and no session (page or settings work), they could not be told apart (Destin, 2026-10-08).
-import React from 'react';
+// The dev window's name on the welcome screen (null in the built app), since the
+// status bar only names it once a session is open.
 
 export function DevWindowLabel() {
   const label = window.claude?.devLabel;

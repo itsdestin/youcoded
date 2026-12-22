@@ -230,8 +230,10 @@ export const SCENARIOS = {
     c.note('project reopened: mode the screen was told', c.b.pushes.filter((p) => p.type === 'agy:side-update' && p.payload?.sessionId === again.id).map((p) => p.payload?.config?.mode ?? p.payload?.update?.config?.mode).filter(Boolean));
     return again;
   },
-  /** The owner's case (2026-12-18): a chat in Default is switched to Auto while its first card waits. Does the rest of THAT turn still
-   *  ask? Then the same request again, in a turn that starts in Auto. */
+  /**
+   * Switch a Default chat to Auto while its first card waits: does the rest of that turn still ask?
+   * Then repeat in a turn that starts in Auto.
+   */
   async autoMidTurn(c) {
     const elsewhere = path.join(path.dirname(c.cwd), 'elsewhere');
     fs.mkdirSync(elsewhere, { recursive: true }); fs.writeFileSync(path.join(elsewhere, 'README.md'), '# Elsewhere\n\nline three\n');

@@ -2,7 +2,6 @@
 // Card #267 task 6: a finished make_picture call is drawn BY THE BUBBLE (a picture box inside the reply), not as a tool card in the step list —
 // the same pull-out the deliverables card gets. A call that is still running, or whose result is not recognised, keeps its ordinary card.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

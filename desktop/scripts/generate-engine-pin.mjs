@@ -1,45 +1,16 @@
 #!/usr/bin/env node
-// Regenerates the ENGINE_ASSETS table (and the ARG_ALIASES table) for
-// src/main/engine/engine-pin.ts from upstream, so a pin bump is a paste rather
-// than a transcription. Usage:
-//   node scripts/generate-engine-pin.mjs b10665 [--binary <path/to/llama-server>]
-// Paste the printed rows into engine-pin.ts, bump ENGINE_VERSION, and re-run
-// the test-engine/ probes (engine-dependencies.md). binaryRelPath is computed
-// per archive family below — you should NOT need to hand-edit it, but the
-// test-engine probes + acquisition's post-unpack existence check will catch it
-// if a family's layout ever shifts.
-//
-// Three tables come from three DIFFERENT upstream sources, which is why this
-// script talks to more than the release API:
-//   1. asset name + sha256  — the GitHub release API (assets carry a `digest`).
-//   2. ROCm gfx targets     — .github/workflows/release.yml AT THE TAG, whose
-//      `gpu_targets:` matrix entry is the literal list the build was compiled
-//      for. Nothing in the release API reports it, and guessing it wrong means
-//      the app offers a ROCm switch to a chip whose kernels are not in the
-//      archive — a "failed to load kernel image" crash at first token.
-//   3. CLI alias table      — the pinned binary's own `--help`, so short (`-c`),
-//      long (`--ctx-size`) and env (`LLAMA_ARG_CTX_SIZE`) spellings of one
-//      option can be collapsed to one canonical long name.
-//
-// WHY every heavy step lives behind main(): the pure parsers below are imported
-// by tests/generate-engine-pin.test.ts. A top-level `await fetch(...)` (what
-// this file used to have) would fire on import and make the test hit the
-// network, so the fetching is all inside main() and main() only runs when the
-// file is executed directly.
+// Regenerates ENGINE_ASSETS and ARG_ALIASES for src/main/engine/engine-pin.ts from upstream:
+//   node scripts/generate-engine-pin.mjs <tag> [--binary <path/to/llama-server>]
+// Paste the rows, bump ENGINE_VERSION, re-run the test-engine/ probes.
+// Sources: the release API (names, sha256), release.yml at the tag (ROCm targets), --help (aliases).
+// Fetching stays inside main() so tests can import the parsers.
 import { execFile } from 'child_process';
 import { pathToFileURL } from 'url';
 import { promisify } from 'util';
 
 const execFileAsync = promisify(execFile);
 
-// Only the variants YouCoded ships (spec §3.1): Vulkan default on win/linux,
-// CPU fallback, Metal-by-default macOS builds, CUDA opt-in (Windows only —
-// upstream publishes no Linux CUDA asset), ROCm opt-in on AMD (both platforms).
-// `runtimeSuffix` is the SEPARATE archive that must be unpacked alongside the
-// engine for that backend to boot: the Windows CUDA zips ship ggml-cuda.dll but
-// not the CUDA runtime, so a machine without the toolkit on PATH cannot start
-// them. The ROCm zip needs no such row — upstream bundles amdhip64_7.dll inside
-// it. Note the cudart archive is NOT tagged, so its name is not templated.
+// `runtimeSuffix` is a separate archive the backend needs to boot (Windows CUDA runtime).
 const WANTED = [
   { platform: 'win32',  arch: 'x64',   backend: 'vulkan', suffix: 'bin-win-vulkan-x64.zip' },
   { platform: 'win32',  arch: 'x64',   backend: 'cpu',    suffix: 'bin-win-cpu-x64.zip' },
@@ -55,19 +26,12 @@ const WANTED = [
   { platform: 'linux',  arch: 'arm64', backend: 'cpu',    suffix: 'bin-ubuntu-arm64.tar.gz' },
 ];
 
-// Empirically (b9992, re-confirmed b10665): Windows .zip archives are flat
-// (llama-server.exe at the root — upstream's release job injects the whole CPU
-// toolset into every win backend zip); macOS/Linux .tar.gz archives nest under
-// a single `llama-<tag>/` dir. The tar path is version-dependent, so it must be
-// templated with the tag.
+// Windows zips are flat; tar.gz archives nest under llama-<tag>/.
 export function binaryRelPathFor(suffix, tag) {
   return suffix.endsWith('.zip') ? 'llama-server.exe' : `llama-${tag}/llama-server`;
 }
 
-/** The AMD compute targets each ROCm build was compiled for, read out of the
- *  release workflow at the tag: { 'windows-rocm': ['gfx1010', …], … }.
- *  Parsed by walking top-level job names (2-space indent) so a `gpu_targets:`
- *  line is attributed to the job it sits under. */
+/** ROCm compute targets per build, read from the release workflow's job blocks. */
 export function parseGfxTargets(workflowYaml) {
   const out = {};
   let job = null;
@@ -80,13 +44,7 @@ export function parseGfxTargets(workflowYaml) {
   return out;
 }
 
-// One option's spellings, as `--help` prints them:
-//   -ngl,  --gpu-layers, --n-gpu-layers N   max. number of layers to store …
-//                                           (env: LLAMA_ARG_N_GPU_LAYERS)
-// Flags are comma-separated and the LAST one carries no comma, which is the
-// only reliable end marker: the value placeholder that usually follows (`N`,
-// `PATH`, `{none,linear,yarn}`) is not always present, and the description can
-// itself start with a dash.
+// The LAST flag has no comma: the only reliable end of an option's spellings.
 function parseHelpOptions(helpText) {
   const opts = [];
   let cur = null;
@@ -113,14 +71,10 @@ function parseHelpOptions(helpText) {
   return opts;
 }
 
-/** llama-server prints a boolean option's ON and OFF spellings on ONE line, in
- *  that order: `-kvo, --kv-offload, -nkvo, --no-kv-offload`. Splitting them by
- *  "starts with no-" is not enough, because the OFF SHORT does not (`-nkvo`,
- *  `-nocb`, `-ndio`, `-nr`). What IS reliable is that the OFF spellings are the
- *  trailing run: scan from the end, take everything until a long that is not a
- *  `--no-…` — the shorts swept up on the way are the negated ones.
- *  An option whose ONLY long is a `--no-…` (`--no-host`) is not a pair at all;
- *  it is returned whole, as its own positive. */
+/**
+ * An on/off pair prints on one line, and the OFF short lacks "no-" (-nkvo). OFF spellings are the
+ * trailing run, so scan from the end. An option with only a --no- long is returned whole.
+ */
 function splitNegations(flags) {
   let i = flags.length;
   while (i > 0) {
@@ -132,20 +86,10 @@ function splitNegations(flags) {
   return positive.some((f) => f.startsWith('--')) ? { positive, negative: flags.slice(i) } : { positive: flags, negative: [] };
 }
 
-/** Every alternate spelling of a llama-server option -> its one canonical long
- *  name, built from `--help`. Identity entries are omitted, so a consumer reads
- *  it as `ARG_ALIASES[key] ?? key`.
- *
- *  Canonical = the long form the option's env var is named after when there is
- *  one (`LLAMA_ARG_N_GPU_LAYERS` -> `n-gpu-layers`, `LLAMA_ARG_PERF` -> `perf`),
- *  else the last positive long. Picking "the last long" without splitting the
- *  negations off first would name every boolean pair after its OFF switch.
- *
- *  A negated spelling resolves to `no-<canonical>`, NOT to `<canonical>`.
- *  Collapsing the two would let a caller that normalises before writing turn a
- *  user's `--no-mmap` into `mmap = 1` — the exact opposite of what they asked
- *  for. A denylist that wants to catch both spellings strips the `no-` itself;
- *  silently inverting a flag is not recoverable. */
+/**
+ * Alternate spelling -> canonical long name (identity omitted). Negations resolve to
+ * `no-<canonical>`, never `<canonical>`: collapsing them would silently invert a user's flag.
+ */
 export function parseArgAliases(helpText) {
   const table = {};
   for (const opt of parseHelpOptions(helpText)) {
@@ -234,11 +178,7 @@ async function main() {
   const args = process.argv.slice(2);
   const binaryIdx = args.indexOf('--binary');
   const binary = binaryIdx >= 0 ? args[binaryIdx + 1] : null;
-  // Drop --binary AND its value before looking for the tag, or a path argument
-  // gets mistaken for the release tag and every asset lookup misses. The
-  // binaryIdx >= 0 guard is load-bearing: without --binary, binaryIdx is -1 and
-  // the test collapses to `i !== 0`, which throws the TAG away and makes the
-  // documented tag-only invocation exit with a usage error.
+  // Drop --binary and its value first. The >= 0 guard matters: without it the tag itself is dropped.
   const positional = args.filter((a, i) => !a.startsWith('--') && !(binaryIdx >= 0 && i === binaryIdx + 1));
   const tag = positional[0];
   if (!tag || (binaryIdx >= 0 && !binary)) {

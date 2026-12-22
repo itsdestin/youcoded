@@ -7,18 +7,8 @@ interface Props {
 }
 
 /**
- * StatusBar chip showing an at-a-glance count of open tasks (running + pending).
- * Hidden entirely when both counts are 0 — matches the announcement-pill pattern.
- * Clicking opens the OpenTasksPopup (parent owns the popup state).
- *
- * Visual: "Tasks ●1 ◐ 2 ○" — every word and number in the chip's normal text colour; the running
- * count carries the green status dot the session list's Working uses.
- *
- * WHY no coloured numbers (Open tasks rework, 2026-10-13; the status-colour sweep's rule,
- * small-fixes-3#SF3-10): the guide keeps status hues out of words and numbers, and these were
- * hand-typed hex blue and amber. The state is the small dot before the number (RowStatus — the
- * status bar's usage and context numbers do the same). "Tasks", not "TASKS": sentence case
- * (only the mode badges stay in capitals).
+ * StatusBar chip counting open tasks; hidden when both are 0. State shows as a dot
+ * (RowStatus), never a coloured word or number.
  */
 export default function OpenTasksChip({ running, pending, onOpen }: Props) {
   const total = running + pending;

@@ -1,33 +1,17 @@
-// "Commands that never ask": a built-in list of read-only shell commands the native
-// assistant may run without a permission card in Ask first and Auto-edit
-// (Destin's decision 2026-10-31, security audit follow-up).
+// "Commands that never ask": read-only shell commands the native assistant may run without a card in Ask first and
+// Auto-edit. In shared/ so the engine (subject-glob.ts) and the Settings list are one definition.
 //
-// WHY this is its own module in shared/: the engine (subject-glob.ts ruleMatches)
-// decides with it, and Settings lists it in plain words — one definition, so the
-// page can never promise something the engine does not do.
-//
-// DESIGN — an ALLOWLIST at every level, never a blocklist. Every published bypass
-// of such lists (Claude Code CVE-2025-66032, Cursor CVE-2025-54131/-62354, Roo Code
-// CVE-2025-65946, Gemini CLI's first-token bug, Trail of Bits' argument-injection
-// findings) was a flag, a spelling or a parsing difference nobody had listed. So:
-//   1. The WHOLE command must lex as plain words (lexer below). Anything the shell
-//      would treat specially — $ ` \ ! * ? { } ( ) < > & # newline, tabs, control
-//      characters, non-ASCII outside quotes — makes the whole line "not read-only".
-//      With no expansion at all, the words we judge ARE the words the program gets;
-//      there is no parsing difference left to exploit.
-//   2. Each command word must be on the table below, as a bare name (no path, so
-//      ./ls or /tmp/ls never qualify).
-//   3. Each flag must be on that command's own list, spelled in full (no
-//      abbreviations: git and GNU tools accept `--upl` for `--upload-pack`). An
-//      unknown flag means "ask".
-// Chaining with ; && || | is accepted only when EVERY part passes alone (read-only
-// stages cannot combine into something that writes). A single & , |& , newlines and
-// all redirects except to /dev/null or 2>&1 are refused.
-//
-// WHAT it is NOT: a sandbox. It cannot know what a file contains or what a user's
-// own shell config does. The engine adds two checks it cannot do here (the secret
-// path floor, and — for git — a look at the repo's own settings), see
-// main/harness/tools/readonly-guard.ts.
+// An ALLOWLIST at every level, never a blocklist: published bypasses of such lists are a flag, spelling or parsing
+// difference nobody listed. So:
+//   1. The WHOLE command must lex as plain words. Anything the shell treats specially ($ ` \ ! * ? { } ( ) < > & #,
+//      newline, control characters, unquoted non-ASCII) makes the line "not read-only", so the words judged are the words
+//      the program gets.
+//   2. Each command word must be on the table, as a bare name.
+//   3. Each flag must be on that command's list, spelled in full (tools accept `--upl` for `--upload-pack`).
+// ; && || | are accepted only when EVERY part passes alone. A single &, |&, newlines and redirects other than /dev/null
+// or 2>&1 are refused.
+// NOT a sandbox. The engine adds the secret path floor and, for git, a look at the repo's settings
+// (main/harness/tools/readonly-guard.ts).
 
 import { spend, withinLimit, type Allowance } from './work-limit';
 
@@ -40,11 +24,9 @@ export interface ReadOnlyVerdict {
   words: string[];
   /** Some part walks the folder it is given with no folder named: judged from the shell's own folder too. */
   readsFromCwd: boolean;
-  /** Some part reads the CONTENTS of whole folders (grep -r, rg, diff -r, git grep --no-index): a folder that
-   *  contains the credential folders (home, /) must ask, even though no credential file is named. */
+  /** Some part reads the CONTENTS of whole folders (grep -r, rg, diff -r): one containing the credential folders must ask. */
   readsFolders: boolean;
-  /** Q-4: the unquoted wildcard words (`*.ts`, `src/?.js`) in the line, only ever on a command from GLOB_COMMANDS. The
-   *  caller expands them against the real folder and judges every file they turn into (readonly-guard.ts). */
+  /** Unquoted wildcard words, only on GLOB_COMMANDS; readonly-guard.ts expands them and judges every file. */
   globs: string[];
 }
 
@@ -58,9 +40,8 @@ type Segment = string[] & { globs?: Set<number> };
 // Characters that may appear in an UNQUOTED word. `~` only as a first character
 // (checked below); `[`/`]` only as the whole word (the `test` brackets).
 const PLAIN_CHAR = /[A-Za-z0-9_.\/:=,@%+^-]/;
-// Q-4: the only spelling of a wildcard word accepted. It starts with a letter, digit, `_`, `*` or `?` — never `-` (an option),
-// `.` (hidden files and `..`), `/` or `~` — and every `/`-separated piece must be non-empty and not start with `.`, so a
-// wildcard can never reach dot-folders such as .ssh, .aws or .git. No brackets, braces or `!` (character classes, lists).
+// The only accepted spelling of a wildcard word: never starting with `-`, `.`, `/` or `~`, and no `/` piece starting with
+// `.`, so it cannot reach dot-folders such as .ssh or .git. No brackets, braces or `!`.
 const GLOB_WORD = /^[A-Za-z0-9_*?][A-Za-z0-9_.\/:=,@%+^*?-]*$/;
 // The only redirects accepted: throw output away, or merge errors into the output.
 const SAFE_REDIRECT = /^(?:2>&1|>\/dev\/null|2>\/dev\/null|1>\/dev\/null)(?=[\s;|&]|$)/;
@@ -143,8 +124,7 @@ function lex(command: string): Segment[] | null {
         if (!(loneStart || loneEnd)) return null;
         word += ch; started = true; i++; continue;
       }
-      // Q-4: an UNQUOTED * or ? is a wildcard. Accepted only in the narrow spelling GLOB_WORD allows, and only later
-      // on a command from GLOB_COMMANDS; everywhere else it still means "not read-only".
+      // An unquoted * or ? is accepted only as GLOB_WORD spells it, and only for GLOB_COMMANDS.
       if (ch === '*' || ch === '?') { hasGlob = true; word += ch; started = true; i++; continue; }
       if (!PLAIN_CHAR.test(ch)) return null;
       word += ch; started = true; i++;
@@ -181,9 +161,8 @@ function quotedBodyIsPlain(body: string, double: boolean): boolean {
 
 // ── flag tables ─────────────────────────────────────────────────────────────
 
-/** How a long option takes its value: none, required (`--x=v` or `--x v`), optional (`--x` or `--x=v`), or
- *  equals-only (`--x=v` and nothing else). Git's tables use 'e' only: red team 2026-10-31 showed that guessing whether git
- *  swallows the NEXT word lets a hidden flag or a branch name slip past. */
+/** How a long option takes its value: none, required, optional, or equals-only. Git's tables use 'e' only: guessing whether
+ *  git swallows the NEXT word lets a hidden flag or branch name through. */
 type Arity = 'n' | 'r' | 'o' | 'e';
 
 interface Spec {
@@ -366,10 +345,8 @@ const GREP: Spec = {
 };
 SPECS.grep = GREP; SPECS.egrep = GREP; SPECS.fgrep = GREP;
 
-// WHY ripgrep's --pre/--pre-glob/--hostname-bin/-z/--search-zip are absent: they RUN a program (Claude Code
-// CVE-2025-66032, Trail of Bits 2025-10-22, Codex's own list); the long spelling must be exact, so --pr is refused too.
-// WHY each omission: --pre/--pre-glob RUN a program on every file; --hostname-bin runs one; -z/--search-zip call
-// decompressors; --no-config would be harmless but unlisted. -f/--file reads a pattern file (fine) — kept.
+// WHY each rg omission: --pre/--pre-glob RUN a program on every file; --hostname-bin runs one; -z/--search-zip call
+// decompressors. -f/--file (a pattern file) is fine.
 SPECS.rg = {
   // WHY no -L/--follow on rg: it follows links found inside the folders it searches (see grep above).
   short: 'iSswxvFnNHIcloqauUhbPV0',
@@ -412,13 +389,11 @@ function findMatches(args: string[]): boolean {
 }
 
 // ── sed: only the "print these lines" idiom ─────────────────────────────────
-// WHY not general sed: the `w` command writes files, `e` runs programs, -i edits in place (Claude Code CVE-2025-66032
-// used the `e` flag). Codex allows exactly this idiom; so do we.
+// General sed can write files (`w`), run programs (`e`) and edit in place (-i).
 const SED_PRINT = /^(?:\d+(?:,\d+)?|\$)p$/;
 // ── test / [ ───────────────────────────────────────────────────────────────
-// WHY not free text (red team 2026-10-31): `test -v 'a[$(cmd)]'` and numeric comparisons evaluate their operand as
-// arithmetic, which RUNS a command substitution hidden in a quoted word. So only file tests and plain words are
-// accepted: operands may hold nothing but plain characters, and -v, -R, -o, -a and the number comparisons are out.
+// Not free text: `test -v 'a[$(cmd)]'` and numeric comparisons evaluate the operand as arithmetic, which RUNS a hidden
+// substitution. Only file tests and plain operands; -v, -R, -o, -a and number comparisons are out.
 const TEST_OK_OPERAND = /^[A-Za-z0-9_.\/:=,@%+^~-]*$/;
 const TEST_REFUSED = new Set(['-v', '-R', '-o', '-a', '-eq', '-ne', '-lt', '-le', '-gt', '-ge', '-nt', '-ot', '-ef', '(', ')', '!', '[', ']', '\\(', '\\)']);
 function testMatches(args: string[]): boolean {
@@ -440,18 +415,14 @@ function printfMatches(args: string[]): boolean {
 }
 
 // ── `X --version` and friends ───────────────────────────────────────────────
-// WHY this short list: go, cargo, rustc, yarn, pnpm, npx, node and npm are left out. Version managers (Go's own
-// toolchain switching, rustup, corepack, Volta, mise) can DOWNLOAD and run a different toolchain when asked for a
-// version inside a project that names one (red team 2026-10-31 confirmed it for `go version`).
+// go, cargo, rustc, yarn, pnpm, npx, node and npm are left out: version managers can DOWNLOAD and run another toolchain
+// when asked for a version inside a project that names one.
 const VERSION_TOOLS = new Set(['python', 'python3', 'pip', 'pip3', 'git', 'gh', 'docker', 'gcc', 'make', 'cmake', 'ruby', 'java']);
 
 // ── git ─────────────────────────────────────────────────────────────────────
-// WHY per-subcommand tables: git has hundreds of flags and a lot of them run programs (--ext-diff, --textconv,
-// --exec, --paginate, -O/--open-files-in-pager, --upload-pack, -c core.pager=…) or write files (--output).
-// Codex blocks those by name; git accepts any unambiguous abbreviation of a long option, so a name-blocklist can be
-// walked around (`--upload-pa`, Claude Code CVE-2025-66032). Here only the listed spellings pass.
-// Not accepted at all: global options other than --no-pager/--no-optional-locks (-c, -C, --git-dir, --work-tree,
-// --exec-path, --config-env), and every subcommand not named below.
+// Per-subcommand tables: many git flags run programs or write files, and git accepts abbreviated long options, so a
+// name blocklist can be walked around. Only the listed spellings pass. No global options but --no-pager and
+// --no-optional-locks, and no unlisted subcommand.
 
 const GIT_DIFF_LONG = {
   ...L('stat shortstat numstat name-only name-status patch no-patch summary no-color cached staged raw check exit-code quiet ' +
@@ -470,9 +441,8 @@ const GIT_LOG_LONG = {
   ...L('decorate branches tags remotes pretty no-walk', 'o'),
   ...L('date format author committer grep since until after before max-count skip min-parents max-parents', 'e'),
 };
-// WHY these are absent everywhere below: output (writes a file), ext-diff and textconv (run programs), show-signature
-// (runs gpg), exec, paginate, open-files-in-pager, no-index is left out of diff on purpose to keep it to repo content.
-const noDash = (p: string[]) => p.every((w) => !w.startsWith('-'));
+// Absent everywhere below: output, ext-diff, textconv, show-signature, exec, paginate, open-files-in-pager; no-index is
+// left out of diff to keep it to repo content.
 
 const GIT_SUB: Record<string, Spec> = {
   status: { short: 'sbvz', long: { ...L('short branch verbose null show-stash no-renames ahead-behind no-ahead-behind'), ...L('porcelain untracked-files ignored', 'o') } },
@@ -575,10 +545,8 @@ function programName(word: string): string | null {
   return /^[A-Za-z0-9_\[.-]+$/.test(word) && !word.includes('/') ? word : null;
 }
 
-// Q-4: the timing helpers Claude Code also looks through. Each is stripped ONLY in the exact spelling below, then the real
-// command is judged on its own; any other option on a helper (`timeout --signal`, `timeout -k`, `nice -n -5`, `stdbuf`
-// with an unknown mode, `time -o file`) means "not read-only". The helpers run the next word as a program, so they are
-// never on the command table themselves — a bare `timeout 5 sleep 100` or `nohup sh` stays a question.
+// Timing helpers, stripped ONLY in the exact spelling below, then the real command is judged. They run their next word, so
+// they are never on the command table: `nohup sh` stays a question.
 const WRAPPERS = new Set(['timeout', 'time', 'nice', 'nohup', 'stdbuf']);
 const MAX_WRAPPER_DEPTH = 3;
 const TIMEOUT_DURATION = /^\d{1,5}(\.\d{1,3})?[smhd]?$/;
@@ -616,12 +584,9 @@ function stripWrappers(words: string[]): string[] | null {
   return null;
 }
 
-// Q-4: the commands that may be given an unquoted wildcard. Only commands that LOOK, where nothing a wildcard could hand
-// them changes what they do: no command that writes its last file argument (uniq, sort -o, cp), takes a program (find
-// -exec, xargs, sed e), or whose options can name a command (git, sort, sed, find are deliberately absent). Options a
-// wildcard might expand into (a file named `-o`) are caught when the wildcard is expanded (readonly-guard.ts refuses
-// any match that starts with `-`), so this list only needs every option the command ACCEPTS to be harmless — it
-// is the same flag tables above, which already leave out everything that writes or runs.
+// Commands that may take an unquoted wildcard: only ones that LOOK. None that writes its last argument (uniq, cp), runs a
+// program or has options naming one (git, sed, find, sort). A match starting with `-` is refused at expansion
+// (readonly-guard.ts).
 const GLOB_COMMANDS = new Set([
   'ls', 'cat', 'tac', 'head', 'tail', 'wc', 'stat', 'file', 'du', 'tree',
   'grep', 'egrep', 'fgrep', 'rg', 'diff', 'nl', 'strings', 'od', 'hexdump',
@@ -631,8 +596,7 @@ const GLOB_COMMANDS = new Set([
 function segmentIsReadOnly(rawWords: string[]): { ok: boolean; git: boolean; folders: boolean; cwd: boolean } {
   const words = stripWrappers(rawWords);
   if (words === null) return { ok: false, git: false, folders: false, cwd: false };
-  // A wildcard is accepted only on GLOB_COMMANDS, and never as the command word itself. Indexes are of the original
-  // segment, so the check lives in readOnlyVerdict's loop (it knows which positions were wildcards) — here we only judge.
+  // Which positions were wildcards is checked in readOnlyVerdict's loop; this only judges.
   const r = segmentCheck(words);
   const walks = r.ok && readsFolderContents(words);
   // WHY every git command counts: `git diff ~ ../x` outside a repo silently becomes a folder-to-folder compare.

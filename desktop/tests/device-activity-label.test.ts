@@ -1,7 +1,4 @@
-// desktop/tests/device-activity-label.test.ts
-// Pins the exact wording bands of the pure device-row recency helper
-// (2026-07-17 sync-menu-recency spec/plan Task 4). Wording is a UI contract —
-// these strings render verbatim in the "Your devices" list.
+// Wording bands of the device-row recency helper; the strings render verbatim in "Your devices".
 import { describe, it, expect } from 'vitest';
 import { deviceActivityLabel, relativeMs } from '../src/renderer/components/device-activity-label';
 

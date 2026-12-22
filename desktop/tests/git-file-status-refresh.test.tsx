@@ -1,23 +1,12 @@
 // @vitest-environment jsdom
-// Pins what makes the git footer cheap: ONE git:file-status answer costs three
-// git subprocesses in main (status, diff --numstat, rev-list — git-service.ts),
-// and the hook used to re-ask on EVERY artifacts:changed for the project. While
-// Claude edits a project that is a burst of unrelated files, each one spawning
-// three processes for a footer line about a different file.
-//
-// Pinned here:
-//   1. a change to ANOTHER file does not re-ask
-//   2. a change to THIS file does, matched by relative path or by sidecar id
-//      (the watcher reports tracked files by id and discovered ones by path)
-//   3. git:changed still re-asks unconditionally — a commit or checkout
-//      anywhere changes the branch and staged state this footer shows
-//   4. bursts are debounced into one answer
-//   5. git:changed is answered IMMEDIATELY, not debounced — GitReviewView reads
-//      the same event with no delay and sits directly above this footer
-//   6. an ignore-rule file is never "another file" — it decides whether THIS
-//      file is untracked, which the footer's counts branch on
-//   7. switching files drops a pending refresh for the file that just closed
-import React from 'react';
+// Keeps the git footer cheap (one git:file-status costs three git subprocesses):
+//   1. another file's change does not re-ask
+//   2. this file's does, matched by relative path or sidecar id
+//   3. git:changed re-asks unconditionally (branch and staged state change)
+//   4. artifact bursts are debounced
+//   5. git:changed is answered IMMEDIATELY, as GitReviewView above the footer does
+//   6. an ignore-rule file is never "another file"
+//   7. switching files drops the pending refresh
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
 import { useGitFileStatus } from '../src/renderer/hooks/useGitFileStatus';
@@ -110,11 +99,8 @@ describe('useGitFileStatus refresh filter', () => {
   });
 
   it('answers a git:changed IMMEDIATELY — no debounce', async () => {
-    // Stage/Unstage/Commit/Discard broadcast git:changed synchronously, and
-    // GitReviewView — directly above this footer — re-reads it with no delay.
-    // Delaying only the footer shows two contradictory git states in one panel
-    // on the very click the user is watching. Asserted with NO timer advance:
-    // the listener must call through on the spot.
+    // GitReviewView re-reads git:changed with no delay, so a debounced footer would contradict it. No timer
+    // advance here.
     render(<Probe />);
     await waitFor(() => expect(fileStatus).toHaveBeenCalledTimes(1));
     gitListeners.forEach((fn) => fn());
@@ -162,11 +148,8 @@ describe('useGitFileStatus refresh filter', () => {
   });
 
   it('re-asks when the open file gains a new id, without blanking the footer', async () => {
-    // A file opened from a chat path is known by its path until the
-    // assistant's first write gives it a permanent id — and that write's
-    // announcement carries the NEW id, which this footer does not know yet. The
-    // drawer then follows the file to its new id; the footer must re-ask at
-    // that moment, and keep showing what it had meanwhile (same file).
+    // A file opened from a chat path gets a permanent id on the assistant's first write, announced under the
+    // NEW id: the footer re-asks then and keeps showing what it had.
     const { getByTestId, rerender } = render(<Probe artifactId={OPEN_REL} />);
     await waitFor(() => expect(getByTestId('branch').textContent).toBe('main'));
     fileStatus.mockResolvedValue({ ok: true, isRepo: true, branch: 'after-write', counts: null, hasHistory: true, staged: false, conflicted: false });

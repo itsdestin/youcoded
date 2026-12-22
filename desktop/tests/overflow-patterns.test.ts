@@ -1,4 +1,4 @@
-// Pinning tests for the overflow wording table, rate-limit exclusion, silent overflow and retry-after-ms (plan §4).
+// Pins the overflow wording table, rate-limit exclusion, silent overflow and retry-after-ms.
 import { describe, it, expect } from 'vitest';
 import { isOverflowWording, silentOverflowKind, OVERFLOW_PATTERNS, isCerebrasBodylessOverflow } from '../src/main/providers/overflow-patterns';
 import { isContextOverflow, SilentContextOverflow } from '../src/main/providers/context-overflow';

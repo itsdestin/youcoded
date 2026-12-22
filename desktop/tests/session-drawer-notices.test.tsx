@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Card #134 round 4 (part 1): the file pane's buttons say so when they fail, rendered through the REAL SessionDrawer in the real
-// ArtifactContext. Copy path, Open with the default app, Remove from list (toasts) and rename (the field stays open with
-// "Couldn't rename this file."). Each has a real-failure test and a no-false-alarm test.
-import React from 'react';
+// The file pane's buttons (copy path, open, remove, rename) say so when they fail, through the real
+// SessionDrawer and ArtifactContext, with no false alarm on success.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';

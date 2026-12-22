@@ -1,5 +1,5 @@
-// Pictures become PNG files off the engine's thread (card #378): the encoder must give back exactly the same picture, a failed
-// worker must fall back to the old route, and no new code may compress a picture on the engine.
+// Pictures become PNGs off the engine's thread: the encoder gives back the same picture, a failed
+// worker falls back to the old route, and no new code may compress on the engine.
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';

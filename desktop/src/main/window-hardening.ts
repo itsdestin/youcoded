@@ -1,4 +1,4 @@
-// One call that applies every per-window security rule to an app window, so main.ts (which has a line budget) stays small.
+// One call that applies every per-window security rule to an app window.
 //   - which permissions a page may ask for         (permission-policy.ts)
 //   - Office editor frames stay on their own origin (office/office-frame-guard.ts)
 //   - HTML preview / Pages frames cannot navigate themselves away (preview-frame-guard.ts)

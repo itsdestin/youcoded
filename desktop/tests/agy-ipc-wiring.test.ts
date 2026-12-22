@@ -109,7 +109,7 @@ describe('an Antigravity chat in the conversation list', () => {
   });
 });
 
-// WHY (2026-12-17): Antigravity chats are no longer copied between computers; only their record is kept, on this one.
+// Antigravity chats are not copied between computers; only their record is kept, on this one.
 describe('an Antigravity chat that stays on its own computer', () => {
   it('started through the first-use notice and cleared, keeps one named record and copies no conversation into the synced folder', async () => {
     vi.spyOn(AgyManager.prototype, 'notice').mockResolvedValue({ needed: true, plugin: true });
@@ -174,8 +174,8 @@ describe('a screen that opens an Antigravity chat later', () => {
   });
 });
 
-// WHY (2026-12-17): a reloaded or second window replays the fill through the preload (round-2 fault 1). Stop's ten-second wait closes the
-// open approval before the turn ends; a window opened in that wait must get the mode and must not get the closed card as open.
+// A reloaded or second window replays the fill through the preload: one opened while Stop waits must get
+// the mode and must not get the closed card as open.
 describe('a window opened while Stop waits for Antigravity', () => {
   it('replays the mode and a turn still working, and the approval Stop closed comes with its closing', async () => {
     const { publishers, call } = await openChat();

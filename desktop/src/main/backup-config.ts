@@ -1,23 +1,6 @@
-// backup-config.ts — the ONE owner of ~/.claude/toolkit-state/config.json (the file that holds the saved backup
-// destinations, `setup_completed`, and a few other settings).
-//
-// WHY one owner (backup fixes 2026-11-18, B-2): three code paths used to read and write this file on their own
-// (sync-state.ts, sync-service.ts, first-run.ts), each with its own idea of "damaged", and a damaged file could only be
-// left alone, never repaired. Everything now goes through here, so "damaged" has exactly one meaning and recovery has
-// exactly one implementation:
-//
-//   1. every successful write keeps a last-known-good copy beside the file (`config.json.good`), written the same
-//      safe way and only after the new content has been read back and parsed;
-//   2. a damaged file is restored from that copy automatically; the damaged one is moved aside under a dated name
-//      (never deleted) and a small note is left so the app can tell the person once;
-//   3. with no good copy, whatever can be read WITHOUT GUESSING is kept — only values that are complete in the text
-//      (a backup entry cut off halfway is dropped, never completed) — and the person is asked to check the list;
-//   4. with nothing readable, nothing is written and the caller is told the file is damaged; `startFresh` moves it aside
-//      when the person asks.
-//
-// "Empty" is a missing file, a zero-byte file or a blank one: the normal first run (unless a good copy exists, in
-// which case a blank file is what a crash mid-write leaves behind and the copy is restored). Anything else that
-// cannot be read or parsed as an object is damaged.
+// The ONE owner of ~/.claude/toolkit-state/config.json (backup destinations, `setup_completed`, other settings):
+// read and write it only through here, so "damaged" has one meaning and one recovery. A damaged file is restored or
+// salvaged without guessing, and the original is moved aside, never deleted.
 import fs from 'fs';
 import path from 'path';
 import { atomicWrite } from './atomic-write';
@@ -71,9 +54,8 @@ export class ConfigDamagedError extends Error {
 const goodPath = (file: string) => `${file}.good`;
 const notePath = (file: string) => `${file}.recovered.json`;
 
-// One read-modify-write (or repair) at a time per file, in this process. WHY: two repairs racing would both move the
-// "damaged" file aside, and the second would move the first one's freshly repaired file; two read-modify-writes would
-// lose one change. Across processes (a dev copy beside the installed app) the repair re-checks before it moves anything.
+// One read-modify-write or repair at a time per file: two repairs racing would move each other's repaired file aside.
+// Across processes (a dev copy beside the installed app) the repair re-checks before it moves anything.
 const queues = new Map<string, Promise<unknown>>();
 function queued<T>(file: string, job: () => Promise<T>): Promise<T> {
   const key = path.resolve(file);
@@ -105,9 +87,7 @@ async function moveAside(file: string): Promise<string> {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Salvage: read what is COMPLETE in a cut-off file, and nothing else.
-// ---------------------------------------------------------------------------
 
 const WS = /\s/;
 function skipWs(s: string, i: number): number { while (i < s.length && WS.test(s[i])) i++; return i; }
@@ -148,10 +128,8 @@ const parseAt = (s: string, i: number, end: number): { ok: true; value: any } | 
 const isBackupEntry = (v: any) => v && typeof v === 'object' && !Array.isArray(v) && typeof v.id === 'string' && typeof v.type === 'string';
 
 /**
- * Keep what can be read from a cut-off settings file. Only values that are COMPLETE in the text are kept, in order,
- * up to the first break; a backup entry cut off halfway is dropped, never completed. Needs at least one complete
- * backup entry, or a readable `setup_completed: true` (anything else is not worth keeping, and migrating from older
- * keys would be a guess).
+ * Keep the complete values of a cut-off settings file, up to the first break; a half backup entry is dropped.
+ * Needs one complete backup entry or a readable `setup_completed: true`, else null.
  */
 export function salvageConfigText(raw: string): { config: ConfigObject; backups: number } | null {
   let i = skipWs(raw, 0);
@@ -197,38 +175,25 @@ export function salvageConfigText(raw: string): { config: ConfigObject; backups:
     i = e;
   }
   const backups = Array.isArray(out.storage_backends) ? out.storage_backends.length : 0;
-  // WHY also "setup_completed was readable" (review F-F): a file cut off inside the list used to give up when no backup
-  // entry was complete, and an install whose setup flag WAS readable then looked brand new and re-ran the setup wizard.
-  // The flag is kept; the list is then honestly empty ("0 backups", and the person is asked to check), never guessed.
+  // A readable setup flag alone is worth keeping: without it the install looks new and re-runs the setup wizard.
   if (backups === 0 && out.setup_completed !== true) return null;
   if (!Array.isArray(out.storage_backends)) out.storage_backends = [];
   return { config: out, backups };
 }
 
-// ---------------------------------------------------------------------------
 // Read, repair, write
-// ---------------------------------------------------------------------------
 
 const countBackups = (c: ConfigObject) => (Array.isArray(c.storage_backends) ? c.storage_backends.length : 0);
 
-/** The text written to disk. WHY `storage_backends` LAST (review F-F): a cut-off file loses its tail, so the small values
- *  (`setup_completed`, the older flat keys) written first survive a cut that the long backup list does not. */
+/** `storage_backends` goes LAST: a cut-off file loses its tail, so the small values before it survive. */
 function serialize(config: ConfigObject): string {
   const { storage_backends, ...rest } = config;
   return JSON.stringify(storage_backends === undefined ? rest : { ...rest, storage_backends }, null, 2);
 }
 
 /**
- * Write `config` safely. THE INVARIANT (review F-D): at every instant the last-known-good copy holds either what the
- * live file holds or what the live file is ABOUT to hold (a change that was asked for and serialises fine) — never
- * something OLDER than the live file. So after a crash at any point, a later restore can bring back a change that was
- * made a moment late, but never a backup the person had already removed. That is why the copy is refreshed BEFORE the
- * live file is written; if the live write then fails or does not read back identically, the copy is put back to what it
- * was (a change reported as failed must not come back later).
- *
- * `explicit` = the person asked for this change (add / remove / pause / save). A silent write (a migration, the
- * setup flag) never replaces a copy that holds MORE backups than the new content (review F-A: a first-run-shaped file
- * must not overwrite a good copy that still holds the person's backups).
+ * The good copy is refreshed BEFORE the live file, so it is never older than it: a restore must not bring back a
+ * backup the person removed. `explicit` = the person asked; a silent write never replaces a copy holding MORE backups.
  */
 async function writeInner(file: string, config: ConfigObject, explicit: boolean): Promise<void> {
   const text = serialize(config);
@@ -325,9 +290,8 @@ async function repair(file: string, judged: Judged, reason: string): Promise<Bac
 
 async function readInner(file: string): Promise<BackupConfigRead> {
   const read = await readText(file);
-  // WHY a missing file with a good copy is restored too (review F-A): a stop between "damaged file moved aside" and
-  // "repaired file written" leaves exactly that, and reading it as a fresh first run would let the next harmless write
-  // replace the copy. A true first run has no good copy either, so "missing + good copy" is the restore case.
+  // Missing beside a good copy is restored: a stop between "moved aside" and "repaired" leaves exactly that, and a
+  // true first run has no good copy.
   if ('missing' in read) {
     const good = await readText(goodPath(file));
     if ('text' in good && classifyConfigText(good.text).kind === 'ok') return repair(file, { missing: true }, 'the file was missing');
@@ -364,9 +328,8 @@ export function updateBackupConfig<T = void>(file: string, mutate: (config: Conf
 }
 
 /**
- * "Start fresh": move an unreadable file aside (kept, dated) so the person can set up again. Refuses — answers null — when
- * the file is healthy, repairable (a good copy or readable content exists) or only failed to be REPAIRED (a full disk
- * is not a damaged file; review F-C). Returns the new name when it moved the file.
+ * "Start fresh": move an unreadable file aside and return its new name. Answers null when the file is healthy,
+ * repairable, or only failed to be SAVED (a full disk is not a damaged file).
  */
 export function startFreshBackupConfig(file: string): Promise<string | null> {
   return queued(file, async () => {

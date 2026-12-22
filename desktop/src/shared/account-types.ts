@@ -1,10 +1,5 @@
-// account-types.ts — request/response shapes of the YouCoded account channels (account:*).
-//
-// WHY (2026-09-30 one-core R3-2): the same shapes were typed inline in the window.claude
-// type and again inside main/marketplace-api-handlers.ts. The channel table's rows and the
-// window.claude members now read this file. The two API shapes are type-only imports from the
-// renderer's API client (the same precedent backend-contract.ts already follows for the social
-// cards): erased at build, nothing crosses the process boundary at runtime.
+// Request/response shapes of the YouCoded account channels (account:*), shared by the channel table and the window.claude type.
+// The renderer imports here are type-only, so nothing crosses the process boundary.
 import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
 import type { MarketplaceUser } from '../main/marketplace-auth-store';
 

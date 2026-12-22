@@ -1,18 +1,14 @@
-// A fake `agy acp`: replays a recorded session (tests/fixtures/agy-acp/*.jsonl, real traffic from agy 1.5.30, and
-// tests/fixtures/agy/*.jsonl, from 1.5.32; to replay one of those through the real client, host and translator use agy-replay.ts)
-// over stdio, so the client and translator are tested against what Antigravity actually said without running it.
+// A fake `agy acp` that replays recorded traffic (tests/fixtures/agy-acp, fixtures/agy) over stdio.
 //
 // Replay rules (deterministic, no timers):
-//  - walk the recording in order. An `in` entry (agent -> client) is written out as soon as the walk reaches it.
-//  - an `out` entry (client -> agent) is a gate: the walk waits until the client sends the matching message
-//    (same method for a request or notification, and the same option for set_config_option; same id for a response to
-//    an agent request, whether it is a permission ask or an elicitation).
-//  - a response's id is rewritten to the id the client actually used for the matching request.
+//  - an `in` entry (agent -> client) is written as soon as the walk reaches it.
+//  - an `out` entry is a gate: wait for the client's matching message (same method, and option for set_config_option;
+//    same id for a response to an agent request).
+//  - a response's id is rewritten to the id the client actually used.
 // Env: AGY_FAKE_STDERR=<n> writes n bytes to stderr at start; AGY_FAKE_ENV_DUMP=<file> dumps its environment; AGY_FAKE_LOG=<file> appends every line the client sent; AGY_FAKE_CRASH_AFTER=<n> exits(137) after writing n
-// `in` entries; AGY_FAKE_CONFIG=1 makes the fake answer session/set_config_option ITSELF (not from the recording), with agy's measured per-family level lists (see liveConfig below); AGY_FAKE_GRANDCHILD / AGY_FAKE_IGNORE_STDIN_END: see below; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
-// AGY_FAKE_REPLAY=1 (agy-replay.ts sets it): a request the recording has no place for is answered with an error that says so, instead of
-// waiting for ever; and a `fake/finish` notification is answered with `fake/finished {waitingFor}`, sent after everything replayed so far,
-// so a test knows the whole recording went through without a sleep. AGY_FAKE_STOP_BEFORE=<method>: end the recording at that client request.
+// `in` entries; AGY_FAKE_CONFIG=1 makes the fake answer session/set_config_option ITSELF (see liveConfig below); AGY_FAKE_GRANDCHILD / AGY_FAKE_IGNORE_STDIN_END: see below; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
+// AGY_FAKE_REPLAY=1 (agy-replay.ts sets it): a request the recording has no place for gets an error instead of waiting for ever, and
+// `fake/finish` is answered with `fake/finished {waitingFor}` after everything replayed, so no sleep is needed. AGY_FAKE_STOP_BEFORE=<method>: end the recording at that client request.
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 
@@ -28,12 +24,9 @@ const inject = process.env.AGY_FAKE_INJECT ? JSON.parse(process.env.AGY_FAKE_INJ
 // AGY_FAKE_ENV_DUMP=<file>: write the environment this process was started with, so a test can see what the client passed down.
 if (process.env.AGY_FAKE_ENV_DUMP) fs.writeFileSync(process.env.AGY_FAKE_ENV_DUMP, JSON.stringify(process.env));
 
-// AGY_FAKE_GRANDCHILD=<file>: start a long-lived child (what agy's own tool process is) and write its pid to <file> once it runs.
-// AGY_FAKE_IGNORE_STDIN_END=1: do not exit when stdin closes (a wedged agy), so close() has to escalate to a kill.
-// WHY the guards below: a test worker that dies hard (timeout kill, crash, Ctrl-C) never runs its cleanup. Before this, the
-// grandchild below was an endless `setInterval` that nothing ever stopped once the fake was SIGKILLed (reproduced 2026-12-20:
-// it stayed alive for good), and a fake with AGY_FAKE_IGNORE_STDIN_END lived on for ever. Leftovers piled up and, on a loaded
-// machine, many of them together used several CPU cores.
+// AGY_FAKE_GRANDCHILD=<file>: start a long-lived child (like agy's tool process) and write its pid once it runs.
+// AGY_FAKE_IGNORE_STDIN_END=1: ignore stdin close (a wedged agy), so close() must escalate to a kill.
+// WHY the guards below: a test worker that dies hard never cleans up, so both processes must exit by themselves or they pile up.
 if (process.env.AGY_FAKE_GRANDCHILD) {
   // The grandchild watches its own parent (the fake) and exits when it changes (the fake died, even by SIGKILL).
   const grand = spawn(process.execPath, ['-e', 'const p = process.ppid; setInterval(() => { if (process.ppid !== p) process.exit(0); }, 500)'], { stdio: 'ignore' });
@@ -96,9 +89,8 @@ function drain() {
   }
 }
 
-// AGY_FAKE_CONFIG=1: a stateful config server. Measured against the real agy (2026-12-14): `model` lists FAMILIES and `thought_level` lists the
-// CURRENT family's levels (neon/hydrogen: low..xhigh; carbon: low, medium, high and a reset to high; the orchestrators: no thought_level at all).
-// A rejected value answers a JSON-RPC error with a real-looking message. Each accepted set also pushes a config_option_update, like agy.
+// AGY_FAKE_CONFIG=1: a stateful config server copying real agy: `model` lists families, `thought_level` the CURRENT family's
+// levels (the orchestrators have none), a rejected value is a JSON-RPC error, each accepted set pushes config_option_update.
 const FAMILIES = [
   ['gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh']], ['gemini-4-carbon', 'Gemini 4 Carbon', ['low', 'medium', 'high']],
   ['gemini-4-hydrogen', 'Gemini 4 Hydrogen', ['low', 'medium', 'high', 'xhigh']], ['gemini-pro-orchestrator-neon', 'Orchestrator (Neon)', []],
@@ -106,7 +98,7 @@ const FAMILIES = [
   ['claude-opus-5-5', 'Claude Opus 5.5', ['low', 'medium', 'high']], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', ['low', 'medium', 'high']],
 ];
 const LEVEL_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra' };
-// Names and descriptions as agy 1.5.32 reports them (2026-12-16). A new process, and so a resumed chat, is always in Default (recorded).
+// Names and descriptions as agy 1.5.32 reports them. A new process, so a resumed chat too, is always in Default.
 const MODES = [
   { value: 'default', name: 'Default', description: 'Ask before edits and commands, per your permission settings.' },
   { value: 'accept-edits', name: 'Accept edits', description: 'Approve file edits in the workspace without asking.' },

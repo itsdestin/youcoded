@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The REAL App: the first-use notice before an Antigravity chat starts or reopens, and what happens to the words already typed.
-import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

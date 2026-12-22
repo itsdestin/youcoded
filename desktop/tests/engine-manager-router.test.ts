@@ -1,7 +1,5 @@
-// EngineManager against a running router — per-model settings, engine-wide
-// config switches, the slot count and the vision flag, all read off a faked
-// llama-server. Every section here needs child_process.spawn replaced, which is
-// why this file is separate from tests/engine-manager.test.ts (real spawn).
+// EngineManager against a faked llama-server router: per-model settings, engine config switches, slot count,
+// vision flag. Needs child_process.spawn mocked, hence separate from engine-manager.test.ts.
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { EventEmitter } from 'events';
 import type { ChildProcess } from 'child_process';
@@ -21,45 +19,13 @@ vi.mock('child_process', async (orig) => ({
   spawn: (...args: any[]) => mockSpawn(...args),
 }));
 
-// The review found that DiscoveredModel.totalSlots (the
-// field capability-profile.ts's local concurrency cap reads) was written by
-// NO production code: native-session-host.ts's resolveContextAndProfile never
-// threaded a live engine reading through it, so every local session silently
-// fell back to the conservative floor of 1 concurrent specialist — a
-// regression from the earlier flat cap of 4.
-//
-// This section proves the piece that closes that gap: EngineManager actually
-// reads llama-server's slot count off the SAME /props response that already
-// supplies the context window (no second HTTP round trip), with the same
-// defensive "absent/zero/non-numeric = unknown" posture n_ctx already gets
-// (see engine-manager.test.ts's clampContextWindow sections for the identical n_ctx bug —
-// this mirrors that fix rather than reinventing the parsing strategy).
-//
-// Correction (measured live against the pinned b10665 in router
-// mode): the field is `total_slots`, NOT `n_slots`, and it only appears when
-// the request names a model — `GET /props` with no `?model=` answers
-// `{model_path:"none", default_generation_settings.n_ctx: 0}` and NO slot
-// field at all, while `GET /props?model=<id>` answers `total_slots: 4` plus
-// the n_ctx the engine holds for THAT model. What that n_ctx is depends on the
-// spawn shape: under the app's real args (no `--parallel`) b10665 turns on a
-// unified KV cache and reports the FULL `-c` (all slots share one pool); only
-// with an explicit `--parallel N` does it become `-c` / N. The earlier version
-// of this section pinned the wrong field name and the model-less URL, which is
-// exactly why the bug shipped with every test green: totalSlots was ALWAYS
-// null in production, so every local model was capped at ONE helper while
-// the engine had four slots.
-//
-// Review fix: naming a model in `/props?model=` is NOT a
-// status read on b10665 — the router AUTOLOADS the named model and blocks,
-// with no timeout, until gigabytes are in memory (and, at --models-max 2, can
-// evict the model a live conversation is using). effectiveContextWindow runs
-// on every session create/resume/model swap, before the user has sent a word,
-// so it must ask `GET /models` for the model's status FIRST and name the model
-// only when it is already `loaded`. Every other status (unloaded, sleeping —
-// a sleeping model would be woken by the same autoload — or a model the
-// router has never heard of) takes the model-less `/props` master always
-// used: instant, n_ctx 0 → the configured -c, no slot field → totalSlots
-// null → the conservative one-helper cap until the first real send loads it.
+// EngineManager reads llama-server's slot count off the same /props response as the context window; absent,
+// zero or non-numeric = unknown. Measured on the pinned b10665 in router mode:
+// - the field is `total_slots` (not `n_slots`), only when the request names a model; bare `/props` gives
+//   n_ctx 0 and no slot field
+// - with no `--parallel` it reports the full `-c` (shared pool); with `--parallel N`, `-c` / N
+// - `/props?model=` AUTOLOADS the model, blocks with no timeout and can evict one in use. So ask `GET /models`
+//   first and name the model only when it is `loaded`; anything else takes bare `/props` (totalSlots null).
 describe('the slot count', () => {
   function makeFakeChild(): ChildProcess {
     const ee = new EventEmitter() as any;
@@ -98,10 +64,7 @@ describe('the slot count', () => {
       JSON.stringify({ version: ENGINE_VERSION, backend, binaryRelPath: 'llama-server.exe' }));
   }
 
-  /** The exact body b10665's router answers to a MODEL-LESS `GET /props`
-   *  (measured 2026-09-04): nothing described, n_ctx 0, no slot field. The stub
-   *  below always answers this for the bare URL, so a test that expects the
-   *  model-less path is proven by the numbers too, not only by the URL spy. */
+  /** b10665's exact answer to a model-less `GET /props`; the stub always uses it for the bare URL. */
   const ROUTER_IDLE_PROPS = { model_path: 'none', default_generation_settings: { n_ctx: 0 } };
 
   /** One `GET /models` row in b10665's shape — `status` is an OBJECT
@@ -111,14 +74,9 @@ describe('the slot count', () => {
     return { id, status: { value: status } };
   }
 
-  /** fetch stub: /health answers ok immediately (our fake child never really
-   *  binds a port, so ensureRunning's identity guard needs pidOnPort wired to
-   *  match); /models answers `{data: opts.models}` (default: an EMPTY router —
-   *  no model is loaded unless a test says so, because the safe default under
-   *  test is the one that must never autoload); `/props?model=<id>` answers
-   *  `namedBody`; a bare `/props` answers ROUTER_IDLE_PROPS; anything else {}.
-   *  Every URL fetched is recorded in `opts.urls` so a test can assert on the
-   *  exact strings — including that a URL was NEVER requested. */
+  /** fetch stub: /health ok; /models answers `opts.models` (default empty, so nothing is loaded and nothing
+   *  must autoload); `/props?model=` answers `namedBody`; bare `/props` ROUTER_IDLE_PROPS. URLs are recorded
+   *  in `opts.urls` so a test can assert one was NEVER requested. */
   function fetchWithProps(
     namedBody: unknown,
     opts: { models?: unknown[]; urls?: string[] } = {},
@@ -178,9 +136,7 @@ describe('the slot count', () => {
     it('a LOADED model: asks /props?model=<id> once and both numbers come through (the app\'s real spawn shape: full -c, 4 slots)', async () => {
       const cacheDir = path.join(root, 'cache'); fs.mkdirSync(cacheDir, { recursive: true });
       const urls: string[] = [];
-      // Measured 2026-09-04 on b10665 with the supervisor's EXACT args (`-c 16384`,
-      // no `--parallel`): kv_unified is on, so n_ctx is the full -c and the four
-      // auto slots share that one pool — total_slots: 4, n_ctx: 16384.
+      // The supervisor's EXACT args (`-c 16384`, no `--parallel`): four auto slots share the full -c.
       const fetchImpl = fetchWithProps({ default_generation_settings: { n_ctx: 16_384 }, total_slots: 4 },
         { models: [routerRow('Qwen3.5-2B-Q8_0', 'loaded')], urls });
       await home.mutateJson('config.json', () => ({ v: 1, engine: { cacheDir, contextSize: 16_384 } }));
@@ -189,21 +145,15 @@ describe('the slot count', () => {
 
       const result = await mgr.effectiveContextWindow('Qwen3.5-2B-Q8_0');
       expect(result).toEqual({ contextLength: 16_384, totalSlots: 4 });
-      // ONE /props read produced BOTH fields — the "no second HTTP round trip"
-      // property — and it named the model, because a model-less /props carries
-      // no slot field on this build at all. The status check rode /models, which
-      // the supervisor was already fetching; it is not a second /props.
+      // ONE /props read gave BOTH fields and named the model; the status check rode /models.
       expect(propsUrls(urls)).toEqual([namedProps('Qwen3.5-2B-Q8_0')]);
     });
 
     it('a LOADED model under an explicit --parallel 4 (kv_unified off): n_ctx is whatever the engine reports — -c/4 here — and is passed through, not second-guessed', async () => {
       const cacheDir = path.join(root, 'cache'); fs.mkdirSync(cacheDir, { recursive: true });
       const urls: string[] = [];
-      // Measured 2026-09-04 on b10665 with the app's args PLUS `--parallel 4`:
-      // kv_unified turns off, each slot gets its own 16384/4 window, and the
-      // router reports that per-slot number. The supervisor does NOT pass
-      // --parallel today; this pins that if someone adds it, the app follows the
-      // engine's number rather than the -c it asked for.
+      // With `--parallel 4` each slot gets -c / 4. The supervisor does not pass it today; if someone adds it,
+      // the app follows the engine's number.
       const fetchImpl = fetchWithProps({ default_generation_settings: { n_ctx: 4096 }, total_slots: 4 },
         { models: [routerRow('Qwen3.5-2B-Q8_0', 'loaded')], urls });
       await home.mutateJson('config.json', () => ({ v: 1, engine: { cacheDir, contextSize: 16_384 } }));
@@ -348,22 +298,12 @@ describe('the slot count', () => {
   });
 });
 
-// Per-model engine settings: saving them, and landing them without disturbing
-// a reply (design §C1 / §C2, contract R26).
+// Per-model engine settings: saving them without disturbing a reply.
 //
-// THE FAILURE THESE GUARD AGAINST: `~/.youcoded/engine/models.ini` is ONE file
-// shared by every local model, and `GET /models?reload=1` makes the router diff
-// it and unload every model whose section changed. Downloads, deletes and
-// refreshes all send that reload. So writing a model's new settings at save
-// time — or applying them on somebody else's reload — drops the model in the
-// middle of the answer the user is reading, which is the one thing contract R26
-// promises will not happen.
-//
-// The other half is WHICH count says "this model is quiet". The engine-wide
-// `inFlight` says the ENGINE is busy (a reply to a different model would hold
-// this one's settings hostage), and the session ref-count never drops while a
-// chat tab is open on the model. Only the per-model count `trackedFetch` keeps,
-// read out of the request body's `model`, answers the question that is asked.
+// `~/.youcoded/engine/models.ini` is ONE file for every local model, and `GET /models?reload=1` unloads every
+// model whose section changed (downloads, deletes and refreshes all reload), so applying settings at the wrong
+// time drops a model mid-answer. "This model is quiet" must use trackedFetch's per-model count: the
+// engine-wide `inFlight` lets another model hold it, and the session ref-count never drops with a tab open.
 describe('per-model settings', () => {
   const children: any[] = [];
   function makeFakeChild(): ChildProcess {
@@ -399,12 +339,8 @@ describe('per-model settings', () => {
   });
   afterEach(async () => {
     await mgr?.stopAll();
-    // No retries on purpose: stopAll() now abandons every pending apply, so nothing
-    // writes here after it (CI follow-ups Plan A, Task 3). If ENOTEMPTY ever returns,
-    // the cancellation regressed — fix that, do not put the retries back.
-    // The other async writer under .youcoded/engine is engine.log; stopAll() ->
-    // supervisor.stop() now awaits its close (CI flake: ENOTEMPTY in T23), so this
-    // removal needs no wait of its own.
+    // No retries on purpose: stopAll() abandons pending applies and awaits engine.log's close, so ENOTEMPTY
+    // here means that cancellation regressed.
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -456,12 +392,8 @@ describe('per-model settings', () => {
       probeChip: async () => ({ vendor: null, gfxTarget: null }),
       supervisorOpts: { pidOnPort: () => 4242, exeForPid: () => null, readyDeadlineMs: 2_000, readyPollMs: 5 },
       configApplyPollMs: 2,
-      // FAR longer than any wait in this file, deliberately. `vi.waitFor`'s
-      // suite-wide default is 15 seconds (tests/setup-waitfor.ts), so a short
-      // bound would make "it applied" true for a probe that meant "it applied
-      // WITHOUT waiting" — measured: with a 5s bound, swapping the per-model count
-      // for the engine-wide one left this file green. The one test that is about
-      // the bound sets its own.
+      // Longer than any wait in this file, and than waitFor's 15 s default: a short bound would let "applied
+      // without waiting" pass as "applied". The bound test sets its own.
       configApplyMaxWaitMs: 60_000,
       // The real save-time flag check SPAWNS llama-server; there is no binary here.
       checkFlags: async () => ({ ok: true as const }),
@@ -489,11 +421,10 @@ describe('per-model settings', () => {
   }
 
   // ---------------------------------------------------------------------------
-  // A reply that is streaming right now, for a NAMED model, held open by the test.
+  // A streaming reply for a NAMED model, held open by the test.
   // ---------------------------------------------------------------------------
-  /** Start a tracked streaming request that names `modelId` in its body — which is
-   *  where `trackedFetch` reads the model from — and stays open until `finish()`.
-   *  Pass `modelId: null` for a request that names no model at all. */
+  /** A tracked streaming request naming `modelId` in its body (where `trackedFetch` reads it), open until
+   *  `finish()`. `null` names no model. */
   async function startStreamingReply(m: EngineManager, fetchImpl: any, modelId: string | null) {
     const encoder = new TextEncoder();
     let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -598,10 +529,8 @@ describe('per-model settings', () => {
       await mgr.setModelSettings('alpha', { contextLength: 4_096 });
       await mgr.setModelSettings('beta', { keepLoaded: true });
 
-      // WHY this is a test and not an obvious truth: the only writer that existed
-      // before this task replaced the WHOLE `engine.models` section, so writing
-      // one model through it would delete every other model's settings on every
-      // save. The merge has to happen inside the file lock, per model.
+      // The merge must happen per model inside the file lock: replacing the whole `engine.models` section
+      // would delete every other model's settings.
       expect(storedFor('alpha')).toMatchObject({ contextLength: 4_096 });
       expect(storedFor('beta')).toMatchObject({ keepLoaded: true });
     });
@@ -661,13 +590,8 @@ describe('per-model settings', () => {
       await plantConfig();
       mgr = makeManager(makeFetch());
 
-      // WHY this is a test and not left to TypeScript: TypeScript stops at the
-      // process boundary. A remote client is a browser on the network, and
-      // remote-server passes the patch it receives straight through — so a
-      // hand-written WebSocket message can carry anything at all. `pendingApply`
-      // forged true would make the dialog say "Applies after the current reply"
-      // forever, and a forged `lastLoadError` would show the user an engine
-      // failure that never happened.
+      // TypeScript stops at the process boundary and remote-server passes the patch through, so a forged
+      // `pendingApply` or `lastLoadError` must not be stored.
       const saved = await mgr.setModelSettings('alpha', {
         keepLoaded: true,
         pendingApply: true,
@@ -697,10 +621,8 @@ describe('per-model settings', () => {
       });
       mgr = makeManager(makeFetch());
 
-      // WHY pinned: the renderer's declared type says the read returns the STORED
-      // record, and the dialog draws a line from each of these. If the read ever
-      // narrowed to the four user-settable fields, both lines would go blank in
-      // the shipped app with every test still green.
+      // The dialog draws a line from each stored field; narrowing the read to the settable fields would blank
+      // them.
       const read = mgr.modelSettings('alpha');
       expect(read.pendingApply).toBe(true);
       expect(read.lastLoadError).toBe('failed to load model: out of device memory');
@@ -714,11 +636,7 @@ describe('per-model settings', () => {
 
       await mgr!.setModelSettings('alpha', { contextLength: 4_096 });
 
-      // The engine is busy — `supervisor.busy()` is true this whole time — but
-      // ALPHA is not, and alpha is the model whose settings changed. An apply
-      // gated on the engine-wide count would still be waiting here, and the
-      // EXPLICIT budget is what says so: the bound is a minute away, and the
-      // suite-wide waitFor default is fifteen seconds.
+      // The engine is busy but ALPHA is not: an engine-wide gate would still be waiting here.
       await vi.waitFor(() => {
         expect(readPreset()).toBe(`${BARE_PRESET}\n[alpha]\nctx-size = 4096\n`);
       }, { timeout: 2_000 });
@@ -748,10 +666,7 @@ describe('per-model settings', () => {
     });
 
     it('a request that names no model holds nothing — its own body is where the model is read', async () => {
-      // The engine-wide count is 1 for this request; the per-model count for alpha
-      // is 0, because `requestModelId` found no `model` in the body. So alpha's
-      // change lands. This is the same discrimination as the first probe, from the
-      // other side: an apply gated on `busy()` would hang here for the full bound.
+      // Same discrimination from the other side: a `busy()` gate would hang here.
       const { reply } = await bootWithStream(null);
       urls.length = 0;
 
@@ -804,8 +719,7 @@ describe('per-model settings', () => {
       const { reply } = await bootWithStream('alpha');
       expect(readPreset()).toBe(BARE_PRESET);
 
-      // Destin raises the engine-wide context while a reply is streaming. This is
-      // CORRECTLY deferred — the card says "Applies after the current reply".
+      // The engine-wide change is deferred while the reply streams.
       await mgr!.setConfig({ contextSize: 65_536 });
       expect(engineSection().contextSize).toBe(65_536);   // saved at once
       expect(mgr!.status().configApplyPending).toBe(true); // not applied
@@ -814,10 +728,8 @@ describe('per-model settings', () => {
       // A model he started downloading earlier finishes; ipc-handlers calls this.
       await mgr!.refreshModels();
 
-      // `[*]` is what every model with no section of its own inherits. Rendering
-      // it from config here would put the new length in the file, and the reload
-      // this call makes would cut the reply he is reading — with nothing
-      // connecting it to the setting he changed. The whole file, exactly.
+      // `[*]` is inherited by every model without its own section: rendering the new length into it here would
+      // reload and cut the reply.
       expect(readPreset()).toBe(BARE_PRESET);
       expect(reloads()).toHaveLength(1);   // the refresh's own reload still happened
       expect(unloaded).toEqual([]);
@@ -849,10 +761,8 @@ describe('per-model settings', () => {
   });
 
   describe('each model\'s bound is its OWN, and a fallback boot applies nothing', () => {
-    // Long enough that a MISSING per-id deadline is what fails these, not the
-    // machine's speed: the two saves are a second apart and the bound is two, so
-    // one model landing before the other is an ordering fact, never a clock
-    // reading (`.claude/rules/test-suite-hygiene.md` — never assert wall time).
+    // Long enough that only a MISSING per-id deadline fails these, not machine speed: saves 1 s apart, bound
+    // 2 s.
     const BOUND_MS = 2_000;
     const GAP_MS = 1_000;
 
@@ -959,29 +869,21 @@ describe('per-model settings', () => {
     });
 
     it('T23: the CARD is told — status reports per-model settings NOT in force', async () => {
-      // WHY this has to be on the status and not only inside the supervisor: the
-      // fallback exists so a settings file the engine cannot use produces a
-      // working engine rather than a dead one, and until this field reached the
-      // renderer that rescue was completely silent. The user's per-model context
-      // length and extra flags are being ignored for this whole run.
+      // The fallback gives a working engine instead of a dead one; the status must say the user's per-model
+      // settings are not in force, or it is silent.
       await bootWithoutPreset();
       expect(mgr!.status().modelSettingsInForce).toBe(false);
     });
 
     it('T23: the status carries the ENGINE\'S OWN reason, not just the bad news', async () => {
-      // `engine-supervisor.ts` used to drop this in a bare `catch {}` / an
-      // unexamined startup output, which left the card able to say only that
-      // something had gone wrong — the exact shape
-      // docs/error-message-standards.md exists to stop.
+      // The card must get the engine's own reason, not just "something went wrong"
+      // (docs/error-message-standards.md).
       await bootWithoutPreset();
       expect(mgr!.status().modelSettingsError).toBe('failed to parse server config file: models.ini');
     });
 
     it('T23: a preset the app could not WRITE carries the OS\'s own error to the card', async () => {
-      // The other route to a settings-less run, and the one design §J names: this
-      // failure used to land in a bare `catch {}`, so the reason a user's
-      // per-model settings were being ignored was destroyed at the moment it was
-      // known.
+      // A preset the app could not WRITE must carry the OS error to the card.
       plantInstall();
       await plantConfig();
       mgr = makeManager(makeFetch(), {
@@ -1009,11 +911,8 @@ describe('per-model settings', () => {
     });
 
     it('a fallback boot does NOT clear a pending change — nothing was read to put it in force', async () => {
-      // The gate that makes this true is `presetInForce()` in notePresetInForce.
-      // Its sibling — only acting on the TRANSITION into running — has no test:
-      // the supervisor emits no status-changed while it is already running, so the
-      // only way to reach a second one is restart(), and the check is there as
-      // insurance rather than for a path that exists today.
+      // Gated by `presetInForce()` in notePresetInForce. The transition-only check has no test: only restart()
+      // reaches a second 'running'.
       await bootWithoutPreset({ alpha: { contextLength: 4_096, pendingApply: true } });
       await settled();
 
@@ -1028,12 +927,8 @@ describe('per-model settings', () => {
       // and would land its write if stopAll had not cancelled it.
       mgr = makeManager(fetchImpl, { configApplyMaxWaitMs: 150 });
       await startStreamingReply(mgr, fetchImpl, 'alpha');      // alpha is busy: both saves wait
-      // WHY the clock is frozen (Date only — timers stay real, so the waiters'
-      // polls keep running): both deadlines are read off Date.now(). On the real
-      // clock, a runner that took over 150ms between setConfig() and the pending
-      // check saw the engine-wide waiter hit its deadline and apply BEFORE stopAll,
-      // so `configApplyPending` read false (ubuntu CI run 35326015829; a 200ms
-      // pause there reproduces it). Frozen, no deadline passes until we move it.
+      // WHY the clock is frozen (Date only; timers stay real): deadlines are read off Date.now(), and a slow
+      // runner would let the engine-wide waiter expire and apply before stopAll.
       vi.useFakeTimers({ toFake: ['Date'] });
       onTestFinished(() => { vi.useRealTimers(); });
       // Both waiters: an engine-wide change (requestApply) and a per-model one
@@ -1147,10 +1042,8 @@ describe('per-model settings', () => {
 
       await mgr.deleteModel('alpha');
 
-      // deleteModel prunes the entry and THEN refreshes the router. The refresh
-      // folds in pending changes for idle models — so without dropping alpha from
-      // the queue first, it would clear a flag on the model just deleted and
-      // recreate the whole entry a line after removing it.
+      // deleteModel then refreshes the router, which folds in pending changes: without dropping alpha from the
+      // queue, the entry would be recreated.
       expect(storedFor('alpha')).toBeUndefined();
     });
 
@@ -1203,26 +1096,20 @@ describe('per-model settings', () => {
 
       await mgr.loadModel('alpha');
       await vi.waitFor(() => {
-        // The engine's own sentence, exactly and in full - never a paraphrase and never a guessed cause.
-        // Round 3 (card #333): a failure the engine's words identify now leads with one plain sentence that
-        // states only what those words establish; the words themselves follow, verbatim, in brackets.
+        // The engine's own words, verbatim in brackets, after one plain sentence they establish.
         expect(storedFor('alpha')?.lastLoadError).toBe("There isn't enough memory to load this model. (failed to load model: unable to allocate buffer)");
       });
       // Only the model that failed.
       expect(storedFor('beta')).toBeUndefined();
 
-      // And it clears when that model is LOADED again — an explicit load, which is
-      // what pressing Reload Model and what resuming a session both do. A plain
-      // chat send does not clear it; it would otherwise be on screen for ever
-      // after one bad afternoon.
+      // It clears on an explicit load (Reload Model, resuming a session), not on a plain chat send.
       failing = false;
       await mgr.loadModel('alpha');
       await vi.waitFor(() => { expect(storedFor('alpha').lastLoadError).toBeUndefined(); });
     });
 
-    // WHY: explaining a failure can wait ~250 ms for the engine's own words. A successful reload that
-    // lands in that gap must win; the late failure note used to overwrite it, leaving a red "failed to
-    // load" on a model that loads fine (and made "source 1" above flaky on slow Windows/macOS runners).
+    // WHY: explaining a failure can wait ~250 ms for the engine's words; a successful reload in that gap must
+    // win over the late failure note.
     it('a load that succeeds while an earlier failure is still being explained keeps the error cleared', async () => {
       plantInstall();
       await plantConfig();
@@ -1236,10 +1123,8 @@ describe('per-model settings', () => {
 
     it('source 2 — the startup rejection, for a model that never got a router row to fail on', async () => {
       plantInstall();
-      // This model's saved flag is one llama-server does not know. The engine
-      // refuses to initialise on it, T7 retries with alpha's section dropped, and
-      // alpha therefore never appears as a router row that could fail a load —
-      // this event is the only place its failure is visible at all.
+      // The engine refuses to start on this flag and retries without alpha's section, so alpha never appears
+      // as a router row: this event is the only place its failure shows.
       await plantConfig({ alpha: { extraFlags: '--not-a-real-flag 7' } });
 
       const first = makeFakeChild();
@@ -1302,15 +1187,9 @@ describe('per-model settings', () => {
   });
 });
 
-// `engine:set-config` — the one write for every engine-wide setting, and the
-// wait that keeps it from killing a reply (design §B / §C2 / §C3).
-//
-// THE FAILURE THESE GUARD AGAINST: `EngineSupervisor.stop()` has no in-flight
-// guard of its own — the only `inFlight > 0` check in the whole class is inside
-// the idle timer — so restarting the engine the instant a switch is flipped
-// SIGTERMs llama-server mid-answer and the streaming reply the user is reading
-// dies halfway through a sentence. The signed contract (R19) promises the
-// opposite: "a model in use reloads on its next message".
+// `engine:set-config`, the one write for every engine-wide setting, and the wait that keeps it from killing a
+// reply: `EngineSupervisor.stop()` has no in-flight guard, so an immediate restart SIGTERMs llama-server
+// mid-answer. A model in use reloads on its next message.
 describe('engine:set-config', () => {
   const children: any[] = [];
   function makeFakeChild(): ChildProcess {
@@ -1396,11 +1275,10 @@ describe('engine:set-config', () => {
   const settled = () => new Promise((r) => setTimeout(r, 40));
 
   // ---------------------------------------------------------------------------
-  // A reply that is streaming right now, held open by the test.
+  // A streaming reply held open by the test.
   // ---------------------------------------------------------------------------
-  /** Boot the engine and start a tracked streaming request that stays open until
-   *  `finish()` is called. Returns the text the caller actually received, so the
-   *  test can prove the reply survived rather than merely that nothing crashed. */
+  /** Boots the engine and holds a tracked streaming request until `finish()`; returns what the caller
+   *  received, to prove the reply survived. */
   async function startStreamingReply(m: EngineManager, fetchImpl: any) {
     const encoder = new TextEncoder();
     let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -1652,7 +1530,7 @@ describe('engine:set-config', () => {
       await reply.finish();
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
       await settled();
-      expect(m.needsReload).toBe(false);
+      expect(m.settingsApply.needsReload).toBe(false);
       expect(fs.readFileSync(presetPath(), 'utf8')).toBe('[*]\nctx-size = 8192\nsleep-idle-seconds = 900\n');
     });
 
@@ -1683,12 +1561,8 @@ describe('engine:set-config', () => {
       let stream: ((url: string) => Response | undefined) | undefined;
       const fetchImpl: any = makeFetch((url) => stream?.(url));
       stream = (url) => (fetchImpl.streamFor ? fetchImpl.streamFor(url) : undefined);
-      // WHY 1 s and not 60 ms: the 20 ms pause below has to land INSIDE the first
-      // change's wait for the second change to join it. Under a full parallel run
-      // a 20 ms sleep can take longer than 60 ms, the first wait expires alone,
-      // the second gets its own — three spawns, and this failed on Windows CI
-      // (2026-09-16). The stream never finishes, so the test pays the whole
-      // bound either way; 1 s buys a 50× margin for one second of runtime.
+      // WHY 1 s: the 20 ms pause below must land INSIDE the first change's wait. Under a full parallel run a
+      // sleep can overshoot a short bound, giving three spawns.
       mgr = makeManager(fetchImpl, { configApplyMaxWaitMs: 1_000 });
       await startStreamingReply(mgr, fetchImpl);    // never finished
 
@@ -1698,14 +1572,8 @@ describe('engine:set-config', () => {
 
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
       await settled();
-      // Both landed together, in the one pass the first change's deadline bought.
-      // NOTE what this does and does not pin, measured rather than assumed: it
-      // pins that a second change JOINS the wait. That is what makes a doubled
-      // bound impossible — one waiter, one deadline — but it is not a direct test
-      // of the deadline's assignment site, and it is not the test that fails if
-      // per-call jobs come back (the toggle probe above is). Moving the deadline
-      // into the waiter leaves every test in this file green while coalescing
-      // holds, because with one pass the two placements are the same thing.
+      // Pins that a second change JOINS the wait (one waiter, one deadline). It does not pin where the
+      // deadline is assigned; the toggle probe above catches per-call jobs.
       expect(mockSpawn).toHaveBeenCalledTimes(2);
       expect(fs.readFileSync(presetPath(), 'utf8')).toBe('[*]\nctx-size = 8192\nsleep-idle-seconds = 900\n');
     });
@@ -1774,14 +1642,9 @@ describe('engine:set-config', () => {
   // §C3 — which /props answers the question
   // ---------------------------------------------------------------------------
   describe('effectiveContextWindow asks the MODEL, not the router', () => {
-    /** /props answers `body` only when asked about a named model; the bare /props
-     *  answers what the router really answers — a dummy with n_ctx 0. */
-    //  `loadedId` matters: the manager only NAMES a model in /props when GET /models
-    //  already reports it `loaded`, because on this build naming an unloaded model
-    //  autoloads it — a status read that pulls gigabytes into memory and, at
-    //  --models-max 2, can evict the model a live conversation is using. A stub that
-    //  reports nothing loaded therefore exercises the model-LESS path, which is what
-    //  the fallback cases below want and what the named cases must opt out of.
+    /** /props answers `body` only for a named model; bare /props is the dummy with n_ctx 0. */
+    //  The manager names a model only when GET /models reports it `loaded` (naming an unloaded one autoloads
+    //  it), so without `loadedId` this exercises the model-LESS path.
     function fetchProps(body: unknown, loadedId?: string) {
       urls = [];
       return vi.fn(async (input: any) => {
@@ -1806,9 +1669,8 @@ describe('engine:set-config', () => {
       mgr = makeManager(fetchProps({ default_generation_settings: { n_ctx: 16_384 }, n_slots: 4 }, 'gemma 4/E2B-it-Q8_0'));
 
       const result = await mgr.effectiveContextWindow('gemma 4/E2B-it-Q8_0');
-      // The exact URL: a bare /props answers `n_ctx: 0` even with a model loaded
-      // (probed 2026-09-05), so the query string is the whole point — and a model
-      // id is a filename, which can hold characters a URL cannot.
+      // A bare /props answers n_ctx 0 even with a model loaded, and a model id is a filename that needs
+      // URL-encoding.
       expect(urls).toContain(`http://127.0.0.1:${PORT}/props?model=gemma%204%2FE2B-it-Q8_0`);
       expect(result.contextLength).toBe(16_384);
       expect(result.totalSlots).toBe(4);
@@ -1854,18 +1716,9 @@ describe('engine:set-config', () => {
   });
 });
 
-// T18 / design §E5 — the join between "llama-server says this model can see
-// images" and "the app knows it".
-//
-// The engine already loads a vision model correctly (it pairs the
-// `mmproj-*.gguf` beside the weights and reports the pairing on GET /models —
-// test-engine/probe-vision.mjs proves that against the real binary). What was
-// missing is everything AFTER that: the router's answer was parsed and thrown
-// away, so a user who attached a picture to a local vision model got it
-// silently dropped. This file guards the two hops that carry it —
-// EngineSupervisor.listModels → EngineManager.catalogModels →
-// CatalogModel.supportsVision, which is the exact field the session's vision
-// resolver already reads for an OpenRouter model.
+// The join between "llama-server says this model can see images" and the app knowing it:
+// EngineSupervisor.listModels → EngineManager.catalogModels → CatalogModel.supportsVision, the field the
+// session's vision resolver reads. Without it an attached picture is silently dropped.
 describe('the vision catalog', () => {
   function makeFakeChild(): ChildProcess {
     const ee = new EventEmitter() as any;
@@ -1876,14 +1729,9 @@ describe('the vision catalog', () => {
     return ee;
   }
 
-  // A REAL `GET /models` response, captured 2026-09-05 from the PINNED binary
-  // (b10665) spawned with --models-dir over a directory holding SmolVLM-256M
-  // twice: once in a folder beside its mmproj-*.gguf (the vision layout design
-  // §E2 downloads into), once as a lone flat .gguf. Verbatim except for the
-  // absolute cache path inside status.args/status.preset, shortened for
-  // readability — nothing this code reads. The live check is
-  // test-engine/probe-vision.mjs; the schema is pinned in
-  // docs/engine-dependencies.md.
+  // A REAL `GET /models` response from b10665 with --models-dir over SmolVLM-256M twice (beside its
+  // mmproj-*.gguf, and as a lone .gguf); only the cache path is shortened. Live check:
+  // test-engine/probe-vision.mjs; schema: docs/engine-dependencies.md.
   const REAL_MODELS_RESPONSE = {
     data: [
       {
@@ -1947,12 +1795,8 @@ describe('the vision catalog', () => {
       JSON.stringify({ version: ENGINE_VERSION, backend, binaryRelPath: 'llama-server.exe' }));
   }
 
-  /** Boots a manager whose router answers GET /models with `payload`, and leaves
-   *  the engine RUNNING — catalogModels() only reaches the router when it is
-   *  (otherwise listModels answers from the disk scan, which knows no
-   *  modalities). `includes('/models')`, never `endsWith`: the router is also
-   *  asked `/models?reload=1`, and an endsWith stub stops matching the moment a
-   *  query string is involved. */
+  /** A manager whose router answers GET /models with `payload`, left RUNNING (catalogModels() only reaches a
+   *  running router). `includes('/models')`, not `endsWith`: it is also asked `/models?reload=1`. */
   async function runningManager(payload: unknown) {
     plantInstall();
     const fetchImpl = vi.fn(async (url: string) => {
@@ -1986,10 +1830,7 @@ describe('the vision catalog', () => {
     });
 
     it('a row with no architecture at all leaves supportsVision UNDEFINED — never a guessed false', async () => {
-      // An older engine build, or the post-boot disk-scan union inside
-      // listModels. "Don't know" has to survive the trip: read as `false` it
-      // would tell a vision model it cannot see, with nothing on screen to say
-      // why.
+      // "Don't know" must not become `false`, which would tell a vision model it cannot see.
       mgr = await runningManager({ object: 'list', data: [{ id: 'no-arch-Q4_K_M', status: { value: 'unloaded' } }] });
       const rows = await mgr.catalogModels();
       expect(rows).toHaveLength(1);
@@ -2009,9 +1850,8 @@ describe('the vision catalog', () => {
       expect(rows[0].supportsVision).toBeUndefined();
     });
 
-    // Roadmap (local-models, 2026-09-05): a vision model downloaded while the
-    // app runs was told to the assistant as text-only when the session started
-    // before the router re-scanned. The files on disk now answer too.
+    // A vision model downloaded while the app runs must not be text-only just because the router has not
+    // re-scanned: the files on disk answer too.
     function plantVisionFolder(id: string, { projector = 'mmproj-F16.gguf' } = {}) {
       const dir = path.join(cacheDir, id);
       fs.mkdirSync(dir, { recursive: true });

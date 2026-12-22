@@ -1,21 +1,10 @@
-// The main window, the buddy window and a history page all turn a transcript event
-// into reducer actions through ONE function, `eventToAction`
-// (state/transcript-event-actions.ts). Before that merge each kept its own switch,
-// and nothing kept them in step: PR #287 added `replay-complete` to App.tsx only, so
-// the buddy kept the spinning orphaned tool card that PR exists to reap; a later fix
-// stamped tool-use timestamps in two of the three places.
-//
-// What guards each of those old failure modes now:
-//  - a new event type nobody handled      -> the compiler: `eventToAction`'s switch ends
-//                                            in a `never` check, and ALL_TYPES below is a
-//                                            Record over the union (this file is type-checked
-//                                            by `npm run typecheck`, which verify.sh runs);
-//  - the buddy drifting from the main window -> there is no ledger of skips any more (sync-fix6, Destin
-//                                            2026-10-04: the buddy shows the same lines as the main window):
-//                                            the comparison below runs EVERY payload variant of EVERY type
-//                                            through both option sets, and the source pins check that both
-//                                            screens attach through the one shared listener;
-//  - a forgotten tool-use timestamp       -> the action's own type makes `timestamp` required.
+// Every screen turns transcript events into actions through ONE function, `eventToAction`
+// (state/transcript-event-actions.ts). Guards:
+//  - an unhandled new event type: its `never` check, and ALL_TYPES (a Record over the union,
+//    type-checked by verify.sh);
+//  - the buddy drifting from the main window: every variant runs through both option sets and
+//    both screens use the one shared listener;
+//  - a missing tool-use timestamp: the action type requires it.
 import { describe, it, expect } from 'vitest';
 import type { TranscriptEventType } from '../src/shared/types';
 import type { ChatAction } from '../src/renderer/state/chat-types';
@@ -84,7 +73,7 @@ describe('transcript event surface parity', () => {
   describe('the two screens share ONE listener, with no ledger of skipped types', () => {
     const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/renderer/${p}`, import.meta.url)), 'utf8');
     it('App and the buddy both attach through state/screen-feed, and neither translates events itself', () => {
-      for (const file of ['App.tsx', 'components/buddy/useBuddyFeed.ts']) {
+      for (const file of ['hooks/useChatFeeds.ts', 'components/buddy/useBuddyFeed.ts']) {
         const code = src(file);
         expect(code, file).toContain('attachTranscriptFeed(');
         expect(code, file).toContain('attachSessionLiveFeed(');

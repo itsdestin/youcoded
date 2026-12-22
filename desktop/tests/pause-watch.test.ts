@@ -1,4 +1,4 @@
-// The backend notices by itself that the app was paused (iPhone, 2026-12-04): see src/main/headless/pause-watch.ts.
+// The backend notices by itself that the app was paused: see src/main/headless/pause-watch.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { watchForPause } from '../src/main/headless/pause-watch';
 

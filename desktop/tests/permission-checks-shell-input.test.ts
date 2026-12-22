@@ -1,5 +1,5 @@
-// A shell runs whatever comes in when it is given no script of its own (2026-12-16). Two ways that got past the permission checks:
-// "Always allow" for the `bash` in `echo "ls" | bash` let ANY text through afterwards, and the text itself was never read.
+// A shell with no script of its own runs whatever comes in: "Always allow" for the `bash` in
+// `echo "ls" | bash` must not let any text through, and the text itself must be read.
 import { describe, expect, it } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';

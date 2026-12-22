@@ -1,4 +1,4 @@
-// Reading a Claude Code workflow script into steps and helpers, and laying live progress over it (shared/workflow-plan.ts).
+// Reading a Claude Code workflow script into steps and helpers, with live progress (shared/workflow-plan.ts).
 import { describe, it, expect } from 'vitest';
 import { parseWorkflowScript, workflowSteps, currentStepNumber, type WorkflowProgress } from '../src/shared/workflow-plan';
 

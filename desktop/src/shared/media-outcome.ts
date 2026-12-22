@@ -1,5 +1,4 @@
-// Writing and reading the media outcome line (card 267, G4). The format is documented in media-types.ts; this is the only code that knows it.
-// Shared so main (writes it) and the renderer (reads it) can never disagree about the grammar.
+// The media outcome line (format in media-types.ts). Shared so main (writes) and the renderer (reads) cannot disagree.
 import { MEDIA_OUTCOME_KINDS, MEDIA_SERVICES, type MediaOutcomeKind, type MediaOutcomeLine, type MediaServiceKey } from './media-types';
 
 const KEY_ORDER = ['kind', 'charged', 'id', 'service', 'charge', 'billing', 'verify'] as const;

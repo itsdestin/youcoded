@@ -1,19 +1,8 @@
-// ArtifactThumbnail — mini pre-render for an artifact card in Project View.
-// Strategy by file type:
-//   - Images (png/jpg/gif/webp/svg/bmp/ico/avif) → thumbnails/image-thumbs.ts: read-binary IPC (raw bytes on
-//     the computer) → shrunk to a small WebP in a worker → shared, cached blob: URL. NOT <img src="file://…"> — the
-//     renderer origin (http in dev, app/asset in prod/Android) blocks file://
-//     subresources, so file:// thumbnails silently fell back to the letter
-//     glyph everywhere except a packaged file://-origin build.
-//   - Markdown → fetch content via artifacts.get, RENDER the first ~600 bytes
-//     (MarkdownHeadPreview — Destin's rule 2026-08-27: never a raw `##`).
-//   - Plain text → same fetch, first ~8 lines as tiny monospace text.
-//   - HTML / htm → sandboxed <iframe srcDoc> with pointer-events: none so the
-//     parent card stays clickable. The empty sandbox attribute blocks scripts.
-//   - Everything else → fall back to the original ext-letter glyph.
-// ALL content-fetching (images included, now that they go through IPC) is gated
-// by an IntersectionObserver so a project with hundreds of artifacts doesn't
-// issue hundreds of IPC reads on mount.
+// ArtifactThumbnail — mini preview for an artifact card. Images go through
+// thumbnails/image-thumbs.ts, not file:// (blocked from the renderer's origin);
+// markdown is rendered, never shown raw; HTML runs in an empty-sandbox iframe.
+// All fetching waits for an IntersectionObserver, so hundreds of cards don't
+// read at once.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { thumbLoader } from './thumbnails/image-thumbs';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
@@ -43,9 +32,7 @@ function getExt(p: string): string {
   return dot > 0 ? filename.slice(dot + 1).toLowerCase() : '';
 }
 
-// Build an absolute path for an internal artifact. External artifacts already
-// have absolutePath populated. Uses whichever separator the project path uses
-// so we don't mix slashes on Windows.
+// Uses the project path's separator so Windows paths don't mix slashes.
 function joinPath(projectPath: string, relPath: string): string {
   if (!projectPath) return relPath;
   const sep = projectPath.includes('\\') ? '\\' : '/';
@@ -54,8 +41,7 @@ function joinPath(projectPath: string, relPath: string): string {
   return `${cleanProject}${sep}${cleanRel}`;
 }
 
-// MIME by extension for the image blob URL (a wrong subtype still decodes —
-// Chromium sniffs image bytes — but svg genuinely needs its correct type).
+// Chromium sniffs image bytes, but svg needs its real type.
 function imageMime(ext: string): string {
   if (ext === 'svg') return 'image/svg+xml';
   if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
@@ -76,7 +62,7 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
   const containerRef = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(false);
   const [content, setContent] = useState<string | null>(null);
-  // Built once per file text, not per render: a card re-renders on every resize and scroll tick.
+  // Built once per text, not per render.
   const htmlSrcDoc = useMemo(() => (kind === 'html' && content !== null ? withPolicyMeta(content, HTML_THUMBNAIL_CSP) : ''), [kind, content]);
   const [imgFailed, setImgFailed] = useState(false);
   // blob: URL for image thumbnails (read-binary → Blob). Revoked on change/unmount.
@@ -89,9 +75,7 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
     ? joinPath(projectPath, artifact.path)
     : artifact.absolutePath;
 
-  // IntersectionObserver gate: only fetch content once the card scrolls into
-  // view (or close to it). Images go through the same gate now that they read
-  // via IPC — a grid of hundreds must not fire hundreds of reads on mount.
+  // Fetch only once the card is near view.
   useEffect(() => {
     if (kind === 'fallback') return;
     const node = containerRef.current;
@@ -109,15 +93,13 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
     return () => obs.disconnect();
   }, [kind]);
 
-  // Image thumbnails: a small preview made off the page's thread by the shared loader (thumbnails/image-thumbs.ts), which
-  // also limits how many are read at once and keeps finished previews, so reopening the pane is instant. WHY: each card
-  // used to read the whole picture as base64 and decode it on the page's thread, all at once (the Files pane froze with
-  // many pictures, 2026-12-21). Any failure (guarded path, too large, orphan) falls back to the ext-letter glyph via imgFailed.
-  // The loader owns the blob URLs (shared between cards), so a card never revokes one.
+  // The shared loader makes small previews off the main thread, limits reads and
+  // caches them (decoding full pictures here froze the pane). It owns the blob
+  // URLs, so a card never revokes one. Failure falls back to the letter glyph.
   useEffect(() => {
     if (kind !== 'image' || !inView || !absolutePath) return;
     let cancelled = false;
-    // Abort tells the loader this card no longer waits: if no card does, the picture is not read (pane closed mid-queue).
+    // Abort: if no card still waits, the picture is not read.
     const gone = new AbortController();
     thumbLoader().load(absolutePath, ext, imageMime(ext), artifact.lastModified ?? '', gone.signal)
       .then((url) => {
@@ -132,36 +114,27 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
     };
   }, [kind, inView, absolutePath, ext, artifact.lastModified]);
 
-  // Fetch content once visible. Refetch when the artifact's lastModified
-  // changes so an edit in another window updates the thumbnail.
+  // Refetch when lastModified changes.
   useEffect(() => {
     if (!inView || (kind !== 'text' && kind !== 'markdown' && kind !== 'html')) return;
     let cancelled = false;
-    (window.claude as any).artifacts.get(projectPath, artifact.id)
+    window.claude.artifacts.get(projectPath, artifact.id)
       .then((res: any) => {
         if (cancelled) return;
-        // A thumbnail shows a few lines. Over-cap files now return a real
-        // multi-MB prefix instead of null, so slice before it lands in state —
-        // otherwise every visible tile parks megabytes in React.
-        // WHY only text: an answer with no content (a file not found) left '' here, which drew an empty square in place of the letters.
+        // Over-cap files return a multi-MB prefix: slice before it lands in state.
+        // Only real text: '' would draw an empty square instead of the letters.
         if (res && res.ok && typeof res.content === 'string') setContent(res.content.slice(0, 2000));
       })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [inView, kind, projectPath, artifact.id, artifact.lastModified]);
 
-  // Measure the thumbnail box so the HTML iframe can be rendered at a desktop
-  // logical width and scaled to fit (a true zoomed-out webpage thumbnail rather
-  // than a cropped top-left fragment). Only needed for the html branch.
+  // Measured so the HTML preview can render at desktop width and scale to fit.
   useEffect(() => {
     if (kind !== 'html') return;
     const node = containerRef.current;
     if (!node) return;
-    // WHY the zero guard: a hidden ancestor (Project View's Files tab while
-    // another tab is showing) measures 0x0, which would drop htmlScale to its
-    // 0.16 fallback and re-scale every HTML thumbnail visibly when the tab comes
-    // back. A real box is never 0x0 here, so keeping the last measurement is
-    // always the better answer.
+    // A hidden tab measures 0x0; keep the last size.
     const measure = () => {
       const w = node.clientWidth;
       const h = node.clientHeight;
@@ -203,29 +176,22 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
       )}
 
       {kind === 'markdown' && content !== null && (
-        // Rendered, not raw: the same scaled MarkdownContent the composer's
-        // attachment card uses, over the first ~600 bytes.
+        // Rendered, not raw.
         <div className="absolute inset-0">
           <MarkdownHeadPreview text={content.slice(0, 600)} />
         </div>
       )}
 
       {kind === 'text' && content !== null && (
-        // First ~8 lines, monospace, very small — readable enough to identify
-        // a plan / walkthrough / note at a glance. whitespace-pre-wrap so long
-        // lines wrap inside the card instead of overflowing horizontally.
         <pre className="absolute inset-0 m-0 p-2 text-4xs leading-tight font-mono text-fg-2 overflow-hidden whitespace-pre-wrap break-words">
           {content.split('\n').slice(0, 8).join('\n')}
         </pre>
       )}
 
       {kind === 'html' && content !== null && (
-        // Render the page at a desktop logical width (HTML_DESIGN_WIDTH) and
-        // scale it down to the card so the WHOLE page is visible as a zoomed-out
-        // thumbnail, instead of a 1:1 cropped top-left fragment. Empty sandbox =
-        // scripts disabled; pointer-events none keeps the parent <button> clickable.
+        // Empty sandbox blocks scripts; pointer-events none keeps the card clickable.
         <iframe
-          // WHY the policy (audit F8): no scripts here already; this also stops the card from sending anything out (html-preview-csp.ts).
+          // The policy also stops the card from sending anything out (html-preview-csp.ts).
           srcDoc={htmlSrcDoc}
           {...previewFrameProps(HTML_THUMBNAIL_CSP)}
           sandbox=""

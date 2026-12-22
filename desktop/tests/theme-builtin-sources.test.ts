@@ -4,21 +4,8 @@ import { join, resolve } from 'node:path';
 import { readSource } from './helpers/guard-scope';
 
 /**
- * Built-in theme colors exist in two places and MUST agree:
- *
- *   1. src/renderer/themes/builtin/<slug>.json  — the source of truth. The theme
- *      engine applies these at runtime, so these are the values users actually see.
- *   2. styles/globals.css [data-theme="<slug>"] — anti-FOUC only. Applied before
- *      React mounts so the first paint isn't unstyled; overwritten moments later
- *      by the engine.
- *
- * They drifted before, and it shipped: creme's fg-muted (#9E9283, 2.47:1) and
- * fg-faint (#BEB3A4, 1.67:1) were corrected in globals.css but not in the JSON.
- * Because the JSON is what renders, users kept seeing the failing values while
- * the CSS and the contrast audit both claimed they were fixed.
- *
- * A third copy used to live in scripts/audit-theme-contrast.mjs; it now reads the
- * JSON directly, so this test only has two sources left to reconcile.
+ * Built-in theme colours exist twice and must agree: themes/builtin/<slug>.json (the source
+ * of truth, what users see) and globals.css [data-theme] (anti-FOUC only).
  */
 
 const builtinDir = resolve(__dirname, '..', 'src', 'renderer', 'themes', 'builtin');
@@ -78,19 +65,8 @@ describe('creme legibility fix stays fixed', () => {
 });
 
 /**
- * Every built-in must satisfy the shared contrast rules.
- *
- * This replaced a pair of exact-hex pins (creme's fg-muted === '#8A7E6E',
- * fg-faint === '#B0A595'). Those were a PROXY for the real invariant, which the
- * old test stated in its own comment: "fg-muted needs >= 3:1, fg-faint >= 1.8:1".
- * Pinning the hex meant any legitimate repalette failed the test while an
- * illegitimate one that happened to keep those two values passed — and it did
- * fail, on the 2026-07-19 contrast solve. Asserting the property instead is both
- * stricter (every text tier against every surface, not two tokens against canvas)
- * and stable across future palette work.
- *
- * Rules come from scripts/vendor/contrast-rules.js, vendored from the
- * theme-builder skill. Do not edit that copy by hand — see its header.
+ * Every built-in satisfies the shared contrast rules (the property, not pinned hexes).
+ * scripts/vendor/contrast-rules.js is vendored from the theme-builder skill: do not edit it.
  */
 describe('built-in themes satisfy the contrast rules', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -129,11 +105,8 @@ describe('built-ins declare their own link colors', () => {
 });
 
 describe('built-in text ladder', () => {
-  // fg-muted is the smallest text people are meant to READ (status bar, hints,
-  // timestamps) and it sits on raised surfaces, so it must clear AA there; the
-  // audit found every built-in at 3.0–3.3:1 on inset. fg-faint stays at ~2:1 on
-  // purpose — it is decorative-only (dividers, disabled glyphs), never words.
-  // The ladder order pins that the bump did not fold two steps into one.
+  // fg-muted is the smallest text meant to be read, on raised surfaces too, so it clears AA.
+  // fg-faint stays ~2:1: decorative only, never words.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const rules = require('../scripts/vendor/contrast-rules.js');
   const ratio = (a: string, b: string) =>

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// The model picker's Effort row for a built-in chat: only the levels the model supports, no Auto option,
-// Off only when the model can be switched off, the chat's own choice (or its default) selected, and a pick
-// saved through native.setEffort.
-import React, { useEffect } from 'react';
+// The model picker's Effort row for a built-in chat.
+import { useEffect } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
@@ -65,7 +63,7 @@ describe('the model picker Effort row for a built-in chat', () => {
     renderPicker({ chosen: 'medium', levels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], canTurnOff: true });
     const r = await row();
     expect(await labels()).toEqual(['Off', 'Minimal', 'Low', 'Medium', 'High', 'XHigh', 'Max']);
-    // No sideways-scrolling wrapper around the row (it used to scroll and clip its last options).
+    // No sideways-scrolling wrapper around the row: it clips the last options.
     expect(r.parentElement?.className ?? '').not.toMatch(/overflow-x-auto/);
   });
 

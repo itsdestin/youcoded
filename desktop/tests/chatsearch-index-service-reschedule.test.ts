@@ -6,10 +6,7 @@ import {
 } from 'vitest';
 import os from 'node:os';
 
-// vi.hoisted: index-service.ts's static import of conversations/service is
-// itself hoisted above this file's top-level code, so the mock factory below
-// would otherwise run before a plain `const` had initialized — vi.hoisted
-// forces this state to exist first.
+// vi.hoisted: the mock factory below runs before a plain `const` would be initialized.
 const state = vi.hoisted(() => ({
   list: vi.fn(() => { throw new Error('record enumeration must run in the worker'); }),
   core: vi.fn(() => { throw new Error('IO core must run in the worker'); }),
@@ -62,10 +59,7 @@ import { createIndexWorkerRunner } from '../src/main/chatsearch-index/index-work
 
 const workerCalls = () => state.jobs.length;
 
-// Drains whatever microtasks the currently-suspended async chain needs without
-// advancing real wall-clock time — `advanceTimersByTimeAsync(0)` still pumps
-// the microtask queue between checks, which is all that's needed to let
-// `refreshFromLiveState` walk forward to its next await point.
+// Drains pending microtasks without advancing the fake clock.
 const settle = async () => { await vi.advanceTimersByTimeAsync(0); await vi.advanceTimersByTimeAsync(0); };
 
 describe('chatsearch metadata-change reschedule', () => {

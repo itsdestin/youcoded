@@ -1,6 +1,5 @@
-// OpenRouter through the official plug-in (plan §1d): reasoning_details with signatures survive a tool loop,
-// and the plug-in reports what our old hand-written extractor did (cost, serving company, cache writes).
-// Offline: the plug-in's fetch is a mock that answers with recorded-shape server-sent events.
+// OpenRouter through the official plug-in: signed reasoning_details survive a tool loop, and cost,
+// serving company and cache writes are reported. Offline: fetch answers recorded-shape events.
 import { describe, it, expect } from 'vitest';
 import { streamText, tool, wrapLanguageModel } from 'ai';
 import { promptCacheMiddleware } from '../src/main/providers/prompt-cache';

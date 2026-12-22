@@ -1,8 +1,6 @@
-// The small plugin YouCoded adds to Antigravity, and keeping it installed. Antigravity runs its hooks after every tool call
-// and tells YouCoded what ACP does not: which sub-agent belongs to which call, what each has done, and what a web search found.
-// WHY nothing runs BEFORE a tool (no PreToolUse hook): such a hook decides whether the tool may run, and older versions took our
-// "no decision" answer as a refusal. One that only runs afterwards cannot refuse, change or hold back a call on any version.
-// Measured on agy 1.5.32: a plugin's hook commands run through `sh -c` in the plugin's own folder, with our variables set.
+// YouCoded's agy plugin and keeping it installed: its hooks tell what ACP does not (sub-agents, web search results).
+// Never a PreToolUse hook: it decides whether a tool runs, and older agy took "no decision" as a refusal.
+// Hook commands run through `sh -c` in the plugin folder, with our env.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,32 +13,22 @@ import { AgyCommandError, runAgyPlugin, type AgyRunner, type RunOutcome } from '
 import { createStage, removeStage } from './skills-staging';
 
 export const REPORTER_PLUGIN = 'youcoded-reporter';
-/** Raise this with ANY change to the files below: an installed copy is replaced only by a newer version (agy-reporter-plugin.test.ts pins it). */
+/** Raise with ANY change to the files below, or installed copies are not replaced (pinned by agy-reporter-plugin.test.ts). */
 export const REPORTER_VERSION = '1.0.1';
 export const REPORTER_STATE_FILE = 'agy-reporter.json';
-/**
- * The oldest Antigravity the plugin is used with. From its own change list: before 1.5.30 a hook's plain `{}` could count as a refusal,
- * before 1.5.25 a failing hook blocked the tool, before 1.5.22 a hook was not told the result or whose sub-agent it ran in.
- */
+/** Older agy treats a hook's `{}` or failure as a block, or omits the result and sub-agent. */
 const OLDEST_AGY = AGY_PLUGIN_OLDEST;
-/**
- * SWITCH: true = installed on Windows too (Destin, 2026-12-19, knowing the cost below). The Windows hook cannot return at once as
- * POSIX_COMMAND does: measured on GitHub's Windows runner (agy-install-check workflow, tests/agy-install-real.test.ts) it holds each
- * tool call about 60-120 ms while the runtime starts, against 2-12 ms on macOS and Linux. Starting the runtime beside it (`start "" /b`)
- * ends cmd in 21-44 ms, yet the runtime inherits cmd's copy of agy's output pipe, which stays open until it finishes, and agy (a Go
- * program) waits for that pipe as well as the process, so that buys nothing and is not used.
- * Antigravity's own shell for hooks on Windows was never observed (no hook runs without a signed-in chat); `cmd.exe /c` is assumed.
- */
+/** Also install on Windows. The hook cannot return early there (60-120 ms per tool call, vs 2-12 ms elsewhere): `start /b` does not
+ *  help, since agy waits for the inherited output pipe. That agy uses `cmd.exe /c` for hooks is assumed, never observed. */
 const INSTALL_ON_WINDOWS = true;
 
-/** Set on the `agy` process of a YouCoded chat, and so on its hooks. WHY not YOUCODED_*: buildAgyEnv never passes those to agy. */
+/** Not YOUCODED_*: buildAgyEnv strips those. */
 export const REPORT_SOCKET_ENV = 'YC_AGY_REPORT_SOCKET';
 export const REPORT_TOKEN_ENV = 'YC_AGY_REPORT_TOKEN';
-/** The app's own program, run as Node. WHY not `node` from PATH: many people have none, and a Mac app's PATH often misses it. */
+/** The app's own program run as Node: many people have no `node` on PATH. */
 export const REPORT_RUNTIME_ENV = 'YC_AGY_REPORT_RUNTIME';
 
-// WHY an embedded string, as the other scripts handed to outside programs (claude-code-mcp.ts): nothing to unpack from the installer.
-// No template literals inside. Sizes: everything sent stays below report-channel.ts MAX_LINE_BYTES.
+// Embedded so nothing is unpacked. No template literals inside. Stays under report-channel.ts MAX_LINE_BYTES.
 const REPORT_JS = String.raw`'use strict';
 // YouCoded's reporter for Antigravity. Sends what a sub-agent or web search did to the YouCoded chat that started it, and to nothing
 // else. Prints {} (no decision) and exits 0 whatever happens.
@@ -93,11 +81,10 @@ else {
 }
 `;
 
-// WHY the check is in the shell: outside a YouCoded chat no program is started at all. WHY in the background on macOS and Linux: agy
-// waits for a hook before it goes on, and starting the runtime takes tens of milliseconds; a report must not slow the work it describes.
-// (Reports can then arrive out of order; subagents.ts expects that.) `<&3` because a background job's own stdin is /dev/null.
+// Checked in the shell so nothing starts outside a YouCoded chat. Backgrounded because agy waits for hooks (reports can arrive out
+// of order). `<&3` because a background job's stdin is /dev/null.
 const POSIX_COMMAND = `if [ -n "$${REPORT_SOCKET_ENV}" ]; then exec 3<&0; ELECTRON_RUN_AS_NODE=1 "$${REPORT_RUNTIME_ENV}" ./report.cjs <&3 >/dev/null 2>&1 & fi; echo '{}'`;
-// WHY a .cmd file: the quoted program path then never passes through agy's own command line, where cmd.exe can misread quotes.
+// A .cmd file keeps the quoted program path out of agy's command line, where cmd.exe misreads quotes.
 const WINDOWS_COMMAND = `if defined ${REPORT_SOCKET_ENV} (.\\report.cmd) else (echo {})`;
 const REPORT_CMD = ['@echo off', 'set ELECTRON_RUN_AS_NODE=1', `"%${REPORT_RUNTIME_ENV}%" "%~dp0report.cjs" 2>nul || echo {}`, 'exit /b 0', ''].join('\r\n');
 
@@ -108,29 +95,26 @@ export function reporterFiles(platform: NodeJS.Platform): Record<string, string>
   return {
     'plugin.json': `${JSON.stringify({ name: REPORTER_PLUGIN, version: REPORTER_VERSION, description: 'Lets YouCoded show what Antigravity\'s sub-agents and web searches did. Only reports, and only in YouCoded chats.' }, null, 2)}\n`,
     'hooks.json': `${JSON.stringify({ youcoded: { PostToolUse: perTool, Stop: [hook] } }, null, 2)}\n`,
-    // WHY `.cjs`: agy keeps the plugin in the home folder, where a package.json may make node read `.js` files as modules; `require` fails there.
+    // `.cjs`: a package.json in the home folder could make `.js` a module, where `require` fails.
     'report.cjs': REPORT_JS,
     ...(platform === 'win32' ? { 'report.cmd': REPORT_CMD } : {}),
   };
 }
 
-/**
- * What we remember. `accepted` = the person accepted the first-use notice, which names the plugin (nothing is installed before that).
- * `acceptedWithoutPlugin` = they accepted it where the notice said nothing of a plugin: chats may start, and it is no consent to one.
- * `version` = what we last installed. `removed` = the person uninstalled it, so it stays out. `paused` = WE switched it off, for an Antigravity that is too old.
- */
+/** `accepted`: the notice naming the plugin was accepted. `acceptedWithoutPlugin`: accepted where it named none (no consent to
+ *  one). `removed`: the person uninstalled it. `paused`: WE switched it off for a too-old agy. */
 interface ReporterState { accepted?: boolean; acceptedWithoutPlugin?: boolean; version?: string; removed?: boolean; paused?: boolean }
 
 interface Listed { name?: unknown; enabled?: unknown; version?: unknown }
 
 export interface AgyReporterPluginOptions {
   resolveAgy: () => Promise<string | null>;
-  /** The `.youcoded` folder (our state and the scratch copy agy installs from). */
+  /** The `.youcoded` folder (state and the copy agy installs from). */
   youcodedDir: string;
-  /** The home whose `.gemini` is changed. Required, so no caller reaches the real one by forgetting it. */
+  /** Required, so the real `.gemini` is never reached by omission. */
   homeDir: string;
   parentEnv?: NodeJS.ProcessEnv;
-  /** Tests run a fake script through `node`: these arguments go before the real ones. Never set in the app. */
+  /** Tests only: a fake script run through `node`. */
   argsPrefix?: string[];
   run?: AgyRunner;
   /** Default: this computer's (tests). */
@@ -139,10 +123,9 @@ export interface AgyReporterPluginOptions {
 }
 
 const COMMAND_TIMEOUT_MS = 10_000;
-/** `agy update` downloads a new program (tens of MB); a slow line must not cut it off half way. */
+/** `agy update` downloads tens of MB. */
 const UPDATE_TIMEOUT_MS = 3 * 60_000;
 
-/** True when dotted version `a` is older than `b`. */
 function olderThan(a: string, b: string): boolean {
   const [x, y] = [a, b].map((v) => v.split('.').map((n) => Number.parseInt(n, 10) || 0));
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
@@ -150,26 +133,26 @@ function olderThan(a: string, b: string): boolean {
 }
 
 export class AgyReporterPlugin {
-  /** WHY one answer per app run: the check starts programs, and only an app update (or the person, below) can make it needed again. */
+  /** One check per app run: it starts programs. */
   private checked: Promise<void> | null = null;
-  /** WHY one at a time: each reads what is installed and then acts on it. */
+  /** One at a time: each reads then acts. */
   private turn: Promise<unknown> = Promise.resolve();
   private saving: Promise<void> = Promise.resolve();
   private readonly stateFile: string;
-  /** WHY once per app run: a failed or pointless update must not run again before every chat. */
+  /** One update attempt per app run. */
   private updateAsked = false;
-  /** The version the last check read, when it was too old for the plugin (status() says so; no program is started for it). */
+  /** Set when too old, so status() need not start a program. */
   private tooOldSeen: string | null = null;
 
   constructor(private readonly opts: AgyReporterPluginOptions) { this.stateFile = path.join(opts.youcodedDir, REPORTER_STATE_FILE); }
 
-  /** The person accepted the first-use notice. It takes effect as the next chat starts. */
+  /** Takes effect as the next chat starts. */
   async accept(): Promise<void> {
     await this.save(this.platformReady() ? { accepted: true } : { acceptedWithoutPlugin: true });
     this.checked = null;
   }
 
-  /** Must the notice be accepted before a chat, and does it name the plugin here? Reads one small file; starts nothing. */
+  /** Reads one small file. */
   async notice(): Promise<AgyNotice> {
     const state = await this.readState();
     const plugin = this.platformReady();
@@ -185,7 +168,7 @@ export class AgyReporterPlugin {
     } catch { return { accepted, installed: null, enabled: null }; /* benign: the null IS the report that we could not ask */ }
   }
 
-  /** The person asks for it: also brings back a copy they had removed or switched off. */
+  /** Also brings back a removed or switched-off copy. */
   async install(): Promise<AgyReporterResult> {
     if (!this.platformReady()) return { ok: false, reason: 'not-on-windows' };
     if (!(await this.readState()).accepted) return { ok: false, reason: 'not-accepted' };
@@ -198,7 +181,7 @@ export class AgyReporterPlugin {
     });
   }
 
-  /** The person no longer wants it. It stays out until `install`. */
+  /** Stays out until `install`. */
   async remove(): Promise<AgyReporterResult> {
     return this.acting(async () => {
       const agy = await this.findAgy();
@@ -208,9 +191,9 @@ export class AgyReporterPlugin {
     });
   }
 
-  /** As a chat starts. Never rejects, and never holds the chat back past `waitMs`: without the plugin the chat only shows less detail. */
+  /** Never rejects or holds the chat past `waitMs`: without the plugin there is only less detail. */
   async beforeChat(waitMs = 5000): Promise<void> {
-    // WHY asked every time, before the remembered answer: an acceptance given while the app runs must count at the very next chat.
+    // Before the remembered answer: an acceptance given meanwhile counts at the next chat.
     if (!this.platformReady() || !(await this.readState()).accepted) return;
     this.checked ??= this.inTurn(() => this.ensure()).catch((error) => {
       this.checked = null; // the next chat tries again
@@ -224,7 +207,7 @@ export class AgyReporterPlugin {
     const tooOld = olderThan(await this.currentVersion(agy), OLDEST_AGY);
     const found = await this.find(agy);
     const state = await this.readForSaving();
-    // We installed it and it is gone, so the person removed it; or they removed it here, whatever we had noted about a version.
+    // Gone after we installed it = the person removed it.
     if (!found && (state.version || state.removed)) {
       if (!state.removed) await this.save({ removed: true, paused: undefined });
       return;
@@ -256,21 +239,13 @@ export class AgyReporterPlugin {
     return agy;
   }
 
-  /**
-   * agy's version; an Antigravity too old for the plugin is first asked to update itself, with its own `agy update` (listed in `agy help`
-   * as "Update CLI"; it answers "Update successful! Please restart agy." or "You are already on the latest version."), then asked again.
-   * WHY: Antigravity updates itself anyway (in the background, at most every 15 minutes, on any command), so this only makes now what
-   * would happen soon; the plugin then comes in the same check instead of a later chat. Chats already open keep the program they started.
-   * Never where the person switched Antigravity's own updates off (AGY_CLI_DISABLE_AUTO_UPDATE, Google's troubleshooting page): that is
-   * their choice. A failed update only leaves the plugin out, as before; it is logged by kind.
-   */
+  /** A too-old agy is asked to `agy update` itself first (it self-updates anyway; open chats keep their program). Never where the
+   *  person turned updates off (AGY_CLI_DISABLE_AUTO_UPDATE). A failed update just leaves the plugin out. */
   private async currentVersion(agy: string): Promise<string> {
     const version = await this.seen(await this.agyVersion(agy));
     if (!olderThan(version, OLDEST_AGY) || this.updateAsked || !this.mayUpdate()) return version;
     this.updateAsked = true;
-    // WHY its own help first: `update` was seen only in 1.6.0's help, and this runs only on versions older than 1.5.30, which nobody here
-    // has inspected. An agy that does not list it is left to its own background updater; Settings says it needs updating (oldAntigravity).
-    // `--help` is Go's flag handling, which every version answers with its usage and the list of its commands.
+    // Only if `--help` lists `update`: unverified on versions this old.
     const help = await this.command(agy, ['--help']).catch(() => null /* benign: unknown means no update is run */);
     if (!help || !/^\s*update\s/m.test(`${help.stdout}\n${help.stderr}`)) return version;
     const updated = await this.command(agy, ['update'], UPDATE_TIMEOUT_MS).catch((error: unknown) => {
@@ -288,7 +263,7 @@ export class AgyReporterPlugin {
     return !off || off === 'false' || off === '0';
   }
 
-  /** WHY an unreadable version throws: not knowing must never lead to installing. */
+  /** Throws when unreadable: not knowing must never lead to installing. */
   private async agyVersion(agy: string): Promise<string> {
     const asked = await this.must(agy, ['--version']);
     const version = /\d+\.\d+\.\d+/.exec(asked.stdout)?.[0];
@@ -296,7 +271,7 @@ export class AgyReporterPlugin {
     return version;
   }
 
-  /** WHY an answer we cannot read throws: it must not look like "not there" and undo someone's choice. */
+  /** Throws when unreadable, so it cannot look like "not there" and undo a choice. */
   private async find(agy: string): Promise<Listed | undefined> {
     const listed = await this.must(agy, ['plugin', 'list', '--json']);
     const plugins: unknown = JSON.parse(listed.stdout);
@@ -335,18 +310,15 @@ export class AgyReporterPlugin {
   }
 
   private command(agy: string, args: string[], timeoutMs = COMMAND_TIMEOUT_MS): Promise<RunOutcome> {
-    // WHY the home is set, not inherited: agy must change the same home this object was given.
+    // agy must change the home this object was given.
     const env = buildAgyEnv(this.opts.parentEnv ?? process.env, { HOME: this.opts.homeDir, USERPROFILE: this.opts.homeDir });
     return (this.opts.run ?? runAgyPlugin)(agy, [...(this.opts.argsPrefix ?? []), ...args], env, this.opts.homeDir, timeoutMs);
   }
 
-  /** A file that cannot be read for now reads as "not accepted": nothing is installed, and the notice is asked. */
+  /** Unreadable reads as "not accepted". */
   private readState(): Promise<ReporterState> { return this.readForSaving().catch(() => ({}) /* benign: reads as "not accepted", and the person is asked */); }
 
-  /**
-   * WHY only a missing or garbled file counts as empty: a save writes the whole file, so taking any other read error for "empty" would
-   * forget that the person removed the plugin. Such a save fails instead, and its caller says so.
-   */
+  /** Only a missing or garbled file is empty: saves rewrite the whole file, so another read error must fail the save, not forget a removal. */
   private async readForSaving(): Promise<ReporterState> {
     const text = await fs.promises.readFile(this.stateFile, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error; });
     try {
@@ -360,7 +332,7 @@ export class AgyReporterPlugin {
     } catch { return {}; /* benign: no file, or not ours = never asked, never installed */ }
   }
 
-  /** WHY only the changed parts, one save at a time: an acceptance given while a check runs must not be lost to that check's own note. */
+  /** Merges changes one save at a time, so an acceptance given during a check is kept. */
   private save(change: Partial<ReporterState>): Promise<void> {
     const saved = this.saving.then(async () => atomicWrite(this.stateFile, JSON.stringify({ ...(await this.readForSaving()), ...change })));
     this.saving = saved.catch(() => undefined /* benign: whoever saved gets the error */);

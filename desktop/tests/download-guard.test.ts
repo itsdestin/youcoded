@@ -1,4 +1,4 @@
-// Same-website guard for link-following downloads (review deck round 3, Q-7). Fake website = injected fetch; no internet.
+// Same-website guard for link-following downloads. The fake website is an injected fetch.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { z } from 'zod';
 import { execFile } from 'node:child_process';

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { VoiceButton } from '../src/renderer/components/VoiceButton';
@@ -69,7 +68,7 @@ describe('Voice vocabulary preview', () => {
     expect(screen.getByText(/hints for Parakeet, not text replacements/)).toBeTruthy();
     expect(screen.getByText(/stay on this computer/)).toBeTruthy();
     expect(screen.getByText(/next recording/)).toBeTruthy();
-    // WHY: fidelity notes belong in the review deck, never painted into the app UI.
+    // Fidelity notes never appear in the app UI.
     expect(screen.queryByText(/UI preview only|Speech recognition is not connected/)).toBeNull();
     // vocab-chips-2#D-1/#D-2: saves as you go and adds on Enter — no Save, no Add button.
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
@@ -166,8 +165,7 @@ describe('Voice vocabulary preview', () => {
     await waitFor(() => expect(field).toHaveProperty('disabled', false));
   });
 
-  // WHY (final review, guide "Status and notices"): the bridge's raw words are for a bug report,
-  // so the notice says one fixed sentence and the raw text waits under a Details fold.
+  // The notice says one fixed sentence; the bridge's raw words wait under Details.
   it('a failed save says a plain sentence with Try again and keeps the raw words under Details', async () => {
     const bridge = install().voiceVocabulary;
     vi.spyOn(bridge, 'save').mockRejectedValueOnce(new Error('EACCES: permission denied, open vocab.json'));

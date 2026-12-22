@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The panel's own rendering rules — the ones a person would notice.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -19,9 +18,7 @@ function show(context: Partial<SessionContext>) {
 }
 
 describe('the context window is shown as its nameplate', () => {
-  // Destin, 2026-09-10, on seeing "1049k tokens": a million-token window
-  // rendered as a four-digit count of thousands, so the largest window the app
-  // supports looked like a glitch.
+  // A million-token window must not read as a four-digit count of thousands.
   it.each([
     [1_048_576, '1M tokens'],
     [1_500_000, '1.5M tokens'],
@@ -40,8 +37,7 @@ describe('the context window is shown as its nameplate', () => {
 });
 
 describe('rules are sorted by where they apply', () => {
-  // Destin, 2026-11-12 (#251): your every-project file belongs on Global, and
-  // the Project tab holds only what this folder adds. Before, both sat on Project.
+  // The every-project file belongs on Global; the Project tab holds only what this folder adds.
   const withUser: Partial<SessionContext> = {
     assembledBy: 'claude-code', skills: [], tools: null, contextWindowTokens: null,
     projectInstructions: { path: '/w/CLAUDE.md', truncated: false },
@@ -57,8 +53,8 @@ describe('rules are sorted by where they apply', () => {
     // Short, named summary — never "file(s)" or a bare count.
     expect(screen.getByText('Shortened · AGENTS.md')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
-    // Folder names, not long absolute paths; a same-folder file that was not used is named.
-    // The engine's note ("Outlined parent") is written for the model and is not shown (deck round 2, R2-6).
+    // Folder names, not long paths; an unused same-folder file is named. The engine's model-facing note is
+    // not shown.
     expect(screen.getByText('From the “workspace” folder · Shortened to fit this model · CLAUDE.md here not used')).toBeInTheDocument();
     expect(screen.queryByText(/Outlined parent/)).toBeNull();
     expect(screen.getByText('Read before every chat in this project')).toBeInTheDocument();
@@ -92,8 +88,7 @@ describe('rules are sorted by where they apply', () => {
   });
 
   it('a file nobody shortened claims nothing about how it was read', () => {
-    // For a Claude Code chat "Read in full" would be a claim about someone
-    // else's work; deck round 1 (T-5) dropped "didn't shorten it" as well.
+    // A Claude Code chat makes no claim about reading or shortening the file.
     show(withUser);
     for (const tab of ['Project context', 'Global context']) {
       fireEvent.click(screen.getByRole('tab', { name: tab }));
@@ -116,7 +111,7 @@ describe('skills and tools are sorted by where they come from', () => {
     skills: [
       { id: 'p:everywhere', label: 'everywhere', description: 'installed for all', scope: 'global' },
       { id: 'local-one', label: 'local-one', description: 'this folder only', scope: 'project' },
-      // A record written before `scope` existed: filed under Global, where every skill used to be.
+      // A record without `scope` is filed under Global.
       { id: 'p:old', label: 'old-record', description: 'no scope' },
     ],
     tools: ['Read', 'Bash', 'mcp__calendar__list_events', 'mcp__calendar__create_event'],
@@ -138,7 +133,7 @@ describe('skills and tools are sorted by where they come from', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
     expect(screen.getByText('calendar add-on')).toBeInTheDocument();
     expect(screen.queryByText('mcp__calendar__list_events')).toBeNull();
-    // Deck round 1, T-4: built-in tools are ONE row that lists every tool when opened.
+    // Built-in tools are ONE row that lists them when opened.
     expect(screen.queryByText('Read')).toBeNull();
     fireEvent.click(screen.getByText('Built into YouCoded'));
     expect(screen.getByText('Read')).toBeInTheDocument();
@@ -156,7 +151,7 @@ describe('skills and tools are sorted by where they come from', () => {
   });
 
   it('a model never told about its skills is warned on each tab that has skills, and Overview leads there', () => {
-    // #251 code review F2: the warning used to live on the one Skills tab.
+    // The warning about skills not being offered.
     show({ ...mixed, skillsOffered: false });
     fireEvent.click(screen.getByText('Your skills'));
     expect(screen.getByRole('tab', { name: 'Global context' })).toHaveAttribute('aria-selected', 'true');

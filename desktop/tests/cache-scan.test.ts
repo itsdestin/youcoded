@@ -10,10 +10,7 @@ import {
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gguf-cache-')); });
 afterEach(async () => {
-  // WHY every test checks this (perf, 2026-09-24): the engine's model poll now
-  // uses the ASYNC scan while other callers still use the sync one. Every layout
-  // below must read identically both ways, or the model list and the Settings
-  // list could disagree — the 2026-08-26 class of bug.
+  // The engine poll uses the async scan and others the sync one, so every layout must read identically.
   try {
     expect(await scanLocalDownloadsAsync(dir)).toEqual(scanLocalDownloads(dir));
     expect(await scanGgufCacheAsync(dir)).toEqual(scanGgufCache(dir));
@@ -54,10 +51,8 @@ describe('scanGgufCache', () => {
   });
 });
 
-// Unfinished-download surfacing (2026-08-27): a .partial left by a previous app
-// run is invisible to scanGgufCache AND to the in-memory downloader — this scan
-// is the UI's only way to find it, and it is the SAME scan scanGgufCache filters,
-// so the two lists can never disagree (models:installed).
+// A .partial left by a previous run is found only by this scan, the same one scanGgufCache filters, so the
+// two lists cannot disagree.
 
 describe('scanLocalDownloads', () => {
   it('counts a complete split set as complete', () => {
@@ -74,7 +69,7 @@ describe('scanLocalDownloads', () => {
   });
 
   it('a split set missing parts is NOT complete, and reports partial bytes separately', () => {
-    // Destin's 2026-08-26 case in miniature: parts 1-2 published, part 3 half-written.
+    // Parts 1-2 published, part 3 half-written.
     touch('Big-UD-Q4_K_XL-00001-of-00004.gguf', 10);
     touch('Big-UD-Q4_K_XL-00002-of-00004.gguf', 20);
     touch('Big-UD-Q4_K_XL-00003-of-00004.gguf.partial', 5);
@@ -154,13 +149,8 @@ describe('scanGgufCache is scanLocalDownloads filtered to complete sets', () => 
   });
 });
 
-// ── Vision models live in a folder of their own (design §E2) ────────────────
-// llama-server only pairs a model with its `mmproj*.gguf` when the two sit
-// together in ONE subdirectory of --models-dir, and it then names that model by
-// the FOLDER. Every claim below was probed against the pinned b10665 on
-// 2026-09-05 before it was written down; the scan has to agree with the router
-// about what exists and what it is called, or the app offers models the engine
-// will not serve (the 2026-08-16 class of bug).
+// Vision models: llama-server pairs a model with mmproj*.gguf only in one subdirectory of --models-dir and
+// names it by the folder. The scan must agree with the router about what exists and its name.
 
 function touchIn(sub: string, name: string, bytes = 8) {
   fs.mkdirSync(path.join(dir, sub), { recursive: true });
@@ -240,10 +230,7 @@ describe('scanLocalDownloads — one level of folders', () => {
   });
 
   it('a folder holding ONLY a projector is still a row — or it can never be deleted', () => {
-    // The leftover of a download whose weights were removed, or of a move that
-    // stopped half way. It can be gigabytes, and a row that is never listed is
-    // also a row the user has no way to get rid of. Never complete, so it is
-    // never offered as a model.
+    // A leftover folder can be gigabytes; list it (never complete) so the user can remove it.
     touchIn('Orphan-Q4_K_M', 'mmproj-F16.gguf', 900);
     const [d] = scanLocalDownloads(dir);
     expect(d).toMatchObject({

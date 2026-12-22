@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
-// CsvView column cap — Task 10: a pathological/malformed CSV (or a stray
-// delimiter in one row) can produce hundreds of columns; without a cap the
-// grid renders one <td> per cell for every column, on every row. XlsxView
-// already caps at 100 columns (XlsxView.tsx:14-15); CsvView should match it,
-// and since CsvView has no edit/save path, clipping the DISPLAY never loses
-// data on disk.
+// CsvView caps columns at 100, like XlsxView. It has no save path, so clipping loses no data.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { CsvView } from '../src/renderer/components/artifact-views/CsvView';
@@ -46,10 +41,7 @@ describe('CsvView — column cap', () => {
     expect(note).not.toMatch(/rows/);
   });
 
-  // WHY the tall cases check the wording function, not a render: drawing even
-  // 2,000 rows × 26 columns in jsdom took 30s+ on Windows CI and timed out, and
-  // 2,000 × 100 took 28s on Linux. The short-and-wide render above proves the
-  // viewer shows this function's words.
+  // The tall cases check the wording function: drawing thousands of rows in jsdom takes 30s+.
   it('a sheet too tall but narrow says only that rows were cut', () => {
     const note = largeSheetNote(true, false, 2000, 100);
     expect(note).toContain('showing the first 2,000 rows.');

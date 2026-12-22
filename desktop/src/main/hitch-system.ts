@@ -1,14 +1,6 @@
 // How busy the WHOLE computer was, for the hitch recorder (hitch-recorder.ts).
-//
-// WHY (2026-12-21, owner's freeze log): the longest engine stalls showed the app's own code mostly IDLE in their CPU
-// profiles, and the system log showed eight test-run Chrome windows using several cores and 1+ GB each at that moment.
-// Without a whole-computer reading the recorder cannot tell "the app was stuck" from "the computer was busy". This
-// module reads a few numbers the operating system already keeps, never anything about other programs by name.
-//
-// Recorded (numbers only): load average over 1 minute and core count (not Windows: it has no load average), memory
-// available and swap in use (MB), and on Linux the kernel's pressure figures (share of the last 10 s that work was
-// waiting for the processor, memory or disk). Read asynchronously, at most every few seconds (performance rule 1:
-// the main process never blocks). Never recorded: process names, command lines, user names, paths.
+// Lets the recorder tell "the app was stuck" from "the computer was busy". Numbers only (load, memory,
+// swap, Linux pressure), read async and throttled. Never process names, command lines, user names or paths.
 import { promises as fsp } from 'node:fs';
 import * as os from 'node:os';
 

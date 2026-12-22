@@ -1,9 +1,7 @@
 name: iOS outside testers
 
-# Hands a TestFlight build to outside testers through Apple's API, so nobody clicks through App Store Connect: tester
-# information, reviewer notes, the "Outside testers" group and its public link, internal testers, and Apple's tester
-# check. The work is in ios/beta/outside-testers.mjs. Run it after ios-testflight.yml has uploaded the build and Apple
-# has processed it (10-30 minutes). Safe to run again: it only changes what is not already so.
+# Gives a processed TestFlight build to outside testers (ios/beta/outside-testers.mjs). Run after
+# ios-testflight.yml; safe to run again.
 on:
   workflow_dispatch:
     inputs:
@@ -44,7 +42,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ vars.APPLE_IOS_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_IOS_API_KEY_BASE64 }}
-          # The throwaway Anthropic key for Apple's reviewer (Destin, 2026-12-13). A secret, never in the repo.
+          # The throwaway Anthropic key for Apple's reviewer. A secret, never in the repo.
           APP_REVIEW_ANTHROPIC_KEY: ${{ secrets.APP_REVIEW_ANTHROPIC_KEY }}
           REVIEW_CONTACT_PHONE: ${{ secrets.REVIEW_CONTACT_PHONE }}
           # Private addresses of internal testers, one "email First Last" per line; never printed (public logs).

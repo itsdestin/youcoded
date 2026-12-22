@@ -1,7 +1,6 @@
-// The microphone for a recording (card 267 task 10). Three places it can run:
-//   - a computer, or the Android app: voice-capture.ts, the same path voice typing uses (the Android app first asks its host for the microphone permission,
-//     exactly as voice typing's start does, then the page's own getUserMedia opens it);
-//   - the UI Workbench: a fake that sends a made-up quiet tone. WHY: a design review must never open a real microphone, and a headless screenshot rig has none.
+// The microphone for a recording. Computer and Android app: voice-capture.ts, voice typing's path (Android asks
+// its host for the permission first). The UI Workbench uses a fake quiet tone: a design review must never open a
+// real microphone, and a headless screenshot rig has none.
 import { isWorkbenchDocument } from '../workbench-mode';
 import { hasAndroidHost, invokeAndroidHost } from '../android-local-bridge';
 import { open as openCapture, type CaptureHandle, type ChunkHandler, type LostHandler } from '../voice-capture';

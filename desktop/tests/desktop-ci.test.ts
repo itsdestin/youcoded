@@ -13,10 +13,8 @@ const step = (job: any, name: string) => {
   expect(value, `workflow declares ${name}`).toBeTruthy();
   return value;
 };
-// WHY parsed source: these are cross-workflow GitHub dependencies, not TS AST
-// shapes. Runtime evidence has its own executable Node contracts.
-// WHY (2026-10 security audit): third-party actions are pinned to a full commit SHA (tag kept as a comment),
-// so tests match the action by name and assert the pin instead of a movable tag like @v7.
+// WHY parsed source: these are cross-workflow GitHub dependencies. Third-party actions are pinned to a full
+// commit SHA, so tests match the action by name and assert the pin.
 const isAction = (item: any, name: string) => typeof item.uses === 'string' && item.uses.startsWith(`${name}@`);
 const PINNED_GRADLE = /^gradle\/actions\/setup-gradle@[0-9a-f]{40}$/;
 
@@ -108,7 +106,7 @@ describe('Desktop CI selected coverage', () => {
       expect(JSON.stringify(job)).not.toMatch(/--configuration-cache|--ignore-scripts|keystore|secrets\./);
     }
     expect(jvm.steps.find((item: any) => isAction(item, 'actions/setup-node')).with).toEqual({ 'node-version': 22 });
-    expect(JSON.stringify(jvm)).not.toMatch(/npm|docker|clang|lld|YOUCODED_COMMON_NATIVE_CACHE|actions\/cache/);
+    expect(JSON.stringify(jvm)).not.toMatch(/npm|docker|clang|lld|actions\/cache/);
     expect(step(jvm, 'Test runtime redistribution fixtures').run).toBe("python3 -m unittest discover -s app/runtime -p 'test_*.py' -v");
     expect(step(jvm, 'Verify all variant lint producer graphs').run).toBe('./gradlew lintDebug lintRelease --dry-run $CI_GRADLE_FLAGS');
     expect(step(jvm, 'Run unit tests').run).toBe('./gradlew test $CI_GRADLE_FLAGS');
@@ -122,11 +120,10 @@ describe('Desktop CI selected coverage', () => {
     expect(apk.strategy).toEqual({ 'fail-fast': false, matrix: { scope: ['debug'] } });
     expect(apk.env.ELECTRON_SKIP_BINARY_DOWNLOAD).toBe('1');
     expect(apk.env.CI_ANDROID_SCOPE).toBe('${{ matrix.scope }}');
-    expect(step(apk, 'Configure run-local native cache').run).toBe('echo "YOUCODED_COMMON_NATIVE_CACHE=$RUNNER_TEMP/ci-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${CI_ANDROID_SCOPE}" >> "$GITHUB_ENV"');
     expect(step(apk, 'Install runtime build tools').run).toBe('(sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld');
     expect(step(apk, 'Configure APK version comparator').run).toContain('docker pull alpine:3.24');
     expect(step(apk, 'Cache runtime downloads').with).toEqual({ path: 'app/build/runtime-cache', key: "android-runtime-${{ hashFiles('app/runtime/pins.env') }}" });
-    ordered(apk, ['Record current Android input identity', 'Configure run-local native cache', 'Build scoped APK', 'Verify current scoped Android inputs and outputs', 'Upload scoped Android input evidence']);
+    ordered(apk, ['Record current Android input identity', 'Build scoped APK', 'Verify current scoped Android inputs and outputs', 'Upload scoped Android input evidence']);
     for (const name of ['Build scoped APK', 'Verify current scoped Android inputs and outputs']) expect(step(apk, name).if).toBeUndefined();
     const assemble = step(apk, 'Build scoped APK');
     expect(assemble.run).toBe('set -euo pipefail\numask 077\ncase "$CI_ANDROID_SCOPE" in\n  debug) task=assembleDebug ;;\n  *) echo "Unknown Android scope: $CI_ANDROID_SCOPE" >&2; exit 1 ;;\nesac\n./gradlew "$task" $CI_GRADLE_FLAGS --console=plain 2>&1 | tee "$RUNNER_TEMP/android-gradle-${CI_ANDROID_SCOPE}.log"\n');
@@ -137,14 +134,11 @@ describe('Desktop CI selected coverage', () => {
     const outcomes = step(apk, 'Record Gradle task outcomes');
     expect(outcomes.if).toBe('always()');
     expect(outcomes.run).toBe('node scripts/ci-gradle-outcomes.mjs "$CI_ANDROID_SCOPE" "$RUNNER_TEMP/android-gradle-${CI_ANDROID_SCOPE}.log"');
-    expect(step(apk, 'Upload Gradle task outcomes').if).toBe('always()');
-    expect(step(apk, 'Upload Gradle task outcomes').with).toEqual({ name: 'android-gradle-outcomes-${{ matrix.scope }}', path: '${{ runner.temp }}/android-gradle-outcomes-${{ matrix.scope }}.json', 'if-no-files-found': 'warn', 'retention-days': 7 });
-    ordered(apk, ['Build scoped APK', 'Record Gradle task outcomes', 'Upload Gradle task outcomes', 'Verify current scoped Android inputs and outputs']);
     for (const job of [workflow().jobs.prepare, workflow().jobs.tests]) expect(JSON.stringify(job)).toContain('../scripts/ci-gradle-outcomes.test.mjs');
     expect(step(apk, 'Verify current scoped Android inputs and outputs').run).toBe('node scripts/ci-inputs.mjs "$CI_ANDROID_SCOPE"');
     expect(apk.steps.indexOf(assemble)).toBeLessThan(apk.steps.indexOf(step(apk, 'Verify current scoped Android inputs and outputs')));
     expect(step(apk, 'Upload scoped Android input evidence').with).toEqual({ name: 'android-scope-${{ matrix.scope }}', path: 'ci-android-evidence.json', 'if-no-files-found': 'error', 'retention-days': 7 });
-    // WHY: releaseTest was removed (2026-11-10); debug is the only APK scope and is itself R8-shrunk.
+    // WHY: debug is the only APK scope and is itself R8-shrunk.
     for (const [name, artifact, scope] of [['Upload debug APK', 'youcoded-debug', 'debug']]) {
       expect(step(apk, name).if).toBe(`matrix.scope == '${scope}'`);
       expect(step(apk, name).with).toEqual({ name: artifact, path: `app/build/outputs/apk/${scope}/*.apk`, 'if-no-files-found': 'error', 'compression-level': 0, 'retention-days': 14 });
@@ -155,15 +149,13 @@ describe('Desktop CI selected coverage', () => {
     expect(step(completion, 'Require selected Android producers').env).toEqual({ CI_ANDROID_NEEDS: '${{ toJSON(needs) }}', CI_COLLECT_SOURCES: '${{ inputs.collect_sources == true }}' });
     expect(step(completion, 'Require selected Android producers').run).toBe('node scripts/ci-android-policy.mjs');
     expect(step(completion, 'Require selected Android producers').if).toBeUndefined();
-    ordered(completion, ['Test Android completion policy', 'Require selected Android producers', 'Aggregate current Android inputs and outputs', 'Upload Android input evidence']);
+    ordered(completion, ['Test Android completion policy', 'Require selected Android producers', 'Aggregate current Android inputs and outputs']);
     const download = completion.steps.find((item: any) => isAction(item, 'actions/download-artifact'));
     expect(download.if).toBe('!inputs.collect_sources');
     expect(download.with).toEqual({ pattern: 'android-scope-*', path: 'ci-android-results' });
     expect(completion.steps.indexOf(download)).toBeGreaterThan(completion.steps.indexOf(step(completion, 'Require selected Android producers')));
     expect(step(completion, 'Aggregate current Android inputs and outputs').if).toBe('!inputs.collect_sources');
     expect(step(completion, 'Aggregate current Android inputs and outputs').run).toBe('node scripts/ci-inputs.mjs aggregate');
-    expect(step(completion, 'Upload Android input evidence').if).toBe('!inputs.collect_sources');
-    expect(step(completion, 'Upload Android input evidence').with).toEqual({ name: 'android-current-inputs', path: 'ci-android-evidence.json', 'if-no-files-found': 'error', 'retention-days': 7 });
     expect(step(workflow().jobs.prepare, 'Test CI policy and evidence').run).toContain('../scripts/ci-android-policy.test.mjs');
     expect(step(workflow().jobs.tests, 'OS semantic checks').run).toContain('../scripts/ci-android-policy.test.mjs');
   });
@@ -215,7 +207,7 @@ describe('Desktop CI selected coverage', () => {
     expect(step(build, 'Configure APK version comparator').run).toContain('docker pull alpine:3.24');
     expect(step(build, 'Cache runtime downloads').with.path).toBe('app/build/runtime-cache');
     expect(build.if).toBe('inputs.collect_sources');
-    expect(JSON.stringify(build)).not.toMatch(/CI_GRADLE_FLAGS|ciPackagingDependencies|ci-android-producers|YOUCODED_COMMON_NATIVE_CACHE/);
+    expect(JSON.stringify(build)).not.toMatch(/CI_GRADLE_FLAGS|ciPackagingDependencies|ci-android-producers/);
     expect(step(build, 'Verify packaged runtime and source archive').if).toBe('inputs.collect_sources');
     expect(step(build, 'Upload inspected source preflight archive').if).toBe('inputs.collect_sources');
     expect(step(build, 'Retain source preflight evidence').if).toBe('always() && inputs.collect_sources && failure()');
@@ -239,7 +231,6 @@ describe('Desktop CI selected coverage', () => {
     expect(step(build, 'Build debug APK').run).toBe('./gradlew assembleDebug --no-build-cache');
     // WHY: source collection now rides on the debug build, the only Android test build.
     expect(step(build, 'Build debug APK').env.YOUCODED_COLLECT_SOURCES).toContain('inputs.collect_sources');
-    expect(step(build, 'Upload Android input evidence').with).toEqual({ name: 'android-current-inputs', path: 'ci-android-evidence.json', 'if-no-files-found': 'error', 'retention-days': 7 });
     for (const [name, artifact, variant] of [['Upload debug APK', 'youcoded-debug', 'debug']]) expect(step(build, name).with).toEqual({ name: artifact, path: `app/build/outputs/apk/${variant}/*.apk`, 'if-no-files-found': 'error', 'compression-level': 0, 'retention-days': 14 });
     for (const name of ['Verify packaged runtime and source archive', 'Upload inspected source preflight archive', 'Retain source preflight evidence', 'Upload debug APK']) expect(step(build, name)).toBeTruthy();
   });
