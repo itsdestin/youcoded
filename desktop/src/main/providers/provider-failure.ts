@@ -42,9 +42,17 @@ const MAX_SHORT_RETRIES = 2;
 export function retryWaitMs(error: unknown, attempt: number, delays: readonly number[]): number | null {
   const failure = classifyFailure(error);
   // Confirmed offline: the person presses Try again.
-  if (failure.kind !== 'temporary' || failure.code === 'no-internet' || attempt >= delays.length) return null;
+  if (failure.kind !== 'temporary' || failure.code === 'no-internet' || failure.code === 'long-wait' || attempt >= delays.length) return null;
   if (SHORT_RETRY_CODES.has(failure.code) && attempt >= MAX_SHORT_RETRIES) return null;
-  return failure.retryAfterSec !== undefined ? Math.min(failure.retryAfterSec * 1000, MAX_RETRY_AFTER_MS) : delays[attempt];
+  return failure.retryAfterSec !== undefined ? failure.retryAfterSec * 1000 : delays[attempt];
+}
+
+/** The card's line for a wait too long to sit through. A clock time, because the card stays in the chat. */
+export function longWaitLine(retryAfterSec: number, now = Date.now()): string {
+  const at = new Date(now + retryAfterSec * 1000);
+  const sameDay = at.toDateString() === new Date(now).toDateString();
+  const when = at.toLocaleString('en-US', { ...(sameDay ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
+  return `The provider asked to wait. Try again after ${when}.`;
 }
 
 /** Ends early (without throwing) on abort, so Stop takes effect during a retry wait. */
@@ -145,7 +153,11 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   const message = String(err?.message ?? body?.message ?? e.message ?? '');
   const orType = typeof err?.metadata?.error_type === 'string' ? err.metadata.error_type : undefined;
   const retryAfterSec = retryAfterSeconds(e);
-  const temporary = (code: string): ProviderFailure => ({ kind: 'temporary', code, ...(retryAfterSec !== undefined ? { retryAfterSec } : {}) });
+  const temporary = (code: string): ProviderFailure => ({
+    // Longer than a turn should sit: not retried, and the card says when.
+    kind: 'temporary', code: (retryAfterSec ?? 0) * 1000 > MAX_RETRY_AFTER_MS ? 'long-wait' : code,
+    ...(retryAfterSec !== undefined ? { retryAfterSec } : {}),
+  });
 
   // ── Too long ──────────────────────────────────────────────────────────
   // Anthropic 400 "prompt is too long", 413 request_too_large; OpenAI/OpenRouter

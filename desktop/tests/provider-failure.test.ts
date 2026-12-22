@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { classifyFailure, retryAfterSeconds, retryWaitMs, abortableDelay, MAX_RETRY_AFTER_MS, TEMPORARY_RETRY_DELAYS_MS } from '../src/main/providers/provider-failure';
+import { classifyFailure, retryAfterSeconds, retryWaitMs, abortableDelay, longWaitLine, MAX_RETRY_AFTER_MS, TEMPORARY_RETRY_DELAYS_MS } from '../src/main/providers/provider-failure';
 
 /** An AI SDK APICallError-shaped object, as the providers throw them. */
 const api = (statusCode: number | undefined, body?: unknown, extra: Record<string, unknown> = {}) =>
@@ -73,14 +73,21 @@ describe('retry-after and the wait before each retry', () => {
     expect(retryAfterSeconds({})).toBeUndefined();
   });
 
-  it('retries only temporary failures, honours retry-after up to the cap, and stops when the delays run out', () => {
+  it('retries only temporary failures, honours a retry-after of up to a minute, and stops when the delays run out', () => {
     const delays = [100, 200];
     const overloaded = anthropic(529, 'overloaded_error', 'Overloaded');
     expect(retryWaitMs(overloaded, 0, delays)).toBe(100);
     expect(retryWaitMs(overloaded, 1, delays)).toBe(200);
     expect(retryWaitMs(overloaded, 2, delays)).toBeNull();
     expect(retryWaitMs({ ...overloaded, responseHeaders: { 'retry-after': '5' } }, 0, delays)).toBe(5_000);
-    expect(retryWaitMs({ ...overloaded, responseHeaders: { 'retry-after': '3600' } }, 0, delays)).toBe(MAX_RETRY_AFTER_MS);
+    expect(retryWaitMs({ ...overloaded, responseHeaders: { 'retry-after': String(MAX_RETRY_AFTER_MS / 1000) } }, 0, delays)).toBe(MAX_RETRY_AFTER_MS);
+    // Asked to wait an hour, six one-minute retries only delayed the card and then said "about a minute".
+    const hour = { ...overloaded, responseHeaders: { 'retry-after': '3600' } };
+    expect(classifyFailure(hour)).toEqual({ kind: 'temporary', code: 'long-wait', retryAfterSec: 3600 });
+    expect(retryWaitMs(hour, 0, delays)).toBeNull();
+    const noon = new Date(2026, 0, 5, 12, 0).getTime();
+    expect(longWaitLine(3600, noon)).toMatch(/^The provider asked to wait\. Try again after 1:00\sPM\.$/);
+    expect(longWaitLine(20 * 3600, noon)).toMatch(/after Jan 6\D+8:00\sAM\.$/);
     // A spend cap is never retried, even though it is a 429.
     expect(retryWaitMs(anthropic(429, 'rate_limit_error', 'cap', { details: { error_code: 'enforced_spend_limit_reached' } }), 0, delays)).toBeNull();
     expect(retryWaitMs(anthropic(401, 'authentication_error', 'bad key'), 0, delays)).toBeNull();

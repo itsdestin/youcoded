@@ -56,6 +56,11 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
   const yours = who === 'The provider' ? 'Your provider' : `Your ${who}`;
   const words = message.trim();
   const plain = (line: string, actions: ErrorCardAction[]): ErrorCardCopy => ({ line, details: words && words !== line ? words : null, actions });
+  // Main's first line says when to come back; the provider's words follow it.
+  if (code === 'long-wait') {
+    const [line, ...rest] = words.split('\n');
+    return { line, details: rest.join('\n') || null, actions: ['switch-model', 'try-again'] };
+  }
   if (code === 'no-answer') return plain(`${who} didn't answer. The app tried twice.`, ['switch-model', 'try-again']);
   switch (kind) {
     case 'temporary': {

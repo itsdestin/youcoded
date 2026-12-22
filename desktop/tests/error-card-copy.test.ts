@@ -29,6 +29,11 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(c.actions).toEqual(['switch-model', 'try-again']);
   });
 
+  it('a long rate limit says when to try again, with the provider\'s words under Details', () => {
+    expect(errorCardCopy('temporary', 'long-wait', 'The provider asked to wait. Try again after 1:00 PM.\nRate limit exceeded (provider error 429)', 'openrouter'))
+      .toEqual({ line: 'The provider asked to wait. Try again after 1:00 PM.', details: 'Rate limit exceeded (provider error 429)', actions: ['switch-model', 'try-again'] });
+  });
+
   it('account: never Try again; the button that fixes it plus Switch model (Q-2)', () => {
     expect(errorCardCopy('account', 'key-rejected', 'invalid x-api-key', 'anthropic')).toMatchObject({ line: "Anthropic didn't accept your API key.", actions: ['open-settings'] });
     expect(errorCardCopy('account', 'spend-limit', 'cap reached', 'anthropic')).toMatchObject({ actions: ['switch-model', 'billing'] });
