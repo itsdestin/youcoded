@@ -547,8 +547,8 @@ export interface PagesBridge {
   videoStart?: (req: PageVideoStartRequest) => Promise<PageVideoStartResult>;
   videoStop?: (req: PageVideoCall) => Promise<PageSocketCallResult>;
   videoPing?: (req: PageVideoCall) => Promise<PageSocketCallResult>;
-  /** Workbench only: a pretend peer connection and picture source for the host
-   *  code to run against (no camera exists there). Real bridges never set it. */
+  /** Tests only: a pretend peer connection and picture source for the host
+   *  code to run against. Real bridges never set it. */
   videoPlayback?: object;
 }
 

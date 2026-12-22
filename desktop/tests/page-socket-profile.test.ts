@@ -6,7 +6,6 @@ import WebSocket, { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'node:net';
 import { fingerprint, parseConnections } from '../src/main/pages/page-connections';
 import { checkOutgoingSocketMessage, performPageSocket, type PageSocketContext } from '../src/main/pages/page-socket';
-import { HOME_ASSISTANT_PAGE_JSON } from '../src/renderer/dev/workbench/fixtures/home-assistant-page';
 import type { PageConnection, PageFetchRequest } from '../src/shared/pages-types';
 
 const HELLO = '{"type":"auth","access_token":"{{key}}"}';
@@ -141,14 +140,6 @@ describe('checkOutgoingSocketMessage', () => {
     for (const t of ['config/entity_registry/update', 'config/device_registry/update', 'config/area_registry/list', 'subscribe_entities', 'ping']) {
       expect(refused(m(t)), t).toBe(false);
     }
-  });
-
-  it('the shipped Home page connection carries its profile and denies nothing extra', () => {
-    const c = parseConnections(HOME_ASSISTANT_PAGE_JSON.connections)[0] as Dev;
-    expect(c.socketReady).toBe('auth_ok');
-    expect(c.socketAuthFailed).toBe('auth_invalid');
-    expect(c.videoProfile?.targetPrefix).toBe('camera.');
-    expect(c.socketDeny).toBeUndefined();
   });
 });
 
