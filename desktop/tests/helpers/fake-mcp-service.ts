@@ -16,7 +16,7 @@ export interface FakeService {
   close(): Promise<void>;
 }
 
-export async function fakeMcpService(opts: { auth?: 'oauth' | 'key' | 'none'; key?: string } = {}): Promise<FakeService> {
+export async function fakeMcpService(opts: { auth?: 'oauth' | 'key' | 'none'; key?: string; hidden?: boolean } = {}): Promise<FakeService> {
   const mode = opts.auth ?? 'oauth';
   const seen: string[] = [];
   let access = 0;
@@ -34,10 +34,12 @@ export async function fakeMcpService(opts: { auth?: 'oauth' | 'key' | 'none'; ke
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       if (mode === 'oauth') {
-        if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
-          return json(res, 200, { resource: `${origin}/mcp`, authorization_servers: [origin] });
+        // `hidden`: the sign-in details are named only by the refused request's header.
+        const resourcePath = opts.hidden ? '/sign-in-details' : '/.well-known/oauth-protected-resource';
+        if (url.pathname.startsWith(resourcePath)) {
+          return json(res, 200, { resource: `${origin}/mcp`, authorization_servers: [opts.hidden ? `${origin}/auth` : origin] });
         }
-        if (url.pathname.startsWith('/.well-known/oauth-authorization-server')) {
+        if (url.pathname.startsWith('/.well-known/oauth-authorization-server') && url.pathname.endsWith('/auth') === !!opts.hidden) {
           return json(res, 200, {
             issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`,
             registration_endpoint: `${origin}/register`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'],
@@ -65,7 +67,7 @@ export async function fakeMcpService(opts: { auth?: 'oauth' | 'key' | 'none'; ke
       const allowed = mode === 'none' || (mode === 'key' ? header === `Bearer ${opts.key}` : !!accessValid && header === `Bearer ${accessValid}`);
       if (!allowed) {
         return json(res, 401, { error: 'unauthorized' }, mode === 'oauth'
-          ? { 'www-authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {});
+          ? { 'www-authenticate': `Bearer resource_metadata="${origin}${opts.hidden ? '/sign-in-details' : '/.well-known/oauth-protected-resource'}"` } : {});
       }
       if (req.method !== 'POST') return json(res, 405, {});
       const message = JSON.parse(body) as { id?: number; method: string; params?: { protocolVersion?: string } };

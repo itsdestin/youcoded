@@ -15,6 +15,9 @@ export const CONNECTIONS_INFO = {
   body: 'A connection gives the assistant tools from another service or program (sometimes called an MCP server). The service sees whatever the assistant sends it. Claude Code chats get these too, and ask for their own sign-in. A saved key or value is also written, unencrypted, to Claude Code\'s settings file on your computer.',
 };
 
+/** Said where a key or value is typed, not only behind the info button. */
+const KEY_COPY = "Claude Code's settings file on your computer gets a copy of it, not encrypted.";
+
 export default function ConnectionsSection() {
   // The phone's own backend: there is nothing to manage here.
   if (deviceNoun() === 'phone') {
@@ -39,7 +42,11 @@ function Connections() {
   useScreenOpen('settings/assistant/connections/add', () => setForm({}));
   useScreenOpen('settings/assistant/connections/add-program', () => setForm({ program: true }));
 
+  const latest = useRef<Record<string, number>>({});
   const check = useCallback(async (id: string) => {
+    // A slow check from before an edit must not overwrite the newer answer.
+    const turn = (latest.current[id] ?? 0) + 1;
+    latest.current[id] = turn;
     setChecks((c) => ({ ...c, [id]: 'checking' }));
     let result: McpCheck;
     try {
@@ -47,7 +54,7 @@ function Connections() {
     } catch (e) {
       result = { state: 'failed', tools: [], message: plainMessage(e, "Couldn't check this connection.") };
     }
-    if (alive.current) setChecks((c) => ({ ...c, [id]: result }));
+    if (alive.current && latest.current[id] === turn) setChecks((c) => ({ ...c, [id]: result }));
   }, []);
 
   const refresh = useCallback(async (): Promise<McpList | null> => {
@@ -367,6 +374,7 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
           </div>
         ))}
         <Button variant="secondary" size="sm" onClick={() => setEnv((rows) => [...rows, { name: '', value: '', saved: false }])}>Add value</Button>
+        {env.length > 0 && <p className="text-2xs text-fg-muted">{KEY_COPY}</p>}
       </div>
     </div>
   );
@@ -397,7 +405,8 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
               : <Button variant="secondary" size="sm" onClick={() => setRemoveKey(true)}>Remove saved key</Button>
           )}
           <p className="text-2xs text-fg-muted">
-            {initial ? 'A different web address clears the saved key and sign-in. ' : ''}The service sees what the assistant sends it.
+            {initial ? 'A different website clears the saved key and sign-in. ' : ''}The service sees what the assistant sends it.
+            {(key || keySaved) && ` ${KEY_COPY}`}
           </p>
         </>
       )}

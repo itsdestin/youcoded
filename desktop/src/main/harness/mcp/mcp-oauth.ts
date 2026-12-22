@@ -43,6 +43,7 @@ export function storedAuthProvider(secrets: SecretsLike, ref: string, serverUrl:
     const saved = await load();
     if (saved) await secrets.set(JSON.stringify(change(saved)), ref);
   };
+  let sent: string | undefined; // the renewal token this connection last read
   return {
     redirectUrl: NO_BROWSER_REDIRECT,
     clientMetadata: metadataFor(NO_BROWSER_REDIRECT),
@@ -52,13 +53,20 @@ export function storedAuthProvider(secrets: SecretsLike, ref: string, serverUrl:
       if (!client) throw Object.assign(new Error('Sign in again from Settings.'), { name: 'UnauthorizedError' });
       return client;
     },
-    tokens: async () => (await load())?.tokens,
+    tokens: async () => {
+      const tokens = (await load())?.tokens;
+      sent = tokens?.refresh_token;
+      return tokens;
+    },
     saveTokens: (tokens) => write((s) => ({ ...s, tokens })),
     redirectToAuthorization: () => {},
     saveCodeVerifier: () => {},
     codeVerifier: () => { throw new Error('Sign in again from Settings.'); },
     invalidateCredentials: async (scope) => {
-      if (scope === 'all' || scope === 'tokens') await write(({ tokens: _gone, ...rest }) => rest);
+      // A renewal token works once: if a chat and this screen renew together, the loser must not erase the winner's.
+      if (scope === 'all' || scope === 'tokens') {
+        await write((s) => (s.tokens?.refresh_token === sent ? { ...s, tokens: undefined } : s));
+      }
     },
   };
 }
@@ -78,11 +86,26 @@ export function assertWebSignInPage(url: URL): void {
   throw new Error("The service's sign-in page isn't a secure web address, so it was not opened.");
 }
 
+/** Where a service says its sign-in details live: some name it only in the header of a refused request. */
+async function signInHints(serverUrl: string, fetchFn: typeof fetch): Promise<{ resourceMetadataUrl?: URL; scope?: string }> {
+  const { extractWWWAuthenticateParams } = await import('@modelcontextprotocol/sdk/client/auth.js');
+  const probe = await fetchFn(serverUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+  });
+  await probe.body?.cancel();
+  const found = extractWWWAuthenticateParams(probe);
+  return { resourceMetadataUrl: found.resourceMetadataUrl, scope: found.scope };
+}
+
 /** Whether a service that answered "not authorized" offers browser sign-in at all. */
 export async function offersSignIn(serverUrl: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   try {
     const { discoverOAuthServerInfo } = await import('@modelcontextprotocol/sdk/client/auth.js');
-    const info = await discoverOAuthServerInfo(serverUrl, { fetchFn: timedFetch(fetchImpl) });
+    const fetchFn = timedFetch(fetchImpl);
+    const { resourceMetadataUrl } = await signInHints(serverUrl, fetchFn);
+    const info = await discoverOAuthServerInfo(serverUrl, { resourceMetadataUrl, fetchFn });
     return !!info.authorizationServerMetadata?.authorization_endpoint;
   } catch {
     return false; // benign: no answer means no sign-in to offer; the screen asks for a key instead
@@ -115,7 +138,8 @@ function reply(res: { writeHead(s: number, h: Record<string, string>): unknown; 
 export class McpSignIn {
   private round: Round | null = null;
   private status_: McpSignInStatus = { state: 'idle' };
-  private starting: string | null = null;
+  /** Which start() is current; an older one that is still looking things up gives up. */
+  private attempt = 0;
 
   constructor(private deps: McpSignInDeps) {}
 
@@ -127,20 +151,27 @@ export class McpSignIn {
   async start(id: string, serverUrl: string): Promise<boolean> {
     // Asked again (the browser tab was closed): show the same page rather than doing nothing.
     if (this.round?.id === id) { await this.deps.openExternal(this.round.page); return true; }
-    if (this.starting === id) return true;
-    if (this.round) this.finish(this.round, { state: 'idle' });
-    this.starting = id;
+    if (this.status_.state === 'waiting' && this.status_.id === id) return true;
+    this.cancel();
+    const attempt = ++this.attempt;
+    // Waiting from the first moment: the screen asks every second, and an 'idle' answer while the service is
+    // still being looked up would make it stop asking and never see the sign-in finish.
+    this.status_ = { state: 'waiting', id };
     try {
-      await this.begin(id, serverUrl);
-      return true;
-    } finally {
-      this.starting = null;
+      await this.begin(id, serverUrl, attempt);
+    } catch (e) {
+      if (attempt !== this.attempt) return true; // benign: cancelled or replaced, its failure is no news
+      if (this.status_.state === 'waiting') this.status_ = { state: 'idle' };
+      throw e;
     }
+    return true;
   }
 
   cancel(): boolean {
-    if (!this.round) return false;
-    this.finish(this.round, { state: 'idle' });
+    if (this.status_.state !== 'waiting') return false;
+    this.attempt++;
+    if (this.round) this.finish(this.round, { state: 'idle' });
+    else this.status_ = { state: 'idle' };
     return true;
   }
 
@@ -148,8 +179,8 @@ export class McpSignIn {
     this.cancel();
   }
 
-  private async begin(id: string, serverUrl: string): Promise<void> {
-    const { auth, extractWWWAuthenticateParams } = await import('@modelcontextprotocol/sdk/client/auth.js');
+  private async begin(id: string, serverUrl: string, attempt: number): Promise<void> {
+    const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js');
     const fetchFn = timedFetch(this.deps.fetch ?? fetch);
     const path = `/mcp-callback/${randomBytes(16).toString('hex')}`;
     const state = randomBytes(16).toString('hex');
@@ -183,15 +214,7 @@ export class McpSignIn {
 
     let extras: { resourceMetadataUrl?: URL; scope?: string } = {};
     try {
-      // A service may name where its sign-in details live only in the header of a refused request.
-      const probe = await fetchFn(serverUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-      });
-      await probe.body?.cancel();
-      const found = extractWWWAuthenticateParams(probe);
-      extras = { resourceMetadataUrl: found.resourceMetadataUrl, scope: found.scope };
+      extras = await signInHints(serverUrl, fetchFn);
       await auth(provider, { serverUrl, ...extras, fetchFn });
       if (!page) throw new Error('The service did not give a sign-in page.');
       assertWebSignInPage(page);
@@ -199,6 +222,7 @@ export class McpSignIn {
       close();
       throw new Error(startFailure(serverUrl, e));
     }
+    if (attempt !== this.attempt) { close(); return; }
 
     const round: Round = { id, handled: false, page: page!.toString(), close, timer: undefined as unknown as ReturnType<typeof setTimeout> };
     this.round = round;

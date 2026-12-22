@@ -1091,7 +1091,7 @@ contextBridge.exposeInMainWorld('claude', {
   },
   network: shared.network,
   mcp: shared.mcp,
-    search: shared.search,
+  search: shared.search,
   // Security: main clamps maxBytes (shared/read-head.ts) and refuses sensitive paths.
   fs: shared.fs,
   // Scores are raw numbers; wording lives in game-registry.ts.

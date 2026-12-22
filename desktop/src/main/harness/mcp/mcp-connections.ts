@@ -180,6 +180,8 @@ export class McpConnections {
       throw new Error('Choose a web address or a program.');
     }
 
+    // A check still running is about the old settings.
+    if (existing) this.checking.delete(existing.id);
     const label = text(input.label).trim() || fallbackName;
     const id = existing?.id ?? this.freeId(label);
     await this.deps.registry.upsert({
@@ -222,10 +224,12 @@ export class McpConnections {
   }
 
   async signOut(id: string): Promise<void> {
+    this.checking.delete(id);
     await this.deps.registry.upsert({ ...this.find(id), signIn: undefined });
   }
 
   private async keepSignIn(id: string, serverUrl: string, value: string): Promise<void> {
+    this.checking.delete(id);
     const entry = this.find(id);
     // Edited while the browser was open: these tokens belong to the old address.
     if (entry.transport.type !== 'http' || entry.transport.url !== serverUrl) throw new Error('The address changed during sign-in. Try again.');
@@ -239,8 +243,11 @@ export class McpConnections {
   check(id: string): Promise<McpCheck> {
     let running = this.checking.get(id);
     if (!running) {
-      running = this.runCheck(id).finally(() => this.checking.delete(id));
-      this.checking.set(id, running);
+      const mine: Promise<McpCheck> = this.runCheck(id).finally(() => {
+        if (this.checking.get(id) === mine) this.checking.delete(id);
+      });
+      running = mine;
+      this.checking.set(id, mine);
     }
     return running;
   }

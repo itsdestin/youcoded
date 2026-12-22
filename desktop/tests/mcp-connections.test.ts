@@ -88,6 +88,40 @@ describe('saving a connection', () => {
     expect(await h.connections.check(id)).toMatchObject({ state: 'failed', message: expect.stringContaining("isn't on this computer") });
   });
 
+  it('checks the new settings after an edit, not a check still running for the old ones', async () => {
+    const finish: Array<() => void> = [];
+    let made = 0;
+    const h = connectionsHarness({ connect: () => {
+      made++;
+      return { state: 'ready' as const, lastError: null, lastCode: null, connect: () => new Promise<void>((r) => finish.push(r)),
+        listTools: () => [], callTool: async () => ({ text: '', isError: false }), close: async () => {} };
+    } });
+    const { id } = await h.connections.save(web);
+    const old = h.connections.check(id);
+    await vi.waitFor(() => expect(made).toBe(1));
+    await h.connections.save({ ...web, id, key: 'another' });
+    const fresh = h.connections.check(id);
+    await vi.waitFor(() => expect(made).toBe(2));
+    finish.forEach((done) => done());
+    await Promise.all([old, fresh]);
+  });
+
+  it('a real program connects and lists its tools, with its saved value', async () => {
+    // The real client and SDK, against a few lines of real program.
+    const script = `
+      require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        const result = m.method === 'initialize'
+          ? { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 's', version: '1' } }
+          : { tools: [{ name: 'list_photos', description: process.env.PHOTO_TOKEN, inputSchema: { type: 'object' } }] };
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n');
+      });`;
+    const h = connectionsHarness();
+    const { id } = await h.connections.save({ ...program, program: process.execPath, args: ['-e', script] });
+    expect(await h.connections.check(id)).toEqual({ state: 'connected', tools: [{ name: 'list_photos', description: 'tok-photo-999' }] });
+  });
+
   it('names a program that is not installed', async () => {
     const h = connectionsHarness();
     const { id } = await h.connections.save({ ...program, program: 'definitely-not-a-program-xyz', env: [] });

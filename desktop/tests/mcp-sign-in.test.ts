@@ -4,7 +4,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { connectionsHarness } from './helpers/mcp-fakes';
 import { fakeMcpService, type FakeService } from './helpers/fake-mcp-service';
 import { McpManager } from '../src/main/harness/mcp/mcp-manager';
-import { assertWebSignInPage } from '../src/main/harness/mcp/mcp-oauth';
+import { assertWebSignInPage, storedAuthProvider } from '../src/main/harness/mcp/mcp-oauth';
 
 let services: FakeService[] = [];
 const start = async (...args: Parameters<typeof fakeMcpService>) => { const s = await fakeMcpService(...args); services.push(s); return s; };
@@ -110,6 +110,39 @@ describe('connection sign-in', () => {
     expect(await h.connections.check(id)).toMatchObject({ state: 'failed', message: expect.stringContaining("didn't accept the saved key") });
     await h.connections.save({ id, label: 'Keyed', kind: 'web', address: service.url, key: 'right' });
     expect((await h.connections.check(id)).state).toBe('connected');
+  });
+
+  it('is waiting as soon as Sign in is pressed, and Cancel before the browser opens stops it', async () => {
+    const t = await setUp();
+    const starting = t.h.connections.signIn(t.id);
+    expect(t.h.connections.signInStatus()).toEqual({ state: 'waiting', id: t.id });
+    expect(t.h.connections.cancelSignIn()).toBe(true);
+    await starting;
+    expect(t.opened).toEqual([]);
+    expect(t.h.connections.signInStatus()).toEqual({ state: 'idle' });
+  });
+
+  it('offers sign-in when the service names its sign-in details only in the refusal', async () => {
+    const service = await start({ hidden: true });
+    const h = connectionsHarness();
+    const { id } = await h.connections.save({ label: 'Hidden', kind: 'web', address: service.url });
+    expect(await h.connections.check(id)).toEqual({ state: 'needs-sign-in', tools: [] });
+  });
+
+  it('a failed renewal does not erase tokens another connection has just renewed', async () => {
+    const { registry: _r, connections: _c, stored } = connectionsHarness();
+    const secrets = { set: async (v: string, ref?: string) => { stored.set(ref!, v); return ref!; },
+      get: async (r: string) => stored.get(r) ?? null, delete: async () => {}, has: () => true };
+    const saved = (token: string) => JSON.stringify({ serverUrl: 'https://a.example/mcp', client: { client_id: 'c' },
+      tokens: { access_token: 'x', token_type: 'Bearer', refresh_token: token } });
+    stored.set('r', saved('first'));
+    const provider = storedAuthProvider(secrets, 'r', 'https://a.example/mcp');
+    await provider.tokens();
+    stored.set('r', saved('second'));
+    await provider.invalidateCredentials!('tokens');
+    expect((await provider.tokens())?.refresh_token).toBe('second');
+    await provider.invalidateCredentials!('tokens');
+    expect(await provider.tokens()).toBeUndefined();
   });
 
   it('only ever opens a web page for sign-in', () => {
