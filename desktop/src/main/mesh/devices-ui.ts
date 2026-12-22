@@ -391,6 +391,7 @@ export class MeshDevicesUi {
         if (m.startsWith('chat-body-on-no-device-that-is-on')) return fail('chat-unreachable');
         if (m.startsWith('chat-too-big')) return fail('chat-too-big');
         if (m.startsWith('signed-out')) return fail('signed-out');
+        if (m.startsWith('claude-missing')) return fail('claude-missing');
         return fail('error');
       }
     }
@@ -522,7 +523,10 @@ export class MeshDevicesUi {
     const projectMissingHere = !!row?.project && !(await this.#svc.projectIsHereFor(row.project).catch(() => true /* benign: not knowing claims nothing, so the stop stays */));
     let refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' && !replyRunning ? moveFailure(asked.reason).reason : null;
     // WHY a sign-in check when the chat would come HERE (DECISIONS §4: missing sign-in is one of the two stop-and-ask cases): taking the chat over without a working sign-in left it stuck at Claude's theme chooser (two-computer test, step 7). The engine's own start check already knows; only its "signed-out" answer is used here (the project and model cases have their own screens).
-    if (!refuses && !replyRunning && t.target.isThis && row?.hostDevice !== this.#svc.status().deviceId && !projectMissingHere && (await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: a failed check claims nothing; the takeover's own checks still run */)) === 'signed-out') refuses = 'signed-out';
+    if (!refuses && !replyRunning && t.target.isThis && row?.hostDevice !== this.#svc.status().deviceId && !projectMissingHere) {
+      const why = await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: a failed check claims nothing; the takeover's own checks still run */);
+      if (why === 'signed-out' || why === 'claude-missing') refuses = why;
+    }
     return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
@@ -680,7 +684,7 @@ function moveFailure(reason: string): MeshFailure {
     case 'offline': return { reason: 'device-offline' };
     case 'no-answer': return { reason: 'no-answer' };
     case 'busy': return { reason: 'target-busy' };
-    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
+    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
     default: return { reason: 'error' };
   }
 }

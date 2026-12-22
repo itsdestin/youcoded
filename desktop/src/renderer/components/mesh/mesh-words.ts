@@ -441,6 +441,8 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'message-waiting': return { message: MESSAGE_WAITING_LINE };
     case 'model-missing': return { message: 'That device does not have this chat\'s model.' };
     case 'signed-out': return { message: 'That device is not signed in for this chat.' };
+    // the Cloud providers card's own words (ModelProvidersPopup.tsx)
+    case 'claude-missing': return { message: 'Claude Code is not installed' };
     case 'cannot-start': return { message: 'That device cannot start this kind of chat by itself yet.' };
     case 'device-offline': return { message: 'That device is not connected right now. Try again when it is on.' };
     case 'no-answer': return { message: 'That device did not answer.' };

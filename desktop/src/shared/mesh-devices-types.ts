@@ -82,6 +82,7 @@ export interface MeshFailure {
     | 'message-waiting'   // a message is still waiting to be sent in the chat, so it cannot move yet
     | 'model-missing'     // the other device does not have the chat's model
     | 'signed-out'        // the other device is not signed in for this chat
+    | 'claude-missing'    // Claude Code is not installed on the device that would run it
     | 'cannot-start'      // the other device cannot start this kind of chat by itself
     | 'already-here'      // this device already runs the chat
     | 'chat-arriving'     // the chat's lines are still arriving on this device, so it cannot be taken over yet

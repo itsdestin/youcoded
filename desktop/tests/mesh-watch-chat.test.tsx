@@ -222,6 +222,19 @@ describe('the strip above the message box', () => {
       expect(asked).toEqual(['ab12', 'ab12']);
       expect(resumeRequests[0]).toMatchObject({ claudeSessionId: 'resumed-id', projectSlug: '-home-me-proj', projectPath: '/home/me/proj', provider: 'claude', model: 'opus[1m]', replaceSessionId: SID });
     });
+    it('a device without Claude Code is told that, offered the install, and no sign-in', async () => {
+      const install = vi.fn(async () => ({ success: true }));
+      (window as any).claude.claudeCode = { install };
+      moveFacts = async () => ({ ok: true, facts: { chatId: 'c1', targetName: 'Desktop', chatIsHere: false, projectNotShared: false, targetRefuses: 'claude-missing', replyRunning: false, runtime: 'claude-code' } });
+      watch('host-offline', 'laptop');
+      strip();
+      await press();
+      expect(await screen.findByText(/Claude Code is not installed/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }));
+      await waitFor(() => expect(install).toHaveBeenCalled());
+      expect(asked).toEqual([]);
+    });
     it('a device with no working sign-in is told so and offered signing in; the chat is not taken over', async () => {
       moveFacts = async () => ({ ok: true, facts: { chatId: 'c1', targetName: 'Desktop', chatIsHere: false, projectNotShared: false, targetRefuses: 'signed-out', replyRunning: false, runtime: 'claude-code' } });
       watch('host-offline', 'laptop');

@@ -1320,7 +1320,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     reportFailure({ what: 'open this chat', cause: r?.reason, where: 'ResumeBrowser.meshOpen', show: 'toast' });
     return true;
   };
-  const [signInStop, setSignInStop] = useState(false);
+  const [signInStop, setSignInStop] = useState<false | 'signed-out' | 'claude-missing'>(false);
   const handleMeshContinue = async () => {
     const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
     if (!p) return;
@@ -1332,7 +1332,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       const mesh = (window as any).claude.mesh;
       const here = (await mesh?.state?.())?.devices?.find((d: { isThis?: boolean }) => d.isThis);
       const facts = here ? await mesh?.moveFacts?.({ chatId: p.fact.chatId, to: here.id }) : null;
-      if (facts?.ok && facts.facts?.targetRefuses === 'signed-out') { setMeshPrompt(null); setSignInStop(true); return; }
+      const why = facts?.ok ? facts.facts?.targetRefuses : null;
+      if (why === 'signed-out' || why === 'claude-missing') { setMeshPrompt(null); setSignInStop(why); return; }
     } catch { /* benign: a failed check claims nothing; the takeover's own checks still run */ }
     const r = await (window as any).claude.mesh?.continueHere({ chatId: p.fact.chatId });
     // WHY the offer instead of the dead end: the chat can still continue here without its project
@@ -2287,7 +2288,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       </div>
       {/* Mesh: the one popup for a chat whose device is off (chats-3 O-1 / D-2). Drawn only when asked, so with the Mesh off nothing of it exists. */}
       <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => setMeshPrompt(null)} />
-      {signInStop && <SignInHere onClose={() => setSignInStop(false)} />}
+      {signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}
       <TalkOnlyOfferFlow target={offer?.target ?? null} onClose={() => setOffer(null)}
         onStarted={() => { const id = offer?.rowId; if (wb && id) setLaunched((prev) => new Set(prev).add(id)); else onClose(); }}
         onFailed={(f) => reportContinueFailure(f, 'ResumeBrowser.talkOnlyOffer')} />

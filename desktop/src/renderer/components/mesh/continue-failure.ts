@@ -12,6 +12,11 @@ export function reportContinueFailure(failure: MeshFailure, where: string): void
     announce('Your Claude sign-in has expired.', { tone: 'error', untilClosed: true, action: { label: 'Sign in again', onClick: () => { void startSignIn('claude'); } } });
     return;
   }
+  if (failure.reason === 'claude-missing') {
+    // the Cloud providers card's own words and action
+    announce('Claude Code is not installed', { tone: 'error', untilClosed: true, action: { label: 'Install Claude Code', onClick: () => { void (window as any).claude?.claudeCode?.install?.(); } } });
+    return;
+  }
   const w = failureWords(failure);
   if ('message' in w) { announce(w.message, { tone: 'error', durationMs: 8000 }); return; }
   // no reason the app can name: the plain fact, the real cause in the log

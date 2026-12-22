@@ -31,8 +31,8 @@ const KIND_MOVE_ANSWER = 'move.answer';
 export const isMoveKind = (kind: string): boolean => kind === KIND_MOVE_ASK || kind === KIND_MOVE_ANSWER;
 
 /** The named reasons a target gives. Letters and dashes only: they travel as words and become `MeshFailure` reasons at the asker. */
-export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'cannot-start' | 'stale' | 'error';
-const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'cannot-start', 'stale', 'error'];
+export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'claude-missing' | 'cannot-start' | 'stale' | 'error';
+const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'claude-missing', 'cannot-start', 'stale', 'error'];
 /** Things a device can PROVE about itself that the person should hear before moving. WHY empty: the only one there was ("always allow rules do not travel") was dropped on the owner's word ("wasted text. literally nobody cares"),
  *  so nothing is read from the project's settings file any more; the answer's `notes` field stays (older frames carry it) but no note is defined. */
 type MoveNote = never;

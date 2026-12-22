@@ -239,7 +239,7 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
     const claudeRefusal = (await t.claude().catch(() => ({ refusal: null }))).refusal;
     const code = await startAtLogin(c, io, t, ours.started);
     ours.started = false; // from here the unit owns the process
-    if (code === 0 && claudeRefusal === 'signed-out') io.print("Claude chats can't run here until Claude Code is installed and signed in on this computer.");
+    if (code === 0 && !!claudeRefusal) io.print("Claude chats can't run here until Claude Code is installed and signed in on this computer.");
     return code;
   } catch (e) {
     await abandon(target);

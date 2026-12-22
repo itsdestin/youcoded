@@ -21,6 +21,8 @@ import { listTabs } from './session-chat';
 
 /** Told to the watched tab when the chat could not move here after its project copied because this device has no Claude sign-in. WHY an event: the offer's own popup is gone by then; the tab is what stays. */
 export const SIGN_IN_STOP_EVENT = 'youcoded:mesh-sign-in-stop';
+/** The two reasons that stop and ask (sign in, or install Claude Code) instead of being told as a failure. */
+const needsClaude = (r: MeshFailure['reason']): r is 'signed-out' | 'claude-missing' => r === 'signed-out' || r === 'claude-missing';
 
 export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, onContinue, onCancel, secondary }: {
   open: boolean; busy: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
@@ -105,7 +107,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
 }) {
   const [busy, setBusy] = useState(false);
   // WHY a sign-in stop of its own (two-computer run 3): this device has no working Claude sign-in, so the takeover is refused at the engine's one door. Saying "that device is not signed in" would name the wrong device; this is the same stop the other Continue here routes show.
-  const [signInStop, setSignInStop] = useState(false);
+  const [signInStop, setSignInStop] = useState<false | 'signed-out' | 'claude-missing'>(false);
   const [facts, setFacts] = useState<Facts>({ kind: 'loading' });
   const [step, setStep] = useState<'offer' | 'confirm'>('offer');
   const [error, setError] = useState<MeshFetchFailure | undefined>();
@@ -143,7 +145,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     const r = await continueChat();
     if (alive.current) setBusy(false);
     // WHY the popup is NOT closed for a missing sign-in (two-computer run 5): the Move popup (offline strip) closes by removing this whole component, so closing first lost the sign-in sentence silently. It closes when the sentence is answered.
-    if (!r.ok && r.failure.reason === 'signed-out') { setSignInStop(true); return; }
+    if (!r.ok && needsClaude(r.failure.reason)) { setSignInStop(r.failure.reason); return; }
     onClose();
     if (r.ok) onStarted(r); else onFailed(r.failure);
   }, [target, continueChat, onClose, onStarted, onFailed]);
@@ -177,13 +179,13 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
           stillWanted: async () => getCopy(chat)?.switching === 'waiting-move' && (await listTabs()).some((s) => s.id === sessionId),
           sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
         },
-      }).then((o) => { if (o.kind === 'refused') { if (o.failure.reason === 'signed-out') window.dispatchEvent(new CustomEvent(SIGN_IN_STOP_EVENT, { detail: { sessionId } })); else onFailed(o.failure); } });
+      }).then((o) => { if (o.kind === 'refused') { if (needsClaude(o.failure.reason)) window.dispatchEvent(new CustomEvent(SIGN_IN_STOP_EVENT, { detail: { sessionId, why: o.failure.reason } })); else onFailed(o.failure); } });
       return;
     }
     // no tab to show the copy in (the Resume list): the chat is taken over now, as before, but a refusal no longer touches the copy
     const r = await continueChat();
     if (alive.current) setBusy(false);
-    if (!r.ok) { if (r.failure.reason === 'signed-out') setSignInStop(true); else { onClose(); onFailed(r.failure); } return; }
+    if (!r.ok) { if (needsClaude(r.failure.reason)) setSignInStop(r.failure.reason); else { onClose(); onFailed(r.failure); } return; }
     onClose(); onStarted(r);
     // D1: the chat must be a tab on screen even when the window had no tab to hang it on; said loudly when it is not
     void showChatHere(chat).then((shown) => { if (!shown) onFailed({ reason: 'error' }); });
@@ -192,7 +194,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   // Try again in the card: ask the engine for the facts once more (the room free and whether the other device is on can have changed)
   const reload = useCallback(() => { if (!target) return; setError(undefined); void copyFacts(target).then((r) => { if (alive.current) setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); }); }, [target]);
   const open = !!target;
-  if (signInStop) return <SignInHere onClose={() => { setSignInStop(false); onClose(); }} />;
+  if (signInStop) return <SignInHere missing={signInStop === 'claude-missing'} onClose={() => { setSignInStop(false); onClose(); }} />;
   if (step === 'confirm' && facts.kind === 'ok') {
     return (
       <Dialog open={open} onClose={onClose} busy={busy} size="panel" title={CW.confirmTitle} screen="chat/project-copy">

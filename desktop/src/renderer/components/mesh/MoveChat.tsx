@@ -248,7 +248,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const title = toHere ? M.here : M.to(target.name);
   const asked = step.kind === 'ask' && step.facts?.targetRefuses ? step.facts.targetRefuses : null;
   // WHY a sign-in stop here only for a chat coming to THIS device (DECISIONS §4: missing sign-in is a stop-and-ask case): the person is offered signing in instead of a takeover that would stall
-  const signInHere = toHere && asked === 'signed-out';
+  const signInHere = toHere && (asked === 'signed-out' || asked === 'claude-missing');
   // WHY the sign-in case is taken out of `refuses`: it has its own words and its own buttons below, so the plain refusal branches never see it
   const refuses = signInHere ? null : asked;
   // WHY only a Claude Code chat: its models are the same four names on every device, so a pick made here means the same there. An assistant chat's models belong to providers set up on one device (their ids differ per device), so a pick made here could not be honoured there.
@@ -261,7 +261,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }}
       onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   }
-  if (signInHere) return <SignInHere onClose={onClose} />;
+  if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
   return (
     <Dialog open onClose={onClose} busy={step.kind === 'busy'} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
       <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
@@ -305,16 +305,33 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   );
 }
 
-/** The stop-and-ask for a chat that would come to a device with no working Claude sign-in (DECISIONS §4): offers signing in instead of a takeover that would stall. */
-export function SignInHere({ onClose }: { onClose: () => void }) {
+/** The stop-and-ask for a chat that would come to a device with no working Claude sign-in (DECISIONS §4): offers signing in instead of a takeover that would stall.
+ *  `missing`: Claude Code is not there at all, so the offer is to install it, in the Cloud providers card's own words. */
+export function SignInHere({ onClose, missing = false }: { onClose: () => void; missing?: boolean }) {
+  const [installing, setInstalling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const install = async () => {
+    setInstalling(true); setError(null);
+    try {
+      const r = await (window as any).claude?.claudeCode?.install?.();
+      if (r && r.success === false) { setError(r.error ?? 'Claude Code could not be installed.'); setInstalling(false); return; }
+      onClose();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Claude Code could not be installed.'); setInstalling(false); }
+  };
   return (
     <Dialog open onClose={onClose} size="panel" title={M.here} screen="chat/mesh-move-confirm">
       <OneJobCard actions={<>
-        {/* WHY the app's own sign-in (the one the expired-sign-in card uses), then this popup closes so the sign-in screen is what shows */}
-        <Button variant="primary" onClick={() => { void startSignIn('claude'); onClose(); }}>{M.signIn}</Button>
+        {missing
+          ? <Button variant="primary" onClick={() => void install()} disabled={installing}>{installing ? 'Installing…' : 'Install Claude Code'}</Button>
+          // WHY the app's own sign-in (the one the expired-sign-in card uses), then this popup closes so the sign-in screen is what shows
+          : <Button variant="primary" onClick={() => { void startSignIn('claude'); onClose(); }}>{M.signIn}</Button>}
         <Button variant="secondary" onClick={onClose}>{M.cancel}</Button>
       </>}>
-        <OneJobText><p>{M.signedOutHere}</p></OneJobText>
+        <OneJobText>
+          <p>{missing ? 'Claude Code is not installed' : M.signedOutHere}</p>
+          {missing && !error && <p>Install it to use Claude models.</p>}
+          {error && <FieldError as="p" size="2xs">{error}</FieldError>}
+        </OneJobText>
       </OneJobCard>
     </Dialog>
   );

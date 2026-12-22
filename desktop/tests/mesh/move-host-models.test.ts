@@ -111,3 +111,10 @@ describe('the order of the start checks', () => {
   });
 });
 
+
+// two-computer run: Claude Code missing altogether was reported as "not signed in", with a Sign in button
+it('a target with no Claude Code says it is not installed, not that it is signed out', async () => {
+  const { app } = host({ claudeSignIn: async () => 'not-installed' });
+  expect(await app.signInRefusal!('claude-code')).toBe('claude-missing');
+  expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: null, provider: null })).toBe('claude-missing');
+});

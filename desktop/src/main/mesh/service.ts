@@ -1491,7 +1491,8 @@ export class MeshService {
   async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
-    if (row && (await moveHost()?.signInRefusal?.(row.runtime)) === 'signed-out') throw new Error('signed-out: this device has no working Claude sign-in');
+    const signIn = row ? await moveHost()?.signInRefusal?.(row.runtime) : null;
+    if (signIn) throw new Error(`${signIn}: this device cannot run a Claude chat`);
     // WHY the seal's head is read BEFORE the takeover is written (permission mode moves with the chat, mesh/carried-mode.ts): afterwards the chat's current lease is this device's own, which has no seal. Only a takeover made AT the sealed head may use the mode sealed there.
     // WHY the lease too (2026-12-19, review): the value must belong to THIS holder's seal, not just to a head of the same length (see carried-mode.ts pickCarried)
     let sealRef: { lease: string; lines: number } | null = null;
@@ -1628,7 +1629,7 @@ export class MeshService {
             const m = e instanceof Error ? e.message : '';
             // already this device's (a repeat after a restart, or a second request): the chat IS here, which is what was asked
             if (m.startsWith('already-host')) return { ok: true };
-            const reason: MoveRefusal = m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('signed-out') ? 'signed-out' : 'error';
+            const reason: MoveRefusal = m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : 'error';
             return { ok: false, reason };
           }
           // WHY ok even when the transcript is still being placed ('waiting'): the takeover entry is written, so the control log already says this device hosts the chat; placing is retried by placeIfHost. Answering "failed" now would leave the chat on two devices.
@@ -1692,7 +1693,7 @@ export class MeshService {
    * Everything that could refuse a talk-only start, asked BEFORE the chat is taken over (model here, signed in, scratch folder creatable): null = this device can start it; else the app's own named reason.
    * WHY before: after the takeover the chat is this device's; a refusal then would leave it running nowhere.
    */
-  async talkOnlyPreflight(chat: string): Promise<'chat-not-found' | 'model-missing' | 'signed-out' | 'cannot-start' | 'project-missing' | null> {
+  async talkOnlyPreflight(chat: string): Promise<'chat-not-found' | 'model-missing' | 'signed-out' | 'claude-missing' | 'cannot-start' | 'project-missing' | null> {
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (!row || row.deleted) return 'chat-not-found';
     const app = moveHost(); if (!app) return 'cannot-start';

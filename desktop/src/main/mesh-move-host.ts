@@ -47,10 +47,12 @@ export function signInForTakeover(s: { state: string; expired?: boolean }): stri
 export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   const sessionOf = (chat: string): string | null => meshHost()?.sessionIdForChat(chat) ?? null;
   // WHY one function for both the start check and the takeover (two-computer run 3: three different routes took a chat over on a device with no Claude sign-in): the assistant's own providers carry their own sign-in, so only a Claude chat is asked.
-  const signInRefusal = async (runtime: string): Promise<'signed-out' | null> => {
+  const signInRefusal = async (runtime: string): Promise<'signed-out' | 'claude-missing' | null> => {
     if (runtime === 'native') return null;
     const state = await d.claudeSignIn();
-    return state === 'signed-out' || state === 'not-installed' ? 'signed-out' : null;
+    // WHY two answers: "not signed in" with a Sign in button is untrue when Claude Code is not there at all
+    if (state === 'not-installed') return 'claude-missing';
+    return state === 'signed-out' ? 'signed-out' : null;
   };
   return {
     hasSession: (chat) => sessionOf(chat) !== null,
