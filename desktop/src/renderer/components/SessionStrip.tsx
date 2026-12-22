@@ -242,11 +242,32 @@ export default function SessionStrip({
       }
     };
 
+    // Shift used for a click or a scroll is a selection, not a hold for the list.
+    const cancelHold = () => {
+      if (!shiftHoldTimer.current) return;
+      clearTimeout(shiftHoldTimer.current);
+      shiftHoldTimer.current = null;
+    };
+    // The key's release goes to whatever took focus, so the list would stay open and keep taking the arrow keys.
+    const onBlur = () => {
+      cancelHold();
+      if (!shiftNavActive.current) return;
+      shiftNavActive.current = false;
+      setShiftNavIdx(-1);
+      setMenuOpen(false);
+    };
+
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('mousedown', cancelHold, true);
+    window.addEventListener('wheel', cancelHold, { capture: true, passive: true });
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('mousedown', cancelHold, true);
+      window.removeEventListener('wheel', cancelHold, true);
+      window.removeEventListener('blur', onBlur);
       if (shiftHoldTimer.current) clearTimeout(shiftHoldTimer.current);
     };
   }, [sessions, activeSessionId, onSelectSession]);
