@@ -3785,7 +3785,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   let unseenOpened = false;
   // `?lights=notify`: one conversation for each word the assistant or the app can put on a light (card #232).
   const light = (s: Record<string, unknown>) => ({ working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: false, ...s });
-  const PRACTICE_LIGHTS: Record<string, ReturnType<typeof light>> = new URLSearchParams(location.search).get('lights') !== 'notify' ? {} : {
+  const PRACTICE_LIGHTS: Record<string, ReturnType<typeof light>> = typeof location === 'undefined' || new URLSearchParams(location.search).get('lights') !== 'notify' ? {} : {
     'wb-1': light({ working: true, note: 'Draft ready' }),
     'wb-3': light({ awaitingCount: 1, haltedCount: 1, alerts: 1, note: 'Needs your answer' }),
     'wb-4': light({ mayNeedYou: true }),

@@ -1841,7 +1841,7 @@ export class HarnessSession extends EventEmitter {
     this.syncSkillTool();
     this.syncTaskTool();
     syncBrowserTools(this.toolByName, !!this.opts.toolServices?.browser && !this.opts.isSpecialistChild && this.profile.maxToolPresentation !== 'simplified');
-    syncNotifyTool(this.toolByName, !this.opts.isSpecialistChild && !this.profile.runsHere);
+    syncNotifyTool(this.toolByName, !this.opts.isSpecialistChild && this.profile.runsHere === false);
     this.syncMcpTools();
     // Simplified presentation: small local models get each tool's
     // compact shortDescription (falling back to the full description when a tool

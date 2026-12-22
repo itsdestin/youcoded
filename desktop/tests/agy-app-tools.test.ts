@@ -120,7 +120,7 @@ describe('AgyAppTools.toolsFor', () => {
     const root = path.join(tmp, 'esm-home'); fs.mkdirSync(root); fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const tools = await open(app({ privateRoots: [root] }), 'yc-1');
     const [answer] = await ask(tools.servers[0], { method: 'tools/list' });
-    expect(answer.result.tools.map((t: any) => t.name)).toEqual(['SendUserLink']);
+    expect(answer.result.tools.map((t: any) => t.name)).toEqual(['SendUserLink', 'NotifyUser']);
   });
 
   // WHY pinned: in Antigravity's Auto mode a tool its server calls read-only runs without asking YouCoded at all (recorded with a server that

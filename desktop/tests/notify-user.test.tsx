@@ -9,6 +9,8 @@ import { notifyFieldsOf, isNotifyUserToolName, NOTIFY_INSTRUCTION } from '../src
 import { syncNotifyTool, NotifyUserTool } from '../src/main/harness/tools/notify-user';
 import { resolveProfile } from '../src/main/harness/capability-profile';
 import { sharedDoctrine } from '../src/main/harness/prompts/shared-doctrine';
+import { HarnessSession } from '../src/main/harness/harness-session';
+import { makeOpts } from './helpers/harness-fakes';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatAction, ChatState } from '../src/renderer/state/chat-types';
 import type { ToolCallState } from '../src/shared/types';
@@ -35,6 +37,16 @@ describe('who gets the tool', () => {
     expect([...tools.values()]).toEqual([NotifyUserTool]);
     syncNotifyTool(tools, false);
     expect(tools.size).toBe(0);
+  });
+  it('a session hands it to the main assistant only, and only when the model is known to be elsewhere', () => {
+    const has = (runsHere: boolean | undefined, isSpecialistChild = false) => {
+      const session = new HarnessSession({ ...makeOpts({ profile: { ...profile('openrouter'), runsHere } }), isSpecialistChild } as any, async () => ({}) as any);
+      return 'NotifyUser' in (session as any).buildAiTools();
+    };
+    expect(has(false)).toBe(true);
+    expect(has(true)).toBe(false);
+    expect(has(undefined)).toBe(false);
+    expect(has(false, true)).toBe(false);
   });
   it('the instructions name it only for a session that has it', () => {
     const o = { audience: 'user', tools: true, batching: false, compact: false } as const;
