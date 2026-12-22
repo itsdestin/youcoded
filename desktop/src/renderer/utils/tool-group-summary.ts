@@ -221,7 +221,7 @@ function phrasingFor(toolName: string, key = kindKey(toolName)): KindPhrasing {
   if (toolName.startsWith('mcp__')) return mcpPhrasing(toolName.slice(5).split('__')[0] || '');
   return (
     KIND_TABLE[key] ??
-    // Unknown/future tool — Q4's generic fallback applies here too.
+    // Unknown/future tool: generic fallback.
     { done: (n) => (n === 1 ? 'used a tool' : `used tools ${n} times`), active: (n) => (n === 1 ? 'using a tool' : `using tools ${n} times`) }
   );
 }

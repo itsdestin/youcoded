@@ -49,7 +49,7 @@ export function createDeliverableAutoOpen(deps: DeliverableAutoOpenDeps): Delive
       if (event.data?.toolName !== 'SendUserFile') return;
       const id = event.data.toolUseId;
       const input = event.data.toolInput ?? {};
-      if (!id || input.display !== 'render') return;           // #1 explicit render only
+      if (!id || input.display !== 'render') return;           // explicit render only
       const files = Array.isArray(input.files) ? input.files.filter((f): f is string => typeof f === 'string' && f.length > 0) : [];
       if (!files.length) return;
       if (pending.size >= PENDING_CAP) pending.delete(pending.keys().next().value as string);
@@ -65,15 +65,15 @@ export function createDeliverableAutoOpen(deps: DeliverableAutoOpenDeps): Delive
     pending.delete(id);
     if (event.data?.isError) return;                            // nothing was sent
     const recordedAt = event.data?.recordedAt ?? event.timestamp ?? 0;
-    if (now() - recordedAt > FRESH_WINDOW_MS) return;           // #4 history, not live
-    if (honored.has(id)) return;                                // #7 already opened once (replay)
-    if (!deps.canAutoOpen()) return;                            // #2
-    if (deps.getFocusedSessionId() !== call.sessionId) return;  // #3
-    if (openedThisReply.has(call.sessionId)) return;            // #5 one per reply
+    if (now() - recordedAt > FRESH_WINDOW_MS) return;           // history, not live
+    if (honored.has(id)) return;                                // already opened once (replay)
+    if (!deps.canAutoOpen()) return;
+    if (deps.getFocusedSessionId() !== call.sessionId) return;
+    if (openedThisReply.has(call.sessionId)) return;            // one per reply
     openedThisReply.add(call.sessionId);
     if (honored.size >= HONORED_CAP) honored.delete(honored.values().next().value as string);
     honored.add(id);
-    deps.guard(() => deps.open(call.sessionId, call.firstFile)); // #6 unsaved edits
+    deps.guard(() => deps.open(call.sessionId, call.firstFile)); // guards unsaved edits
   };
 
   return {

@@ -1,5 +1,5 @@
 // The shared sentences for "can't be done", "didn't go through" and "can't tell if it did".
-// One meaning, one sentence, in the owner's approved wording; a second sentence only when it
+// One meaning, one sentence, in approved wording; a second sentence only when it
 // changes what the person does. Technical text goes to the console, never on screen.
 
 /** The shape for every "it may or may not have gone through". */

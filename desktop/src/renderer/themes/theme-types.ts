@@ -123,7 +123,7 @@ export interface MascotCompanion {
 export interface ThemeAppIconVariants {
   /** Windows taskbar: a multi-size .ico, so 16–32px get their own sharper drawings. */
   windows?: string;
-  /** Mac Dock in the Dark and Clear icon looks: the face on see-through glass (brand round 28). */
+  /** Mac Dock in the Dark and Clear icon looks: the face on see-through glass. */
   macGlass?: string;
   /** Tray icon on Windows and Linux, and its "needs you" twin with the red dot. */
   tray?: string;

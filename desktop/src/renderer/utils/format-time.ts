@@ -4,7 +4,7 @@
 */
 export function formatBubbleTime(timestamp: number): string {
   // Cached formatter: toLocaleTimeString builds one per call, and a streaming bubble calls this
-  // 60+ times a second. A bad timestamp takes the old path (format() throws).
+  // 60+ times a second. A bad timestamp skips the cache (format() throws).
   const d = new Date(timestamp);
   if (Number.isNaN(d.getTime())) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   // A formatter fixes its zone, so rebuild on a zone change. Check NOW's offset, not the
