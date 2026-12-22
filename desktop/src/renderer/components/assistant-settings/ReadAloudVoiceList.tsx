@@ -1,11 +1,7 @@
-// The Read-aloud voice list (card 267, owner-approved design, deck 2026-12-21): the Built-in tab's ONE dropdown, grouped by voice family.
-//   - A heading per family (YouCoded basic / <this device's> voices). While the family is not on the computer the heading says "About 64 MB to download", then "Downloading 42%".
-//   - A row shows only the voice's name and one small button: a Download icon while the family is not downloaded, a progress ring while it downloads, then Play / Stop.
-//     Pressing Download on ANY row fetches the whole family, and every row of that group turns to Play together (the status is per family, not per row).
-//   - The list keeps what the shared <Select> gave this card: it opens scrolled to the chosen voice, hovering never scrolls it, keys scroll it, a press on a row's button never
-//     chooses the row, Right Arrow does what the button does, Tab leaves, Escape closes.
-// WHY its own component and not the shared <Select>: Select is a flat list of text rows; this one has headings, per-group state and a second button per row. The shared look
-// (the model picker's panel and row recipe: layer-surface, text-xs, py-2, selected = accent fill) is reused so it reads as the same kind of list.
+// The Built-in voices dropdown, grouped by family. The heading carries the download size or
+// progress; a row has a name and one button (Download for the whole family, then Play/Stop).
+// Keyboard and scroll behave like <Select>; Right Arrow does what the button does. Its own
+// component because Select has no headings, group state or second button.
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from '../ui/ChevronDown';
@@ -16,21 +12,18 @@ import { useEscClose } from '../../hooks/use-esc-close';
 import { REVEAL_CHUNK, useChunkedReveal } from '../../hooks/use-chunked-reveal';
 
 import type { BasicLang } from '../../../shared/tts-types';
-/** A family of voices with one download of its own: the device's, the basic voice in English, or the basic voice in another language. */
+/** A family with its own download. */
 export type EngineId = 'device' | 'basic' | `basic-${Exclude<BasicLang, 'en'>}`;
-/** One family's state as the list needs it. `waiting` = not downloaded, and another family's download is running (one at a time). `failed` = the last download did not finish (the icon goes back to Download, and says so). */
+/** `waiting` = another family is downloading. `failed` = the icon returns to Download. */
 export type EngineInfo = { engine: EngineId; title: string; state: 'ready' | 'needs-download' | 'waiting' | 'downloading' | 'unavailable' | 'checking'; sizeMb?: number; percent?: number; failed?: boolean };
 export type VoiceItem = { value: string; engine: EngineId; name: string; disabled?: boolean };
 
-// ── glyphs: the app's outline style (ReadAloudChip: stroke 2.25, round caps and joins) ────────────────────────────────────────────────
 const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
 );
 const PlayGlyph = () => <G><path d="M7 5v14l11-7z" /></G>;
 const StopGlyph = () => <G><rect x="6" y="6" width="12" height="12" rx="2" /></G>;
-// An arrow going down into a tray: "get this onto the computer".
 const DownloadGlyph = () => <G><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" /><path d="M5 19h14" /></G>;
-// The ring: a faint full circle with the done part drawn over it from the top. Drawn at 16px so it sits where the icon sat.
 function ProgressRing({ percent }: { percent: number }) {
   const r = 9, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, percent));
   return (
@@ -45,9 +38,8 @@ type Props = {
   items: readonly VoiceItem[];
   engines: readonly EngineInfo[];
   value: string;
-  /** Full label of the saved choice, for the closed field (the saved voice may not be in `items`). */
+  /** The saved voice may not be in `items`. */
   valueLabel: string;
-  /** The row whose sample is playing right now, if any. */
   playingValue: string | null;
   onChange: (value: string) => void;
   onPlay: (value: string) => void;
@@ -57,7 +49,7 @@ type Props = {
 };
 
 type ControlKind = 'play' | 'stop' | 'download' | 'progress' | 'none';
-/** What a row's button is. WHY a function and not three components: the same answer decides the icon, the words read aloud and what a press does. */
+/** One answer decides icon, spoken words and press. */
 function controlFor(item: VoiceItem, e: EngineInfo | undefined, playing: boolean): { kind: ControlKind; label: string } {
   if (item.disabled || !e || e.state === 'unavailable' || e.state === 'checking' || e.state === 'waiting') return { kind: 'none', label: '' };
   if (e.state === 'downloading') return { kind: 'progress', label: `${e.title} is downloading, ${Math.round(e.percent ?? 0)} percent` };
@@ -67,17 +59,15 @@ function controlFor(item: VoiceItem, e: EngineInfo | undefined, playing: boolean
 
 type Row = { kind: 'heading'; key: string; info: EngineInfo } | { kind: 'voice'; key: string; item: VoiceItem };
 
-/** The little button at a row's right. Pressing it never chooses the row (mousedown is stopped, as in <Select>). */
+/** Pressing it never chooses the row. */
 function RowControl({ kind, label, percent, onPress, onAccent }: { kind: ControlKind; label: string; percent: number; onPress: () => void; onAccent: boolean }) {
   if (kind === 'none') return null;
   if (kind === 'progress') {
-    // WHY not a button: nothing to press while it downloads; the ring is the answer here and the heading above carries the number.
     return <span role="progressbar" aria-hidden="true" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={label} className={`shrink-0 inline-flex items-center ${onAccent ? 'text-on-accent' : 'text-fg-muted'}`}><ProgressRing percent={percent} /></span>;
   }
   return (
-    // WHY aria-hidden (review 3 F5): children of role="option" are presentational in ARIA, so a live button inside an option is announced inconsistently or skipped by screen readers. The
-    // button stays for mouse and touch; the same action is reachable from the keyboard with Right Arrow and its words are on the option itself (aria-description on VoiceRow), so nothing is lost.
-    // WHY <Tooltip> and not title=: the browser's own hover bubble can't follow the theme (card #135); this one also clears the open list (TOOLTIP_Z > POPOVER_Z).
+    // aria-hidden: children of role="option" are presentational, so the option itself carries the
+    // words and Right Arrow the action.
     <Tooltip text={label}>
     <button type="button" tabIndex={-1} aria-hidden="true" aria-label={label} aria-pressed={kind === 'stop' ? true : undefined}
       // WHY mousedown is stopped: it would move focus off the trigger (and the list's keys), and the row's own click must never see this press.
