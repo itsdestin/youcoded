@@ -331,6 +331,11 @@ async function defaultExeForPid(pid: number): Promise<string | null> {
 /** How much engine output is kept for explaining a failed load. */
 const RECENT_OUTPUT_MAX = 64 * 1024;
 
+/** Signal 0 only asks whether the process exists; it sends nothing. */
+function isAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }  // benign: gone, or not ours
+}
+
 export class EngineSupervisor extends EventEmitter {
   /** Per-start password: the port is fixed and local, so otherwise any web page or program could use the model.
    *  Passed by environment, not the command line other users can read. The port stays fixed for the reaper. */
@@ -578,6 +583,8 @@ export class EngineSupervisor extends EventEmitter {
       exitedDuringStartup = true;
     });
 
+    // Recorded now, not once ready, so an app that dies mid-start still leaves a findable engine.
+    const previousRecord = await this.recordedPid();
     await this.recordPid(child.pid);
 
     const deadline = Date.now() + readyDeadlineMs;
@@ -602,6 +609,8 @@ export class EngineSupervisor extends EventEmitter {
 
     child.kill();
     this.child = null;
+    // A leftover we failed to spot may still hold the port: its record must survive this failed start.
+    if (previousRecord != null && isAlive(previousRecord)) await this.recordPid(previousRecord);
     this.state = 'stopped';
     this.emit('status-changed');
     // start() reads this to see whether the preset was at fault.
@@ -681,33 +690,43 @@ export class EngineSupervisor extends EventEmitter {
     let exe: string | null = null;
     try { exe = await (this.opts.exeForPid ?? defaultExeForPid)(pid); } catch { return; }
     if (exe == null || !exe.includes('llama-server')) return;  // pid reused by another program
-    if (pid !== await this.recordedPid() && !await this.isAbandonedEngine(pid, exe)) return;
+    const starter = await this.starterOf(pid);
+    if (pid === await this.recordedPid()) {
+      if (starter === 'living') return;  // a running copy of this profile is using it
+    } else if (starter !== 'gone' || !await this.isFromOurFolderAndPort(pid, exe)) return;
     try { process.kill(pid, 'SIGKILL'); } catch { /* already gone / not ours to kill */ }
   }
 
-  /** An unrecorded engine (an older version's) may go only if it runs from our engine folder, was started on
-   *  our port, and its starter is gone. Linux only; anything unreadable means leave it running. */
-  private async isAbandonedEngine(pid: number, exe: string): Promise<boolean> {
-    const root = this.opts.engineRoot;
-    if (!root || (this.opts.platform ?? process.platform) !== 'linux') return false;
+  /** Is whoever started `pid` still running? Linux only: elsewhere, and when unreadable, 'unknown'. */
+  private async starterOf(pid: number): Promise<'living' | 'gone' | 'unknown'> {
+    if ((this.opts.platform ?? process.platform) !== 'linux') return 'unknown';
     const procFs = this.opts.procFs ?? realProcFs;
+    let parent: number;
+    try {
+      parent = Number(/^PPid:\s+(\d+)/m.exec(await procFs.readFile(`/proc/${pid}/status`))?.[1]);
+    } catch { return 'unknown'; }  // benign: the caller decides what not knowing means
+    if (!parent) return 'unknown';
+    if (parent === 1 || parent === process.pid) return 'gone';  // handed to init, or a child we lost track of
+    // An orphan can also be handed to the user's session manager; a living app or shell protects it.
+    try {
+      const [program, ...rest] = (await procFs.readFile(`/proc/${parent}/cmdline`)).split('\0');
+      return path.basename(program) === 'systemd' && rest.includes('--user') ? 'gone' : 'living';
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : 'unknown';
+    }
+  }
+
+  /** An unrecorded engine (an older version's) must also run from our engine folder, on our port. */
+  private async isFromOurFolderAndPort(pid: number, exe: string): Promise<boolean> {
+    const root = this.opts.engineRoot;
+    if (!root) return false;
     try {
       // /proc reports the resolved program path, so a symlinked profile folder must be resolved too.
       const realRoot = await fs.promises.realpath(root).catch(() => root);
       if (!exe.startsWith(realRoot + path.sep)) return false;
-      const args = (await procFs.readFile(`/proc/${pid}/cmdline`)).split('\0');
+      const args = (await (this.opts.procFs ?? realProcFs).readFile(`/proc/${pid}/cmdline`)).split('\0');
       const flag = args.indexOf('--port');
-      if (flag < 0 || args[flag + 1] !== String(this.opts.port)) return false;
-      const parent = Number(/^PPid:\s+(\d+)/m.exec(await procFs.readFile(`/proc/${pid}/status`))?.[1]);
-      if (!parent) return false;
-      if (parent === 1) return true;
-      // An orphan can also be handed to the user's session manager; a living app or shell protects it.
-      try {
-        const [program, ...rest] = (await procFs.readFile(`/proc/${parent}/cmdline`)).split('\0');
-        return path.basename(program) === 'systemd' && rest.includes('--user');
-      } catch (err) {
-        return (err as NodeJS.ErrnoException).code === 'ENOENT';
-      }
+      return flag >= 0 && args[flag + 1] === String(this.opts.port);
     } catch {
       return false;  // benign: unreadable, so the engine is left running and the port conflict is reported
     }
