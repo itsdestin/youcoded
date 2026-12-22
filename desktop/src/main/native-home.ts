@@ -3,6 +3,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { mapLimit } from './map-limit';
 import { mutateFileUnderLock } from './artifacts/cas-write';
 import { isRecord, parseStoreText, readStoreFile, StoreShapeError } from './store-file';
 import { transcriptSkipReason } from './conversations/lane-guards';
@@ -251,32 +252,32 @@ export class NativeHome {
   /** listSessionFiles off the main thread, same skip rules. */
   async listSessionFilesAsync(): Promise<SessionFileInfo[]> {
     const base = path.join(this.dir, 'sessions');
-    const out: SessionFileInfo[] = [];
     let slugs: string[] = [];
     try {
       slugs = await fs.promises.readdir(base);
     } catch {
-      return out; // no sessions dir yet — nothing to list
+      return []; // no sessions dir yet — nothing to list
     }
+    const files: Array<{ slug: string; f: string }> = [];
     for (const slug of slugs) {
-      let files: string[] = [];
+      let names: string[] = [];
       try {
-        files = await fs.promises.readdir(path.join(base, slug));
+        names = await fs.promises.readdir(path.join(base, slug));
       } catch {
         continue; // stray file (not a dir) or deleted mid-scan — skip
       }
-      for (const f of files) {
-        if (!f.endsWith('.jsonl')) continue;
-        const full = path.join(base, slug, f);
-        try {
-          const entry = sessionFileEntry(slug, f, full, await fs.promises.lstat(full));
-          if (entry) out.push(entry);
-        } catch {
-          // deleted between readdir and stat — skip
-        }
-      }
+      for (const f of names) if (f.endsWith('.jsonl')) files.push({ slug, f });
     }
-    return out;
+    // WHY several at once: one lstat at a time was most of this list on a large history. Order is kept.
+    const rows = await mapLimit(files, 32, async ({ slug, f }) => {
+      const full = path.join(base, slug, f);
+      try {
+        return sessionFileEntry(slug, f, full, await fs.promises.lstat(full));
+      } catch {
+        return null; // deleted between readdir and stat — skip
+      }
+    });
+    return rows.filter((r): r is SessionFileInfo => r !== null);
   }
 }
 

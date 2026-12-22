@@ -48,6 +48,10 @@ interface RemoteServices {
   acceptsBinary?(): boolean;
   /** For the read-only admin channels. */
   host: RemoteHost;
+  /** WHY (pages sharing task 20): the second-port wall listener of the host this phone is on. `port()` is null while that listener is
+   *  not running (remote access off, or its port was taken), and then wall:open answers WALL_UNAVAILABLE. `peer()` is this
+   *  phone's network address, which the wall binds a document to. */
+  wall?: { port(): number | null; peer(): string };
 }
 /** The slice of the remote-access host the admin entries read. */
 export interface RemoteHost {
