@@ -58,6 +58,7 @@ import { ChatProvider, useChatDispatch, useChatStore, useSessionIsThinking } fro
 import { installTranscriptBatcher, flushTranscriptActions } from './state/transcript-batch';
 import { attachTranscriptFeed, attachSessionLiveFeed } from './state/screen-feed';
 import { useDropEndedSessionsOnReconnect, withAnnouncedName } from './state/session-list-sync';
+import { loadSessionList } from './state/session-list-load';
 import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
@@ -457,6 +458,8 @@ function AppInner() {
 
   // 'unknown' is a display-only sentinel (never fed back into the real
   // PermissionMode enforcement logic) — see matchPermissionMode below.
+  const statusDataRef = useRef(statusData);
+  statusDataRef.current = statusData;
   const [permissionModes, setPermissionModes] = useState<Map<string, PermissionMode | 'unknown'>>(new Map());
   // Native sessions carry a SEPARATE permission mode (harness policy, not a CC
   // PTY mode). Kept in its own map so the two unions never mix; default 'ask' is
@@ -1543,7 +1546,7 @@ function AppInner() {
       // Did THIS window just run /compact? (A native automatic compaction needs no flag.)
       compactionPending: (sid: string) => !!chatStateMapRef.current.get(sid)?.compactionPending,
       // Claude Code's statusline reading: the marker's "after" figure when the event has none.
-      fallbackContextTokens: (sid: string) => statusData.sessionStatsMap[sid]?.contextUsedTokens ?? null,
+      fallbackContextTokens: (sid: string) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
     };
     // The listener itself is shared with the buddy (state/screen-feed.ts); `onLiveActivity` is the main window's first-page nudge.
     const transcriptOff = attachTranscriptFeed({
@@ -1556,7 +1559,7 @@ function AppInner() {
     // infers them (a host with no record, such as an older computer, keeps inferring: capabilities.sessionRecord; the Android app runs the shared backend and has one).
     const liveOff = attachSessionLiveFeed({
       batcher: transcriptBatcher,
-      contextTokens: (sid) => statusData.sessionStatsMap[sid]?.contextUsedTokens ?? null,
+      contextTokens: (sid) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
       isNative: (sid) => sessionsRef.current.find((x) => x.id === sid)?.provider === 'native',
       setChipModel: (sid, alias) => setSessionModels((prev) => (prev.get(sid) === alias ? prev : new Map(prev).set(sid, alias as ModelAlias))),
       setSessionModel: (sid, model) => setSessions((prev) => prev.map((x) => (x.id === sid && x.model !== model ? { ...x, model } : x))),
@@ -1940,7 +1943,8 @@ function AppInner() {
   }, [sessions, sessionListLoaded, moveWords, returnWords]);
 
   useEffect(() => {
-    window.claude.session.list().then((list: any[]) => {
+    const epoch = sessionEpochRef.current;
+    return loadSessionList(() => epoch === sessionEpochRef.current, (list) => {
       // Perf lab: boot-time session fetch has resolved (catches pre-existing
       // sessions on mount — see comment above this effect).
       performance.mark('yc:sessions-listed');
@@ -2003,7 +2007,7 @@ function AppInner() {
       });
 
       // History: filled above (and by the session-list effect for every other entry point) from the computer's record.
-    }).catch(() => {});
+    });
   }, [dispatch, loadFirstPage, reportFillRound]);
 
   // Multi-window ownership wiring (Phase 2 of detach feature).
@@ -2138,6 +2142,7 @@ function AppInner() {
   // On Android, switching to remote means the WebSocket now talks to the desktop server —
   // all local session state is stale and must be replaced with the desktop's sessions.
   useEffect(() => {
+    let stopList = () => {};
     const unsub = onConnectionModeChange((mode) => {
       // Flush all session state
       // Batch 2 (§3): a new host means a new place, decided when its session list arrives.
@@ -2159,7 +2164,9 @@ function AppInner() {
       dispatch({ type: 'RESET' });
 
       // Reload session list from the new server
-      window.claude.session.list().then((list: any[]) => {
+      stopList();
+      const epoch = sessionEpochRef.current;
+      stopList = loadSessionList(() => epoch === sessionEpochRef.current, (list) => {
         if (!list || list.length === 0) {
           // WHY: an empty list is still the computer's answer. Returning without deciding left placeDecidedRef false (reset above),
           // so a phone reconnecting to a computer with no chats open never auto-focused a chat created afterwards.
@@ -2184,9 +2191,9 @@ function AppInner() {
         }
         // Existing sessions that have started (not those still on startup dialogs)
         setInitializedSessions(new Set(startedIds(list)));
-      }).catch(() => {});
+      });
     });
-    return unsub;
+    return () => { stopList(); unsub(); };
   }, [dispatch]);
 
   // Its red failure dot goes when you open the chat.

@@ -513,3 +513,62 @@ describe('App: first run', () => {
     expect(composer() ?? button('Start session') ?? button('All sessions')).toBeTruthy();
   });
 });
+
+describe('App: what the computer reported after the window opened', () => {
+  it('a finished compaction says what was freed, using the latest status reading', async () => {
+    await mount(1);
+    const [a] = app.sessionIds;
+    const status = (used: number) => app.emit('statusData', {
+      usage: null, contextMap: {}, gitBranchMap: {}, syncWarnings: [], sessionStatsMap: { [a]: { contextUsedTokens: used } },
+    });
+    await status(50_000);
+    await app.emit('sessionLive', { kind: 'compact-start', sessionId: a, id: 'op-1' });
+    await status(10_000);
+    await app.emit('transcriptEvent', { type: 'compact-summary', sessionId: a, uuid: 'cs-1', timestamp: Date.now(), data: { operationId: 'op-1' } });
+    expect(document.body.textContent).toContain((40_000).toLocaleString());
+  });
+
+  it('a chat list that failed to load is asked for again', async () => {
+    let failed = false;
+    asked = [];
+    app = await mountBusyApp({
+      sessions: 1,
+      firstScreenOnly: true,
+      beforeMount: (claude) => {
+        const { session } = claude;
+        claude.session = new Proxy({}, {
+          get: (_t, k: string) => (k === 'list' ? () => {
+            if (failed) return session.list();
+            failed = true;
+            return Promise.reject(new Error('not ready'));
+          } : session[k]),
+        });
+      },
+    });
+    await app.wait(5000);
+    expect(composer()).not.toBeNull();
+  });
+
+  it('a late answer from the computer left behind does not add its chats', async () => {
+    let late: ((list: unknown[]) => void) | undefined;
+    let hold = false;
+    await mount(1, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'list' ? () => {
+          if (!hold) return session.list();
+          hold = false;
+          return new Promise((resolve) => { late = resolve; });
+        } : session[k]),
+      });
+    });
+    hold = true;
+    await act(async () => { setConnectionMode('remote'); });
+    await app.wait(100);
+    await act(async () => { setConnectionMode('local'); });
+    await app.wait(1000);
+    await act(async () => { late!([{ id: 'left-behind', name: 'theirs', cwd: '/there', provider: 'claude' }]); });
+    await app.wait(1000);
+    expect(await openIds()).toEqual(app.sessionIds);
+  });
+});
