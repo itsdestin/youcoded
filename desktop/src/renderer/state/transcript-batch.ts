@@ -125,7 +125,7 @@ let active: TranscriptBatcher | null = null;
 
 /**
 /**
- * Cap on streamed-text redraws per second; a product trade-off the owner may tune. One redraw
+ * Cap on streamed-text redraws per second; a tunable product trade-off. One redraw
  * per screen frame is costly on fast or GPU-less machines, and 30 steps a second still reads
  * as continuous. Screens at 45 Hz or below aren't throttled; `Infinity` = every frame.
  */
