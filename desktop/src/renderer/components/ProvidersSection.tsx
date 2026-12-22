@@ -268,6 +268,7 @@ function ProviderRow({ provider, onChanged, initialNote }: {
       status={<>{status}{models ? ` · ${models}` : ''}</>}
       actions={isLocal ? null : (
         <>
+          {/* A failed check moves Edit and Test into the red box; Remove stays put. */}
           {!confirmingRemove && !failed && (
             <>
               <Button variant="secondary" size="sm" onClick={() => { setEditing(true); setNote(null); }}>
@@ -276,12 +277,12 @@ function ProviderRow({ provider, onChanged, initialNote }: {
               <Button variant="secondary" size="sm" onClick={() => void runTest()} disabled={busy}>
                 {busy ? 'Testing…' : 'Test'}
               </Button>
-              {!provider.builtIn && (
-                <Button variant="danger-outline" size="sm" onClick={() => { setConfirmingRemove(true); setNote(null); }}>
-                  Remove
-                </Button>
-              )}
             </>
+          )}
+          {!confirmingRemove && !provider.builtIn && (
+            <Button variant="danger-outline" size="sm" onClick={() => { setConfirmingRemove(true); setNote(null); }}>
+              Remove
+            </Button>
           )}
           <Toggle
             checked={provider.enabled}

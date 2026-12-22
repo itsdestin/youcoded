@@ -39,3 +39,13 @@ describe('adding a provider', () => {
     expect(scrolled).toEqual([]);
   });
 });
+
+describe('a provider whose check failed', () => {
+  it('keeps Remove, so a wrong key or dead server can be taken off the list', async () => {
+    const bad = { ...own, health: { verdict: 'rejected' } };
+    (window as any).claude.providers.list = async () => [bad];
+    render(<ProvidersSection embedded="cloud" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    expect(screen.getByText(/Remove My key\?/)).toBeInTheDocument();
+  });
+});
