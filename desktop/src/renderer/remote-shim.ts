@@ -1876,10 +1876,10 @@ export function installShim(): void {
       openFile: () => (targetUrl || !isAndroidAppPage())
         ? pickAndUploadFiles()                   // Remote — pick on device, upload to desktop
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
-        : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? []).catch(() => [] as string[])
+        // A failure rejects, so the caller says Attach did not work; cancelling answers with nothing.
+        : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? [])
         : invoke('dialog:open-file')             // Local Android — native file picker
-            .then((r: any) => r?.paths ?? r ?? [])
-            .catch(() => [] as string[]),
+            .then((r: any) => r?.paths ?? r ?? []),
       // A file dropped on the box: a browser File has no path to hand over, so it is uploaded like an attached one.
       uploadFile: uploadFileToDesktop,
       openFolder: () => invoke('dialog:open-folder').catch(() => null),

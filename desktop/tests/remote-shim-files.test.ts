@@ -267,6 +267,23 @@ describe('remote-shim — downloads', () => {
     });
   });
 
+  describe('window.claude.dialog.openFile in the phone app', () => {
+    it('waits however long the person browses, and a picker that fails says so', async () => {
+      const calls: string[] = [];
+      (window as any).YouCodedHost = { invoke: (id: string) => calls.push(id) };
+      try {
+        await loadShim(null, {}, 'file:');
+        const pending = (window as any).claude.dialog.openFile();
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        (window as any).__youcodedHost.reply(calls.at(-1), JSON.stringify({ paths: ['/sdcard/a.txt'] }));
+        await expect(pending).resolves.toEqual(['/sdcard/a.txt']);
+        const failing = (window as any).claude.dialog.openFile();
+        (window as any).__youcodedHost.reply(calls.at(-1), '', 'No app can pick files.');
+        await expect(failing).rejects.toThrow('No app can pick files.');
+      } finally { delete (window as any).YouCodedHost; }
+    });
+  });
+
   // Card #134 — a picture pasted on a phone is uploaded through the same 'file:upload' route as the Attach button.
   describe('window.claude.dialog.saveClipboardImage over remote', () => {
     it('uploads the pasted picture to the computer and returns the computer-side path', async () => {
