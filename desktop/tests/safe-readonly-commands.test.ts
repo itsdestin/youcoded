@@ -1,11 +1,6 @@
-// Table-driven tests for the built-in "commands that never ask" list
-// (shared/safe-readonly-commands.ts), its wiring into the permission engine, and the two
-// file-level checks (main/harness/tools/readonly-guard.ts).
-//
-// WHY the hostile corpus is the point of this file: every published bypass of a safe-command
-// list was a flag or spelling nobody had listed. For EVERY command on the list there is at
-// least one dangerous form below that must ASK, plus fuzz-style spellings.
-/* eslint-disable no-template-curly-in-string -- the hostile shell lines below contain ${…}; they are test data, not templates */
+// The built-in "commands that never ask" list, its wiring into the permission engine, and the two
+// file-level checks. Every published bypass of such lists was a flag or spelling nobody listed, so each
+// command has at least one dangerous form below that must ASK.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

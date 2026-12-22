@@ -1,14 +1,6 @@
-// Injecting path-triggered content into a turn.
-//
-// TWO invariants this pins, both of which the rest of the branch depends on:
-//
-// 1. It arrives as a MESSAGE. The system prompt is byte-stable by construction
-//    (prompt-assembly.ts's header comment is a standing instruction), and a
-//    mid-session edit discards the KV cache prefix every local model reuses —
-//    turning a cheap turn into a full re-prefill of the whole conversation.
-//
-// 2. Once per trigger per SESSION. A rule re-sent after every Read of a matching
-//    file would dominate the conversation and blow the window it was sized against.
+// Path-triggered content reaches a turn as a MESSAGE (the system prompt is byte-stable; editing it
+// mid-session discards the cache prefix local models reuse), once per trigger per SESSION (or a re-sent
+// rule would fill the window).
 import { describe, it, expect } from 'vitest';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import type { TranscriptEvent } from '../src/shared/types';
@@ -481,17 +473,8 @@ describe('path-triggered injection', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Non-path subjects. Found in the 2026-07-28 branch review: the driver's rule
-// was "everything except Bash has a path subject", spelled inline. Skill's
-// subject is a skill id, so the moment it was added it silently inherited
-// file-tool treatment — canonicalized against cwd, run through the credential
-// denylist, and matched against rule globs. Benign in practice today, wrong in
-// principle, and exactly the kind of thing that stops being benign quietly.
-// ---------------------------------------------------------------------------
-// The positive case — a FILE tool DOES trigger rules — is covered by
-// 'a matched trigger reaches the model as a MESSAGE' at the top of this file,
-// which uses Read. That pairing is what keeps this exclusion narrow.
+// ── Non-path subjects: a Skill's subject is an id, not a path, so it must not be canonicalized, denied
+// or matched against rule globs. A file tool triggering rules is covered at the top of this file. ──
 describe('non-path tool subjects are not treated as paths', () => {
   it('a Skill call does not trigger path-scoped rules', async () => {
     const seen: any[] = [];

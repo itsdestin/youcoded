@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// "Did the computer get my message?" (one-core R5-4b, Destin approved the lost-send note). A message carries an id the screen makes up; the computer's
-// record notes the ids it received; after a connection drop the screen asks the record and says what it learned on the message — received (the note
-// clears itself), provably not received ("This didn't send"), or cannot tell ("Not sure this was sent") — and NEVER sends anything again by itself.
-//
-// The host half is real: the record, and the real `session:input` / `native:send` / `session:send-outcomes` channel handlers. The screen half is real: the
-// chat reducer, the reconcile hook, the message bubble. Only the wire between them is a stand-in, so a test can drop a message or restart the computer.
+// "Did the computer get my message?": the screen asks the computer's record and reports received, "didn't
+// send" or "not sure", and NEVER resends by itself. Real record, channel handlers, reducer, hook and
+// bubble; only the wire is a stand-in.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, render, screen, fireEvent, act, waitFor } from '@testing-library/react';

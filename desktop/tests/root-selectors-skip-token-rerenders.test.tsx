@@ -1,18 +1,7 @@
 // @vitest-environment jsdom
-// The app root must not redraw on every streamed word.
-//
-// AppInner read the streaming session's WHOLE state three times — through
-// useSessionTasks (for the tasks chip), usePendingPromptActive (for the
-// startup cover) and a bare useChatState (for one "is it thinking" flag). Each of
-// those re-rendered the entire shell — header, session pills, status bar,
-// input bar, the parked settings drawer and every session's chat and terminal
-// — once per streamed word, about 60 times a second while a reply arrived.
-// The three hooks now return a primitive or a Map whose identity the reducer
-// preserves across text deltas, so useSyncExternalStore skips the render.
-//
-// Counting renders of a component that uses all three: 40 deltas → 0 renders.
-// A tool event still re-renders (the tasks map changed); a turn ending still
-// re-renders (isThinking flipped) — pinned so the selectors cannot go dead.
+// The app root must not redraw on every streamed word: the three hooks it uses on the streaming
+// session return values whose identity survives text deltas. 40 deltas → 0 renders, while a tool
+// event and a turn ending still re-render (so the selectors cannot go dead).
 import React from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
@@ -79,10 +68,8 @@ describe('the app root and a streaming reply', () => {
   });
 });
 
-// The pending-prompt selector caches its timeline scan by the timeline array's
-// identity. Words stream (no flip, no rescan) → a trust prompt lands → the
-// gate flips on → the prompt is answered → it flips off. Pinned through the
-// real store so the cache is exercised across timeline changes.
+// The pending-prompt selector caches its timeline scan by array identity, so it is run through the real
+// store across timeline changes.
 describe('the pending-prompt flag and a streaming reply', () => {
   it('flips on when the prompt lands and off when it is answered, and ignores words in between', () => {
     let store!: ChatStore;
@@ -105,11 +92,8 @@ describe('the pending-prompt flag and a streaming reply', () => {
   });
 });
 
-// A6: an EXPANDED tool card's body subscribed to the whole session (for the
-// TaskUpdate view's task map), routing around ToolCard's memo comparator —
-// every open card re-rendered per streamed word. Nothing above the body
-// re-renders on a store dispatch here, so a Profiler commit count on the
-// body's subtree is the body's own render count.
+// An expanded tool card's body must not subscribe to the whole session. Nothing above it re-renders on
+// a dispatch here, so a Profiler commit count is the body's own.
 describe('an expanded tool card and a streaming reply', () => {
   const bash: ToolCallState = {
     id: 'x', toolUseId: 'toolu_1', toolName: 'Bash', status: 'complete',

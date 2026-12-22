@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
-// repo-card-page-structure.test.tsx — the recommended-model card's expand
-// trigger must not be a <button> wrapped around another <button>.
-//
-// WHY. The size figure on a recommended row opens the "What this needs" bubble
-// from its own button, and that figure sits inside the row's expand control. As
-// long as that control was itself a <button>, the page was invalid HTML: React
-// printed two errors every time Model Providers opened, browsers are free to
-// rearrange the nesting, and the inner button can stop receiving its own
-// presses — which would take the size breakdown (contract R20/R21, and two
-// sentences Destin signed off) with it.
+// The recommended-model card's expand control must not be a <button> around the size figure's own
+// <button>: invalid HTML, React errors, and the inner button can stop receiving presses.
 import { useRef } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, waitFor, fireEvent } from '@testing-library/react';

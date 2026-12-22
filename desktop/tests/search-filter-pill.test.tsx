@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// SearchFilterPill — the sliders trigger is optional since P-1 #2 (the
-// marketplace's wide bar uses the pill for search only; its filters are the
-// chips beside it). Pins: no onToggleFilter → no trigger button rendered at
-// all; with it → the trigger, its label, and the active-count badge as before.
+// SearchFilterPill's sliders trigger is optional: no onToggleFilter, no button.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { SearchFilterPill } from '../src/renderer/components/ui/SearchFilterPill';

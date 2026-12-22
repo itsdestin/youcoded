@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// WHY: pins the full-screen band as Destin approved it (decisions "Full-screen titles", H-1, and
-// "Way back to chat", H-5): the screen's icon beside its centred title, and the way out reading
-// "Esc · Back to chat" with the key first. final-review#FV-6 (2026-10-14) took back H-5's FILL:
-// the way out is the light inset pill again, like the window buttons beside it, never accent.
+// The full-screen band: the screen's icon beside its centred title, and "Esc · Back to chat" with the
+// key first, as a light inset pill like the window buttons, never accent.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
