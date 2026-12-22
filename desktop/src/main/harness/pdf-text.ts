@@ -1,6 +1,5 @@
 // PDF text extraction for the native Read tool. Runs in the main process: extractions are serialized,
-// pages cleaned up and the document destroyed, or parallel parses of one file OOM the app
-// (docs/archive/investigations/2026-08-27-artifacts-sidecar-oom-crash.md).
+// pages cleaned up and the document destroyed, or parallel parses of one file OOM the app.
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ToolResultPayload } from './tools/types';

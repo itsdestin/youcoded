@@ -4,10 +4,9 @@ import { OTHER, OTHER_LABEL, OTHER_DESCRIPTION, textPlaceholder, type AskQuestio
 import { UnconfirmedNote } from './tool-card/use-permission-respond';
 
 /**
- * The question card drawn for the buddy's small window (buddy rebuild, 2026-10-25): buddy-rebuild-review#N-2 "i
- * shouldnt have to scroll through a single perm prompt", approved as review2#R-1. The state and the answer it sends are
- * the full card's own (ToolCard's AskUserQuestionCard owns them and passes them in) — only the drawing differs, so the
- * buddy and the main window can never send different answers to the same question.
+ * The question card for the buddy's small window, where a single prompt must not need scrolling. State and
+ * the answer sent are the full card's own (AskUserQuestionCard passes them in); only the drawing differs,
+ * so buddy and main window cannot send different answers.
  */
 export function AskQuestionCompact({
   questions, keyFor, answers, text, setText, textRefs, responding, unconfirmed, focusedOption, allAnswered,
@@ -30,10 +29,8 @@ export function AskQuestionCompact({
   // Which question shows, and which notes were opened.
   const [step, setStep] = useState(0);
   const [noteOpen, setNoteOpen] = useState<Record<string, boolean>>({});
-  // The buddy's small window (buddy-rebuild-review#N-2: "i shouldnt have to scroll through a single perm prompt"): ONE
-  // question at a time, its choices as small chips that wrap (the explanation moves into the chip's tooltip), the note
-  // box hidden behind "+ Note" until wanted (Other opens it, since there the text IS the answer). Same answers, same
-  // Submit and Dismiss as the full card above — only the drawing differs.
+    // One question at a time, choices as wrapping chips (explanation in the tooltip), note box hidden behind
+    // "+ Note" (Other opens it, since there the text IS the answer).
   const q = questions[step] ?? questions[0];
   const qi = Math.min(step, questions.length - 1);
   const key = keyFor(q.question, qi);

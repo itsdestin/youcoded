@@ -19,12 +19,10 @@ export interface EstimatableCell {
 }
 
 // ---------------------------------------------------------------------------
-// Measured whole-BATTERY tokens per roster label (40-63 tool calls, ~20 min), so
-// an upper bound for shorter cases. Hand-copied from gitignored transcripts in
-// docs/active/investigations/harness-review-runs/; re-measure after a roster round.
-// Input dominates the bill (the history is re-sent every step). Where rounds
-// disagree take the LARGER, and keep early-stopped runs out of these tables
-// (TRUNCATED_SAMPLES): under-predicting spends money nobody agreed to.
+// Measured whole-BATTERY tokens per roster label, so an upper bound for shorter cases. Hand-copied from
+// gitignored run transcripts; re-measure after a roster round. Input dominates the bill (history is
+// re-sent every step). Where rounds disagree take the LARGER, and keep early-stopped runs out of these
+// tables (TRUNCATED_SAMPLES): under-predicting spends money nobody agreed to.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------

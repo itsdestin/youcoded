@@ -346,7 +346,7 @@ async function settle(page: Page): Promise<void> {
   await new Promise((r) => setTimeout(r, 400));
 }
 
-/** Answer → result wording shared by every ask, so declined and unanswered read differently (review 2 #3). */
+/** Answer → result wording shared by every ask, so declined and unanswered read differently. */
 function askOutcome(answer: PromptAnswer | 'cancelled' | 'timeout', what: string): RunResult | null {
   // `what` can carry page text, so it goes in the untrusted frame too.
   const framed = (t: string) => err(wrapUntrusted('browser', t));
@@ -544,8 +544,7 @@ async function act(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserAct'>
       if (answer === 'allow_always' && !prefs.useMyChrome) await env.settings.allowSite(host);
     }
   }
-  // Re-check where we are right before acting (review 1 #13): a redirect or a
-  // script may have moved the page while the person was deciding.
+    // Re-check right before acting: a redirect or script may have moved the page while the person decided.
   if (hostOf(page.url()).toLowerCase() !== host) {
     return err(`The page moved to ${hostOf(page.url())} while waiting, so nothing was done. Take a new outline.`);
   }

@@ -30,7 +30,7 @@ export function deleteZeroByteObjects(gitDir: string): number {
   return removed;
 }
 
-/** `<gitDir>.broken-2026-07-30T14-05-06` — colons replaced (Windows paths). */
+/** `<gitDir>.broken-<ISO time>`, colons replaced (Windows paths). */
 export function brokenBackupName(gitDir: string, now: Date): string {
   return `${gitDir}.broken-${now.toISOString().slice(0, 19).replace(/:/g, '-')}`;
 }

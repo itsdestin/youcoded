@@ -152,7 +152,7 @@ function repoWatchFilter(root: string, depth: number, readd: (dir: string, initi
       const rel = path.relative(root, p);
       if (rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return true;
       const segments = rel.split(path.sep);
-      // Second root-relative depth boundary, whichever path chokidar used to add.
+      // Second root-relative depth check, whichever path chokidar used to add.
       if (segments.length - (stats?.isDirectory() ? 0 : 1) > depth) return true;
       const cached = cache.get(canon);
       if (cached !== undefined) return cached !== false;

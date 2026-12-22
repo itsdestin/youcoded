@@ -1,6 +1,6 @@
-// NotifyUser — the assistant puts its own words on this conversation's light (shared/notify-user.ts, card #232). Stateless like
-// SendUserLink: it checks its input and answers. The session record reads the call itself and decides the light (session-record.ts
-// noteNotify); the chat shows nothing for it.
+// NotifyUser: the assistant's own words on this conversation's light (shared/notify-user.ts). Stateless: it
+// only checks input and answers. session-record.ts noteNotify reads the call and decides the light; the
+// chat shows nothing for it.
 import { z } from 'zod';
 import { defineTool } from './registry';
 import type { NativeTool } from './types';

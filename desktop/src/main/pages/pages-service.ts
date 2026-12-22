@@ -151,8 +151,7 @@ class PagesService {
     }
   }
 
-  /** From the project watcher (ipc-handlers' existing sink): a change under a
-   *  known project's Pages/ folder is a pages change too (review F8). */
+    /** From the project watcher: a change under a known project's Pages/ folder is a pages change too. */
   onProjectChange(evt: ExternalChangeEvent): void {
     const rel = evt.artifactId;
     if (typeof rel === 'string' && isUnderPagesDir(evt.projectRoot, rel)) this.schedule();
@@ -202,7 +201,7 @@ class PagesService {
     }
   }
 
-  // ── Phase 2: connections, keys and the one door ──────────────────────────
+  // ── Connections, keys and the one door ───────────────────────────────────
 
   /** Approve every waiting line. Keys are stored BEFORE any approval, so with no keychain nothing is
    *  written rather than a page marked connected with no key. */

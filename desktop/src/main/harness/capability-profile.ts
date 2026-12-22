@@ -12,7 +12,7 @@ export type ToolPresentation = 'full' | 'simplified';
 export type PromptVariant = 'anthropic' | 'gpt' | 'default' | 'local-small';
 
 export interface CapabilityProfile {
-  /** The model runs on this computer: the app's own engine, or a custom address on this machine. It gets no NotifyUser (card #232). */
+    /** The model runs on this computer (the app's engine, or a custom local address). It gets no NotifyUser. */
   runsHere?: boolean;
   maxToolPresentation: ToolPresentation;   // simplified = compact descriptions + serial calls
   promptVariant: PromptVariant;            // which steering overlay to append

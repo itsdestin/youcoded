@@ -427,7 +427,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   chatgptAuth = chatgpt.chatgptAuth;
   const { chatgptEnabled } = chatgpt;
 
-  // One-core R1: the runtime is built where registerIpcHandlers used to build it inline; both doors get this one.
+    // The one runtime both the computer's windows and phones use.
   nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(),
     agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
@@ -527,8 +527,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
       payload: { _requestId: requestId, _reason: reason },
       timestamp: Date.now(),
     };
-    // Same route and same record as hook-event above; the phones hear the expiry too (they used to, through RemoteServer's own
-    // listener). `_reason` rides inside the payload, so an older phone ignores it and resolves the card, the safe default.
+        // Phones hear the expiry too. `_reason` rides inside the payload, so an older phone ignores it and resolves the card (safe).
     ipcWiring.publish(sessionId, IPC.HOOK_EVENT, evt, { windows: sendHookToOwner(false) });
   });
   return ipcWiring.outboxBroadcast; // for startOutboxDrain (chatsearch): its flag/note/tag pushes
@@ -536,8 +535,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
 
 // The window, detach and drag channels are table entries that act on this file's windows and queues.
 function bindWindowPlumbing() {
-  // Welcome back (design §4, plan T3): the renderer's answer to a window:close-request push. closeRequests routes the
-  // answer to the right pending entry by requestId, so one hand-over serves every window.
+      // The renderer's answer to a window:close-request push. closeRequests routes by requestId, so one hand-over serves every window.
   bindWindow({ answerClose: (answer) => closeRequests.answer(answer.requestId, { close: answer.close, reopen: answer.reopen }) });
   // The restart question has its own request key, never sharing a slot with a window's close prompt.
   bindUpdateRestart(createRestartToUpdate({
@@ -803,8 +801,7 @@ async function runShutdown(): Promise<void> {
   const remoteStopped = shutdownStep('remote', () => remoteServer.stop());
   // Also flushes the sync state file's pending write, so "sync off, then quit" is not lost.
   const syncStopped = stopSyncSpaces().catch(() => {});
-  // Stop the Conversation Store (Phase 2a) — unsubscribes the sync-spaces
-  // listener, clears the periodic reconciler + pending debounce timers. Sync fn.
+      // Stop the Conversation Store: unsubscribes the sync-spaces listener, clears the reconciler and debounce timers. Sync.
   try { stopConversationStore(); } catch {}
   try { stopChatsearchIndex(); } catch {}
   try { stopOutboxDrain(); } catch {}
@@ -828,8 +825,8 @@ app.on('window-all-closed', () => {
 
 // before-quit is cancellable, so the async teardown can finish first; will-quit and quit cannot be awaited.
 app.on('before-quit', (e) => {
-  // Second pass: shutdownApp() already ran (or is running) and re-issued the quit below — let it
-  // proceed (watchdog armed), unless a window has unsaved text edits (app-restart.ts, fix round 11).
+      // Second pass: shutdownApp() already ran (or is running) and re-issued the quit below. Let it
+      // proceed (watchdog armed), unless a window has unsaved text edits (app-restart.ts).
   if (shuttingDown) {
     if (!quitAfterTeardown({ teardownComplete: () => shutdownComplete })) e.preventDefault();
     return;

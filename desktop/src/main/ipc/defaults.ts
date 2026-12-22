@@ -1,8 +1,6 @@
-// defaults.ts — the session defaults (skipPermissions, model, projectFolder, permission overrides).
-//
-// WHY (2026-09-30 one-core R3-1): prefs-service.ts already held the one read/write; the two
-// doors' bodies were identical, so this is a pure move. The sink that hands a saved override
-// block to main.ts's enforcement cache is still registered once in registerIpcHandlers.
+// The session defaults (skipPermissions, model, projectFolder, permission overrides); the one read/write
+// is prefs-service.ts. The sink handing a saved override block to main.ts's enforcement cache is
+// registered once, in registerIpcHandlers.
 import { IPC } from '../../shared/backend-contract';
 import { readDefaults, writeDefaults } from '../prefs-service';
 import { defineChannel, type MainChannelDef } from './channel-def';

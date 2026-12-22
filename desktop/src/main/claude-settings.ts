@@ -71,9 +71,7 @@ export interface MutateSettingsResult {
   repaired?: { backupPath: string };
 }
 
-/** `settings.json.corrupt-2026-09-17T00-45-12-345Z`: the ISO timestamp with
- *  `:` and `.` replaced, because `:` is not a legal file-name character on
- *  Windows and the file must be recoverable on every platform. */
+/** `settings.json.corrupt-<ISO time>` with `:` and `.` replaced: `:` is illegal in Windows file names. */
 function backupPathFor(p: string): string {
   return `${p}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
 }

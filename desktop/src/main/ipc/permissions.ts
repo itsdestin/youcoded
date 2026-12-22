@@ -1,9 +1,6 @@
-// permissions.ts — answering a permission prompt (permission:respond) and the remembered "Always allow"
-// rules (permissions:*), one table entry each, served to the computer's windows and to a phone.
-//
-// WHY (2026-09-30 one-core R3-5): both were written twice. permission:respond is the ONE channel the
-// assistant's own asks and Claude Code's hook prompts share, so its routing (native broker first, then
-// the hook relay) is now stated once instead of in two copies that had to agree.
+// Answering a permission prompt (permission:respond) and the remembered "Always allow" rules
+// (permissions:*), for the computer and a phone. permission:respond is shared by the assistant's own asks
+// and Claude Code's hook prompts: native broker first, then the hook relay.
 import { IPC } from '../../shared/backend-contract';
 import type { HookRelay } from '../hook-relay';
 import { defineChannel, type MainChannelDef } from './channel-def';

@@ -579,8 +579,7 @@ export class BrowserService extends EventEmitter {
     if (this.starting) await this.starting.catch(() => undefined);
     const ctx = this.context;
     if (!ctx) {
-      // Retry after a failed start: clear the error so the next call starts
-      // afresh and the panel stops showing it (code review F6).
+            // After a failed start, clear the error so the next call starts afresh and the panel stops showing it.
       if (this.run === 'error') { this.run = 'stopped'; this.lastError = null; this.emitAll(); }
       return;
     }
@@ -640,7 +639,7 @@ export class BrowserService extends EventEmitter {
   /** While true, nothing may start the browser (clearing sign-ins deletes its folder). */
   private startsBlocked = false;
 
-  /** Run `fn` with the browser stopped and unable to start (code review F14). */
+    /** Run `fn` with the browser stopped and unable to start. */
   async withStartsBlocked<T>(fn: () => Promise<T>): Promise<T> {
     this.startsBlocked = true;
     try {

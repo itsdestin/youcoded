@@ -22,7 +22,7 @@ import type { TranscriptEvent } from '../shared/types';
 
 /** Typed into the terminal as a whole write: `/model opus[1m]` + Enter. A write that is only part of a line never matches. */
 const MODEL_COMMAND_RE = /^\/model[ \t]+(\S+)[ \t]*\r?$/;
-/** `/compact` with or without focus instructions, SUBMITTED: the Enter is required, so text pasted without it starts nothing (review fix, R5-4a). */
+/** `/compact` with or without focus instructions, SUBMITTED: the Enter is required, so text pasted without it starts nothing. */
 const COMPACT_COMMAND_RE = /^\/compact(?:[ \t][^\r\n]*)?\r$/;
 /** `/clear` (or its aliases) submitted. */
 const CLEAR_COMMAND_RE = /^\/(?:clear|reset|new)[ \t]*\r$/;

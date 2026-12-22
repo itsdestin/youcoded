@@ -33,8 +33,7 @@ interface Props {
   onClose: () => void;
   onOpenManager: () => void;
   onOpenMarketplace: () => void;
-  // Marketplace redesign Phase 2 — optional Library entry; only rendered
-  // when provided so pre-redesign code paths stay unchanged.
+    // Optional Library entry, rendered only when provided.
   onOpenLibrary?: () => void;
   // Jumps to the marketplace with a specific plugin's detail overlay
   // already open. Wired from the plugin-name badge on each SkillCard.
@@ -101,8 +100,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   useEffect(() => {
     if (!open || searchMode) return;
     setSearch('');
-    // WHY prefersTouchInput, not isAndroid(): isAndroid() read false in the real app, and a touchscreen laptop
-    // has the same problem — the on-screen keyboard covered half the list (2026-11-01 phone test).
+        // prefersTouchInput, not isAndroid(): a touchscreen laptop's on-screen keyboard covers half the list too.
     if (prefersTouchInput()) return;   // already true in the phone app (utils/touch-input.ts)
     // Small delay to let the transition start before focusing
     const t = setTimeout(() => searchRef.current?.focus(), 50);
@@ -155,11 +153,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
     [categoryFiltered, skillFavSet],
   );
 
-  // P-9 #3 (2026-08-27): which browse-mode section is the LAST one on screen.
-  // "Add skills" is rendered as the final card of THAT section's grid so it
-  // fills the empty slot at the end of the row instead of always starting a
-  // new row of its own. When neither section shows, the drawer body needs an
-  // empty state — see the browse-mode JSX for the three cases.
+    // Which browse-mode section is LAST on screen: "Add skills" is the final card of that section's grid so it
+    // fills the row's empty slot. When neither shows, the body needs an empty state (see the JSX).
   const showOthers = !favoritesOnly && othersSorted.length > 0;
   const showFavs = favsSorted.length > 0;
   const addSkillsIn: 'others' | 'favorites' | null = showOthers ? 'others' : showFavs ? 'favorites' : null;
@@ -175,10 +170,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           type="button"
           onClick={clickable ? () => onSelectCommand(entry) : undefined}
           disabled={!clickable}
-          // Change 22: command cards share the drawer grid with SkillCard, so they
-          // move to the same surface — migrating one and not the other splits the
-          // grid into two card species. WHY CARD_LEVEL_1 (final-review#GM-1): the same
-          // first-level card as SkillCard and Settings, so it separates from the panel drawer.
+                // Command cards share the grid with SkillCard, so keep the same surface (CARD_LEVEL_1) or the grid splits
+                // into two card species.
           className={`${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
             clickable
               ? 'card-interactive cursor-pointer'
@@ -231,12 +224,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   return (
     <>
       {/* Backdrop — L1 drawer scrim via layer-scrim class (theme-tinted). */}
-      {/* WHY visibility as well as opacity (2026-09-26): this scrim is ALWAYS
-          mounted, and on wallpaper themes (Meadow Mist, Halftone) the theme
-          engine gives .layer-scrim a backdrop blur. At opacity 0 Chromium
-          can still paint that blur in some compositing paths — Destin saw the
-          whole chat blurred inside the review deck's app panes. Hidden after
-          the fade (visibility transitions at its end), it can never paint. */}
+            {/* visibility as well as opacity: this scrim is ALWAYS mounted, and on wallpaper themes .layer-scrim has a
+                backdrop blur that Chromium can still paint at opacity 0. */}
       <div
         className={`layer-scrim ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
         data-layer={1}
@@ -262,9 +251,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
       <div
         ref={resize.drawerRef}
         className={`command-drawer fixed bottom-0 left-0 right-0 z-50 flex flex-col bg-panel border-t border-edge-dim rounded-t-xl overflow-hidden transition-transform duration-300 ease-out`}
-        // WHY a set height, not a 45vh cap (LB-3, 2026-10-01): it opens at 70% and the
-        // handle moves it, so the box keeps its height even when few skills are listed.
-        // It is laid out at FULL height and slid down, opening, closing and resizing alike (useDrawerResize.ts — why).
+                // A set height, not a 45vh cap: it opens at 70%, the handle moves it, and the box keeps its height when
+                // few skills are listed. Laid out at FULL height and slid down (useDrawerResize.ts).
         style={resize.style}
       >
         {open && !searchMode && <ScreenMark name="chat/skills" />}
@@ -430,14 +418,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                   hugging the left edge, which read as a broken grid. */}
               {addSkillsIn === null && (
                 drawerSkills.length === 0 && loadError ? (
-                  // WHY this comes first (error inventory 2026-09-10, false message 10):
-                  // drawerSkills is [] both when nothing is installed and when loading the
-                  // skills failed. A failed load is its own answer, with Retry — never
-                  // "No skills installed yet." and a trip to the Marketplace.
-                  // WHY mx-2 mt-3 (error-notices-1#EN-1, 2026-10-12: "the spacing is very odd"):
-                  // the box sat flush against the line under the filter chips and inset
-                  // further than the list. It now takes the skill sections' own px-2 pt-3,
-                  // so it starts where the cards would and leaves the same gap under the chips.
+                                    // Before the empty case: drawerSkills is [] on a failed load too, which must offer Retry, never
+                                    // "No skills installed yet." mx-2 mt-3 matches the skill sections' px-2 pt-3.
                   <ErrorState className="mx-2 mt-3" message={`Couldn't load your skills: ${loadError}`} onRetry={retryLoad} />
                 ) : drawerSkills.length === 0 ? (
                   // Truly nothing installed: the standard empty state with the
@@ -480,10 +462,7 @@ function AddSkillsCard({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      // Same surface as the skill/command cards it sits beside (CARD_LEVEL_1 since
-      // final-review#GM-1), but it KEEPS the dashed border — that's the action
-      // affordance ("add something here"), not card chrome, so the first-level
-      // card's solid outline is overridden rather than inherited.
+            // Keeps the dashed border (the "add something here" affordance) over CARD_LEVEL_1's solid outline.
       className={`${CARD_LEVEL_1} !border-dashed !border-edge card-interactive p-3 text-left hover:!border-accent transition-colors flex flex-col items-center justify-center text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent`}
     >
       <span className="text-lg font-medium leading-none">+</span>
@@ -493,6 +472,5 @@ function AddSkillsCard({ onClick }: { onClick: () => void }) {
   );
 }
 
-// WHY (2026-10-05): mounted under every session; the shell re-render on a switch used to build
-// every SkillCard of a closed drawer. See memo-while-closed.ts.
+// Mounted under every session, so a switch must not rebuild every SkillCard of a closed drawer (memo-while-closed.ts).
 export default memoWhileClosed(CommandDrawer);

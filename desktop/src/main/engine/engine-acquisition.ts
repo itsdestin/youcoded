@@ -95,7 +95,7 @@ export class EngineAcquisition {
    *  in-flight run. */
   private devicesBackfilled = new Map<string, Promise<void>>();
 
-  /** engineRoot = <userData>/engine — per-machine, never synced (Phase 0 §1). */
+    /** engineRoot = <userData>/engine: per-machine, never synced. */
   constructor(
     private engineRoot: string,
     private fetchImpl: typeof fetch = fetch,

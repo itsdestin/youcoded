@@ -1,16 +1,7 @@
-// sync-spaces.ts — cross-device sync spaces (projects, conversation leases, the devices list), one
-// body for both doors.
-//
-// WHY (2026-09-30 one-core R3-4): written twice (ipc-handlers.ts and remote-server.ts `case`s).
-// Nothing a phone can do changed; every channel here stayed open to a phone. What the two copies
-// disagreed on, and what the one body does:
-//   - lease-takeover: the computer's copy forwarded an optional `transferNonce`; nothing on either
-//     wire ever sent one (the preload and the phone's page both send only claudeSessionId), so it is
-//     dropped rather than quietly granting a phone a knob it never had.
-//   - import-project: both compared the folder against every live session's folder; unchanged.
-//   - the self-marking and the "cannot remove this device" guard both use machineId (sync-spaces.md).
-// The session manager and the lease wiring are built in registerIpcHandlers, so they arrive through
-// bindSyncSpacesDeps; a phone and the computer share the same two objects.
+// Cross-device sync spaces (projects, conversation leases, the devices list), one body for the computer
+// and a phone. lease-takeover takes only claudeSessionId (no transferNonce). Self-marking and the "cannot
+// remove this device" guard both use machineId. The session manager and lease wiring arrive through
+// bindSyncSpacesDeps.
 import { IPC } from '../../shared/backend-contract';
 import {
   syncSpacesStatus, syncSpacesEnable, syncSpacesSyncNow, syncSpacesCreateProject, syncSpacesImportProject,
@@ -53,7 +44,7 @@ export const syncSpacesChannels: MainChannelDef[] = [
       String(p?.sourcePath ?? ''), String(p?.name ?? ''),
       (deps?.sessionManager.listSessions() ?? []).filter((s) => s.status !== 'destroyed').map((s) => s.cwd)),
   }),
-  // Cross-device rename (display-name only) + stop-syncing (2026-07-12).
+    // Cross-device rename (display name only) and stop-syncing.
   defineChannel({ name: IPC.SYNC_SPACES_RENAME_PROJECT, kind: 'handle', handler: (p) => syncSpacesRenameProject(String(p?.name ?? ''), String(p?.displayName ?? '')) }),
   defineChannel({ name: IPC.SYNC_SPACES_STOP_PROJECT, kind: 'handle', handler: (p) => syncSpacesStopProject(String(p?.name ?? '')) }),
   // Remove a synced project everywhere (backlog row 10) — same payload shape as stop.
@@ -82,8 +73,7 @@ export const syncSpacesChannels: MainChannelDef[] = [
     name: IPC.SYNC_SPACES_RENAME_DEVICE, kind: 'handle',
     handler: async (p) => {
       const pr = getManagedRoots()?.personalRoot;
-      // Card #134 round 4: the failure answered a bare { ok:false }, so the screen's "Couldn't rename this device" box had no reason to show
-      // under Details; the catch below now passes the real error message.
+            // The catch passes the real error message so the rename box has a reason to show under Details.
       if (!pr) return { ok: false }; // a test pins this bare answer for a phone with no managed folders
       try { await renameDevice(pr, String(p?.id ?? ''), String(p?.name ?? '')); return { ok: true }; }
       catch (e) { return { ok: false, error: e instanceof Error && e.message ? e.message : undefined }; }

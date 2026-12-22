@@ -20,8 +20,8 @@ import { useScreenOpen, ScreenMark } from '../shoot-mode';
 
 // The provider cards of Settings → Assistant settings; assistant-settings/ gives each its own page.
 
-// One row shape for every provider: name, muted status line, one action at right, optional plan
-// bars. No green "connected" text or default-engine badge.
+// One row shape for every provider: name, muted status line, one action at right, optional plan bars. No green
+// "connected" text or default-engine badge.
 export function ProviderRow({ title, info, status, detail, notice, action, account, children, screen }: {
   title: string;
   /** `shoot` name of this card, so photo-only builds can scroll to it. */
@@ -276,8 +276,8 @@ export function ClaudeCodeBlock({
 }
 
 // ── 1b. ChatGPT ──────────────────────────────────────────────────────────────
-// The user's own ChatGPT plan, used by YouCoded's assistant: a sign-in, not a key, so it has its
-// own card. The (i) says OpenAI welcomes this but has not put it in its terms.
+// The user's own ChatGPT plan: a sign-in, not a key, so its own card. The (i) says OpenAI welcomes this but has
+// not put it in its terms.
 
 /** The `chatgpt` namespace, cast until it joins the typed bridge. */
 function chatGptApi(): {

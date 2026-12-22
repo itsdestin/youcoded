@@ -21,8 +21,7 @@ export function log(
 		pid: process.pid,
 		...extra,
 	};
-	// 0600 on creation (security hardening 2026-10-30): the log holds file paths, session ids and
-	// error text, and feeds bug reports; other accounts on the computer have no business reading it.
+	  // 0600 on creation: the log holds file paths, session ids and error text, and feeds bug reports.
 	fs.promises.appendFile(LOG_PATH, JSON.stringify(entry) + '\n', { mode: 0o600 }).catch(() => {});
 }
 

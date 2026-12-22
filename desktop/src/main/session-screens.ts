@@ -157,14 +157,14 @@ export class SessionScreens {
   /** Queue automation needs positive parsed ownership; a missing/unknown reading is NEVER safe. */
   queueInputSafe(sessionId: string): boolean { return this.queueInputBlock(sessionId) === null; }
 
-  /**
-   * Why queue automation may not type into this session right now, or null when it may. The reasons are for saying why a
-   * message waits (Send now, card #278), never for deciding: every non-null reason refuses alike.
+    /**
+   * Why queue automation may not type into this session right now, or null. The reason only explains why a
+   * message waits (Send now); every non-null one refuses alike.
    *  - 'no-terminal' / 'updating': no reading yet, or bytes still being parsed (both pass on their own);
-   *  - 'question': the conversation's own question, a password ask, or a card the app is showing for a terminal menu;
-   *  - 'screen': the screen shows something other than the message box (a pop-up, history search, the agents view).
-   * A helper agent's question is NOT a reason (record `holdsMessageBox`): it never takes the box, and if Claude Code ever
-   * drew it over the box the screen reading below still refuses.
+   *  - 'question': the conversation's own question, a password ask, or a card for a terminal menu;
+   *  - 'screen': something other than the message box (pop-up, history search, agents view).
+   * A helper agent's question is NOT a reason (record `holdsMessageBox`): it never takes the box, and the
+   * screen reading still refuses if Claude Code drew it over the box.
    */
   queueInputBlock(sessionId: string): QueueInputBlock | null {
     const s = this.per.get(sessionId); const need = this.deps.records.screenNeed(sessionId);
