@@ -24,6 +24,11 @@ export default function ConnectToDesktopButton() {
   const [formHost, setFormHost] = useState('');
   const [formPort, setFormPort] = useState('9900');
   const [formPassword, setFormPassword] = useState('');
+  // Why the computer turned the password down; shown under the box, which takes the focus.
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (passwordError) passwordRef.current?.focus(); }, [passwordError]);
+  const [removing, setRemoving] = useState<PairedDevice | null>(null);
   // null = the phone cannot tell: no warning, nothing blocked.
   const [tailscaleOn, setTailscaleOn] = useState<boolean | null>(null);
   // The check can be wrong, and a wrong "off" must never lock anyone out.
@@ -240,7 +245,7 @@ export default function ConnectToDesktopButton() {
                         onClick={() => doConnect(device)}
                         disabled={connecting || remoteConnected}
                         control={
-                          <Button variant="ghost" size="sm" onClick={() => handleRemoveDevice(device)}>
+                          <Button variant="ghost" size="sm" onClick={() => setRemoving(device)}>
                             Remove
                           </Button>
                         }
@@ -334,6 +339,28 @@ export default function ConnectToDesktopButton() {
               )}
 
       </Dialog>
+
+      {removing && (
+        <Dialog
+          open
+          onClose={() => setRemoving(null)}
+          layer={3}
+          destructive
+          size="prompt"
+          title="Remove computer"
+          noScreen="opens only from a saved computer's Remove button in the phone app"
+        >
+          <p className="text-xs text-fg-2 leading-relaxed">
+            Remove “{removing.name}”? This phone forgets its address and password.
+          </p>
+          <div className="flex flex-col gap-2">
+            <Button variant="danger" size="md" className="w-full" onClick={() => { const d = removing; setRemoving(null); void handleRemoveDevice(d); }}>
+              Remove computer
+            </Button>
+            <Button variant="secondary" size="md" className="w-full" onClick={() => setRemoving(null)}>Cancel</Button>
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }
