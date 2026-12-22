@@ -12,6 +12,14 @@ import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
 import { MIC_REFUSED_SENTENCE, type VoiceEvent } from '../src/shared/voice-types';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
+// The computer's microphone, faked. Only a bridge offering `sendAudio`/`micAccess` (one test below) opens it.
+let micLost: () => void;
+vi.mock('../src/renderer/voice-capture', () => ({
+  meterLevel: () => 0,
+  probe: async () => ({ hasAudioInput: true, access: 'granted' }),
+  open: async (_onSlice: unknown, onLost: () => void) => { micLost = onLost; return { close: () => {}, finish: async () => {} }; },
+}));
+
 let emit: (e: VoiceEvent) => void;
 let voice: Record<string, ReturnType<typeof vi.fn>>;
 
@@ -114,6 +122,24 @@ describe('an engine error that is not this box’s dictation', () => {
     emit({ type: 'error', message: 'engine stopped while writing out' });
     expect(screen.queryByRole('dialog', { name: 'Voice' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Speak your message' })).toBeInTheDocument();
+  });
+});
+
+describe('Try again while the last words are still being written', () => {
+  it('waits for them, so they are not typed twice', async () => {
+    Object.assign(voice, { sendAudio: vi.fn(), micAccess: vi.fn().mockResolvedValue('granted') });
+    render(wrap('voice-lost'));
+    await talk();
+    emit({ type: 'partial', committed: 'hello', tail: 'world' });
+    await act(async () => { micLost(); });
+    const retry = () => screen.getByRole('button', { name: 'Try again' });
+    await act(async () => { fireEvent.click(retry()); });
+    emit({ type: 'final', text: 'hello world' });
+    expect(box().value).toBe('hello world ');
+    // Once the words are in, Try again listens again.
+    await act(async () => { fireEvent.click(retry()); });
+    expect(voice.start).toHaveBeenCalledTimes(2);
+    expect(box().value).toBe('hello world ');
   });
 });
 

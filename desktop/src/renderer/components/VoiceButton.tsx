@@ -313,6 +313,8 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
           message={startFailed ? firstLine(error) : 'Voice input stopped before it finished.'}
           details={(startFailed ? restLines(error) : error) || undefined}
           onRetry={() => { onClearError(); setOpen(false); onStart(); }}
+          // A lost mic opens this card while the last words are still being written; a new start must wait for them.
+          busy={phase === 'finishing'}
           moreActions={[{ label: 'Dismiss', onClick: () => { onClearError(); setOpen(false); } }]}
         />
       </>
