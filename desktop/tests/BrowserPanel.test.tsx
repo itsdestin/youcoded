@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import BrowserPanel, { browserStatusWord, keyEventFor, pagePoint } from '../src/renderer/components/browser/BrowserPanel';
 import BrowserHeaderButton from '../src/renderer/components/browser/BrowserHeaderButton';
+import BrowserAskCard from '../src/renderer/components/browser/BrowserAskCard';
+import { ChatProvider } from '../src/renderer/state/chat-context';
 import { browserToolDisplay } from '../src/renderer/components/browser/browser-tool-display';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
-import { getBrowserState, isBrowserExpanded, isBrowserPaneOpen, openBrowserPane, setBrowserState, forgetBrowserSession, ensureBrowserStore } from '../src/renderer/state/browser-store';
+import { getBrowserState, isBrowserExpanded, isBrowserPaneOpen, openBrowserPane, toggleBrowserExpanded, setBrowserState, forgetBrowserSession, ensureBrowserStore } from '../src/renderer/state/browser-store';
 import { useBrowserRightPane } from '../src/renderer/hooks/use-browser-right-pane';
 import { browserInfo, browserState, installBrowserBridge } from './helpers/browser-bridge';
 
@@ -372,6 +374,47 @@ describe('Browser panel', () => {
     expect(screen.getByText(/Working in your Chrome/)).toBeInTheDocument();
     // Its window is the person's own Chrome: there is no separate one to open.
     expect(screen.queryByRole('button', { name: /window/i })).toBeNull();
+  });
+});
+
+describe('the browser\'s question when the panel hides the chat', () => {
+  const prompt = { kind: 'site', id: 'p1', host: 'x.example', allowAlways: true, message: 'Let the assistant click on x.example?' } as const;
+  // The panel and the chat's own copy side by side, as App draws them.
+  function both(chatHidden = false) {
+    installBrowserBridge();
+    setBrowserState(browserState({ prompt }));
+    openBrowserPane('s1');
+    return render(<ChatProvider>
+      <div data-testid="chat"><BrowserAskCard sessionId="s1" /></div>
+      <div data-testid="panel"><BrowserPanel sessionId="s1" chatHidden={chatHidden} /></div>
+    </ChatProvider>);
+  }
+  const asks = (where: string) => within(screen.getByTestId(where)).queryAllByRole('button', { name: 'Yes' }).length;
+
+  it('beside the chat, only the chat asks', () => {
+    both();
+    expect([asks('chat'), asks('panel')]).toEqual([1, 0]);
+  });
+
+  it('expanded over the chat, only the panel asks', () => {
+    both();
+    act(() => toggleBrowserExpanded('s1'));
+    expect([asks('chat'), asks('panel')]).toEqual([0, 1]);
+  });
+
+  it('on a narrow screen, only the panel asks', () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {} })) as any;
+    try {
+      both();
+      expect([asks('chat'), asks('panel')]).toEqual([0, 1]);
+    } finally { window.matchMedia = real; }
+  });
+
+  // The chat's copy stays mounted behind the terminal, hidden with its keys off (ChatView).
+  it('in terminal view the panel asks too', () => {
+    both(true);
+    expect(asks('panel')).toBe(1);
   });
 });
 

@@ -6,7 +6,8 @@
 // and "no browser" are not permission asks and keep their own buttons in the same bubble.
 import { memo, useCallback, useMemo, useState } from 'react';
 import type { BrowserPrompt, PromptAnswer } from '../../../shared/browser-types';
-import { openBrowserPane, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
+import { openBrowserPane, useBrowserExpanded, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
+import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { Button, ProgressBar } from '../ui';
 import { GlobeIcon } from '../Icons';
 import ToolCard from '../ToolCard';
@@ -129,9 +130,11 @@ export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId
   );
 });
 
-const BrowserAskCard = memo(function BrowserAskCard({ sessionId }: { sessionId: string }) {
+const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel }: { sessionId: string; inPanel?: boolean }) {
   const state = useBrowserState(sessionId);
   const paneOpen = useBrowserPaneOpen(sessionId);
+  const narrow = useNarrowViewport();
+  const expanded = useBrowserExpanded(sessionId);
   const [sending, setSending] = useState(false);
   const prompt = state?.prompt ?? null;
 
@@ -148,6 +151,9 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId }: { sessionId: 
 
   const downloading = state?.downloadPercent != null;
   if (!prompt && !downloading) return null;
+  // An expanded panel, or any panel on a narrow screen, hides the chat: the panel's copy is then the only one. Two
+  // live copies would also share Enter and the arrows, so the hidden one could answer for the visible one.
+  if (!inPanel && (expanded || (narrow && paneOpen))) return null;
 
   if (!prompt && downloading) {
     return (

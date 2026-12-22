@@ -440,13 +440,16 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   );
 });
 
-export default function BrowserPanel({ sessionId }: { sessionId: string }) {
+export default function BrowserPanel({ sessionId, chatHidden }: {
+  sessionId: string;
+  /** Terminal view: no chat beside the panel to carry the browser's question. */
+  chatHidden?: boolean;
+}) {
   const state = useBrowserState(sessionId);
   const expanded = useBrowserExpanded(sessionId);
   const [info, setInfo] = useState<BrowserInfo | null>(null);
   const [copied, setCopied] = useState(false);
-  // On a narrow screen the panel covers the chat, so the browser's question is
-  // repeated here or it could never be seen.
+  // Narrow, expanded or in terminal view the chat is not there, so the browser's question is asked here.
   const narrow = useNarrowViewport();
 
   // Numbered loads: a load begun before a change must not land after it and restore the old settings.
@@ -675,7 +678,7 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
       {state?.sandboxOff && state.run === 'running' && !myChrome && !sandboxNoticeHidden && (
         <SandboxNotice onDismiss={() => { sandboxNoticeDismissedThisLaunch = true; setSandboxNoticeHidden(true); }} />
       )}
-      {narrow && state?.prompt && <BrowserAskCard sessionId={sessionId} />}
+      {(narrow || expanded || chatHidden) && state?.prompt && <BrowserAskCard sessionId={sessionId} inPanel />}
       {body}
       <Dialog
         open={confirmWindow !== null}
