@@ -250,6 +250,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+const NO_REASON_BLOCK = "OpenAI refused this account's requests (HTTP 403).";
+
 /** The account file, or null. One that cannot name its secret reads as absent. */
 function parseAccountFile(raw: string | null): ChatGptAccountFile | null {
   if (raw === null) return null;
@@ -258,7 +260,10 @@ function parseAccountFile(raw: string | null): ChatGptAccountFile | null {
     if (!isRecord(parsed)) return null;
     if (typeof parsed.secretRef !== 'string' || !parsed.secretRef) return null;
     if (typeof parsed.accountId !== 'string' || !parsed.accountId) return null;
-    return parsed as unknown as ChatGptAccountFile;
+    const account = parsed as unknown as ChatGptAccountFile;
+    // Older builds saved this stand-in for a 403 that gave no reason (a firewall page); it was never a block.
+    if (account.blocked?.reason === NO_REASON_BLOCK) delete account.blocked;
+    return account;
   } catch {
     return null;
   }

@@ -1352,3 +1352,12 @@ describe('ChatGptAuth: models()', () => {
     expect(h.logs.some((l) => l.level === 'warn' && /manifest refused/.test(l.message))).toBe(true);
   });
 });
+
+describe('ChatGptAuth: a 403 that carries no reason from OpenAI', () => {
+  it('an account already blocked by such a page reads signed in again', async () => {
+    await h.seedSignedIn();
+    const onDisk = JSON.parse(fs.readFileSync(h.file, 'utf8'));
+    fs.writeFileSync(h.file, JSON.stringify({ ...onDisk, blocked: { reason: "OpenAI refused this account's requests (HTTP 403).", at: new Date(T0).toISOString() } }));
+    expect(h.build({ pollUsage: false }).status().state).toBe('signed-in');
+  });
+});
