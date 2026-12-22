@@ -14,7 +14,7 @@ import BrailleSpinner from './BrailleSpinner';
 import { PlanWindows, type PlanUsage } from './plan-windows';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 import { getCapabilities } from '../platform';
-import { startSignIn, cancelSignIn, markSignedIn, resetSignIn, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
+import { startSignIn, cancelSignIn, markSignedIn, resetSignIn, forgetSignInTrouble, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 
@@ -592,6 +592,7 @@ export function OpenRouterBlock() {
   // The sign-in is the shared store's (one with the chat's card, so Cancel here ends it there too).
   // Main's status is also read, for a round opened elsewhere and for why the last one failed.
   const shared = useSignInPhase('openrouter');
+  useEffect(() => { forgetSignInTrouble('openrouter'); }, []);
   const readSignIn = useCallback(async () => {
     try { setSignIn(await openRouterSignInApi()!.status()); } catch { /* keep the last state */ }
   }, []);

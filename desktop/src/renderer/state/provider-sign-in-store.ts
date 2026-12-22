@@ -43,6 +43,11 @@ export function resetSignIn(provider: SignInProvider): void {
   if (p === 'signed-in' || p === 'failed' || p === 'offline') set(provider, IDLE);
 }
 
+/** A card opened again starts clean: an old offline or failed notice goes, a success the chat shows stays. */
+export function forgetSignInTrouble(provider: SignInProvider): void {
+  if (phases.get(provider)?.phase !== 'signed-in') resetSignIn(provider);
+}
+
 /** The provider was fixed another way (a pasted key): the chat's card stops saying it is broken. */
 export function markSignedIn(provider: SignInProvider): void {
   set(provider, { phase: 'signed-in' });

@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { ChatGptBlock, OpenRouterBlock } from '../src/renderer/components/ModelProviderBlocks';
 import { ProviderSignInCard } from '../src/renderer/components/SignInNotices';
-import { cancelSignIn, resetSignIn } from '../src/renderer/state/provider-sign-in-store';
+import { cancelSignIn, markSignedIn, resetSignIn, useSignInPhase } from '../src/renderer/state/provider-sign-in-store';
 
 let status: any;
 const chatgpt = {
@@ -122,5 +122,29 @@ describe('the OpenRouter card and the chat', () => {
     list.mockImplementation((async () => [orRow]) as any);
     fireEvent.click(retry);
     expect(await screen.findByText("OpenRouter didn't accept this key.")).toBeInTheDocument();
+  });
+
+  it.each(['offline', 'failed'] as const)('an old %s sign-in notice is gone when the card is opened again', async (kind) => {
+    const claude = stubOpenRouter({ providers: { list: async () => [{ ...orRow, connectedVia: 'browser' }], test: async () => ({ ok: false }) } });
+    if (kind === 'offline') claude.network.check = async () => ({ online: false });
+    else claude.openrouter.signIn = async () => { throw new Error('The sign-in page would not open.'); };
+    const text = kind === 'offline' ? 'No internet connection. Connect, then try again.' : 'The sign-in page would not open.';
+    const first = render(<OpenRouterBlock />);
+    await screen.findByText("OpenRouter didn't accept this key."); // the loaded row's buttons replace the first ones
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with OpenRouter' }));
+    await screen.findByText(text);
+    first.unmount();
+    render(<OpenRouterBlock />);
+    await screen.findByText("OpenRouter didn't accept this key.");
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+  });
+
+  it('opening the Settings card again leaves a successful sign-in in the chat alone', async () => {
+    stubOpenRouter();
+    markSignedIn('openrouter');
+    const Phase = () => <p>phase: {useSignInPhase('openrouter').phase}</p>;
+    render(<><OpenRouterBlock /><Phase /></>);
+    await screen.findByText("OpenRouter didn't accept this key.");
+    expect(screen.getByText('phase: signed-in')).toBeInTheDocument();
   });
 });
