@@ -47,7 +47,7 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
         onClose={() => setOpen(false)}
         title={
           showInfo ? 'About Appearance'
-            : 'Appearance' // holds Look + Effects too since 2026-09-24, not only themes
+            : 'Appearance' // holds Look + Effects too, not only themes
         }
         onBack={showInfo ? () => setShowInfo(false) : undefined}
         headerActions={!showInfo ? <InfoIconButton onClick={() => setShowInfo(true)} /> : undefined}

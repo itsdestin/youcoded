@@ -27,18 +27,11 @@ interface EngineStatusView {
   speed?: EngineSpeedSettings;
   /** A saved setting has not reached the engine yet. */
   configApplyPending?: boolean;
-  /**
-   * A reply is what that setting waits for.
-   * A saved setting has not reached the engine yet; `...WaitingForReply` means a reply is what it waits for.
-   */
+  /** The pending setting is waiting for a reply to finish. */
   configApplyWaitingForReply?: boolean;
   /** Why applying it failed. */
   configApplyError?: string | null;
-  /**
-   * False = the engine started WITHOUT its per-model settings file; undefined = not applicable (not running, older main).
-   * Why applying it failed. `modelSettingsInForce`: false = the engine started WITHOUT its per-model settings file;
-   * undefined = not applicable (not running / older main).
-   */
+  /** False = the engine started WITHOUT its per-model settings file; undefined = not applicable (not running, older main). */
   modelSettingsInForce?: boolean;
   modelSettingsError?: string | null;
 }

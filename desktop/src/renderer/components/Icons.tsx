@@ -366,7 +366,7 @@ const VARIANT_POSE: Record<MascotVariant, PoseName> = {
   shocked: 'shocked',
 };
 
-/** Renders a themed mascot: the rig when the theme ships one (rig-first, spec §3.5),
+/** Renders a themed mascot: the rig when the theme ships one (rig first),
  *  else the flat variant image, else the built-in fallback glyph. */
 export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6', scene = false, small = true }: ThemeMascotProps) {
   const { theme, activeTheme, reducedEffects } = useTheme();
