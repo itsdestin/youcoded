@@ -31,7 +31,7 @@ export function ProviderRow({ title, info, status, detail, notice, action, accou
   status?: React.ReactNode;
   /** A problem is ONE notice box across the card's foot, fix buttons inside; the top-right buttons
    *  step aside while it shows. */
-  notice?: { tone: 'warning' | 'danger'; text: React.ReactNode; actions?: React.ReactNode } | null;
+  notice?: ProviderNotice;
   /** Second line under the status; 'bad' for a reason the user must read. */
   detail?: { text: React.ReactNode; tone?: 'muted' | 'bad' } | null;
   action?: React.ReactNode;
@@ -73,7 +73,7 @@ export function ProviderRow({ title, info, status, detail, notice, action, accou
       )}
       {notice && (
         <div className="mt-2">
-          <Callout tone={notice.tone} actions={notice.actions} compact>{notice.text}</Callout>
+          <Callout tone={notice.tone} actions={notice.actions} details={notice.details} compact>{notice.text}</Callout>
         </div>
       )}
       {children && <div className="mt-2.5">{children}</div>}
@@ -103,14 +103,15 @@ function endsLabel(iso: string): string | null {
 
 /** Sign-in notice for a provider card: same words and buttons as the chat's (SignInNotices.tsx).
  *  Null when there is nothing to say. */
-export function signInNotice(provider: SignInProvider, phase: ReturnType<typeof useSignInPhase>['phase'], expired: boolean, canSignIn: boolean, expiredText: string): ProviderNotice {
+export function signInNotice(provider: SignInProvider, signIn: ReturnType<typeof useSignInPhase>, expired: boolean, canSignIn: boolean, expiredText: string): ProviderNotice {
+  const { phase } = signIn;
   const again = () => void startSignIn(provider);
   // While waiting, the status line says so; nothing has gone wrong.
   if (phase === 'checking' || phase === 'waiting') return null;
   // Red like the other sign-in notices.
   if (phase === 'offline') return { tone: 'danger', text: 'No internet connection. Connect, then try again.', actions: <Button size="sm" onClick={again}>Try again</Button> };
   // Same words as the chat's sign-in card.
-  if (phase === 'failed') return { tone: 'danger', text: 'Signing in failed.', actions: <Button size="sm" onClick={again}>Try again</Button> };
+  if (signIn.phase === 'failed') return { tone: 'danger', text: 'Signing in failed.', details: signIn.message, actions: <Button size="sm" onClick={again}>Try again</Button> };
   if (!expired || phase === 'signed-in') return null;
   // A connected phone or browser cannot start the sign-in.
   if (!canSignIn) return { tone: 'danger', text: `${expiredText} Sign in again from your host computer.` };
@@ -118,7 +119,7 @@ export function signInNotice(provider: SignInProvider, phase: ReturnType<typeof 
   return { tone: 'danger', text: expiredText, actions: <Button size="sm" onClick={again}>Sign in</Button> };
 }
 
-type ProviderNotice = { tone: 'warning' | 'danger'; text: React.ReactNode; actions?: React.ReactNode } | null;
+type ProviderNotice = { tone: 'warning' | 'danger'; text: React.ReactNode; details?: string; actions?: React.ReactNode } | null;
 
 // ── 1. Claude Code ───────────────────────────────────────────────────────────
 
@@ -136,7 +137,8 @@ export function ClaudeCodeBlock({
   // Forget an old outcome so a NEW expiry shows its notice.
   useEffect(() => { resetSignIn('claude'); }, []);
   // Shared flow with the chat's card.
-  const signInPhase = useSignInPhase('claude').phase;
+  const signIn = useSignInPhase('claude');
+  const signInPhase = signIn.phase;
   useEffect(() => { if (signInPhase === 'signed-in') refresh(); }, [signInPhase, refresh]);
   const canSignIn = getCapabilities().openExternal;
 
@@ -225,7 +227,7 @@ export function ClaudeCodeBlock({
         status={line}
         detail={detail}
         // Expired or in-progress sign-in: one notice with its fix inside.
-        notice={signInNotice('claude', signInPhase, expired, canSignIn, 'Your Claude sign-in has expired.')}
+        notice={signInNotice('claude', signIn, expired, canSignIn, 'Your Claude sign-in has expired.')}
         account={signedIn ? 'https://claude.ai/settings/usage' : undefined}
         action={
           <>
@@ -297,7 +299,8 @@ export function ChatGptBlock() {
   const supported = window.claude?.chatgpt?.supported === true;
   // OAuth needs a browser on the backend's device; remote clients can't.
   const canSignIn = getCapabilities().openExternal;
-  const signInPhase = useSignInPhase('chatgpt').phase;
+  const signIn = useSignInPhase('chatgpt');
+  const signInPhase = signIn.phase;
   useEffect(() => { resetSignIn('chatgpt'); }, []); // a new expiry must not hide behind an old outcome
   const [status, setStatus] = useState<ChatGptAccountStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -468,7 +471,7 @@ export function ChatGptBlock() {
         detail={note ? { text: note, tone: 'bad' } : status?.state === 'blocked' ? null : detail}
         // No button inside the box (it doubled its height); Sign out stays at the top.
         notice={status?.state === 'blocked' && !note ? { tone: 'danger', text: status.reason }
-          : signInNotice('chatgpt', signInPhase, status?.state === 'signed-out' && status.expired === true, canSignIn, 'Your ChatGPT sign-in has expired.')
+          : signInNotice('chatgpt', signIn, status?.state === 'signed-out' && status.expired === true, canSignIn, 'Your ChatGPT sign-in has expired.')
             ?? (status?.state === 'signed-out' && !canSignIn ? { tone: 'warning', text: 'To connect ChatGPT, sign in on the host device.' } : null)}
         // My account stays; Manage usage lives only on the limit message.
         account={status?.state === 'signed-in' || status?.state === 'blocked' ? 'https://chatgpt.com/#settings/Account' : undefined}

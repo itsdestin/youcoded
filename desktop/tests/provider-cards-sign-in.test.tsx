@@ -50,5 +50,7 @@ describe('the ChatGPT card while the browser is open', () => {
     status = { state: 'signed-out', signInFailed: 'access_denied' };
     expect(await screen.findByText('Signing in failed.', undefined, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.queryByText('Waiting for the browser…')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getByText('access_denied')).toBeInTheDocument();
   });
 });
