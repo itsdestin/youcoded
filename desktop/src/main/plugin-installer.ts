@@ -441,7 +441,7 @@ const NO_PART = 'That part cannot be installed on its own. Install the whole plu
 /** Trims a staged copy to the wanted parts, before it can go live. */
 function trimStaging(staging: string, parts: string[] | undefined): InstallResult | null {
   let ok = false;
-  try { ok = !parts || keepOnlyParts(staging, parts); } catch { /* an unreadable manifest: refuse */ }
+  try { ok = !parts || keepOnlyParts(staging, parts); } catch { /* benign: an unreadable manifest is refused below */ }
   if (ok) return null;
   fs.rmSync(staging, { recursive: true, force: true });
   return { status: 'failed', error: NO_PART };

@@ -56,7 +56,7 @@ function declareViewport(narrow: boolean) {
 const entries: SkillEntry[] = Array.from({ length: 300 }, (_, i) => ({
   id: `skill-${i}`,
   displayName: `Skill ${i}`,
-  description: 'd',
+  description: 'A description long enough to clear the bar for browsing.',
   tagline: 'd',
   author: 'T',
   category: 'productivity',

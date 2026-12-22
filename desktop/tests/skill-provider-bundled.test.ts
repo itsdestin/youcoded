@@ -55,7 +55,7 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
   it('upgrades when the cache copy is newer and records the plugin.json version', async () => {
     const r = await p.reconcileBundledPlugins();
     expect(r.find((x) => x.id === 'youcoded-chatsearch')).toMatchObject({ action: 'upgraded', from: '0.1.0', to: '0.2.0' });
-    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('youcoded-chatsearch', 'youcoded-chatsearch', 'youcoded', undefined, undefined);
+    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('youcoded-chatsearch', 'youcoded-chatsearch', 'youcoded', undefined, undefined, undefined);
     expect(versions['youcoded-chatsearch']).toBe('0.2.0');
   });
   it('leaves an equal version alone', async () => {

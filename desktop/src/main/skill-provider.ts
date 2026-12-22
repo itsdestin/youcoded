@@ -220,7 +220,7 @@ export class LocalSkillProvider {
       const entry = index.get(id);
       if (!entry) continue;
       if (!hasUpdate(entry, pkg)) {
-        if (entry.catalog?.scan.status === 'caution' && !pkg.cautionAtInstall) out.push({ id, name: entry.displayName, kind: 'skill', caution: true });
+        if (entry.catalog?.scan?.status === 'caution' && !pkg.cautionAtInstall) out.push({ id, name: entry.displayName, kind: 'skill', caution: true });
         continue;
       }
       out.push(this.needsOk(id, entry) ?? { id, name: entry.displayName, kind: 'skill' });

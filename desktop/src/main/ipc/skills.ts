@@ -31,7 +31,7 @@ export const skillsChannels: MainChannelDef[] = [
     name: IPC.SKILLS_INSTALL, kind: 'handle',
     handler: async ({ id, part }) => {
       const { skillProvider, sessionManager } = skillsDeps();
-      const result = await skillProvider.install(id, part);
+      const result = await (part ? skillProvider.install(id, part) : skillProvider.install(id));
       // So Claude Code discovers the new plugin.
       if (result.status === 'installed' && result.type === 'plugin') sessionManager.broadcastReloadPlugins();
       return result;
@@ -80,6 +80,7 @@ export const skillsChannels: MainChannelDef[] = [
     handler: async () => {
       const { skillProvider, themeUpdates } = skillsDeps();
       // An unreadable theme list must not hide the plugin updates.
+      // benign: the theme list being unreadable only leaves themes out of the count
       const themes = await themeUpdates?.().catch(() => []) ?? [];
       return { updates: [...await skillProvider.listUpdates(), ...themes] };
     },

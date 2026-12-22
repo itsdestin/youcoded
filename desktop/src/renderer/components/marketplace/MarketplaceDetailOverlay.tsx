@@ -88,10 +88,13 @@ export default function MarketplaceDetailOverlay({
         updateAvailable={!!mp.updateAvailable[target.id]}
         onNavigate={onNavigate}
         member={member}
+        // benign: a failed install is kept in installError and shown on this page
         // With the bundle already in part, "all of it" means the rest of that bundle.
         onInstall={() => (bundleId && mp.packages[bundleId]?.parts ? mp.installSkill(bundleId, '*') : mp.installSkill(entry.id)).catch(() => undefined)}
+        // benign: a failed install is kept in installError and shown on this page
         onInstallPart={ref && bundleId ? () => mp.installSkill(bundleId, ref).catch(() => undefined) : undefined}
         partial={!!mp.packages[entry.id]?.parts}
+        // benign: a failed install is kept in installError and shown on this page
         onInstallRest={() => mp.installSkill(entry.id, '*').catch(() => undefined)}
         // A part is removed with its bundle: there is no removing one alone.
         onUninstall={() => mp.uninstallSkill(bundleId ?? entry.id).catch(() => undefined)}

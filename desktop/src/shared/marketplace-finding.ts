@@ -65,7 +65,7 @@ export function topicsOf(e: Findable): Topics {
 export function isShowcased(e: { description?: string; catalog?: { scan: { status: string } } }, installable: boolean, picked: boolean): boolean {
   if (picked) return true;
   // A row from a list without safety facts (old list, offline copy) is not judged by them.
-  const status = e.catalog?.scan.status;
+  const status = e.catalog?.scan?.status;
   return installable && (status === undefined || status === 'checked') && (e.description?.trim().length ?? 0) >= 40;
 }
 
