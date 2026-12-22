@@ -1,32 +1,9 @@
 #!/usr/bin/env node
-// build-icons.mjs — every app, installer, tray and Android launcher icon, plus each marketplace
-// theme's own icon set, from ONE drawing: scripts/icons/brand-icons.html.
-//
-//   node scripts/build-icons.mjs                       (from the youcoded repo root)
-//   node scripts/build-icons.mjs --linux-only          only the Linux launcher PNG set
-//   node scripts/build-icons.mjs --themes <dir>        also write each theme's icons into a
-//                                                      wecoded-themes checkout's themes/<slug>/assets/app-icon/
-//   node scripts/build-icons.mjs --site docs/brand     only the website's icons (skips the app's)
-//
-// WHY a script: an icon ships in a dozen files across four platforms. Edited by hand they drift —
-// the Android launcher kept the old "YC" square for months after desktop art moved on.
-// WHY headless Chrome: the approved icon (brand rounds 11–31) is glass — the theme's picture blurred
-// inside the face, soft light, shadows all round — and CSS draws exactly that. The page is
-// screenshotted on a transparent background; small sizes come from a separate "small" drawing whose
-// eyes are ~20% bigger, because normal eyes blur away at 16–48px.
-//
-// Needs on PATH: google-chrome-stable (or set CHROME=…), rsvg-convert (librsvg), magick (ImageMagick 7),
-// python3 with Pillow. Lives outside desktop/ on purpose: electron-builder packages desktop/scripts/**.
-//
-// Writes (desktop/assets/):
-//   icon.png (1024), icon.ico                  app + window icon (Windows, Linux)
-//   icons/<size>x<size>.png                     Linux launcher set (16–512px + legacy 1024px)
-//   icon-mac.png (1024), icon-mac.icns         the flat Mac icon, on Apple's ~80% grid (older macOS)
-//   icon.icon/                                 the macOS 26 Liquid Glass icon: background + face + eyes layers
-//   installer-icon.ico / .icns                 Windows installer, the opened Mac disk
-//   tray*.png                                  tray icon (Windows, Linux) — the app icon, shrunk
-//   tray-macTemplate*.png                      Mac menu-bar icon: one colour, macOS tints it
-// and app/src/main/res/mipmap-*dpi/ic_launcher_{foreground,monochrome}.png (Android).
+// Every app, installer, tray and Android icon, and the themes' icons, from ONE drawing
+// (scripts/icons/brand-icons.html), so platforms cannot drift.
+//   node scripts/build-icons.mjs [--linux-only] [--themes <wecoded-themes dir>] [--site docs/brand]
+// Needs google-chrome-stable (or CHROME=), rsvg-convert, magick, python3 with Pillow. Chrome draws
+// the glass effects; 16-48px use a drawing with bigger eyes. Outside desktop/, which ships its scripts.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -105,10 +82,7 @@ function trayIcons(theme, dir, prefix = 'tray') {
   }
 }
 
-// ── Mac menu-bar icon (round 31, "J1") ──
-// One colour, so macOS can turn it black on a light menu bar and white on a dark one: the face's
-// outline, full-size solid eyes with a sparkle cut into each top-right, the smile; eyes and smile
-// raised a touch. Electron treats a file whose name ends in "Template" as a template image.
+// Mac menu-bar icon, one colour. A name ending in "Template" makes macOS tint it.
 function templateSvg(dot, ink = '#000') {
   const E = [[4.3, 5.2], [9.7, 4.9]];
   return `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="-0.5 -2.5 15 15">
@@ -120,12 +94,10 @@ function templateSvg(dot, ink = '#000') {
   ${dot ? `<circle cx="12.6" cy="-0.6" r="2.1" fill="${ink}"/>` : ''}
 </svg>`;
 }
-/** The face as ONE solid shape with the eyes and mouth cut out and the sparkles left in — Android's themed
- *  (one-colour) icon. WHY not the menu-bar outline (Destin, 2026-10-15, android-icon-choice I-1 and his
- *  follow-up in chat): Samsung's One UI draws themed icons light-on-colour in BOTH light and dark mode, and
- *  the outline drawn light turns the eyes into pale staring blobs; the solid face drawn light reads like the
- *  real icon (soft face, dark eyes, white sparkles). On a Pixel's light mode (dark-on-pale) it flips — the
- *  accepted trade. Its frame centres the face (the menu-bar frame leaves room above it for the alert dot). */
+/**
+ * Android themed icon: a solid face with features cut out, because One UI draws it light-on-colour
+ * and an outline turns the eyes into pale blobs.
+ */
 function solidFaceSvg(ink = '#fff') {
   const E = [[4.3, 5.2], [9.7, 4.9]];
   return `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="-0.5 -1.5 15 15">
@@ -146,11 +118,7 @@ function macTrayIcons() {
   }
 }
 
-// ── macOS 26 Liquid Glass icon (round 27) ──
-// Icon Composer's format: a folder with icon.json and the layer pictures. macOS draws the glass edge,
-// light and shadow itself, and re-colours the layers for the Dark, Clear and Tinted looks.
-// electron-builder (26.x, mac.icon) compiles it with Xcode 26's actool into Assets.car, plus a flat
-// .icns for older macOS.
+// macOS 26 Icon Composer layers; macOS draws the glass and tints it.
 function liquidGlass() {
   const dir = path.join(ASSETS, 'icon.icon');
   fs.rmSync(dir, { recursive: true, force: true });
@@ -169,11 +137,7 @@ function liquidGlass() {
   fs.writeFileSync(path.join(dir, 'icon.json'), JSON.stringify(json, null, 2) + '\n');
 }
 
-// ── Android adaptive icon ──
-// The launcher masks a 108dp layer to its own shape; only the centre 66dp circle is guaranteed
-// visible. The face panel's corner is its farthest point (~0.54 of its width from the centre), so a
-// 60dp-wide panel keeps every corner inside that circle. The tile is its own vector layer
-// (drawable/ic_launcher_background.xml).
+// Android adaptive icon: only the centre 66dp of 108 is safe, so the panel is 60dp wide.
 const MONO_DP = 50;
 function android() {
   const DENSITIES = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
@@ -212,11 +176,7 @@ function themeIcons(themesDir) {
   console.log();
 }
 
-// ── The website's icons (youcoded.ai, served from docs/) ──
-// WHY: the site switches between the marketplace themes, and its header, footer and browser-tab
-// icon wear the matching theme icon (brand round 23, L4). One file per theme and size, named
-// <slug>-<px>.png; "default" also covers Cotton Candy Sky and the built-in themes. 32px uses the
-// small drawing (a browser tab); 128 is the header/footer at 2x; 180 is the iPhone home-screen icon.
+// The website's per-theme icons, <slug>-<px>.png ("default" covers the built-ins).
 function siteIcons(dir) {
   fs.mkdirSync(dir, { recursive: true });
   // Morning Rounds is not one of the site's themes (docs/index.html THEMES), so it gets no files.
