@@ -68,3 +68,39 @@ describe.skipIf(process.platform === 'win32')('writing over an existing file', (
     expect(fs.statSync(real).mode & 0o777).toBe(0o600);
   });
 });
+
+describe.skipIf(process.platform === 'win32')('atomicWrite on a folder that refuses chmod', () => {
+  const refusal = () => Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' });
+  const refuseChmod = () => {
+    vi.spyOn(fs.promises, 'chmod').mockRejectedValue(refusal());
+    vi.spyOn(fs, 'chmodSync').mockImplementation(() => { throw refusal(); });
+    const open = fs.promises.open;
+    vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      handle.chmod = () => Promise.reject(refusal());
+      return handle;
+    });
+  };
+  const writers = [
+    ['flushed', (t: string, mode?: number) => atomicWrite(t, 'new', { fsync: true, mode })],
+    ['plain', (t: string, mode?: number) => atomicWrite(t, 'new', { mode })],
+    ['synchronous', async (t: string, mode?: number) => atomicWriteSync(t, 'new', { mode })],
+  ] as const;
+
+  it.each(writers)('%s write still saves when the mode was only being kept', async (_name, write) => {
+    const target = path.join(dir, 'file.txt');
+    fs.writeFileSync(target, 'old');
+    refuseChmod();
+    await write(target);
+    expect(fs.readFileSync(target, 'utf8')).toBe('new');
+  });
+
+  it.each(writers)('%s write fails when the caller asked for a mode', async (_name, write) => {
+    const target = path.join(dir, 'file.txt');
+    fs.writeFileSync(target, 'old');
+    refuseChmod();
+    await expect(write(target, 0o600)).rejects.toThrow('ENOTSUP');
+    expect(fs.readFileSync(target, 'utf8')).toBe('old');
+    expect(fs.readdirSync(dir)).toEqual(['file.txt']);
+  });
+});

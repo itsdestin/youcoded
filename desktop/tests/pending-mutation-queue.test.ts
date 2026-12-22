@@ -405,7 +405,7 @@ describe('forwards a reply\'s persisted CommentReply once the writer starts retu
     // forwarding is correct for the shape T3's own row specifies, regardless
     // of exactly when that upstream change merges.
     const persistedReply = { id: 'w-1-r2', author: 'assistant' as const, text: 'from the queue', createdAt: Date.now() };
-    const spy = vi.spyOn(docCommentsDispatch, 'replyToNativeDocxComment').mockResolvedValue({ ok: true, reply: persistedReply } as any);
+    const spy = vi.spyOn(docCommentsDispatch.nativeComments, 'reply').mockResolvedValue({ ok: true, reply: persistedReply } as any);
     try {
       await newRoot();
       await withDocxFixture('docs/launch-brief.docx');
@@ -424,7 +424,7 @@ describe('forwards a reply\'s persisted CommentReply once the writer starts retu
   it('a change kept for an Office editor that is not ready yet is reported as queued, not as done or failed', async () => {
     // The file is open in Office and its editor is still opening (live-comments.ts): the
     // assistant must hear that the change is queued, so it neither retries nor reports success.
-    const spy = vi.spyOn(docCommentsDispatch, 'addNativeDocxComment').mockResolvedValue({ ok: true, queued: true });
+    const spy = vi.spyOn(docCommentsDispatch.nativeComments, 'add').mockResolvedValue({ ok: true, queued: true });
     try {
       await newRoot();
       await withDocxFixture('docs/launch-brief.docx');
@@ -442,7 +442,7 @@ describe('forwards a reply\'s persisted CommentReply once the writer starts retu
     // proves the queue's forwarding is conditional on the field actually
     // being present, not a hard-coded pass-through that would crash or
     // fabricate one when it's absent.
-    const spy = vi.spyOn(docCommentsDispatch, 'replyToNativeDocxComment').mockResolvedValue({ ok: true } as any);
+    const spy = vi.spyOn(docCommentsDispatch.nativeComments, 'reply').mockResolvedValue({ ok: true } as any);
     try {
       await newRoot();
       await withDocxFixture('docs/launch-brief.docx');

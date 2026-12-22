@@ -6,24 +6,40 @@
 // guard directly, so the host registers it here while mounted and outside
 // actors route through guardDirtyEditor().
 //
-// Singleton by design: one window shows one artifact host with edit state at
-// a time (the drawer belongs to the active session; the ProjectView overlay
-// covers it). Last registrant wins; unregister restores the fall-through.
+// The newest registrant wins (an editor covering another is the one being left); when it unregisters, the one
+// underneath takes over again, so closing an overlay does not leave a dirty drawer unguarded.
 type Guard = (action: () => void) => void;
 
-let current: Guard | null = null;
+const guards: Guard[] = [];
+// The editors drawn inside Projects: closing that screen unmounts them, but not the chat's file drawer.
+const projectGuards: Guard[] = [];
 
-export function registerDirtyEditorGuard(guard: Guard): void {
-  current = guard;
+const drop = (list: Guard[], guard: Guard) => {
+  const at = list.lastIndexOf(guard);
+  if (at >= 0) list.splice(at, 1);
+};
+
+export function registerDirtyEditorGuard(guard: Guard, inProjects = false): void {
+  guards.push(guard);
+  if (inProjects) projectGuards.push(guard);
 }
 
 export function unregisterDirtyEditorGuard(guard: Guard): void {
-  if (current === guard) current = null;
+  drop(guards, guard);
+  drop(projectGuards, guard);
+}
+
+/** Run `action`, which closes Projects, now or behind the Unsaved changes popup of an editor inside it. */
+export function guardProjectEditor(action: () => void): void {
+  const current = projectGuards[projectGuards.length - 1];
+  if (current) current(action);
+  else action();
 }
 
 /** Run `action` now, or behind the registered host's Save/Discard/Cancel
  * dialog when that host currently holds a dirty editor. */
 export function guardDirtyEditor(action: () => void): void {
+  const current = guards[guards.length - 1];
   if (current) current(action);
   else action();
 }
