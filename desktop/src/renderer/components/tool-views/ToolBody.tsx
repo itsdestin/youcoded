@@ -275,7 +275,7 @@ function ErrorBlock({ error }: { error: string }) {
 
 // The unified diff renderer is components/diff/UnifiedDiff, shared with the artifact-pane conflict view.
 
-/** Over a change the app did not compare because of its size (agy/changed-lines.ts): below it is the call's own text, and no number. */
+/** Over a change the app did not compare because of its size (LARGE_CHANGE in harness/tools/edit.ts): below it is the call's own text, and no number. */
 function LargeChangeNote({ tool }: { tool: ToolCallState }) {
   return tool.structuredPatch?.some((h) => h.tooLarge) ? <div className="text-xs text-fg-muted">Large change — added and removed lines are not counted.</div> : null;
 }
