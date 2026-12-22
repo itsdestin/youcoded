@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Office Home and the file panel never ignore a click or answer it with the wrong reason.
 // Its own file: the two-editor tests in office-no-lost-edits.test.tsx leave React unable to render after them.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
