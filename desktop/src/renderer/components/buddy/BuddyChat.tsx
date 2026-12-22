@@ -215,7 +215,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           {/* WHY provider: without it a YouCoded-runtime or Antigravity chat is sent to (and stopped on) a terminal it does not have. */}
-          <InputBar sessionId={viewedSession} provider={(current as any)?.provider} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          <InputBar sessionId={viewedSession} folder={current?.cwd} provider={(current as any)?.provider} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
         {resuming && (
           <>
