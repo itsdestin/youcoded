@@ -88,6 +88,11 @@ describe('summarizeSpaceSyncError corruption-family codes', () => {
     expect(summarizeSpaceSyncError(raw, 'merge-blocked')).toEqual({ interrupted: false, summary: raw });
   });
 
+  it('shows the "still finishing an update" sentence as it is', () => {
+    const s = summarizeSpaceSyncError('Sync is finishing an interrupted update. Try again in a few minutes.');
+    expect(s).toEqual({ interrupted: false, summary: 'Sync is finishing an interrupted update. Try again in a few minutes.' });
+  });
+
   it('the coded branch wins even when the raw text contains an interrupted-lock marker', () => {
     // A corrupt repo's raw error can mention "Unable to create …" too — the
     // machine code must decide, never the prose.

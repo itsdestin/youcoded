@@ -647,7 +647,7 @@ export class GitTransport implements SyncTransport {
           if (!folderInHead(parent)) continue; // this device never had that folder
           if (leave(parent) || !mine.has(parent)) throw blocked(parent); // not in the snapshot: it could not be got back
           await keep(parent);
-          undo.add(parent); // a link left there would be followed by the next sync
+          undo.add(parent); // the folder comes back with it
         }
         if (!inTheWay) {
           const stat = await lstat(rel);
@@ -1112,11 +1112,19 @@ export class GitTransport implements SyncTransport {
         // copy intact (utf8 strings would corrupt bytes; Node's 1MB default
         // buffer would reject big files).
         if (sides.has('2')) {
-          const ours = await this.showStage(space, 2, rel);
-          const copyRel = this.freeCopyName(space, rel);
-          await fs.promises.mkdir(path.dirname(path.join(space.root, copyRel)), { recursive: true });
-          await fs.promises.writeFile(path.join(space.root, copyRel), ours);
-          this.assertLocalOk(space, 'add', await this.git(space, ['add', '--', copyRel]));
+          // git calls our side "<name>~HEAD" when a folder took its name; the copy is named after the real one.
+          const copyRel = this.freeCopyName(space, rel.replace(/~HEAD(_\d+)?$/, ''));
+          const link = /(?:^|\0)120000 (\S+) 2\t/.exec(staged.stdout)?.[1];
+          if (link) {
+            // A link stays a link: git writes it from its record.
+            this.assertLocalOk(space, 'update-index', await this.git(space, ['update-index', '--add', '--cacheinfo', `120000,${link},${copyRel}`]));
+            this.assertLocalOk(space, 'checkout-index', await this.git(space, ['checkout-index', '--', copyRel]));
+          } else {
+            const ours = await this.showStage(space, 2, rel);
+            await fs.promises.mkdir(path.dirname(path.join(space.root, copyRel)), { recursive: true });
+            await fs.promises.writeFile(path.join(space.root, copyRel), ours);
+            this.assertLocalOk(space, 'add', await this.git(space, ['add', '--', copyRel]));
+          }
           copies.push(copyRel);
         }
         if (sides.has('3')) {
@@ -1153,7 +1161,12 @@ export class GitTransport implements SyncTransport {
       throw new Error(`Sync merge could not complete for ${space.id}: ${commit.stderr.trim() || 'git commit failed'}`);
     }
     await fs.promises.rm(marker, { force: true });
-    for (const { rel, bytes } of keepLocal) await fs.promises.writeFile(path.join(space.root, rel), bytes);
+    for (const { rel, bytes } of keepLocal) {
+      const full = path.join(space.root, rel);
+      if (!(await this.inRealFolders(space, rel))) continue;
+      if (await this.isLink(full)) await fs.promises.rm(full);
+      await fs.promises.writeFile(full, bytes);
+    }
     return { updated: true, conflictCopies: copies, contacted };
   }
 
@@ -1169,6 +1182,8 @@ export class GitTransport implements SyncTransport {
     const copies: string[] = [];
     for (const rel of diff.stdout.split('\0').filter(Boolean)) {
       if (isNeverSyncPath(rel)) continue;
+      // A link here or above is this device's own change: it syncs as a link.
+      if (!(await this.inRealFolders(space, rel)) || await this.isLink(path.join(space.root, rel))) continue;
       let bytes: Buffer | null = null;
       try { bytes = await fs.promises.readFile(path.join(space.root, rel)); } catch { /* missing — restored below */ }
       if (bytes) {
@@ -1211,6 +1226,22 @@ export class GitTransport implements SyncTransport {
     return add;
   }
 
+  /** True when every folder above `rel` is a real folder. Anything else (a link, a file) means the path does not
+   *  name a file of this space, so it is neither read nor written. */
+  private async inRealFolders(space: SyncSpace, rel: string): Promise<boolean> {
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const stat = await fs.promises.lstat(path.join(space.root, ...parts.slice(0, i))).catch(() => null); // benign: not there
+      if (!stat) return true;
+      if (!stat.isDirectory()) return false;
+    }
+    return true;
+  }
+
+  private async isLink(full: string): Promise<boolean> {
+    return !!(await fs.promises.lstat(full).catch(() => null))?.isSymbolicLink(); // benign: not there
+  }
+
   /** Save every local file the incoming remote could replace without git
    *  treating it as a local change: untracked files (ignored ones — stageAll
    *  staged the rest) and held-back never-sync edits (pull resets those to
@@ -1235,6 +1266,7 @@ export class GitTransport implements SyncTransport {
       const heldBack = tracked.has(rel) && edited.has(rel) && isNeverSyncPath(rel);
       if (tracked.has(rel) && !heldBack) continue;
       const full = path.join(space.root, rel);
+      if (!(await this.inRealFolders(space, rel))) continue;
       let saved = false;
       try {
         if (!(await fs.promises.lstat(full)).isFile()) continue; // a folder or link: git refuses, nothing replaced
@@ -1263,16 +1295,21 @@ export class GitTransport implements SyncTransport {
       const full = path.join(space.root, rel);
       try {
         const bytes = saved ? await fs.promises.readFile(path.join(held.dir, rel)) : null;
+        if (!(await this.inRealFolders(space, rel))) throw new Error('a folder above it is now a link or a file');
+        const link = await this.isLink(full);
         let now: Buffer | null = null;
-        try { now = await fs.promises.readFile(full); } catch { /* absent */ }
+        if (!link) try { now = await fs.promises.readFile(full); } catch { /* absent */ }
         if (bytes === null) { if (now !== null) await fs.promises.rm(full); continue; }
         if (now !== null && now.equals(bytes)) continue;
         let target = full;
         // WHY kept-here files too: they no longer sync, so the remote's bytes are not "theirs" to keep; this computer's stay at their name.
-        if (now !== null && !isNeverSyncPath(rel) && !(space.kind === 'personal' && isPersonalKeptHere(rel))) {
+        const own = isNeverSyncPath(rel) || (space.kind === 'personal' && isPersonalKeptHere(rel));
+        if ((now !== null || link) && !own) {
           const copyRel = this.freeCopyName(space, rel);
           copies.push(copyRel);
           target = path.join(space.root, copyRel);
+        } else if (link) {
+          await fs.promises.rm(full); // the link itself, so the write below stays in this folder
         }
         await fs.promises.mkdir(path.dirname(target), { recursive: true });
         await fs.promises.writeFile(target, bytes);
