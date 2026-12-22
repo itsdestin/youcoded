@@ -111,7 +111,7 @@ import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
-import { APP_PERSONAL_FOLDERS } from '../sync-spaces/personal-folders';
+import { UNWATCHED_PERSONAL } from '../sync-spaces/personal-folders';
 import { setMeshRoot, hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
@@ -1101,7 +1101,6 @@ export class MeshService {
     this.#ctl = ctl;
     await ctl.start();
     await records.start();
-    for (const l of this.#logStartListeners) { try { l(); } catch (cause) { reportFailure({ what: 'bring tags, projects, notes and Pages to the new device set (tried at the next start)', cause, where: 'mesh.records' }); } }
     // WHY the journals are read, and every chat's pending placement recovered, BEFORE the chat feed first looks at any file: a placement that a kill left half done (a version made, the file not yet bound or placed) must be
     // bound to the right file first, or the feed would read the older file as this chat's file and start new generations (a second version after a crash). The feed starts only when this is done.
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
@@ -1127,6 +1126,8 @@ export class MeshService {
       if (this.o.canRunPrograms === false) { this.#filesOffReason = 'cannot-run-programs'; this.o.log('files-off', { reason: 'cannot-run-programs' }); }
       else this.startFilesNow(link);
     }
+    // WHY only after project files are started: a listener shares the Pages and Personal folders, and that gives up until the next app start when project files are not running yet (first pairing, on a busy computer).
+    for (const l of this.#logStartListeners) { try { l(); } catch (cause) { reportFailure({ what: 'bring tags, projects, notes and Pages to the new device set (tried at the next start)', cause, where: 'mesh.records' }); } }
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
@@ -2128,7 +2129,7 @@ export class MeshService {
     const real = path.resolve(folder); const held = this.heldAt(real); const key = this.foldKey(held?.folder ?? real);
     if (!held || this.#projectWatchers.has(key)) return;
     // WHY the app's folders are not watched in the Personal share: chats are written there all the time and none of it travels
-    const w = ProjectWatcher.start({ ...(held.id === PERSONAL_FILES_ID ? { ignoredDirs: new Set<string>(APP_PERSONAL_FOLDERS) } : {}), root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
+    const w = ProjectWatcher.start({ ...(held.id === PERSONAL_FILES_ID ? { ignoredDirs: new Set<string>(UNWATCHED_PERSONAL) } : {}), root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
     // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
     held.project.setUnsettled(() => w.unsettled());
     this.#projectWatchers.set(key, w);

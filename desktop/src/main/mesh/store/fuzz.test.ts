@@ -439,15 +439,29 @@ function assertCoverage(ev: Record<string, number>, what: string, seeds: number)
 }
 
 describe('fuzz: crash points x one fault (or a family of older files) in any file x reopen, the invariant checked every time', () => {
-  it('fast slice: fixed seeds violate nothing and every operation kind runs', async () => {
-    const out: FuzzResult[] = [];
-    for (const seed of FAST_SEEDS) out.push(await runSequence(seed));
-    out.push(await runSequence(53850, { big: true }));     // a 10,000+ line chat in many body chunks
-    const all = out.flatMap((x) => x.violations);
+  // WHY in parts and not one test: all 301 sequences in one outgrew a 15-minute limit inside the full run (2026-12-22). Same seeds and the same check
+  // on each; the "every operation kind ran" check still counts all of them together, in the last of these tests.
+  const fast: FuzzResult[] = [];
+  const PART = 50;
+  const PART_BUDGET_MS = 600_000; // only a hang should reach it
+  const clean = (part: FuzzResult[]): void => {
+    const all = part.flatMap((x) => x.violations);
     expect(all.slice(0, 5), JSON.stringify(all.slice(0, 3))).toEqual([]);
-    const ev: Record<string, number> = {}; for (const x of out) for (const [k, v] of Object.entries(x.events)) ev[k] = (ev[k] ?? 0) + v;
-    assertCoverage(ev, 'fast slice', out.length);
-  }, 900_000);
+    fast.push(...part);
+  };
+  it.each(Array.from({ length: FAST_SEEDS.length / PART }, (_, i) => [FAST_SEEDS[i * PART], FAST_SEEDS[i * PART + PART - 1], FAST_SEEDS.slice(i * PART, (i + 1) * PART)] as const))('fast slice: fixed seeds %i to %i violate nothing', async (_from, _to, seeds) => {
+    const out: FuzzResult[] = [];
+    for (const seed of seeds) out.push(await runSequence(seed));
+    clean(out);
+  }, PART_BUDGET_MS);
+  it('fast slice: a 10,000+ line chat in many body chunks violates nothing', async () => {
+    clean([await runSequence(53850, { big: true })]);
+  }, PART_BUDGET_MS);
+  it('fast slice: every operation kind ran across those sequences', () => {
+    const ev: Record<string, number> = {}; for (const x of fast) for (const [k, v] of Object.entries(x.events)) ev[k] = (ev[k] ?? 0) + v;
+    expect(fast.length).toBe(FAST_SEEDS.length + 1);
+    assertCoverage(ev, 'fast slice', fast.length);
+  });
 
   it.skipIf(!env && !explicit)('LONG RUN (opt-in, MESH_STORE_FUZZ=from-to): no sequence violates the invariant, and every operation kind ran', async () => {
     const seeds = explicit ?? (() => { const [a, b] = env!.split('-').map(Number); return Array.from({ length: b - a }, (_, i) => a + i); })();
