@@ -355,7 +355,8 @@ export class RemoteDownloads {
       return;
     }
     if (closed) { dropHandle(); return; }
-    // Same identity, same resolved path, still not denied.
+    // Same identity, same resolved path, still not denied. The dev/ino compare is the guard against a swapped
+    // file or folder; O_NOFOLLOW covers only the last path component and does not exist on Windows.
     if (st.dev !== entry.dev || st.ino !== entry.ino || !st.isFile()
         || realNow !== entry.realPath || (opened !== null && opened !== entry.realPath)
         || isSensitivePath(canonicalize(realNow, null))

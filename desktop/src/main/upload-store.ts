@@ -1,5 +1,5 @@
 // Where a phone's attached files land, how big they may be, and the old-file sweep. The folder is in the OS
-// temp folder, and only this file writes into or deletes from it.
+// temp folder, never inside a project.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
