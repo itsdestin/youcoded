@@ -327,7 +327,7 @@ describe('permission gate: a Word/Excel-targeted mutation is subject-matched by 
       expect(listed.text).toContain('via disguised symlink');
     });
 
-    // A documented limitation: permissionSubject(args) takes no ctx/cwd (types.ts).
+    // permissionSubject(args) takes no ctx/cwd (types.ts), so it has only the string to go on.
     it('a workspace-relative path is judged on its own string — permissionSubject has no cwd to resolve it against', () => {
       expect(AddCommentTool.permissionSubject({ path: 'docs/notes.txt', selector: CELL_SELECTOR, text: 'x' } as any)).toBeUndefined();
     });

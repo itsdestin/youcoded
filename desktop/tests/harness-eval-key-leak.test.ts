@@ -216,8 +216,7 @@ describe.skipIf(!linux)('credential leak detector (three real processes)', () =>
 
   it('scrubs the key file PATH out of the orchestrator cmdline, and pins what is left', () => {
     // CLOSED: the key file PATH was in L1's argv; scrubProcessTitle() overwrites it.
-    // INHERENT: the file is readable by the same uid the model's Bash runs as. Closing that would mean no key
-    // file at all, which loses unattended runs. Pinned so this is not certified as "no channel".
+    // Only the path's visibility is pinned here, not the file itself.
     const { run } = buildRig('secure');
     const channels = run();
     expect(channels['L1 cmdline signposts the key file path'].readable).toBe(true);

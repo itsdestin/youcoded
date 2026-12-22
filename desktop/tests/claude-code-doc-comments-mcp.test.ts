@@ -171,7 +171,7 @@ describe('deployment', () => {
     }
   });
 
-  // Cheap hardening, not the real boundary. POSIX-only: Windows reports 0o666 for every file.
+  // POSIX-only: Windows reports 0o666 for every file.
   it('the deploy directory and its config file are owner-only', () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-doc-comments-mcp-deploy-'));
     try {
