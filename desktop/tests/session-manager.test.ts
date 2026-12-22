@@ -528,6 +528,17 @@ describe('SessionManager', () => {
     expect(told).not.toMatch(/["'{}]/); // Windows re-joins the command line
   });
 
+  // Claude Code keeps only the LAST --append-system-prompt (measured on 2.1.356: the first is not sent at all), so a
+  // page chat's note and the app's own sentence must travel in one.
+  it('sends a page chat’s opening note and the app’s own instructions in ONE --append-system-prompt', () => {
+    manager.createSession({ name: 'page', cwd: tmpDir, skipPermissions: false, appendSystemPrompt: 'NOTE ABOUT THE PAGE' });
+    const args: string[] = mockWorker.send.mock.calls[0][0].args;
+    expect(args.filter((a) => a === '--append-system-prompt')).toHaveLength(1);
+    const told = args[args.indexOf('--append-system-prompt') + 1];
+    expect(told).toContain('NOTE ABOUT THE PAGE');
+    expect(told).toContain('NotifyUser');
+  });
+
   // The doc-comments MCP server rides the SAME two flags, one occurrence each (both are variadic;
   // youcoded/docs/cc-dependencies.md). The `mcpServers` key is a fresh random id per deployment, so it is
   // read back from the config file.

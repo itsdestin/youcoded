@@ -312,6 +312,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 ### `--append-system-prompt` (the page's assistant, pages-finish step 3, 2026-11-05)
 - **Files:** `desktop/src/main/session-manager.ts` (the flag), `desktop/src/main/ipc-handlers.ts` (`startSession` builds the note from `pageId`), `desktop/src/main/pages/page-assistant-note.ts` (the text)
 - **Depends on:** `claude --append-system-prompt <text>` adding instructions to an INTERACTIVE session (not only `-p`), on a fresh start and on `--resume`, without replacing Claude Code's own system prompt. The note can be long (up to ~21,000 characters with a page's `page.md`), passed as one argument.
+- **Only ONE occurrence counts:** a repeated `--append-system-prompt` REPLACES the earlier one. Measured 2026-12-22 on 2.1.356 (`claude -p` against a local stand-in server, twice the flag: only the second text was in the request). So the page note and NotifyUser's sentence are joined into one argument; a second occurrence anywhere silently drops the first.
 - **Break symptom:** a renamed or removed flag makes every page chat fail to start (an unknown option is fatal) while other chats work; a flag that stops applying in interactive mode is silent: the page's assistant no longer knows which page it is about and asks.
 - **Verified 2026-11-05** only against `claude --help` (the option is listed for every mode). Not yet seen in a running page chat.
 
