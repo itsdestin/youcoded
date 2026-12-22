@@ -1137,6 +1137,8 @@ update.setAutoInstall#2 | update:set-auto-install {"enabled":{"sessionId":"s","i
 update.setBetaChannel#0 | update:set-beta-channel {} wait 30000 | = | = | reject unsupported
 update.setBetaChannel#1 | update:set-beta-channel {"enabled":"s0"} wait 30000 | = | = | reject unsupported
 update.setBetaChannel#2 | update:set-beta-channel {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+usage.accounts | usage:accounts "<undefined>" wait 30000 | = | = | reject unsupported
+usage.history | usage:history "<undefined>" wait 30000 | = | = | reject unsupported
 voiceVocabulary.get |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
 voiceVocabulary.save |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
 zoom.get |  | 100 | 100 | 100

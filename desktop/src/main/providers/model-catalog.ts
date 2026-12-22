@@ -334,6 +334,25 @@ export class ModelCatalog {
     return out;
   }
 
+  /** The loaded model lists, waiting only briefly for them: a usage screen must not sit behind two slow fetches. */
+  private async listsSoon(): Promise<CacheShape> {
+    if (this.memo) return this.memo;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<CacheShape>((r) => { timer = setTimeout(() => r(EMPTY_CACHE), 2000); });
+    try { return await Promise.race([this.ensureFresh().then((r) => r.shape), late]); }
+    finally { clearTimeout(timer); }
+  }
+
+  /** A model's name and pay-per-use price as its maker publishes it, whatever account actually ran it: how a
+   *  monthly plan's work gets its dollar estimate. Null when the model is not listed. */
+  async listPrice(vendor: DirectProviderType, modelId: string): Promise<{ label: string; pricing?: CatalogModel['pricing'] } | null> {
+    const rows = this.modelsdevModels((await this.listsSoon()).modelsdev, vendor, vendor, vendor);
+    // Transcripts carry dated and context-tagged ids (`claude-…-20250929`, `…[1m]`) the list may not.
+    const plain = modelId.replace(/\[.*\]$/, '');
+    const hit = [modelId, plain, plain.replace(/-\d{8}$/, '')].map((id) => rows.find((m) => m.id === id)).find(Boolean);
+    return hit ? { label: hit.label, ...(hit.pricing ? { pricing: hit.pricing } : {}) } : null;
+  }
+
   /** What Add provider can search: models.dev OpenAI-compatible providers with models, not on this
    *  computer, one per address. Offline with nothing cached → []. Never throws. */
   async services(): Promise<ServiceEntry[]> {

@@ -57,7 +57,7 @@ const CHATGPT_ORIGINATOR = 'youcoded';
 // OpenRouter asks apps to identify themselves and shows these on its app leaderboard
 // (see docs/provider-dependencies.md).
 const OPENROUTER_HEADERS = { 'HTTP-Referer': 'https://youcoded.ai', 'X-Title': 'YouCoded' };
-const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 // Connection probes fail fast rather than hang the Providers panel.
 const TEST_TIMEOUT_MS = 10_000;
 

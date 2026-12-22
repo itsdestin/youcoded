@@ -14,10 +14,12 @@ import { isLocalEndpoint, type ModelBinding } from '../shared/provider-types';
 import { ENGINE_PORT } from '../shared/ports';
 import { NativeHome } from './native-home';
 import { SecretsStore } from './providers/secrets-store';
-import { ProviderRegistry } from './providers/provider-registry';
+import { ProviderRegistry, OPENROUTER_BASE_URL } from './providers/provider-registry';
 import { OpenRouterHealth } from './providers/openrouter-health';
 import { OpenRouterSignIn } from './providers/openrouter-oauth';
 import { ClaudeAccount } from './providers/claude-account';
+import { UsageService, type SpentBy } from './usage-service';
+import type { TranscriptEvent } from '../shared/types';
 import type { ChatGptAuth } from './providers/chatgpt-auth';
 import { createSessionNamer } from './session-namer';
 import { NamingSettings } from './naming-settings';
@@ -112,7 +114,9 @@ export type RemoteNativeRuntime = Pick<NativeRuntime,
   // replyAttention: a phone reports what it shows, as a window does.
   | 'replyAttention'
   // imagePreparer: a phone's picture attachment needs the same shrink-before-send.
-  | 'imagePreparer'>;
+  | 'imagePreparer'
+  // usage: the usage view's figures (its channels answer the computer's window only).
+  | 'usage'>;
 
 type TitleAppliedListener = (desktopId: string, title: string) => void;
 
@@ -143,6 +147,8 @@ export interface NativeRuntime {
   imagePreparer: ImagePreparer;
   specialistCatalog: SpecialistCatalog;
   nativeHost: NativeSessionHost;
+  /** What was used, by day, provider and model. null on a phone's own backend (the view is desktop only). */
+  usage: UsageService | null;
   /** Antigravity (`agy`) chats: no PTY, no native host. Owned here so the computer's door and a phone's reach the same instance. */
   agy: AgyManager;
   modelManager: ModelManager;
@@ -548,7 +554,28 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // groups whose leader is gone.
   setTimeout(() => { void agy.sweepOrphans(); }, 5000).unref();
 
+  // Desktop only (card #231: "dont bother with android"), so a phone's backend counts and reads nothing.
+  const usage = hostOs() ? null : new UsageService({
+    dir: userDataDir,
+    claudeProjectsDir: path.join(os.homedir(), '.claude', 'projects'),
+    claudeUsageCache: path.join(os.homedir(), '.claude', '.usage-cache.json'),
+    chatgpt: () => chatgptForUi,
+    agyUsage: () => agy.usageForStatus() ?? null,
+    providers: () => providerRegistry.list(),
+    openRouterKey: async () => {
+      const p = (await providerRegistry.list()).find((x) => x.type === 'openrouter');
+      // Only a key OpenRouter has accepted: a refused or unchecked one shows no balance.
+      if (!p?.hasKey || p.health?.verdict !== 'verified') return null;
+      const key = await providerRegistry.endpointKey(p.id);
+      return key ? { key, baseUrl: p.baseUrl ?? OPENROUTER_BASE_URL } : null;
+    },
+    catalog: modelCatalog,
+  });
+  usage?.start();
+  nativeHost.on('usage-spent', (event: TranscriptEvent, who: SpentBy) => { void usage?.noteSpent(event, who); });
+
   return {
+    usage,
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
     searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
@@ -556,6 +583,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     stampProviderTypes, sessionState, records, fills, replyAttention, replyScreens,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
+      usage?.stop();
       openRouterSignIn.dispose();
       offRegistry();
       skillsSync.dispose();

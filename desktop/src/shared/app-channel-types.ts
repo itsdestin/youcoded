@@ -19,6 +19,9 @@ type DocTarget = { path: string; projectRoot?: string };
 type Nothing = void;
 
 export interface AppChannelTypes {
+  // ── Usage view (computer only) ──
+  'usage:history': { request: void; response: import('./usage-types').UsageHistory | null };
+  'usage:accounts': { request: void; response: import('./usage-types').UsageAccounts | null };
   // ── Document comments ──
   'docComments:list': { request: DocTarget; response: DocAnswer };
   'docComments:add': { request: DocTarget & { selector: CommentSelector; text: string; author?: CommentAuthor; id?: string }; response: DocAnswer };

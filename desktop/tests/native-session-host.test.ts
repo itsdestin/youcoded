@@ -6197,3 +6197,25 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
     await oldHost.destroyAll();
   });
 });
+
+// Usage view (card #231): a helper's replies are paid for too, and nothing else sees them.
+describe('usage is announced for every session, helpers included', () => {
+  it('a helper\u2019s reply reaches usage-spent with who pays for it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nsh-usage-'));
+    const host = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null);
+    const spent: unknown[][] = [];
+    host.on('usage-spent', (event, who) => spent.push([event.uuid, who]));
+    await host.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+    const child = new EventEmitter() as any;
+    child.binding = { providerId: 'openrouter', modelId: 'helper-model' };
+    child.profileSnapshot = { providerType: 'openrouter', runsHere: false };
+    child.interrupt = vi.fn(); child.destroy = () => child.removeAllListeners();
+    (host as any).wireChildLive('root-1', 'child-1', root, child, child.binding, 'tc-1');
+    const usage = { inputTokens: 10, outputTokens: 2, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.01 };
+    child.emit('transcript-event', { sessionId: 'child-1', type: 'assistant-text', uuid: 'e0', timestamp: Date.now(), data: { text: 'hi' } });
+    child.emit('transcript-event', { sessionId: 'child-1', type: 'turn-complete', uuid: 'e1', timestamp: Date.now(), data: { usage } });
+    expect(spent).toEqual([['e1', { modelId: 'helper-model', providerType: 'openrouter', runsHere: false }]]);
+    await host.destroy('root-1');
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});

@@ -478,6 +478,9 @@ export const IPC = {
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
+  // What was used, by day, provider and model (usage view, computer only): history and the limits/balances now.
+  USAGE_HISTORY: 'usage:history',
+  USAGE_ACCOUNTS: 'usage:accounts',
   // Antigravity's Google sign-in (main/agy/account.ts). status ({refresh?: true} re-asks) → AgyAccountStatus; verbs → boolean or a
   // THROWN sentence. sign-in answers true once the browser was asked for; its end is read from status.
   ANTIGRAVITY_STATUS: 'antigravity:status',
@@ -1039,6 +1042,8 @@ interface ClaudeApi {
   claudeCode: Shared['claudeCode'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
   chatgpt: { supported: boolean; status: () => Promise<import('./chatgpt-types').ChatGptAccountStatus>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
   openrouter: { supported: boolean; status: () => Promise<any>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
+  /** The usage view. `supported` false on a phone or browser: its chips keep their website links. */
+  usage: { supported: boolean; history: () => Promise<import('./usage-types').UsageHistory | null>; accounts: () => Promise<import('./usage-types').UsageAccounts | null> };
   zoom: { zoomIn: () => Promise<number>; zoomOut: () => Promise<number>; reset: () => Promise<number>; get: () => Promise<number> };
   getPlatform: () => Promise<'darwin' | 'win32' | 'linux' | 'android'>;
   getIncognito: () => Promise<boolean>;

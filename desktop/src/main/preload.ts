@@ -1069,6 +1069,12 @@ contextBridge.exposeInMainWorld('claude', {
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_SIGN_OUT)),
   },
+  // What was used, by day, provider and model (usage view). The computer's window only.
+  usage: {
+    supported: true,
+    history: () => unwrapInvokeError(ipcRenderer.invoke(IPC.USAGE_HISTORY)),
+    accounts: () => unwrapInvokeError(ipcRenderer.invoke(IPC.USAGE_ACCOUNTS)),
+  },
   // Like `chatgpt`; follows the native runtime. The key never crosses to the renderer.
   openrouter: {
     supported: process.env.YOUCODED_NATIVE !== '0',
