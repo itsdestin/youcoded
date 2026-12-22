@@ -192,6 +192,8 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
         if (which.state !== 'ready') {
           pending = { key, sessionId, sentences: list, asWritten }; sentences = list;
           set({ ...IDLE, phase: 'offer', key, sessionId, offer: { engine: 'basic', lang, sizeMb: which.state === 'needs-download' ? which.sizeMb : lang === 'en' ? BASIC_VOICE_DOWNLOAD_MB : BASIC_PACK_MB, instead: lang !== own && stateOf(own)?.state === 'ready' ? ownVoice : null } });
+          // Already on its way (asked for before the card was closed): no second offer, show that download.
+          if (which.state !== 'needs-download') await self.download();
           return;
         }
       }

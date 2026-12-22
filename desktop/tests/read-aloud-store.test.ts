@@ -137,6 +137,19 @@ describe('the read-aloud store', () => {
     expect(t.store.get().phase).toBe('idle');
   });
 
+  it('asking again while the voice is already downloading shows that download and reads when it is done', async () => {
+    const t = setup(status({ basic: { state: 'downloading', percent: 30 } }), undefined, { prefs: { mode: 'basic' } });
+    let done!: () => void;
+    (t.bridge.download as any).mockImplementation(() => new Promise((res) => { done = () => res({ ok: true }); }));
+    const started = t.store.start('m1', 'One.');
+    await vi.waitFor(() => expect(t.bridge.download).toHaveBeenCalledWith('en'));
+    expect(t.store.get().phase).toBe('downloading');
+    t.emit({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 60 } });
+    expect(t.store.get().percent).toBe(60);
+    done(); await started;
+    expect(t.store.get().phase).toBe('reading');
+  });
+
   it('a request that never comes back ends with a notice, not a chip stuck on Reading', async () => {
     const lost = async (): Promise<TtsSpeakResult> => { throw new Error('the connection to your computer timed out'); };
     for (const over of [{}, { prefs: { mode: 'cloud' as const } }]) {
