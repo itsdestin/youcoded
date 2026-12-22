@@ -70,6 +70,7 @@ export async function startControlSocket(svc: MeshService, sockPath: string, onQ
       let i: number;
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (line.length > MAX_LINE) { c.destroy(); return; } // WHY per line too: the check above lets any length through once the chunk holds a line break
         void answer(target, line).then((r) => c.write(JSON.stringify(r) + '\n'));
       }
     });
