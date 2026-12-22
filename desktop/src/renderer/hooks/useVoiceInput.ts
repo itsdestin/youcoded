@@ -91,6 +91,8 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
   const [level, setLevel] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // The reason a press was turned down before anything listened; the card words that differently.
+  const [startFailure, setStartFailure] = useState<string | null>(null);
   // Why the last dictation came back empty (see VoiceNotice). Null when it had words.
   const [notice, setNotice] = useState<VoiceNotice | null>(null);
   // Listening, but only silence so far: warns live, while the person is still talking.
@@ -258,6 +260,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
       try { await bridge.cancel(); } catch { /* the host is already idle */ }
     };
     setError(null);
+    setStartFailure(null);
     setNotice(null);
     peakRmsRef.current = 0;
     silentRunRef.current = 0;
@@ -277,6 +280,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
           return;
         }
         setError(reason);
+        setStartFailure(reason);
         return;
       }
 
@@ -405,6 +409,6 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     supported: !!bridge,
     // The hardware's verdict beats the model folder's.
     readiness: micBlock ?? readiness,
-    phase, level, seconds, error, notice, micSilent, refused, start, stop, cancel, download, recheck, clearError,
+    phase, level, seconds, error, notice, micSilent, refused, startFailed: error !== null && error === startFailure, start, stop, cancel, download, recheck, clearError,
   };
 }

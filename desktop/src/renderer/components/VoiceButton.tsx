@@ -58,6 +58,8 @@ interface Props {
   notice?: VoiceNotice | null;
   /** Counts presses the microphone refused; each one opens the card. */
   refused?: number;
+  /** The error is why voice typing never started (another window is listening, the engine would not come up). */
+  startFailed?: boolean;
   disabled?: boolean;
   onStart: () => void;
   onStop: () => void;
@@ -136,7 +138,7 @@ function ErrorDetails({ text, className = '' }: { text: string; className?: stri
   );
 }
 
-export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, refused = 0, disabled, onStart, onStop, onDownload, onRecheck, onClearError, onReady, onAttachRecording }: Props) {
+export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, refused = 0, startFailed = false, disabled, onStart, onStop, onDownload, onRecheck, onClearError, onReady, onAttachRecording }: Props) {
   const [open, setOpen] = useState(false);
   // Shares the cards' position, click-away and Escape handling.
   const [menu, setMenu] = useState(false);
@@ -296,13 +298,15 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   } else if (error) {
     card = (
       <>
-        <p className="text-xs font-semibold text-fg mb-1.5">Voice stopped</p>
-        {/* The message can carry exit codes and engine output, so it goes under Details. */}
-        <p className="text-2xs text-fg-2 leading-snug">Voice input stopped before it finished.</p>
-        <ErrorDetails text={error} className="mt-2" />
-        <div className="flex justify-end gap-2 mt-3">
-          <Button variant="secondary" size="sm" onClick={() => { onClearError(); setOpen(false); }}>Dismiss</Button>
-        </div>
+        <p className="text-xs font-semibold text-fg mb-1.5">{startFailed ? 'Voice didn’t start' : 'Voice stopped'}</p>
+        {/* A refused start's first line is our own sentence; a mid-dictation message can carry exit codes and engine
+            output, so it goes under Details. */}
+        <ErrorState
+          message={startFailed ? firstLine(error) : 'Voice input stopped before it finished.'}
+          details={(startFailed ? restLines(error) : error) || undefined}
+          onRetry={() => { onClearError(); setOpen(false); onStart(); }}
+          moreActions={[{ label: 'Dismiss', onClick: () => { onClearError(); setOpen(false); } }]}
+        />
       </>
     );
   } else if (notice && state === 'ready' && !listening) {

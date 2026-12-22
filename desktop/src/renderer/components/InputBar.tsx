@@ -1309,6 +1309,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               error={voice.error}
               notice={voice.notice}
               refused={voice.refused}
+              startFailed={voice.startFailed}
               disabled={disabled || recording}
               onAttachRecording={rec.available && !rec.unsaved ? () => { void rec.start(); } : undefined}
               onStart={startVoice}
