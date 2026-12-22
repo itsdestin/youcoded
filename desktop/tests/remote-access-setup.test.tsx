@@ -2,11 +2,12 @@
 // Settings → Remote access, driven through the real Settings panel: what it reads, what setup does and what it says.
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';
+import { render, cleanup, act, screen, fireEvent, within } from '@testing-library/react';
 import SettingsPanel from '../src/renderer/components/SettingsPanel';
 import { AccountProvider } from '../src/renderer/state/account-context';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { PAGES } from '../src/renderer/components/assistant-settings/pages';
 
 // The phone's tab bar is its own screen part and needs the whole app around it.
 vi.mock('../src/renderer/components/header/phone-place-nav', () => ({ PhonePlaceFoot: () => null }));
@@ -143,14 +144,18 @@ describe('saved defaults do not wait for the network check', () => {
 });
 
 describe('the phone app honours "take me to" requests', () => {
-  it.each(['providersAutoOpen', 'specialistsAutoOpen'] as const)('%s opens Assistant settings and is marked handled', async (which) => {
+  it.each([['providersAutoOpen', 'cloud'], ['specialistsAutoOpen', 'specialists']] as const)('%s opens the %s page and is marked handled', async (which, page) => {
     claude();
+    // Both pages exist only where the assistant runs natively.
+    (window as any).claude.native = { supported: true };
     (window as any).__PLATFORM__ = 'android';
     const handled = vi.fn();
     const handlers = which === 'providersAutoOpen' ? { onProvidersAutoOpenHandled: handled } : { onSpecialistsAutoOpenHandled: handled };
     render(<AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} {...{ [which]: true }} {...handlers} /></AccountProvider>);
     await tick(400);
     expect(handled).toHaveBeenCalled();
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    // The open page is the one its list marks as current; the label comes from the page list, so rewording is free.
+    const list = screen.getByRole('navigation');
+    expect(within(list).getByRole('button', { current: 'page' }).textContent).toBe(PAGES.find((p) => p.id === page)!.label);
   });
 });

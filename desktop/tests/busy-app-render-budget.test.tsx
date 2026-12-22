@@ -83,7 +83,21 @@ const WORDS = 40;
 // loaded machine, and over the 30 s test budget on the Windows runner if the
 // first test paid it. Paid once here instead (test-suite-hygiene.md).
 const WARM_IMPORT_BUDGET_MS = 120_000;
-beforeAll(async () => { await import('../src/renderer/App'); }, WARM_IMPORT_BUDGET_MS);
+// WHY the screens too: App loads these apart from itself. One arriving in real time, partway through opening the tabs or
+// a measurement, adds its listeners and renders to whatever was being counted.
+beforeAll(async () => {
+  await import('../src/renderer/App');
+  await Promise.all([
+    import('../src/renderer/components/SettingsPanel'),
+    import('../src/renderer/components/ResumeBrowser'),
+    import('../src/renderer/components/project-view/ProjectView'),
+    import('../src/renderer/components/pages/PagesView'),
+    import('../src/renderer/components/pages/PageHost'),
+    import('../src/renderer/components/game/GamePanel'),
+    import('../src/renderer/components/marketplace/MarketplaceScreen'),
+    import('../src/renderer/components/library/LibraryScreen'),
+  ]);
+}, WARM_IMPORT_BUDGET_MS);
 
 let app: BusyApp;
 beforeEach(async () => {
