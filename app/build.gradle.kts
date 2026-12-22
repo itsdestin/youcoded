@@ -310,8 +310,6 @@ for ((variant, appId) in variantAppIds) {
         inputs.dir(rootProject.file("desktop/node_modules/node-pty/third_party"))
         inputs.dir(rootProject.file("desktop/node_modules/node-pty/node_modules/node-addon-api"))
         inputs.property("collectSources", providers.environmentVariable("YOUCODED_COLLECT_SOURCES").orElse("0"))
-        inputs.property("experimentalCommonNative", providers.environmentVariable("YOUCODED_COMMON_NATIVE_CACHE")
-            .map { it.isNotBlank() }.orElse(false))
         inputs.dir(file("src/main/kotlin/com/youcoded/app/runtime"))
         inputs.files(rootProject.file("LICENSE"), rootProject.file("TERMS.md"), file("build.gradle.kts"))
         outputs.dir(out)

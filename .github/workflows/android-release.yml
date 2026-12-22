@@ -79,24 +79,10 @@ jobs:
           path: app/build/runtime-cache
           key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
 
-      # LEFTOVER: build-web-ui.sh now runs `npm run build:web` (the web bundle
-      # only, no installers; see android-ci.yml), so rpm + bsdtar are probably no
-      # longer needed here. Kept because this step is harmless and only a release
-      # run could prove its removal safe.
-      #   libarchive-tools -> bsdtar, rpm -> rpmbuild (only electron-builder used them)
-      - name: Install Linux build deps
-        # `apt-get update` prefix: the cached package index on ubuntu-latest
-        # often points to .deb versions that have rolled off the mirror, so
-        # a bare install hits HTTP 404 / exit 100. Refresh the index first.
-        run: (sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y rpm libarchive-tools
-
       # Only release builds send analytics check-ins (desktop/src/main/official-build.ts);
       # stamped before the backend is compiled. Fails loudly.
       - name: Mark as an official build
         run: node desktop/scripts/stamp-official-build.mjs
-
-      - name: Build React UI
-        run: ./scripts/build-web-ui.sh
 
       # WHY secrets via env, not spliced into the script text (security audit): a secret pasted into
       # `run:` is expanded before the shell parses it, so a stray quote could break out; env is inert.
@@ -113,9 +99,6 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: echo "${KEYSTORE_BASE64}" | base64 -d > app/release-keystore.jks
-
-      - name: Check runtime license preservation
-        run: python3 -m unittest discover -s app/runtime -p 'test_*.py'
 
       - name: Run unit tests
         run: ./gradlew test

@@ -81,21 +81,6 @@ jobs:
           path: app/build/runtime-cache
           key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
 
-      # LEFTOVER: build-web-ui.sh now runs `npm run build:web` (web bundle only,
-      # no installers; see android-ci.yml), so rpm + bsdtar (libarchive-tools) are
-      # probably no longer needed. Kept because the step is harmless.
-      - name: Install Linux build deps
-        # `apt-get update` prefix: the cached package index on ubuntu-latest
-        # often points to .deb versions that have rolled off the mirror, so
-        # a bare install hits HTTP 404 / exit 100. Refresh the index first.
-        run: (sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y rpm libarchive-tools
-
-      # Build the full React UI so the APK has a working WebView.
-      # bundleWebUi (Gradle preBuild dep) would do this too, but running
-      # it explicitly here keeps this workflow's intent self-documenting.
-      - name: Build React UI
-        run: ./scripts/build-web-ui.sh
-
       - name: Run unit tests
         run: ./gradlew test
 
