@@ -81,7 +81,6 @@ import { descendsFrom } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink, ImportOptions } from './switchover/import';
 import type { RollbackSource } from './switchover/rollback';
-import { StoragePolicy, defaultMode, GROUP_STORAGE, type StorageMode, type FetchResult } from './storage-policy';
 import { readSessionTranscriptMeta } from '../session-browser';
 import { realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
@@ -177,8 +176,6 @@ export interface MeshServiceOptions {
   feedCompareMaxBytes?: number; feedCompareMaxLines?: number;
   /** TEST SEAM: the file system the chat store uses (a fault-injecting one for crash sweeps). Never set by the app. */
   storeFs?: import('./store/fsio').Fs;
-  /** How often the storage policy looks for old chats to let go (default 6 hours). TEST SEAM: a test that wants to start a pass itself sets it huge. */
-  storageSweepEveryMs?: number;
   /** TEST SEAM: is this project folder on this device? Default: it exists as a folder. (A test world shares ONE disk between its pretend devices, so it names which devices "have" a project.) Never set by the app. */
   projectIsHere?: (folder: string) => Promise<boolean>;
   /** The app version a watching device announces to a host (the version fallback of design 5.5). */
@@ -190,8 +187,7 @@ export interface MeshServiceOptions {
   canRunPrograms?: boolean;
   /** Tells this service when the network may have changed (the computer woke from sleep). boot-hook.ts passes the app's power monitor; returns the way to stop listening. Used only while the same-wifi path runs. */
   networkEvents?: (cb: () => void) => () => void;
-  /** SUPER-HOST ROLE (design 2.5 / 5.10), default OFF. This device is one of the owner's always-on computers: it keeps EVERY chat of the set (no eviction: the only
-   *  storage policy that exists is keep-everything), follows every group and serves catch-up to the others while they sleep. It is an ordinary roster device, not a fork:
+  /** SUPER-HOST ROLE (design 2.5 / 5.10), default OFF. This device is one of the owner's always-on computers: it keeps EVERY chat of the set (as every device does; no device lets a chat's lines go), follows every group and serves catch-up to the others while they sleep. It is an ordinary roster device, not a fork:
    *  the flag changes only (1) start() REFUSES when the chat store is not running, so a "keeper" can never quietly hold nothing, and (2) status().keeper says so. */
   keeper?: boolean;
   /** The super-host path over the relay (keeper-path.ts): offer frames to and from a keeper over the live lane. Default OFF; a keeper always speaks it. Both ends must speak it for it to be used; otherwise the relay is used as before. */
@@ -292,8 +288,6 @@ export interface MeshStatus {
   waitingFor: string[];
   /** The owner switched the relay fallback off. */
   fallbackOff: boolean;
-  /** Chats this device holds in full that no other device is known to hold (design 5.8: "N chats exist only on this device"). Refreshed about once a minute. */
-  heldOnlyHere: number;
 }
 
 // WHY these relay answers are retried and the rest are not: a rate limit or a network trouble passes, a refusal such as `banned` or
@@ -414,10 +408,6 @@ export class MeshService {
   #unsubStatus: (() => void) | null = null;
   /** chat id -> the id of the claim that makes THIS device the chat's host (null: not the host). Kept from the control log so the router can ask synchronously. */
   readonly #hostEntries = new Map<string, string | null>();
-  /** The storage setting this device was given (design 2.2); null = never chosen, so the platform's default applies. Saved in mesh-settings.json (the only thing in it). */
-  #storageMode: StorageMode | null = null;
-  /** The storage policy (let go of old chats on a "recent" device, fetch them back on opening); created with the replicator. */
-  #policy: StoragePolicy | null = null;
   /** Pairs of chat copies this device confirmed by content (kept after bodies are let go; chat-read.ts). */
   #confirmed: ConfirmedPairs | null = null;
   #stopped = false;
@@ -562,7 +552,6 @@ export class MeshService {
   /** Super-host phase 2: does THIS device act as the super-host right now? Starts from the `keeper` option (the saved setting) and changes at run time with makeSuperHost / stopSuperHost / a newer statement naming someone else. */
   #keeperOn = false;
   /** True while this device is fetching back the chats it let go, after taking the role (the card says "Catching up"). */
-  #catchingUp = false;
   filesOffReason(): string | null { return this.#filesOffReason; }
   async start(): Promise<void> {
     // WHY here and undone in stop(): the git runner is shared by the whole process, so only a device that said "no programs" turns it off, and only while this service lives
@@ -957,8 +946,6 @@ export class MeshService {
     }
     await this.syncKeeperMarker();
     this.#holdWake?.cancel(); this.#holdWake = null;
-    this.#policy?.announce();
-    this.startCatchUp();
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
     return { ok: true };
   }
@@ -973,7 +960,6 @@ export class MeshService {
     await this.o.onSuperHostChange?.(false);
     this.o.log('super-host-off', {});
     await this.syncKeeperMarker();
-    this.#policy?.announce();
     this.reviewHolding();
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
     return { ok: true };
@@ -984,7 +970,6 @@ export class MeshService {
     this.#keeperOn = false;
     this.o.log('super-host-off-' + why, {});
     this.bg('remember that this device is no longer the super-host', Promise.resolve(this.o.onSuperHostChange?.(false)));
-    this.#policy?.announce();
   }
   /** A newer statement names someone else (or "none"): this device stops acting as the super-host by itself. Called at every roster change; costs nothing while nothing moved. */
   private reconcileRole(): void {
@@ -995,18 +980,7 @@ export class MeshService {
     this.o.log('super-host-moved-away', {});
     this.bg('remember that this device is no longer the super-host', Promise.resolve(this.o.onSuperHostChange?.(false)));
     this.bg('drop the old super-host marker (it is dropped again at the next change)', this.syncKeeperMarker());
-    this.#policy?.announce();
   }
-  /** Fetch back every chat this device let go of, so a device that has just become the super-host holds everything. One run at a time; `catchingUp()` is true until it ends. */
-  private startCatchUp(): void {
-    if (this.#catchingUp || !this.#policy) return;
-    this.#catchingUp = true;
-    this.o.onPresenceChange?.();
-    const policy = this.#policy;
-    void policy.catchUpAll().catch((cause) => reportFailure({ what: 'fetch back the chats this device had let go (it tries again next time the role is turned on)', cause, where: 'mesh.super-host' }))
-      .finally(() => { this.#catchingUp = false; this.o.onPresenceChange?.(); });
-  }
-  catchingUp(): boolean { return this.#catchingUp; }
   /** Rename THIS device. Names are cleaned like every other (control and look-alike characters removed); an empty name or one over 120 characters is refused by name, nothing written. */
   async renameThisDevice(name: string): Promise<{ ok: true; name: string } | { ok: false; reason: 'empty' | 'too-long' | 'not-in-set' }> {
     if (!this.inSet() || this.#removed || this.#stopped) return { ok: false, reason: 'not-in-set' };
@@ -1071,8 +1045,6 @@ export class MeshService {
       if (this.#ctl && this.roster.removedIds().size !== this.#removedSeen) { this.#removedSeen = this.roster.removedIds().size; for (const c of await this.#ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c)); }
       // a claim that waits for the host's copy to arrive here (it needs the lines, not just the host's word) is looked at again at every tick
       if (this.#hostChange) for (const c of [...this.#hostChange.waitingChats(), ...this.#hostWaiting]) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
-      // a removed device may have been the only holder of chats this device let go: look at them again
-      this.#policy?.rosterChanged();
       if (this.#removed) return;
       const r = await core.tick(this.now(), announce);
       await this.persistBook();
@@ -1112,8 +1084,8 @@ export class MeshService {
   /** Open the chat store and start the replicator. Loaded lazily so a process without the flag never even imports them. */
   private async startReplicator(setId: Buffer, link: Link): Promise<void> {
     const [{ ChatStore }, { Replicator }] = await Promise.all([import('./store'), import('./replicator')]);
-    // WHY the verifier is the policy's: the store refuses every eviction unless the caller vouches for the proof; only the storage policy ever evicts, and only after its own checks (storage-policy.ts). The store's "last line arrived" stamp follows the service's clock (one clock; tests move it by hand).
-    const store = await ChatStore.open(path.join(this.dir, 'store'), { proofVerifier: (proof) => this.#policy?.verifyProof(proof) === true, now: () => this.#clock.now(), onLineTime: () => this.o.onChatsChange?.(), ...(this.o.storeFs ? { fs: this.o.storeFs } : {}) });
+    // WHY `now`: the store's "last line arrived" stamp follows the service's clock (one clock; tests move it by hand).
+    const store = await ChatStore.open(path.join(this.dir, 'store'), { now: () => this.#clock.now(), onLineTime: () => this.o.onChatsChange?.(), ...(this.o.storeFs ? { fs: this.o.storeFs } : {}) });
     this.#repStore = store;
     const id = this.id;
     this.#rep = await Replicator.create({
@@ -1400,16 +1372,15 @@ export class MeshService {
     const raw = await readFileIfExists(path.join(this.dir, 'mesh-settings.json'));
     if (!raw) return;
     try {
-      const j = JSON.parse(raw.toString('utf8')) as { storageMode?: unknown; directEnabled?: unknown; directAskShown?: unknown };
+      const j = JSON.parse(raw.toString('utf8')) as { directEnabled?: unknown; directAskShown?: unknown };
       this.#directAsk = j.directAskShown === true;
-      this.#storageMode = j.storageMode === 'everything' || j.storageMode === 'recent' ? j.storageMode : null;
       this.#directChosen = typeof j.directEnabled === 'boolean' ? j.directEnabled : null;
     }
-    catch (cause) { reportFailure({ what: 'read the mesh settings file (the storage setting stays at its default)', cause, where: 'mesh.service' }); }
+    catch (cause) { reportFailure({ what: 'read the mesh settings file (the same-wifi choice stays at its default)', cause, where: 'mesh.service' }); }
   }
-  /** The file holds the storage mode and the same-wifi choice, and exists only once one of them was chosen. */
+  /** The file holds the same-wifi choice, and exists only once it was chosen. */
   private async saveSettings(): Promise<void> {
-    await writeFileDurable(path.join(this.dir, 'mesh-settings.json'), Buffer.from(JSON.stringify({ storageMode: this.#storageMode, ...(this.#directChosen === null ? {} : { directEnabled: this.#directChosen }), ...(this.#directAsk ? { directAskShown: true } : {}) })));
+    await writeFileDurable(path.join(this.dir, 'mesh-settings.json'), Buffer.from(JSON.stringify({ ...(this.#directChosen === null ? {} : { directEnabled: this.#directChosen }), ...(this.#directAsk ? { directAskShown: true } : {}) })));
   }
   /** The person's same-wifi choice (null = never chosen: on, per DECISIONS section 9: same wifi is used whenever it is available). */
   #directChosen: boolean | null = null;
@@ -1438,18 +1409,6 @@ export class MeshService {
     const rep = this.#rep; if (!rep) return;
     const selfHex = toHex(this.id.deviceId);
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
-    link.follow(GROUP_STORAGE);
-    const holdsRole = (): boolean => this.#keeperOn || this.isKeeper(selfHex);
-    this.#policy = new StoragePolicy({
-      dir: this.dir, self: selfHex, clock: this.#clock, rep, store, link,
-      isMember: (hex) => this.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
-      nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
-      mode: () => this.storageMode().mode, get keeper(): boolean { return holdsRole(); }, // WHY a getter (phase 2): the role changes while the app runs, and every sweep must see the answer of that moment
-      others: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
-      chats: () => this.storageFacts(), sweepEveryMs: this.o.storageSweepEveryMs,
-      hostedNow: (chatId) => this.hostedHereNow(chatId),
-    });
-    this.bg('load the storage state (chats count as not opened here)', this.#policy.start());
     // WHY loaded in the background is safe: until it is read every evicted duplicate is simply listed, never hidden; a damaged file is reported and treated as empty
     this.#confirmed = new ConfirmedPairs(this.dir); this.bg('load the record of confirmed duplicate chat copies (copies are listed until it is read)', this.#confirmed.start());
   }
@@ -1459,41 +1418,7 @@ export class MeshService {
     const dec = await hc.decision(chatId);
     return dec.control.host === selfHex || Object.values(dec.versions).some((v) => v.host === selfHex);
   }
-  private async storageFacts(): Promise<import('./storage-policy').ChatFacts[]> {
-    const selfHex = toHex(this.id.deviceId); const hc = this.#hostChange; const out = [];
-    for (const r of await this.chats()) {
-      const dec = hc ? await hc.decision(r.chatId) : null;
-      out.push({ chatId: r.chatId, versions: r.versions.map((v) => v.version), hostedHere: r.hostDevice === selfHex || r.logicalVersions.some((v) => v.host === selfHex), summaryLastLineAt: dec?.control.summary?.lastLineAt ?? null, deleted: r.deleted });
-    }
-    return out;
-  }
-  /** This device's storage setting. A keeper, and a device with no second device paired, always holds everything; `available` is false until a second device exists (design 2.2: no such setting for one device). */
-  storageMode(): { mode: StorageMode; available: boolean; isDefault: boolean } {
-    const available = this.roster.activeDevices().length >= 2 && !this.#keeperOn && !this.isKeeper(toHex(this.id.deviceId));
-    const chosen = this.#storageMode ?? defaultMode(this.o.platform);
-    return { mode: available ? chosen : 'everything', available, isDefault: this.#storageMode === null };
-  }
-  /** Choose "everything" or "recent". Saved before it takes effect. Throws by name when there is no second device or this device is a keeper. */
-  async setStorageMode(mode: StorageMode): Promise<void> {
-    if (!this.storageMode().available) throw new Error('storage-setting-not-available');
-    this.#storageMode = mode;
-    await this.saveSettings();
-    this.#policy?.announce();
-  }
-  private get policy(): StoragePolicy { if (!this.#policy) throw new Error('the replicator is not running (needs the replicator and a set)'); return this.#policy; }
-  private async chatFactsOf(chatId: string): Promise<import('./storage-policy').ChatFacts> { const f = (await this.storageFacts()).find((c) => c.chatId === chatId); if (!f) throw new Error('no-such-chat'); return f; }
-  /** A person opens a chat here: it counts as used, it is never let go while open, and any lines this device let go of are fetched back. Resolves when they are back, or says by name which devices hold them. */
-  async openChat(chatId: string): Promise<FetchResult> { await this.policy.noteOpened(chatId); return this.policy.fetchChat(await this.chatFactsOf(chatId)); }
-  closeChat(chatId: string): void { this.policy.noteClosed(chatId); }
-  /** Bring back a chat's lines without marking it opened. */
-  async fetchChat(chatId: string): Promise<FetchResult> { return this.policy.fetchChat(await this.chatFactsOf(chatId)); }
-  /** Look at every chat now and let go of the old ones this device may let go (the timer does this by itself every few hours). */
-  storageSweep(): ReturnType<StoragePolicy['sweep']> { return this.policy.sweep(); }
-  /** Before removing a device: the chats (count and ids) whose only known full holder is that device, and the ones where that cannot be told. The Remove screen warns from this. */
-  strandedByRemoval(deviceHex: string): ReturnType<StoragePolicy['strandedByRemoval']> { return this.policy.strandedByRemoval(deviceHex); }
-  /** Chats this device let go that it cannot get back right now, by state and the NAMES of the devices they were let go on. */
-  storageStranded(): ReturnType<StoragePolicy['stranded']> { return this.#policy?.stranded() ?? []; }
-  /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. The lines must be on this device first: If this device let them go and no device that holds them is reachable it refuses by name (design 2.7); a device never hosts a chat it cannot read. */
+  /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. A device never hosts a chat it cannot read (host-change.ts refuses until the lines are here). */
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
     // WHY counted: the quiet update must never restart in the middle of a takeover (super-host-update.ts asks moveInProgress())
     this.#takeOvers++;
@@ -1515,7 +1440,7 @@ export class MeshService {
       const lines = o?.final?.lines ?? (o?.reason === 'chip' ? ((await this.sealOf(chat))?.lines ?? null) : null);
       sealRef = lease && lines !== null ? { lease, lines } : null;
     } catch { sealRef = null; /* benign: no readable log: the chat then starts the way this device starts any chat */ }
-    const entry = await this.takeOverEntry(chat, o);
+    const entry = await this.hostChange.takeOver(chat, o);
     // WHY checked on what was written: a seal the chat had gone past is not used for the point, so its permission mode (maybe looser than the holder's now) is not used either
     if (sealRef) { const e = (await this.#ctl?.entries(chat))?.find((x) => x.idHex === entry); if (e?.body?.kind !== 'takeover' || e.body.atLines !== sealRef.lines) sealRef = null; }
     this.#carry.set(chat, sealRef);
@@ -1537,19 +1462,6 @@ export class MeshService {
     if (!this.#carry.has(chat)) return null;
     const seal = this.#carry.get(chat) ?? null; if (!peek) this.#carry.delete(chat);
     return pickCarried(await this.settingsOf(chat), seal);
-  }
-  private async takeOverEntry(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string } }): Promise<string> {
-    const p = this.#policy;
-    const facts = p ? (await this.storageFacts()).find((c) => c.chatId === chat) : undefined;
-    if (!p || !facts) return this.hostChange.takeOver(chat, o);
-    // held for the whole takeover so the storage policy cannot let the chat go between the fetch and the claim
-    p.hold(chat);
-    try {
-      const r = await p.fetchChat(facts);
-      if (r.status === 'unreachable') throw new Error(`chat-body-on-no-device-that-is-on: ${r.holders.join(', ')}`);
-      if (r.status === 'too-big') throw new Error(`chat-too-big-to-fetch-back (limit ${r.limit} bytes)`);
-      return await this.hostChange.takeOver(chat, o);
-    } finally { p.release(chat); }
   }
   private startWatchingNow(link: Link): void {
     const rep = this.#rep;
@@ -2513,7 +2425,7 @@ export class MeshService {
   placedSessionOf(chat: string): string | null { const f = this.#boundFile.get(chat); return f ? path.basename(f).replace(/\.jsonl$/, '') : null; }
   chatOfVersion(versionHex: string): string | null { return this.#rep?.describe(Buffer.from(versionHex, 'hex'))?.chatId ?? null; }
   /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */
-  private announceControl(): void { this.#policy?.tick(); if (this.#ctl) { this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); this.bg('note each chat\'s main version for the audit', this.noteMainVersions()); }
+  private announceControl(): void { if (this.#ctl) { this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); this.bg('note each chat\'s main version for the audit', this.noteMainVersions()); }
     if (this.#records) this.bg('tell the other devices which tag and project records are held (repeated on the timer)', this.#records.announce()); }
   #mainsNoted = ''; #mainsAt = 0;
   /**
@@ -2729,8 +2641,6 @@ export class MeshService {
     if (MeshFilesTransport.handles(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#files?.handleFrame(f); return; }
     // "copy this chat's project" frames (`fetch.*`, live): the answering side and the asking side; ignored when project files are not running
     if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#fetchHolder?.onFrame(f); this.#fetchClient?.onFrame(f); return; }
-    // storage-mode frames: who is a "keep everything" device right now (storage-policy.ts)
-    if (f.group === GROUP_STORAGE) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#policy?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
     if (CONTROL_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#ctl?.onFrame(f); await this.#records?.onFrame(f); return; }
     // A verified frame from a device proves it exists and holds the set secret: a pairing it came out of is complete.
@@ -3570,7 +3480,6 @@ export class MeshService {
       waitingForSuperHost: this.waitingForSuperHost(),
       waitingFor: this.waitingFor(),
       fallbackOff: this.#fallbackOff,
-      heldOnlyHere: this.#policy?.heldOnlyHere() ?? 0,
       leftInOldSet: this.#join.leftBehind(),
       ignoredMoves: this.#join.ignoredMoves(),
       gatewayEnded: this.#join.gatewayEnded(),

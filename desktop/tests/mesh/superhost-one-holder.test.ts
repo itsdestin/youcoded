@@ -42,7 +42,7 @@ describe('moving the role', () => {
     expect(saved.A).toEqual([true, false]);
     expect(saved.B).toEqual([true]);
     await W.until(() => !A.svc.roster.activeDevices().find((d) => d.deviceId.toString('hex') === idOf(A))?.keeper, 'A took its old marker down', 60_000);
-    expect(A.svc.catchingUp()).toBe(false);
+
   }, 300_000);
 
   it('an old holder that was off during the move stops by itself when it comes back', async () => {
