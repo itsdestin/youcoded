@@ -1,0 +1,111 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { LinkedAgentView, LinkedAgentsWriteResult } from '../../shared/linked-agents';
+import { Button, CARD_LEVEL_1, ErrorState, FieldError, LoadingState, SectionLabel, SettingRow, TextInput, Toggle } from './ui';
+import { getCapabilities } from '../platform';
+
+// Settings → Specialists → Other agents: the outside agents on this computer, each OFF until switched on, plus a
+// command of the person's own. Nothing here installs anything. The computer's own window only: a phone sees the
+// hand-off cards in the chat and can answer them.
+export default function LinkedAgentsSection() {
+  // openInOs is what says "this is the computer's own window".
+  const here = getCapabilities().openInOs;
+  const [agents, setAgents] = useState<LinkedAgentView[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [writeError, setWriteError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [command, setCommand] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const rows = await window.claude.linkedAgents.list();
+      if (!Array.isArray(rows)) throw new Error('unexpected response');
+      setAgents(rows);
+    } catch (e) {
+      setLoadError(`Couldn’t read the list of other agents. ${(e as Error).message}`);
+    }
+  }, []);
+  useEffect(() => { if (here) void load(); }, [here, load]);
+
+  const write = async (change: () => Promise<LinkedAgentsWriteResult>): Promise<boolean> => {
+    setWriteError(null);
+    setBusy(true);
+    try {
+      const result = await change();
+      if (!result.ok) { setWriteError(result.error); return false; }
+      setAgents(result.agents);
+      return true;
+    } catch (e) {
+      setWriteError((e as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const add = async () => {
+    if (await write(() => window.claude.linkedAgents.add(name, command))) { setAdding(false); setName(''); setCommand(''); }
+  };
+
+  if (!here) return null;
+
+  return (
+    <section data-testid="linked-agents">
+      <SectionLabel className="mb-2">Other agents</SectionLabel>
+      <p className="mb-2 text-2xs text-fg-dim leading-relaxed">
+        Your assistant can hand a task to another agent on this computer when you ask. Each one follows its own safety rules, not YouCoded’s, and may read, change or run things without asking you.
+      </p>
+      <div className={`${CARD_LEVEL_1} p-2 space-y-2`}>
+        {loadError ? (
+          <ErrorState message={loadError} onRetry={() => void load()} variant="inline" />
+        ) : agents === null ? (
+          <div className="px-1 py-1"><LoadingState what="other agents" variant="inline" /></div>
+        ) : (
+          <>
+            {agents.length === 0 && (
+              <p className="px-1 text-2xs text-fg-muted">None found. OpenCode, Hermes, Gemini CLI, Codex (codex-acp) and Pi (pi-acp) show up here once installed.</p>
+            )}
+            {agents.map((a) => (
+              <SettingRow
+                key={a.id}
+                variant="item"
+                title={a.name}
+                truncateTitle
+                description={a.found ? <span className="font-mono break-all">{a.command}</span> : <>Not found on this computer: <span className="font-mono break-all">{a.command}</span></>}
+                accessory={a.custom ? (
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => void write(() => window.claude.linkedAgents.remove(a.id))}>Remove</Button>
+                ) : undefined}
+                control={(
+                  <Toggle
+                    checked={a.enabled}
+                    disabled={busy || (!a.found && !a.enabled)}
+                    aria-label={`Let your assistant hand work to ${a.name}`}
+                    onChange={(on) => void write(() => window.claude.linkedAgents.setEnabled(a.id, on))}
+                  />
+                )}
+              />
+            ))}
+            {adding ? (
+              <form className="space-y-2 px-1" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+                <TextInput aria-label="Name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+                <TextInput aria-label="Command" placeholder="Command that starts it, e.g. my-agent acp" value={command} onChange={(e) => setCommand(e.target.value)} />
+                <p className="text-3xs text-fg-muted">For any agent that speaks the Agent Client Protocol. It is added switched off.</p>
+                <div className="flex justify-end gap-1">
+                  <Button size="sm" variant="ghost" type="button" onClick={() => { setAdding(false); setWriteError(null); }}>Cancel</Button>
+                  <Button size="sm" variant="primary" type="submit" disabled={busy || !name.trim() || !command.trim()}>Add</Button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex justify-end">
+                <Button size="sm" variant="ghost" onClick={() => setAdding(true)}>Add a command</Button>
+              </div>
+            )}
+          </>
+        )}
+        {writeError && <div className="px-1"><FieldError>{writeError}</FieldError></div>}
+      </div>
+    </section>
+  );
+}

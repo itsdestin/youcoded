@@ -9,6 +9,8 @@ import MarkdownContent from '../MarkdownContent';
 import { useSessionToolCalls } from '../../state/chat-context';
 import { buildTasksByIdShared, TASK_LIFECYCLE, TaskState, TaskStatus } from '../../state/task-state';
 import { SubagentTimeline } from './SubagentTimeline';
+import { AgentStepDetails, LinkedRunError } from './LinkedAgentViews';
+import { linkedAgentName, stripAgentFrame } from '../../../shared/linked-agents';
 import { ChevronIcon } from '../Icons';
 import { useExpandAllToggle, getInitialExpanded, isExpandModeActive } from '../../hooks/useExpandAllToggle';
 import { useArtifactSelectorOptional, useArtifactDispatchOptional } from '../../state/ArtifactContext';
@@ -777,6 +779,8 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   // the second name a native `explorer` specialist rendered a chip that said
   // "general-purpose", which is a wrong label, not just a missing one.
   const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
+  // An outside agent: the chip is its product name, and a failure carries its own words.
+  const linked = tool.toolName === 'AskAgent';
 
   // Specialists 1c — a native Task card knows more than a CC Agent card: its
   // run record (title, real status, background flag, model), the roster entry
@@ -802,7 +806,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
-        {subagent && <Chip tone={tone}>{subagent}</Chip>}
+        {subagent && <Chip tone={tone}>{linked ? linkedAgentName(subagent) : subagent}</Chip>}
         {title && <span className="text-xs font-medium text-fg-2">{title}</span>}
         {!title && taskId && target?.title && <span className="text-xs font-medium text-fg-2">{target.title}</span>}
         {charter && !taskId && (
@@ -835,7 +839,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           prompt={asString(tool.input.prompt)}
           workDir={asString(tool.input.work_dir)}
         />
-      ) : tool.error ? <ErrorBlock error={tool.error} /> : null}
+      ) : tool.error ? (linked ? <LinkedRunError agent={linkedAgentName(subagent)} error={tool.error} /> : <ErrorBlock error={tool.error} />) : null}
     </div>
   );
 }
@@ -862,11 +866,13 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   const run = isNative ? tool.specialistRun : undefined;
   const taskId = isNative ? asString(tool.input.task_id) : '';
   const title = run?.title;
-  const firstName = title ? title.split(' ')[0] : (targetTitle ? targetTitle.split(' ')[0] : undefined);
+  const linked = tool.toolName === 'AskAgent';
+  const firstName = linked ? linkedAgentName(asString(tool.input.agent))
+    : title ? title.split(' ')[0] : (targetTitle ? targetTitle.split(' ')[0] : undefined);
   // "Settled" auto-collapses Activity. For a background helper (native or Claude Code) the tool result is only
   // the launch receipt, so the run record decides, not `response`.
   const ccBg = isNative ? undefined : tool.ccBackground;
-  const settled = run ? run.status !== 'running' : ccBg ? ccBg.status !== 'running' : !!tool.response;
+  const settled = run ? run.status !== 'running' : ccBg ? ccBg.status !== 'running' : !!tool.response || (linked && !!tool.error);
 
   // Auto-expand the activity section while running; auto-collapse once
   // settled. User toggles stick for the rest of the session.
@@ -907,7 +913,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
     ? { title: stale ? 'Earlier report' : tool.specialistReport.status === 'failed' ? 'Report — failed' : 'Report', text: displayReport(tool.specialistReport.text) }
     : ccBg
       ? (ccReport ? { title: ccBg.status === 'failed' ? 'Report — failed' : 'Report', text: ccReport } : null)
-      : tool.response && !taskId && (run ? run.background === false : isNative)
+      : tool.response && !taskId && (run ? run.background === false : isNative || linked)
       ? { title: 'Report', text: displayReport(tool.response) }
       : tool.response
         ? { title: 'Response', text: tool.response }
@@ -967,7 +973,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
 // the section starts at the report body itself. Display-only: the model's
 // copy is untouched.
 function displayReport(text: string): string {
-  let t = text;
+  let t = stripAgentFrame(text);
   if (/^\[Background specialist/.test(t)) {
     const idx = t.indexOf('\n\n');
     t = idx === -1 ? t : t.slice(idx + 2);
@@ -1381,6 +1387,9 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       // reducer state (applySubagentEvent fills subagentSegments regardless) and
       // the timeline would still show a raw JSON card. Pinned by
       // tests/task-subagent-card.test.tsx.
+      case 'AgentStep':
+        return <AgentStepDetails tool={tool} />;
+      case 'AskAgent':
       case 'Agent':
       case 'Task':
         return <AgentView tool={tool} sessionId={sessionId} />;

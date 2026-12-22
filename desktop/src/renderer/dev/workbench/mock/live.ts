@@ -261,6 +261,19 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
       return { ok: true };
     },
   };
+  // Outside agents. `?linked=none`: nothing on this computer.
+  let linked = typeof location !== 'undefined' && new URLSearchParams(location.search).get('linked') === 'none' ? [] : [
+    { id: 'opencode', name: 'OpenCode', command: 'opencode acp', enabled: true, custom: false, found: true },
+    { id: 'gemini', name: 'Gemini CLI', command: 'gemini --acp', enabled: false, custom: false, found: true },
+    { id: 'Night runner', name: 'Night runner', command: 'night-runner acp', enabled: false, custom: true, found: false },
+  ];
+  const linkedOk = () => ({ ok: true as const, agents: linked });
+  const linkedAgents: Ns<'linkedAgents'> = {
+    list: async () => linked,
+    setEnabled: async (id, enabled) => { linked = linked.map((a) => (a.id === id ? { ...a, enabled } : a)); return linkedOk(); },
+    add: async (name, command) => { linked = [...linked, { id: name, name, command, enabled: false, custom: true, found: true }]; return linkedOk(); },
+    remove: async (id) => { linked = linked.filter((a) => a.id !== id); return linkedOk(); },
+  };
   // `?lights=notify`: one conversation for each word the assistant or the app can put on a light.
   const light = (s: Record<string, unknown>) => ({ working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: false, ...s });
   const PRACTICE_LIGHTS: Record<string, ReturnType<typeof light>> = typeof location === 'undefined' || new URLSearchParams(location.search).get('lights') !== 'notify' ? {} : {
@@ -352,5 +365,5 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
   (on as any).specialistEvent = (cb: (e: any) => void) => { specialistSubs.add(cb); return () => { specialistSubs.delete(cb); }; };
   (on as any).agySideUpdate = (_cb: (e: any) => void) => () => {}; // no Antigravity chat exists in the workbench
   (on as any).shellEvent = (cb: (e: any) => void) => { shellSubs.add(cb); return () => { shellSubs.delete(cb); }; };
-  return { native, on, specialists, summarySubs, modes };
+  return { native, on, specialists, linkedAgents, summarySubs, modes };
 }

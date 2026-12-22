@@ -7,6 +7,7 @@ import { managementDisplay } from '../management-labels';
 // Same parser ToolBody uses to pick the card body, so header and body agree.
 import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
+import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
 import { mayReplaceFile, toolActionLabel } from '../../utils/tool-group-summary';
 import { appToolDisplay } from '../../utils/app-tool-words';
@@ -290,6 +291,19 @@ export function friendlyToolDisplay(
     case 'ScheduleWakeup':
     case 'Workflow':
       return managementDisplay(tool, active, ctx?.targetLabel, ctx?.peer);
+
+    case 'AskAgent': {
+      const name = linkedAgentName(asString(input.agent));
+      const desc = asString(input.description);
+      return { label: active ? `Asking ${name}` : tool.status === 'failed' ? `Asked ${name}, which did not finish` : `Asked ${name}`, detail: desc ? `· ${desc}` : '' };
+    }
+
+    // One step of an outside agent, in its own words.
+    case 'AgentStep': {
+      const title = asString(input.title) || 'A step';
+      const what = asString(input.command) || asString(input.path);
+      return { label: truncate(title, 80), detail: what && !title.includes(what) ? `· ${truncate(what, 100)}` : '' };
+    }
 
     case 'Agent': {
       const desc = asString(input.description);

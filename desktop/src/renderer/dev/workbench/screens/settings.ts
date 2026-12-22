@@ -121,6 +121,12 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/permissions#never-ask-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 2 }, 'Look-only commands Used in Ask first and Auto edit. Checking things ne'] },
   settings('settings/assistant/permissions/skip-confirm', 'dialog'),
   settings('settings/assistant/specialists', 'dialog'),
+  // Other agents sit under the specialists, so each of these scrolls down to them.
+  { ...settings('settings/assistant/specialists#other-agents', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-add', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Add a command', { do: 'scroll', dir: 'down', times: 4 }] },
+  { ...settings('settings/assistant/specialists#other-agents-none', 'dialog'), params: { linked: 'none' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-failed', 'dialog', 'error-state'), params: { fail: 'linkedAgents.list' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
   { ...settings('settings/assistant/permissions#load-failed', 'dialog', 'error-state'), params: { fail: 'permissions.list' }, open: [{ do: 'scroll', dir: 'down', times: 3 }] },
   { ...settings('settings/assistant/general#step-guard-failed', 'dialog', 'error-state'), params: { fail: 'native.getStepGuard' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
