@@ -27,7 +27,9 @@ export type PageIcon =
   // Built-in pages only.
   | 'office'
   // The built-in Automations page (pages-finish step 4).
-  | 'automation';
+  | 'automation'
+  // The drawn Inbox page (manager-chat design round).
+  | 'inbox';
 
 /** The built-in Office page's id. Stable, so a pin syncs like any page's. */
 export const OFFICE_PAGE_ID = 'builtin:office';

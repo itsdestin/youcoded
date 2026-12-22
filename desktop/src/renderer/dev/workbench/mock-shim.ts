@@ -554,7 +554,7 @@ import { createBrowserMock } from './browser-mock';
 import { seedPages } from './fixtures/pages';
 import { seedSitePages, siteHomeAnswer, siteHomeValue } from './fixtures/site-pages';
 import { kitPiecesPage } from './fixtures/kit-pieces-page';
-import { managerInboxPage } from './fixtures/manager-inbox-page';
+import { INBOX_PAGE_SUMMARY } from '../../components/inbox/inbox-drawing';
 import { fakeCameraDeps, fakeCameraRefuse, fakeCameraRefusal, FAKE_RATE_LIMIT_WHY } from './fixtures/fake-camera';
 import { fakeHomeAssistantFetch, fakeHomeAssistantIds, fakeHomeAssistantLive, fakeHomeAssistantCameraEvents, fakeHomeAssistantNestSignedIn, fakeHomeAssistantSet, fakeHomeAssistantSocket } from './fixtures/fake-home-assistant';
 import { findHomeVariant, withHomeVariant } from './fixtures/home-variants/registry';
@@ -4509,9 +4509,8 @@ function createPagesMock(scenario: string): PagesBridge {
   // (`?pagesKit=controls`). WHY only on request: the Pages list on every other screen keeps its cards.
   const pagesKit = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('pagesKit') : null;
   if (pagesKit && !site) pages = [...pages, kitPiecesPage(pagesKit === '1' ? null : pagesKit)];
-  // `?managerInbox=light|question|brief`: the drawn Inbox page (fixtures/manager-inbox-page.ts), listed only on request like the kit page.
-  const managerInbox = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('managerInbox') : null;
-  if (managerInbox && !site) pages = [...pages, managerInboxPage(managerInbox)];
+  // `?inbox=list|cards|split|stopped|notes`: the drawn Inbox (components/inbox/), first of the built-in pages, listed only on request.
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('inbox') && !site) pages = [{ ...INBOX_PAGE_SUMMARY, html: '', data: null }, ...pages];
   // `?pagesMenu=kind` (with `?pagesKit=1`): the Kit pieces page opens with its Meal dropdown open, so
   // the page kit's own dropdown list (page-kit.ts PAGE_KIT_JS) can be photographed open. WHY the kit
   // page: the Week planner sample that used to show it was removed (2026-10-16).

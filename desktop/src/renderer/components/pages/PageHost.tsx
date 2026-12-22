@@ -64,6 +64,8 @@ const AUTOMATION_PHOTOS: AutomationsPhoto[] = ['runs', 'subscription', 'add-menu
 import { useAutomations, useAutomationsWaiting } from '../automations/use-automations';
 import { handlePageAutomationMessage, postPageAutomations } from './page-automations-host';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
+import { InboxView } from '../inbox/InboxView';
+import { INBOX_PAGE_ID } from '../inbox/inbox-drawing';
 import { HOME_TAB, officeDocFor, previewOfficeComments, previewOfficeTabs, revealInline, selectTab, useOfficeTabs } from '../office/office-store';
 import { OfficeAlerts } from '../office/OfficeAlerts';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
@@ -275,6 +277,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const automationsFocus = () => typeof window !== 'undefined' && window.innerWidth < 640;
   useScreenOpen('automations', () => dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID, focus: automationsFocus() }));
   useScreenOpen('automations/first-run', () => dispatch({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID }));
+  // Inbox (manager-chat design round): drawn only, listed by the practice app alone.
+  useScreenOpen('inbox', () => dispatch({ type: 'PAGE_OPENED', pageId: INBOX_PAGE_ID, focus: automationsFocus() }));
   // One popup screen; its states (`#runs`, `#new`…) pass `autoView` (screens/pages.ts).
   useScreenOpen('automations/details', () => {
     const v = new URLSearchParams(location.search).get('autoView');
@@ -288,7 +292,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const isOffice = pageId === OFFICE_PAGE_ID;
   // Automations is built in the same way (pages-finish step 4, Q-home): its body is AutomationsView.
   const isAutomations = pageId === AUTOMATIONS_PAGE_ID;
-  const isBuiltinBody = isOffice || isAutomations;
+  const isInbox = pageId === INBOX_PAGE_ID;
+  const isBuiltinBody = isOffice || isAutomations || isInbox;
   const officeKept = useOfficeTabs().docs.length > 0;
   const ownPages = pages.filter((p) => p.home.kind !== 'builtin');
   const pinnedCount = pinnedTotal ?? pages.filter((p) => p.pinned).length; // hidden Office pins count too (use-pages)
@@ -431,7 +436,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   useEffect(() => {
     if (!open) return;
     void refreshPages();
-    if (pageId === null || pageId === OFFICE_PAGE_ID || pageId === AUTOMATIONS_PAGE_ID) { setLoad({ state: 'idle' }); return; }
+    if (pageId === null || pageId === OFFICE_PAGE_ID || pageId === AUTOMATIONS_PAGE_ID || pageId === INBOX_PAGE_ID) { setLoad({ state: 'idle' }); return; }
     let cancelled = false;
     setLoad({ state: 'loading' });
     const bridge = pagesBridge();
@@ -843,7 +848,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
 
   // The assistant shows over a page that is open and approved. On a phone it is a sheet over the page
   // (no room beside it); on a computer, wherever the layout round puts it.
-  const chatAvailable = open && !!summary && summary.home.kind !== 'builtin' && load.state === 'ready' && !awaitingApproval;
+  // WHY the Inbox too: its chat is the manager (manager-chat design round).
+  const chatAvailable = open && !!summary && (isInbox || (summary.home.kind !== 'builtin' && load.state === 'ready' && !awaitingApproval));
   const showChat = chatAvailable && chatOpen;
 
   return (
@@ -1011,6 +1017,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {open && isAutomations && (
             <div className="absolute inset-0"><AutomationsView visible={open && isAutomations} /></div>
           )}
+          {open && isInbox && <div className="absolute inset-0"><InboxView chatRoom={showChat && !narrow ? PAGE_CHAT_FLOAT_WIDTH + 24 : 0} /></div>}
           {open && <>
           {/* Photo-only marks: the view once its list has loaded, or the page once it is ready. */}
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
@@ -1156,7 +1163,7 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
   // Pages-finish step 4 (Q-blocked note: "a visual indication that something behind that button
   // … is waiting"): a dot on the page whose automation waits, and on Automations itself.
   const waiting = useAutomationsWaiting();
-  const waits = page.id === AUTOMATIONS_PAGE_ID ? waiting.total > 0 : waiting.pages.has(page.id);
+  const waits = page.id === INBOX_PAGE_ID ? true : page.id === AUTOMATIONS_PAGE_ID ? waiting.total > 0 : waiting.pages.has(page.id);
   return (
     <div
       role="button"
