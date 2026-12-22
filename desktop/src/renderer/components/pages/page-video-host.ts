@@ -1,43 +1,33 @@
-// The host side of a page's camera video (spec 2026-10-04, Part 2): what
-// PageHost does between the page's `youcoded.video(...)` and main.
-//
-// WHY the host (outside the sandboxed frame) holds the peer connection: the
-// frame's CSP blocks WebRTC on purpose, and the page must never see an SDP, a
-// network candidate or the device. The host builds a receive-only peer
-// connection, hands main the offer, plays what comes back into a muted <video>
-// that is in the document but invisible, and gives the page only PICTURES
-// (ImageBitmaps), one at a time, the next only after the page says it is done
-// with the last. One hub per FRAME INSTANCE, like the socket hub: the frame
-// going away, a new document, the window being hidden, 5 minutes, or main
-// saying 'stopped' all end a video here.
+// The host side of a page's camera video. The HOST holds the peer connection: the frame's CSP
+// blocks WebRTC, and the page never sees an SDP, candidate or device. The page gets only
+// pictures (ImageBitmaps), one at a time, the next after its ack. One hub per frame instance.
 import type { PageVideoCall, PageSocketEvent, PagesBridge } from '../../../shared/pages-types';
 import {
   PAGE_VIDEO_ACK_MESSAGE, PAGE_VIDEO_EVENT_MESSAGE, PAGE_VIDEO_START_MESSAGE, PAGE_VIDEO_STOP_MESSAGE,
 } from './page-theme';
 
 export const VIDEO_PING_MS = 20_000;
-/** Cap on waiting for ICE gathering before the offer goes (spec: 3 s). */
+/** Cap on ICE gathering before the offer goes. */
 export const ICE_GATHER_CAP_MS = 3_000;
-/** The app ends a video by itself after this (main does too). */
+/** Main ends a video at this too. */
 export const VIDEO_MAX_MS = 5 * 60_000;
-/** A video that has an answer but no picture after this is stopped with a plain reason. */
+/** Answered but no picture for this long: stopped. */
 const NO_PICTURE_MS = 15_000;
-/** The watchdog: no frame callback for this long while the track is live → switch to the track processor. */
+/** No frame callback for this long while the track is live: switch to the track processor. */
 const STALL_MS = 3_000;
-/** At most ~15 pictures a second go to the page (a gap just under 1/15 s), and never wider than this:
- *  a 1080p/30 camera must not cost a full-size copy 30 times a second per video. */
+/** At most ~15 pictures a second reach the page. */
 const MIN_FRAME_GAP_MS = 66;
 const MAX_FRAME_WIDTH = 1280;
-/** A camera that stays 'disconnected' this long is stopped with a plain reason (it may reconnect sooner). */
+/** 'disconnected' for this long ends it (it may reconnect sooner). */
 export const DISCONNECT_MS = 10_000;
-/** Playing, but the camera has produced no picture for this long: stopped with a plain reason. */
+/** Playing but no picture for this long ends it. */
 export const QUIET_MS = 15_000;
 const HIDDEN_WHY = 'paused while the page was hidden';
 const MAX_LOCAL = 4;
 
 type VideoState = 'starting' | 'playing' | 'stopped';
 
-/** The slice of RTCPeerConnection / <video> the hub uses (a test hands in fakes). */
+/** The slice of RTCPeerConnection the hub uses (tests pass fakes). */
 export interface PeerLike {
   addTransceiver(kind: 'audio' | 'video', init: { direction: 'recvonly' }): unknown;
   createDataChannel(label: string): unknown;
@@ -66,7 +56,7 @@ export interface VideoHostDeps {
   createPeer: () => PeerLike;
   createVideoEl: () => VideoElLike;
   createBitmap: (source: unknown, opts?: { resizeWidth: number; resizeQuality: 'low' }) => Promise<ImageBitmap>;
-  /** Present where the browser can read a track's frames without a <video> (Chromium): the fallback if the callback stalls. */
+  /** Chromium's track reader: the fallback if the callback stalls. */
   createProcessor?: (track: unknown) => { read: () => Promise<{ done: boolean; value?: { close(): void } }>; cancel: () => void } | null;
 }
 
@@ -76,8 +66,7 @@ function defaultDeps(): VideoHostDeps {
     createVideoEl: () => {
       const el = document.createElement('video');
       el.muted = true; el.playsInline = true; el.autoplay = true;
-      // WHY not display:none / off-screen: browsers may stop decoding a video nobody can
-      // "see". A 2px fully transparent element in a corner is invisible and still decoded.
+      // Not display:none or off-screen: browsers may stop decoding it. 2px transparent instead.
       el.setAttribute('aria-hidden', 'true');
       el.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;z-index:-1';
       document.body.appendChild(el);
@@ -95,17 +84,17 @@ function defaultDeps(): VideoHostDeps {
 
 interface Entry {
   mainId: string | null;
-  /** Bumped at every start and stop: a late answer for an older start is dropped. */
+  /** Bumped at start and stop, so a late answer is dropped. */
   attempt: number;
   pc: PeerLike | null;
   el: VideoElLike | null;
   state: VideoState;
   remoteSet: boolean;
   queued: unknown[];
-  /** Frame pump: the number of the frame the page still owes an ack for (0 = none). */
+  /** The frame number the page still owes an ack for (0 = none). */
   outstanding: number;
   seq: number;
-  /** When a picture last came from the camera (any frame, sent or not) and when a bitmap was last made. */
+  /** Last picture from the camera, and last bitmap made. */
   lastFrameAt: number;
   lastBitmapAt: number;
   stopPump: (() => void) | null;
@@ -113,17 +102,17 @@ interface Entry {
 }
 
 export interface PageVideoHub {
-  /** Returns true when the message was a video message (consumed). */
+  /** True when the message was a video message. */
   handleFrameMessage(data: { type?: unknown; [k: string]: unknown }): boolean;
   dispose(): void;
 }
 
 export function createPageVideoHub(opts: {
   pageId: string;
-  /** The frame instance's id: shared with the socket hub's, so main sees one frame. */
+  /** Shared with the socket hub, so main sees one frame. */
   frame: string;
   bridge: () => PagesBridge | undefined;
-  /** Returns false when the message went nowhere (the frame is gone): the caller then closes what it was sending. */
+  /** False = the frame is gone: close what was being sent. */
   post: (message: unknown, transfer?: Transferable[]) => boolean | void;
   isHidden?: () => boolean;
   deps?: Partial<VideoHostDeps>;
@@ -134,7 +123,7 @@ export function createPageVideoHub(opts: {
   const hidden = opts.isHidden ?? (() => typeof document !== 'undefined' && document.visibilityState === 'hidden');
   let disposed = false;
   let starting = 0;
-  /** Events main pushed for an id this hub has not been told yet (the push can beat the start's own answer). */
+  /** A pushed event can beat the start's own answer. */
   const early = new Map<string, PageSocketEvent[]>();
   let pinger: ReturnType<typeof setInterval> | null = null;
   let unsubscribe: (() => void) | null = null;
@@ -154,16 +143,15 @@ export function createPageVideoHub(opts: {
       const b = opts.bridge();
       for (const [id, e] of [...local]) {
         if (e.mainId === null) continue;
-        // WHY the answer is read: main answers {ok:false} for a video it has already ended without
-        // telling us (it can finish silently), and ignoring that left a frozen picture for up to 5 minutes.
+        // Main answers {ok:false} for a video it ended silently; ignoring that froze the picture.
         void b?.videoPing?.(call(e.mainId))?.then((r) => {
           if (r && r.ok === false && local.get(id) === e) end(id, 'The video stopped.', { tellMain: false, tellPage: true });
-        }).catch(() => { /* the next ping tries again */ });
+        }).catch(() => { /* the next ping retries */ });
       }
     }, VIDEO_PING_MS);
   };
 
-  /** Release everything one video holds, locally. Does not talk to main. */
+  /** Releases locally; does not talk to main. */
   const teardown = (e: Entry) => {
     e.attempt++;
     e.stopPump?.(); e.stopPump = null;
@@ -173,7 +161,6 @@ export function createPageVideoHub(opts: {
     if (e.el) { try { e.el.srcObject = null; } catch { /* gone */ } try { e.el.remove(); } catch { /* gone */ } e.el = null; }
     e.queued = [];
   };
-  /** End one video: locally, and in main unless main already ended it. */
   const end = (id: string, why: string | null, opts2: { tellMain: boolean; tellPage: boolean }) => {
     const e = local.get(id);
     if (!e) return;
@@ -185,16 +172,12 @@ export function createPageVideoHub(opts: {
     syncPinger();
   };
 
-  // ── The frame pump ──────────────────────────────────────────────────────
-  // One picture out at a time: a bitmap is made only when none is waiting for
-  // its ack, and one that cannot be sent (the video ended while it was being
-  // made, the frame went away) is closed, never leaked.
+  // One picture out at a time; a bitmap that cannot be sent is closed, never leaked.
   const send = async (id: string, e: Entry, source: unknown, release?: () => void) => {
-    // A picture arrived from the camera, whether or not one is made from it (the quiet watchdog reads this).
+    // Read by the quiet watchdog.
     e.lastFrameAt = Date.now();
     if (e.outstanding !== 0 || disposed || local.get(id) !== e) { release?.(); return; }
-    // WHY a minimum gap and a width cap, checked BEFORE a bitmap is made: a page that acks at once
-    // and draws nothing must not cost the user a full-size copy of every frame of a fast camera.
+    // Checked before a bitmap is made, so a fast camera costs no wasted copies.
     if (e.lastFrameAt - e.lastBitmapAt < MIN_FRAME_GAP_MS) { release?.(); return; }
     e.lastBitmapAt = e.lastFrameAt;
     const n = ++e.seq;
@@ -208,15 +191,13 @@ export function createPageVideoHub(opts: {
     if (disposed || local.get(id) !== e || e.outstanding !== n) { bitmap.close(); if (e.outstanding === n) e.outstanding = 0; return; }
     if (e.state !== 'playing') {
       tell(id, 'playing');
-      // WHY: after the first picture the no-picture timer is gone, so a camera that goes quiet would
-      // otherwise show its last frame as 'playing' until the 5-minute limit.
+      // The no-picture timer is gone after the first picture, so this catches a camera going quiet.
       e.timers.quiet = setInterval(() => {
         if (Date.now() - e.lastFrameAt >= QUIET_MS) end(id, 'The camera stopped sending pictures.', { tellMain: true, tellPage: true });
       }, 1000);
     }
     if (e.timers.nopic) { clearTimeout(e.timers.nopic); e.timers.nopic = undefined; }
-    // WHY the return value: posting to a frame that is gone does not throw, it does nothing, so the
-    // bitmap would never be closed and the pump would wait for an ack that cannot come.
+    // Posting to a gone frame does not throw, so check the return or the pump waits forever.
     let posted = false;
     try { posted = opts.post({ type: PAGE_VIDEO_EVENT_MESSAGE, id, kind: 'frame', n, bitmap }, [bitmap]) !== false; } catch { /* treated as not posted */ }
     if (!posted) { bitmap.close(); e.outstanding = 0; }
@@ -245,8 +226,7 @@ export function createPageVideoHub(opts: {
           let r;
           try { r = await proc.read(); } catch { break; }
           if (r.done || !r.value) break;
-          if (stopped) { try { r.value.close(); } catch { /* already closed */ } break; } // read just as we stopped: do not leave it open
-          // A frame is closed (dropped) when one picture is already out.
+          if (stopped) { try { r.value.close(); } catch { /* read just as we stopped */
           const frame = r.value;
           void send(id, e, frame, () => frame.close());
         }
@@ -255,17 +235,15 @@ export function createPageVideoHub(opts: {
     };
     if (typeof el.requestVideoFrameCallback === 'function') {
       rvfc();
-      // WHY a watchdog: a callback tied to a <video> may stall when the browser decides
-      // nobody can see it. If that happens, read the track's frames directly instead.
+      // A <video> callback may stall when unseen; then read the track directly.
       e.timers.stall = setInterval(() => {
         if (usingProcessor || stopped || Date.now() - lastCb < STALL_MS) return;
         cancels[0]?.();
         if (!processor()) rvfc();
       }, 1000);
-    } else processor(); // no callback at all: the track reader is the only way (if absent, the no-picture timer ends it)
+    } else processor(); // else the no-picture timer ends it
   };
 
-  // ── Starting a video ────────────────────────────────────────────────────
   const waitForIce = (pc: PeerLike) => new Promise<void>((resolve) => {
     if (pc.iceGatheringState === 'complete') { resolve(); return; }
     const done = () => { clearTimeout(cap); pc.removeEventListener('icegatheringstatechange', onChange); resolve(); };
@@ -300,7 +278,7 @@ export function createPageVideoHub(opts: {
       if (disposed || (ev?.kind !== 'video-answer' && ev?.kind !== 'video-candidate' && ev?.kind !== 'video-stopped')) return;
       const id = byMain.get(ev.socket);
       if (!id) {
-        // Main can push before the start's own reply reaches us: keep a few, but only while a start is in flight.
+        // Keep a few early pushes, only while a start is in flight.
         if (starting > 0) { const list = early.get(ev.socket) ?? []; if (list.length < 64 && early.size < 16) { list.push(ev); early.set(ev.socket, list); } }
         return;
       }
@@ -324,24 +302,22 @@ export function createPageVideoHub(opts: {
       try {
         const pc = deps.createPeer();
         e.pc = pc;
-        // Nest needs audio, video and a data channel named exactly this, or it refuses the offer.
+        // Nest refuses an offer without audio, video and this exact data channel name.
         pc.addTransceiver('audio', { direction: 'recvonly' });
         pc.addTransceiver('video', { direction: 'recvonly' });
         pc.createDataChannel('dataSendChannel');
         pc.addEventListener('track', (ev: { track: unknown; streams?: unknown[] }) => {
           if (e.attempt !== attempt || !e.el) return;
-          // A track arrives for audio and for video; only the picture matters.
           if ((ev.track as { kind?: string })?.kind !== 'video') return;
           const MS = (globalThis as any).MediaStream;
           e.el.srcObject = ev.streams?.[0] ?? (MS ? new MS([ev.track]) : null);
-          void Promise.resolve(e.el.play()).catch(() => { /* muted autoplay is allowed; a refusal shows as no picture */ });
+          void Promise.resolve(e.el.play()).catch(() => { /* a refusal shows as no picture */ });
           startPump(id, e, ev.track);
         });
         pc.addEventListener('connectionstatechange', () => {
           if (e.attempt !== attempt) return;
           if (pc.connectionState === 'failed') { end(id, 'The video connection to the camera failed.', { tellMain: true, tellPage: true }); return; }
-          // WHY a grace period: 'disconnected' often heals by itself within seconds, but a camera that
-          // went away stays so, and only 'failed' used to end the video (the last frame stayed up).
+          // 'disconnected' often heals; a camera that is gone stays so, so give it a grace period.
           if (pc.connectionState === 'disconnected') {
             if (e.timers.disc === undefined) e.timers.disc = setTimeout(() => end(id, 'The connection to the camera was lost.', { tellMain: true, tellPage: true }), DISCONNECT_MS);
           } else if (e.timers.disc !== undefined) { clearTimeout(e.timers.disc); e.timers.disc = undefined; }
@@ -361,7 +337,7 @@ export function createPageVideoHub(opts: {
       try { result = await b.videoStart({ page: opts.pageId, frame: opts.frame, connection, target, offer }); }
       catch { result = { ok: false as const, message: 'The video could not be started.' }; }
       if (stale()) {
-        // The page stopped it, or the frame went away, while main was answering: main's video belongs to nobody.
+        // Stopped while main was answering: that video belongs to nobody.
         if (result.ok) void b.videoStop?.(call(result.video))?.catch(() => { /* gone */ });
         return;
       }
@@ -379,7 +355,7 @@ export function createPageVideoHub(opts: {
 
   const onVisibility = () => {
     if (disposed) return;
-    // Hidden: stop on purpose, say why, and do NOT reopen on show — the card offers Play again.
+    // Do not reopen on show: the card offers Play again.
     if (hidden()) for (const id of [...local.keys()]) end(id, HIDDEN_WHY, { tellMain: true, tellPage: true });
     syncPinger();
   };
@@ -391,11 +367,11 @@ export function createPageVideoHub(opts: {
       if (type !== PAGE_VIDEO_START_MESSAGE && type !== PAGE_VIDEO_STOP_MESSAGE && type !== PAGE_VIDEO_ACK_MESSAGE) return false;
       if (disposed) return true;
       const id = d.id;
-      // Shape checks: the page's own script wrote these, so nothing is assumed.
+      // The page's script wrote these: assume nothing.
       if (typeof id !== 'string' || !id || id.length > 64) return true;
       if (type === PAGE_VIDEO_START_MESSAGE) {
-        if (local.has(id)) return true; // the page repeating itself: its handle already hears the answer
-        // WHY answered: a silent ignore left the page's video 'starting' for good.
+        if (local.has(id)) return true; // a repeat: its handle already hears the answer
+        // Answer, or the page's video stays 'starting' forever.
         if (local.size >= MAX_LOCAL) { opts.post({ type: PAGE_VIDEO_EVENT_MESSAGE, id, kind: 'state', state: 'stopped', why: `A page may play at most ${MAX_LOCAL} videos at once.` }); return true; }
         if (typeof d.connection !== 'string' || !d.connection || d.connection.length > 64 || typeof d.target !== 'string' || !d.target || d.target.length > 128) {
           opts.post({ type: PAGE_VIDEO_EVENT_MESSAGE, id, kind: 'state', state: 'stopped', why: 'That page asked for a video the app could not read.' });
@@ -407,14 +383,14 @@ export function createPageVideoHub(opts: {
         return true;
       }
       if (type === PAGE_VIDEO_STOP_MESSAGE) { end(id, null, { tellMain: true, tellPage: false }); return true; }
-      // ack: counts only for the picture currently out, so a page cannot ack twice to get two at once.
+      // Only the outstanding picture can be acked.
       const e = local.get(id);
       if (e && typeof d.n === 'number' && d.n === e.outstanding) e.outstanding = 0;
       return true;
     },
     dispose() {
       if (disposed) return;
-      // WHY the page is told: the hub can end while the page's document lives on, and a card left 'playing' shows a frozen picture for good.
+      // Tell the page, or a 'playing' card shows a frozen picture.
       for (const id of [...local.keys()]) end(id, 'This page is not on screen any more, so its video stopped.', { tellMain: true, tellPage: true });
       disposed = true;
       if (pinger !== null) { clearInterval(pinger); pinger = null; }

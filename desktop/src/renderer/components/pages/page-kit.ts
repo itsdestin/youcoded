@@ -1,46 +1,19 @@
-// The page style kit (Phase 1 shell): one stylesheet a page can lean on so
-// its buttons, fields, cards and text read as YouCoded's own. Written against
-// the tokens page-theme.ts delivers, and against the design guide's rules —
-// radii by role (G-3), one primary per view (G-4), the text floor (G-5),
-// secondary buttons and fields always bordered (§2.4).
-//
-// WHY a stylesheet and not a component library: a page is plain HTML in an
-// opaque frame. Classes are the smallest contract the creator skill can
-// target, and a page that uses none of them still gets the right body
-// colours and font from the element defaults below.
-//
-// The kit is a STARTING POINT, not a rule book (Destin, pages-kit-questions 2026-10-16): "users
-// should still be able to fully customize page ui and disregard our design principles if they so
-// choose. the kit is just a starting point for good first-shot attempts, but should be ignored if
-// the user provides contradictory guidance." So every piece below is plain CSS a page's own styles
-// override (the page's <style> comes after this sheet), and the scripted pieces step aside when a
-// page opts out (`.yc-no-fade`) or simply does not use their class.
-//
-// The creator skill's vocabulary (keep this comment and the classes in step):
-//   .yc-button [.yc-button--primary | --secondary (default) | --ghost (outlined) | --danger] [.yc-button--sm]
-//   .yc-input  .yc-textarea  .yc-select        — bordered fields on `inset`
-//   .yc-card                                   — raised card: `panel`, `edge` border, radius lg, 12px in, medium shadow
-//   .yc-box                                    — a box inside a card (the app's CARD_LEVEL_2)
-//   .yc-divider                                — the tapered line
-//   .yc-eyebrow  .yc-title  .yc-muted  .yc-faint — text roles
-//   .yc-row (flex, gap 8)  .yc-stack (column, gap 12)  .yc-grid (auto-fit cards)
-//   .yc-page                                   — padded, reading-width column
-//   .yc-status [--info | --ok | --warning | --danger] [--dot] — the app's tinted status Pill
-//   .yc-notice [--warning | --danger] [--slim] (__text __title __details __actions) — the app's Callout
-//   .yc-loading [--inline]  .yc-screen-error   — the app's LoadingState and ScreenError
-//   .yc-switch (a <button role="switch" aria-checked>) — the app's Toggle; PAGE_KIT_JS flips it
-//   .yc-search  .yc-filter [aria-pressed]      — the app's search box and FilterChip, one height
-//   .yc-fold (<details>/<summary>)             — the app's FoldRow; .yc-section folds at phone width
-//   .yc-chips                                  — one line of chips that scrolls sideways under the fade
-//   .yc-scroll                                 — the app's one scroll fade (most scrollers get it automatically)
-//
-// Dropdowns (the kit's `.yc-menu`): write a plain `<select class="yc-select">` with its
-// `<option>`s. PAGE_KIT_JS (below) opens every single-choice `<select>` in the app's own
-// menu look instead of the browser's white list; the `<select>` stays the real control, so
-// `.value`, `selectedIndex` and the `change` event work exactly as before. An action at the
-// foot of the list ("Add another option…") is an `<option data-yc-action>`: it is drawn below
-// the choices behind the tapered line, and choosing it sets the value and fires `change`
-// like any option — the page's handler does the action and sets the value back.
+// The page style kit: one stylesheet a page can lean on to look like YouCoded. A STARTING POINT:
+// a page's own <style> comes after and overrides anything, and scripted pieces step aside when
+// their class is unused (or `.yc-no-fade`). The page-builder skill targets these classes, so
+// keep this list and the classes in step:
+//   .yc-button [--primary | --secondary (default) | --ghost | --danger] [--sm]
+//   .yc-input  .yc-textarea  .yc-select        — bordered fields
+//   .yc-card  .yc-box (a box inside a card)  .yc-divider
+//   .yc-eyebrow  .yc-title  .yc-muted  .yc-faint
+//   .yc-row  .yc-stack  .yc-grid  .yc-page
+//   .yc-status [--info | --ok | --warning | --danger] [--dot]
+//   .yc-notice [--warning | --danger] [--slim] (__text __title __details __actions)
+//   .yc-loading [--inline]  .yc-screen-error
+//   .yc-switch (<button role="switch" aria-checked>)  .yc-search  .yc-filter [aria-pressed]
+//   .yc-fold (<details>)  .yc-section (folds at phone width)  .yc-chips  .yc-scroll
+// Every single-choice <select> opens in the app's menu (`.yc-menu`) while staying the real
+// control; an `<option data-yc-action>` is drawn below the tapered line.
 
 export const PAGE_KIT_CSS = `
 /* Values the app derives from theme tokens and a page does not receive as tokens, rebuilt from the
@@ -516,32 +489,15 @@ table.yc-table td { padding: 8px; border-bottom: 1px solid var(--edge-dim); }
 }
 `;
 
-/** Page → host: which edges of the page document hide more (`{ top, bottom }` booleans), so the
- *  host fades its frame with the app's one scroll fade (PageHost; scroll-mask.css
- *  `.scroll-mask-frame`). Posted by PAGE_KIT_JS only when an edge changes. */
+/** Page → host: `{ top, bottom }` booleans for which edges hide more; the host fades its frame. */
 export const PAGE_EDGES_MESSAGE = 'youcoded:edges';
 
-/** The kit's script, put into every page after the bootstrap (page-theme.ts
- *  prepareHostedDocument). Three jobs, in two parts: the dropdown (first part, below) opens every
- *  single-choice `<select>` in the `.yc-menu` list above instead of the browser's own list; the
- *  second part flips `.yc-switch`es and gives every scroller the scroll fade, the page document
- *  included (its own cost note is in place).
- *
- *  WHY the `<select>` stays on the page and only the OPEN list is replaced (rather than
- *  swapping the select for a button): page code keeps working untouched — it reads and sets
- *  `.value`, listens for `change`, and styles its selects by tag (`.fld select`) — and pages
- *  that redraw by comparing their new HTML with the page (the Home page's morph) would strip
- *  or reuse an extra button they never drew. The browser's list is stopped where it starts:
- *  the press on the select (mousedown, cancelled) and the keys that would open it.
- *
- *  Cost (performance rules 2, 6, 8): three listeners on `window` for the page's life, each
- *  returning at once unless a select or an open list is involved; scroll/resize listeners
- *  (passive) exist only while a list is open and redo the placement at most once a frame;
- *  the list is built on open from the select's options and removed on close.
- *
- *  Kept dependency-free ES5 in one string, like the bootstrap, because it runs in the page.
- *  No backticks in here, and dollar-brace only for the one message name: this is a template
- *  literal. */
+/**
+ * The kit's script, run after the bootstrap: the select menu, `.yc-switch`, and the scroll fade.
+ * The <select> stays on the page (page code reads it, and redraw morphs would strip an added
+ * button); only the open list is replaced. Three window listeners; scroll/resize only while open.
+ * Dependency-free ES5 in a template literal: no backticks, no other dollar-brace.
+ */
 export const PAGE_KIT_JS = `(function(){
   var open = null; // { sel, menu, list, items, active, ta, taAt, raf }
   var seq = 0;
