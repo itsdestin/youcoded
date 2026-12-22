@@ -799,13 +799,15 @@ export class EngineManager extends EventEmitter {
       const { asset, backend } = sel;
       let bootedBackend: EngineBackend = backend;
       let installed: InstalledEngine;
+      this.lastBootFailed = false;
       try {
         installed = await this.installAndVerify(asset, onProgress, opts.beforeReveal);
       } catch (bootErr) {
-        // One CPU retry when Vulkan won't start (no/old driver, headless). Never on a background update:
-        // that user has a working graphics engine, and CPU would silently become their saved choice.
+        // One CPU retry when Vulkan won't START (no/old driver, headless). A failed download, checksum or
+        // unpack rethrows: Try again resumes it. Never on a background update: that user has a working
+        // graphics engine, and CPU would silently become their saved choice.
         const cpuAsset = backend === 'vulkan' && !opts.auto ? pickAsset(process.platform, process.arch, 'cpu') : null;
-        if (!cpuAsset || bootErr instanceof EngineInstallDeferred) throw bootErr;
+        if (!cpuAsset || !this.lastBootFailed) throw bootErr;
         installed = await this.installAndVerify(cpuAsset, onProgress);
         bootedBackend = 'cpu';
       }
