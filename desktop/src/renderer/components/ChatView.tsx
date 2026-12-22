@@ -1213,9 +1213,10 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             <button
               onClick={jumpToNotify}
               data-notify-jump
-              className={`jump-to-notify panel-glass absolute left-1/2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-inset hover:bg-edge text-fg border ${state.latestNotify?.needsAnswer ? 'border-red-400/60' : 'border-blue-400/60'} rounded-full shadow-lg transition-colors z-10`}
+              data-tone={state.latestNotify?.needsAnswer ? 'red' : 'blue'}
+              className="jump-to-notify panel-glass absolute left-1/2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-inset hover:bg-edge text-fg border rounded-full shadow-lg transition-colors z-10"
             >
-              <span className={`w-2 h-2 rounded-full shrink-0 ${state.latestNotify?.needsAnswer ? 'bg-red-400' : 'bg-blue-400'}`} aria-hidden="true" />
+              <span className="notify-dot w-2 h-2 rounded-full shrink-0" aria-hidden="true" />
               Jump to notification
             </button>
           )}

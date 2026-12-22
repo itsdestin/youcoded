@@ -17,6 +17,12 @@
 [data-reduced-effects] .jump-to-notify { animation: none; }
 @media (prefers-reduced-motion: reduce) { .jump-to-notify { animation: none; } }
 
+/* The status colours, the session dots' own (SessionStrip). */
+.notify-dot { background-color: var(--color-blue-400); }
+.notify-dot[data-status='red'], .jump-to-notify[data-tone='red'] .notify-dot { background-color: var(--color-red-400); }
+.jump-to-notify { border-color: color-mix(in oklab, var(--color-blue-400) 60%, transparent); }
+.jump-to-notify[data-tone='red'] { border-color: color-mix(in oklab, var(--color-red-400) 60%, transparent); }
+
 /* "Notify user" (components/NotifyCard.tsx): a reply holding a NEW notification
    is outlined in the status blue with a soft glow, around the whole reply
    (Destin, 2026-10-26, deck notify-user-review N-1), and the notification itself

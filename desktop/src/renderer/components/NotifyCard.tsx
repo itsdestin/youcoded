@@ -87,7 +87,7 @@ function NotifyCardImpl({ tool }: { tool: ToolCallState }) {
     return () => ro.disconnect();
   }, [label, message]);
 
-  const dot = <span data-status={needsAnswer ? 'red' : 'blue'} className={`notify-dot w-2 h-2 rounded-full shrink-0 ${needsAnswer ? 'bg-red-400' : 'bg-blue-400'}`} aria-hidden="true" />;
+  const dot = <span data-status={needsAnswer ? 'red' : 'blue'} className="notify-dot w-2 h-2 rounded-full shrink-0" aria-hidden="true" />;
   const line = (
     <>
       {dot}
