@@ -133,7 +133,7 @@ export interface Decision {
   control: ChatControl;
 }
 /** Non-enumerable helpers for tests and the notice code (kept off the data so two decisions compare with plain equality). */
-export interface DecisionTools { isReady(id: string): boolean; isRemoved(device: string): boolean }
+export interface DecisionTools { isReady(id: string): boolean; isRemoved(device: string): boolean; /** was entry `a` written having seen entry `b` (directly or through others)? */ isAfter(a: string, b: string): boolean }
 
 type HostBody = ClaimBody | TakeoverBody;
 const HOST_KINDS = new Set(['claim', 'takeover']);
@@ -566,6 +566,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     minAppVersion: fm.length ? Math.max(...fm) : null, runtimeSessionId: bound ? (bound.body as BoundBody).runtimeSessionId : null, leftLive, control,
   };
   Object.defineProperty(out, 'isReady', { value: (id: string) => ready.has(id), enumerable: false });
+  Object.defineProperty(out, 'isAfter', { value: (a: string, b: string) => before(b, a), enumerable: false });
   Object.defineProperty(out, 'isRemoved', { value: (d: string) => roster.isRemoved(d), enumerable: false });
   return out as Decision & DecisionTools;
 }

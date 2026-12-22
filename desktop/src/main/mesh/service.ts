@@ -1262,6 +1262,7 @@ export class MeshService {
     if (r === 'evicted') throw new Error('evicted');
     return r;
   }
+  readonly #summarizedOpen = new Set<string>();
   /** The summary's `replyEndLines` for the copy `ver` (store/file-messages.ts finishedThroughOf). */
   private async finishedThrough(chat: string, ver: string, lines: number): Promise<number> {
     const local = await this.rep.localId(Buffer.from(ver, 'hex'));
@@ -1275,17 +1276,21 @@ export class MeshService {
     if (this.#stopped) { this.#summaryOwed.add(chat); return; }
     const ver = this.#feed?.versionOf(chat); if (!ver) return;
     const sum = await store.summary(await rep.localId(Buffer.from(ver, 'hex')));
-    if (sum.replyEnds === 0) return;
+    // WHY a summary that ended mid-reply is looked at again on any new line: a reply that finishes without the turn-time line does not raise the count until the next message, and the summary said "mid-reply" until then
+    const closing = this.#summarizedOpen.has(chat) && (await this.finishedThrough(chat, ver, sum.lines)) === sum.lines;
+    if (sum.replyEnds === 0 && !closing) return;
     // WHY this device's own count and not the latest summary's: the latest one may be the PREVIOUS host's (it counted that host's unfinished reply, which a takeover dropped); "once per finished reply" is about replies this host finished.
     // After a restart the count is unknown, so the first reply after it writes one summary (a repeat of the same facts, harmless).
-    if (sum.replyEnds <= (this.#summarizedReplies.get(chat) ?? 0)) return;
+    if (sum.replyEnds <= (this.#summarizedReplies.get(chat) ?? 0) && !closing) return;
     const dec = await hc.decision(chat); const last = dec.control.summary;
     this.#summarizedReplies.set(chat, sum.replyEnds);
     // WHY the first-message name as the last resort (review): a chat with no generated title shows its first message on the device that holds the file (session-browser), but "Untitled" everywhere else, because only the first summary carried that name and a chat whose first line was not there yet published none.
     // The name is read once per chat (from the file the feed follows, the same reader the local list uses) and kept; a chat that still has none is looked at again at the next finished reply only. A real title replaces it through the first two terms. The name is chat text: never logged.
     // WHY the app's own generated title first (2026-12-17): it is the name this device's list shows; see titleGenerated
     const title = this.#generatedTitles.get(chat) ?? sum.title ?? last?.title ?? await this.fallbackTitleOf(chat, sum.lines);
-    await ctl.summary(chat, { title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: await this.finishedThrough(chat, ver, sum.lines), model: sum.model });
+    const done = await this.finishedThrough(chat, ver, sum.lines);
+    if (done < sum.lines) this.#summarizedOpen.add(chat); else this.#summarizedOpen.delete(chat);
+    await ctl.summary(chat, { title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: done, model: sum.model });
   }
   /** The first-message name of a chat, as this device's own list shows it, remembered per chat once found. Null when the file has no usable first message yet. */
   private async fallbackTitleOf(chat: string, lines: number): Promise<string | null> {
@@ -1597,7 +1602,8 @@ export class MeshService {
     link.follow(GROUP_MOVE);
     const selfHex = toHex(this.id.deviceId);
     this.#mover = new ChatMover({
-      self: selfHex, link, isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), log: this.o.log,
+      // WHY `now` is the service's clock, like the timers: the long wait after a silent answer was counted on the wall clock while its steps ran on this one
+      self: selfHex, link, isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), now: () => this.now(), log: this.o.log,
       hostOf: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
       // WHY the session ends here when the target says yes, and not only when the control log arrives (H1): the old session must be gone whatever the window does next
@@ -1633,6 +1639,8 @@ export class MeshService {
         startHere: async (chat, prov, picked) => { if (picked) await this.#modelChoices.set(chat, picked); if (prov) { await this.#providers.set(chat, prov); this.#providerNoted.add(chat); } return this.startChatHere(chat); },
         leaseOf: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.hostEntry ?? null; },
         hasEntry: async (chat, entry) => (await this.hostChange.decision(chat)).isReady(entry),
+        builtAfter: async (chat, entry, than) => (await this.hostChange.decision(chat)).isAfter(entry, than),
+        handedAway: async (chat) => { if (!this.#handOver?.handedTo(chat)) return false; const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === selfHex; },
         hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
         // WHY the feed is poked first: whatever the running session wrote to the chat's file must be in the store before the final transcript is named (see FinalCopy)
         finalOf: async (chat) => this.finalTranscriptOf(chat),
@@ -1655,7 +1663,7 @@ export class MeshService {
     this.#handOver = new HandOver({
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
       hold: (chat, to) => this.#mover?.holdSends(chat, 30_000, (this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? undefined), 'handover'), release: (chat) => this.#mover?.releaseHold(chat, 'handover'),
-      initiated: (chat) => this.#initiated.has(chat), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
+      initiated: (chat) => this.#initiated.has(chat), moving: (chat) => this.#mover?.moving(chat) ?? false, setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       moved: async (chat) => { this.#leaving.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),

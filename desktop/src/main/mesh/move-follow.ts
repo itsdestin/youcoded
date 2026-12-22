@@ -27,6 +27,8 @@ export interface HandOverDeps {
   /** `endedSessionId`: the old tab this device just ended (so the window can carry its typed text to the new tab). */
   openWatch(chat: string, windowId: number | null, endedSessionId?: string): Promise<boolean>;
   /** Chats this device's own window is moving away itself right now. */
+  /** This device is moving the chat itself and has no answer yet. */
+  moving?(chat: string): boolean;
   initiated(chat: string): boolean;
   /** The move is done: the chat no longer runs here (its per-chat facts on this device go). */
   moved?(chat: string): Promise<void>;
@@ -86,6 +88,8 @@ export class HandOver {
 
   /** Steps 2 to 5 for one written note. True when the session is gone (or never was) and the hold was let go; false when it could not be ended: the hold is KEPT and the caller tries again. */
   private async finish(chat: string, to: string): Promise<boolean> {
+    // WHY nothing is ended while this device's own move of the chat is unanswered: if it does not start over there, this device takes it back with its session intact (move-chat.ts)
+    if (this.#d.moving?.(chat)) return false;
     const app = this.#d.app();
     // WHY the hold comes first, even before looking for a session: a session may be about to appear (a start in flight), and nothing new may reach it once the move is known
     this.#d.hold(chat, to);

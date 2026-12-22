@@ -133,6 +133,17 @@ describe('the holder seals its head; the taker waits for it', () => {
     expect(s.replyEndLines).toBeLessThan(s.lines);
   }, 120_000);
 
+  it('a reply that finishes with no turn-time line after it still clears "finished up to here" (the summary does not stay mid-reply)', async () => {
+    const summaryOf = async (d: Dev) => (await (d.svc as unknown as { hostChange: { decision: (c: string) => Promise<{ control: { summary: { lines: number; replyEndLines: number } | null } }> } }).hostChange.decision(CHAT)).control.summary;
+    const { A, B } = await two([...done(1)]);
+    // a reply with no turn-time line, confirmed by the next question, which is then what the summary ends on
+    const [q2, r2] = done(2); fs.appendFileSync(fileOf(A), Buffer.concat([q2, r2])); await A.svc.chatFeedPoke();
+    const [q3, r3] = done(3); fs.appendFileSync(fileOf(A), q3); await A.svc.chatFeedPoke();
+    await W.until(async () => { const s = await summaryOf(B); return !!s && s.replyEndLines < s.lines; }, 'the summary ends on an open question', 60_000);
+    fs.appendFileSync(fileOf(A), r3); await A.svc.chatFeedPoke();
+    await W.until(async () => { const s = await summaryOf(B); return s?.lines === s?.replyEndLines && s?.lines === 7; }, 'the summary says finished', 30_000);
+  }, 120_000);
+
   it('the app leaves a note of each chat\'s main version beside the store for the audit, and it matches the chat list', async () => {
     const { A } = await two([...done(1)]);
     const f = path.join(A.dir, 'mesh', 'main-versions.json');
