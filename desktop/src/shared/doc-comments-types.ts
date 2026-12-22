@@ -108,7 +108,7 @@ export interface PendingMutationRequest {
   /** Project-relative (or fallback-absolute) path, exactly as
    *  `PersistedComment.path` carries it elsewhere (§1.1) — never the
    *  resolved absolute path, so the main-process applier's own containment
-   *  check (doc-comments-dispatch.ts's `resolveDocxTarget`/`resolveXlsxTarget`)
+   *  check (doc-comments-dispatch.ts's `resolveTarget`)
    *  runs on the SAME kind of input every other caller gives it. */
   path: string;
   /** The MCP script's own trusted, spawn-time project root

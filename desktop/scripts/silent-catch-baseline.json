@@ -320,8 +320,7 @@
   },
   "main/doc-comments/write-pipeline.ts": {
     "isFileOpenElsewhere": 1,
-    "writeFileMutation": 2,
-    "atomicReplace": 2
+    "writeFileMutation": 2
   },
   "main/download-stream.ts": {
     "fetchToFile": 1
