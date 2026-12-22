@@ -36,8 +36,9 @@ export function switchGroup(on: readonly ToolGroupId[], id: ToolGroupId, value: 
 }
 
 export default function AssistantStylesSection() {
-  // Whether this screen belongs to the computer the files are on (a paired phone or browser does not).
-  const canManage = getCapabilities().mediaOwner;
+  // Whether this screen belongs to the device the files are on (a paired phone or browser does not). Not
+  // mediaOwner: that is also false on an iPhone running its own app.
+  const canManage = getCapabilities().projectWrites;
   const [list, setList] = useState<AssistantsList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<AssistantDraft | null>(null);
@@ -68,7 +69,7 @@ export default function AssistantStylesSection() {
   return (
     <section className="space-y-4">
       <p className="-mt-2 text-2xs text-fg-dim leading-relaxed">
-        Give an assistant its own instructions, tools and model, then pick it when you start a chat.
+        Give an assistant its own instructions, tools and model, then pick it when you start a chat. Claude Code chats don’t use these.
         {!canManage && ' Add or change them on your computer.'}
       </p>
       {loadError && <ErrorState variant="inline" message={`Couldn't refresh: ${loadError}`} onRetry={() => void load()} />}
@@ -228,7 +229,7 @@ function AssistantForm({ start, askDelete, onClose, onChanged }: { start: Assist
               <Button variant="danger" size="md" onClick={() => void remove()} disabled={busy}>{busy ? 'Deleting…' : 'Delete'}</Button>
             </div>
           )}>
-          <p className="text-xs text-fg-2">“{start.name}” moves to the trash. Chats that used it carry on as Assistant, with all its tools.</p>
+          <p className="text-xs text-fg-2">“{start.name}” moves to the trash. Chats that used it carry on as the built-in Assistant, which has every tool.</p>
           {deleteError && <ErrorState variant="inline" message={`Couldn't delete: ${deleteError}`} onRetry={() => void remove()} />}
         </Dialog>
       )}

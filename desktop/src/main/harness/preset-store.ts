@@ -17,6 +17,8 @@ const MAX_FILE_BYTES = 200_000;
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Listed in every saved file and never switchable: they read nothing and change nothing on their own. */
 const ALWAYS_ON = ['TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink'];
+/** File names Windows keeps for itself: writing `con.json` there fails. */
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com\d|lpt\d)$/;
 
 export function isCustomAssistantId(id: unknown): id is string {
   return typeof id === 'string' && ID_PATTERN.test(id) && !RESERVED_ASSISTANT_IDS.includes(id);
@@ -109,7 +111,8 @@ export class AssistantStore {
       if (!st.isFile()) return { status: 'unreadable', error: 'This is not a plain file.' };
       if (st.size > MAX_FILE_BYTES) return { status: 'unreadable', error: 'The file is too large.' };
       let raw: unknown;
-      try { raw = JSON.parse(await fs.promises.readFile(file, 'utf8')); }
+      // Windows editors may start a hand-written file with a byte-order mark, which JSON.parse refuses.
+      try { raw = JSON.parse((await fs.promises.readFile(file, 'utf8')).replace(/^\uFEFF/, '')); }
       catch (e) { if (e instanceof SyntaxError) return { status: 'unreadable', error: 'The file is not valid JSON.' }; throw e; }
       const read = readAssistantManifest(id, raw);
       return 'manifest' in read ? { status: 'ok', manifest: read.manifest } : { status: 'unreadable', error: read.error };
@@ -168,7 +171,8 @@ export class AssistantStore {
 
   private async freeId(name: string): Promise<string> {
     // A name in another alphabet leaves nothing to build a file name from.
-    const base = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'my-assistant';
+    const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'my-assistant';
+    const base = WINDOWS_DEVICE.test(slug) ? `${slug}-assistant` : slug;
     for (let n = 1; ; n++) {
       const id = n === 1 ? base : `${base}-${n}`;
       // Any existing file keeps its id, including a damaged one the person may want to repair.
@@ -176,11 +180,20 @@ export class AssistantStore {
     }
   }
 
+  private markOf(id: string): string { return path.join(this.dir, `${id}.deleted`); }
+
+  /** Deleted on THIS device. A file that is merely absent may be a chat that synced from another computer. */
+  async wasDeleted(id: string): Promise<boolean> {
+    try { await fs.promises.access(this.markOf(id)); return true; }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false; throw e; }
+  }
+
   /** `trash` is the system trash, so a delete can be undone. */
   async remove(id: string, trash: (file: string) => Promise<void>): Promise<AssistantRemoveResult> {
     if (!isCustomAssistantId(id)) return { ok: false, error: 'That assistant cannot be deleted.' };
     if ((await this.read(id)).status === 'missing') return { ok: true };
     try {
+      await fs.promises.writeFile(this.markOf(id), '');
       await trash(this.fileOf(id));
       return { ok: true };
     } catch (e) {

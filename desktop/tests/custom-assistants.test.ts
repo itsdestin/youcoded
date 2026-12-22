@@ -12,7 +12,8 @@ import { AssistantStore, builtinAssistants, readAssistantManifest } from '../src
 import { presetFromAssistant } from '../src/main/harness/preset-registry';
 import { resolveSpecialist } from '../src/main/harness/specialists/registry';
 import { HarnessSession } from '../src/main/harness/harness-session';
-import { ALL_TOOL_GROUPS, type AssistantDraft } from '../src/shared/assistant-types';
+import { ALL_TOOL_GROUPS, TOOL_GROUPS, type AssistantDraft } from '../src/shared/assistant-types';
+import { CONDITIONAL_TOOL_NAMES, NATIVE_TOOL_NAMES } from '../src/shared/harness-manifest';
 import { copyOf, switchGroup } from '../src/renderer/components/AssistantStylesSection';
 import { finishChunk, stream, textChunks, toolCallChunk } from './helpers/scripted-model';
 import { makeOpts } from './helpers/harness-fakes';
@@ -235,6 +236,43 @@ describe('a chat with your own assistant', () => {
     await expect(host.create({ sessionId: 's1', cwd, binding, presetId: 'never-was' })).rejects.toThrow(/was deleted/);
     writeFile('bad.json', '{');
     await expect(host.create({ sessionId: 's2', cwd, binding, presetId: 'bad' })).rejects.toThrow(/couldn't be used/);
+  });
+});
+
+describe('a chat opened where its assistant never was', () => {
+  it('keeps what it started with: only deleting it here makes it Assistant', async () => {
+    await assistants.save(draft());
+    const first = makeHost(watchedModel(fresh(), []));
+    await first.create({ sessionId: 's1', cwd, binding, presetId: 'careful-helper' });
+    await first.send('s1', 'hi');
+    await first.destroyAll();
+    // As on a second computer: the chat synced, the assistant's file did not.
+    fs.rmSync(fileOf('careful-helper'));
+    const seen = fresh();
+    const second = makeHost(watchedModel(seen, []));
+    expect(await second.resume('s1', cwd)).toBe(true);
+    await second.send('s1', 'again');
+    await expect.poll(() => seen.tools.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(second.getHarnessName('s1')).toBe('Careful helper');
+    expect(seen.tools[0]).not.toContain('Bash');
+    expect(seen.system[0]).toContain('French');
+  });
+});
+
+describe('every tool has a switch or is harmless', () => {
+  it('a new tool must be put in a group, or named here', () => {
+    const grouped = new Set(TOOL_GROUPS.flatMap((g) => g.tools));
+    const harmless = ['TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink', 'Skill', 'Task', 'ModelSearch', 'NotifyUser'];
+    const loose = [...NATIVE_TOOL_NAMES, ...CONDITIONAL_TOOL_NAMES].filter((n) => !grouped.has(n) && !harmless.includes(n));
+    expect(loose).toEqual([]);
+  });
+});
+
+describe('names that do not make good file names', () => {
+  it('avoids the ones Windows keeps, and reads a file saved with a byte-order mark', async () => {
+    expect(await assistants.save(draft({ name: 'Con' }))).toEqual({ ok: true, id: 'con-assistant' });
+    writeFile('notepad.json', `\uFEFF${JSON.stringify({ name: 'Notepad', systemPrompt: 'x' })}`);
+    expect((await assistants.read('notepad')).status).toBe('ok');
   });
 });
 

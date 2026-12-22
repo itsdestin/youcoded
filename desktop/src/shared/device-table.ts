@@ -120,6 +120,12 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['pages:plaid', 'pages:run-program', 'pages:stop-programs'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell is a guess: nobody has tried a program-running page on a phone.' },
 
+  // ── Your own assistants ────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'own-assistants', name: 'Make, change and delete your own assistants', group: 'Setup and settings',
+    channels: ['assistants:save', 'assistants:remove'], apis: [], capability: 'projectWrites',
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'The files live on the computer or phone that made them; a paired phone or browser lists and picks them only. Not tried on a phone.' },
+
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'voice-typing', name: 'Speak your message (voice typing)', group: 'Voice',
     channels: ['voice:status', 'voice:download', 'voice:start', 'voice:stop', 'voice:cancel', 'voice:mic-access', 'voice:audio'], apis: ['voice'],

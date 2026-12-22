@@ -389,13 +389,13 @@ export class NativeSessionHost extends EventEmitter {
       : `That assistant's file couldn't be used. ${found.error}`);
   }
 
-  /** A deleted assistant's chat resumes as Assistant. Otherwise it keeps what it started with, so an edit (or a
-   *  damaged file) changes nothing about an existing chat. */
+  /** An assistant deleted here resumes as Assistant. Otherwise the chat keeps what it started with, so an edit, a
+   *  damaged file or opening it on another computer (which has no such file) never hands it switched-off tools. */
   private async resumedPreset(header: NativeSessionHeader): Promise<ResolvedPreset> {
     const id = header.harnessId;
     if (!this.assistants || !isCustomAssistantId(id)) return resolvePreset(id);
     const found = await this.assistants.read(id);
-    if (found.status === 'missing') return resolvePreset('assistant');
+    if (found.status === 'missing' && await this.assistants.wasDeleted(id)) return resolvePreset('assistant');
     // The header is disk data too (and may arrive by sync), so it goes through the same reader.
     const saved = header.assistant ? readAssistantManifest(id, header.assistant) : undefined;
     if (saved && 'manifest' in saved) return presetFromAssistant(saved.manifest);
