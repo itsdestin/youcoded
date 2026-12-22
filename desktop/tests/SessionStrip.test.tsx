@@ -793,16 +793,16 @@ describe('sessions in other windows', () => {
     };
   });
 
-  function sess(id: string, name: string) {
-    return { id, name, cwd: '/home/d/projects/thing', status: 'active', permissionMode: 'normal' } as any;
+  function sess(id: string, name: string, extra: object = {}) {
+    return { id, name, cwd: '/home/d/projects/thing', status: 'active', permissionMode: 'normal', ...extra } as any;
   }
 
-  function mount(statuses: Array<[string, SessionStatusColor]> = []) {
+  function mount(statuses: Array<[string, SessionStatusColor]> = [], extra: object = {}) {
     const onCloseSession = vi.fn();
     const view = render(
       <ArtifactProvider value={{ state: {} as any, dispatch: vi.fn() } as any}>
         <SessionStrip
-          sessions={[sess('local', 'my session')]}
+          sessions={[sess('local', 'my session', extra)]}
           activeSessionId="local"
           onSelectSession={vi.fn()}
           onCreateSession={vi.fn()}
@@ -814,8 +814,8 @@ describe('sessions in other windows', () => {
           windowDirectory={{
             leaderWindowId: MY_WINDOW,
             windows: [
-              { window: { id: MY_WINDOW, label: 'window 1', createdAt: 0 }, sessions: [sess('local', 'my session')] },
-              { window: { id: PEER_WINDOW, label: 'window 2', createdAt: 0 }, sessions: [sess('theirs', 'their session')] },
+              { window: { id: MY_WINDOW, label: 'window 1', createdAt: 0 }, sessions: [sess('local', 'my session', extra)] },
+              { window: { id: PEER_WINDOW, label: 'window 2', createdAt: 0 }, sessions: [sess('theirs', 'their session', extra)] },
             ],
           } as any}
         />
@@ -872,6 +872,18 @@ describe('sessions in other windows', () => {
     it('shows Inactive when nothing knows the peer session\'s status', () => {
       const { peerList } = mount();
       expect(within(peerList).getByText('Idle')).toBeTruthy();
+    });
+
+    it('both lists say the same things about a session: name, danger, folder, model, status', () => {
+      const { peerList, localList } = mount([], { permissionMode: 'bypass', provider: 'claude', model: 'sonnet' });
+      for (const list of [localList, peerList]) {
+        expect(within(list).getByText(list === localList ? 'my session' : 'their session')).toBeTruthy();
+        expect(within(list).getByText('Danger')).toBeTruthy();
+        expect(within(list).getByText('thing')).toBeTruthy();
+        expect(within(list).getByText(/sonnet/i)).toBeTruthy();
+        expect(within(list).getByText('Idle')).toBeTruthy();
+      }
+      expect(within(peerList).getByText('window 2')).toBeTruthy();
     });
 
     it('ignores a foreign drag over this window\'s list', () => {

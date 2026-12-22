@@ -3,7 +3,7 @@ import WallpaperBackdrop from './WallpaperBackdrop';
 import { createPortal } from 'react-dom';
 import { markPointerSwitch } from '../hooks/use-focus-composer-after-switch';
 import { noteSwitchIntent, type SwitchCause } from '../state/switch-marks';
-import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
+import { SessionStatusColor } from './StatusDot';
 import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
 import { CARD_LEVEL_1 } from './ui/cardLevels';
 import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener, setPhoneMenuOpen } from './header/phone-screen-menu';
@@ -20,20 +20,15 @@ import { pillLabelStyle } from './header/pill-label-style';
 import { pillMetrics, NAME_FONT, type PillMetrics } from './header/pill-metrics';
 import { sessionRuntimeLabel } from './header/session-runtime-label';
 import { pillSurfaceClass } from './header/control-states';
-import { ProviderIcon } from './ProviderIcon';
 import { nextSlotId, clampFloatLeft, layoutRects, reorderIndices, neighbourOffsets, mapToSettled, DRAG_TUNE, type PillRect } from './header/drag-order';
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
 import { useScrollFade } from '../hooks/useScrollFade';
-import { useClockText } from '../hooks/useSecondsTick';
 import { useArtifactDispatch } from '../state/ArtifactContext';
 import { useTheme } from '../state/theme-context';
 import { isTypingTarget } from '../utils/is-typing-target';
 import { useTagRegistry } from '../hooks/useTagRegistry';
 import { useSessionMetaView } from '../state/session-meta-view';
-import { PinIcon } from './tags/PinIcon';
-import { NotePageGlyph } from './tags/glyphs';
-import { TagChip, TagStack } from './tags/TagChip';
 import type { TagRecord } from '../../shared/tags';
 import {
   chooseTearOffModel, dragCarriesSession, readSessionDrag, writeSessionDrag,
@@ -48,6 +43,8 @@ import { NewSessionFields, useNewSessionForm } from './NewSessionForm';
 import { gateAgyNotice, type StartAnswer } from '../state/agy-notice';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { PhoneSessionCard, PhoneCardGroup, PhoneSessionDetails, type PhoneCardActions } from './header/phone-session-card';
+import { SessionDot, DragGrip, SessionName, StatusPill, GLOW_SHADOW, type SessionEntry } from './header/session-marks';
+import { SessionRowBody, RowCloseButton } from './header/session-menu-row';
 
 // Stable empty map for the non-dragging render, so a new Map is not allocated
 // on every frame the strip re-renders.
@@ -130,28 +127,6 @@ const VEIL_PX = 1;
 const FLOW_GAP_PX = PILL_GAP;
 
 
-interface SessionEntry {
-  id: string;
-  name: string;
-  cwd: string;
-  permissionMode: string;
-  // Which runtime backend this session runs — 'claude' (default), 'native' or
-  // 'shell'. With harnessId and model, drives the "Claude Code · Sonnet" /
-  // "YouCoded Coder · DeepSeek R1" / "Terminal · fish" line under the name in
-  // the All Sessions menu (session-runtime-label.ts). Nothing on the pill itself.
-  provider?: string;
-  // Resolved native preset id ('assistant' | 'coder', post legacy-mapping).
-  // Absent for Claude sessions.
-  harnessId?: string;
-  // Model id the session runs on — a Claude alias or a native model id.
-  model?: string;
-  // provider='shell' only — the shell that was spawned ('fish'), which the
-  // All Sessions menu shows where a model would otherwise go.
-  shellName?: string;
-  // Last message from either side (SessionInfo.lastMessageAt): the idle pill's "Idle · 10m".
-  lastMessageAt?: number;
-}
-
 interface Props {
   sessions: SessionEntry[];
   activeSessionId: string | null;
@@ -193,158 +168,6 @@ interface Props {
   drawerFooter?: React.ReactNode;
 }
 
-/* Status dot colors. WHY data-status on the dot: float chrome swaps each colour
-   for one tuned to the wallpaper behind it (styles/float-chrome.css). */
-const DOT_BG: Record<SessionStatusColor, string> = {
-  green: 'bg-green-400',
-  red: 'bg-red-400',
-  // Amber is the "needs attention" convention; bg-amber-400 (#fbbf24) reads as
-  // the same status on every surface that draws this strip (the buddy's too).
-  amber: 'bg-amber-400',
-  blue: 'bg-blue-400',
-  gray: 'bg-gray-500',
-};
-
-const GLOW_SHADOW: Record<SessionStatusColor, string> = {
-  green: '0 0 6px rgba(76,175,80,0.35)',
-  red: '0 0 6px rgba(221,68,68,0.35)',
-  amber: '0 0 6px rgba(245,166,35,0.35)',
-  blue: '0 0 6px rgba(96,165,250,0.35)',
-  gray: 'none',
-};
-
-// WHY: `INDICATOR_COLOR` was the pre-tailwind status-dot palette. The strip
-// switched to theme-driven classes; the object was left behind. Removed in the
-// 2026-08-06 unused-code sweep.
-
-function SessionDot({ color, isActive }: { color: SessionStatusColor; isActive: boolean }) {
-  const breathing = color !== 'gray';
-  return (
-    <span className="relative inline-flex items-center justify-center w-2.5 h-2.5 shrink-0">
-      <span
-        data-status={color} className={`session-dot relative w-2 h-2 rounded-full ${DOT_BG[color]}`}
-        // Perf: steps(8) instead of ease-in-out. This dot breathes whenever the
-        // session isn't gray — i.e. for every non-idle session, in the
-        // always-visible header — and on a 180Hz panel a smoothly-animating
-        // element costs ~29% of one CPU core (Chromium presents a frame per
-        // refresh; measured 2026-07-30, cost is per-frame not per-element).
-        // steps(8) = 8 opacity changes/sec: measured 3x cheaper, and visually
-        // indistinguishable on an 8px dot. See the .animate-pulse comment in
-        // globals.css + docs/archive/investigations/2026-07-30-idle-cpu-burn.md
-        style={breathing ? { animation: 'breathe 2s steps(8) infinite' } : { opacity: isActive ? 1 : 0.5 }}
-      />
-    </span>
-  );
-}
-
-/* ── Status pill ─────────────────────────────────────────── */
-
-// P-8 (2026-08-28): the menu used to show the bare dot and nothing else, so the
-// colour was the whole message and you had to remember what amber meant. The
-// pill says it in words. Background and border are the dot's own colour at low
-// strength; the WORD is the theme's text colour, because the dot palette is
-// fixed (bg-green-400 and friends) and a green word on a pale theme measured
-// well under a readable contrast.
-const STATUS_PILL: Record<SessionStatusColor, string> = {
-  green: 'bg-green-400/15 border-green-400/30',
-  red: 'bg-red-400/15 border-red-400/30',
-  amber: 'bg-amber-400/15 border-amber-400/30',
-  blue: 'bg-blue-400/15 border-blue-400/30',
-  gray: 'bg-gray-500/15 border-gray-500/30',
-};
-
-function StatusPill({ color, isActive, lastMessageAt }: { color: SessionStatusColor; isActive: boolean; lastMessageAt?: number }) {
-  // Only the idle pill shows an age.
-  const showAge = color === 'gray' && lastMessageAt != null;
-  const age = useClockText(showAge, (now) => (showAge ? formatIdleAge(now - lastMessageAt!) : ''));
-  const text = showAge ? `${age} ${STATUS_LABEL[color]}` : STATUS_LABEL[color];
-  return (
-    <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
-      <SessionDot color={color} isActive={isActive} />
-      {text}
-    </span>
-  );
-}
-
-/** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Days all the way past a week.
- *  WHY at least 1m (Destin, 2026-12-21: "just show 1m immediately? no bare idle or 0m"). */
-function formatIdleAge(ms: number): string {
-  const mins = Math.max(1, Math.floor(ms / 60000));
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
-}
-
-/* ── Project folder mark ─────────────────────────────────── */
-
-function FolderMark({ className = '' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M3 7.5A1.5 1.5 0 014.5 6h4l2 2.5h7A1.5 1.5 0 0119 10v7a1.5 1.5 0 01-1.5 1.5h-13A1.5 1.5 0 013 17V7.5z" />
-    </svg>
-  );
-}
-
-/* ── Tag marks (a named chip per tag, plus a page when there is a note) ── */
-
-// The tags a session carries, as the same named chips the tag picker and the
-// Resume Browser card use — spelled out, not colour-coded dots (Destin, P-8
-// review 2, 2026-08-28: "tags should not be dots, but full chips with spelled
-// names"). Pinned (the Priority flag) is not a tag: it shows as PinMark by the
-// status pill.
-
-/** The pin beside a pinned session's status pill (pick-menus-4#PM4-3: "by the status,
- *  but use the pinned icon from the pinned pill"). Pinned = the stored `priority` flag. */
-function PinMark({ sessionId }: { sessionId: string }) {
-  // Display-only: the shared copy, not an editing hook per row (see state/session-meta-view.ts).
-  const meta = useSessionMetaView(sessionId);
-  if (!meta.flags.priority) return null;
-  return <Tooltip text="Pinned to top"><span className="shrink-0 flex items-center"><PinIcon className="w-3 h-3 text-fg-2" /></span></Tooltip>;
-}
-
-function SessionTagMarks({ sessionId, byId }: { sessionId: string; byId: Map<string, TagRecord> }) {
-  // WHY the shared view (hitch audit 2026-11-27): an editing hook per row re-asked the backend on EVERY open, twice per
-  // row (with PinMark), and each late answer re-rendered its row mid-animation. The shared copy is fetched once per
-  // session and kept, so a reopen draws the chips on its first frame.
-  const meta = useSessionMetaView(sessionId);
-  const applied = [...meta.tags].map((id) => byId.get(id)).filter((t): t is TagRecord => !!t);
-  // Pinned is not a tag any more (pick-menus-2#PM2-3): PinMark shows it by the status.
-  if (applied.length === 0 && !meta.note) return null;
-  return (
-    <span className="shrink-0 flex items-center gap-1">
-      {/* Three or more tags fold into one stacked-icons button that rolls out on hover
-          (pick-menus-6#PM6-1), so a row never pushes the status pill off its line. */}
-      {applied.length >= 3
-        ? <TagStack tags={applied} />
-        : applied.map((t) => <TagChip key={t.id} tag={t} />)}
-      {meta.note && (
-        <Tooltip text="This session has a note">
-        <span className="flex items-center">
-          <NotePageGlyph className="w-3 h-3 text-fg-faint" />
-        </span>
-        </Tooltip>
-      )}
-    </span>
-  );
-}
-
-/* ── Drag grip icon (6-dot braille pattern) ──────────────── */
-
-function DragGrip() {
-  return (
-    <svg className="w-3 h-3 text-fg-faint" viewBox="0 0 12 16" fill="currentColor">
-      <circle cx="3.5" cy="2" r="1.2" />
-      <circle cx="8.5" cy="2" r="1.2" />
-      <circle cx="3.5" cy="8" r="1.2" />
-      <circle cx="8.5" cy="8" r="1.2" />
-      <circle cx="3.5" cy="14" r="1.2" />
-      <circle cx="8.5" cy="14" r="1.2" />
-    </svg>
-  );
-}
-
 /* ── Adaptive session name — shrinks font / adds lines to fit ── */
 
 // P-8 (2026-08-28): one line, cut with an ellipsis, full name on hover.
@@ -376,16 +199,6 @@ const ActivePhoneCard = React.memo(function ActivePhoneCard({ s, color, current,
   return <PhoneSessionCard model={model} actions={actions} />;
 });
 
-function SessionName({ name }: { name: string }) {
-  return (
-    <Tooltip text={name}>
-    <span className="block truncate leading-snug text-sm-tight">
-      {name}
-    </span>
-    </Tooltip>
-  );
-}
-
 // A 1x1 transparent canvas for setDragImage: the compositor then carries
 // nothing visible and the strip draws the pill in hand itself (see
 // handleDragStart). Made once; a canvas needs no place in the document.
@@ -401,8 +214,6 @@ function blankDragImage(): HTMLCanvasElement {
 
 /* ── Main component ──────────────────────────────────────── */
 
-// WHY: the close "x" takes no room until its row is hovered, then widens in and the row slides over (Destin, 2026-10-30: a reserved empty gap read as a ragged edge); touch screens can't hover, so there it always shows, like ProjectSwitcher's remove button.
-const CLOSE_X_CLASS = 'shrink-0 h-5 w-0 opacity-0 overflow-hidden flex items-center justify-center rounded-sm text-fg-faint hover:text-red-400 hover:bg-inset transition-[width,opacity] duration-150 motion-reduce:transition-none group-hover/row:w-5 group-hover/row:opacity-100 group-focus-within/row:w-5 group-focus-within/row:opacity-100 pointer-coarse:w-5 pointer-coarse:opacity-100';
 export default function SessionStrip({
   sessions: sourceSessions, activeSessionId, onSelectSession: selectSession,
   onCreateSession, onCloseSession, sessionStatuses,
@@ -2595,19 +2406,12 @@ export default function SessionStrip({
                       // heading is mx-3, so rows start and end 12px in, the same on both sides.
                       className={`flex-1 text-left ${phone ? 'px-3' : 'pl-1 pr-1.5'} py-1.5 flex items-center min-w-0 cursor-pointer`}
                     >
-                      {/* P-8 (2026-08-28): name and project start at the SAME left
-                          edge, one under the other; what used to be a bare dot at
-                          the left is now the named status pill at the right of the
-                          name, with the session's tag marks under it. */}
-                      <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                        <span className="flex items-center gap-2 min-w-0">
-                          {/* The pencil sits with the name, not at the row's
-                              right edge (deck session-switcher-rename, SR-3:
-                              "pencil only"). Same icon and same meaning as the
-                              saved-conversation list, minus its dotted
-                              underline — here the name itself must stay a
-                              switch-to-this-session target, which is the whole
-                              reason the underline treatment was not chosen. */}
+                      <SessionRowBody
+                        session={s} color={color} isActive={s.id === activeSessionId} tagsById={tagsById}
+                        folderClassName={phone ? 'min-w-[4.5rem]' : ''} runtimeMaxWidth="max-w-[55%]"
+                        name={
+                          // The pencil sits with the name, not at the row's right edge: the name stays a
+                          // switch-to-this-session target.
                           <span className="flex-1 min-w-0 flex items-center gap-1.5">
                             <span className="min-w-0 truncate"><SessionName name={s.name} /></span>
                             {namingApi() && (
@@ -2629,70 +2433,14 @@ export default function SessionStrip({
                               </button>
                             )}
                           </span>
-                          {s.permissionMode === 'bypass' && ( // WHY a normal-case pill, not ALL-CAPS text: guide, status labels are pills.
-                            <span className="shrink-0 inline-flex items-center px-1.5 py-px rounded-full border text-4xs leading-none font-medium text-fg-2 bg-red-400/15 border-red-400/30">
-                              Danger
-                            </span>
-                          )}
-                          <PinMark sessionId={s.id} />
-                          {/* WHY the worded status stays on phones too (record deck R-2, 2026-11-14): Destin
-                              rejected the dot ("dont like the status light changes"). */}
-                          <StatusPill color={color} isActive={s.id === activeSessionId} lastMessageAt={s.lastMessageAt} />
-                        </span>
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span className={`flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted ${phone ? 'min-w-[4.5rem]' : ''}`}>
-                            <FolderMark className="w-3 h-3 shrink-0 text-fg-faint" />
-                            <span className="truncate">{s.cwd.replace(/\\/g, '/').split('/').pop()}</span>
-                          </span>
-                          {/* What runs this session, and on what — "Claude Code ·
-                              Sonnet", "YouCoded Coder · DeepSeek R1" — with the
-                              brand mark the status bar's model chip uses. This
-                              replaced the pill's "YouCoded · Coder" badge on
-                              2026-09-02 (Destin: it "still cause[d] a bit of
-                              visual jank"); the row is read at rest and has the
-                              room. The mark carries the brand colour; the text
-                              stays muted like the folder beside it, so the row's
-                              second line reads as one line of metadata. Capped
-                              so a long local model name never pushes the folder
-                              out. */}
-                          {(() => {
-                            const rt = sessionRuntimeLabel(s);
-                            return (
-                              <Tooltip text={rt.text}>
-                              <span
-                                className="shrink-0 min-w-0 max-w-[55%] flex items-center gap-1 text-3xs text-fg-muted"
-                              >
-                                {rt.icon && (
-                                  <span className="shrink-0 flex items-center" style={{ color: rt.color }}>
-                                    <ProviderIcon icon={rt.icon} size={10} />
-                                  </span>
-                                )}
-                                {/* WHY the model alone at every width (record deck R-2, 2026-11-14): Destin, "the
-                                    reduction to just showing the model (dropping claude code/youcoded coder etc)
-                                    should happen on desktop too". The brand mark beside it still names the
-                                    assistant, and the hover text below keeps the full wording. */}
-                                <span className="truncate">{rt.text.split(' · ').pop()}</span>
-                              </span>
-                              </Tooltip>
-                            );
-                          })()}
-                          <SessionTagMarks sessionId={s.id} byId={tagsById} />
-                        </span>
-                      </span>
+                        }
+                      />
                     </div>
-                    <Tooltip text="Close session">
-                    <button
-                      // Close the dropdown so the CloseSessionPrompt (L2 popup)
-                      // isn't competing with the still-open session menu above it.
+                    <RowCloseButton
+                      // Close the dropdown so the CloseSessionPrompt isn't competing with it.
                       onClick={(e) => { e.stopPropagation(); if (!suppressClick.current) { setMenuOpen(false); onCloseSession(s.id, s.name); } }}
                       onPointerDown={(e) => e.stopPropagation()}
-                      className={CLOSE_X_CLASS}
-                    >
-                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                    </button>
-                    </Tooltip>
+                    />
                   </div>
                 );
               }))}
@@ -2771,62 +2519,24 @@ export default function SessionStrip({
                             }}
                             className="flex-1 text-left pl-1 pr-1.5 py-1.5 flex items-center min-w-0"
                           >
-                            <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                              <span className="flex items-center gap-2 min-w-0">
-                                <span className="flex-1 min-w-0"><SessionName name={s.name} /></span>
-                                {s.permissionMode === 'bypass' && ( // WHY a normal-case pill, not ALL-CAPS text: guide, status labels are pills.
-                                  <span className="shrink-0 inline-flex items-center px-1.5 py-px rounded-full border text-4xs leading-none font-medium text-fg-2 bg-red-400/15 border-red-400/30">
-                                    Danger
-                                  </span>
-                                )}
-                                <PinMark sessionId={s.id} />
-                                <StatusPill color={color} isActive={false} lastMessageAt={s.lastMessageAt} />
-                              </span>
-                              <span className="flex items-center gap-2 min-w-0">
-                                <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">
-                                  <FolderMark className="w-3 h-3 shrink-0 text-fg-faint" />
-                                  <span className="truncate">{s.cwd.replace(/\\/g, '/').split('/').pop()}</span>
-                                </span>
-                                {(() => {
-                                  const rt = sessionRuntimeLabel(s);
-                                  return (
-                                    <Tooltip text={rt.text}>
-                                    <span
-                                      className="shrink-0 min-w-0 max-w-[35%] flex items-center gap-1 text-3xs text-fg-muted"
-                                    >
-                                      {rt.icon && (
-                                        <span className="shrink-0 flex items-center" style={{ color: rt.color }}>
-                                          <ProviderIcon icon={rt.icon} size={10} />
-                                        </span>
-                                      )}
-                                      {/* Model alone, as in this window's rows above (record deck R-2). */}
-                                      <span className="truncate">{rt.text.split(' · ').pop()}</span>
-                                    </span>
-                                    </Tooltip>
-                                  );
-                                })()}
-                                <SessionTagMarks sessionId={s.id} byId={tagsById} />
+                            <SessionRowBody
+                              session={s} color={color} isActive={false} tagsById={tagsById} runtimeMaxWidth="max-w-[35%]"
+                              name={<span className="flex-1 min-w-0"><SessionName name={s.name} /></span>}
+                              trailing={
                                 <span className="ml-auto shrink-0 text-3xs text-fg-muted whitespace-nowrap flex items-center gap-1">
                                   <span>→</span>
                                   <span>{g.label}</span>
                                 </span>
-                              </span>
-                            </span>
+                              }
+                            />
                           </button>
-                          <Tooltip text="Close session">
-                          <button
+                          <RowCloseButton
                             onClick={(e) => {
                               e.stopPropagation();
                               setMenuOpen(false);
                               onCloseSession(s.id, s.name);
                             }}
-                            className={CLOSE_X_CLASS}
-                          >
-                            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                            </svg>
-                          </button>
-                          </Tooltip>
+                          />
                         </div>
                       );
                     }),

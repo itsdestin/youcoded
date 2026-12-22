@@ -111,7 +111,7 @@ describe('float chrome never reaches another chrome style', () => {
     expect(readSource(join(RENDERER, 'components/EditPencilButton.tsx'))).toContain('className} shrink-0');
     expect(readSource(join(RENDERER, 'components/tags/SessionTagsChip.tsx'))).toContain('className="status-chip flex');
     expect(readSource(join(RENDERER, 'components/HeaderBar.tsx'))).toContain('className="caption-buttons flex bg-inset');
-    expect(readSource(join(RENDERER, 'components/SessionStrip.tsx'))).toContain('data-status={color} className={`session-dot ');
+    expect(readSource(join(RENDERER, 'components/header/session-marks.tsx'))).toContain('data-status={color} className={`session-dot ');
     expect(readSource(join(RENDERER, 'components/ScreenBand.tsx'))).toContain('className="header-controls-left flex');
     expect(readSource(join(RENDERER, 'components/game/GamePanel.tsx'))).toContain('className={`game-panel relative');
     expect(readSource(join(RENDERER, 'components/TerminalView.tsx'))).toContain('className="terminal-wallpaper"');
