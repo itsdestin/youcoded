@@ -57,16 +57,23 @@ const NOT_REPO: Omit<GitFileStatusResult, 'ok' | 'error'> = {
   isRepo: false, branch: null, counts: null, hasHistory: false, staged: false, conflicted: false,
 };
 
-// Counts for a file HEAD has no copy of (untracked / staged-new / unborn
-// HEAD): its whole content is the addition. Oversized or unreadable -> 0/0.
-async function worktreeAddCounts(abs: string): Promise<GitFileCounts> {
+// A file HEAD has no copy of (untracked / staged-new / unborn HEAD): its whole content is the addition.
+// null where there are no lines to show: not a regular file, oversized, binary or unreadable.
+async function readNewText(abs: string): Promise<string | null> {
   try {
     // lstat, not stat: an untracked symlink must not have its target's content read
-    // (see write-authorization.ts). Non-regular files count as binary.
+    // (see write-authorization.ts).
     const stat = await fs.promises.lstat(abs);
-    if (!stat.isFile() || stat.size > MAX_UNTRACKED_BYTES) return { added: 0, removed: 0 };
-    return countsFromHunks([synthesizeAddHunk(await fs.promises.readFile(abs, 'utf8'))]);
-  } catch { return { added: 0, removed: 0 }; }
+    if (!stat.isFile() || stat.size > MAX_UNTRACKED_BYTES) return null;
+    const bytes = await fs.promises.readFile(abs);
+    // git's own test for binary.
+    return bytes.subarray(0, 8000).includes(0) ? null : bytes.toString('utf8');
+  } catch { return null; }
+}
+
+async function worktreeAddCounts(abs: string): Promise<GitFileCounts> {
+  const text = await readNewText(abs);
+  return text === null ? { added: 0, removed: 0 } : countsFromHunks([synthesizeAddHunk(text)]);
 }
 
 // One run at a time per file: an answer costs three git processes, and spawning them blocks the main process.
@@ -155,15 +162,9 @@ export async function gitFileReview(
     const inHead = !entry.untracked
       && (await execGit(repoRoot, ['cat-file', '-e', `HEAD:${rel}`])).code === 0;
     if (!inHead) {
-      let hunks = [] as GitUncommitted['hunks'];
-      let binary = false;
-      try {
-        // lstat: see worktreeAddCounts. Non-regular and oversized files render as the binary stub.
-        const stat = await fs.promises.lstat(abs);
-        if (!stat.isFile()) binary = true;
-        else if (stat.size <= MAX_UNTRACKED_BYTES) hunks = [synthesizeAddHunk(await fs.promises.readFile(abs, 'utf8'))];
-        else binary = true;
-      } catch { binary = true; }
+      const text = await readNewText(abs);
+      const hunks = text === null ? [] : [synthesizeAddHunk(text)];
+      const binary = text === null; // shown as the "no line diff" stub
       uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: entry.untracked, inHead: false, binary, conflicted: entry.kind === 'conflicted' };
     } else {
       const diff = await execGit(repoRoot, ['diff', 'HEAD', '--', rel]);
