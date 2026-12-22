@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { fetchToFile, type DownloadFetch } from '../src/main/download-stream';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
 
 let dir: string;
 let dest: string;
@@ -144,10 +144,10 @@ describe('fetchToFile', () => {
 
   // The stream-error guard: removing `ws.on('error', …)` makes both cases red
   // (unhandled ENOSPC). Each downloader's own test pins that its wiring reaches here.
-  it.each(['mid-stream', 'on-finish'] as const)('a disk-full stream error (%s) rejects with the system message', async (mode) => {
+  it.each(['mid-stream', 'on-finish'] as const)('a disk-full stream error (%s) rejects with a plain sentence', async (mode) => {
     const rig = diskFullRig(mode);
     await expect(fetchToFile({ fetchImpl: async () => rig.response(), url: 'u', dest, errors, openWrite: rig.openWrite }))
-      .rejects.toThrow(ENOSPC_TEXT);
+      .rejects.toThrow('Not enough free space to finish the download.');
   });
 });
 

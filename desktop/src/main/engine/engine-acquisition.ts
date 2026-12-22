@@ -10,7 +10,7 @@ import { promisify } from 'util';
 import type { EngineAsset } from './engine-pin';
 import { ENGINE_VERSION, assetUrl } from './engine-pin';
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
-import { fetchToFile, DOWNLOAD_RETRY_DELAYS_MS, DOWNLOAD_STALL_MS, type OpenWrite } from '../download-stream';
+import { fetchToFile, isDiskFull, DOWNLOAD_RETRY_DELAYS_MS, DOWNLOAD_STALL_MS, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
 import { atomicWriteSync } from '../atomic-write';
 
@@ -338,7 +338,11 @@ export class EngineAcquisition {
         binaryPath: path.join(finalDir, asset.binaryRelPath), dir: finalDir,
         devices: marker.devices, devicesError: marker.devicesError,
       };
-    } catch (e: any) {
+    } catch (caught: any) {
+      // The download has its own words; this is the unpack filling the disk.
+      const e = isDiskFull(caught) && !/^Not enough free space/.test(caught?.message ?? '')
+        ? new Error('Not enough free space to unpack the engine. Free some space, then try again.', { cause: caught })
+        : caught;
       if (!(e instanceof EngineInstallDeferred)) onProgress({ kind: 'error', message: e?.message ?? String(e) });
       throw e;
     } finally {

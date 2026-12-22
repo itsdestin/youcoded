@@ -40,7 +40,7 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
 import { VoiceAssets } from '../src/main/voice/voice-assets';
 import type { VoiceAssetProgress, VoiceFetch } from '../src/main/voice/voice-assets';
 import { MODEL_DIR_NAME, SHERPA_VERSION, voiceRoot } from '../src/main/voice/voice-pin';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
 
 describe('bundled contextual tokenizer resource', () => {
   it('packages the pinned original vocabulary and attribution at the path the host passes to the worker', async () => {
@@ -448,8 +448,8 @@ describe('VoiceAssets when the disk fills up', () => {
     const rig = diskFullRig(mode);
     const assets = new VoiceAssets(userData, async () => rig.response(), undefined, rig.openWrite);
     const events: VoiceAssetProgress[] = [];
-    await expect(assets.install((p) => events.push(p))).rejects.toThrow(ENOSPC_TEXT);
-    expect(events[events.length - 1]).toEqual({ phase: 'error', message: ENOSPC_TEXT });
+    await expect(assets.install((p) => events.push(p))).rejects.toThrow('Not enough free space to finish the download. The part already downloaded is kept.');
+    expect(events[events.length - 1]).toEqual({ phase: 'error', message: 'Not enough free space to finish the download. The part already downloaded is kept.' });
     expect(assets.installed()).toBeNull();
   });
 });

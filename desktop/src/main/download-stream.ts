@@ -61,6 +61,8 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
     try {
       return await fetchOnce(o, attempt);
     } catch (e) {
+      // The one system code a person can act on gets words; the part-file is still there.
+      if (isDiskFull(e)) throw new Error('Not enough free space to finish the download. The part already downloaded is kept.', { cause: e });
       if (!o.retry || attempt.transient === undefined || o.signal?.aborted) throw e;
       const size = await sizeOf(o.dest);
       if (size > best) { best = size; failures = 0; }
@@ -68,6 +70,12 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
       await pause(o.retry.delaysMs[failures++], o.signal);
     }
   }
+}
+
+/** Node's code, or what `tar` says when it runs out. */
+export function isDiskFull(e: unknown): boolean {
+  const err = e as { code?: string; stderr?: unknown; message?: string } | null;
+  return err?.code === 'ENOSPC' || /ENOSPC|No space left on device|not enough space/i.test(`${err?.stderr ?? ''} ${err?.message ?? ''}`);
 }
 
 /** Set by an attempt that failed in a way worth trying again. */

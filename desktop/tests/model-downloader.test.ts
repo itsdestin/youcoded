@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { ModelDownloader } from '../src/main/models/model-downloader';
 import type { DownloadProgress, QuantOption } from '../src/shared/model-manager-types';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-')); });
@@ -456,8 +456,8 @@ describe('ModelDownloader when the disk fills up', () => {
     const dl = new ModelDownloader(dir, fetchImpl, rig.openWrite);
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/M-GGUF', quantOpt(false), (p) => events.push(p));
-    await expect(dl.wait(id)).rejects.toThrow(ENOSPC_TEXT);
-    expect(events[events.length - 1]).toMatchObject({ state: 'error', message: ENOSPC_TEXT });
+    await expect(dl.wait(id)).rejects.toThrow('Not enough free space to finish the download.');
+    expect(events[events.length - 1]).toMatchObject({ state: 'error', message: 'Not enough free space to finish the download. The part already downloaded is kept.' });
     expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf'))).toBe(false);
   });
 });
