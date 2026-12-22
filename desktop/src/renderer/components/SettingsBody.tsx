@@ -15,7 +15,7 @@ import AccountSection from './AccountSection';
 import AssistantSettingsRow from './assistant-settings/AssistantSettings';
 import ThemeButton from './AppearanceSettings';
 import BuddyButton from './BuddySettings';
-import SoundButton from './SoundSettings';
+import NotificationsButton from './SoundSettings';
 import PerformanceButton from './PerformanceButton';
 import SyncSection from './SyncPanel';
 import ConnectToDesktopButton from './ConnectToDesktop';
@@ -106,7 +106,7 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
         {/* The floater is a computer window: ask the `buddy` ability. */}
         {getCapabilities().buddy && <BuddyButton />}
 
-        {!phoneApp && <SoundButton />}
+        {!phoneApp && <NotificationsButton />}
 
         <PerformanceButton />
 
