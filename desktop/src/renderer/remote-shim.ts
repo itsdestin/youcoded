@@ -28,6 +28,7 @@ import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
 import { announce } from './utils/announce';
+import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
@@ -1268,7 +1269,9 @@ function scheduleReconnect(token: string): void {
   }, reconnectDelay);
 }
 
-function fallBackToLocalRuntime(): void {
+function fallBackToLocalRuntime(reason: string): void {
+  // Falling back is a settled decision (2026-10-22); doing it without a word is not.
+  announce(droppedByComputerNotice(reason), { durationMs: 8000, untilClosed: true });
   // Queued messages were for the computer, and disconnect() is not on this path.
   if (pendingSendQueue.length > 0) {
     console.warn('[remote-shim] discarding', pendingSendQueue.length, 'queued messages on fallback to the local runtime');
@@ -1293,7 +1296,7 @@ function onSavedKeyAttemptFailed(err: unknown, token: string): void {
     if (hasConnectedBefore) noteRefusedAfterConnecting(failure.reason);
     if (isAndroidAppPage() && targetUrl) {
       // Only a key that can never work sends the app home; other refusals (remote access off) keep the pairing.
-      if (KEY_IS_DEAD.has(failure.reason)) fallBackToLocalRuntime();
+      if (KEY_IS_DEAD.has(failure.reason)) fallBackToLocalRuntime(failure.reason);
       else scheduleReconnect(token);
     }
     return;

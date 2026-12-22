@@ -9,6 +9,7 @@ import { BrandWordmark } from './components/brand/BrandLockup';
 import BrailleSpinner from './components/BrailleSpinner';
 import type { RemoteConnectionState, SavedKeySignInEvent, SignInFailure } from './remote-shim';
 import { DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
+import { savedPasswordRefusedNotice } from './saved-computer-notices';
 
 /** The shell of every pre-app screen: sign-in screens wear setup's brand look. */
 function GateShell({ children, loading = false }: { children: React.ReactNode; loading?: boolean }) {
@@ -74,16 +75,6 @@ const OTHER_TAB_NOTICE: Notice = { kind: 'reload', heading: 'Open in another tab
 // Signed out for 90 days of no use: say that, not the generic refusal.
 const DEVICE_EXPIRED_NOTICE: Notice = { kind: 'password', line: `This device was signed out after ${DEVICE_EXPIRY_DAYS} days without use. Enter the password to connect again.` };
 const KEY_REFUSED_NOTICE: Notice = { kind: 'password', line: 'This computer no longer accepts this device. Enter the password to connect again.' };
-// Exported for the photo-only screen list (dev/workbench/ToastPractice).
-/** Only a refused credential means the saved password is wrong; other refusals say so. */
-export const savedPasswordRefusedNotice = (name: string, reason = 'invalid-credentials') =>
-  reason === 'no-password-configured'
-    ? `${name} has no remote access password set yet. Set one on that computer, in Settings → Remote access.`
-    : ['invalid-credentials', 'revoked', 'unknown'].includes(reason)
-      ? `${name} didn't accept the saved password. Update it in Settings → Connect to Desktop.`
-      : reason === 'expired'
-        ? `${name} signed this phone out after ${DEVICE_EXPIRY_DAYS} days without use. Enter the password again in Settings → Connect to Desktop.`
-        : `${name} refused this sign-in.`;
 const KEY_REFUSALS = new Set(['revoked', 'expired', 'unknown', 'invalid-credentials', 'retired']);
 
 type Trouble = Exclude<SignInFailure['kind'], 'refused'>;
