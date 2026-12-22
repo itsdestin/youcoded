@@ -1,13 +1,8 @@
 import UIKit
 import UserNotifications
 
-/// Notifications: what the backend asks to show, and the "needs you" alerts.
-///
-/// (Android: Notifier.kt + StatusNotifier.kt.) The backend works out who needs the person
-/// (desktop/src/main/background-status.ts) and this only draws it. One difference from Android, forced by iOS:
-/// there is no always-on "your assistant is running" notification, because an iPhone app cannot keep running in
-/// the background the way an Android foreground service does. The number of sessions waiting is shown as the
-/// app icon's badge instead.
+/// Draws what background-status.ts works out. No always-on notification (iOS cannot keep running);
+/// waiting sessions show as the icon badge.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
 

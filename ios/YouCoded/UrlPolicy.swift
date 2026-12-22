@@ -1,12 +1,7 @@
 import Foundation
 
-/// Which hosts the app may reach WITHOUT encryption (http:// and ws://): the phone itself and Tailscale addresses.
-///
-/// The same rule as Android's CleartextPolicy.kt and desktop/src/shared/cleartext-hosts.ts (2026-10-30 security
-/// audit A1, "Tailscale only"): Tailscale already encrypts everything between two devices, so a plain connection
-/// is acceptable only to this phone's own backend and to Tailscale addresses (100.64.0.0/10,
-/// fd7a:115c:a1e0::/48, *.ts.net). Like the Kotlin copy it does no address normalisation: odd spellings are
-/// refused, not interpreted. Pure Swift, unit tested (UrlPolicyTests).
+/// Plain http/ws only to this phone and Tailscale, as CleartextPolicy.kt and shared/cleartext-hosts.ts.
+/// Odd spellings are refused. Unit tested.
 enum CleartextPolicy {
     /// What the person sees when a computer is refused. Same words as the page's TAILSCALE_ONLY_MESSAGE.
     static let message = "YouCoded only connects to your computer over Tailscale, and this address isn’t one. Turn on Tailscale on both devices and add the computer again using its Tailscale address."
@@ -67,12 +62,8 @@ private extension Character {
     var isASCIILowercaseLetter: Bool { ("a"..."z").contains(self) }
 }
 
-/// What the app's web view does with an address it is asked to open. The iPhone copy of Android's
-/// WebViewUrlPolicy (WebViewUrlRouter.kt) — same decisions, for the same reasons recorded there:
-///  - the bundled page loads in place, and nothing else ever replaces it (it holds the bridge to the app);
-///  - a download link minted by a PAIRED computer is saved, never displayed;
-///  - only web and mail links are handed to other apps (never tel:, sms:, or another app's own scheme);
-///  - everything else is refused.
+/// Same decisions as WebViewUrlRouter.kt: the bundled page loads in place and nothing replaces it (it
+/// holds the bridge); paired computers' downloads are saved; only web and mail links leave.
 enum UrlDecision: Equatable {
     case load
     case download

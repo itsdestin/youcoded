@@ -1,26 +1,11 @@
 #!/usr/bin/env node
-// build-backend.mjs <outDir> — the desktop backend, packed for the iPhone app.
-//
-// WHY a bundle, when Android ships the compiled tree plus node_modules (app/runtime/build-backend.sh):
-//   1. The iPhone's Node is nodejs-mobile's Node 18. Several dependencies are ES-module-only, and Node 18 cannot
-//      `require()` an ES module (Node 22+ can). A bundler turns them into the one module format Node 18 loads.
-//   2. An iPhone app is a signed, read-only bundle: ~17,000 loose files (Android's layout) are slow to sign,
-//      install and open. One file per entry point loads in a fraction of the time on a JIT-less V8.
-//
-// The backend finds its own files through __dirname (hook scripts, the skill registry, its worker threads). A
-// bundle has ONE __dirname for every module, so each source file's `__dirname` / `__filename` is rewritten to the
-// path `tsc` would have given it under <outDir>/dist — the layout below is exactly Android's:
-//
-//   <outDir>/package.json                         name + version (electron-headless.ts reads the version)
-//   <outDir>/dist/main/headless/ios-boot.js       what the app starts: loads ios-main.js inside a try (written below)
-//   <outDir>/dist/main/headless/ios-main.js       the backend (entry: desktop/src/main/headless/ios-main.ts)
-//   <outDir>/dist/main/**/<worker>.js             each worker thread, self-contained, where its starter looks
-//   <outDir>/dist/renderer/data/skill-registry.json
-//   <outDir>/hook-scripts/ , <outDir>/scripts/install-hooks.js
-//
-//   <outDir>/dist/ios-shell/worker.js             the built-in command line, one worker thread per command (ios/runtime/shell/)
-//
-// Needs: `npm ci` in this folder (esbuild, just-bash, just-git) and in desktop/ (the backend's dependencies).
+// build-backend.mjs <outDir>: the backend bundled for iPhone, because nodejs-mobile is Node 18 (no
+// require() of ES modules) and thousands of loose files are slow in a signed app. __dirname is rewritten
+// per source file to the tsc layout:
+//   dist/main/headless/ios-boot.js, ios-main.js; workers beside their starters;
+//   dist/renderer/data/skill-registry.json; hook-scripts/; scripts/install-hooks.js;
+//   dist/ios-shell/worker.js (one thread per command)
+// Needs `npm ci` here and in desktop/.
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -65,10 +50,10 @@ const SELFTEST = process.env.YOUCODED_IOS_SHELL_SELFTEST === '1' ? path.join(SHE
 /** Modules that cannot exist on an iPhone (native add-ons built per platform, or a browser driver). Left as
  *  `require()` calls that throw only if a code path that cannot run on a phone is actually reached. */
 const EXTERNAL = ['node-pty', 'koffi', 'fsevents', 'playwright-core', '*.node'];
-/** Extra, for the built-in shell's worker only: just-bash's own optional pieces, which it loads only inside a try — the two
- *  native compressors (one is LGPL-licensed: never bundled), SQLite (needs WebAssembly, which an iPhone's Node lacks; the
- *  sqlite3 command is left out), the TypeScript compiler (only for its JavaScript runtime, which is off) and the network
- *  guard (the shell is handed the app's own fetch instead). Left as require() calls that throw only if reached. */
+/**
+ * just-bash's optional parts are left as require() calls that throw: compressors (one is LGPL), SQLite
+ * (needs WebAssembly), the TypeScript compiler and the network guard.
+ */
 const SHELL_EXTERNAL = ['@mongodb-js/zstd', 'node-liblzma', 'sql.js', 'typescript', 'guarded-fetch'];
 
 /** Rewrites `__dirname` / `__filename` in the backend's own sources to the compiled-tree path of that file. */
@@ -113,11 +98,10 @@ function propertiesNamedIn(text) {
   return names;
 }
 
-/** Rewrite every regular-expression LITERAL that names a Unicode property as a `new RegExp("…", "flags")` call.
- *  WHY: on the iPhone's Node such a literal is a syntax error that stops the WHOLE file from loading, before any
- *  fallback can run; as a call it goes through the fallback in ios-compat.ts. Literals are found with the TypeScript
- *  parser (the desktop's own dependency), not a text pattern: telling a regex literal from a division by eye is
- *  exactly the mistake a text pattern makes. */
+/**
+ * On this Node a Unicode-property regex literal stops the whole file loading; new RegExp reaches the
+ * fallback in ios-compat.ts. Found with the TypeScript parser, never a text pattern.
+ */
 function lowerPropertyLiterals(file, text) {
   if (!/\\[pP]\{/.test(text)) return text;
   const ts = createRequire(path.join(DESKTOP, 'package.json'))('typescript');
@@ -202,10 +186,7 @@ async function bundle(target, unicodeTables = {}) {
   return { outfile, inputs: Object.keys(result.metafile.inputs).length, metafile: result.metafile, text };
 }
 
-/** Ship the licence and notice files of every npm package built into `metafile`'s bundle, under <outDir>/legal/<name>/.
- *  WHY (iPhone app, card #89): esbuild writes the code of a package into the bundle but drops its licence text
- *  (`legalComments: 'none'`), and just-bash (Apache-2.0) and just-git (MIT) both require theirs to travel with the app.
- *  Used for the built-in shell's bundle, which holds those two and their dependencies. */
+/** esbuild drops licence texts, so copy them to legal/<name>/ (just-bash and just-git require it). */
 async function shipLicenses(metafile) {
   const roots = new Set();
   for (const input of Object.keys(metafile.inputs)) {
@@ -254,11 +235,8 @@ async function main() {
     console.log(`[ios-backend] ${path.relative(OUT, outfile)}  ${(size / 1e6).toFixed(1)} MB  (${inputs} modules)`);
   }
 
-  // WHY a separate, tiny first file (2026-11-25, found in the simulator): if the big bundle cannot even be PARSED on
-  // the phone's Node (a syntax the old V8 rejects), nothing inside it runs — including the guard that stops Node
-  // from exiting — and Node's own answer to a failed main script is exit(1), which on an iPhone ends the whole app
-  // without a word. This file always parses, loads the bundle inside a try, and reports a failure the way the app
-  // understands (the YOUCODED_HEADLESS_EXIT line → "close and reopen"), with the real error in backend.log.
+  // A separate tiny file: if the big bundle cannot parse, Node's exit(1) would end the app silently.
+  // This reports it (YOUCODED_HEADLESS_EXIT).
   await fs.promises.writeFile(path.join(OUT, 'dist/main/headless/ios-boot.js'), `'use strict';
 process.on('uncaughtException', function (e) { console.error('[ios] uncaught exception:', (e && e.stack) || e); });
 try {

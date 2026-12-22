@@ -1,12 +1,5 @@
-// adapter.ts — turns "run this command in the built-in shell" into a handle shaped like a started program.
-//
-// WHY (iPhone app, card #89): an iPhone may not start any program, so the Bash tool runs commands in a small shell
-// written in JavaScript (just-bash) instead. The Bash tool, the background-run list and the Stop button all expect
-// what Node's `spawn` returns, so this hands them the same shape — the same trick tools/in-process-search.ts plays for
-// Grep. Each command runs on its OWN worker thread (worker.ts): ending a thread is the one thing that reliably stops
-// a command stuck in an endless loop, and the app stays responsive while it runs.
-//
-// This file imports nothing from just-bash, so the desktop's tests can run it against a stand-in worker.
+// Shapes a built-in shell command like a spawned process, which Bash, background runs and Stop expect.
+// A thread per command, so a stuck loop can be ended. No just-bash import, so desktop tests can run it.
 import { EventEmitter } from 'events';
 import * as os from 'os';
 import { PassThrough } from 'stream';

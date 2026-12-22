@@ -2,18 +2,9 @@ import AVFoundation
 import UIKit
 import WebKit
 
-/// `window.YouCodedHost` — what the shared page asks the phone app itself
-/// (desktop/src/renderer/android-local-bridge.ts).
-///
-/// The iPhone copy of Android's HostJsBridge.kt, answering the SAME message names. WHY the names still say
-/// "android:": they are identifiers on the wire between the page and whichever phone app hosts it, not words a
-/// person sees, and renaming them would mean changing the page, the Android app and every branch in flight for no
-/// change in behaviour. A call arrives as `{id, type, payload, token}`; the answer goes back through
-/// `window.__youcodedHost.reply(id, json, error?)` and pushes (voice words, back swipes) through
-/// `window.__youcodedHost.event(type, json)`.
-///
-/// Every type the page may send is in `types`; desktop/tests/ios-host-channels.test.ts pins that list against the
-/// page and against Android's.
+/// `window.YouCodedHost`, the iPhone copy of HostJsBridge.kt answering the same messages; "android:"
+/// names are wire identifiers. Replies go to __youcodedHost.reply / .event.
+/// tests/ios-host-channels.test.ts pins `types` against the page and Android.
 final class HostJsBridge: NSObject, WKScriptMessageHandler {
     /// What only the screen can do. Called on the main thread.
     protocol UI: AnyObject {

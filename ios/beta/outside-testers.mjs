@@ -1,16 +1,6 @@
-// Sets up TestFlight outside testing for the iPhone app through Apple's App Store Connect API, so nobody has to
-// click through App Store Connect by hand (Destin, 2026-12-13: "your singular objective is getting us to external
-// testing"). Run by .github/workflows/ios-beta.yml; its two questions (which build, send to Apple or not) are the orders.
-//
-// What it does, each step only if not already so (safe to run again):
-//   1. the tester information Apple requires: description, feedback address, privacy page;
-//   2. the reviewer information: contact, and the notes with the throwaway reviewer key;
-//   3. an "Outside testers" group with a public link (anyone with the link can join, up to Apple's 10,000);
-//   4. the named public build: its "What to test" text, added to that group, sent to Apple's tester check.
-// It prints what it did and the public link, and never prints the notes (they hold the reviewer key).
-//
-// WHY Node with no packages: the runner already has Node, and an Apple API token is one signed line (ES256),
-// which Node's own crypto makes. Nothing to install means nothing new that could be tampered with.
+// TestFlight outside testing through the App Store Connect API (ios-beta.yml), safe to run again:
+// tester and reviewer information, the public group, and the build sent to Apple's check.
+// Never prints the reviewer notes (they hold a key). No packages: an Apple token is one ES256 line.
 import crypto from 'node:crypto';
 
 const env = (k, optional) => {
@@ -60,12 +50,8 @@ const say = (s) => console.log(s);
 // A tester's address, masked for these PUBLIC logs: enough for Destin to know who it is ("be***@i***.com"), not enough to email.
 const mask = (email) => { const [l = '', d = ''] = String(email).split('@'); const tld = d.includes('.') ? d.slice(d.lastIndexOf('.')) : ''; return `${l.slice(0, 2)}***@${d.slice(0, 1)}***${tld}`; };
 
-// Internal testers (Destin, 2026-12-13): people he trusts, invited into the Apple team with the limited Marketing
-// role and only this app visible, then put in their own internal group that is given PUBLIC builds only, so nobody
-// but Destin ever gets "our copy" with the cable test tools. WHY the list is a secret (INTERNAL_TESTERS, one
-// "email First Last" per line) and never printed: this repo and its run logs are public, and these are private
-// people's addresses. Inviting is one run; adding to the group happens on a later run, once they have accepted
-// Apple's email (Apple only lets team members into an internal group).
+// Internal testers: Marketing role, a group given PUBLIC builds only (never our test copy). The list
+// is a secret and never printed: the repo and logs are public. Group add happens on a later run.
 const INTERNAL_GROUP = 'Internal testers (public builds)';
 async function internalTesters(app, build) {
   // WHY two secrets (Destin, 2026-12-14, adding one more tester): a secret cannot be read back, so appending to INTERNAL_TESTERS

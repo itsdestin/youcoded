@@ -8,19 +8,8 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Remote access batch 3, design test 12 — the Android app's WebView downloads
- * (technical design 2026-09-10 §10, Android column; contract rows R9, R20).
- *
- * The phone's page is file://, and the Download button opens
- * http://<paired computer>/download/<43-char token>/<name>. Before T8, every URL
- * that was not local went to ACTION_VIEW, so a Download landed in Chrome as a
- * page. The decision is a pure function so it can be driven here without a
- * device; the framework call (DownloadManager) is not.
- *
- * Hardened after two T8 reviews: a download needs the EXACT token shape AND a
- * host:port the phone has paired with; only the bundled page loads in place
- * (any other file:// address is refused); and the saved name cannot hide what
- * the file is.
+ * Downloads in the WebView, as a pure decision: exact token shape AND a paired host:port; other file://
+ * addresses refused; a saved name cannot hide the file type.
  */
 class WebViewUrlRouterTest {
 
@@ -287,10 +276,7 @@ class WebViewUrlRouterTest {
         assertFalse(PairedDeviceStore.matches("""[{"port":9900}]""", "", 9900))
     }
 
-    // Remove edits only the encrypted list; the old unencrypted list is read
-    // only when no encrypted list exists yet, exactly when the app would
-    // migrate it. Reading it always kept a removed computer trusted for good
-    // (T8 re-review, finding 3).
+    // The old plain list is read only when no encrypted one exists, or a removed computer stays trusted.
     @Test fun `the old unencrypted list counts only until an encrypted one exists`() {
         val legacy = """[{"host":"100.64.0.9","port":9900}]"""
         assertEquals(legacy, PairedDeviceStore.effectiveDevicesJson(null) { legacy })
@@ -321,13 +307,8 @@ class WebViewUrlRouterTest {
     }
 
     /**
-     * Both framework entry points must feed the router. A source check, because
-     * the WebView itself cannot be constructed in a JVM test. Comments are
-     * stripped (never the `//` inside "file://"). The override's body must be
-     * exactly the delegation, so "call the router, then return false" (which
-     * would download AND load) fails, and the paired lookup is looked for inside
-     * the router's own construction, not anywhere later in the file.
-     * Gradle runs unit tests from the module directory (app/).
+     * A source check (no WebView in JVM tests): both entry points delegate to the router. Comments are
+     * stripped, but not the // in "file://". Runs from app/.
      */
     @Test fun `AppWebView drives the router from both the override and the download listener`() {
         val src = File("src/main/kotlin/com/youcoded/app/ui/AppWebView.kt").readText()

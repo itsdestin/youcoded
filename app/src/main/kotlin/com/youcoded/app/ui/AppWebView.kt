@@ -21,14 +21,9 @@ import com.youcoded.app.runtime.PairedDeviceStore
 import java.io.File
 
 /**
- * The WebView that shows the shared YouCoded page (the desktop's own React UI, bundled into assets/web).
- *
- * WHY (2026-10-14, Android clean rebuild): the page talks to the backend over ws://localhost:<port> with
- * this run's token (both in its query string, which the shim reads), and to the app through the
- * `YouCodedHost` object. Links, downloads and theme images keep the rules the old host had
- * (WebViewUrlRouter; theme-asset:// served from ~/.claude/wecoded-themes with no path escapes).
- * The page itself comes from WebViewAssetLoader at https://appassets.androidplatform.net/assets/web/ (2026-10-30 audit A2), not file://.
- * `<input type=file>` opens Android's picker, which is how the page attaches files.
+ * The shared page, served from https://appassets.androidplatform.net (not file://), talking to the
+ * backend on localhost with this run's token. Links, downloads and theme-asset:// go through
+ * WebViewUrlRouter.
  */
 object AppWebView {
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -54,10 +49,8 @@ object AppWebView {
                 allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
-                // WHY always-allow: the page is https now, and Android treats the plain ws:// link to a paired computer on Tailscale
-                // as "mixed content" and would block it (a file:// page was never subject to that). The real rule is enforced
-                // elsewhere: shouldInterceptRequest below refuses every plain http request except loopback/Tailscale, the page's
-                // own security policy limits what it may fetch, and the page refuses to dial plain ws:// anywhere but Tailscale.
+                // Allows ws:// from the https page to a Tailscale computer. shouldInterceptRequest, the page's CSP and
+                // the page itself refuse other plain connections.
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 useWideViewPort = true
                 loadWithOverviewMode = true

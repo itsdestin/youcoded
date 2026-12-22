@@ -22,10 +22,8 @@ final class BoxPageFiles: NSObject, WKURLSchemeHandler {
         "Cross-Origin-Resource-Policy": "same-origin",
     ]
 
-    /// WHY its own address and the `isolation` headers: memory shared between threads (which a fast emulated computer
-    /// needs) is only given to a page that is "cross-origin isolated".
-    /// Serves any file under the bundle's `web/box` folder, whole or as a byte range (the box reads its Linux image
-    /// in pieces and refuses a server that cannot do that), and answers `lookup?name=` with the name's addresses.
+    /// Shared memory needs a cross-origin isolated page, hence the address and headers. Serves web/box
+    /// whole or by byte range (the box requires ranges), and answers lookup?name=.
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         let parts = url.path.split(separator: "/").map(String.init)

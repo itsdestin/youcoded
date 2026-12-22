@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# fetch-node.sh <outDir> — download nodejs-mobile's iOS framework into <outDir>/NodeMobile.xcframework.
-#
-# WHY a download with a pinned checksum (not a committed binary, not a package manager): the framework is ~110 MB
-# unpacked, far too large for git, and it is the one piece of the app we do not build ourselves. The checksum in
-# pins.env means the app can only ever be built with the exact file that was tested on a phone; a changed or
-# tampered download stops the build.
+# fetch-node.sh <outDir>: nodejs-mobile's iOS framework, checksum-pinned in pins.env (too big for git).
 set -euo pipefail
 OUT="${1:?output dir}"
 HERE="$(cd "$(dirname "$0")" && pwd)"

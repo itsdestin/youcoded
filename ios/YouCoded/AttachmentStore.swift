@@ -1,10 +1,7 @@
 import Foundation
 
-/// The app's private copies of files picked with the paperclip (tmp/attachments/<pick>/<name>).
-///
-/// The same rules as Android's AttachmentStore.kt (2026-11-09 final review, Q-15): a copy older than seven days is
-/// removed, a file over the limit is refused, and both a refusal and a failure come back as a sentence the app
-/// shows — a failed pick must never look like cancelling. Pure Foundation, unit tested (AttachmentStoreTests).
+/// Private copies of picked files, same rules as Android's AttachmentStore.kt: expiry, size limit, and
+/// a sentence on every failure. Unit tested.
 enum AttachmentStore {
     /// Larger than anything the assistant can usefully read; small enough that a few picks cannot fill a phone.
     static let maxBytes: Int64 = 100 * 1024 * 1024

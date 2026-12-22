@@ -4,12 +4,8 @@ import java.io.File
 import java.io.InputStream
 
 /**
- * The app's private copies of files picked with the paperclip (files/tmp/attachments/<pick>/<name>).
- *
- * WHY (2026-11-09 final review, Q-15): the copies were never deleted, had no size limit, and a failed copy
- * showed nothing at all, as if the person had cancelled. Attaching a long video a few times quietly filled
- * the phone. Now: a copy older than seven days is removed, a file over the limit is refused, and both a refusal
- * and a failure come back as a sentence the app shows. Kept free of Android classes so it is unit-tested.
+ * Private copies of picked files. Expired after seven days, size-limited, and every failure returns a
+ * sentence to show. No Android classes, so it is unit-tested.
  */
 object AttachmentStore {
     /** Larger than anything the assistant can usefully read; small enough that a few picks cannot fill a phone. */
@@ -21,13 +17,8 @@ object AttachmentStore {
     const val MAX_NAME_BYTES = 200
 
     /**
-     * Make a picked file's display name safe to use as a file name, keeping letters of every script.
-     * WHY (Destin, 2026-11-17: "keep accented letters in file names"): the old rule replaced everything outside
-     * A-Z/0-9 with "_", so "résumé.pdf" became "r_sum_.pdf" and Chinese or Russian names became all underscores.
-     * Only what is genuinely unsafe is replaced: folder separators, control and invisible direction-switching
-     * characters, and characters Windows/FAT/exFAT refuse (\ / : * ? " < > |) because the file may be copied to
-     * such a drive. Downstream is fine with Unicode: the desktop backend hands the path to Claude Code as a
-     * JSON-quoted string (claude-queue-wire.ts), which carries any Unicode and escapes quotes.
+     * Keep letters of every script; replace only separators, control and direction characters, and what
+     * FAT/Windows refuse.
      */
     fun safeName(raw: String?): String {
         val fallback = "attachment"
@@ -68,10 +59,8 @@ object AttachmentStore {
     class PickResult(val paths: List<String>, val refused: List<String>)
 
     /**
-     * Copy each picked item with [copy]; one that fails is left out and its sentence goes in [PickResult.refused].
-     * WHY: only Refused used to be caught, so a provider throwing anything else (a SecurityException when the
-     * file's app withdrew access, etc.) crashed the whole app and the page never got its reply. Any failure now
-     * drops only that file. The sentence is the existing copy-failure one; the name is unknown at this point.
+     * Catch everything: a provider can throw anything (SecurityException), which would crash the app and
+     * leave the page without a reply.
      */
     fun <T> copyAll(items: List<T>, copy: (T) -> String): PickResult {
         val paths = mutableListOf<String>()
@@ -97,11 +86,7 @@ object AttachmentStore {
         }
     }
 
-    /**
-     * Copy [input] to a new folder under [root] as [name]; returns the copy.
-     * Throws [Refused] past [maxBytes] (the size is often unknown up front, so it is counted while copying)
-     * and leaves nothing behind when it fails.
-     */
+    /** Counts while copying (size is often unknown); throws Refused past maxBytes and leaves nothing behind. */
     fun save(root: File, name: String, input: InputStream, maxBytes: Long = MAX_BYTES, now: Long = System.currentTimeMillis()): File {
         root.mkdirs()
         // Each pick gets its own folder, so the path's last part is the real file name and two picks of

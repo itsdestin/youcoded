@@ -10,12 +10,8 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
- * The backend's line to the phone: an abstract local socket, one JSON object per line.
- * {id, method, params} → {id, result} | {id, error}. The other end is desktop/src/main/headless/host-bridge.ts.
- *
- * WHY an abstract socket (2026-10-14, Android clean rebuild): it lives only in memory, and Android's
- * sandbox lets only this app's own processes (the backend runs as the app's user) reach a socket the app
- * created. The handler runs on the connection's thread; it must not touch views.
+ * One JSON object per line with headless/host-bridge.ts. An abstract socket, which only this app's
+ * processes can reach. Handlers run on the connection thread: no views.
  */
 class HostSocketServer(
     private val name: String,

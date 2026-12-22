@@ -1,22 +1,11 @@
 import Foundation
 import Network
 
-/// Carries the Linux box's internet connections for "the box" (BoxHost.swift; card #89).
-///
-/// WHY this exists (2026-12-08): the box runs inside a web page, and a page cannot open a plain internet connection
-/// (only web requests and WebSockets). So the box hands each connection it wants to the app, and the app opens the
-/// real one. What passes through is still encrypted between the box and the far end (the box does its own TLS), so
-/// the app carries bytes it cannot read, and no outside relay service is involved.
-///
-/// How the page talks to it: one WebSocket per connection, to a port on the phone itself.
-///   page → app   text "open <token> <host> <port>"   then binary = bytes to send, text "end" = done sending,
-///                text "ack" = one received piece was handed to the box
-///   app → page   text "open" once connected, binary = bytes received, text "end", text "error:<why>"
-///
-/// WHY the token: other apps on a phone can reach a loopback port. The page learns the token from the app when it is
-/// loaded; a connection that does not open with it is dropped.
-/// WHY "ack": a WebSocket in a page cannot say "slow down", so without it a fast download piles up in the page's
-/// memory while the box is busy. The app reads on only while fewer than `window` pieces are waiting in the page.
+/// The box's internet: a page cannot open sockets, so each connection goes over a WebSocket to a
+/// loopback port and the app opens the real one. The box does its own TLS.
+///   page → app   "open <token> <host> <port>", binary = send, "end", "ack" = a piece was consumed
+///   app → page   "open", binary = received, "end", "error:<why>"
+/// The token keeps other apps off the port. "ack" is the only back-pressure a WebSocket page has.
 final class BoxRelay {
     private let queue = DispatchQueue(label: "com.youcoded.lab.relay")
     private var listener: NWListener?

@@ -8,15 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The computers this phone has paired with, kept in encrypted preferences as a
- * JSON array of `{ name, host, port, password }`.
- *
- * WHY its own object: HostJsBridge writes the list (the bridge's
- * android:*-paired-device channels), and AppWebView now reads it too. The
- * Android app downloads a `/download/<token>` link only when it comes from a
- * computer the phone paired with (T8 review, finding 1: "any http(s) host" let
- * a link in the chat, or a previewed HTML page, save a stranger's file into
- * Downloads). One definition keeps the two from drifting apart.
+ * Paired computers, a JSON array in encrypted preferences. Shared by the bridge and AppWebView, which
+ * only downloads from these, so the two cannot disagree.
  */
 object PairedDeviceStore {
     private const val ENCRYPTED_PREFS = "remote_devices_encrypted"
@@ -28,19 +21,12 @@ object PairedDeviceStore {
     // here, and only that log is replayed once the encrypted store works again.
     private const val PENDING_KEY = "pending_ops"
 
-    /**
-     * Built once and kept. WHY (T8 re-review, finding 4): rebuilding it means a
-     * keystore call and a key decryption, and AppWebView asks from the main
-     * thread for every download-shaped link; two threads building it at once is
-     * also a known EncryptedSharedPreferences hazard, hence the lock.
-     */
+    /** Built once, under a lock: building costs a keystore call, and concurrent builds are a known hazard. */
     @Volatile private var encrypted: SharedPreferences? = null
 
     /**
-     * The encrypted store, or the legacy plain one when the keystore is
-     * unavailable — the fallback this app has always used. Only a
-     * successfully built encrypted store is kept, so a transient keystore failure
-     * is retried next time rather than remembered.
+     * Encrypted, or plain when the keystore is unavailable. Only the encrypted store is cached, so a
+     * passing failure is retried.
      */
     fun prefs(context: Context): SharedPreferences {
         encrypted?.let { return it }
@@ -74,11 +60,7 @@ object PairedDeviceStore {
     fun plainPrefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
 
-    /**
-     * Save or remove a computer. `listJson` is the full new list; `op` describes the change.
-     * WHY: with the keystore down the change goes to the plain store, and the op is logged so it can be
-     * replayed into the encrypted list later (saves and removes alike) instead of being lost or undone.
-     */
+    /** While the keystore is down, changes go to the plain store and are logged for replay. */
     fun write(context: Context, listJson: String, op: JSONObject) {
         val p = prefs(context)
         if (p === encrypted) {
@@ -141,21 +123,13 @@ object PairedDeviceStore {
     }
 
     /**
-     * The list that counts: the encrypted one whenever it exists — even when it
-     * is empty — and the old unencrypted one only before any encrypted list was
-     * written, which is exactly when the app would migrate it. (Only changes made during a
-     * keystore failure are carried over, via the pending log; see write().) WHY
-     * (T8 re-review, finding 3): Remove edits only the encrypted list, so reading
-     * the old list as well kept a removed computer trusted for good.
+     * The encrypted list counts whenever it exists, even empty: reading the old one too would keep a
+     * removed computer trusted.
      */
     fun effectiveDevicesJson(encryptedJson: String?, legacy: () -> String?): String? =
         encryptedJson ?: legacy()
 
-    /**
-     * Pure matcher, unit-tested. Host names compare case-insensitively (a URL
-     * parser may lowercase what the user typed) and an IPv6 literal's brackets
-     * are not part of the host. Anything unreadable matches nothing.
-     */
+    /** Host compare ignores case and IPv6 brackets; unreadable matches nothing. */
     fun matches(devicesJson: String?, host: String, port: Int): Boolean {
         if (devicesJson.isNullOrEmpty()) return false
         val wanted = normalizeHost(host)

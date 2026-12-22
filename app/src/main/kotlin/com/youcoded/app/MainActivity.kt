@@ -70,13 +70,9 @@ import com.youcoded.app.ui.QrScannerOverlay
 import com.youcoded.app.ui.theme.AppTheme
 
 /**
- * The app's one screen: a short "starting" view while the backend comes up, then the shared YouCoded page.
- *
- * WHY (2026-10-14, Android clean rebuild): everything the app does lives in the backend (BackendService) and
- * the shared page; this Activity only hosts the page and does what needs a screen — the QR scanner, the
- * microphone prompt, the file picker, the back button. The WebView is created once and kept across
- * configuration changes (the manifest lists them) so a rotation never reloads the page. A backend restart
- * changes the sign-in token, so the page is reloaded with the new one.
+ * The one screen: a starting view, then the shared page. The backend does the work; this hosts the
+ * page and what needs a screen (QR, mic prompt, file picker, back). The WebView survives configuration
+ * changes; a backend restart reloads it with the new token.
  */
 class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
@@ -122,11 +118,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val state by BackendService.state.collectAsStateWithLifecycle()
                     val s0 = state
-                    // WHY one loading screen until the page is really ready (Destin, 2026-11-02: "on the first launch after
-                    // reinstall, there are still a lot of jumps to screens with differently positioned brand name/loading
-                    // lines"): a screen recording showed the brand screen, then a black frame, a grey page with a faint
-                    // spinner and the page's own "Starting YouCoded…" with the logo near the top, before the app. The page
-                    // now loads UNDER this screen, which fades away only once the page says it is ready (pageReady).
+                    // The page loads UNDER the loading screen, which fades only on pageReady, so no half-drawn frames show.
                     val covered = !pageReady.value && s0 !is BackendService.State.Failed
                     if (!(s0 is BackendService.State.Starting && loadedToken == null)) Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                         when (val s = state) {
@@ -176,13 +168,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 filePicker.launch("*/*")
             }.also { webView = it }
         })
-        // WHY no imePadding (Destin, 2026-11-02: "the app responds to the keyboard slowly"): padding the page by the keyboard
-        // resized the whole WebView on every frame of the keyboard's slide — 25 resizes in 340 ms, each re-allocating the
-        // page's surfaces and redrawing all of it, so the graphics thread was busy 370 ms of a 340 ms animation (measured
-        // with a timeline trace on a Galaxy Z Flip7). The page keeps its size; the keyboard covers its bottom, and the
-        // page is told the keyboard's height each frame. The page was built for exactly this (hooks/useVisualViewport.ts,
-        // the --vvp-offset rules in globals.css): the message box rides up on a transform, which costs no redraw.
-        // Measured from the bottom of the navigation bar, which the Box above already keeps clear of.
+        // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
+        // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
         val density = LocalDensity.current
         // The keyboard's FINAL height, known as soon as it starts to slide (imeAnimationTarget), sent once — the page
         // glides there by itself (keyboard.css). Sending every frame of the slide kept the page restyling every frame
@@ -208,13 +195,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                     webView?.evaluateJavascript("window.__ycImeOffset&&window.__ycImeOffset($dp)", null)
                 }
         }
-        // WHY the keyboard's RESTING height is sent too, once its slide ends (Destin, 2026-11-03: "the frame/input area
-        // still slightly overshoots the keyboard sometimes before falling back down"; a temporary log caught it): Samsung's
-        // keyboard on a Z Flip7 often announces its final height as 284 dp when it starts to slide and corrects it to
-        // 255 dp a third of a second later, after the slide — so the page glided to 284 and fell back. The page cannot
-        // know at the start; with the resting height it corrects at once AND remembers the pair, so the next open
-        // aims at 255 straight away (useVisualViewport.ts). Read per frame here (no page work), sent only when the
-        // slide has come to rest (the current height equals the announced one).
+        // Also send the RESTING keyboard height: Samsung announces a height and corrects it after the slide,
+        // and the page must not overshoot.
         LaunchedEffect(Unit) {
             snapshotFlow { imeNow.getBottom(density) to ime.getBottom(density) }
                 .filter { (now, target) -> now == target }
@@ -266,11 +248,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         BrandLoadingScreen(message)
     }
 
-    /**
-     * The backend could not start. WHY (2026-11-01 phone test, docs/error-message-standards.md): the old screen dumped
-     * raw log text. Now: a plain sentence that claims no cause, the technical text folded away under "Show details",
-     * Try again, and Report bug (says what a report holds, then opens a prefilled GitHub issue).
-     */
+    /** Start failure: a plain sentence claiming no cause, details folded, Try again and Report bug. */
     @Composable
     private fun Failed(detail: String) {
         val retrying = remember { mutableStateOf(false) }

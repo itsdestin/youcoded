@@ -1,30 +1,8 @@
-// container-move.ts — repairs saved file paths after iOS moves the app's data folder. Runs once at start, before the
-// backend loads (the iPhone build injects it in front of the backend: build-backend.mjs).
-//
-// WHY (2026-12-07, Destin's iPhone, card #89): the skills list showed three add-ons as bare "Plugin" cards with no
-// description, while the same add-ons on his computer showed their real skills. Read off the phone: the app's data
-// folder is /var/mobile/Containers/Data/Application/<ID>/…, and iOS gave it a NEW <ID> between two installs
-// (80BCB57E… → 79FC5CAE…). Every path the app had saved (where each add-on is installed, which folder a
-// conversation belongs to) still named the old <ID>, which no longer exists. iOS documents that this folder can
-// move on an update or a restore, so the paths are corrected whenever it has.
-//
-// What it does: remembers the <ID> it last ran under. When that differs, every small .json file under ~/.claude and
-// ~/.youcoded has the old <ID> replaced by the current one, and the per-folder conversation folders (named after a
-// path, so they carry the <ID> too) are renamed. Synchronous on purpose: nothing may read a stale path first, and it is one small file read on
-// every launch after the first.
-//
-// Conversations too (2026-12-07, build 13 on Destin's iPhone: "cant resume session"). The first version left the
-// conversation files (.jsonl) as written, calling them history. But each one's first line says which folder the
-// conversation belongs to, and the app reopens a conversation BY that folder: with the old <ID> there, every
-// conversation from before an update answered "Couldn't resume this conversation." So the <ID> is corrected inside
-// them as well. All of it, not only the first line: the assistant reads its earlier steps back when a conversation
-// is reopened, and would otherwise go on using file paths that no longer exist. The marker carries a version so a
-// phone that already ran the first version runs this once more.
-// Claude Code's conversations and records too (2026-12-11, build 44 on Destin's iPhone). Claude Code did not run on
-// the phone when the above was written. After an update, a Claude Code chat made before it showed its folder as
-// "Application-Support-userdata-No-folder", listed no session files, and when continued started in Documents and
-// asked "Trust this folder?": its conversation file (~/.claude/projects) still named the old <ID>, as did
-// ~/.claude.json (Claude Code's own record of folders) and the app's records beside its "No folder" folder.
+// iOS can give the app's data folder a new ID on update or restore, breaking every saved path. At start,
+// before the backend, replace the old ID in the JSON and conversation files under ~/.claude,
+// ~/.youcoded and Claude Code's records, and rename path-named folders. Conversations are rewritten
+// whole: resume and earlier tool paths depend on it. Synchronous so nothing reads a stale path first;
+// the marker's version makes it rerun when this changes.
 import fs from 'fs';
 import path from 'path';
 

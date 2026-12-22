@@ -1,10 +1,5 @@
-// stubs.ts — honest answers for programs that cannot exist on an iPhone.
-//
-// WHY (iPhone app, card #89): the built-in shell has no Python, Node, installers or compilers. Left alone, a missing
-// program says only "command not found", and the assistant tries again or tells the person to install it. These are
-// NOT registered as commands (so `which`, `command -v` and `type` truthfully say they are absent); instead, when a
-// command ends with "command not found" for one of them, that one line is replaced by a sentence saying what is
-// missing and what to use instead.
+// Replaces "command not found" for programs that cannot exist here with what to use instead. Not
+// registered as commands, so `which` stays truthful.
 const NA = 'is not available on this iPhone';
 const TABLE: Array<[names: string, message: string]> = [
   // `node` and `python` are real commands now (node-command.ts, python-command.ts); what is still missing is

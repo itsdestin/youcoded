@@ -1,8 +1,5 @@
-// fs-server.ts — the app's side of the box's shared folder (the box's side is page/box-fs.mjs, which has the wire
-// format). `serveFs(ws, root)` answers one WebSocket's file requests against the real folder `root`.
-//
-// WHY the box shares a folder at all: the backend reads what Claude Code writes (chat history, settings, sign-in)
-// straight off its own disk. With Claude Code's home folder being the app's real one, none of those readers change.
+// The app's side of the box's shared folder (wire format in page/box-fs.mjs). The backend reads Claude
+// Code's files off its own disk, so sharing home keeps every reader unchanged.
 import fs from 'fs';
 import path from 'path';
 

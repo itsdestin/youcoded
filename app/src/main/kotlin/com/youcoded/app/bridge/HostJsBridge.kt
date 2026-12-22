@@ -16,14 +16,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * `window.YouCodedHost` — what the shared page asks the Android app itself (desktop/src/renderer/android-local-bridge.ts).
- *
- * WHY (2026-10-14, Android clean rebuild): everything else the page needs is the backend's, over its socket.
- * These are the phone's own: its saved computers, its camera (QR pairing), its speech recognizer, its version,
- * and its back button. A call arrives as invoke(id, type, payloadJson); the answer goes back through
- * `window.__youcodedHost.reply(id, json, error?)`, and pushes (voice words, back presses) through
- * `window.__youcodedHost.event(type, json)`. Every channel the page may send is in [TYPES]; desktop
- * tests pin that list against the shim.
+ * `window.YouCodedHost`: what only the phone can do for the page (saved computers, QR, voice, version,
+ * back). Answers go back via __youcodedHost.reply / .event. Desktop tests pin [TYPES] to the shim.
  */
 class HostJsBridge(
     private val context: Context,
@@ -202,9 +196,8 @@ class HostJsBridge(
     }
 
     /**
-     * Copy a picked content:// file into files/tmp/attachments (the backend cannot open content:// links); returns its path.
-     * WHY (2026-11-09 final review, Q-15): throws AttachmentStore.Refused with a sentence to show when the file is
-     * too large or unreadable, instead of returning nothing (which looked exactly like cancelling).
+     * Copies a content:// pick to a file the backend can open. Throws with a sentence to show: returning
+     * nothing would look like a cancel.
      */
     private fun copyForBackend(uri: android.net.Uri): String {
         val resolver = context.contentResolver

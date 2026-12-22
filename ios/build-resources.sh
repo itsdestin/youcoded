@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# build-resources.sh — everything the Xcode project needs that is not Swift, then the project itself:
-#   build/Resources/web        the shared page (desktop renderer, `npm run build:web`)
-#   build/Resources/backend    the desktop backend as one bundle (runtime/build-backend.mjs), plus the built-in command
-#                              line's worker and the licence texts of the packages it carries
-#                              (YOUCODED_IOS_SHELL_SELFTEST=1 also bundles the simulator-only self-test)
-#   build/Frameworks/…         Node for iOS (runtime/fetch-node.sh)
-#   YouCoded.xcodeproj         generated from project.yml (needs xcodegen; skipped with a note when absent)
-#
-# Runs on macOS (CI: .github/workflows/ios-ci.yml) and — for everything except the Xcode project — on Linux,
-# which is how the backend bundle is tested off a Mac (desktop/tests/ios-backend-boot.test.ts).
-#
-# Flags: --skip-web      reuse build/Resources/web (the page build is the slow step)
-#        --skip-install  do not run `npm ci` in desktop/ (dependencies are already there)
+# Everything the Xcode project needs that is not Swift: build/Resources/web and backend,
+# build/Frameworks (Node), YouCoded.xcodeproj (needs xcodegen). All but the project also runs on Linux
+# (tests/ios-backend-boot.test.ts). Flags: --skip-web, --skip-install.
+# YOUCODED_IOS_SHELL_SELFTEST=1 bundles the simulator self-test.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
@@ -55,11 +46,8 @@ cp "$HERE/runtime/python/python-worker.mjs" "$HERE/runtime/python/python-page.js
 # Its licence (MPL-2.0) travels with it.
 for f in "$PYODIDE"/LICENSE* "$PYODIDE"/licen[sc]e*; do [ -f "$f" ] && cp "$f" "$BUILD/Resources/web/pyodide/"; done 2>/dev/null || true
 
-# "The box" the app runs Claude Code in (runtime/box/page; BoxHost.swift opens host.html from this folder): the
-# "unkernel" engine from npm, and its small Alpine Linux image, which is not in the npm package and is downloaded by
-# checksum like Node (runtime/pins.env).
-# WHY only these files: the page needs the web build and the kernel; the rest of the package is its Node and graphics halves.
-# NOTE the kernel is GPL-2.0 (Linux): its source offer is ios/source-bundle/ (docs/ios-runtime.md, "Source for the open-source parts").
+# "The box" Claude Code runs in: unkernel (only the page's files) and its Alpine image, pinned in
+# runtime/pins.env. The kernel is GPL-2.0: source offer in ios/source-bundle/.
 rm -rf "$BUILD/Resources/web/box"
 mkdir -p "$BUILD/Resources/web/box"
 cp "$HERE/runtime/box/page/host.html" "$HERE/runtime/box/page/host-worker.mjs" "$HERE/runtime/box/page/box-fs.mjs" "$HERE/runtime/box/page/box-net.mjs" "$HERE/runtime/box/page/shared-probe.js" "$BUILD/Resources/web/box/"
@@ -68,10 +56,8 @@ UNKERNEL="$HERE/runtime/node_modules/unkernel"
 mkdir -p "$BUILD/Resources/web/box/uk/_chunks" "$BUILD/Resources/web/box/distro"
 cp "$UNKERNEL/dist/web.mjs" "$UNKERNEL/dist/unkernel.wasm" "$UNKERNEL/LICENSE" "$UNKERNEL/LICENSE-MIT" "$UNKERNEL/THIRD-PARTY.md" "$BUILD/Resources/web/box/uk/"
 for f in core.mjs client.mjs rolldown-runtime.mjs vk-host.mjs vk-shader.mjs; do cp "$UNKERNEL/dist/_chunks/$f" "$BUILD/Resources/web/box/uk/_chunks/"; done
-# WHY these texts (legal review 2026-12-21, item 1): the GPL says each recipient must get a copy of the licence, and a link
-# is not a copy. The kernel, BusyBox and Alpine packages (GPL-2.0), Pyodide and the CA list (MPL-2.0) and OpenSSL (Apache-2.0)
-# are inside the app, so their texts and the "where is the source" notice travel with it. The source itself is attached to
-# a GitHub release for every build by the `source` job of ios-testflight.yml (ios/source-bundle/). No LGPL part is shipped.
+# The GPL requires a copy of each licence with the app; sources are attached per build by
+# ios-testflight.yml. No LGPL part ships.
 mkdir -p "$BUILD/Resources/web/box/licenses"
 cp "$HERE"/runtime/box/licenses/* "$BUILD/Resources/web/box/licenses/"
 # The engine's helper threads become real files: an iPhone page cannot start one from a "blob:" address.

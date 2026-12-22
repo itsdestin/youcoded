@@ -1,10 +1,6 @@
-// desk/rig.mjs — tests the box bridge on a computer, with Chromium standing in for the phone's hidden page.
-// Run through the desk's stand-in for the app (it serves the page files and carries the box's internet):
-//   RIG=ios/runtime/box/desk/rig.mjs PAGE=host.html BOX_HOME=<an empty folder outside /tmp> \
-//     node ios/runtime/box/desk/server.mjs <unkernel dist folder> <alpine image>
-// It builds bridge.ts and pty-thread.ts the way the iPhone build does (the terminal library swapped for the box),
-// starts the bridge, and once the box is ready checks: one-off commands, then a shell session driven by the
-// backend's real terminal worker (short send, long send, resize, end), then Claude Code's first screen.
+// Tests the box bridge on a computer with Chromium as the hidden page:
+//   RIG=ios/runtime/box/desk/rig.mjs PAGE=host.html BOX_HOME=<empty dir outside /tmp> \
+//     node ios/runtime/box/desk/server.mjs <unkernel dist> <alpine image>
 import path from 'node:path'; import os from 'node:os'; import fs from 'node:fs';
 import { Worker } from 'node:worker_threads'; import { createRequire } from 'node:module';
 const here = path.dirname(new URL(import.meta.url).pathname);

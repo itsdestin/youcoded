@@ -1,9 +1,4 @@
-// git-guard.ts — refuse a repository the built-in git would misread.
-//
-// WHY (iPhone app, card #89): the built-in git (just-git) reads only the common index format (version 2) and does not
-// understand a "split index". Given such a repository it does not fail: it silently writes a wrong commit (reproduced
-// in testing). A repository made on a computer with newer git settings can be one of those, and it may sit in the
-// Files app. So the repository is refused, in plain words, before git touches it.
+// just-git silently writes a wrong commit for split or newer index formats: refuse such repositories.
 
 /** The few file-system calls the guard needs (the shell's own file system has all of them). */
 export interface GuardFs {

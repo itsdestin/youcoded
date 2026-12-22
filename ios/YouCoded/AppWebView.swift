@@ -2,12 +2,8 @@ import UIKit
 import WebKit
 import UniformTypeIdentifiers
 
-/// Builds the one web view that shows the shared page, and serves that page's files from inside the app.
-///
-/// The page is the desktop renderer (`npm run build:web`), unchanged. It is served from a private address,
-/// `youcoded-app://app/…`, answered by `PageSchemeHandler` below — the iPhone's counterpart of Android's
-/// WebViewAssetLoader (AppWebView.kt). The page recognises itself by that address
-/// (desktop/src/shared/android-page-origin.ts → IOS_PAGE_ORIGIN; the two must match).
+/// The web view showing the desktop renderer, served from youcoded-app://app/ (PageSchemeHandler, like
+/// Android's WebViewAssetLoader). Must match IOS_PAGE_ORIGIN in shared/android-page-origin.ts.
 enum AppWebView {
     static let pageScheme = "youcoded-app"
     static let pageHost = "app"
@@ -27,10 +23,8 @@ enum AppWebView {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
 
-        // `window.YouCodedHost.invoke(id, type, payloadJson, token)`: the same object Android injects with
-        // addJavascriptInterface, so the page's phone calls (android-local-bridge.ts) need no iPhone branch.
-        // Main frame only: a previewed HTML file or a Page in an inner frame never sees it (and the per-run
-        // token is still checked in HostJsBridge, as on Android).
+        // `window.YouCodedHost.invoke`, the same object Android injects. Main frame only, so previews and
+        // Pages never see it; the token is still checked.
         let hostObject = """
         (function () {
           if (window.YouCodedHost) return;
@@ -275,11 +269,7 @@ final class PageLog: NSObject, WKScriptMessageHandler {
 
 // MARK: - The bar above the keyboard
 
-/// WKWebView puts a grey bar with ‹ › and "Done" above the keyboard for every text field. This app is a chat, not a
-/// web form: the bar covers a strip of the page (the simulator run showed it cutting through the setup card), and
-/// the page already has its own send button and its own way to dismiss the keyboard. WebKit offers no setting for
-/// it, so the view that owns the keyboard is given a subclass whose accessory view is nothing — the long-standing
-/// approach used by apps that host a web page as their main screen.
+/// Hides WKWebView's ‹ › Done bar, which covers the page; WebKit has no setting, hence the subclass.
 private final class NoInputAccessory: NSObject {
     @objc var inputAccessoryView: AnyObject? { nil }
 }

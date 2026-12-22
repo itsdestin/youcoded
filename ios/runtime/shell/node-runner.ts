@@ -1,18 +1,6 @@
-// node-runner.ts — runs ONE JavaScript program for the built-in shell's `node` command, on its own worker thread.
-//
-// WHY (2026-12-07, Destin: "a much more robust set of tools providing closer desktop/android parity", card #89): an
-// iPhone cannot start the `node` program, but the app IS a Node, so a script can run on a thread of it. This file is
-// that thread's start: it makes the thread look like a fresh `node script.js` (arguments, working folder, files) and
-// then hands over to the script. The build injects the phone's fills in front of it (ios-prelude.ts), so `fetch` and
-// the newer built-ins a script expects are already in place.
-//
-// What differs from a computer's node, and why:
-//   - Relative file paths. A thread cannot change its working folder (Node forbids it), and the app's own is not the
-//     shell's. So `fs` is wrapped: a relative path is read against the shell's folder, as a script expects.
-//   - Files. The same rule as the shell: only Documents and the temp folder, and never a credential file. This is
-//     honest friction, not a sandbox (the same words the desktop's tools use): it stops a script reaching the app's
-//     own stores by accident or by a careless instruction.
-//   - No other programs (child_process fails on an iPhone), no add-ons compiled for a computer.
+// Makes a worker thread look like `node script.js`. fs is wrapped because a thread cannot chdir, and
+// files are limited to Documents and temp without credentials (honest friction, not a sandbox). No
+// child processes or native add-ons.
 import { workerData } from 'worker_threads';
 import fs from 'fs';
 import path from 'path';

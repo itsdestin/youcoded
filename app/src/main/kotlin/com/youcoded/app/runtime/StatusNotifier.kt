@@ -10,11 +10,8 @@ import com.youcoded.app.MainActivity
 import org.json.JSONObject
 
 /**
- * Shows what the backend says about its sessions (host call "status", desktop/src/main/background-status.ts).
- *
- * WHY (background notifications, owner decision 2026-11-01): the backend works out the counts ("2 working · 1 waiting for you · 3 done")
- * and who needs the person; this only DRAWS them. Two notifications: the always-on foreground-service one (its text updates), and a
- * loud one per session that needs the person, shown only while the app is off screen and removed when answered or when the app opens.
+ * Only draws what desktop/src/main/background-status.ts works out: the service's text, and one loud
+ * notification per session needing the person while the app is off screen.
  */
 class StatusNotifier(private val context: Context, private val ongoing: (String) -> Notification) {
     private val nm = context.getSystemService(NotificationManager::class.java)

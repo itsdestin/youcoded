@@ -1,11 +1,7 @@
 import XCTest
 
-/// The whole app, started for real in a simulator: Node boots the desktop backend, the page loads from the app's
-/// private address, signs in to the backend over its loopback socket and draws. This is the iPhone's version of
-/// "does the Android Dev copy start" — the one check no unit test can stand in for.
-///
-/// Screenshots go to $SCREENSHOT_DIR when set (CI passes TEST_RUNNER_SCREENSHOT_DIR), so a person can see what the
-/// app looked like in the run.
+/// The whole app in a simulator: Node boots, the page loads and signs in. Screenshots go to
+/// $SCREENSHOT_DIR.
 final class LaunchTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -59,13 +55,8 @@ final class LaunchTests: XCTestCase {
         let words = page.staticTexts.allElementsBoundByIndex.prefix(40).map(\.label).filter { !$0.isEmpty }
         print("PAGE TEXT: \(words.joined(separator: " | "))")
 
-        // A walk through setup as far as it goes without an account: the page answers taps, moves between its own
-        // screens, and the keyboard comes up without covering what is being typed. Each step is photographed; a
-        // step that cannot be found is reported but does not hide the photographs of the rest.
-        // `leadsTo`: what the tap should bring on screen. WHY (2026-12-07): twice, on a busy test machine, the
-        // simulator delivered a tap the page never received, and the run failed at the NEXT step looking for a
-        // screen that had not opened. A tap that visibly did nothing is made once more; a real fault still fails,
-        // because the second tap does nothing either.
+        // Walks setup as far as possible without an account, photographing each step. `leadsTo`: a busy
+        // simulator can drop a tap, so tap once more if nothing changed.
         func find(_ label: String) -> XCUIElement {
             page.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
         }
