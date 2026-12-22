@@ -32,7 +32,7 @@ try { const w = require('which'); whichSync = w.sync; } catch { /* noop */ }
 export interface AppToolAttachment {
   /** For Claude Code: the config files. */
   mcpConfigPaths: string[];
-  /** For Antigravity: what those files hold. WHY not read back from them: the link tool's file is shared and rewritten as each chat opens. */
+  /** For Antigravity: what those files hold. Not read back: the link tool's file is rewritten as each chat opens. */
   servers: Record<string, ToolServerConfig>;
   /** Tools that never need a permission card, as Claude Code names them (`mcp__<server>__<tool>`). */
   allowedToolNames: string[];
@@ -56,57 +56,36 @@ export interface CreateSessionOpts {
   /** Native-runtime model binding (provider='native' only). Required for a
    *  fresh native session; on resume the binding comes from the stored header. */
   binding?: ModelBinding;
-  /** Native-runtime harness preset id (provider='native', fresh create only) —
-   *  'assistant' | 'coder'. On resume the preset comes from the stored header.
-   *  ipc-handlers threads it into nativeHost.create() and re-stamps the resolved
-   *  id back onto the returned SessionInfo. */
+  /** Native harness preset ('assistant' | 'coder'), fresh create only; on resume it comes from the header. */
   preset?: string;
   /** Optional text to prefill into the input bar after the session is selected.
    *  Forwarded into SessionInfo so the renderer can pick it up on session-created. */
   initialInput?: string;
-  /** provider='antigravity' only: the person accepted the first-use notice on the screen that asks for this chat (agy/manager.ts requireNotice).
-   *  WHY it rides on the start: every door that may start a chat can then accept it, and an acceptance cannot get lost on the way. */
+  /** provider='antigravity': the first-use notice was accepted on the starting screen (rides on the start so it cannot get lost). */
   agyNoticeAccepted?: boolean;
   /** provider='antigravity' resume only: the thinking level chosen on the unopened chat's chip (AgyManager.resume applies and saves it). */
   effort?: string;
-  /** provider='shell' only: proof that this session was built by
-   *  prepareRunInTerminal() and its command was therefore validated. A module
-   *  -private Symbol, so it cannot be forged from a JSON payload or written by
-   *  a caller that did not import it — see the check in createSession. */
+  /** provider='shell': proof of prepareRunInTerminal(). A module-private Symbol, so a JSON payload cannot forge it. */
   shellToken?: symbol;
-  /** provider='shell' only: a command to TYPE onto the shell's prompt. It is
-   *  never run for the user — no trailing carriage return is written, so the
-   *  line just sits there and the user presses Enter (or edits it, or clears
-   *  it). Written after the PTY's first output; see the flush below. */
+  /** provider='shell': typed onto the prompt, never run (no carriage return), after the PTY's first output. */
   initialCommand?: string;
 }
 
-/** Which shell a `provider: 'shell'` session spawns.
- *  WHY $SHELL and not a hardcoded bash: this session exists so the user can run
- *  a command in THEIR terminal, and a command they'd paste into fish should
- *  behave the way it does in fish. Windows has no $SHELL, so PowerShell — the
- *  shell every supported Windows build ships — is the fixed answer there. */
+/** The user's own shell for provider 'shell'; PowerShell on Windows, which has no $SHELL. */
 export function resolveShellCommand(): string {
   if (process.platform === 'win32') return 'powershell.exe';
   return process.env.SHELL || '/bin/sh';
 }
 
-/** 'fish' from '/usr/bin/fish', 'powershell' from 'powershell.exe'.
- *  The session strip and header show this, so it has to read like a name. */
+/** 'fish' from '/usr/bin/fish': what the session strip and header show. */
 export function shellDisplayName(command: string): string {
   return path.basename(command).replace(/\.(exe|cmd|bat)$/i, '');
 }
 
-// Minted only by prepareRunInTerminal below, and demanded by createSession for
-// every provider:'shell' session. This is what makes "the validator cannot be
-// skipped" a fact rather than a convention: a second creation site written any
-// other way — a different quoting style, a const, a spread, a whole new file —
-// throws instead of opening an unvalidated shell.
+// createSession demands this for every shell session, so no other creation path can skip the validator.
 const RUN_IN_TERMINAL_TOKEN = Symbol('run-in-terminal');
 
-// Characters that must never appear in a command the app types onto a shell
-// prompt. TAB is in the set too: at a prompt it triggers completion, which can
-// rewrite the very line the user is about to press Enter on.
+// Never typed onto a prompt. TAB too: completion can rewrite the line.
 const CONTROL_CHARS = /[\r\n\t\x00-\x08\x0b-\x1f\x7f]/;
 const CONTROL_CHAR_NAMES: Record<string, string> = {
   '\r': 'a carriage return',
@@ -115,27 +94,8 @@ const CONTROL_CHAR_NAMES: Record<string, string> = {
 };
 
 /**
- * Resolve the shell for a "Run in terminal" session and refuse anything that
- * must not be typed into it. THROWS with the real reason; both entry points
- * (the Electron handler and the remote WebSocket case) go through here so
- * neither can skip a check the other makes.
- *
- * WHY a carriage return is the whole point of this function: the command is
- * written to the PTY verbatim and the app deliberately does not append a
- * carriage return, because pressing Enter is the user's decision. But a `\r`
- * ALREADY INSIDE the string is the same keypress — measured on real bash, zsh
- * and fish, `echo a\recho b` runs on its own with nobody touching the keyboard.
- * "We didn't add one" is not the same property as "there isn't one", and the
- * command reaches here from a WebSocket frame an authenticated remote browser
- * controls, and (in future) from a prerequisite table that could be CRLF-shaped
- * on Windows.
- *
- * A LINE FEED SUBMITS TOO, and is refused for exactly the same reason: GNU
- * readline binds C-j to accept-line just as it binds C-m, so `\n` runs the
- * line on bash and zsh (measured, both). Do not "relax" this to allow it.
- * What IS allowed, deliberately, is everything a real install command needs —
- * `;`, `&&`, `|`, `$( )`, quotes, spaces and non-ASCII all pass, because none
- * of them submits a line.
+ * Resolve the shell for "Run in terminal" and THROW on anything that would submit the line: both CR and LF
+ * run it without the user pressing Enter. `;`, `&&`, `|`, `$( )`, quotes and non-ASCII are allowed.
  */
 export function prepareRunInTerminal(command: unknown): { shell: string; command: string; shellToken: symbol } {
   if (typeof command !== 'string' || !command.trim()) {
@@ -145,9 +105,7 @@ export function prepareRunInTerminal(command: unknown): { shell: string; command
   if (found) {
     const ch = found[0];
     const name = CONTROL_CHAR_NAMES[ch] ?? `a control character (U+${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')})`;
-    // Counted the way a person counts: characters, starting at 1. found.index is
-    // a UTF-16 offset, which is off by one from that and wrong again for every
-    // astral character (an emoji in a path) sitting before the offender.
+    // Position in characters from 1, not UTF-16 offset (emoji).
     const position = [...command.slice(0, found.index)].length + 1;
     throw new Error(
       `Run in terminal refused this command: it contains ${name} at character ${position}, ` +
@@ -155,12 +113,8 @@ export function prepareRunInTerminal(command: unknown): { shell: string; command
     );
   }
   const shell = resolveShellCommand();
-  // A $SHELL pointing at a shell that is no longer installed would otherwise
-  // spawn-fail asynchronously, AFTER this call has already resolved — the user
-  // would see Settings close, a session pill flash and vanish, and no error at
-  // all. Name the actual path so the message is actionable.
-  // Only absolute paths are checked: Windows spawns the bare name
-  // 'powershell.exe' and lets the PTY worker resolve it through PATH.
+  // A missing $SHELL would otherwise fail asynchronously with no error shown. Absolute paths only:
+  // Windows resolves bare 'powershell.exe' through PATH.
   if (path.isAbsolute(shell) && !fs.existsSync(shell)) {
     throw new Error(`Run in terminal could not start a terminal: your shell (${shell}) does not exist on this computer.`);
   }
@@ -171,10 +125,8 @@ type ClaudeControls = Pick<ClaudeControlBridge, 'prepare' | 'execute' | 'isReady
 interface SessionManagerOptions {
   claudeControls?: ClaudeControls;
   detectClaudeMods?: () => Promise<boolean>;
-  /** Phone only: a folder for Claude Code's cross-session messaging socket. WHY (2026-11-01 phone test): Claude Code refuses
-   *  any socket folder with an ancestor owned by someone other than you or root, and Android's /data belongs to the system
-   *  account, so every session printed "Cross-session messaging is off". Its own --messaging-socket-path option skips that walk
-   *  (checked on the phone: warning gone with it, present without). One socket per session, so two sessions never share one. */
+  /** Phone only: folder for Claude Code's messaging socket, one socket per session. Without the explicit path
+   *  Claude Code rejects Android's system-owned /data and turns cross-session messaging off. */
   claudeMessagingSocketDir?: string;
 }
 
@@ -204,19 +156,14 @@ interface ManagedSession {
   /** Undefined on the unchanged legacy/shell path; false while an enabled bridge launch awaits PTY spawn. */
   ptyReady?: boolean;
   controlPreparing?: boolean;
-  /** True once launch() has handed 'spawn' to the worker. Before that, no terminal can exist. */
+  /** True once 'spawn' went to the worker; before that no terminal can exist. */
   spawnSent?: boolean;
   controlsAttached?: boolean;
   pendingResize?: { cols: number; rows: number };
-  // Native sessions have NO PTY worker — their turn loop lives in a
-  // HarnessSession owned by NativeSessionHost (ipc-handlers wires it up after
-  // createSession returns). Every `session.worker.X` access is guarded.
+  // Native sessions have no worker: guard every `session.worker.X`.
   worker?: ChildProcess;
-  /** The conversation a `--resume` launch was asked for. WHY (review
-   *  2026-09-23, F7): the desktop→Claude id map fills in only when Claude
-   *  Code's first hook arrives, seconds later; until then this is the only
-   *  record of which conversation the session holds, and without it a second
-   *  resume in that window opened a second tab. */
+  /** Conversation a `--resume` launch asked for: the only record until the first hook, so a second resume
+   *  does not open a second tab. */
   resumedConversation?: string;
 }
 
@@ -234,8 +181,7 @@ export class SessionManager extends EventEmitter {
   private readonly controlOptions: SessionManagerOptions;
   private controlSupport?: Promise<boolean>;
   private queueWorkerCalls = 0;
-  // WHY (R-4): one list of per-chat tidy-ups, run when the chat ends on ANY exit path below
-  // (destroy, worker crash, spawn failure, channel closed). Owners sign up with onSessionClose().
+  // Per-chat tidy-ups, run on EVERY way a chat ends.
   readonly cleanup = new SessionCleanup();
 
   /** Run `fn` when chat `id` ends. Returns an un-register function. */
@@ -268,11 +214,8 @@ export class SessionManager extends EventEmitter {
     this.pipeName = name;
   }
 
-  /** WHY (launch speed, 2026-12-01): the phone's backend opens its door before its start-up chores (hook scripts,
-   *  settings, MCP servers) finish, so the app can list chats ~0.25 s sooner. A terminal must still never start before
-   *  those chores are done: Claude Code reads the settings and hook scripts when it starts, and the hook socket name
-   *  (setPipeName) is only final once the relay is up. Sessions created meanwhile exist at once but start their
-   *  program when this settles; input waits on ptyReady as it already does while controls are prepared. */
+  /** The phone opens its door before start-up chores finish. Claude Code reads settings and hook scripts at
+   *  start and the hook pipe name is final only then, so programs wait for this gate. */
   private launchGate: Promise<unknown> | null = null;
   setLaunchGate(gate: Promise<unknown>): void {
     this.launchGate = gate;
@@ -280,65 +223,42 @@ export class SessionManager extends EventEmitter {
   }
 
   /**
-   * One place that numbers every terminal chunk in the session's record, and answers where it sits (epoch and offset). Set by the core
-   * (ipc-handlers) so the stream is kept WHETHER OR NOT the phone server is running; it used to be noted only by RemoteServer, so with remote
-   * access off the record had no terminal bytes and the computer's own reading of the screen (session-screens.ts) had nothing to start from.
-   * The result rides the `pty-output` event as its third argument, so every listener sees the same position.
+   * Numbers every terminal chunk in the session record (set by the core, so it works with remote access off).
+   * The {epoch, offset} rides the `pty-output` event as its third argument.
    */
   private chunkNoter: ((sessionId: string, data: string) => { epoch: string; offset: number } | null) | null = null;
   setChunkNoter(fn: ((sessionId: string, data: string) => { epoch: string; offset: number } | null) | null): void { this.chunkNoter = fn; }
 
-  /** Each PTY session's current size (the spawn size, then every resize), so a headless copy of its terminal lays text out at the same width. */
+  /** Current PTY size per session, so a headless copy wraps text at the same width. */
   private readonly ptySizes = new Map<string, { cols: number; rows: number }>();
   getPtySize(id: string): { cols: number; rows: number } | null { return this.ptySizes.get(id) ?? null; }
 
-  /** Read the folder's own default permission mode before a start, so it is respected the first time (claude-start-mode.ts). Never throws. */
+  /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
   async primeStartMode(cwd: string | undefined): Promise<void> { await refreshProjectDefaultMode(cwd); }
 
   createSession(opts: CreateSessionOpts): SessionInfo {
-    // WHY: every session on every door is minted here (desktop windows, the
-    // remote/phone server, the Android backend, dev tools, Run in terminal), and
-    // a `session.create` call with no name made a session whose `name` was
-    // undefined — the header crashed the whole window on it. A missing or blank
-    // name gets the same default the New session button sends; a real name is
-    // kept exactly as given.
+    // Every door mints sessions here, some with no name, and an undefined name crashes the header.
     if (typeof opts.name !== 'string' || opts.name.trim() === '') opts = { ...opts, name: NEW_SESSION };
-    // WHY providerOrLegacyClaude, not `|| 'claude'`: an ABSENT provider is a legacy caller and
-    // means Claude Code, but a present-and-unknown string used to pass straight through to the
-    // Claude PTY arm below and launch `claude` for it. Now it throws here.
+    // An ABSENT provider means legacy Claude Code; an unknown string must throw, not launch `claude`.
     const provider: SessionProvider = providerOrLegacyClaude(opts.provider);
-    // WHY refuse by capability: a provider whose `launchable` is false fails loudly here; it must never
-    // fall through to the Claude worker below (see docs/archive/plans/2026-12-14-agy-session-provider-build.md).
+    // A non-launchable provider must never fall through to the Claude worker.
     if (!PROVIDER_CAPS[provider].launchable) {
       throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
     }
     // Resolve CWD: fall back to home directory if empty or nonexistent.
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
-    // Diagnostic (2026-07-12): a RESUME whose cwd was provided but doesn't exist
-    // means upstream row resolution produced a bad path — silently falling back
-    // to $HOME then runs `claude --resume` in the WRONG project (this is exactly
-    // how the greedy-slug bug surfaced as "every session resumed from home"). The
-    // Resume Browser now gates resume on resolvable rows and the slug walk is
-    // fixed, so this should be rare; the warning makes any regression VISIBLE
-    // instead of a silent wrong-directory resume. Behavior is unchanged.
+    // A resume with a missing cwd falls back to $HOME and runs in the wrong project: log it.
     if (!cwdExists && opts.cwd && opts.resumeSessionId) {
-      // Persisted breadcrumb (2026-08-12): this was a bare console.warn, which goes
-      // only to Electron stdout — invisible in a shipped build. log() lands it in
-      // ~/.claude/desktop.log where the next wrong-resume investigation can find it.
       log('WARN', 'SessionManager', 'resume cwd does not exist — falling back to home; resume may open the wrong project', {
         resumeSessionId: opts.resumeSessionId, cwd: opts.cwd,
       });
     }
     const resolvedCwd = cwdExists ? opts.cwd! : os.homedir();
 
-    // Native branch (platform roadmap Phase 1): no PTY worker — the turn loop
-    // runs in a HarnessSession that ipc-handlers starts AFTER this returns
-    // (SessionManager stays PTY-focused; it does not construct HarnessSession).
-    // On resume the id MUST equal the resumed id so the HarnessSession the host
-    // rebuilds and the SessionInfo the renderer holds share one identity.
+    // Native: no PTY worker; ipc-handlers starts the HarnessSession after this returns. On resume the id
+    // must equal the resumed id.
     if (provider === 'native') {
-      // Resume reads the binding from the stored session header; a fresh native
-      // session must be given one up front.
+      // On resume the binding comes from the stored header.
       if (!opts.resumeSessionId && !opts.binding) {
         throw new Error('SessionManager: a new native session requires a model binding.');
       }
@@ -353,14 +273,8 @@ export class SessionManager extends EventEmitter {
         createdAt: Date.now(),
         provider: 'native',
         model: opts.binding?.modelId,
-        // Seed the resolved-preset badge on the FIRST push for a fresh create
-        // (opts.preset is the user's pick, which equals the resolved id for the
-        // two built-ins). ipc-handlers re-stamps the authoritative resolved id
-        // after nativeHost.create/resume. On RESUME the id is header-derived and
-        // unknown here (left absent). It does NOT reach the live pill via the
-        // re-stamp — session:created is sent before create/resume awaits, so the
-        // renderer patches the pill from the SESSION_CREATE invoke's RETURN value
-        // (App.createSession / handleResumeSession), which carries the re-stamped id.
+        // Fresh create only. session:created is sent before create/resume resolves, so the renderer takes the
+        // resolved id from SESSION_CREATE's return value.
         ...(opts.preset && !opts.resumeSessionId ? { harnessId: opts.preset } : {}),
         ...(opts.initialInput !== undefined ? { initialInput: opts.initialInput } : {}),
       };
@@ -369,10 +283,8 @@ export class SessionManager extends EventEmitter {
       return nativeInfo;
     }
 
-    // Antigravity branch (slice 2a-ii): like native, NO PTY worker. The record is minted here; ipc-handlers then starts the
-    // `agy acp` chat through AgyManager (SessionManager stays PTY-focused and never imports the ACP host).
-    // WHY the resumed id IS the session id (as native does): our transcript lane is keyed by it, so history, search and the Resume row
-    // keep one identity across restarts. AgyManager.resume then finds the header, re-attaches (or re-seeds) agy.
+    // Antigravity: no PTY worker; AgyManager starts the chat. The resumed id IS the session id, so history,
+    // search and Resume keep one identity.
     if (provider === 'antigravity') {
       const agyInfo: SessionInfo = {
         id: opts.resumeSessionId || randomUUID(),
@@ -391,40 +303,26 @@ export class SessionManager extends EventEmitter {
       return agyInfo;
     }
 
-    // WHY explicit: everything below spawns a PTY child. Only Claude Code and the plain terminal
-    // own one; a provider added later must add its own arm above instead of inheriting this one.
+    // A new provider must add its own arm above, not inherit the PTY path.
     if (provider !== 'claude' && provider !== 'shell') {
       throw new Error(`SessionManager: no PTY launch path for provider ${provider}.`);
     }
     const id = randomUUID();
 
-    // A shell session is the plain terminal: the user's own shell, no args, and
-    // none of the Claude Code wiring below (no --resume/--model flags, no
-    // SendUserLink MCP config, and — set at the spawn message — no hook pipe and
-    // no session id for hooks to correlate, so nothing watches a transcript for
-    // it because there is no transcript).
+    // A shell session is the plain terminal: no args, no hook pipe, no session id for hooks.
     const isShell = provider === 'shell';
     // On an iPhone, Claude Code runs in "the box" (claude-box.ts). Null on every computer and on Android.
     const box = isShell ? null : claudeBox();
-    // The validator cannot be skipped. Every shell session must carry the token
-    // prepareRunInTerminal mints, so there is no second way to open one: a
-    // remote client's JSON payload cannot contain a Symbol, and a new call site
-    // in main that forgets the validator fails here instead of handing the user
-    // an unchecked command — or an attacker-chosen cwd — at a live prompt.
+    // Only through prepareRunInTerminal(), or a remote payload could open an unchecked shell.
     if (isShell && opts.shellToken !== RUN_IN_TERMINAL_TOKEN) {
       throw new Error('SessionManager: a shell session must be created through prepareRunInTerminal().');
     }
     const shellCommand = isShell ? resolveShellCommand() : '';
 
-    // Always use system Node.js — Electron's binary can't load node-pty.
-    // Resolve via which() for Windows where Electron's PATH may differ.
-    // Resolved HERE, ahead of the args, because the SendUserLink MCP config
-    // below names this same interpreter for Claude Code to spawn the server with.
+    // System Node, not Electron (ABI mismatch with node-pty). Resolved early: the MCP config names it too.
     let nodePath = 'node';
     try { if (whichSync) nodePath = whichSync('node'); } catch { /* use bare 'node' */ }
 
-    // Build Claude CLI args. A shell session takes none of them — `$SHELL`
-    // spawns bare.
     const args: string[] = [];
     // The mode Claude Code is told to start in, and so what the badge shows at once (claude-start-mode.ts).
     const startMode = claudeStartMode(!!opts.skipPermissions, projectDefaultMode(resolvedCwd) ?? userDefaultMode());
@@ -437,52 +335,26 @@ export class SessionManager extends EventEmitter {
       if (opts.model) {
         args.push('--model', opts.model);
       }
-      // Short name: a socket path is capped near 108 characters, and the phone's app folder is already ~50 of them.
-      // WHY not in the box: the socket's folder is the phone's temp folder, which the box cannot see (only the home
-      // folder is shared), and Claude Code would fail to create it.
+      // Short name: socket paths cap near 108 chars. Not in the box, which cannot see the phone's temp folder.
       if (this.controlOptions.claudeMessagingSocketDir && !box) {
         args.push('--messaging-socket-path', path.join(this.controlOptions.claudeMessagingSocketDir, `ccmsg-${id.slice(0, 8)}.sock`));
       }
-      // Attach this session's app-owned MCP servers. Claude Code's
-      // `--mcp-config`/`--allowedTools` are both variadic ("Load MCP servers
-      // from JSON files or strings (space-separated)" / "Comma or space-
-      // separated list of tool names to allow" — `claude --help`, verified
-      // against the installed 2.1.283 CLI): ONE occurrence of each flag,
-      // carrying every server/tool this session needs, rather than repeating
-      // either flag per server — repeating a flag commander-style CLIs treat
-      // as "last value wins" is exactly the failure mode that would silently
-      // un-approve SendUserLink the moment a second server's own
-      // `--allowedTools` occurrence landed after it. SendUserLink's config
-      // path and tool name are pushed FIRST so session-manager.test.ts's own
-      // "first --mcp-config/--allowedTools value" assertions keep working
-      // unchanged.
+      // --mcp-config and --allowedTools are variadic: pass each ONCE, since a repeated flag may replace the
+      // earlier one. SendUserLink goes first (session-manager.test.ts reads the first value).
       const { mcpConfigPaths, allowedToolNames, appendPrompt } = this.attachAppTools(id, resolvedCwd, nodePath);
-      // Media making (card 267): the money card is the only ask, so make_picture is pre-approved (the Browser precedent). Null until startup finished.
-      // WHY here and not in attachAppTools: that set-up is shared with Antigravity chats, which are not offered media making for now (the relay
-      // only serves Claude Code chats, so every call there would be refused).
+      // Media making: the money card is the only ask. Not in attachAppTools, which Antigravity shares.
       const mediaRelay = mediaRelayAttachment();
       if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
-      // WHY not in the box (yet): each of these helpers is started by Claude Code with this backend's own Node and
-      // talks back to the backend over a local socket; neither exists inside the box until a tunnel is built for them.
-      // (Master's box gating, applied to this branch's attachAppTools refactor.)
-      // Only with the tool it names (card #232).
+      // Not in the box: these helpers need this backend's Node and a local socket. The prompt goes only
+      // with the tool it names.
       if (appendPrompt && !box) args.push('--append-system-prompt', appendPrompt);
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
-      // The docx/xlsx pending-mutation queue's main-process half (T9b) is
-      // started/stopped from ipc-handlers.ts's own `doc-comments-mcp-
-      // attached`/`session-exit` listeners, not here — see that file's own
-      // comment for why (a real chokidar watcher on `resolvedCwd` would
-      // otherwise leak into every session-manager.test.ts case, which shares
-      // one `cwd` across dozens of tests with no listeners attached).
+      // The doc-comments queue starts and stops in ipc-handlers.ts, not here (its watcher would leak in tests).
     }
 
-    // Spawn a separate Node.js process for node-pty so it uses Node's
-    // native binary instead of Electron's (which requires electron-rebuild).
-    // We use spawn with 'node' (system Node) + IPC channel instead of fork()
-    // because fork() uses Electron's Node.js which has the same ABI mismatch.
-    // In packaged builds, pty-worker.js is unpacked from the asar archive
-    // so that system Node.js can access it (node can't read asar files).
+    // node-pty runs in a system-Node child with an IPC channel (fork() would use Electron's ABI). Packaged
+    // builds unpack pty-worker.js from asar so node can read it.
     let workerPath = path.join(__dirname, 'pty-worker.js');
     if (app.isPackaged) {
       const unpackedPath = workerPath.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
@@ -492,10 +364,9 @@ export class SessionManager extends EventEmitter {
         log('ERROR', 'SessionManager', 'Unpacked worker not found, using asar path', { path: unpackedPath });
       }
     }
-    // A box session's worker is a thread of the app running this same pty-worker.js (ios/runtime/box/); it looks
-    // like the worker program to everything below.
+    // A box session's worker is a thread running this same pty-worker.js (ios/runtime/box/).
     const worker = box ? box.startWorker(id) as ChildProcess : spawn(nodePath, [workerPath], {
-      // WHY: the worker hands its own environment to the program, so another session's identity is taken out here.
+      // The worker passes its environment on: strip another session's identity.
       env: withoutInheritedSession(process.env),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
@@ -513,15 +384,12 @@ export class SessionManager extends EventEmitter {
       provider,
       // A shell session has no model — nothing in it talks to one.
       model: isShell ? undefined : opts.model,
-      // Carry initialInput through so the renderer can prefill the input bar.
-      // Omit the key entirely when undefined to keep the object clean.
+      // Omit the key when undefined.
       ...(opts.initialInput !== undefined ? { initialInput: opts.initialInput } : {}),
-      // The shell's own name is how the strip and header label this session —
-      // it has no model alias and no harness preset to label it with.
+      // Labels this session in the strip and header.
       ...(isShell ? { shellName: shellDisplayName(shellCommand) } : {}),
       ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
-      // Until its first hook (markStarted), a Claude Code session is still on
-      // its startup dialogs — see SessionInfo.awaitingStart.
+      // Until the first hook it is on startup dialogs (SessionInfo.awaitingStart).
       ...(provider === 'claude' ? { awaitingStart: true } : {}),
     };
 
@@ -529,15 +397,12 @@ export class SessionManager extends EventEmitter {
     const gate = this.launchGate; // see setLaunchGate
     const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : gate ? { ptyReady: false } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}) };
     this.sessions.set(id, session);
-    // WHY: session-created observers immediately construct the host's screen
-    // reader. Publish the same geometry we send to the worker BEFORE that event;
-    // otherwise a 100-column ConPTY screen is decoded as 80 columns until resize.
+    // Set size BEFORE session-created: observers build a screen reader at once.
     const spawnSize = { cols: opts.cols || 80, rows: opts.rows || 24 };
     this.ptySizes.set(id, spawnSize);
     this.emit('session-created', info);
 
-    // Handle spawn failure (e.g., node not on PATH) — without this,
-    // the unhandled 'error' event would crash the Electron main process.
+    // An unhandled 'error' event would crash the main process.
     let workerGone = false;
     worker.on('error', (err) => {
       workerGone = true;
@@ -547,26 +412,13 @@ export class SessionManager extends EventEmitter {
       this.endSession(id, 1);
     });
 
-    // Drain stderr so the pipe buffer doesn't fill up and cause backpressure.
+    // Drain stderr to avoid backpressure.
     worker.stderr?.on('data', (chunk: Buffer) => {
       log('ERROR', 'SessionManager', 'Worker stderr', { sessionId: id, output: chunk.toString() });
     });
 
-    // The command a "Run in terminal" shell session was created for. It waits
-    // here until the shell has produced its FIRST OUTPUT.
-    //
-    // WHY not write it at spawn time: a shell that is still starting up may
-    // never see input typed before its line editor exists, and the terminal
-    // then opens empty with no sign of what the user was meant to run. Writing
-    // on spawn only works because the kernel's tty buffer happens to hold the
-    // bytes until the shell reads them — luck, not a guarantee, and a shell
-    // that flushes its input at startup would silently swallow it.
-    // Waiting for output costs nothing and does not depend on that.
-    // (The first frame is usually the shell's terminal-capability QUERY rather
-    // than its prompt; by the time it lands, the shell is reading input.
-    // Measured on fish, zsh and bash by test-engine/probe-shell-command.mjs,
-    // which also carries the fallback to reach for if a shell ever fails:
-    // wait for output to go quiet, not just to start.)
+    // Typed only after the shell's FIRST OUTPUT: input sent during startup can be swallowed.
+    // Measured by test-engine/probe-shell-command.mjs.
     let pendingCommand: string | null =
       isShell && opts.initialCommand ? opts.initialCommand : null;
     const flushCommand = () => {
@@ -574,24 +426,14 @@ export class SessionManager extends EventEmitter {
       const command = pendingCommand;
       pendingCommand = null;
       clearTimeout(commandFallbackTimer);
-      // NO trailing carriage return: the app never runs a set-up command for
-      // the user. The line sits on the prompt for them to read, edit or Enter.
-      //
-      // 'input-chunked', not sendInput: this is the one write with no trailing
-      // \r that can be long, and Windows ConPTY silently truncates a single
-      // write over ~600 chars — a truncated command would sit half-typed on the
-      // prompt for the user to run. Ordinary typing and paste keep the single
-      // unchunked write they have always had.
+      // NO trailing carriage return: the user decides. 'input-chunked' because ConPTY truncates a single
+      // write over ~600 chars.
       const session = this.sessions.get(id);
       try { if (!this.handoffStopping.has(id)) session?.worker?.send({ type: 'input-chunked', data: command }); }
       catch { /* worker IPC already closed — the session is gone */ }
     };
-    // Backstop for a shell that reads input before it writes anything: without
-    // it the command would never be typed and the terminal would sit blank
-    // forever with no hint of what the user was meant to run. Waiting is still
-    // the rule; this only decides how long "waiting" lasts.
-    // WHY started at launch, not here (review 2026-12-01): the phone's launch gate can hold the spawn back; a clock
-    // started at creation could run out first and type the command into a worker with no terminal yet, losing it.
+    // Backstop for a shell that writes nothing. Started at launch, not creation: the launch gate could let
+    // it fire before a terminal exists and lose the command.
     let commandFallbackTimer: ReturnType<typeof setTimeout> | undefined;
     const startCommandFallback = () => {
       if (pendingCommand !== null && commandFallbackTimer === undefined) commandFallbackTimer = setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
@@ -622,55 +464,43 @@ export class SessionManager extends EventEmitter {
           flushCommand();
           break;
         case 'exit':
-          // A frame read while `settling` was sent BEFORE the worker died (frames are ordered); only one after a closed channel is refused.
+          // A frame read while `settling` was sent before the worker died; only one after channel close is refused.
           if (workerGone && !settling) return; // no proof from a frame after worker death
           clearTimeout(commandFallbackTimer);
-          // WHY: only this message is emitted by the worker's PTY onExit callback.
-          // A dead/disconnected worker alone cannot certify a final transcript.
-          // WHY: a handoff stop is deliberate; its PTY's kill code must not
-          // read as a crash in the renderer.
+          // Only the worker's PTY onExit sends this; a dead worker alone proves nothing. A deliberate handoff
+          // stop must not read as a crash.
           const deliberate = this.handoffStops.get(id)?.worker === worker;
           if (deliberate) {
             this.handoffStops.get(id)?.finish({ status: 'stopped' });
-            // WHY: worker.send's own callback only guarantees transport flush.
-            // A parent receipt keeps the worker alive until this handler has
-            // actually consumed the PTY exit frame, preventing exit-before-message.
+            // send() only guarantees flush; the receipt keeps the worker alive until this frame is consumed.
             try { worker.send({ type: 'handoff-exit-received' }); }
             catch { /* proof was received; worker's bounded fallback will exit */ }
           }
           this.handoffStopping.delete(id);
-          // WHY: a late PTY-exit frame still proves stop after an ordinary
-          // destroy removed the manager entry; its early exit never does.
+          // A late exit frame still proves stop after destroy removed the entry.
           this.emit('session-stopped', id);
-          // WHY `stoppedAtExit`: if the process 'exit' event came first, the handoff entry is already gone, but a signal code from the
-          // deliberately stopped PTY (e.g. 143) must still read as a clean stop, not as a crash.
+          // `stoppedAtExit` covers process 'exit' arriving first: a stopped PTY's signal code is not a crash.
           this.endSession(id, deliberate || stoppedAtExit ? 0 : msg.exitCode);
           break;
       }
     });
 
-    // Set while the worker's process has exited but its message channel may still hold unread frames (see 'exit' below).
+    // Process exited but the channel may still hold unread frames.
     let settling = false;
-    // Whether a handoff stop was in progress when the process 'exit' event arrived (the handoff entry is cleared at that moment).
+    // A handoff stop was in progress at process 'exit'.
     let stoppedAtExit = false;
     let channelClosed: (() => void) | null = null;
     worker.on('disconnect', () => {
       workerGone = true;
       this.handoffStops.get(id)?.finish({ status: 'unknown' });
-      // Frames are delivered before 'disconnect', so by now any real exit message has been read.
+      // Frames arrive before 'disconnect'.
       channelClosed?.();
     });
 
     worker.on('exit', () => {
       workerGone = true;
-      // WHY (card #134, error inventory Backend row 4): reaching here with the session still listed means the worker died
-      // WITHOUT first sending its own exit message (native crash, out-of-memory kill). That used to be reported as exit
-      // code 0 = "finished normally", so an idle session's tab silently vanished. Only a handoff stop is a deliberate
-      // end; anything else is reported as an unexpected exit so the chat says "Session ended unexpectedly".
-      // WHY WAIT FOR THE CHANNEL (review of 9dbd8b927): on a NORMAL exit the worker sends {type:'exit'} and then quits, and
-      // Node can deliver the process 'exit' event BEFORE this side has read that message (~2% of runs). Deciding at once
-      // would show "ended unexpectedly" after a clean /exit. So the decision waits until the channel has closed (every
-      // frame delivered before 'disconnect') or a short settle passes, and a real exit message that arrives meanwhile wins.
+      // Still listed means the worker died without sending its exit message: unexpected, unless a handoff stop.
+      // But process 'exit' can beat that message, so wait for the channel to close (or a short settle).
       const deliberateStop = this.handoffStops.has(id) || this.handoffStopping.has(id);
       stoppedAtExit = deliberateStop;
       this.handoffStops.get(id)?.finish({ status: 'unknown' });
@@ -689,11 +519,7 @@ export class SessionManager extends EventEmitter {
       if (!worker.connected) decide(); // channel already closed: nothing more can arrive
     });
 
-    // Tell the worker to spawn the CLI, passing our session ID
-    // so hook events can be correlated back to this session.
-    // Wrapped in try/catch because send() throws synchronously if
-    // the spawn failed (IPC channel never opened), which happens
-    // before the async 'error' event fires.
+    // Spawn the CLI. send() throws synchronously if the IPC channel never opened, hence try/catch.
     const launch = (attachment?: { args: string[]; env: Record<string, string> } | null) => {
       if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) { this.controlOptions.claudeControls?.closeSession(id); return; }
       session.controlPreparing = false;
@@ -703,22 +529,21 @@ export class SessionManager extends EventEmitter {
           type: 'spawn', command: isShell ? shellCommand : 'claude',
           args: attachment ? [...args, ...attachment.args] : args,
           cwd: resolvedCwd, ...spawnSize,
-          // Shells must not inherit either hook identity or a mod-control secret.
+          // Shells get neither hook identity nor a mod-control secret.
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
-        // WHY: from here the worker may start a live terminal at any moment, even before 'spawned' comes back.
+        // From here a live terminal can start even before 'spawned' returns.
         session.spawnSent = true;
         startCommandFallback();
       } catch {
-        // The existing error callback handles failed workers; never report an input receipt meanwhile.
+        // Failed workers are handled by 'error'; never report an input receipt meanwhile.
         if (preparingControls) this.destroySession(id);
       }
     };
     const start = () => {
       if (preparingControls) {
-        // WHY asynchronous: staging and version discovery must not block every window;
-        // createSession still claims ownership synchronously, while input is gated until spawned.
+        // Async so version discovery does not block; input is gated until spawned.
         this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)()
           .catch(() => { this.controlSupport = undefined; return false; }); // benign: terminal controls for this session; the next one asks again
         void this.controlSupport.then(async (supported) => {
@@ -732,14 +557,13 @@ export class SessionManager extends EventEmitter {
         });
       } else launch();
     };
-    // A gate's failure is logged by whoever set it; the program starts either way, as it did when the chores were awaited.
+    // Start either way, as when the chores were awaited.
     if (gate) void gate.catch(() => {}).then(start); else start(); // benign: failure is logged by the gate's owner; start runs either way
 
     return info;
   }
 
-  /** Stop a Claude Code writer for handoff. Only the captured worker's PTY onExit
-   * message proves shutdown; ordinary destroySession's boolean does not. */
+  /** Stop a Claude Code writer for handoff. Only the worker's PTY onExit proves shutdown. */
   stopSessionForHandoff(id: string): Promise<HandoffStopResult> {
     const pending = this.handoffStops.get(id);
     if (pending) return pending.promise;
@@ -749,16 +573,12 @@ export class SessionManager extends EventEmitter {
     }
     const worker = session.worker;
     if (!session.spawnSent) {
-      // WHY: 'spawn' was never sent (launch gate or control prepare still pending), so no terminal exists and the
-      // worker will never report an exit. Waiting would only time out as 'unknown' and wrongly block the
-      // conversation. launch() skips once the session is gone, so no writer can appear later.
+      // No terminal exists yet and no exit will ever be reported; launch() skips a removed session.
       this.destroySession(id);
       this.emit('session-stopped', id);
       return Promise.resolve({ status: 'stopped' });
     }
-    // WHY: fence inputs synchronously before asking the worker to kill. A timeout
-    // leaves the fence in place until a genuine exit/ordinary teardown, not a
-    // writable session whose shutdown status is still unknown.
+    // Fence input before the kill; a timeout leaves the fence until a real exit or teardown.
     this.handoffStopping.add(id);
     let finish!: (result: HandoffStopResult) => void;
     const promise = new Promise<HandoffStopResult>((resolve) => {
@@ -782,10 +602,8 @@ export class SessionManager extends EventEmitter {
   }
 
   /**
-   * Set up YouCoded's own tools (links, document comments, Pages, the Browser) for ONE chat: writes each tool server's config and
-   * returns where they are, plus the tools that need no permission card. Each is best-effort: one that fails is logged and left out.
-   * WHY one method: Claude Code gets the result as command-line flags (createSession below) and Antigravity over its own protocol
-   * (agy/app-tools.ts), so both chats get the same tools, the same per-chat secret and the same comment queue, from one place.
+   * Set up YouCoded's own tools for one chat (links, document comments, Pages, Browser). Each is best-effort.
+   * Shared by Claude Code (CLI flags) and Antigravity (agy/app-tools.ts).
    */
   attachAppTools(id: string, resolvedCwd: string, nodePath: string): AppToolAttachment {
     let docCommentsServerId: string | undefined;
@@ -793,11 +611,8 @@ export class SessionManager extends EventEmitter {
     const allowedToolNames: string[] = [];
     const servers: Record<string, ToolServerConfig> = {};
     let appendPrompt: string | undefined;
-    // Give this session YouCoded's SendUserLink tool (claude-code-mcp.ts) —
-    // Claude Code has no link deliverable of its own. Best-effort: if the
-    // deploy throws (read-only userData, disk full) the session still starts,
-    // just without the link tool. Pushing a --mcp-config path that does not
-    // exist would instead be a hard startup failure for the whole session.
+    // SendUserLink (claude-code-mcp.ts). Best-effort: a --mcp-config path that does not exist would stop
+    // the whole session starting.
     try {
       const link = deployClaudeCodeLinkMcp(app.getPath('userData'), nodePath);
       mcpConfigPaths.push(link.configPath);
@@ -807,61 +622,34 @@ export class SessionManager extends EventEmitter {
     } catch (err) {
       log('WARN', 'SessionManager', 'SendUserLink MCP deploy failed — this session starts without the link tool', { error: String(err) });
     }
-    // Give this session the six document-comment tools (doc-comments build
-    // design §5, §9, T9a/T9b) — `ReadFileComments` alone is pre-approved
-    // (a read never mutates anything); the five mutation tools are
-    // deliberately NOT allow-listed here (§5.2a's Word/Excel-vs-plain-text
-    // split can't be expressed as a tool-name allow-list — see
-    // claude-code-doc-comments-mcp.ts's own header for the real mechanism,
-    // main.ts's permission-auto-approve wiring). `resolvedCwd` becomes the
-    // ONE trusted project root every tool call on this surface is
-    // contained to — never a value the model can influence.
+    // Document-comment tools. Only the read is pre-approved (claude-code-doc-comments-mcp.ts explains the
+    // rest). `resolvedCwd` is the one trusted root, never model-supplied.
     try {
       const docComments = deployClaudeCodeDocCommentsMcp(app.getPath('userData'), nodePath, resolvedCwd);
       mcpConfigPaths.push(docComments.configPath);
       Object.assign(servers, docComments.servers);
       allowedToolNames.push(...docComments.allowedTools);
-      // A PRIVATE event, never forwarded to the renderer/IPC (unlike
-      // 'session-created', which ipc-handlers.ts sends verbatim to the
-      // owning window) — `token` is this session's own request-
-      // authentication secret (adversarial review 2026-09-27, finding #1)
-      // and must never reach anywhere a renderer-side script (a malicious
-      // skill's injected UI, or just ordinary DevTools) could read it back
-      // and forge a pending-mutation request with it. `serverId` (finding
-      // #2) is likewise session-private: it is the exact string
-      // `shouldAutoApproveDocComment` needs to recognize THIS session's
-      // own MCP tool calls, and leaking it would only help something try
-      // to impersonate this session's server, never help the user. Both
-      // listeners live in ipc-handlers.ts (the queue) and main.ts (the
-      // permission check) — see each file's own comment at its listener.
-      // `deployDir` (T9c/T20 review, finding #3) lets ipc-handlers.ts
-      // delete this session's own deploy directory on session-exit —
-      // never sent to the renderer either, though it carries no secret of
-      // its own (a plain filesystem path).
+      // PRIVATE event, never forwarded to a renderer: `token` authenticates this session's requests and
+      // `serverId` identifies its tool calls for auto-approval.
       docCommentsServerId = docComments.serverId;
       this.emit('doc-comments-mcp-attached', id, resolvedCwd, docComments.token, docComments.serverId, docComments.deployDir);
     } catch (err) {
       log('WARN', 'SessionManager', 'doc-comments MCP deploy failed — this session starts without comment tools', { error: String(err) });
     }
-    // Page data (finance dashboard): read any page's saved data freely; a change asks with the normal
-    // permission card, because UpdatePageData is deliberately left off --allowedTools. Best-effort, like the others.
+    // Page data: UpdatePageData is deliberately not pre-approved.
     try {
       const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
       if (pages) { mcpConfigPaths.push(pages.configPath); Object.assign(servers, pages.servers); allowedToolNames.push(...pages.allowedTools); }
     } catch (err) {
       log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });
     }
-    // The Browser (2026-10-13): the relay was deployed once at startup
-    // (claude-code-browser-mcp.ts, async — no file write here). All seven
-    // tools are pre-approved: the Browser asks the person with its own card,
-    // the same rules native sessions get. Null until startup finished.
+    // Browser tools are all pre-approved: the Browser asks with its own card. Null until startup finished.
     const browserRelay = browserRelayAttachment();
     if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); Object.assign(servers, browserRelay.servers); allowedToolNames.push(...browserRelay.allowedTools); }
     return { mcpConfigPaths, servers, allowedToolNames, ...(appendPrompt ? { appendPrompt } : {}), ...(docCommentsServerId ? { docCommentsServerId } : {}) };
   }
 
-  /** The one way a session ends, a no-op for one already gone. It is removed BEFORE 'session-exit',
-   *  so no listener sees it as open; the cleanup registry runs right after the event. */
+  /** The one way a session ends; no-op if gone. Removed BEFORE 'session-exit' so no listener sees it open. */
   private endSession(id: string, exitCode: number): void {
     const session = this.sessions.get(id);
     if (!session) return;
@@ -876,8 +664,7 @@ export class SessionManager extends EventEmitter {
     this.handoffStopping.delete(id);
     const session = this.sessions.get(id);
     if (!session) return false;
-    // Uniform teardown: native sessions (no worker) still emit session-exit so
-    // downstream cleanup (window release, remote broadcast) runs identically.
+    // Native sessions (no worker) also emit session-exit.
     this.endSession(id, 0);
     if (session.worker) {
       try {
@@ -942,19 +729,11 @@ export class SessionManager extends EventEmitter {
     if (!session || !session.worker) return false;
     if (session.ptyReady === false) { session.pendingResize = { cols, rows }; return false; } // native sessions have no PTY
     try { session.worker.send({ type: 'resize', cols, rows }); } catch { return false; }
-    // WHY no ptySizes.set here: the worker reports every size change in stream order ('size' below) and is the ONE authority. Setting it at
-    // request time ran before the PTY had resized and before old-size output had drained, and made the screen copy wobble when a request
-    // landed mid repaint-nudge. A session with no worker (native) has no PTY and no screen copy, so there is nothing to keep in step.
+    // No ptySizes.set here: the worker's 'size' message is the one authority, in stream order with the data.
     return true;
   }
 
-  /**
-   * The terminal finished parsing `chars` characters of this session's output: tell the PTY worker so
-   * it can lift its brake. WHY here and not in the worker's own bookkeeping: only the renderer knows
-   * when xterm has actually consumed the text — that is the whole point of flow control (the old
-   * pipeline forwarded everything instantly and xterm silently discarded the overflow).
-   * Fire-and-forget; a session with no worker (native) or a closed channel is simply a no-op.
-   */
+  /** xterm consumed `chars` of output: lift the PTY worker's brake. Only the renderer knows when. */
   ackOutput(id: string, chars: number): boolean {
     const session = this.sessions.get(id);
     if (!session || !session.worker) return false;
@@ -963,10 +742,8 @@ export class SessionManager extends EventEmitter {
   }
 
   /**
-   * Ask the program to repaint its whole screen: the PTY worker nudges the PTY size (one column narrower, then back).
-   * The single owner of that nudge — main's router (a cut pre-mount buffer) and the renderer (a cut hidden-window
-   * backlog, via session:terminal-repaint) both come here, so overlapping requests and real resizes (a phone's
-   * included) are arbitrated in one place. Not on Windows (the worker skips it: ConPTY re-emits its buffer).
+   * Ask the program to repaint by nudging the PTY size. All callers come here so it is arbitrated with real
+   * resizes in one place (the worker skips Windows).
    */
   bounceSize(id: string): boolean {
     const session = this.sessions.get(id);
@@ -985,46 +762,28 @@ export class SessionManager extends EventEmitter {
     return Array.from(this.sessions.values()).map(s => s.info);
   }
 
-  // Optional per-session hold for broadcastReloadPlugins. Wired to
-  // HookRelay.hasPendingPermission in main.ts: while a permission /
-  // AskUserQuestion request is pending, the session's TUI shows a live Ink
-  // select menu, and typing "/reload-plugins\r" into it would press Enter on
-  // the highlighted option — silently answering the prompt (2026-07-09
-  // stray-Enter fix). Returns true when the session must NOT receive input.
+  // Holds broadcastReloadPlugins while an ask is pending: "/reload-plugins\r" would press Enter on the
+  // highlighted option. True = no input.
   private reloadPluginsGate: ((sessionId: string) => boolean) | null = null;
 
   setReloadPluginsGate(gate: (sessionId: string) => boolean): void {
     this.reloadPluginsGate = gate;
   }
 
-  /** How long a shell session waits for its first output before typing the
-   *  command anyway. Measured (test-engine/probe-shell-command.mjs): fish, the
-   *  slowest of the three shells here, produces its first frame in ~50 ms even
-   *  when it then blocks on a terminal query, so this only fires for a shell
-   *  that writes nothing at all. */
+  /** Fallback wait before typing a shell command; only fires for a shell that writes nothing. */
   private static readonly COMMAND_FALLBACK_MS = 3000;
 
   private static readonly RELOAD_RETRY_MS = 5000;
   private static readonly RELOAD_MAX_RETRIES = 24; // ~2 minutes of deferral
 
   /**
-   * Send `/reload-plugins` to every active session after a short delay.
-   * The delay gives Claude Code time to (a) flush its cached plugin state
-   * and (b) be ready for input at the prompt. Firing immediately after an
-   * install races with both and the reload silently no-ops.
-   *
-   * Sessions the gate reports blocked are retried every RELOAD_RETRY_MS for
-   * up to RELOAD_MAX_RETRIES (so the reload still lands once the user answers
-   * the prompt), then dropped — a missed reload is recoverable (next install
-   * or a manual /reload-plugins), an auto-answered prompt is not.
+   * Send `/reload-plugins` to every active session after a delay (sent at once it silently no-ops).
+   * Blocked sessions are retried, then dropped: a missed reload is recoverable, an auto-answered prompt is not.
    */
   broadcastReloadPlugins(delayMs: number = 1500): void {
     setTimeout(() => {
       for (const s of this.listSessions()) {
-        // Only Claude Code understands /reload-plugins. A shell session has a
-        // real PTY, so without this guard the literal text "/reload-plugins"
-        // plus an Enter would be typed into — and RUN by — the user's shell.
-        // WHY isClaudeCode: /reload-plugins is Claude Code text; `!== 'shell'` also admitted every other provider.
+        // Claude Code only: a shell would RUN the text.
         if (s.status === 'active' && isClaudeCode(s.provider)) this.sendReloadWhenClear(s.id, 0);
       }
     }, delayMs);
@@ -1033,9 +792,7 @@ export class SessionManager extends EventEmitter {
   /** Per session: a pop-up holds the keyboard (see setInputBlocked). Absent = not blocked. */
   private inputBlocked = new Set<string>();
 
-  /** The computer's own screen verdict (main/session-screens.ts, reading shared/cc-input-focus.ts): a Claude Code pop-up no hook reported holds this
-   *  session's keyboard. Its automated writes ask this as well as the hook gate. (Master's version had the window report this over a channel;
-   *  main reads every terminal itself now, so nothing reports it.) */
+  /** An unreported Claude Code pop-up holds the keyboard (main/session-screens.ts). */
   setInputBlocked(id: string, blocked: boolean): void {
     if (blocked && this.sessions.has(id)) this.inputBlocked.add(id);
     else this.inputBlocked.delete(id);
@@ -1044,9 +801,7 @@ export class SessionManager extends EventEmitter {
   private sendReloadWhenClear(id: string, attempt: number): void {
     const session = this.sessions.get(id);
     if (!session || session.info.status !== 'active') return;
-    // WHY the screen verdict too (2026-09-30 review F1): the hook gate only
-    // knows reported asks; "/reload-plugins\r" typed into an unreported
-    // pop-up (auto-mode setup offer, compaction menu) would answer it.
+    // Both: the hook gate only knows reported asks.
     if (this.reloadPluginsGate?.(id) || this.inputBlocked.has(id)) {
       if (attempt >= SessionManager.RELOAD_MAX_RETRIES) return;
       setTimeout(
@@ -1062,14 +817,12 @@ export class SessionManager extends EventEmitter {
     return this.sessions.get(id)?.info;
   }
 
-  /** True when this id belongs to a live session — HookRelay's ownership gate:
-   *  an ask for any other id is handed straight back to Claude Code (hook-relay.ts). */
+  /** HookRelay's ownership gate: an ask for any other id goes back to Claude Code. */
   hasSession(sessionId: string): boolean {
     return this.sessions.has(sessionId);
   }
 
-  /** The conversation this session was launched to resume, if any (see
-   *  ManagedSession.resumedConversation). */
+  /** The conversation this session was launched to resume, if any. */
   resumedConversationOf(id: string): string | undefined {
     return this.sessions.get(id)?.resumedConversation;
   }

@@ -56,7 +56,7 @@ export class ClaudeControlBridge extends EventEmitter {
   }
   private queueClears = new Map<string, { clearId: string; promise: Promise<ClaudeControlResult> }>()
 
-  /** Task 3 owns binding/runtime wiring; queue protocol is opt-in and instance-local. */
+  /** The queue protocol is opt-in and instance-local. */
   attachQueueTransport(transport: ClaudeQueueTransport): void {
     if (this.queueTransport || this.closed) throw new Error('Queue transport already attached or bridge closed')
     this.queueTransport = transport

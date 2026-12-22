@@ -9,39 +9,26 @@ import { log } from './logger';
 /**
  * Claude Code Registry Integration.
  *
- * Claude Code (v2.1.x) does NOT filesystem-scan `~/.claude/plugins/` to find
- * plugins. Instead, its plugin loader (`GD_` in the CLI binary) iterates the
- * `enabledPlugins` map from `~/.claude/settings.json` and resolves each entry
- * through four on-disk registries:
+ * Claude Code (v2.1.x) does NOT filesystem-scan `~/.claude/plugins/`. Its loader iterates
+ * `enabledPlugins` in `~/.claude/settings.json` and resolves each entry through four registries:
  *
  *   1. ~/.claude/settings.json           → enabledPlugins: { "id@marketplace": true }
  *   2. ~/.claude/installed_plugins.json  → v2: { plugins: { "id@marketplace": [{ installPath, ... }] } }
  *   3. ~/.claude/known_marketplaces.json → { "marketplace": { source, installLocation, ... } }
  *   4. <installLocation>/.claude-plugin/marketplace.json → { name, owner, plugins: [{ name, source, ... }] }
  *
- * If any of these are missing, /reload-plugins silently fails to pick the
- * plugin up (reporting "0 new plugins"). This module writes all four so
- * YouCoded-marketplace installs surface inside Claude Code as real plugins
- * with live slash-command support.
- *
- * The non-cache code path (`t71`) used by /reload-plugins requires the actual
- * plugin directory to live at `<marketplaceInstallLocation>/<source>` — it
- * will NOT fall back to just `installPath`. So plugins are installed under
- * the marketplace's own plugins/ subtree, not the legacy ~/.claude/plugins/<id>/.
+ * If any is missing, /reload-plugins silently reports "0 new plugins". It also requires the
+ * plugin to live at `<marketplaceInstallLocation>/<source>` (no fallback to `installPath`),
+ * so installs go under the marketplace's own plugins/ subtree.
  */
 
 // --- Paths ---
 //
-// IMPORTANT: Claude Code's "plugin cache dir" (`tW()` in the binary) is
-// `~/.claude/plugins/`, NOT `~/.claude/`. `installed_plugins.json`,
-// `known_marketplaces.json`, and the `marketplaces/` subtree all live under
-// that cache dir. Only `settings.json` (which carries `enabledPlugins`) is
-// at `~/.claude/settings.json` — it's read via a scan across all home dirs.
-// A previous fix wrote these to `~/.claude/` one level too high; that
-// produced files the CLI never read.
+// Claude Code's plugin cache dir is `~/.claude/plugins/`, NOT `~/.claude/`: the CLI never reads
+// these registries one level up. Only settings.json lives at `~/.claude/`.
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
-const PLUGIN_CACHE_DIR = path.join(CLAUDE_DIR, 'plugins'); // tW() in the CLI
+const PLUGIN_CACHE_DIR = path.join(CLAUDE_DIR, 'plugins');
 
 const YOUCODED_MARKETPLACE_ID = 'youcoded';
 const YOUCODED_MARKETPLACE_ROOT = path.join(PLUGIN_CACHE_DIR, 'marketplaces', YOUCODED_MARKETPLACE_ID);
@@ -56,36 +43,9 @@ export function hasPluginManifest(dir: string): boolean {
 }
 
 /**
- * Enumerate every directory that should be treated as an "installed plugin"
- * by reconcilers and skill-provider introspection.
- *
- * Two sources produce installed plugins:
- *   1. Legacy top-level installs: top-level children of PLUGIN_CACHE_DIR with
- *      a plugin.json count. The old youcoded-core toolkit clone used to live
- *      here (the app now deletes it at launch, see legacy-cleanup.ts), and
- *      other tools may still drop plugins at this level.
- *   2. `plugin-installer.ts` writes marketplace-installed packages to
- *      `YOUCODED_PLUGINS_DIR` — every direct child there is a plugin.
- *
- * PLUGIN_CACHE_DIR also contains `installed_plugins.json`,
- * `known_marketplaces.json`, and the `marketplaces/` subtree. The plugin.json
- * check filters those out — they have no manifest. Scanning both sources
- * covers legacy top-level installs AND marketplace packages without
- * duplicating anything (the two roots don't overlap).
- *
- * Fix (Track B final review, Finding F1): the marketplace-subtree loop used
- * to add EVERY child directory unconditionally — no dot-prefix skip, no
- * manifest check. plugin-installer.ts's upgradePluginFromLocal() stages an
- * upgrade at `.upgrade-<id>-<pid>` and parks the retired tree at
- * `.old-<id>-<pid>`, both inside this same marketplace subtree — if the
- * process dies mid-swap (or Windows holds a file open, the documented
- * expected case for the retired-tree cleanup), that leftover directory (a
- * full copy of the plugin, complete with its own plugin.json) got scanned
- * here as a SECOND installed plugin and fed into hook-reconciler.ts /
- * mcp-reconciler.ts, registering duplicate hooks/MCP servers and making
- * every skill it provides ambiguous. A plugin id can never start with "."
- * (plugin-installer.ts's SAFE_ID_RE forbids it), so the dot-skip can never
- * hide a real plugin.
+ * Every installed plugin directory, from two roots: top-level children of PLUGIN_CACHE_DIR
+ * (legacy and other tools' installs) and YOUCODED_PLUGINS_DIR. Dot directories are skipped:
+ * upgrades leave `.upgrade-*`/`.old-*` copies there, which would register duplicate hooks.
  */
 export function listInstalledPluginDirs(): string[] {
   const dirs: string[] = [];
@@ -264,11 +224,7 @@ function removeInstalledPlugin(id: string): void {
 
 // --- settings.json enabledPlugins ---
 //
-// WHY (2026-09-16 audit D5): settings.json is read and written ONLY by
-// claude-settings.ts — under the cross-process lock, atomically, with a
-// corrupt file backed up beside itself before a fresh write (this module used
-// to overwrite one silently). The mutators below edit the object they are
-// handed; the module decides whether anything changed.
+// settings.json is read and written ONLY by claude-settings.ts (lock, atomic write, corrupt-file backup).
 
 async function enablePluginInSettings(id: string): Promise<void> {
   const key = pluginKey(id);
@@ -299,8 +255,8 @@ export interface RegisterInstallInput {
   category?: string;
 }
 
-// WHY a subscriber list here: integration-installer and plugin-blocklist write these registries directly and never pass through
-// skill-provider, so its cache-invalidated hook misses them. Antigravity's skills sync listens here to stay current.
+// Listeners live here because integration-installer and plugin-blocklist write the registries without
+// going through skill-provider (Antigravity's skills sync listens).
 const registryListeners = new Set<() => void>();
 export function onPluginRegistryChanged(listener: () => void): () => void {
   registryListeners.add(listener);
@@ -320,8 +276,7 @@ export async function registerPluginInstall(input: RegisterInstallInput): Promis
   ensureMarketplaceRegistered();
   upsertPluginInManifest({
     name: id,
-    // Source is relative to marketplace root; `t71` computes
-    // `<installLocation>/<source>` when loading without the cache.
+    // Relative to the marketplace root: CC loads `<installLocation>/<source>`.
     source: `./plugins/${id}`,
     description,
     version,

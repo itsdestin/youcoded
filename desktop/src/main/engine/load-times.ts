@@ -1,15 +1,5 @@
-// How long models take to load on THIS machine (~/.youcoded/engine/load-times.json).
-//
-// WHY (2026-10-29): the loading bar measures real bytes only on Linux (/proc).
-// On Windows and macOS it had nothing but a sweep and a seconds counter. Reading
-// another process's I/O counters there needs native calls we cannot test from
-// here, and a wrong native call can crash the app — so instead the app learns:
-// every load is timed, and the next load of that model fills the bar by time
-// and says "about N s left". A model never loaded here borrows the machine's
-// speed from the others, scaled by file size.
-//
-// Per machine like the rest of the engine folder (never synced). Every read and
-// write is async and best-effort: a lost file only means no estimate.
+// How long models take to load on THIS machine (~/.youcoded/engine/load-times.json, never synced). Only Linux
+// can measure real load bytes; elsewhere the bar fills by time. Best-effort: a lost file means no estimate.
 
 import * as fs from 'fs';
 import { atomicWrite } from '../atomic-write';
@@ -51,8 +41,7 @@ export class LoadTimes {
     return Math.round(sizeBytes / rates[Math.floor(rates.length / 2)]);
   }
 
-  /** Remember one finished load. Averages with the last one, so a single slow
-   *  load (a cold disk, a busy machine) moves the estimate only halfway. */
+  /** Averaged with the last one, so one slow load moves the estimate only halfway. */
   record(modelId: string, sizeBytes: number | null, ms: number): void {
     if (!(ms >= MIN_MS)) return;
     const prev = this.models.get(modelId);

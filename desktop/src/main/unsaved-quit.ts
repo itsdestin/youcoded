@@ -1,21 +1,6 @@
-// "A file has unsaved changes" — the one quit prompt (renderer UnsavedBeforeQuit.tsx). A quit, or
-// any window's close, is refused while a responding window holds unsaved edits: a text file
-// open for editing, a draft parked after its editor went away, or an Office document with changes
-// not saved to its file yet (the editor's own "modified" flag; renderer state/unsaved-editors.ts).
-//
-// WHY main has to know up front (Task 6 fix rounds 9–11): a text editor vetoes its window's unload
-// — rightly — but a quit only meets that veto AFTER teardown, with every chat session already
-// stopped; and a parked draft has no editor to veto anything. So each window tells main the names
-// of its unsaved files whenever they change, and the quit gate refuses to begin while any has one.
-//
-// WHY no Office save handshake any more: main used to ask every window to save
-// its Office documents before a close or quit, wait for the answer, and hold the close with a
-// second prompt when a save failed (the old office-flush module, since deleted). Every edit now also reaches the document's
-// recovery journal as it is made (office/office-recovery.ts), so a window that closes, crashes or
-// hangs before its next save loses nothing — the next open of the file offers the edits back. An
-// unsaved Office document still counts here, so a normal quit asks first, like any unsaved file.
-//
-// The channel names keep their Office prefix from when this lived beside the Office handshake.
+// Refuses a quit or window close while a responding window holds unsaved edits (renderer
+// state/unsaved-editors.ts). Main must know up front: an unload veto arrives only after teardown, and a parked
+// draft has none. The channel names keep an `office` prefix.
 import path from 'node:path';
 import { BrowserWindow, app } from 'electron';
 import { officeIpc } from './ipc/office';
@@ -63,13 +48,8 @@ export function watchUnsavedEdits(ipc: UnsavedIpc = officeIpc): void {
 }
 
 /**
- * If a window that is still responding has unsaved edits, refuse the quit in it: focus it and show
- * its list, where the person can save each one, or discard them all and go on (office:proceed →
- * `act`). Returns whether it refused. The quit gate (before teardown), a quit repeated after
- * teardown, and the quit watchdog all ask this; `afterTeardown`/`restartDropped` make the prompt
- * say the chats have stopped and that a restart became a quit.
- * WHY a hung window is skipped: it can neither save nor answer, so it could only
- * block the quit forever — after teardown the quit watchdog lets a hung window go.
+ * Refuses the quit in a window with unsaved edits and shows its list; returns whether it refused.
+ * `afterTeardown`/`restartDropped` change the prompt's words. A hung window is skipped: it could block forever.
  */
 export function refuseQuitForUnsaved(
   windows: PromptWindow[] = BrowserWindow.getAllWindows() as unknown as PromptWindow[],
@@ -81,19 +61,13 @@ export function refuseQuitForUnsaved(
   return refuseIn(editing, 'quit', opts.act ?? (() => app.quit()), opts);
 }
 
-/**
- * A window closing while it has unsaved edits (fix round 11; every window since card #34): the same list,
- * before it closes; discarding closes it (and so quits, if it was the last). Returns whether it refused.
- * WHY every window, not only the last (Destin, wave-2 deck Q-5, 2026-11-12): a second window's X used to close it
- * at once, and a parked draft (no editor on screen, so no unload veto) went with it unasked.
- */
+/** The same for one window's close. Every window, not only the last: a parked draft has no unload veto. */
 export function refuseCloseForUnsaved(
   win: PromptWindow,
   opts: { ipc?: UnsavedIpc; hung?: (w: PromptWindow) => boolean } = {},
 ): boolean {
   if (win.isDestroyed() || !unsaved.has(win.webContents.id)) return false;
-  // A hung window is not asked: it could not show the list, and a refusal would only
-  // hold its close — the close gate's "not responding, close it anyway?" question must be reachable.
+  // A hung window must reach the close gate's "close it anyway?" question.
   if ((opts.hung ?? ((w: PromptWindow) => isUnresponsive(w as unknown as BrowserWindow)))(win)) return false;
   return refuseIn(win, 'close', () => { if (!win.isDestroyed()) win.close(); }, { ipc: opts.ipc });
 }

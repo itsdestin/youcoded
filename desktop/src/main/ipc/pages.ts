@@ -1,26 +1,8 @@
-// pages.ts — the YouCoded Pages channels (pages:*), one table entry each, served to the computer's windows
-// and to a phone. (The `pages:changed` PUSH, the service itself and its watchers stay in ipc-handlers.ts /
-// pages/pages-service.ts: a change reaches every window and every phone, as before.)
-//
-// WHY (2026-09-30 one-core R3-7): ten ipcMain handlers in ipc-handlers.ts and ten phone `case`s in
-// remote-server.ts, over the same service. A phone can do everything the computer's windows can with Pages,
-// EXCEPT one thing, now declared in one place: pages:approve is told which door it came in through, and a
-// phone may only REUSE a key already saved on this computer, never type a new one (design review 1,
-// finding 13 — "no keys on the phone"; it used to be a rule in the renderer and a crafted socket message
-// walked past it). pages:fetch runs HERE with this computer's credential; only the redacted answer travels.
-//
-// Each entry keeps the soft answer a phone's page was always given when the call fails
-// (`remoteOnError`), because the Pages screens read those shapes (a list, `{ok:false,message}`, ...).
-//
-// WHY the live socket and camera video are here too (2026-10-05, HA-pages branch merged into one-core): they are
-// ordinary request/answer channels, so each is one entry, run by both doors. What a table entry cannot say by itself,
-// the owner (the calling window or phone, taken from the door never the request), the push of events back to that
-// owner only, and "close when the window navigates/crashes/is destroyed or the phone drops", lives in
-// pages/page-owner.ts; the events themselves are the `pages:socket-event` push (no entry). Both doors share caps,
-// leases and redaction because they are the same PagesService.sockets / .videos.
-//
-// WHAT A PHONE SEES, before -> now: pages:list now also starts watching each project's Pages folder, as the
-// computer's own list does (the phone's old list only read). Nothing else differs.
+// The pages:* channels, one table entry each, served to windows and phones. The `pages:changed` push
+// lives with the service. Rule: no keys on the phone (it may only reuse a key saved on this computer);
+// pages:fetch runs here with this computer's credential and only the redacted answer travels.
+// `remoteOnError` shapes are what the Pages screens read, so keep them.
+// Live sockets and video: owner tracking and clean-up are in pages/page-owner.ts.
 import { IPC } from '../../shared/backend-contract';
 import { getPagesService } from '../pages/pages-service';
 import type { SocketOwner } from '../pages/page-live-socket';
@@ -32,9 +14,8 @@ const msg = (e: unknown) => (e as Error)?.message ?? String(e);
 const failure = (e: unknown) => ({ ok: false, error: msg(e) });
 const str = (v: unknown) => String(v ?? '');
 const socketFailure = (e: unknown) => ({ ok: false as const, message: msg(e) });
-// A page's live socket / video belongs to the window or phone that opened it: the owner comes from the DOOR (the calling
-// window's webContents, or this phone's connection), never from the request, so no caller can name someone else's.
-// Null only if a door failed to say who is calling (never in practice; the handler then refuses rather than guess).
+// The owner comes from the door (window or phone connection), never the request, so no caller can name
+// someone else's. Null means the door did not say who is calling: refuse.
 function ownerOf(svc: NonNullable<ReturnType<typeof getPagesService>>, ctx: MainChannelCtx): SocketOwner | null {
   if (ctx.door === 'remote') {
     if (!ctx.clientId || !ctx.remote) return null;
@@ -76,7 +57,7 @@ export const pagesChannels: MainChannelDef[] = [
       return svc ? svc.store.setData(str(p?.id), p?.data, edit) : { ok: false, message: NOT_AVAILABLE };
     },
   }),
-  // `remote` is the whole of "no keys on the phone": the door that took the call says who is asking, never the payload.
+  // `remote` enforces "no keys on the phone": it comes from the door, never the payload.
   defineChannel({
     name: IPC.PAGES_APPROVE, kind: 'handle',
     remoteOnError: (e) => ({ ok: false, message: msg(e) }),
@@ -108,17 +89,15 @@ export const pagesChannels: MainChannelDef[] = [
       (await getPagesService()?.fetch(str(p?.id), p?.request ?? { url: '' }))
         ?? { ok: false as const, reason: 'network' as const, message: NOT_AVAILABLE },
   }),
-  // Plaid (finance dashboard): a bank sign-in opens a browser on THIS computer, so a phone never reaches it.
+  // A bank sign-in opens a browser on this computer, so desktop only.
   defineChannel({
     name: IPC.PAGES_PLAID, kind: 'handle', desktopOnly: true,
     handler: async (p) =>
       (await getPagesService()?.plaid(str(p?.id), p?.request))
         ?? { ok: false as const, op: 'status' as const, code: 'UNAVAILABLE', message: NOT_AVAILABLE },
   }),
-  // Programs a page runs from its own folder (spec 2026-10-16). Desktop only: a program runs with this computer
-  // account's full access, and widening what a PHONE may call is Destin's decision (phone-open-channels.json),
-  // so a phone is refused until he says otherwise. The owner (calling window) comes from the door, never the
-  // request, so closing that window stops what it started and one window cannot stop another's.
+  // Programs from a page's folder run with the account's full access: desktop only. Opening it to
+  // phones is the owner's decision (phone-open-channels.json). The calling window owns what it starts.
   defineChannel({
     name: IPC.PAGES_RUN_PROGRAM, kind: 'handle', desktopOnly: true,
     handler: async (p, ctx) => {
@@ -156,7 +135,7 @@ export const pagesChannels: MainChannelDef[] = [
     name: IPC.PAGES_SOCKET_PING, kind: 'handle', remoteOnError: socketFailure,
     handler: async (p, ctx) => { const s = getPagesService(); const o = s && ownerOf(s, ctx); return !s ? { ok: false as const, message: NOT_AVAILABLE } : o ? s.sockets.ping(o.key, p ?? {}) : NO_OWNER; },
   }),
-  // Camera video: same owner rule; its events ride the same push (pages:socket-event).
+  // Camera video events ride the same push (pages:socket-event).
   defineChannel({
     name: IPC.PAGES_VIDEO_START, kind: 'handle', remoteOnError: socketFailure,
     handler: async (p, ctx) => { const s = getPagesService(); const o = s && ownerOf(s, ctx); return !s ? { ok: false as const, message: NOT_AVAILABLE } : o ? s.videos.start(o, p ?? {}) : NO_OWNER; },

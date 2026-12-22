@@ -1,12 +1,5 @@
-// Notices, from inside the backend, that the whole app was paused and has just been let run again.
-//
-// WHY (2026-12-04, first overnight on a real iPhone, card #89): the app was opened after about five hours off
-// screen and ended on "iOS paused YouCoded for too long". The backend's log for that moment shows the page's
-// connection found dead and then nothing: no check of its own door, no reopening. The only thing that made the
-// backend check its door was the app's "back on screen" message, and that message travels over a line iOS may
-// have cut during the same pause. WHICH of the lines was dead that morning is NOT known. This removes the
-// dependence: a paused program's clock jumps, so a timer that expected to tick every few seconds and instead
-// ticks minutes late knows a pause just ended, with no message from anyone.
+// Notices from inside the backend that the whole app was paused and resumed: a timer that fires very late
+// knows it. Needed because iOS may have cut the line the app's "back on screen" message travels over.
 export interface PauseWatchOptions {
   /** How often to look at the clock. */
   tickMs?: number;

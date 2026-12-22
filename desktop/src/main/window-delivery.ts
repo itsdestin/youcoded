@@ -20,8 +20,8 @@ export function createWindowDelivery(mainWindow: BrowserWindow, windowRegistry?:
     for (const wid of windowRegistry.getWindowIds()) sendToRenderer(webContents.fromId(wid), channel, args);
   };
 
-  // Ownership and watching are independent (a buddy watches without owning), so both are asked. `hold`: a window being
-  // filled with this session (session-open.ts) keeps what it would receive until its answer is out.
+  // `hold`: a window still being filled with this session (session-open.ts) keeps what it would
+  // receive until its answer is out.
   const sendForSession = (sessionId: string, channel: string, args: any[], hold?: (windowId: number, deliver: () => void) => boolean) => {
     const ids = windowRegistry?.resolveAudience(sessionId).windowIds ?? [];
     // Only when NO recipient is known (a session a phone created, not yet assigned). Known but closed windows drop it.

@@ -1,9 +1,5 @@
-// background-status.ts — what the phone shows while the app is off screen: a live "working / waiting / done" count and a
-// "<session> needs you" alert, both worked out from the sessions' summaries the backend already keeps.
-//
-// WHY (Android background notifications, owner decision 2026-11-01): leaving the app used to leave only a permanent "Your assistant is
-// running". The backend already knows each session's state (session-record.ts summaries), so it decides; the phone only displays what
-// the host call 'status' hands it (Kotlin never works out counts). Electron-free like session-record.ts.
+// What the phone shows while the app is off screen: a working / waiting / done count and "needs you" alerts, from the
+// backend's session summaries. The phone only displays what the 'status' host call hands it. Electron-free.
 import type { SessionSummary } from '../shared/session-summary-types';
 
 interface NeedsYou { sessionId: string; name: string; text: string }
@@ -17,8 +13,8 @@ export interface BackgroundStatus {
   needs: NeedsYou[];
 }
 
-/** What a waiting conversation wants. WHY not always the ask: a notice in Claude Code's terminal, a failed start, the Browser's card and the
- *  assistant's own "Needs your answer" (card #232) have none, and "your approval" would be wrong for them. */
+/** What a waiting conversation wants. Some waits have no ask (terminal notice, failed start, Browser card,
+ *  "Needs your answer"), and "your approval" would be wrong for them. */
 export function describeWait(ask: unknown, summary: SessionSummary | undefined): string {
   if (ask || !summary) return describeAsk(ask);
   if (summary.haltedCount || summary.attention === 'stalled') return summary.awaitingCount > 0 && summary.note ? summary.note : 'Waiting for you';
@@ -35,7 +31,7 @@ export function describeAsk(event: unknown): string {
     const q = Array.isArray(input.questions) ? input.questions[0] : null;
     text = typeof q?.question === 'string' ? q.question : 'Has a question for you';
   } else if (typeof input.command === 'string') text = `Wants to run: ${input.command}`;
-  // WHY: Windows paths use backslashes; split on both so only the file name shows.
+  // Split on both separators (Windows) so only the file name shows.
   else if (typeof input.file_path === 'string') text = `Wants to change ${input.file_path.split(/[\\/]/).pop()}`;
   else if (tool) text = `Wants to use ${tool}`;
   else text = 'Waiting for your approval';
@@ -52,8 +48,8 @@ export function statusText(working: number, waiting: number, done: number): stri
 }
 
 /**
- * Turns summaries into the status. "Done" is the same answer as the app's blue light (`ready`, reply-attention.ts), so the notification
- * and the list never disagree (card #232); a reply still running something in the background counts as working, as its green light says.
+ * "Done" is the app's blue light (`ready`, reply-attention.ts) and background work counts as working,
+ * so the notification and the session list never disagree.
  */
 export function backgroundStatus(input: {
   summaries: Record<string, SessionSummary>;
@@ -103,7 +99,7 @@ export function startBackgroundStatus(opts: BackgroundStatusOptions): Background
     last = key;
     opts.send(status);
   };
-  // WHY debounce: a turn ending closes several things at once; the notification should update once, not flicker.
+  // Debounced: a turn ending closes several things at once; the notification must not flicker.
   const schedule = (): void => { if (!stopped && !timer) { timer = setTimeout(run, opts.debounceMs ?? 300); timer.unref?.(); } };
   const off = opts.records.addSummaryListener(schedule);
   schedule();

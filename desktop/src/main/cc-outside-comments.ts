@@ -1,20 +1,6 @@
-// Card #207: Claude Code's comment tools reaching a file outside the chat's
-// project. Before, ReadFileComments was pre-allowed on Claude Code's command
-// line and the comment helper refused any outside path, so the person was
-// never asked and the assistant could only report a refusal. Now:
-//
-//   - every comment-tool permission ask reaches the app (the read is no longer
-//     pre-allowed — claude-code-doc-comments-mcp.ts deploy), and an in-project
-//     read is answered "allow" here at once, so nothing changes for it;
-//   - an outside file (plain, Word or Excel) raises the outside-file card (`external: true` on
-//     the ask, which ToolCard draws as Yes / Allow for this chat / No), unless
-//     this chat already chose "Allow for this chat";
-//   - the answer is read on its way back (permission:respond) to record that
-//     chat-wide choice and strip it before Claude Code sees the answer.
-//
-// One module for the desktop (main.ts) and Android's backend (headless-boot.ts),
-// which both answer Claude Code asks and both serve permission:respond.
-// The grant lives in memory only: it ends when the chat ends or the app quits.
+// Claude Code's comment tools reaching a file outside the chat's project: in-project reads are allowed at
+// once, an outside file raises the Yes / Allow for this chat / No card, and the chat-wide answer is recorded
+// and stripped before Claude Code sees it. Grants are in memory only; desktop and Android share this module.
 import * as path from 'path';
 import { promises as fsp } from 'fs';
 import type { EventEmitter } from 'events';
@@ -30,20 +16,12 @@ const openAsks = new Map<string, { sessionId: string; chatWide: boolean; target:
 /** The chat's current permission mode as the app last read it ('auto', 'bypass', ...). */
 let modeOf: (sessionId: string) => string | null | undefined = () => undefined;
 
-/** WHY a reason on "No": a bare hook deny reaches Claude as "Permission denied
- *  by hook", and in testing it then guessed at a mystery safety check and told
- *  the person to change its settings. Claude Code puts a deny's `message` into
- *  the refused tool's result word for word (docs/cc-dependencies.md), so this
- *  says plainly that the person chose No — the app's own assistant is told the
- *  same thing in harness-session.ts. */
+/** A bare hook deny reads to Claude as a mystery safety check, so say the person chose No. Claude Code passes
+ *  a deny's `message` into the tool result (docs/cc-dependencies.md). */
 const OUTSIDE_COMMENTS_DECLINED =
   "The user declined comments on this file, which is outside this chat's project. Ask what they would like instead; don't try to reach the file another way.";
 
-/** Listen for each Claude Code session's comment helper (the session manager's
- *  private `doc-comments-mcp-attached` event), forget the session on exit, and
- *  forget an outside-file ask that ended unanswered (the hook relay's
- *  `permission-expired`: timed out, or Claude Code went away), so the open-asks
- *  list cannot grow for a long chat. */
+/** Tracks each session's comment helper; unanswered asks are forgotten so the list cannot grow. */
 export function trackOutsideComments(sessionManager: EventEmitter, hookRelay?: EventEmitter): void {
   hookRelay?.on('permission-expired', (_sessionId: string, requestId: string) => forgetCommentAsk(requestId));
   sessionManager.on('doc-comments-mcp-attached', (sessionId: string, cwd: string, _token: string, serverId: string) => {
@@ -55,8 +33,6 @@ export function trackOutsideComments(sessionManager: EventEmitter, hookRelay?: E
   });
 }
 
-/** Where the chat's permission mode is read from (create-runtime.ts wires the
- *  session record's footer-read mode). */
 export function setOutsideCommentsModeLookup(lookup: (sessionId: string) => string | null | undefined): void {
   modeOf = lookup;
 }
@@ -66,16 +42,8 @@ export function forgetCommentAsk(requestId: string): void {
   openAsks.delete(requestId);
 }
 
-/** WHY (independent review, 2026-10-30): the Word/Excel request queue
- *  (pending-mutation-queue.ts) checks only this chat's secret, and that secret
- *  sits in a file the assistant could read. Before card #207 a forged request
- *  could only touch files inside the project, which the assistant can change
- *  anyway; now it could name any Word/Excel file. So an outside request also
- *  needs the person's own answer, recorded here by the app: "Allow for this
- *  chat", or a Yes for this very file (used up by the one request it allowed).
- *  In "auto" and "skip permissions" modes Claude Code decides without asking
- *  the app at all, so there is no answer to record; the person chose not to be
- *  asked there, and the request goes through as before. */
+/** An outside Word/Excel request needs the person's own answer recorded here: "Allow for this chat", or a Yes
+ *  for that file (used once). In "auto" and "skip permissions" modes nobody is asked, so it passes. */
 export async function claimOutsideApproval(sessionId: string, realTarget: string): Promise<boolean> {
   const info = sessions.get(sessionId);
   if (!info) return false;
@@ -110,8 +78,7 @@ export function judgeCommentAsk(event: { sessionId: string; payload?: Record<str
   const info = sessions.get(event.sessionId);
   if (!payload || !info) return 'pass';
   const toolName = payload.tool_name;
-  // Only THIS session's own server, by its unguessable per-deploy id (see
-  // shared/doc-comments-mcp.ts's header, finding #2).
+  // Only THIS session's own server, by its per-deploy id.
   if (typeof toolName !== 'string' || !toolName.startsWith(`mcp__${info.serverId}__`)) return 'pass';
   const bare = bareDocCommentsToolName(toolName);
   if (bare === null) return 'pass';
@@ -151,10 +118,8 @@ export function takeCommentAnswer(requestId: string, decision: object): object {
   return rest;
 }
 
-/** Lexical: an absolute path not under the session folder. A relative path is
- *  resolved by the helper against the project and its own containment check
- *  refuses any escape, so it is never "outside" here. No disk reads — this
- *  runs on the main process for every ask (performance rule 1). */
+/** Lexical, no disk reads: this runs on the main process for every ask. A relative path is never "outside";
+ *  the helper's own containment check refuses escapes. */
 function isOutside(cwd: string, target: string): boolean {
   if (!path.isAbsolute(target) || !cwd) return false;
   const rel = path.relative(path.resolve(cwd), path.resolve(target));

@@ -1,26 +1,16 @@
-// workflow-watcher.ts — follows a running Claude Code workflow so its card and chip can show each step and helper.
-//
-// WHY (Destin, 2026-12-08, deck cc-workflows-messaging A-4, A-5, B-1, C-4): Claude Code's Workflow tool answers "launched"
-// at once and runs in the background; the chat had nothing to show until it ended. Claude Code keeps its own live record
-// of every run in `<conversation>/subagents/workflows/<runId>/`: `journal.jsonl` gains a line as each helper starts
-// (`started`, with its label and step), finishes (`result`) or is stopped / fails (`failed`), and each helper writes its own
-// `agent-<id>.jsonl`. This reads those files about once a second (C-4) while a run is going, and reports a snapshot only
-// when something changed. Nothing runs and nothing is sent anywhere; the files are only read (B-1).
-//
-// Cost: one timer per watched conversation, alive only while one of its workflows runs; per tick, the journal's NEW bytes
-// and, for a helper whose file grew, its last 64 KB. All async (perf rule 1). Shapes measured on Claude Code 2.1.339
-// (docs/cc-dependencies.md).
+// Follows a running Claude Code workflow by reading (only) its own record in
+// `<conversation>/subagents/workflows/<runId>/`: `journal.jsonl` and each helper's `agent-<id>.jsonl`.
+// The timer lives only while a run does; reads are async and incremental. Shapes: docs/cc-dependencies.md.
 import fs from 'fs';
 import path from 'path';
 import type { WorkflowHelperProgress, WorkflowProgress } from '../shared/workflow-plan';
 
-/** How often a running workflow is read (deck C-4: "refreshed about once a second"). */
 const WORKFLOW_POLL_MS = 1000;
 /** Most of a helper's file read for its latest action. */
 const TAIL_BYTES = 64 * 1024;
 /** Most of a journal read in one tick (its result lines carry each helper's report and can be large). */
 const JOURNAL_STEP_BYTES = 4 * 1024 * 1024;
-/** Most runs followed per conversation at once (deck C-6: two at once is rare; a runaway must stay bounded). */
+/** Most runs followed per conversation at once, to bound a runaway. */
 const MAX_RUNS = 8;
 /** Tool fields worth naming in a helper's latest action; each cut to this length. */
 const ACTION_FIELDS = ['description', 'command', 'file_path', 'path', 'pattern', 'url', 'query', 'prompt', 'skill'];
@@ -33,7 +23,7 @@ interface Run {
   runId: string;
   dir: string;
   journalOffset: number;
-  /** The unfinished last line, as BYTES: a read can end inside a multi-byte letter (transcript-watcher's partialBytes rule). */
+  /** The unfinished last line, as BYTES: a read can end inside a multi-byte letter. */
   journalCarry: Buffer;
   helpers: Map<string, HelperState>;
   byKey: Map<string, string>;
@@ -68,8 +58,7 @@ export function latestActionOf(tail: string): WorkflowHelperProgress['lastAction
     if (!Array.isArray(content)) continue;
     for (let j = content.length - 1; j >= 0; j--) {
       const b = content[j];
-      // WHY: SubagentHandback (Claude Code 2.1.340) is how a workflow helper hands its answer back. Its name
-      // means nothing to a user, so show the answer's first line instead, as the helper's last words.
+      // SubagentHandback (Claude Code 2.1.340) hands a helper's answer back: show its first line, not the tool name.
       if (b?.type === 'tool_use' && b.name === 'SubagentHandback') {
         const first = typeof b.input?.message === 'string' ? b.input.message.split('\n').find((l: string) => l.trim()) : undefined;
         if (first) return { text: first.trim().slice(0, FIELD_MAX) };
@@ -191,17 +180,17 @@ export class WorkflowWatcher {
     let over = false;
     let status: string | undefined;
     try {
-      // Read once, at the end: it holds the script and result, so it can be large, but it is written exactly once.
+      // Can be large (script and result), but Claude Code writes it exactly once.
       const d = JSON.parse(await fs.promises.readFile(summary, 'utf8'));
       over = true;
       if (typeof d?.status === 'string') status = d.status;
     } catch { /* benign: no summary yet (still running) or mid-write; the next tick reads it */ }
     if (over) {
       run.ending = true;
-      // A stopped or failed run leaves its unfinished helpers with no journal line: they did not finish (C-2).
+      // A stopped or failed run leaves its unfinished helpers with no journal line: they did not finish.
       for (const h of run.helpers.values()) if (h.state === 'working') { h.state = status === 'failed' ? 'failed' : 'stopped'; h.endedAt ??= Date.now(); }
     }
-    // WHY skip settled helpers (perf rule 4): a finished helper gains no new action, so its file is not checked once a second for the rest of the run.
+    // A settled helper gains no new action, so its file is not checked again.
     for (const h of run.helpers.values()) if (!h.settled) await this.readHelper(run, h);
     const progress: WorkflowProgress = {
       runId: run.runId,
@@ -250,9 +239,8 @@ export class WorkflowWatcher {
     }
     if (h.state !== 'working' && h.endedAt !== undefined) h.endedAt = Math.min(h.endedAt, st.mtimeMs || h.endedAt);
     if (st.size === h.size) {
-      // Finished, and its file did not grow across a whole tick after the finish was seen: no later read can change
-      // anything. WHY the extra tick (review, 2026-12-09): the journal's result line may land before the helper's last
-      // transcript line (its answer), so the first unchanged read after "done" is not yet proof.
+      // Settle only after an extra unchanged tick: the journal's result line can land before the helper's last
+      // transcript line.
       if (h.state !== 'working') { if (h.finishedRead) h.settled = true; else h.finishedRead = true; }
       return;
     }

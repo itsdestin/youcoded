@@ -3,8 +3,6 @@ import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/mark
 import type { MarketplaceUser } from './marketplace-auth-store';
 import type { ApiResult } from './marketplace-api-handlers';
 import type { AttentionSummary, AttentionPresence, AttentionReport, PerformanceConfigSnapshot, ReopenEntry, SessionMetaResult, TranscriptEvent } from '../shared/types';
-// Type-only (erased at build), so the sandboxed preload still resolves nothing at
-// runtime — same footing as the '../shared/types' line above.
 import type { FirstRunState } from '../shared/first-run-types';
 import type { ChatGptAccountStatus } from '../shared/chatgpt-types';
 import type { ClaudeAccountStatus } from '../shared/claude-account-types';
@@ -17,38 +15,28 @@ import { IPC } from '../shared/backend-contract';
 import { DESKTOP_WINDOW_CAPABILITIES, PROTOCOL_VERSION } from '../shared/capabilities';
 import { bridgeMethods } from '../shared/bridge-methods';
 
-// WHY: buddy geometry and pointer offsets are native DIPs, so its CSS pixels
-// must stay at 100% even when a same-origin main window is zoomed. In Electron
-// 41 webFrame sets a temporary per-frame zoom (unlike webContents' host zoom).
-// Reapply on every preload/reload, without splitting theme protocol or storage
-// into another session, or resetting the main window's chosen zoom.
+// Buddy geometry is in native DIPs, so its CSS pixels must stay 100% even when the main window is zoomed.
+// webFrame zoom is per frame, unlike webContents' host zoom; reapply on every preload.
 const buddyMode = new URLSearchParams(location.search).get('mode');
 if (['buddy-mascot', 'buddy-chat', 'buddy-bar'].includes(buddyMode ?? '')) {
   webFrame.setZoomFactor(1);
 }
 
-// WHY type-only shared alias: avoid a drifting mirrored update result in the sandbox.
 type ChangelogIpcResult = import('../shared/update-install-types').UpdateChangelogResult;
 
-// The pushes `session.open`'s answer replays through the live listeners (see session.play below). A list, not "anything", so a
-// confused answer cannot make this window emit a channel it never meant to (an ipcRenderer.emit of an arbitrary name).
+// The pushes `session.play` may replay. Security: a list, so a reply cannot make this window emit an arbitrary channel.
 const PLAYABLE_PUSHES = new Set<string>([
   'transcript:event', 'hook:event', 'hook:replay-complete', 'specialists:event',
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
-  // One-core R5-4a: the shared lines and live facts, and a Claude Code session's mode as the host read it.
   'session:live', 'session:permission-mode',
-  // WHY (Antigravity round-2 fault 1): an Antigravity chat's mode, model and context size reach a reloaded or second window ONLY in its fill.
-  // Left off this list, the computer sent them and this window dropped them, so the bar lost the mode (a chat in Auto no longer said so),
-  // the model and the plan limits. tests/preload-session-play.test.ts runs this real file and pins every kept push as playable.
+  // An Antigravity chat's mode, model and context size reach a reloaded window only here.
+  // tests/preload-session-play.test.ts pins every kept push as playable.
   'agy:side-update',
 ]);
 
-// ── Hitch recorder, renderer half (2026-10-05) ─────────────────────────────────────────
-// WHY here: a second preload file would need its own per-window registration. The main half (hitch-recorder.ts) documents
-// what is and is not recorded; this half only OBSERVES what the browser already measured:
-// it adds no work when nothing is slow (the observers call back only for a >50 ms frame or
-// a >=104 ms interaction) and never reads text, keys or element content. Desktop only —
-// nothing is added to window.claude, so the shared bridge shape is untouched.
+// ── Hitch recorder, renderer half (main half: hitch-recorder.ts) ────────────────────────
+// Only observes slow frames and interactions; never reads text, keys or element content.
+// Desktop only: nothing is added to window.claude.
 interface HitchEnv {
   PerformanceObserver: any;
   perf: { timeOrigin: number; now?: () => number; getEntriesByType(t: string): any[]; getEntriesByName(n: string): any[] }; // not `performance:` — mock-shim-window.test.ts finds the bridge's namespace by that name
@@ -79,7 +67,7 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
   let dropped = 0;
   let timer: unknown = null;
   let winStart = 0, winCount = 0, severeCount = 0;
-  // WHY: small inputs must not crowd out severe evidence. Main independently enforces this bounded 30 + 5 policy.
+  // Small entries must not crowd out severe ones; main enforces the same limit.
   const SEVERE_PER_MIN = 5, SEVERE_MS = 1000;
   let elsAt = -1e9;
   let els = 0;
@@ -96,16 +84,14 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
     } catch { /* detached node */ }
     return 'other';
   };
-  // Only scripts of the app's own bundle may be named: Chromium reports a script's URL/function even when it is a user file
-  // (e.g. a file:// path), so anything outside this window's own base is "other" with no function name.
+  // Privacy: only the app's own scripts are named; Chromium reports user files too.
   const own = (u: unknown): boolean => typeof u === 'string' && (u === '' || /^(data|blob):/.test(u) || u.startsWith(env.base));
   const base = (u: unknown): string => {
     if (typeof u !== 'string' || !u || /^(data|blob):/.test(u)) return 'inline'; // never carry inline/blob content
     if (!u.startsWith(env.base)) return 'other';
     return u.split(/[?#]/)[0].split('/').pop()!.slice(0, 60);
   };
-  // Invoker -> a shape that cannot carry user data: '' for script starts (the invoker IS the script URL), 'url' for anything
-  // path/URL-like, TAG.onevent for element listeners (ids and classes dropped), a plain dotted name otherwise.
+  // Privacy: reduce the invoker to a shape that cannot carry user data.
   const invoker = (type: unknown, raw: unknown): string => {
     if (type === 'classic-script' || type === 'module-script') return '';
     const v = String(raw || '').slice(0, 200);
@@ -115,8 +101,7 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
     const plain = v.replace(/#.*$/, '');
     return /^[A-Za-z0-9_.:-]{1,60}$/.test(plain) && /^[A-Za-z]+(?:[.:][A-Za-z]+)?$/.test(plain) && !/^[A-Z]+\.[a-z-]+$/.test(plain) ? plain : plain ? 'other' : '';
   };
-  // Hitch-time context only: no layout reads. The element count walks the tree, so it is
-  // cached for 10 s — a burst of hitches pays for it once.
+  // No layout reads; the element count walks the tree, so it is cached 10 s.
   const ctx = () => {
     const d = env.document;
     const t = env.now();
@@ -149,26 +134,9 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
     arm();
   };
   const t0 = (e: any) => r(env.perf.timeOrigin + e.startTime);
-  // ── Switch marks (2026-10-05) ───────────────────────────────────────────────────────────
-  // WHAT: one `switch` line per session switch (format + privacy: docs/hitch-recorder.md, validation: hitch-validate.ts).
-  // HOW IT HEARS ABOUT A SWITCH: the page (renderer/state/switch-marks.ts) dispatches a DOM event on `document` — nothing is added
-  // to window.claude, so the bridge shape stays shared with Android/remote. The detail is a JSON STRING (a plain object would not
-  // survive the world boundary) holding enums, ints and the session id; the id is used ONLY to find the pane in memory and is never
-  // sent to main or written. Anything unexpected in the detail is ignored.
-  // COST: nothing runs between switches except two idle event listeners. A switch arms: one requestAnimationFrame (first frame),
-  // one MutationObserver on the visible chat pane (childList/subtree/characterData only — attributes are not watched), one
-  // layout-shift observer and one or two timers, and ALL of it is torn down when the switch settles, is interrupted, or after
-  // SW_CAP_MS, whichever is first. No layout reads: entry counts walk a handful of siblings, never the pane's whole subtree.
-  // DEFINITIONS (blind spots are documented, not hidden):
-  //  - START: the user's input event timestamp (pointerdown/click/keydown) when the page passed one, else the moment the page noticed.
-  //  - FIRST FRAME: the first task after the animation frame that followed React's commit of the new pane — i.e. about when that
-  //    frame was produced. Not a GPU "presented" time (no browser API gives one to a page).
-  //  - SETTLED (chat view): SW_QUIET_MS with no DOM change in the pane and no layout shift; reported as the moment of the LAST change
-  //    (never earlier than the first frame). Pure paint/GPU work, CSS animations and attribute-only changes are invisible to it.
-  //  - SETTLED (terminal view): xterm draws on a canvas, so a DOM observer sees nothing. It is the moment xterm finished PARSING the
-  //    backlog the hidden terminal had queued (an empty write whose callback runs after the drain), or the first frame if there was
-  //    none. WebGL repaint after that is not seen.
-  //  - A streaming destination whose pane never goes quiet ends at the cap with settled = null, why = "streaming".
+  // ── Switch marks: one `switch` line per session switch (docs/hitch-recorder.md) ────────
+  // The page (renderer/state/switch-marks.ts) sends a DOM event with a JSON STRING detail (objects do not cross
+  // worlds). The session id only finds the pane, never leaves. All observers are torn down when the switch ends.
   const SW_QUIET_MS = 150;
   const SW_CAP_MS = 3000;
   const SW_PER_MIN = 120;
@@ -211,8 +179,7 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
     const x = sw;
     if (!x) return;
     const endAt = settleAt ?? pnow();
-    // Deliver what the browser has queued, so the last frames/events/mutations/shifts count (the handlers file them under `sw`,
-    // so the switch is still open here).
+    // Drain while `sw` is still set: the handlers file entries under it.
     drain(frameObs, onFramesOrTasks);
     drain(evObs, onEvents);
     sw = null; // from here nothing re-enters while the record is built
@@ -240,11 +207,8 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
   };
   const noteShifts = (x: any, list: any) => {
     for (const e of list.getEntries()) {
-      // Chat view: only a shift of something INSIDE the new pane counts. The document-wide observer also sees the session strip's
-      // pills resizing for ~200 ms after every switch (measured on the rig: ~14 tiny shifts per switch, even into an empty chat), which
-      // would otherwise read as "the new pane is still changing". A shift with no usable source node cannot be attributed and is skipped.
-      // Shifts the browser calls "caused by input" (any shift within 500 ms of the click, i.e. every one of a real switch's) DO count:
-      // the switch is the cause, which is exactly what is being measured. Terminal view: all shifts are counted but do not delay settling.
+      // Chat view: only shifts inside the new pane count, or the session strip resizing would read as "still changing".
+      // "Caused by input" shifts count: the switch is the input.
       if (x.vm === 'chat') {
         const pane = x.pane;
         const srcs = e.sources;
@@ -326,7 +290,7 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
         x.lso.observe({ type: 'layout-shift' });
       }
     } catch { /* an observer that cannot be created just means fewer counts */ }
-    // First frame = the first TASK after the frame whose rAF callback ran next (the rAF callback itself runs BEFORE that frame is drawn).
+    // First frame = the first TASK after the next rAF (rAF itself runs before the frame is drawn).
     const raf = env.raf;
     const afterFrame = () => { x.ffT = env.setTimeout(() => swFirstFrame(token), 0); };
     if (raf) x.rafH = raf(afterFrame); else afterFrame();
@@ -427,13 +391,9 @@ if (process.env.YOUCODED_HITCH_LOG !== '0') {
   } catch { /* a missing browser API must never break the preload */ }
 }
 
-// Strip the transport prefix Electron puts on a rejected invoke (see the
-// `chatgpt` namespace for why), keeping the handler's own sentence. Anything
-// that is not that exact shape is rethrown untouched.
+// Strips Electron's transport prefix from a rejected invoke, keeping the handler's sentence.
 const INVOKE_ERROR_PREFIX = /^Error invoking remote method '[^']*': (?:Error: )?/;
-/** Subscribe to one of main's office:* pushes; returns the unsubscribe. WHY a helper (final
- *  review, finding 7): the five office pushes were each a hand-written listener crammed onto one
- *  line; one shape keeps them readable and identical. */
+/** Subscribe to an office:* push; returns the unsubscribe. */
 function officePush<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {
   const h = (_e: IpcRendererEvent, ...args: unknown[]) => cb(...(args as A));
   ipcRenderer.on(channel, h);
@@ -449,16 +409,14 @@ function unwrapInvokeError<T>(p: Promise<T>): Promise<T> {
   });
 }
 
-// Turn a main-process {ok:false,error} answer into a rejection. Main never
-// throws across IPC (house rule); the naming UI needs a rejection so its
-// ErrorState + Retry can show what actually went wrong.
+// {ok:false} becomes a rejection so the naming UI can show ErrorState + Retry.
 async function unwrap(p: Promise<any>): Promise<void> {
   const r = await p;
   if (!r || r.ok !== true) throw new Error(r?.error || 'That could not be saved.');
 }
 
-// WHY (2026-09-29 one-core R2): every call below sends ONE object ({ sessionId, text }, not (sessionId, text)) — the same object the phone sends, so one handler can serve both doors and two same-typed arguments can no longer be swapped unnoticed. tests/wire-shape-parity.test.ts checks these keys against preload's.
-// The Browser namespace's two helpers: an invoke, and a push channel as subscribe → unsubscribe.
+// Every call sends ONE object, the same the phone sends (tests/wire-shape-parity.test.ts).
+// Browser namespace helpers.
 const browserInvoke = (ch: string, payload?: unknown) => ipcRenderer.invoke(ch, payload);
 const browserListen = (ch: string) => (cb: (v: any) => void) => {
   const h = (_e: IpcRendererEvent, v: any) => cb(v);
@@ -473,30 +431,16 @@ contextBridge.exposeInMainWorld('claude', {
   setFavorites: shared.setFavorites,
   getIncognito: shared.getIncognito,
   setIncognito: shared.setIncognito,
-  // Dev-instance descriptor from `run-dev.sh --label` (YOUCODED_DEV_LABEL). The
-  // StatusBar version pill shows it so concurrent dev instances are tellable
-  // apart FROM INSIDE the window: the OS window title is set too, but KDE/Wayland
-  // taskbars group by app id and render the app name, not the per-window caption,
-  // so the title alone isn't reliably visible. null in the built app (env unset).
-  // Same sandboxed process.env read the `native.supported` kill switch uses.
-
+  // `run-dev.sh --label`, shown in the StatusBar because taskbars may not show window titles. null when built.
   devLabel: process.env.YOUCODED_DEV_LABEL?.trim() || null,
 
-  // WHY (one-core R4-1, seam S7): what this screen can do, as ONE object. A phone is sent the same shape in `auth:ok`
-  // (main/remote-server.ts); the screens read `window.claude.capabilities` and never guess from "am I Android". The
-  // WHY runtime overrides of the generated shared values: native sessions and ChatGPT each have their own kill switch.
+  // What this screen can do (a phone gets the same shape in `auth:ok`); screens never guess from "am I Android".
+  // Native sessions and ChatGPT have their own kill switches.
   protocolVersion: PROTOCOL_VERSION,
   capabilities: { ...DESKTOP_WINDOW_CAPABILITIES, nativeSessions: process.env.YOUCODED_NATIVE !== '0', chatgptAccount: process.env.YOUCODED_CHATGPT !== '0' },
 
-  // Session naming. Its own top-level namespace because the renderer decides
-  // whether the whole feature exists by asking whether this own-property is
-  // present (components/assistant-settings/naming-api.ts) — a nested member
-  // behind the bridge's callable catch-all would answer "yes" everywhere.
-  //
-  // The writes REJECT on refusal instead of resolving {ok:false}: the
-  // settings card and the rename dialog show <ErrorState> from a caught error
-  // and keep the previously saved value, which a resolved failure would paint
-  // over as success.
+  // Top-level because the renderer detects the feature by this own-property (naming-api.ts). Writes
+  // REJECT on refusal so a failure is not shown as saved.
   sessionNaming: {
     ...shared.sessionNaming,
     set: (value: unknown) => unwrap(ipcRenderer.invoke(IPC.SESSION_NAMING_SET, { value })),
@@ -505,25 +449,22 @@ contextBridge.exposeInMainWorld('claude', {
   },
   session: {
     ...shared.session,
-    // WHY: begin returns the pending token immediately; wait is a separate bounded observation.
+    // begin returns a pending token at once; wait is a separate bounded call.
     handoff: shared.session.handoff,
     create: (opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string }) =>
       ipcRenderer.invoke(IPC.SESSION_CREATE, opts),
-    // The ONE way a conversation is filled (one-core R5-2; the host half is main/session-open.ts): the newest page, the record's recent
-    // past and what only memory holds. The caller applies the answer, then calls `play` for the pushes in it. Until the answer is sent,
-    // main holds this window's pushes for the session, so the answer and the live stream never overlap or leave a gap.
+    // The ONE way a conversation is filled (main/session-open.ts). Apply the answer, then `play` its pushes; main
+    // holds live pushes until then, so there is no overlap or gap.
     open: (req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }) =>
       ipcRenderer.invoke(IPC.SESSION_OPEN, req),
-    // End a PHONE's watch of one conversation (one-core R5-3). A window has no such thing (its audience is ownership), so the
-    // computer's door answers ok and changes nothing; this exists so the bridge has one shape on every screen.
+    // Phone only; a window's audience is ownership. Present for one bridge shape.
     unwatch: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_UNWATCH, { sessionId }),
-    // Hand pushes (an open's `before` / `after`) to the SAME listeners a live push reaches. `ipcRenderer` is an event emitter, so
-    // emitting the channel locally runs exactly the handlers `on.*` registered, with no second set of rules for a filled window.
     onRefill: (cb: (sessionId: string) => void) => {
       const handler = (_e: IpcRendererEvent, sessionId: string) => cb(sessionId);
       ipcRenderer.on(IPC.SESSION_REFILL, handler);
       return () => { ipcRenderer.removeListener(IPC.SESSION_REFILL, handler); };
     },
+    // Emitting locally runs the SAME handlers `on.*` registered for live pushes.
     play: (pushes: Array<{ type: string; payload: unknown }>) => {
       for (const p of pushes ?? []) {
         if (!PLAYABLE_PUSHES.has(p.type)) continue;
@@ -531,22 +472,20 @@ contextBridge.exposeInMainWorld('claude', {
       }
     },
     list: () => ipcRenderer.invoke(IPC.SESSION_LIST),
-    // The desktop talks over IPC, so there is no connection to be down. Present on both
-    // bridges so the composer can ask without knowing which one it has.
+    // IPC cannot be down; present on both bridges for the composer.
     canSend: () => true,
     sendInput: (sessionId: string, text: string, notice?: 'model-switch', sendId?: string) =>
       ipcRenderer.send(IPC.SESSION_INPUT, { sessionId, text, notice, sendId }),
     queue: { action: (sessionId: string, action: import('../shared/conversation-queue-channel-types').ConversationQueueAction) => ipcRenderer.invoke(IPC.SESSION_QUEUE_ACTION, { sessionId, action }) },
     control: (sessionId: string, request: import('../shared/claude-control-types').ClaudeControlRequest) => ipcRenderer.invoke(IPC.SESSION_CLAUDE_CONTROL, { sessionId, request }),
-    // "Did the computer get my message?" (one-core R5-4b). A window's sends never cross a network, but the shape is the same on every screen.
+    // "Did the computer get my message?"
     sendOutcomes: (sessionId: string, ids: string[]) =>
       ipcRenderer.invoke(IPC.SESSION_SEND_OUTCOMES, { sessionId, ids }),
     resize: (sessionId: string, cols: number, rows: number) =>
       ipcRenderer.send(IPC.SESSION_RESIZE, { sessionId, cols, rows }),
     signalReady: (sessionId: string) =>
       ipcRenderer.send(IPC.TERMINAL_READY, { sessionId }),
-    // Flow control: "this terminal finished drawing `chars` characters" — lets main lift the brake on a
-    // flooding program. Fire-and-forget; only a window the session routes to is believed (terminal-output-router.ts).
+    // Flow control: chars drawn, so main can lift the brake (terminal-output-router.ts).
     ackOutput: (sessionId: string, chars: number) =>
       ipcRenderer.send(IPC.TERMINAL_ACK, { sessionId, chars }),
     // A hidden window's backlog was cut: ask the program to repaint once (main arbitrates the size nudge).
@@ -554,8 +493,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.send(IPC.TERMINAL_REPAINT, { sessionId }),
     respondToPermission: (requestId: string, decision: object) =>
       ipcRenderer.invoke(IPC.PERMISSION_RESPOND, { requestId, decision }),
-    // Remote access batch 2 (§2): report this window's selection to main, which
-    // caches it per window so a phone's first connect opens what the desktop shows.
+    // So a phone's first connect opens what the desktop shows.
     noteSelected: (sessionId: string | null) =>
       ipcRenderer.send(IPC.SESSION_SELECTED, { sessionId }),
   },
@@ -567,11 +505,9 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_CREATED, handler);
       return handler;
     },
-    // The third argument (the desktop's focus, batch 2 §3) only ever comes from the remote
-    // shim; a desktop window never receives it.
+    // focusSessionId only comes from the remote shim.
     sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null) => void) => {
-      // exitCode piped in so the chat reducer can classify this as a clean
-      // exit vs. 'session-died'. Default to 0 when absent (older bridges).
+      // exitCode tells a clean exit from 'session-died'.
       const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0) => cb(id, exitCode);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
       return handler;
@@ -587,21 +523,17 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(channel, handler);
       return () => ipcRenderer.removeListener(channel, handler);
     },
-    // Remote access batch 2 (§7): the host tells a reconnecting phone to clear its
-    // terminal before a full redraw. A desktop terminal is never reset this way —
-    // shape parity with remote-shim only, never fires here.
+    // Shape parity with remote-shim (phone reconnect); never fires here.
     ptyResetForSession: (_sessionId: string, _cb: () => void) => {
       return () => {};
     },
-    // The list of permission asks still open in a session, sent at the end of every fill (`session.open`, one-core R5-2): a card
-    // that is awaiting and not named was answered while this screen could not see it.
+    // Asks still open, sent after every fill: an awaiting card not listed was answered unseen.
     hookReplayComplete: (cb: (payload: { sessionId: string; pendingRequestIds: string[] }) => void) => {
       const handler = (_e: IpcRendererEvent, payload: any) => cb(payload);
       ipcRenderer.on(IPC.HOOK_REPLAY_COMPLETE, handler);
       return () => { ipcRenderer.removeListener(IPC.HOOK_REPLAY_COMPLETE, handler); };
     },
-    // Remote access batch 2 (§6): where a phone's copy of the conversation stands. Only
-    // the remote shim ever pushes it — declared, never fires here.
+    // Remote shim only; never fires here.
     remoteConversationStatus: (_cb: unknown) => () => {},
     hookEvent: (cb: (event: any) => void) => {
       const handler = (_e: IpcRendererEvent, event: any) => cb(event);
@@ -613,9 +545,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.STATUS_DATA, handler);
       return handler;
     },
-    // The small per-session facts (working, asks waiting, attention, history) the computer pushes about EVERY session (one-core R5-3).
-    // A phone draws its dots from them; the computer's own windows derive the rest of theirs from the events they receive.
-    // The computer's windows read "ready", "holding" and the last message's time from it (card #232).
+    // Small facts about EVERY session, for dots, "ready" and idle time.
     sessionSummary: (cb: (payload: any) => void) => {
       const handler = (_e: IpcRendererEvent, payload: any) => cb(payload);
       ipcRenderer.on(IPC.SESSION_SUMMARY, handler);
@@ -631,65 +561,48 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_RENAMED, handler);
       return handler;
     },
-    // Plan 2b — another device took over this session's lease. Payload carries
-    // the desktop sessionId + the new holder's device label, PLUS the resume
-    // params (claudeSessionId / projectSlug / projectPath) so App.tsx's MovedGate
-    // can offer "Resume on this device" directly. Returns the raw handler so
-    // callers unsubscribe via off('session:moved', handler) — mirrors
-    // sessionRenamed and stays parity with remote-shim.
+    // Another device took over this session. Returns the raw handler (unsubscribe via off()).
     sessionMoved: (cb: (payload: { sessionId: string; device?: string; claudeSessionId?: string; projectSlug?: string; projectPath?: string }) => void) => {
       const handler = (_e: IpcRendererEvent, payload: any) => cb(payload);
       ipcRenderer.on(IPC.SESSION_MOVED, handler);
       return handler;
     },
-    // Pushed when a session's metadata changes (flags, applied tags, or note).
-    // Returns an UNSUBSCRIBE fn (not the raw handler) so callers can clean up via
-    // `off()` — matches tagsChanged below; the leak fix for the tags hooks depends
-    // on this being consistent across preload + remote-shim.
+    // Returns an UNSUBSCRIBE fn (not the handler), the same in remote-shim.
     sessionMetaChanged: (cb: (sessionId: string, meta: { flag: string; value: boolean }) => void) => {
       const handler = (_e: IpcRendererEvent, sid: string, meta: any) => cb(sid, meta);
       ipcRenderer.on(IPC.SESSION_META_CHANGED, handler);
       return () => ipcRenderer.removeListener(IPC.SESSION_META_CHANGED, handler);
     },
-    // Pushed when the tag registry changes (create/update/delete) so open UIs refresh.
     tagsChanged: (cb: (payload: any) => void) => {
       const handler = (_e: any, payload: any) => cb(payload);
       ipcRenderer.on('tags:changed', handler);
       return () => ipcRenderer.removeListener('tags:changed', handler);
     },
-    // Specialists 1c — one hire's ledger record changed (status,
-    // model, a new note). Fired by nativeHost's 'specialists-event' listener
-    // in ipc-handlers.ts, itself fed by DelegationLedger's own mutate()
-    // chokepoint — never a direct emit per host method. Unsubscribe fn, same
-    // as sessionMetaChanged/tagsChanged above (not the raw handler).
+    // One specialist hire's ledger record changed. Returns the unsubscribe fn.
     specialistEvent: (cb: (e: any) => void) => {
       const handler = (_e: IpcRendererEvent, event: any) => cb(event);
       ipcRenderer.on('specialists:event', handler);
       return () => ipcRenderer.removeListener('specialists:event', handler);
     },
-    // G-1: one background command's run record changed (status, tail, exit).
-    // Fired by nativeHost's 'shell-event' listener in ipc-handlers.ts. Returns
-    // the unsubscribe fn, same as specialistEvent.
+    // One background command's run record changed. Returns the unsubscribe fn.
     shellEvent: (cb: (e: any) => void) => {
       const handler = (_e: IpcRendererEvent, event: any) => cb(event);
       ipcRenderer.on('native:shell-event', handler);
       return () => ipcRenderer.removeListener('native:shell-event', handler);
     },
-    // An Antigravity chat's side update (usage, commands, mode, plan, abnormal stop). Unsubscribe fn, same as shellEvent.
+    // Antigravity side update. Returns the unsubscribe fn.
     agySideUpdate: (cb: (e: any) => void) => {
       const handler = (_e: IpcRendererEvent, event: any) => cb(event);
       ipcRenderer.on('agy:side-update', handler);
       return () => ipcRenderer.removeListener('agy:side-update', handler);
     },
-    // A Claude Code session's permission mode. WHY real now (one-core R5-4a): the computer's main process reads the mode footer off the
-    // terminal once and pushes it here (it used to be a no-op on the desktop, where each window scanned its own copy of the bytes);
-    // the Android app's own runtime pushes the same event for the same fact. Same callback shape as remote-shim.
+    // A Claude Code session's permission mode, read once by main. Same callback shape as remote-shim.
     sessionPermissionMode: (cb: (sessionId: string, mode: string) => void) => {
       const handler = (_e: IpcRendererEvent, e: { sessionId: string; mode: string }) => { if (e) cb(e.sessionId, e.mode); };
       ipcRenderer.on(IPC.SESSION_PERMISSION_MODE, handler);
       return handler; // like every on.* that App removes with window.claude.off(channel, handler)
     },
-    // The shared lines and live facts of a session (queue, model, dividers, compaction spinner, prompt cards): one-core R5-4a.
+    // Queue, model, dividers, compaction spinner, prompt cards.
     sessionLive: (cb: (live: any) => void) => {
       const handler = (_e: IpcRendererEvent, live: any) => cb(live);
       ipcRenderer.on(IPC.SESSION_LIVE, handler);
@@ -706,68 +619,43 @@ contextBridge.exposeInMainWorld('claude', {
       return handler;
     },
   },
-  // Remote-access state sync — Electron-only surface (not in remote-shim.ts).
-  // fireRemoteAttentionChanged: renderer→main fire when attentionState diffs.
-  // (The chat-snapshot export that used to live here — a phone's copy of this window's chat state — is gone: a phone fills from the
-  // computer's record, one-core R5-2.)
+  // Electron-only (not in remote-shim): fired when attentionState changes.
   fireRemoteAttentionChanged: (payload: { sessionId: string; state: string }) =>
     ipcRenderer.send(IPC.REMOTE_ATTENTION_CHANGED, payload),
   skills: shared.skills,
   commands: shared.commands,
-  // Phase 3: unified marketplace APIs (packages map, per-entry config)
   marketplace: shared.marketplace,
-  // Marketplace redesign Phase 3 — integrations as a first-class content kind.
-  // Scaffold only: list/status return real data from integrations.json, but
-  // install/uninstall/configure are stubbed pending Google OAuth work.
+  // list/status are real; install/uninstall/configure are stubs.
   integrations: shared.integrations,
-  // Returns the raw process.platform code so the renderer can gate UI (e.g.
-  // hide Install buttons on macOS-only integrations when running on Windows).
+  // Raw process.platform, for gating platform-only UI.
   getPlatform: (): Promise<'darwin' | 'win32' | 'linux' | 'android'> =>
     ipcRenderer.invoke(IPC.PLATFORM_GET),
-  // FACTS about the host windowing system, read once at preload time. Pure
-  // data — the decision that consumes it lives in renderer/session-drag-model.ts,
-  // so the rule ("which drag model") stays testable without a live Electron.
-  //
-  // Synchronous on purpose: the session strip has to choose a tear-off model in
-  // the middle of a pointermove, where awaiting a round-trip would mean the
-  // first drag after launch silently used the wrong one. Preload must not name
-  // a model itself — the ast-grep rule preload-no-drag-model-decision pins that.
+  // Windowing FACTS, synchronous because a drag picks its model mid-pointermove. The decision lives in
+  // renderer/session-drag-model.ts; ast-grep preload-no-drag-model-decision pins that.
   platformFacts: {
     platform: process.platform as string,
-    // Wayland vs X11 decides whether window positions and the cursor's screen
-    // position are readable at all — on Wayland every such API returns zero.
+    // On Wayland window and cursor screen positions read as zero.
     wayland: !!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland',
   },
-  // YouCoded account (device-code OAuth) — token stays in main process.
-  // start/poll/updateProfile/setHandle/deleteAccount wrap API calls and return
-  // ApiResult so the renderer can inspect HTTP status codes across the contextBridge
-  // (structuredClone drops Error fields). signedIn is a pure local read; user may
-  // lazily heal via /auth/me; signOut best-effort revokes the session server-side
-  // before the local clear. None of those three wrap in ApiResult.
+  // Security: the account token stays in main. API calls return ApiResult because Error fields are lost
+  // across the contextBridge.
   account: shared.account,
-  // Social graph (accounts Phase 2) — friends / requests / blocks. Every method
-  // returns ApiResult so the renderer can read .status (404 unknown/blocked
-  // handle, 429 caps, 400 self-request). Args are positional to match the
-  // ipcMain.handle signatures in social-handlers.ts.
+  // Friends, requests, blocks: ApiResult, so the renderer can read .status.
   social: {
     ...shared.social,
-    // Subscribe to relayed presence events (server frames + synthetic
-    // connection-state events). Returns an unsubscribe that removes the listener
-    // — same pattern as onChatExportSnapshot above.
+    // Presence events. Returns the unsubscribe.
     onPresenceEvent: (cb: (ev: Record<string, unknown>) => void) => {
       const handler = (_e: IpcRendererEvent, ev: Record<string, unknown>) => cb(ev);
       ipcRenderer.on(IPC.SOCIAL_PRESENCE_EVENT, handler);
       return () => ipcRenderer.off(IPC.SOCIAL_PRESENCE_EVENT, handler);
     },
   },
-  // Marketplace write endpoints — all return ApiResult so the renderer can
-  // surface install-gate (403) vs. generic errors.
+  // ApiResult, so an install gate (403) is distinct.
   marketplaceApi: shared.marketplaceApi,
   dialog: {
     openFile: (): Promise<string[]> =>
       ipcRenderer.invoke(IPC.DIALOG_OPEN_FILE),
-    // WHY: Electron removed File.path (v32), so a dropped file's real location can only be read
-    // here, in the preload, via webUtils. Synchronous, no IPC. Returns '' if the file has no path.
+    // Electron has no File.path: only webUtils here can read it. '' if none.
     pathForFile: (file: File): string => {
       try { return webUtils.getPathForFile(file) || ''; } catch { return ''; }
     },
@@ -783,14 +671,12 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.OPEN_CHANGELOG),
     openExternal: (url: string): Promise<void> =>
       ipcRenderer.invoke(IPC.OPEN_EXTERNAL, { url }),
-    // Reveal a file in the OS file manager (Finder / Explorer / Files).
     showItemInFolder: (filePath: string): Promise<void> =>
       ipcRenderer.invoke(IPC.SHOW_ITEM_IN_FOLDER, { filePath }),
-    // Copy a chat picture to the clipboard, or save it where the person picks (card #143 a). The computer fetches the bytes.
+    // The computer fetches the bytes.
     pictureAction: (action: 'copy' | 'save', src: string): Promise<{ ok: boolean; canceled?: boolean; reason?: string }> =>
       ipcRenderer.invoke(IPC.PICTURE_ACTION, { action, src }),
-    // Open a local file with the OS default app (HTML→browser, .docx→Word, …).
-    // Returns the empty string on success, or an error message on failure.
+    // '' on success, else an error message.
     openPath: (filePath: string): Promise<string> =>
       ipcRenderer.invoke(IPC.OPEN_PATH, { filePath }),
   },
@@ -800,7 +686,6 @@ contextBridge.exposeInMainWorld('claude', {
     cancel: (jobId: string) => ipcRenderer.invoke(IPC.UPDATE_CANCEL, { jobId }),
     launch: (jobId: string, filePath: string) => ipcRenderer.invoke(IPC.UPDATE_LAUNCH, { jobId, filePath }),
     getCachedDownload: (version: string) => ipcRenderer.invoke(IPC.UPDATE_GET_CACHED_DOWNLOAD, { version }),
-    // Restart to update (#183 T3).
     restartToUpdate: (): Promise<import('../shared/update-install-types').UpdateRestartResult> => ipcRenderer.invoke(IPC.UPDATE_RESTART_TO_UPDATE),
     onInstallProgress: (handler: (ev: import('../shared/update-install-types').UpdateInstallProgressEvent) => void) => {
       const wrap = (_event: unknown, ev: import('../shared/update-install-types').UpdateInstallProgressEvent) => handler(ev);
@@ -827,17 +712,14 @@ contextBridge.exposeInMainWorld('claude', {
     installTailscale: () => ipcRenderer.invoke(IPC.REMOTE_INSTALL_TAILSCALE),
     authTailscale: () => ipcRenderer.invoke(IPC.REMOTE_AUTH_TAILSCALE),
     broadcastAction: (action: any) => ipcRenderer.send(IPC.UI_ACTION_BROADCAST, action),
-    // Batch 2 (§6): shape parity with the remote shim. The strip that calls these only
-    // shows on a remote client; the desktop has no remote copy to refresh or report.
+    // Shape parity with the remote shim.
     rehydrate: () => ipcRenderer.invoke(IPC.REMOTE_REHYDRATE),
     reportFill: (_report: { round?: number; failed?: number }) => {},
   },
   model: shared.model,
   appearance: {
     ...shared.appearance,
-    // Multi-window appearance sync: any window calling broadcast forwards its
-    // change to every OTHER peer window so ThemeProvider can apply it without
-    // reading from disk. onSync receives those forwards.
+    // broadcast forwards to every OTHER window, which applies it without reading disk.
     broadcast: (prefs: Record<string, unknown>) => ipcRenderer.send(IPC.APPEARANCE_BROADCAST, prefs),
     onSync: (cb: (prefs: Record<string, unknown>) => void) => {
       const h = (_e: IpcRendererEvent, prefs: any) => cb(prefs);
@@ -848,54 +730,41 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.APPEARANCE_GET_FAVORITE_THEMES),
   },
   defaults: shared.defaults,
-  // Anonymous analytics opt-out — read/write the gate that analytics-service
-  // checks on launch. Default state is ON; users flip from About → Privacy.
   analytics: shared.analytics,
-  // Claude Code settings.json — used by Preferences panel (/config intercept).
-  // Field names follow Claude Code's schema; dot-paths supported (e.g. 'permissions.defaultMode').
+  // Claude Code settings.json, its field names; dot-paths supported.
   settings: {
     ...shared.settings,
-    // Card #11 a: asked once at start-up; answers the backup's path the first time after a repair, then null.
+    // The backup's path once after a repair, then null.
     takeRepairNotice: (): Promise<{ backupPath: string } | null> => ipcRenderer.invoke(IPC.SETTINGS_REPAIR_NOTICE),
   },
-  // Fast mode + effort level — local-only state for /fast and /effort UI.
   modes: shared.modes,
   folders: shared.folders,
-  // Settings → Development feature (bug report, contribute, known issues)
   dev: shared.dev,
   off: (channel: string, handler: (...args: any[]) => void) =>
     ipcRenderer.removeListener(channel, handler),
   sync: {
     ...shared.sync,
     force: () => ipcRenderer.invoke(IPC.SYNC_FORCE),
-    // Guided setup wizard
     setup: {
       ...shared.sync.setup,
       authGdrive: (existingRemote?: string) => ipcRenderer.invoke('sync:setup:auth-gdrive', existingRemote ? { existingRemote } : undefined),
       authGithub: () => ipcRenderer.invoke('sync:setup:auth-github'),
     },
   },
-  // Cross-device sync spaces (spec 2026-07-03) — the new folder-based sync
-  // engine. Kept as its own namespace so it never entangles with the legacy
-  // sync.* backup API above.
+  // Folder-based sync, kept apart from the legacy sync.* backup API.
   syncSpaces: {
     ...shared.syncSpaces,
-    // Returns an unsubscribe function — callers MUST invoke it on unmount to
-    // avoid leaking listeners across mounts.
+    // Call the unsubscribe on unmount.
     onEvent: (cb: (e: unknown) => void) => {
       const listener = (_: unknown, e: unknown) => cb(e);
       ipcRenderer.on(IPC.SYNC_SPACES_EVENT, listener);
       return () => ipcRenderer.removeListener(IPC.SYNC_SPACES_EVENT, listener);
     },
   },
-  // Connect-GitHub modal (device-flow auth). All the real work happens in the
-  // main process (github-auth.ts + github-connect.ts); this namespace just relays
-  // requests and the connect-done push event. The access token NEVER crosses this
-  // boundary — only the public status/login/error fields do.
+  // Security: the GitHub access token NEVER crosses this bridge, only status/login/error.
   github: {
     ...shared.github,
-    // Push subscription — returns an unsubscribe function (callers MUST invoke it
-    // on unmount to avoid leaking listeners across modal open/close cycles).
+    // Call the unsubscribe on unmount.
     onConnectDone: (cb: (payload: { ok: boolean; login?: string; error?: string }) => void) => {
       const handler = (_e: IpcRendererEvent, payload: any) => cb(payload);
       ipcRenderer.on(IPC.GITHUB_CONNECT_DONE, handler);
@@ -907,27 +776,19 @@ contextBridge.exposeInMainWorld('claude', {
     minimize: () => ipcRenderer.invoke(IPC.WINDOW_MINIMIZE),
     maximize: () => ipcRenderer.invoke(IPC.WINDOW_MAXIMIZE),
     close: () => ipcRenderer.invoke(IPC.WINDOW_CLOSE),
-    // Hot-swaps the window, taskbar, Dock and tray icons to the active theme's bundle (shared/theme-icons.ts),
-    // or null for the app's own. Main confines every theme-asset:// URL to that theme's own folder.
+    // Theme icons, or null for the app's own. Main confines each theme-asset:// URL to that theme's folder.
     setIcon: (icons: { app: string; windows?: string; macGlass?: string; tray?: string; trayAlert?: string } | null) =>
       ipcRenderer.invoke(IPC.WINDOW_SET_ICON, { icons }),
-    // macOS-only: reposition the traffic lights so they sit inside the floating
-    // header chrome. Pass null to restore the OS default. No-ops on Win/Linux.
+    // macOS only; null restores the default.
     setTrafficLightPosition: (pos: { x: number; y: number } | null) =>
       ipcRenderer.invoke(IPC.WINDOW_SET_TRAFFIC_LIGHT_POS, { pos }),
-    // Fullscreen state relay — used by renderer to adjust macOS traffic light padding
     onFullscreenChanged: (handler: (isFullscreen: boolean) => void) => {
       const wrapped = (_event: IpcRendererEvent, isFullscreen: boolean) => handler(isFullscreen);
       ipcRenderer.on('window:fullscreen-changed', wrapped);
       return () => ipcRenderer.removeListener('window:fullscreen-changed', wrapped);
     },
-    // Returns this renderer's BrowserWindow webContents id — used by the detach
-    // subsystem so a window can identify itself when resolving cross-window drops.
     getId: (): Promise<number> => ipcRenderer.invoke(IPC.WINDOW_GET_ID),
-    // Welcome back's in-app quit warning (design §4, plan T3). Main pushes
-    // this instead of showing an OS dialog when the closing window still owns
-    // active sessions; the renderer answers with `{requestId, close, reopen}`.
-    // Electron-only — no shim/Android twin (design §3).
+    // In-app close warning when the window owns sessions. Electron only.
     onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' }) => void) => {
       const wrapped = (_e: IpcRendererEvent, req: { requestId: string; sessions: number; reason?: 'update' }) => cb(req);
       ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST, wrapped);
@@ -935,22 +796,15 @@ contextBridge.exposeInMainWorld('claude', {
     },
     answerClose: (answer: { requestId: string; close: boolean; reopen?: boolean }) =>
       ipcRenderer.invoke(IPC.WINDOW_ANSWER_CLOSE, answer),
-    // Whole-app quit wins over a pending prompt (design §4 step 5): pushed
-    // when shutdownApp() settles a request the renderer was still waiting on,
-    // so the dialog does not sit open describing a window that is already
-    // closing.
+    // A whole-app quit wins over a pending prompt: close the dialog.
     onCloseRequestCancelled: (cb: (payload: { requestId: string }) => void) => {
       const wrapped = (_e: IpcRendererEvent, payload: { requestId: string }) => cb(payload);
       ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST_CANCELLED, wrapped);
       return () => ipcRenderer.removeListener(IPC.WINDOW_CLOSE_REQUEST_CANCELLED, wrapped);
     },
   },
-  // Multi-window detach: drag a session pill to a new OS window, re-dock, etc.
-  // Main owns a WindowRegistry (sessionId → windowId); per-session events route
-  // only to the owning window. Design record: the workspace's
-  // docs/archive/plans/2026-04-12-drag-session-detach-window.md (youcoded-dev).
+  // Multi-window detach. Per-session events route only to the owning window (WindowRegistry).
   detach: {
-    // Subscriptions — main pushes these
     onDirectoryUpdated: (cb: (dir: any) => void) => {
       const h = (_e: IpcRendererEvent, dir: any) => cb(dir);
       ipcRenderer.on(IPC.WINDOW_DIRECTORY_UPDATED, h);
@@ -976,13 +830,11 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.CROSS_WINDOW_CURSOR, h);
       return () => ipcRenderer.removeListener(IPC.CROSS_WINDOW_CURSOR, h);
     },
-    // Commands — renderer → main
     openDetached: (payload: { sessionId: string; draft?: { text: string; attachments: string[] } }) =>
       ipcRenderer.send(IPC.WINDOW_OPEN_DETACHED, payload),
     detachStart: (payload: { sessionId: string; screenX: number; screenY: number }) =>
       ipcRenderer.send(IPC.SESSION_DETACH_START, payload),
-    // Chrome-style live tear-off. Spawns peer window mid-drag and returns its
-    // webContents id so the caller can stream cursor positions to it.
+    // Live tear-off: returns the new window's id, to stream cursor positions to.
     detachLive: (payload: { sessionId: string; screenX: number; screenY: number }): Promise<{ windowId: number }> =>
       ipcRenderer.invoke(IPC.SESSION_DETACH_LIVE, payload),
     dragWindowMove: (payload: { windowId: number; screenX: number; screenY: number }) =>
@@ -992,31 +844,23 @@ contextBridge.exposeInMainWorld('claude', {
     dragEnded: () => ipcRenderer.send(IPC.SESSION_DRAG_ENDED),
     dragDropped: (payload: { sessionId: string; targetWindowId: number; insertIndex: number }) =>
       ipcRenderer.send(IPC.SESSION_DRAG_DROPPED, payload),
-    // Sent by the window that RECEIVED a browser-drag drop (Linux/Wayland —
-    // session-drag-model.ts). It names only the session:
-    // main resolves the source from the WindowRegistry, so a forged drop can
-    // never move a session the sender was not entitled to move.
+    // Sent by the window that received a browser-drag drop. Security: names only the session; main
+    // resolves the source, so a drop cannot forge it.
     dragAdopt: (payload: { sessionId: string }) =>
       ipcRenderer.send(IPC.SESSION_DRAG_ADOPT, payload),
     focusAndSwitch: (payload: { windowId: number; sessionId: string }) =>
       ipcRenderer.send(IPC.WINDOW_FOCUS_AND_SWITCH, payload),
-    // Request/response — ask main which window's strip currently contains the cursor
+    // Which window's strip holds the cursor.
     dropResolve: (): Promise<{ targetWindowId: number | null }> =>
       ipcRenderer.invoke(IPC.SESSION_DROP_RESOLVE),
-    // Pull-style: new windows call this from their mount useEffect to avoid
-    // racing the WINDOW_DIRECTORY_UPDATED push (which fires before React has
-    // subscribed, so it's missed on first load).
+    // Pulled on mount: the directory push fires before React subscribes.
     getDirectory: (): Promise<any> =>
       ipcRenderer.invoke(IPC.WINDOW_GET_DIRECTORY),
-    // Pull the ownership handoffs main queued while this window was booting.
-    // Called once from App's mount effect, right after onOwnershipAcquired is
-    // subscribed — a push that lands before that subscription is DROPPED by
-    // Electron, not queued, which is why the pull exists.
+    // Handoffs queued while booting; call right after subscribing onOwnershipAcquired (earlier
+    // pushes are dropped, not queued).
     claimPending: (): Promise<any[]> =>
       ipcRenderer.invoke(IPC.DETACH_CLAIM_PENDING),
-    // Perf cycle 2: request/response. Returns ONE page of history (newest when beforeCursor is null, else the
-    // page immediately older than the cursor) so opening a huge conversation
-    // renders ~30 turns instead of thousands.
+    // ONE page of history: newest when beforeCursor is null, else the next older.
     requestTranscriptPage: (req: { sessionId: string; beforeCursor: unknown; claudeSessionId?: string; projectSlug?: string; toEnd?: boolean }) =>
       ipcRenderer.invoke(IPC.TRANSCRIPT_PAGE, req),
   },
@@ -1032,10 +876,10 @@ contextBridge.exposeInMainWorld('claude', {
     },
     marketplace: {
       ...shared.theme.marketplace,
-      // Publish-lifecycle: derive button state from registry + gh PRs + local content hash
+      // Button state from registry, PRs and local content hash.
       resolvePublishState: (slug: string): Promise<any> =>
         ipcRenderer.invoke(IPC.THEME_MARKETPLACE_RESOLVE_PUBLISH_STATE, { slug }),
-      // Manual "pull from GitHub now" — drops the 15-min cache and returns a fresh list
+      // Drops the cache and refetches.
       refreshRegistry: (): Promise<any[]> =>
         ipcRenderer.invoke(IPC.THEME_MARKETPLACE_REFRESH_REGISTRY),
     },
@@ -1043,27 +887,17 @@ contextBridge.exposeInMainWorld('claude', {
   firstRun: {
     getState: (): Promise<any> => ipcRenderer.invoke(IPC.FIRST_RUN_STATE),
     retry: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_RETRY),
-    // Widened from 'oauth' | 'apikey' (backend design 2026-09-05 §5): the
-    // approved first-run card has a "Sign in with ChatGPT" button and an
-    // OpenRouter one, and main.ts's two FIRST_RUN_START_AUTH handlers branch on
-    // the mode. 'none' is in the union only because it IS FirstRunState's; main
-    // ignores it.
+    // Main ignores mode 'none'.
     startAuth: (mode: FirstRunState['authMode']): Promise<void> =>
       ipcRenderer.invoke(IPC.FIRST_RUN_START_AUTH, { mode }),
-    // `service` (first-run local models, F-1/F-2): which native provider the key
-    // is for. Without it main keeps the old Claude Code path.
+    // `service`: which native provider the key is for; without it, the Claude Code path.
     submitApiKey: (key: string, service?: string): Promise<void> =>
       ipcRenderer.invoke(IPC.FIRST_RUN_SUBMIT_API_KEY, { key, service }),
-    // The sign-in wait screen's Cancel (2026-10-03).
     cancelAuth: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_CANCEL_AUTH),
     skip: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_SKIP),
-    // First-run local models (2026-09-14).
     localSetup: (): Promise<any> => ipcRenderer.invoke(IPC.FIRST_RUN_LOCAL_SETUP),
     connectLocalApp: (baseUrl: string, name: string): Promise<{ ok: boolean; message?: string }> =>
       ipcRenderer.invoke(IPC.FIRST_RUN_CONNECT_LOCAL_APP, { baseUrl, name }),
-    // WHY no sessionId (2026-09-30 one-core R3-3): main's handler for both local-download channels
-    // never read the one this used to send, and the band describes the computer's single setup
-    // download, not a chat. Dropped end to end rather than left as an argument that means nothing.
     localDownload: (): Promise<any> => ipcRenderer.invoke(IPC.FIRST_RUN_LOCAL_DOWNLOAD),
     resumeLocalDownload: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_RESUME_LOCAL_DOWNLOAD),
     onStateChanged: (cb: (state: any) => void) => {
@@ -1085,31 +919,23 @@ contextBridge.exposeInMainWorld('claude', {
     setSession: (sessionId: string) => ipcRenderer.invoke(IPC.BUDDY_SET_SESSION, { sessionId }),
     toggleChatSize: () => ipcRenderer.invoke(IPC.BUDDY_TOGGLE_CHAT_SIZE),
     getViewedSession: () => ipcRenderer.invoke(IPC.BUDDY_GET_VIEWED_SESSION),
-    // Fire-and-forget: pointer drag fires ~60 events/sec; invoke() round-trips
-    // would starve the renderer. Main clamps target to visible workArea.
+    // send, not invoke: drag fires ~60 times a second.
     moveMascot: (target: { localDx: number; localDy: number }) => ipcRenderer.send(IPC.BUDDY_MOVE_MASCOT, target),
     onAttentionSummary: (cb: (summary: AttentionSummary) => void) => {
       const listener = (_: unknown, summary: AttentionSummary) => cb(summary);
       ipcRenderer.on(IPC.SESSION_ATTENTION_SUMMARY, listener);
       return () => ipcRenderer.removeListener(IPC.SESSION_ATTENTION_SUMMARY, listener);
     },
-    // Capture-icon renderer invokes this. Main hides the three buddy windows,
-    // captures the screen the mascot sits on, saves the PNG to temp, then
-    // pushes the path to the chat renderer on BUDDY_ATTACH_FILE. Returns
-    // the path for renderers that want to await success, but the chat side
-    // picks it up via the listener below — don't thread the path through
-    // window-to-window IPC by hand.
+    // Screenshot of the mascot's screen. The chat window gets the path via onAttachFile: do not
+    // relay it between windows by hand.
     captureDesktop: (): Promise<string | null> =>
       ipcRenderer.invoke(IPC.BUDDY_CAPTURE_DESKTOP),
-    // Chat renderer subscribes to receive file paths that should be added
-    // as attachments (e.g. desktop screenshots). InputBar listens on
-    // window 'buddy:attach-file' CustomEvent so we re-emit from here.
+    // Paths to attach (screenshots).
     onAttachFile: (cb: (filePath: string) => void) => {
       const listener = (_: unknown, filePath: string) => cb(filePath);
       ipcRenderer.on(IPC.BUDDY_ATTACH_FILE, listener);
       return () => ipcRenderer.removeListener(IPC.BUDDY_ATTACH_FILE, listener);
     },
-    // ── Buddy upgrades ──
     dragEnded: () => ipcRenderer.send(IPC.BUDDY_DRAG_ENDED),
     mascotHit: (over: boolean) => ipcRenderer.send(IPC.BUDDY_MASCOT_HIT, { over }),
     openMain: (request?: { resume: string }): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
@@ -1151,45 +977,24 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_SEEN_IN_BUDDY, listener);
       return () => ipcRenderer.removeListener(IPC.SESSION_SEEN_IN_BUDDY, listener);
     },
-    // ── The Linux/KDE buddy helper (design §4) ──
-    //
-    // `needed` is the fact that decides whether ANY of this UI appears: it is
-    // true only where the app genuinely cannot move its own windows. It is NOT
-    // "is this Linux" — the same binary on the same KDE desktop reports
-    // Wayland from every environment variable while its windows are actually
-    // X11-backed and move perfectly well (probe Round 7), and a user in that
-    // state must keep the buddy they already have.
-    //
-    // `installed` is asked freshly every time rather than cached in the
-    // renderer: the user can switch the script off in KDE's own System
-    // Settings mid-session, and a stale "installed" would leave the buddy
-    // switched on and unable to move.
+    // Linux/KDE buddy helper. `needed` means the app cannot move its own windows, which is NOT "is
+    // Wayland". Never cache `installed`: KDE settings can switch the script off.
     helperStatus: (): Promise<{ needed: boolean; supported: boolean; installed: boolean; reason?: string }> =>
       ipcRenderer.invoke(IPC.BUDDY_HELPER_STATUS),
     installHelper: (): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke(IPC.BUDDY_INSTALL_HELPER),
-    // The undo half (decide-uninstall#D-1). The consent card can no longer
-    // promise the helper leaves when YouCoded is uninstalled — the AppImage
-    // build has no uninstall step — so removal is a control the user owns.
+    // User-controlled removal: the AppImage has no uninstall step.
     removeHelper: (): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke(IPC.BUDDY_REMOVE_HELPER),
   },
-  // Renderer pushes per-session attention state to main whenever the chat
-  // reducer's ATTENTION_STATE_CHANGED fires. Main aggregates across all windows
-  // and broadcasts a global AttentionSummary to buddy subscribers.
+  // Per-session attention; main aggregates across windows (window-attention.ts).
   attention: {
     report: (payload: AttentionReport) => ipcRenderer.send(IPC.ATTENTION_REPORT, payload),
     presence: (payload: AttentionPresence) => ipcRenderer.send(IPC.ATTENTION_PRESENCE, payload),
-    // Pull-style snapshot of that same aggregate. The push channel
-    // (buddy.onAttentionSummary, which every window may subscribe to) only
-    // fires on change, so a window that opens while a peer session is already
-    // mid-turn would otherwise show it gray until the turn ended. Called once
-    // from the subscriber's mount effect. Lives under `attention` rather than
-    // `buddy` because the main window's session switcher reads it too.
+    // Pulled on mount: the push (buddy.onAttentionSummary) fires only on change.
     getSummary: (): Promise<AttentionSummary> => ipcRenderer.invoke(IPC.ATTENTION_GET_SUMMARY),
   },
-  // The Browser (2026-10-13): computer's own window only (capabilities.assistantBrowser); pictures arrive only for a
-  // conversation this window asked to watch. Helpers browserInvoke/browserListen sit above exposeInMainWorld.
+  // Computer's own window only; frames arrive only for a watched conversation.
   browser: {
     ...shared.browser,
     ackFrame: (sessionId: string) => ipcRenderer.send(IPC.BROWSER_FRAME_ACK, { sessionId }),
@@ -1217,11 +1022,10 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener(IPC.TTS_CHUNK, listener);
     },
   },
-  // GPU / performance preference — read and write the preferPowerSaving flag.
-  // multiGpuDetected: false in the response means the UI section stays hidden.
+  // multiGpuDetected false hides the UI section.
   performance: {
     ...shared.performance,
-    // Drawing without the graphics chip? (main/drawing-status.ts; the Reduce visual effects offer.)
+    // Drawing without the GPU? (main/drawing-status.ts)
     drawing: (opts?: { claim?: boolean }): Promise<{ withoutGpu: boolean; claimed?: boolean }> =>
       ipcRenderer.invoke(IPC.PERFORMANCE_DRAWING, opts ?? {}),
     onDrawingChanged: (cb: (state: { withoutGpu: boolean }) => void) => {
@@ -1230,68 +1034,41 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener(IPC.PERFORMANCE_DRAWING_CHANGED, listener);
     },
   },
-  // WHY: named 'app:restart' (not 'performance:restart') so any future
-  // restart-required setting can reuse this single generic channel.
   app: shared.app,
-  // Native first-party harness: enabled by default; YOUCODED_NATIVE=0 is the kill switch.
+  // YOUCODED_NATIVE=0 is the kill switch.
   native: {
     ...shared.native,
     supported: process.env.YOUCODED_NATIVE !== '0',
-    // M1: invoke — matches the handle signature, returns {status,reason}
     send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => ipcRenderer.invoke(IPC.NATIVE_SEND, { sessionId, text, attachments, sendId }),
-    // Fire-and-forget: match ipcMain.on handler that destructures { sessionId }.
     interrupt: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_INTERRUPT, { sessionId }),
-    // Fire-and-forget like interrupt: the stalled card needs no answer — either
-    // the step re-runs (the card clears itself) or nothing was parked (the card
-    // is already gone).
     retry: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_RETRY, { sessionId }),
     continueTurn: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_CONTINUE_TURN, { sessionId }),
-    // Pushed once per session from nativeHost's 'session-context' listener in
-    // ipc-handlers.ts. Returns the unsubscribe fn, same as shellEvent above.
     onSessionContext: (cb: (e: { sessionId: string; context: unknown }) => void) => {
       const handler = (_e: IpcRendererEvent, event: { sessionId: string; context: unknown }) => cb(event);
       ipcRenderer.on(IPC.NATIVE_SESSION_CONTEXT, handler);
       return () => ipcRenderer.removeListener(IPC.NATIVE_SESSION_CONTEXT, handler);
     },
-    // Per-session bound-model residency push (unloaded/loading/loaded/sleeping)
-    // → ChatView's model-unloaded banner + loading indicator (2026-07-14).
+    // The bound model's residency (unloaded/loading/loaded/sleeping).
     onModelState: (cb: (s: unknown) => void) => {
       const listener = (_e: unknown, s: unknown) => cb(s);
       ipcRenderer.on(IPC.NATIVE_MODEL_STATE, listener);
       return () => ipcRenderer.removeListener(IPC.NATIVE_MODEL_STATE, listener);
     },
-    // Push: a session's permission mode was seeded or changed (any window,
-    // any phone). The chip always takes this value — see the App.tsx listener.
+    // Mode seeded or changed anywhere; the chip always takes it.
     onPermissionMode: (cb: (e: { sessionId: string; mode: string }) => void) => {
       const listener = (_e: unknown, e: { sessionId: string; mode: string }) => cb(e);
       ipcRenderer.on(IPC.NATIVE_PERMISSION_MODE, listener);
       return () => ipcRenderer.removeListener(IPC.NATIVE_PERMISSION_MODE, listener);
     },
   },
-  // Provider registry — CRUD + connection test + model catalog for native
-  // runtime model providers. All request-response; positional args match the
-  // ipcMain.handle signatures in ipc-handlers.ts.
   providers: {
     ...shared.providers,
-    // `key`: an optional CANDIDATE key checked instead of the saved one, so the
-    // Connect dialog can refuse a bad key before it replaces a working one.
+    // `key`: a candidate checked before it replaces the saved one.
     test: (id: string, key?: string) => ipcRenderer.invoke(IPC.PROVIDER_TEST, { id, key }),
     refreshAgyUsage: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_REFRESH_USAGE),
   },
-  // Sign in with ChatGPT (backend design 2026-09-05 §5, §6). The account state
-  // machine the Settings card and the first-run wizard read, and its three verbs.
-  // `supported` mirrors native.supported above: YOUCODED_CHATGPT=0 is the kill
-  // switch, and the renderer gates the card on `=== true` (workbench and
-  // remote-shim set it explicitly for that reason — review R1-9).
-  //
-  // WHY the invokes go through unwrapInvokeError: signIn() THROWS the two
-  // sentences the card must show verbatim ("Port 1455 is already in use…", the
-  // keychain one). Electron's ipcRenderer.invoke rewraps a handler's throw as
-  // "Error invoking remote method 'chatgpt:sign-in': Error: <sentence>", and
-  // the card prints e.message as-is — so without this the user would read the
-  // transport's prefix in front of the sentence. No other namespace in this
-  // file needed it: the provider handlers' throws reach a section that shows
-  // them the same prefixed way (ProvidersSection.tsx, a pre-existing wart).
+  // YOUCODED_CHATGPT=0 is the kill switch; the renderer requires `supported === true`.
+  // unwrapInvokeError: signIn() throws sentences the card prints as-is, without Electron's prefix.
   chatgpt: {
     supported: process.env.YOUCODED_CHATGPT !== '0',
     status: (): Promise<ChatGptAccountStatus> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_STATUS)),
@@ -1299,67 +1076,38 @@ contextBridge.exposeInMainWorld('claude', {
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_SIGN_OUT)),
   },
-  // Sign in with OpenRouter (connection-trust §3.5). Same shape and the same
-  // unwrapInvokeError reason as `chatgpt` above: signIn() can THROW a sentence
-  // the card shows as-is. `supported` follows the native runtime, which owns
-  // the OpenRouter provider; the key never crosses to the renderer.
+  // Like `chatgpt`; follows the native runtime. The key never crosses to the renderer.
   openrouter: {
     supported: process.env.YOUCODED_NATIVE !== '0',
     status: () => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_SIGN_IN_STATUS)),
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_CANCEL_SIGN_IN)),
   },
-  // Antigravity's own Google sign-in (main/agy/account.ts). Its verbs can THROW a sentence for the card, hence unwrapInvokeError.
-  // `refresh: true` asks Antigravity again (it may have been signed in or out outside the app).
+  // Antigravity's Google sign-in (main/agy/account.ts). `refresh: true` asks again: it can change outside the app.
   antigravity: {
     ...shared.antigravity,
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_OUT)),
   },
-  // Claude Code's own sign-in, read live from `claude auth status` (2026-09-09).
-  // No sign-out verb on purpose: Claude Code owns its login and the app cannot clear it. Sign-in
-  // exists since card #236: signIn/cancelSignIn rerun the first-launch `claude auth login`.
-  // `refresh: true` drops main's 60s cache first; the Cloud providers page
-  // passes it so opening Settings always shows today's answer.
+  // `claude auth status`. No sign-out: Claude Code owns its login. `refresh: true` skips main's cache.
   claudeCode: {
     ...shared.claudeCode,
-    // Card #236: sign in again. signIn() can THROW a sentence written for the screen, so it
-    // goes through unwrapInvokeError like the other providers' sign-ins.
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_CANCEL_SIGN_IN)),
   },
-  // Card #236: the app's own connection check (never rejects; offline = both probes failed).
   network: shared.network,
-  // WebSearch providers: keyed Tavily/Exa upgrades. list = the
-  // fixed backend rows (hasKey flags); set/remove-key manage the encrypted key;
-  // test = never-throws connectivity check. Positional args match ipc-handlers.
   search: shared.search,
-  // Remembered "Always allow" rules (Settings → Permissions, M5 2a). Keyed by
-  // PROJECT SLUG, not cwd — the cwd is not recoverable from the lossy slug, so
-  // the renderer sends back the slug it was handed. remove/removeProject resolve
-  // false when nothing matched, i.e. the on-screen list had gone stale.
-  // Positional args match ipc-handlers, same as search:* above.
-  // First bytes of a file the user attached, for the composer's preview cards.
-  // Positional args like every other namespace here; main clamps maxBytes to
-  // READ_HEAD_MAX_BYTES (shared/read-head.ts) and refuses sensitive paths.
+  // Security: main clamps maxBytes (shared/read-head.ts) and refuses sensitive paths.
   fs: shared.fs,
-  // Games arcade scores. Positional args like every other namespace
-  // here. Scores cross as raw NUMBERS — how a game WORDS its score ("31 pipes")
-  // comes from game-registry.ts in the renderer, so adding a game never touches
-  // this file, main, or the Worker.
+  // Scores are raw numbers; wording lives in game-registry.ts.
   arcade: shared.arcade,
+  // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
-  // Specialists 1c — roster + tier reads/writes + card actions.
-  // Positional args, matching every other request-response namespace above
-  // (permissions, search, providers) — the remote-shim equivalent below takes
-  // an object payload instead, same split as those.
   specialists: {
     ...shared.specialists,
     list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => ipcRenderer.invoke('specialists:list', opts),
   },
-  // Local llama.cpp engine (Plan B). Progress/status pushes return an
-  // unsubscribe, matching every other on* subscription in this file.
   engine: {
     ...shared.engine,
     onInstallProgress: (cb: (p: unknown) => void) => {
@@ -1373,9 +1121,6 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener(IPC.ENGINE_STATUS_CHANGED, listener);
     },
   },
-  // Model manager (Plan C) — curated catalog, HF search, downloads, endpoint
-  // detectors, engine backend switch. Download progress pushes return an
-  // unsubscribe, matching engine.onInstallProgress above.
   models: {
     ...shared.models,
     onDownloadProgress: (cb: (p: unknown) => void) => {
@@ -1384,16 +1129,8 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener(IPC.MODELS_DOWNLOAD_PROGRESS, listener);
     },
   },
-  // System namespace — platform integrations like hardware back button.
-  // Desktop no-op stub: notifyStackState / onBack are only meaningful on
-  // Android, where MainActivity uses them to enable/disable
-  // OnBackPressedCallback and broadcast back-press events. Exposed here for
-  // shape parity with remote-shim.ts (PITFALLS.md → Cross-Platform parity).
-  // Voice typing. `sendAudio` and `micAccess` are DESKTOP ONLY on purpose: on a
-  // phone the operating system's own recogniser owns the microphone, and the
-  // Activity's permission launcher owns the permission question — so the shared
-  // renderer tests `typeof bridge.sendAudio === 'function'` instead of assuming.
-  // WHY: vocabulary editing has no microphone side effects and stays local.
+  // `voice.sendAudio` and `micAccess` are DESKTOP ONLY (a phone's OS owns the microphone); the renderer
+  // checks they exist.
   voiceVocabulary: {
     get: (): Promise<string[]> => ipcRenderer.invoke(IPC.VOICE_VOCABULARY_GET),
     save: (phrases: string[]): Promise<void> => ipcRenderer.invoke(IPC.VOICE_VOCABULARY_SAVE, { phrases }),
@@ -1405,10 +1142,7 @@ contextBridge.exposeInMainWorld('claude', {
     stop: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_STOP),
     cancel: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_CANCEL),
     micAccess: (): Promise<unknown> => ipcRenderer.invoke(IPC.VOICE_MIC_ACCESS),
-    // One 100 ms slice of microphone audio plus the loudness the audio worklet
-    // already measured for it. The loudness travels with the audio because the
-    // main process owns the two-second silence stop and must not re-measure
-    // what the worklet already knows.
+    // Audio slice plus the worklet's loudness: main owns the silence stop and does not re-measure.
     sendAudio: (chunk: ArrayBuffer, rms: number) => ipcRenderer.send(IPC.VOICE_AUDIO, { chunk, rms }),
     onEvent: (cb: (e: unknown) => void) => {
       const listener = (_e: unknown, payload: unknown) => cb(payload);
@@ -1416,13 +1150,11 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener(IPC.VOICE_EVENT, listener);
     },
   },
+  // Hardware back button is Android only; no-ops for shape parity.
   system: {
     notifyStackState: (_empty: boolean) => {
-      // No-op on desktop. Electron has no hardware back button.
     },
     onBack: (_cb: () => void) => {
-      // No-op on desktop. Returns an empty unsubscribe function so callers
-      // can call it unconditionally without platform branching.
       return () => {};
     },
   },
@@ -1430,15 +1162,10 @@ contextBridge.exposeInMainWorld('claude', {
     ...shared.artifacts,
     listProjectsIndex: (opts?: { withCounts?: boolean }) =>
       ipcRenderer.invoke('artifacts:list-projects-index', opts),
-    // Read a file as base64 — binary viewers (xlsx/docx/pdf/image) decode this
-    // to bytes (renderer can't fetch a file:// URL from the http/app origin).
-    // `{ raw: true }`: the bytes themselves (a Uint8Array), not base64 — no encode in main, no decode loop here.
+    // For binary viewers: base64, or a Uint8Array with `{ raw: true }`.
     readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
       ipcRenderer.invoke('artifacts:read-binary', opts?.raw === true ? { absolutePath, raw: true } : { absolutePath }),
-    // Save a copy to THIS device — a remote-access channel (batch 3). The
-    // desktop answers { ok:false, code:'not-remote' }: a file on this computer
-    // is opened or revealed, never downloaded to itself. Declared so the shared
-    // renderer has one shape on both transports.
+    // Remote only; the desktop answers 'not-remote'.
     download: (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) =>
       ipcRenderer.invoke('artifacts:download', { absolutePath, ...opts }),
     onChanged: (cb: (event: any) => void) => {
@@ -1447,7 +1174,7 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener('artifacts:changed', handler);
     },
   },
-  // YouCoded Pages: library, pins, document + data, change push. Shape: shared/pages-types.ts PagesBridge.
+  // Shape: shared/pages-types.ts PagesBridge.
   pages: {
     list: () => ipcRenderer.invoke(IPC.PAGES_LIST),
     get: (id: string) => ipcRenderer.invoke(IPC.PAGES_GET, { id }),
@@ -1458,9 +1185,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.PAGES_CHANGED, handler);
       return () => ipcRenderer.removeListener(IPC.PAGES_CHANGED, handler);
     },
-    // Phase 2. `keys` carries a pasted key per key-connection id, or 'saved' to
-    // reuse the one already kept; main is the side that decides, so a pasted
-    // key from a phone is refused there rather than here.
+    // `keys`: a pasted key per connection, or 'saved'. Security: main decides what is accepted.
     approve: (id: string, keys: Record<string, string>, addresses?: Record<string, string>) => ipcRenderer.invoke(IPC.PAGES_APPROVE, { id, keys, addresses }),
     removeConnection: (id: string, connectionId: string) => ipcRenderer.invoke(IPC.PAGES_REMOVE_CONNECTION, { id, connectionId }),
     refresh: (id: string) => ipcRenderer.invoke(IPC.PAGES_REFRESH, { id }),
@@ -1468,26 +1193,19 @@ contextBridge.exposeInMainWorld('claude', {
     // Both parts: a key is identified by service AND address.
     deleteSavedKey: (service: string, address: string) => ipcRenderer.invoke(IPC.PAGES_DELETE_SAVED_KEY, { service, address }),
     fetch: (id: string, req: unknown) => ipcRenderer.invoke(IPC.PAGES_FETCH, { id, request: req }), plaid: (id: string, req: unknown) => ipcRenderer.invoke(IPC.PAGES_PLAID, { id, request: req }),
-    // Programs a page runs from its own folder (spec 2026-10-16). Main checks the page's approved `program` line AND the file's hash.
+    // Security: main checks the page's approved `program` line AND the file's hash.
     runProgram: (id: string, file: string, input: string) => ipcRenderer.invoke(IPC.PAGES_RUN_PROGRAM, { id, file, input }),
     stopPrograms: (id: string) => ipcRenderer.invoke(IPC.PAGES_STOP_PROGRAMS, { id }),
-    // Live sockets + camera video a page holds through main: ONE object each, main knows the calling window itself.
+    // Sockets and video held through main; main identifies the calling window itself.
     socketOpen: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_SOCKET_OPEN, req), socketSend: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_SOCKET_SEND, req),
     socketClose: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_SOCKET_CLOSE, req), socketPing: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_SOCKET_PING, req),
     videoStart: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_START, req), videoStop: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_STOP, req), videoPing: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_PING, req),
     onSocketEvent: (cb: (e: unknown) => void) => { const h = (_e: unknown, ev: unknown) => cb(ev); ipcRenderer.on(IPC.PAGES_SOCKET_EVENT, h); return () => ipcRenderer.removeListener(IPC.PAGES_SOCKET_EVENT, h); },
   },
-  // Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-
-  // build-design.md §1.6). Every call sends ONE object argument (never positional args) so main's
-  // handler can destructure `{path, ...}` uniformly — reply/resolve/reopen/
-  // move all carry `path`, containment-checked identically to add's own
-  // (review 3, F1): the sidecar holding a comment id can only be found by
-  // knowing the file.
+  // Every call carries `path`, which main containment-checks.
   docComments: {
     ...shared.docComments,
-    // `projectRoot` (F3, T5 review): identifies WHICH project's copy of a
-    // possibly-shared relative path changed — see doc-comments-store.ts's
-    // (renderer) `keyFor`.
+    // `projectRoot` says which project's copy of a relative path changed.
     onChanged: (cb: (evt: { path: string; projectRoot?: string }) => void) => {
       const handler = (_e: any, evt: { path: string; projectRoot?: string }) => cb(evt);
       ipcRenderer.on('docComments:changed', handler);
@@ -1502,7 +1220,7 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener('git:changed', handler);
     },
   },
-  // Office (§3a): editor requests reach main only via invoke (main re-checks). Shape: shared/office-types.ts; handlers: main/office/office-ipc.ts, main/unsaved-quit.ts.
+  // Editor requests reach main only via invoke (main re-checks). Shape: shared/office-types.ts.
   office: {
     ...shared.office,
     // After a restore, the editor holding the token reopens its file (EditorFrame).
@@ -1520,12 +1238,7 @@ contextBridge.exposeInMainWorld('claude', {
     commentsAnswer: (id: string, result: unknown, token: string) => ipcRenderer.send(IPC.OFFICE_COMMENTS_ANSWER, { id, result, token }),
     commentsChanged: (token: string) => ipcRenderer.send(IPC.OFFICE_COMMENTS_CHANGED, { token }),
   },
-  // Project View IPC — sibling to artifacts. Backs the project overlay's
-  // conversations / repo / context tabs.
   project: shared.project,
-  // Session references: turn the short ids a chatsearch result printed back
-  // into conversations, and read one page of one for the preview pane.
   chatsearch: shared.chatsearch,
-  // WHY `satisfies`: compile-time only (erased from the built preload, so the sandbox sees no
-  // import); keeps `session`, `on` and favorites in step with remote-shim.ts (shared/backend-contract.ts).
+  // `satisfies` (erased at build) keeps this shape in step with remote-shim.ts.
 } satisfies PreloadBridge);

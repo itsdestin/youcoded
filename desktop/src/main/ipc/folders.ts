@@ -1,9 +1,7 @@
 // folders.ts — the new-session folder picker's five channels, one body for both doors.
 //
-// WHY (2026-09-30 one-core R3-1): the operations already lived in folders-service.ts (shared
-// since 2026-09-11); what was still written twice was the wiring. The remote copy wrapped each
-// call in a try/catch that answered a soft fallback, while the desktop lets a throw reject.
-// `remoteOnError` keeps both exactly: a phone still gets the answer it always got.
+// The operations live in folders-service.ts. A phone gets a soft fallback on error (`remoteOnError`);
+// the desktop lets a throw reject.
 import os from 'os';
 import { IPC } from '../../shared/backend-contract';
 import { listPickerFolders, addFolder, removeFolder, renameFolder, setFolderDescription } from '../folders-service';

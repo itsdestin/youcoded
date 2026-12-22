@@ -1,15 +1,5 @@
-// appearance.ts — themes and appearance: theme:list / read-file / write-file, appearance:get / set, the favourite
-// themes, and the live theme relay (appearance:broadcast), one body for both doors.
-//
-// WHY (2026-10-01 one-core R3-8): these were an ipcMain handler in ipc-handlers.ts / main.ts for the computer's windows
-// and a `case` in remote-server.ts for a phone. What differed between the copies, and what the entries now do:
-//   - theme:read-file: the computer's copy REJECTED on a bad or missing theme; the phone's answered `{ ok:false, error }`.
-//     The entry throws, and declares the phone's soft answer (`remoteOnError`) so a phone still gets the same two sentences.
-//   - theme:write-file and appearance:favorite-theme were the computer's alone: the phone door refuses them from the table
-//     with the same "not available over remote access" answer the old default gave.
-//   - appearance:get / appearance:set: the computer read and wrote the file with blocking calls; one async body now.
-//   - appearance:broadcast: a window's change goes to every OTHER window and every phone; a phone's change goes to every
-//     OTHER phone (held for a phone still catching up) and every window. The two audiences are exactly as before.
+// Themes and appearance: theme files, the appearance file, favourite themes and the live theme relay, one body for
+// both doors.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -33,15 +23,8 @@ interface ThemeFavorites { getThemeFavorites(): string[]; setThemeFavorite(slug:
 let favorites: ThemeFavorites | null = null;
 export function bindAppearance(store: ThemeFavorites): void { favorites = store; }
 
-// WHY (final review F1): the YouCoded default theme is for NEW installs only. Which kind this install is
-// must be decided from what existed BEFORE this run — main.ts calls this right after its first-run check
-// and before the first window exists — and written once into the appearance file, so a later launch (when
-// the wizard has finished and the install looks "existing") cannot change the answer. appearance:get and
-// appearance:set wait for it, so no screen reads the file before the answer is in it and no write races it.
-// WHY: appearance:set is fired without waiting, so two saves can overlap. Each save reads the file, merges, and
-// writes; run side by side they both read the OLD file and the later write erased the earlier change. The whole
-// read-merge-write now runs one at a time (this queue), and the write is temp-file-and-rename so a reader never
-// sees a half-written file (which used to look like "no settings" and wipe everything on the next save).
+// Saves overlap (callers do not wait), so every read-merge-write of the appearance file goes through this
+// queue and writes atomically; a half-written file reads as "no settings" and gets wiped.
 let appearanceQueue: Promise<unknown> = Promise.resolve();
 function updateAppearanceFile<T>(job: () => Promise<T>): Promise<T> {
   const next = appearanceQueue.then(job, job);
@@ -51,6 +34,8 @@ function updateAppearanceFile<T>(job: () => Promise<T>): Promise<T> {
 }
 
 let themeDefaultSettled: Promise<void> = Promise.resolve();
+// The default theme is for NEW installs only: decided from what existed BEFORE this run (main.ts calls this
+// before the first window) and written once. appearance:get/set wait for it.
 export function settleThemeDefault(isNewInstall: boolean, file = appearancePrefPath()): Promise<void> {
   themeDefaultSettled = updateAppearanceFile(async () => {
     let existing: Record<string, unknown>;
@@ -67,9 +52,7 @@ export function settleThemeDefault(isNewInstall: boolean, file = appearancePrefP
 export const appearanceChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.THEME_LIST, kind: 'handle', handler: () => listUserThemes() }),
 
-  // Reading a theme file is bridged for a phone and nothing else under `theme:` is: the phone already learns which theme
-  // the computer is on (appearance:get hands it the slug), and could not find out what that slug means. Read-only, with
-  // the two guards the computer always had: a plain slug, and a resolved path still inside the themes folder.
+  // Open to phones (they learn the slug from appearance:get). Read-only; guards: plain slug, path inside the themes folder.
   defineChannel({
     name: IPC.THEME_READ_FILE, kind: 'handle',
     // Not installed on this computer: the phone keeps the theme it has rather than being handed a fallback it did not choose.
@@ -134,10 +117,8 @@ export const appearanceChannels: MainChannelDef[] = [
     },
   }),
 
-  // A theme or display change made in one place reaches every other: a window tells its peer windows (and, since a phone
-  // read the theme once at page load and kept it, the phones); a phone tells the other phones and the windows
-  // (Destin, 2026-09-11: "dev is on meadow mist and remote chose golden daybreak"). ThemeProvider applies a received change
-  // without re-broadcasting, so nothing loops. Fire-and-forget on both doors.
+  // A change in one window or phone reaches all the others. ThemeProvider applies a received change
+  // without re-broadcasting, so nothing loops.
   defineChannel({
     name: IPC.APPEARANCE_BROADCAST, kind: 'on',
     handler: (prefs, ctx) => {
@@ -147,8 +128,7 @@ export const appearanceChannels: MainChannelDef[] = [
         ctx.remote.relayToOthers({ type: IPC.APPEARANCE_SYNC, payload: prefs }, { queueWhileRestoring: true });
         return;
       }
-      // WHY BrowserWindow is the delivery authority here: buddy floaters do not own sessions, so filtering through
-      // session-peer registry entries could leave their independent ThemeProvider on its launch theme.
+      // All BrowserWindows, not the session-peer registry: buddy floaters own no sessions but need the theme.
       for (const win of BrowserWindow.getAllWindows()) {
         if (win.isDestroyed() || win.webContents.id === ctx.sender?.id) continue;
         win.webContents.send(IPC.APPEARANCE_SYNC, prefs);

@@ -1,12 +1,8 @@
 import fs from 'node:fs';
 
 /**
- * Open a file for reading, or null when the path is not a regular file. A missing file still throws ENOENT.
- * WHY it exists: a link in a reply can name any path. `/dev/zero` never ends (reading it filled the app's memory) and a named pipe nobody
- * writes to never answers, so neither may be opened, or read, as a file.
- * WHY checked twice: by name first, because only opening some devices already does something; then on the opened handle, because the name
- * may have been given to something else in between. O_NONBLOCK keeps that open from waiting on a pipe. (Both flags are absent on Windows.)
- * `path` must already be resolved: a link put in its place after the caller's checks is refused, not followed.
+ * Null unless a regular file (a device or pipe never ends or never answers). ENOENT still throws. `path` must
+ * already be resolved. Checked by name (opening some devices acts) and again on the handle.
  */
 export async function openRegularFile(path: string): Promise<{ fh: fs.promises.FileHandle; st: fs.Stats } | null> {
   if (!(await fs.promises.stat(path)).isFile()) return null;
@@ -23,10 +19,7 @@ export async function openRegularFile(path: string): Promise<{ fh: fs.promises.F
   return null;
 }
 
-/**
- * The first `limit` bytes, and whether there was more. WHY not `readFile` after a size check: a file can grow after it was measured, and
- * some report size 0 whatever they hold.
- */
+/** Not `readFile` after a size check: a file can grow, and some report size 0. */
 export async function readUpTo(fh: fs.promises.FileHandle, limit: number, expected = 0): Promise<{ bytes: Buffer; more: boolean }> {
   // One byte past the limit is what tells "exactly the limit" from "more".
   let buf = Buffer.allocUnsafe(Math.min(limit, Math.max(expected, 64 * 1024)) + 1);

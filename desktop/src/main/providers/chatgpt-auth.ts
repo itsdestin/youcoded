@@ -1,38 +1,11 @@
 /**
- * Sign in with ChatGPT — the account (main process).
+ * Sign in with ChatGPT (main process): sign-in state, the browser round, the encrypted token pair and its
+ * renewal, usage and model caches, and the credential-bearing `fetch`. Pure parts: chatgpt-oauth.ts.
  *
- * WHY THIS MODULE EXISTS
- * ----------------------
- * One object owns everything about the signed-in ChatGPT account: the state
- * machine the Settings card and the first-run wizard read, the browser round
- * trip that signs the user in, the encrypted token pair and its renewal, the
- * plan-usage and model-list caches, and the `fetch` that puts the credential
- * on every request the model layer sends. `chatgpt-oauth.ts` holds the pure
- * maths and parsers; this file is the part with state, a port, a timer and a
- * keychain — every one of those injected so the tests drive it with no
- * network, no browser and no real 1455.
+ * On disk, all in userData (never ~/.youcoded, which syncs and could not be decrypted elsewhere):
+ * tokens in native-secrets.json, account row in chatgpt-account.json (written only by `mutate()`).
  *
- * Design: docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md
- * (workspace repo) §2 data on disk, §3 the state machine, §4.1/4.3–4.6 the
- * request path. Tests: tests/chatgpt-auth.test.ts (every clause of §8's row).
- *
- * WHAT IS ON DISK (all in Electron's userData — never in ~/.youcoded, which
- * syncs across devices and could not decrypt the blob elsewhere anyway)
- *   native-secrets.json   one ref → safeStorage-encrypted JSON
- *                         { access_token, refresh_token, id_token, expires_at }
- *   chatgpt-account.json  { v, secretRef, accountId, email, plan, blocked?,
- *                           usage?, models? } — read-modified-written ONLY by
- *                         `mutate()` below, under the same lock cas-write uses
- *
- * TOKEN HYGIENE (load-bearing, same rule as github-auth.ts)
- * ---------------------------------------------------------
- * A token exists in this file only to be (a) decrypted from the store, (b) put
- * in an `authorization` header or a refresh body, or (c) encrypted back into
- * the store. It is never logged, never interpolated into an Error, never
- * written to any other file. Every catch below rethrows the original error or
- * a sentence built from a status code / OpenAI's own description — never from
- * a token. Grep this file for `access_token` / `refresh_token` before changing
- * an error or log line.
+ * TOKEN HYGIENE: a token is never logged, put in an Error, or written anywhere but the store.
  */
 
 import { callbackPage } from './callback-page';
@@ -89,41 +62,31 @@ import {
 // ---------------------------------------------------------------------------
 
 export const CHATGPT_ACCOUNT_FILE = 'chatgpt-account.json';
-/** Official route only: this install's registration with OpenAI — a stable
- *  host id, plus the client id and callback port the first sign-in was issued.
- *  Kept APART from the account file because it outlives a sign-out: reusing it
- *  means each sign-in does not add another "YouCoded" entry to the user's
- *  ChatGPT settings. Holds no secret. */
+/** Official route: host id, client id and callback port. Apart from the account file so it survives sign-out
+ *  and a new sign-in does not add another "YouCoded" entry at OpenAI. No secret. */
 export const CHATGPT_REGISTRATION_FILE = 'chatgpt-registration.json';
-/** Fixed by the redirect URI registered for the Codex client id (§3). The
- *  official route picks a free port instead, then keeps it with its registration. */
+/** Fixed by the redirect URI registered for the Codex client id; the official route picks a free port. */
 export const CHATGPT_CALLBACK_PORT = 1455;
 export const CHATGPT_CALLBACK_HOST = '127.0.0.1';
 export const CHATGPT_CALLBACK_PATH = '/auth/callback';
 
-/** The card's default (it has Cancel); the wizard passes 5 minutes (§9.1). */
+/** The card's default (it has Cancel); the wizard passes 5 minutes. */
 export const DEFAULT_SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
-/** How long the timed-out listener keeps answering its fixed page (§3). */
+/** How long the timed-out listener keeps answering its fixed page. */
 export const LINGER_MS = 60 * 1000;
-/** Renew the access token when fewer than this remain (§3 accessToken). */
+/** Renew the access token when fewer than this remain. */
 export const REFRESH_MARGIN_MS = 5 * 60 * 1000;
-/** The usage poll (§4.4): every five minutes while signed in … */
+/** Usage poll interval … */
 export const USAGE_POLL_MS = 5 * 60 * 1000;
 /** … and at most once a minute when replies keep arriving. */
 export const USAGE_DEBOUNCE_MS = 60 * 1000;
-/** The model list is refreshed at most hourly (§4.3) … */
+/** The model list is refreshed at most hourly … */
 export const MODELS_MAX_AGE_MS = 60 * 60 * 1000;
-/** … and a FAILED refresh is not retried for five minutes, so a dead network
- *  does not turn every `models()` call into another attempt. */
+/** … and a FAILED refresh is not retried for five minutes (dead network). */
 export const MODELS_RETRY_MS = 5 * 60 * 1000;
-/** Bumped whenever a saved model row gains a field the app relies on. A list saved under an
- *  older number counts as stale at once.
- *  WHY: rows saved before the thinking levels existed carry no `reasoning`, so for up to an
- *  hour after an update every ChatGPT chat hid its Effort row (seen in the dev copy, 2026-12-19). */
+/** Bump when a saved model row gains a field the app relies on: older lists count as stale at once. */
 export const MODELS_FORMAT = 2;
-/** Hard cap on the code exchange and the token refresh: without it a stalled
- *  TLS connection would leave the card on "waiting" until the round's own
- *  timer, and a stalled refresh would hang a turn with no message at all. */
+/** Caps the code exchange and refresh, so a stalled connection cannot hang the card or a turn. */
 const TOKEN_REQUEST_TIMEOUT_MS = 30 * 1000;
 /** Mirrors SecretsStore.mutate: five attempts of up to ~3 s each. */
 const LOCK_MAX_RETRIES = 5;
@@ -135,9 +98,7 @@ export const CHATGPT_KEYCHAIN_UNAVAILABLE_MESSAGE = SECRET_STORAGE_UNAVAILABLE_M
 export const CHATGPT_LOCK_HELD_MESSAGE =
   "Could not update the ChatGPT sign-in — another YouCoded process is holding the account file's lock. Try again in a moment.";
 
-/** The three fixed pages the browser tab can land on. Fixed text on purpose:
- *  the callback's query string is attacker-influenced (any local page can
- *  open http://localhost:1455/...), so nothing from it is ever echoed. */
+/** Fixed text: the callback's query string is attacker-influenced, so nothing from it is echoed. */
 export const CALLBACK_PAGE_DONE = 'You can close this tab and return to YouCoded.';
 export const CALLBACK_PAGE_FAILED = 'Sign-in did not complete. You can close this tab and try again in YouCoded.';
 export const CALLBACK_PAGE_TIMED_OUT = 'This sign-in timed out — go back to YouCoded and try again.';
@@ -146,9 +107,7 @@ export const CALLBACK_PAGE_TIMED_OUT = 'This sign-in timed out — go back to Yo
 // Shapes
 // ---------------------------------------------------------------------------
 
-/** chatgpt-account.json (§2). `plan` is OpenAI's own string, overwritten by
- *  every usage poll that reports one. `usage` and `models` are caches so the
- *  card, the chips and the picker draw instantly on launch and offline. */
+/** chatgpt-account.json. `usage` and `models` are caches for instant and offline drawing. */
 export interface ChatGptAccountFile {
   v: 1;
   secretRef: string;
@@ -158,16 +117,10 @@ export interface ChatGptAccountFile {
   blocked?: { reason: string; at: string };
   usage?: ChatGptUsage & { at: string };
   models?: { rows: CatalogModel[]; at: string; format?: number };
-  // Cache stage 4: durable identity for OpenAI continuation state, minted
-  // fresh whenever a sign-in round writes a NEW account row. Unlike
-  // `generation` below (in-memory, restarts at 0 every process) this survives
-  // closing and reopening the app, which is what makes a persisted
-  // continuation manifest possible to match up against the live account.
-  // Optional so a row written before this field existed still parses.
+  // Durable identity for OpenAI continuation state, new on every sign-in (`generation` restarts per
+  // process). Optional: older rows lack it.
   credentialEpoch?: string;
-  /** Which route these tokens belong to. Absent = 'codex' (every row written
-   *  before the official route existed). A row on the other route than the
-   *  app is using reads as "sign in again" and is never sent anywhere. */
+  /** Route these tokens belong to; absent = 'codex'. A row on the other route is never sent anywhere. */
   route?: ChatGptRoute;
   /** Official route: the client id OpenAI issued this sign-in. Refresh and
    *  revocation must name it. */
@@ -203,9 +156,7 @@ export interface CallbackServerLike {
   address(): { port: number } | string | null;
 }
 
-/** Binds a listener; resolves once it is listening, rejects with the bind
- *  error (`code: 'EADDRINUSE'` when the port is taken). Injected so a test
- *  can bind an ephemeral port instead of the real 1455. */
+/** Binds a listener; rejects with the bind error. Injected so tests can use an ephemeral port. */
 export type ListenFn = (port: number, host: string, handler: CallbackHandler) => Promise<CallbackServerLike>;
 
 export interface TimerHandle { unref?: () => unknown }
@@ -221,19 +172,14 @@ export type LogFn = (level: 'info' | 'warn' | 'error', message: string, meta?: R
 export interface ChatGptAuthDeps {
   userDataDir: string;
   secrets: SecretsStore;
-  /** Sent as `client_version` on the models manifest (Phase 0, P0-3). */
+  /** Sent as `client_version` on the models manifest. */
   appVersion: string;
   /** `shell.openExternal` in production. */
   openExternal: (url: string) => Promise<void>;
   /** Called once a sign-in finishes successfully. WHY: the phone uses it to bring YouCoded back in front of the browser. */
   onSignedIn?: () => void;
-  /** WHY this exists: the kill switch (YOUCODED_CHATGPT=0) must leave the
-   *  feature genuinely inert, and the launch-time setup check still needs this
-   *  object to READ the account file. Without a gate here the constructor would
-   *  keep polling OpenAI every five minutes with a switched-off feature — and
-   *  because that poll refreshes the token, a rejection would run clearAccount()
-   *  and DELETE the user's saved sign-in. The switch is meant to be a fast
-   *  revert, never a sign-out (review T4 F1). Defaults to on. */
+  /** False under the kill switch (YOUCODED_CHATGPT=0): no polling. A poll refreshes the token, and a rejected
+   *  refresh would DELETE the saved sign-in; the switch must never sign out. Defaults to on. */
   pollUsage?: boolean;
   /** Which way to reach the plan. Defaults to 'codex'; 'official' is the
    *  built-in-but-off replacement (YOUCODED_CHATGPT_ROUTE=official). */
@@ -251,8 +197,7 @@ export interface ChatGptAuthDeps {
 // Default (real) adapters
 // ---------------------------------------------------------------------------
 
-// WHY listenLoopback and not a bare http server: it also opens the IPv6 loopback (the address says "localhost") and
-// can be reopened after iOS suspends the app. See loopback-listener.ts. `host` is always the IPv4 loopback here.
+// listenLoopback also opens IPv6 loopback and reopens after iOS suspends the app.
 const defaultListen = (port: number, _host: string, handler: CallbackHandler, log: LogFn): Promise<CallbackServerLike> =>
   listenLoopback(port, (req, res) => handler(req, res), (message, reason) => log('error', message, { reason }));
 
@@ -281,9 +226,7 @@ function htmlPage(text: string): string {
   return callbackPage('failed', "Sign-in didn't finish", text);
 }
 
-/** Every response the listener sends closes its connection — a keep-alive
- *  socket left open by the browser would otherwise hold port 1455 into the
- *  next sign-in (§3). */
+/** Every response closes its connection, or a keep-alive socket holds port 1455 into the next sign-in. */
 function reply(res: CallbackResponse, status: number, text: string): void {
   res.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
@@ -307,9 +250,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
-/** The account file, or null for anything that is not one. A file that
- *  cannot name its secret cannot be signed in, so it reads as absent — the
- *  next callback rewrites it whole. */
+/** The account file, or null. One that cannot name its secret reads as absent. */
 function parseAccountFile(raw: string | null): ChatGptAccountFile | null {
   if (raw === null) return null;
   try {
@@ -327,8 +268,7 @@ function parseTokenBlob(raw: string | null): TokenBlob | null {
   if (raw === null) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    // A partial blob cannot safely drive refresh; report saved-data failure
-    // rather than sending an empty refresh token and calling it expired.
+    // A partial blob: report saved-data failure, do not send an empty refresh token and call it expired.
     if (!isRecord(parsed) || typeof parsed.access_token !== 'string' || !parsed.access_token
       || typeof parsed.refresh_token !== 'string' || !parsed.refresh_token
       || typeof parsed.expires_at !== 'number' || !Number.isFinite(parsed.expires_at)) return null;
@@ -343,9 +283,7 @@ function parseTokenBlob(raw: string | null): TokenBlob | null {
   }
 }
 
-/** A window survives pruning unless its reset is a real time that has
- *  passed — byte for byte the rule in renderer/state/usage-snapshot.ts's
- *  `pruneExpiredUsage`, so main and the renderer cannot disagree about a bar. */
+/** Same rule as renderer/state/usage-snapshot.ts `pruneExpiredUsage`, so the two cannot disagree. */
 function windowIsLive(w: ChatGptUsageWindow | undefined, now: number): w is ChatGptUsageWindow {
   if (!w || w.utilization == null) return false;
   const t = w.resets_at ? Date.parse(w.resets_at) : NaN;
@@ -392,11 +330,9 @@ interface SignInRound {
   /** The generation this round belongs to; the callback's write no-ops when
    *  `generation` has moved past it (cancel or sign-out during the exchange). */
   generation: number;
-  /** Set while the code exchange is on the wire: `status()` stays `waiting`
-   *  and the round timer defers to the exchange's own result (§3). */
+  /** Code exchange on the wire: status stays `waiting`, the round timer defers to it. */
   exchanging: boolean;
-  /** Set by the round timer. The same server keeps answering for LINGER_MS
-   *  with the fixed timed-out page; nothing it receives can change state. */
+  /** Set by the round timer; the server then only serves the timed-out page. */
   timedOut: boolean;
   waiters: Array<(o: SignInOutcome) => void>;
 }
@@ -419,36 +355,28 @@ export class ChatGptAuth {
   private readonly randomBytes: RandomBytesFn;
   private readonly log: LogFn;
 
-  /** In-memory mirror of chatgpt-account.json. userData is per instance, so
-   *  nothing else writes the file; `mutate()` keeps this equal to disk. */
+  /** Mirror of the account file, kept equal to disk by `mutate()`. */
   private account: ChatGptAccountFile | null;
-  /** Bumped by a NEW sign-in round, cancel and sign-out (§3). Every
-   *  asynchronous write-back captures it first and no-ops when it moved. */
+  /** Bumped by a new round, cancel and sign-out; async write-backs no-op when it moved. */
   private generation = 0;
   private round: SignInRound | null = null;
-  /** A signIn() between its first await and the bind (F1): a second call in
-   *  that window must join this one, not bind the same port and throw the
-   *  "Codex CLI" sentence at the user while discarding the live round. */
+  /** A signIn() before its bind: a second call joins it instead of hitting "port in use". */
   private starting: Promise<boolean> | null = null;
-  /** The code exchange on the wire, so dispose() can wait for it (F2). */
+  /** The code exchange on the wire, so dispose() can wait for it. */
   private exchangeInFlight: Promise<void> | null = null;
   /** The timed-out round's server while it answers its fixed page, and the
    *  timer that finally closes it. A fresh signIn() closes it before binding. */
   private lingering: { server: CallbackServerLike; timer: TimerHandle } | null = null;
   private lastOutcome: SignInOutcome | null = null;
-  /** The single in-flight refresh (§3): concurrent steps share one request. */
+  /** Single in-flight refresh, shared by concurrent steps. */
   private refreshing: Promise<TokenBlob> | null = null;
   private refreshingOwner: ReturnType<ChatGptAuth['credentialOwner']> | null = null;
-  /** Serialises `mutate()` calls in this process, so the three writers never
-   *  contend for the on-disk lock with each other — only with a crash's leftover. */
+  /** Serialises `mutate()` calls in this process. */
   private writeChain: Promise<unknown> = Promise.resolve();
-  // WHY: an async keychain set must finish before sign-out deletes its ref.
+  // An async keychain set must finish before sign-out deletes its ref.
   private credentialChain: Promise<unknown> = Promise.resolve();
   private clearing = 0;
-  /** Card #236: set when OpenAI REFUSED to renew the sign-in and the app cleared it, so the card can say
-   *  "expired" instead of "Not signed in". In memory only: nothing durable survives clearAccount() (it deletes
-   *  the account file), and after a restart the card reads plain "Not signed in" — honest, if less specific.
-   *  Cleared by the next successful sign-in and by a deliberate sign-out. */
+  /** OpenAI refused renewal and the account was cleared: the card says "expired". In memory only. */
   private expiredByRefusal = false;
 
   private credentialsMutation<T>(fn: () => Promise<T>): Promise<T> {
@@ -470,8 +398,7 @@ export class ChatGptAuth {
   private lastUsagePollAt = Number.NEGATIVE_INFINITY;
   private modelsRefresh: Promise<void> | null = null;
   private lastModelsAttemptAt = 0;
-  /** False under the kill switch: no background traffic, no token refresh.
-   *  Also false on the official route, which has no usage to poll. */
+  /** False under the kill switch and on the official route (nothing to poll). */
   private readonly pollUsage: boolean;
   readonly route: ChatGptRoute;
   private readonly registrationFile: string;
@@ -493,16 +420,11 @@ export class ChatGptAuth {
 
     this.route = deps.route ?? 'codex';
     this.registrationFile = path.join(deps.userDataDir, CHATGPT_REGISTRATION_FILE);
-    // WHY the route gates the poll: the official route refuses /wham/usage
-    // (measured 401), so polling it would be a refused request every minute.
+    // The official route refuses /wham/usage (401), so it is not polled.
     this.pollUsage = (deps.pollUsage ?? true) && this.route === 'codex';
 
     this.account = this.readAccountSync();
-    // §4.4: the poll starts with the process when an account is already
-    // signed in, and the first poll runs at once (through the debounce, which
-    // has nothing to wait for yet) so the bars are today's within seconds of
-    // launch rather than in five minutes. Not under the kill switch: see
-    // `pollUsage` above.
+    // Poll at once when already signed in, so the bars are current at launch.
     if (this.pollUsage && this.isSignedIn()) {
       this.startPoll();
       this.schedulePollSoon();
@@ -511,11 +433,9 @@ export class ChatGptAuth {
 
   // ----- reads --------------------------------------------------------------
 
-  /** Sync and cheap on purpose: the card polls this every second while
-   *  waiting. It never decrypts — presence of the secret is enough (§3). */
+  /** Sync and cheap: the card polls it every second. Never decrypts. */
   status(): ChatGptAccountStatus {
-    // The phase flag is checked BEFORE the file so the card never flashes
-    // "Not signed in" during the code exchange.
+    // Phase flag first, so the card does not flash "Not signed in" mid-exchange.
     if (this.round && !this.round.timedOut) return { state: 'waiting' };
     const a = this.account;
     if (!a || !this.secrets.has(a.secretRef)) return this.expiredByRefusal ? { state: 'signed-out', expired: true } : { state: 'signed-out' };
@@ -524,9 +444,7 @@ export class ChatGptAuth {
     return { state: 'signed-in', email: a.email, plan: a.plan, usage: this.usageForStatus(), route: this.route };
   }
 
-  /** WHY: tokens from one route are refused by the other's servers, so a row
-   *  from the other route is kept (switching back finds it intact) but never
-   *  used — it reads as "sign in again" until the user does. */
+  /** A row from the other route is kept but never used: it reads as "sign in again". */
   private onThisRoute(a: ChatGptAccountFile): boolean {
     return (a.route ?? 'codex') === this.route;
   }
@@ -544,10 +462,7 @@ export class ChatGptAuth {
     if (!a || !this.secrets.has(a.secretRef)) throw new Error(CHATGPT_SIGN_IN_REQUIRED_MESSAGE);
     if (!this.onThisRoute(a)) throw new Error(CHATGPT_SIGN_IN_AGAIN_MESSAGE);
     if (a.blocked) throw blockedError(a.blocked.reason);
-    // WHY 'legacy': a row written before credentialEpoch existed has none on
-    // disk; reporting a fixed sentinel (rather than undefined) keeps every
-    // caller's string-concatenation identity well-formed until the next
-    // sign-in mints a real epoch.
+    // 'legacy' sentinel for rows with no credentialEpoch, so identity strings stay well-formed.
     return { accountId: a.accountId, email: a.email, plan: a.plan, authGeneration: this.generation, credentialEpoch: a.credentialEpoch ?? 'legacy' };
   }
 
@@ -568,20 +483,15 @@ export class ChatGptAuth {
 
   // ----- the sign-in round --------------------------------------------------
 
-  /** Opens the browser and returns true as soon as it is asked to — not when
-   *  the sign-in finishes (poll `status()` or await `waitForSignIn()`).
-   *  Throws only for the two verified causes the card renders verbatim: the
-   *  keychain is unavailable, or another PROGRAM holds port 1455. */
+  /** Returns true once the browser is asked to open, not when sign-in finishes. Throws only for keychain
+   *  unavailable or port 1455 held. */
   async signIn(opts?: { timeoutMs?: number }): Promise<boolean> {
-    // Already waiting: same round, same state, same timer — just re-open the
-    // browser in case the user closed the tab (§3).
+    // Already waiting: re-open the browser for the same round.
     if (this.round && !this.round.timedOut) {
       await this.openExternal(this.round.url);
       return true;
     }
-    // A round is between its first await and its bind (a double-tap on the
-    // button): join it. The first call opens the browser; a second open here
-    // would be a second tab for the same round.
+    // A round is between its first await and bind (double-tap): join it.
     if (this.starting) return this.starting;
     const p = this.startRound(opts).finally(() => { if (this.starting === p) this.starting = null; });
     this.starting = p;
@@ -591,10 +501,8 @@ export class ChatGptAuth {
   private async startRound(opts?: { timeoutMs?: number }): Promise<boolean> {
     const generation = this.generation;
     if (this.disposed) return false;
-    // (1) Pre-flight the keychain BEFORE any browser opens: a store that
-    // throws after the exchange would waste the user's whole sign-in.
-    // The store owns platform recovery; a direct Electron probe can retain
-    // Linux's unavailable-at-startup result even after the wallet unlocks.
+    // Check the keychain BEFORE opening a browser. Ask the store: a direct Electron probe can keep Linux's
+    // "unavailable at startup" after the wallet unlocks.
     if (this.isEncryptionAvailable) {
       if (!await this.isEncryptionAvailable()) throw new Error(CHATGPT_KEYCHAIN_UNAVAILABLE_MESSAGE);
     } else {
@@ -604,12 +512,9 @@ export class ChatGptAuth {
     const { verifier, challenge } = generatePkce(this.randomBytes);
     const state = generateState(this.randomBytes);
 
-    // (2) A timed-out round's server may still be up answering its page;
-    // close it first so the EADDRINUSE sentence is only ever true of another
-    // process (§3, pinned).
+    // Close a timed-out round's server first, so EADDRINUSE only ever means another process.
     await this.closeLingering();
-    // WHY: unlocking a wallet can take time. Cancel/sign-out/quit during that
-    // wait must not open a browser or resurrect a listener when it completes.
+    // Unlocking a wallet takes time: cancel or quit meanwhile must not open a browser or listener.
     if (generation !== this.generation || this.disposed) return false;
 
     const round: SignInRound = {
@@ -619,9 +524,7 @@ export class ChatGptAuth {
     const handler: CallbackHandler = (req, res) => this.onCallback(round, req, res);
     let registration: RegistrationFile | null = null;
     if (this.route === 'official') {
-      // The official route takes any free port. A reused registration keeps
-      // the port it was issued with, in case OpenAI pins the redirect to it
-      // (unverified either way); a taken port just means registering afresh.
+      // Official route: reuse the registered port if free, else register afresh.
       registration = await this.readRegistration();
       if (generation !== this.generation || this.disposed) return false;
       if (registration.port) {
@@ -652,13 +555,12 @@ export class ChatGptAuth {
       return false;
     }
 
-    // The generation moves only once the round is real: a bind that threw
-    // must not discard a token refresh in flight for a still-signed-in account.
+    // Move the generation only once the bind succeeded, or a failed one discards an in-flight refresh.
     this.generation += 1;
     round.generation = this.generation;
     this.lastOutcome = null;
 
-    // (3) The URL, the browser, the phase flag, the timer.
+    // The URL, the browser, the phase flag, the timer.
     round.url = registration
       ? buildOfficialAuthorizeUrl({
           state, challenge, nonce: round.nonce!, redirectUri: round.redirectUri!,
@@ -699,16 +601,12 @@ export class ChatGptAuth {
     return true;
   }
 
-  /** Never contacts OpenAI (no revoke endpoint is documented). Order is
-   *  load-bearing: the SECRET goes first, then the file — an orphaned
-   *  ciphertext blob would be unreachable forever, an orphaned account row is
-   *  just re-deletable (§2, the same order ProviderRegistry.remove uses). */
+  /** Order matters: SECRET first, then the file. An orphaned account row can be re-deleted; an orphaned
+   *  secret is unreachable. */
   async signOut(): Promise<boolean> {
-    // Official route: tell OpenAI too, so "YouCoded" stops being connected in
-    // the user's ChatGPT settings. Read BEFORE the clear deletes the secret;
-    // sent after, best-effort — a failed revoke must never keep anyone signed in.
+    // Official route: revoke too. Read BEFORE the secret is deleted; best-effort, never blocks sign-out.
     const revoke = await this.revocationFor().catch(() => null);
-    this.expiredByRefusal = false; // a deliberate sign-out is not an expiry (card #236)
+    this.expiredByRefusal = false; // deliberate, not an expiry
     const cleared = this.clearAccount();
     // Observe deletion failures even while the callback listener is closing.
     void cleared.catch(() => undefined);
@@ -772,10 +670,9 @@ export class ChatGptAuth {
     await fs.promises.rename(tmp, this.registrationFile);
   }
 
-  /** The four callback branches, in the order §3 fixes, and nothing else. */
+  /** The callback branches, in this order, and nothing else. */
   private onCallback(round: SignInRound, req: CallbackRequest, res: CallbackResponse): void {
-    // The timed-out listener answers EVERY request with its fixed page; the
-    // state is already signed-out and a late callback is ignored.
+    // Timed out: every request gets the fixed page.
     if (round.timedOut) { reply(res, 200, CALLBACK_PAGE_TIMED_OUT); return; }
 
     let url: URL;
@@ -790,14 +687,12 @@ export class ChatGptAuth {
       reply(res, 404, CALLBACK_PAGE_FAILED);
       return;
     }
-    // 2. State missing or not ours → 400, no state change. A local page must
-    //    not be able to cancel a waiting sign-in without knowing `state`.
+    // 2. State missing or not ours: 400, no change, so a local page cannot cancel a waiting sign-in.
     if (url.searchParams.get('state') !== round.state || this.round !== round) {
       reply(res, 400, CALLBACK_PAGE_FAILED);
       return;
     }
-    // 3. OpenAI reported an error. Its `error_description` goes to the log
-    //    and to waitForSignIn's { error } — never into the HTML.
+    // 3. OpenAI reported an error: description goes to the log and waiter, never the HTML.
     const err = url.searchParams.get('error');
     if (err) {
       const description = url.searchParams.get('error_description') || err;
@@ -836,8 +731,7 @@ export class ChatGptAuth {
     let grantedScope: string | null = null;
     const official = this.route === 'official';
     if (official) {
-      // Saved BEFORE the one-time exchange, so a failed exchange does not make
-      // the next sign-in register yet another "YouCoded" with OpenAI.
+      // Saved BEFORE the one-time exchange, so a failure does not register another "YouCoded".
       const port = Number(new URL(round.redirectUri!).port);
       await this.saveRegistration({ clientId: round.clientId!, port }).catch((e) =>
         this.log('warn', 'could not save the ChatGPT registration', { reason: errorMessage(e) }));
@@ -889,42 +783,30 @@ export class ChatGptAuth {
       await fail(CALLBACK_PAGE_FAILED, { error: 'OpenAI signed you in but reported no ChatGPT account for this login.' });
       return;
     }
-    // The consent screen lets a user sign in WITHOUT letting YouCoded use the
-    // plan. Recording that sign-in would show "Signed in" and then fail every
-    // message, so it is refused here with what actually happened.
+      // Sign-in without the plan scope would show "Signed in" and fail every message: refuse.
     if (official && grantedScope !== null && !grantedScope.split(/\s+/).includes(CHATGPT_PLAN_USAGE_SCOPE)) {
       this.log('warn', 'sign-in did not grant plan usage; not recorded');
       await fail(CALLBACK_PAGE_FAILED, { error: "You signed in, but didn't allow YouCoded to use your ChatGPT plan. Sign in again and allow it to use ChatGPT models here." });
       return;
     }
 
-    // A re-sign-in (IPC only; the card offers Sign out instead) or a sign-in
-    // from `blocked` replaces an account that is still there. The new pair
-    // gets a FRESH ref, the file is switched to it, and only then is the old
-    // ref deleted — so a cancel that lands mid-write puts the user back where
-    // they started, not signed out, and no ciphertext is orphaned either way.
+    // Replacing an account: new secret ref, switch the file, then delete the old, so a cancel mid-write
+    // leaves the user as before.
     try {
       const saved = await this.credentialsMutation(async () => {
         if (round.generation !== this.generation) return false;
         const previousRef = this.account?.secretRef;
         const secretRef = await this.secrets.set(JSON.stringify(tokens));
         const written = await this.mutate((cur) => {
-          // A cancel that landed while the secret was being written wins; the
-          // secret is removed again below so nothing survives it.
+          // A cancel during the secret write wins; the secret is removed below.
           if (round.generation !== this.generation) return null;
           return {
             v: 1, secretRef, accountId: claims.accountId, email: claims.email,
             // Keep the plan the last poll reported if the claim has none.
             plan: claims.plan || cur?.plan || '',
-            // WHY: this IS the "a sign-in round writes a NEW account row" branch
-            // — first sign-in AND every re-sign-in on the same account
-            // land here, so each one mints a fresh durable epoch. Token refresh,
-            // usage polls and model-cache writes go through `{ ...cur, ... }`
-            // elsewhere in this file and so carry the existing epoch forward
-            // unchanged; this is the one place that overwrites it.
+            // Every sign-in mints a new epoch here; other writes carry it forward.
             credentialEpoch: Buffer.from(this.randomBytes(16)).toString('hex'),
-            // WHY not carried across routes: the other route's usage bars and
-            // model list describe a different door into the plan.
+            // Usage and models are not carried across routes.
             ...(cur?.usage && (cur.route ?? 'codex') === this.route ? { usage: cur.usage } : {}),
             ...(cur?.models && (cur.route ?? 'codex') === this.route ? { models: cur.models } : {}),
             ...(official ? { route: 'official' as const, clientId: round.clientId! } : {}),
@@ -945,8 +827,7 @@ export class ChatGptAuth {
         return;
       }
     } catch (e) {
-      // The keychain vanished mid-flow (the pre-flight makes this rare). The
-      // store's message is ours, not OpenAI's — safe on the page.
+      // The store's message is ours, safe on the page.
       const msg = `YouCoded could not save the sign-in: ${errorMessage(e)}`;
       this.log('error', 'could not save the sign-in', { reason: errorMessage(e) });
       await fail(msg, { error: msg });
@@ -954,14 +835,11 @@ export class ChatGptAuth {
     }
 
     reply(res, 200, CALLBACK_PAGE_DONE);
-    this.expiredByRefusal = false; // signed in again (card #236)
+    this.expiredByRefusal = false; // signed in again
     await this.finishRound(round, 'signed-in');
     try { this.onSignedIn?.(); } catch { /* a notification hook must never break sign-in */ }
     this.startPoll();
-    // Kick both caches so the bars and the picker are filled by the card's
-    // next 1-second poll. Fire-and-forget; both swallow their own failures.
-    // The models backoff is cleared first: this sign-in's kick must run even
-    // if an attempt failed minutes ago (F3).
+    // Fill both caches for the card's next poll; clear the models backoff first.
     this.lastModelsAttemptAt = 0;
     void this.refreshUsage();
     void this.refreshModels();
@@ -969,16 +847,13 @@ export class ChatGptAuth {
 
   private onRoundTimeout(round: SignInRound): void {
     if (this.round !== round || round.timedOut) return; // stale timer: no-op
-    // The browser step is done and the exchange is on the wire (capped at
-    // TOKEN_REQUEST_TIMEOUT_MS): its own result ends the round either way.
+    // Exchange on the wire: its result ends the round.
     if (round.exchanging) return;
     round.timedOut = true;
     round.timer = null;
     this.round = null;
     this.lastOutcome = 'timed-out';
-    // The listener stays up for a minute answering the fixed page (§3), so a
-    // user who finishes just after the deadline sees a sentence, not a
-    // connection error. Hand it to `lingering`; a fresh signIn closes it.
+    // Keep the listener a minute so a late sign-in sees a sentence, not a connection error.
     this.lingering = {
       server: round.server,
       timer: this.unref(this.timers.setTimeout(() => { void this.closeLingering(); }, LINGER_MS)),
@@ -987,8 +862,7 @@ export class ChatGptAuth {
     for (const w of waiters) w('timed-out');
   }
 
-  /** The four terminal transitions except timeout: close the listener,
-   *  clear the timer, drop the phase flag, wake the waiters. */
+  /** Terminal transitions except timeout. */
   private async finishRound(round: SignInRound, outcome: SignInOutcome): Promise<void> {
     if (round.timer) { this.timers.clearTimeout(round.timer); round.timer = null; }
     if (this.round === round) this.round = null;
@@ -1015,10 +889,8 @@ export class ChatGptAuth {
 
   // ----- tokens ---------------------------------------------------------------
 
-  /** A live access token, renewed under one in-flight promise when fewer
-   *  than REFRESH_MARGIN_MS remain. Throws the sign-in-required sentence when
-   *  signed out, the expired sentence when OpenAI refuses the renewal (the
-   *  account is signed out first), and the real reason for anything else. */
+  /** A live access token, renewed under one in-flight promise. Throws sign-in-required, expired (account is
+   *  signed out first) or the real reason. */
   async accessToken(): Promise<string> {
     const owner = this.credentialOwner();
     const blob = await this.readTokens(owner);
@@ -1034,14 +906,12 @@ export class ChatGptAuth {
     this.assertCredentialOwner(owner);
     if (raw === null) throw new Error(CHATGPT_SIGN_IN_REQUIRED_MESSAGE);
     const blob = parseTokenBlob(raw);
-    // Unreadable is not absent: retain the account and saved value for retry,
-    // and never include the token JSON (or its parser exception) in the error.
+    // Unreadable is not absent: keep the account, and never put the token JSON in the error.
     if (!blob) throw new Error('Saved ChatGPT credentials could not be read. Try again, or reconnect ChatGPT in Settings → Model Providers if this continues.');
     return blob;
   }
 
-  /** After a 401: the token we sent may already have been replaced by a
-   *  refresh another step finished — use that one; otherwise refresh. */
+  /** After a 401: use a token another step already refreshed, else refresh. */
   private async tokenAfter401(used: string, owner: ReturnType<ChatGptAuth['credentialOwner']>): Promise<string> {
     const blob = await this.readTokens(owner);
     this.assertCredentialOwner(owner);
@@ -1077,18 +947,16 @@ export class ChatGptAuth {
         signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
       });
     } catch (e) {
-      // Network: the caller's request fails with that reason; the account is
-      // left as it was (§3). The original error carries no token.
+      // Network failure: the account is left as it was.
       this.log('warn', 'token refresh could not reach OpenAI', { reason: errorMessage(e) });
       throw e;
     }
     if (r.status === 400 || r.status === 401) {
-      // OpenAI will not renew this pair: the sign-in is over. Delete the
-      // secret (generation-checked) and tell the caller in the approved words.
+      // OpenAI will not renew: sign-in is over (generation-checked).
       this.log('warn', 'token refresh refused; signing out', { status: r.status });
       this.assertCredentialOwner(owner);
       await this.clearAccount();
-      this.expiredByRefusal = true; // card #236: say "expired", not "Not signed in"
+      this.expiredByRefusal = true; // say "expired", not "Not signed in"
       throw expiredError();
     }
     const json: unknown = await r.json().catch(() => null);
@@ -1103,8 +971,7 @@ export class ChatGptAuth {
       ...((typeof json.id_token === 'string' ? json.id_token : current.id_token) ? { id_token: typeof json.id_token === 'string' ? json.id_token : current.id_token } : {}),
       expires_at: tokenExpiresAt(json.expires_in, this.now()),
     };
-    // A sign-out that landed while the refresh was on the wire sticks: the
-    // fresh pair is discarded, not written back (§3, the generation counter).
+    // A sign-out during the refresh sticks (generation).
     if (generation !== this.generation || this.account?.secretRef !== account.secretRef) {
       throw new Error(CHATGPT_SIGN_IN_REQUIRED_MESSAGE);
     }
@@ -1112,10 +979,7 @@ export class ChatGptAuth {
       this.assertCredentialOwner(owner);
       await this.secrets.set(JSON.stringify(next), account.secretRef);
       this.assertCredentialOwner(owner);
-      // The renewed token's claims may name a new plan or email; keep the file
-      // honest without a poll. One write, only when something changed.
-      // The official route's access token says nothing about the account, and
-      // its identity never changes on a refresh — nothing to re-read.
+      // Codex route: new claims may name a new plan or email.
       const claims = (account.route ?? 'codex') === 'official' ? null : accountFromTokens({ accessToken: next.access_token, idToken: next.id_token });
       if (claims && (claims.email !== account.email || (claims.plan && claims.plan !== account.plan) || claims.accountId !== account.accountId)) {
         await this.mutate((cur) => {
@@ -1128,15 +992,14 @@ export class ChatGptAuth {
     return next;
   }
 
-  /** Secret first, then the file (§2); the poll stops with the account. */
+  /** Secret first, then the file; the poll stops with the account. */
   private clearAccount(): Promise<void> {
     this.generation += 1;
     this.refreshing = null;
     this.clearing += 1;
     const pending = this.credentialsMutation(async () => {
       this.stopPoll();
-      // A fresh sign-in is a fresh start: a network blip before sign-out must
-      // not leave the next account's picker empty for five minutes (F3).
+      // A network blip before sign-out must not leave the next account's picker empty.
       this.lastModelsAttemptAt = 0;
       const a = this.account;
       if (a) await this.secrets.delete(a.secretRef);
@@ -1146,21 +1009,16 @@ export class ChatGptAuth {
     return pending.finally(() => { this.clearing -= 1; });
   }
 
-  // ----- the credential-owning fetch (§4.1, §4.5, §4.6) ----------------------
+  // ----- the credential-owning fetch ----------------------
 
-  /** A `fetch` that REPLACES the authorization header on every request with
-   *  the live bearer. The SDK freezes its placeholder key into a lower-cased
-   *  `authorization` at construction; `Headers.set` overwrites that one key,
-   *  where adding `Authorization` would make undici merge the two into
-   *  "Bearer chatgpt, Bearer <real>" and 401 every request. */
+  /** REPLACES the authorization header with the live bearer. Use `set` on `authorization`: adding
+   *  `Authorization` makes undici merge both and 401. */
   fetch(expected?: { accountId: string; authGeneration: number }): typeof fetch {
     return (input, init) => this.authedFetch(input, init, expected);
   }
 
   private async liveCredentials(): Promise<{ token: string; accountId: string; authGeneration: number }> {
-    // WHY: model construction and token lookup are separated by async work. Pair
-    // the bearer with the account generation observed on both sides so a switch
-    // can never combine the old frozen account header with a new account's token.
+    // Observe the account generation on both sides, or a switch could mix one account's header with another's token.
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = this.signedInAccount();
       const token = await this.accessToken();
@@ -1176,9 +1034,7 @@ export class ChatGptAuth {
                             expected?: { accountId: string; authGeneration: number }): Promise<Response> {
     const context = currentChatGptRequest();
     let parent: string | undefined;
-    // The SDK always calls fetch(url, init) with a string body, so the 401
-    // re-send below reuses `init.body` verbatim. A `Request` input with a
-    // stream body could not be re-sent; none reaches this wrapper today.
+    // The SDK passes a string body, so the 401 re-send can reuse `init.body`.
     const send = async (credentials: { token: string; accountId: string; authGeneration: number }) => {
       const live = this.signedInAccount();
       if (live.accountId !== credentials.accountId || live.authGeneration !== credentials.authGeneration
@@ -1187,11 +1043,9 @@ export class ChatGptAuth {
       }
       const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
       headers.set('authorization', `Bearer ${credentials.token}`);
-      // The account header is the Codex endpoint's; the official one addresses
-      // the account through the token alone.
+      // The account header is the Codex endpoint's only.
       if (this.route === 'codex') headers.set('chatgpt-account-id', credentials.accountId);
-      // WHY: only actual sends count, including the wrapper's invisible 401 resend.
-      // Credentials never cross the observer boundary; the outgoing body is untouched.
+      // Count every actual send; credentials never reach the observer.
       const attempt = context?.diagnostics?.dispatch(context, init?.body, parent ?? null);
       if (context) context.attemptId = attempt;
       parent = attempt;
@@ -1209,9 +1063,7 @@ export class ChatGptAuth {
     let res = await send(first);
     this.assertCredentialOwner(owner);
     if (res.status === 401) {
-      // Refresh once and re-send the SAME body with the new bearer; a second
-      // 401 means the sign-in is over. Keep the refresh scoped to the same
-      // account generation that received the 401.
+      // Refresh once, re-send the same body; a second 401 ends the sign-in. Same account generation only.
       const secondToken = await this.tokenAfter401(first.token, owner);
       const secondAccount = this.signedInAccount();
       if (secondAccount.accountId !== first.accountId || secondAccount.authGeneration !== first.authGeneration
@@ -1223,17 +1075,15 @@ export class ChatGptAuth {
       if (res.status === 401) {
         this.log('warn', 'request refused twice with 401; signing out');
         await this.clearAccount();
-        this.expiredByRefusal = true; // card #236: say "expired", not "Not signed in"
+        this.expiredByRefusal = true; // say "expired", not "Not signed in"
         throw expiredError();
       }
     }
-    // Every reply's x-codex-* headers are the freshest number right after the
-    // step that spent them — free, so read them before anything else.
+    // Read the x-codex-* usage headers first.
     await this.noteUsageHeaders(res);
 
     if (res.status === 403 || res.status === 429) {
-      // Classify on a CLONE: the SDK's own error handler still has to read
-      // the body of a 429 that is not a plan limit (§4.5, pinned).
+      // Classify a CLONE: the SDK still needs the body of a non-limit 429.
       const text = await res.clone().text().catch(() => '');
       const c = classifyErrorBody({
         status: res.status,
@@ -1254,11 +1104,9 @@ export class ChatGptAuth {
     return res;
   }
 
-  // ----- usage (§4.4) ---------------------------------------------------------
+  // ----- usage ---------------------------------------------------------
 
-  /** GET /wham/usage → the cache and `plan`. Silent on failure (logged):
-   *  the bars keep the last snapshot and the account is never transitioned
-   *  by the poll — that happens only on a turn. */
+  /** GET /wham/usage into the cache. Silent on failure; never changes account state. */
   async refreshUsage(): Promise<void> {
     if (this.disposed || !this.isSignedIn() || this.route !== 'codex') return;
     this.lastUsagePollAt = this.now();
@@ -1290,8 +1138,7 @@ export class ChatGptAuth {
     this.schedulePollSoon();
   }
 
-  /** Whichever leg arrives later wins the whole snapshot; `plan` follows
-   *  whatever the reply said it is. */
+  /** Later snapshot wins; `plan` follows it. */
   private async storeUsage(parsed: ParsedUsage): Promise<void> {
     const generation = this.generation;
     await this.mutate((cur) => {
@@ -1301,8 +1148,7 @@ export class ChatGptAuth {
     });
   }
 
-  /** §4.5: the limit card and the bars must agree, so the exhausted window
-   *  is set to 100 % at the reset OpenAI reported. */
+  /** Set the exhausted window to 100% so the bars agree with the limit card. */
   private async markWindowExhausted(c: Extract<ClassifiedError, { kind: 'limit' }>): Promise<void> {
     const minutes = limitWindowMinutes(c);
     if (minutes === null) return;
@@ -1313,8 +1159,7 @@ export class ChatGptAuth {
       const key = minutes === FIVE_HOUR_MINUTES ? 'five_hour' : minutes === SEVEN_DAY_MINUTES ? 'seven_day' : null;
       const existing = key ? usage[key] : (usage.other ?? []).find((w) => w.minutes === minutes);
       const resets_at = c.resetsAt || existing?.resets_at;
-      // No reset time anywhere → no bar: a window with no reset would never
-      // prune, and last night's 100 % would show forever.
+      // No reset time: no bar, or 100% would show forever.
       if (!resets_at) return null;
       const window: ChatGptUsageWindow = { utilization: 100, resets_at };
       if (key) usage[key] = window;
@@ -1324,7 +1169,7 @@ export class ChatGptAuth {
   }
 
   private async markBlocked(reason: string): Promise<void> {
-    // A blocked account would 403 every five minutes forever (§4.4).
+    // A blocked account would 403 every five minutes forever.
     this.stopPoll();
     const generation = this.generation;
     await this.mutate((cur) => {
@@ -1334,12 +1179,9 @@ export class ChatGptAuth {
   }
 
   private startPoll(): void {
-    // The gate lives HERE as well as in the constructor: the sign-in callback
-    // and the first-run arm both start the poll, so a single constructor check
-    // would not make the kill switch airtight (review T4 F1/F3).
+    // Gated here too: the callback and first-run arm also start the poll.
     if (!this.pollUsage || this.pollTimer || this.disposed) return;
-    // Through the debounce, so an interval tick seconds after a reply-driven
-    // poll waits for the minute instead of spending a second request.
+    // Debounced, to avoid a second request right after a reply-driven poll.
     this.pollTimer = this.unref(this.timers.setInterval(() => this.schedulePollSoon(), USAGE_POLL_MS));
   }
 
@@ -1350,7 +1192,7 @@ export class ChatGptAuth {
 
   /** The per-reply trigger, debounced: a ten-step turn costs one poll. */
   private schedulePollSoon(): void {
-    if (!this.pollUsage) return;   // kill switch: no background traffic at all
+    if (!this.pollUsage) return;   // kill switch
     if (this.debounceTimer || this.disposed || !this.isSignedIn()) return;
     const wait = Math.max(0, USAGE_DEBOUNCE_MS - (this.now() - this.lastUsagePollAt));
     this.debounceTimer = this.unref(this.timers.setTimeout(() => {
@@ -1359,11 +1201,9 @@ export class ChatGptAuth {
     }, wait));
   }
 
-  // ----- models (§4.3) -------------------------------------------------------
+  // ----- models -------------------------------------------------------
 
-  /** Cache-first and NEVER awaits the network: `modelCatalog.get()` runs in
-   *  front of sessions on every provider, so a stale stamp kicks a background
-   *  refresh and the cached rows are returned now. */
+  /** Cache-first, NEVER awaits the network (it runs in front of sessions on every provider). */
   models(): Promise<CatalogModel[]> {
     const cached = this.account?.models;
     const rows = cached?.rows ?? [];
@@ -1373,9 +1213,7 @@ export class ChatGptAuth {
     return Promise.resolve(rows);
   }
 
-  /** GET /codex/models with the app's own version. 401/403 are SILENT here —
-   *  the cached rows stand, and the account transitions happen only on a
-   *  turn (§4.3). One in flight at a time; a failure waits MODELS_RETRY_MS. */
+  /** GET /codex/models. 401/403 are silent: cached rows stand. One in flight. */
   refreshModels(): Promise<void> {
     if (this.modelsRefresh) return this.modelsRefresh;
     if (this.disposed || !this.isSignedIn()) return Promise.resolve();
@@ -1426,23 +1264,15 @@ export class ChatGptAuth {
   }
 
   /**
-   * THE one place chatgpt-account.json is read-modified-written, inside
-   * cas-write's mkdir lock, with SecretsStore's retry-then-THROW: the lock
-   * primitive returns `false` when it cannot be taken, and a `false` treated
-   * as success is exactly the torn-file class §2 exists to prevent — the
-   * user would read as signed out for no reason. `fn` returning null skips
-   * the write; `{ remove: true }` deletes the file instead (sign-out).
-   * Calls are serialised in-process so the refresh, the poll and the models
-   * writer never queue up on the on-disk lock against each other.
+   * THE one read-modify-write of chatgpt-account.json, under cas-write's lock, retrying then THROWING
+   * (a `false` taken as success reads as signed out). `fn` null skips; `{ remove: true }` deletes.
    */
   private mutate(
     fn: (cur: ChatGptAccountFile | null) => ChatGptAccountFile | null,
     opts?: { remove?: boolean },
   ): Promise<ChatGptAccountFile | null> {
     const run = async (): Promise<ChatGptAccountFile | null> => {
-      // After dispose the userData dir may already be gone (tests) or the app
-      // is quitting; the lock primitive would mkdir the directory back into
-      // existence for a write nobody will read.
+      // After dispose the dir may be gone; the lock would mkdir it back.
       if (this.disposed) return this.account;
       if (opts?.remove) {
         await fs.promises.rm(this.file, { force: true });
@@ -1471,13 +1301,9 @@ export class ChatGptAuth {
 
   // ----- lifecycle --------------------------------------------------------------
 
-  /** For app quit and tests: every timer cleared, every listener closed, and
-   *  every write in flight allowed to land — a poll's read-modify-write cut
-   *  off half-way is exactly the torn file §2 exists to prevent. A round in
-   *  flight resolves its waiters `cancelled`. Nothing writes after this. */
+  /** For quit and tests: clear timers, close listeners, let writes in flight land. */
   async dispose(): Promise<void> {
-    // The bump comes first: an exchange or a refresh on the wire then takes
-    // its discard path, so the secrets store is never written after this.
+    // Bump first so anything on the wire discards its result.
     this.generation += 1;
     this.disposed = true;
     this.stopPoll();
@@ -1487,7 +1313,7 @@ export class ChatGptAuth {
     await this.writeChain;
   }
 
-  /** Timers must never keep the process — or a test worker — alive (§4.4). */
+  /** Timers must never keep the process — or a test worker — alive. */
   private unref<T extends TimerHandle>(t: T): T {
     if (typeof t.unref === 'function') t.unref();
     return t;

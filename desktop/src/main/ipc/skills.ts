@@ -1,20 +1,5 @@
-// skills.ts — browsing, installing and organising skills, one body for both doors.
-//
-// WHY (2026-09-30 one-core R3-3): skills:* had a hand-written ipcMain.handle in ipc-handlers.ts AND
-// a second, subtly different `case` in remote-server.ts for a phone. Before/after for a phone:
-//   - list, list-marketplace, search, get/set favourites, chips, publish, share link, import from
-//     link, curated defaults, install: allowed before, allowed now (nothing widened).
-//   - install: same (a newly installed plugin makes running chats reload their plugins).
-//   - uninstall: the phone's copy had NO check for the plugins YouCoded ships with, and always said
-//     "ok"; a phone could remove a bundled plugin. The computer refused ("bundled"). One body now,
-//     so the phone is refused the same way and gets the real answer (FIX; narrower, not wider).
-//   - set-favorite / set-chips: the phone was told `{ok:true}`, the computer got nothing back. Now
-//     both get nothing back (no screen reads it).
-//   - get-featured and update: refused on a phone before. R6-1 (Destin, 2026-09-30: a phone may see the featured and
-//     update-available skills): get-featured is now open (a read of the public featured list). `update` (re-download an
-//     installed plugin) stays refused: he approved SEEING updates, not applying them.
-// The provider and the session manager are built in registerIpcHandlers, so they arrive through
-// bindSkillsDeps; a phone and the computer share the same two objects.
+// Browsing, installing and organising skills, one body for both doors. The provider and session manager arrive
+// through bindSkillsDeps.
 import { IPC } from '../../shared/backend-contract';
 import { isBundledPlugin } from '../../shared/bundled-plugins';
 import type { LocalSkillProvider } from '../skill-provider';
@@ -42,8 +27,7 @@ export const skillsChannels: MainChannelDef[] = [
     handler: async ({ id }) => {
       const { skillProvider, sessionManager } = skillsDeps();
       const result = await skillProvider.install(id);
-      // Reload plugins so Claude Code discovers the new plugin. A short delay (inside
-      // broadcastReloadPlugins) because firing at once races the prompt-ready state.
+      // So Claude Code discovers the new plugin.
       if (result.status === 'installed' && result.type === 'plugin') sessionManager.broadcastReloadPlugins();
       return result;
     },
@@ -51,22 +35,19 @@ export const skillsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.SKILLS_UNINSTALL, kind: 'handle',
     handler: async ({ id }) => {
-      // Defense-in-depth: the UI disables the button for bundled plugins; refuse here too so a
-      // stale client, a direct call or a phone cannot bypass it.
+      // The UI disables this for bundled plugins; refuse here too.
       const refusal = { ok: false, error: 'bundled', type: 'plugin' } as const;
       if (isBundledPlugin(id)) return refusal;
       const { skillProvider, sessionManager } = skillsDeps();
-      // WHY (2026-09-30 one-core R3-4): a skill id ("plugin:skill") removes its parent plugin, so
-      // the guard must judge the plugin the id resolves to, not the id as typed.
+      // A skill id ("plugin:skill") removes its parent plugin, so judge the resolved plugin too.
       const owner = await skillProvider.resolveUninstallTarget(id);
       if (owner && isBundledPlugin(owner)) return refusal;
       const result = await skillProvider.uninstall(id);
       if (result.failed) {
-        // Half-removed: Claude Code already let go of it, so tell running sessions to reload even though the folder is left.
+        // Half-removed: Claude Code already let go of it, so reload anyway.
         if (result.reload) sessionManager.broadcastReloadPlugins();
         return { ok: false, error: result.failed, type: result.type };
       }
-      // Reload plugins so Claude Code drops the uninstalled plugin.
       if (result.type === 'plugin') sessionManager.broadcastReloadPlugins();
       return result;
     },
@@ -77,17 +58,13 @@ export const skillsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SKILLS_SET_CHIPS, kind: 'handle', handler: ({ chips }) => skillsDeps().skillProvider.setChips(chips) }),
   defineChannel({ name: IPC.SKILLS_PUBLISH, kind: 'handle', handler: ({ id }) => skillsDeps().skillProvider.publish(id) }),
   defineChannel({ name: IPC.SKILLS_GET_CURATED_DEFAULTS, kind: 'handle', handler: () => skillsDeps().skillProvider.getCuratedDefaults() }),
-  // The marketplace's hero and rails: refused on a phone before, still refused.
   defineChannel({ name: IPC.SKILLS_GET_FEATURED, kind: 'handle', handler: () => skillsDeps().skillProvider.getFeatured() }),
-  // Re-download an installed plugin at its latest marketplace version.
-  // WHY open to a phone (2026-10-01 one-core R6-3; Destin, 2026-10-01: the Update button works from a phone): it takes only a skill id,
-  // looked up in the marketplace list on the computer, and runs the same installer as an install (already open); no path comes from the phone.
+  // Open to a phone on purpose: it takes only a skill id, looked up on the computer.
   defineChannel({
     name: IPC.SKILLS_UPDATE, kind: 'handle',
     handler: async ({ id }) => {
       const { skillProvider, sessionManager } = skillsDeps();
       const result = await skillProvider.update(id);
-      // Reload plugins in active sessions so Claude Code picks up the updated code.
       if (result.ok) sessionManager.broadcastReloadPlugins();
       return result;
     },

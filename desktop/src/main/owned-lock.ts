@@ -1,19 +1,8 @@
 // owned-lock.ts — a "busy" marker that knows who owns it and takes over when the owner is gone.
 //
-// WHY (R-4 / L-1, 2026-11-18): the backup lock stored a bare process number. After a crash, any unrelated program that
-// reused that number made the lock look held forever ("Push skipped — another sync is running", every hour, silently),
-// and on a non-English Windows the "is it running" check read a dead process as alive. This records the owner's process
-// number, its START TIME (so a reused number is recognised as someone else) and when the lock was made, and decides:
-//
-//   owner gone, or the number now belongs to a different process      -> stale: take over
-//   owner alive and verified (same start time)                        -> held: refuse, name the owner
-//   owner alive but NOT verifiable (no start time on this OS, or the
-//     lock file is unreadable)                                        -> held until `unverifiableStaleAfterMs`
-//                                                                        (backups: 2 hours, Destin L-1), then take over
-//
-// Layout stays the old one: a DIRECTORY (mkdir is the atomic claim), holding `pid` (what older app versions read) and
-// `owner.json` (the full record). Everything is async: the main process must never block (rule performance.md #1).
-// This module never signals or kills any process; process.kill(pid, 0) only asks whether the number exists.
+// The START TIME is recorded so a reused pid is recognised as someone else. An owner that cannot be verified is held until
+// `unverifiableStaleAfterMs`. Layout: a DIRECTORY (mkdir is the atomic claim) with `pid` (older app versions read it) and
+// `owner.json`. All async: never block the main process. Nothing is signalled; kill(pid, 0) only tests existence.
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
@@ -53,7 +42,7 @@ export async function processStartTime(pid: number): Promise<string | null | und
   return /^\d+$/.test(rest[19] ?? '') ? rest[19] : undefined;
 }
 
-/** WHY not `tasklist`: parsing its English "No tasks" text read a dead process as alive on every other Windows language. */
+/** Not `tasklist`: its output is translated on non-English Windows. */
 function pidExists(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
   catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
@@ -114,12 +103,8 @@ export async function acquireOwnedLock(lockDir: string, opts: OwnedLockOptions =
         else verdict = aged ? 'unverifiable-aged' : 'held';                                             // cannot verify: the age rule
       }
       if (verdict === 'held' || verdict === 'unverifiable') return { ok: false, reason: verdict, holder: held.owner ?? undefined };
-      // Rename first, then delete — and CHECK what was moved is the lock that was judged stale.
-      // WHY the check (backup fixes review 2026-11-24, F1): a rename acts on the PATH, not on the folder that was inspected.
-      // Two contenders can both judge the same leftover lock stale; the first moves it away and makes its own live lock,
-      // and the second's rename then moved THAT live lock aside and deleted it, so both believed they held the lock.
-      // Now the second reads the owner of what it moved; if that is not the owner it judged, it puts the folder back and
-      // backs off as "held". (If the path was re-made in between, the live owner still releases by its own token.)
+      // Rename, then CHECK the moved folder is the one judged stale: a rename acts on the PATH, and another
+      // contender may have made a live lock there meanwhile. If so, put it back and report "held".
       await opts.beforeTakeover?.();
       const aside = `${lockDir}.stale-${myPid}-${now()}-${randomBytes(3).toString('hex')}`;
       try { await fs.promises.rename(lockDir, aside); }

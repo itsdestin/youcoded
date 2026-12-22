@@ -1,35 +1,17 @@
-// Attaching YouCoded's SendUserLink and NotifyUser tools to a CLAUDE CODE session.
+// Attaching YouCoded's SendUserLink and NotifyUser tools to a CLAUDE CODE session, with a small MCP server
+// per session.
 //
-// Claude Code ships SendUserFile and no link equivalent, so the app gives each
-// session it launches a one-tool MCP server of its own. Everything here is
-// per-session and app-owned:
-//
-//   - the server source and its config are written into the app's OWN userData
-//     dir, never into ~/.claude.json. The plugin-manifest route writes entries
-//     into that shared file and NEVER removes them again (mcp-reconciler.ts:
-//     "additive-only — never overwritten, never removed"), which would leave a
-//     dead server pointing at a missing file behind after an uninstall, in
-//     every Claude Code on the machine — including plain terminal ones, where
-//     there is no YouCoded window to draw the card the tool promises.
-//   - both flags are passed at spawn (--mcp-config, --allowedTools), so a
-//     `claude` run outside YouCoded is completely unaffected.
-//   - --allowedTools pre-approves exactly this one tool, so handing the user a
-//     link never raises a permission prompt. It ADDS to the session's allowlist
-//     rather than restricting anything else.
-//
-// The server source is embedded rather than shipped as a separate file so it
-// needs no packaging step and no asar unpacking — the app writes it out, and
-// the plain node process Claude Code spawns reads it from a real directory.
-// Android runs this same code (there is no second copy; claude-code-mcp.test.ts says so).
+// The files go in the app's own userData, never ~/.claude.json: entries there are never removed
+// (mcp-reconciler.ts), and plain terminal sessions have no window to draw the card. Both flags are passed at
+// spawn; --allowedTools adds to the allowlist. The source is embedded so it needs no packaging or asar unpack.
 import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'fs';
 import path from 'path';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID } from '../shared/send-user-link';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_INSTRUCTION } from '../shared/notify-user';
 
-/** The MCP server, verbatim. Held in String.raw so the embedded copy stays
- *  byte-identical to the Android asset — the server source therefore may not
- *  contain a backtick or a `${`, which the parity test also checks. */
+/** The MCP server, verbatim, in String.raw: the source may not contain a backtick or a `${`
+ *  (claude-code-mcp.test.ts checks). */
 export const LINK_SERVER_JS = String.raw`// YouCoded's SendUserLink MCP server — the Claude Code half of the link
 // deliverable (spec 2026-09-02, slice A).
 //
@@ -271,24 +253,14 @@ export interface ClaudeCodeMcpDeployment {
  *  obviously ours and can be wiped as a unit. */
 export const CLAUDE_CODE_MCP_DIR = 'claude-code-mcp';
 
-/**
- * Write the server + its config under `baseDir` and return the flags that
- * attach them to one Claude Code session. Rewritten on every launch, so an app
- * update refreshes the server and a half-written file from a crash cannot
- * outlive the session that produced it.
- *
- * `nodePath` is the interpreter Claude Code will spawn the server with. The
- * caller passes the SAME resolved path it uses for the PTY worker rather than a
- * bare 'node': Claude Code spawns MCP servers with its own environment, and on
- * Windows a bare command name is not resolved for it.
- */
+/** Write the server and config under `baseDir` (every launch) and return the flags that attach them.
+ *  `nodePath` must be the resolved path: on Windows Claude Code does not resolve a bare 'node'. */
 export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): ClaudeCodeMcpDeployment {
   const dir = path.join(baseDir, CLAUDE_CODE_MCP_DIR);
   fs.mkdirSync(dir, { recursive: true });
 
-  // WHY `.cjs` (the Pages, comments and Browser servers too): a `package.json` with "type": "module" in any folder above, such as the
-  // person's home folder, makes node read every `.js` below it as a module. Those three use `require`, so they could not start and the
-  // chat silently had no such tools. This one uses none and did start; it is named alike so there is one rule.
+  // `.cjs`, as for the other app MCP servers: a parent `package.json` with "type": "module" (the home folder, say) makes node
+  // read `.js` as a module, and one using `require` then silently fails to start.
   const serverPath = path.join(dir, 'send-user-link-mcp.cjs');
 
   const configPath = path.join(dir, 'mcp-config.json');
@@ -297,13 +269,12 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
       [CLAUDE_CODE_MCP_SERVER_ID]: { type: 'stdio', command: nodePath, args: [serverPath] },
     },
   };
-  // WHY written beside and then moved over: every chat rewrites these two shared files, and another chat's server may be reading them at
-  // that moment; written in place it could read half a file.
+  // Written beside, then moved over: every chat rewrites these shared files while another chat's server may be reading them.
   for (const [file, content] of [[serverPath, LINK_SERVER_JS], [configPath, JSON.stringify(config, null, 2)]]) {
     const fresh = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(fresh, content, 'utf8');
     try { fs.renameSync(fresh, file); } catch {
-      // Windows refuses to replace a file another program has open: write it in place, as before.
+      // Windows refuses to replace a file another program has open: write it in place.
       fs.rmSync(fresh, { force: true });
       fs.writeFileSync(file, content, 'utf8');
     }

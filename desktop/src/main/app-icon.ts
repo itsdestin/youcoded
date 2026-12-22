@@ -1,23 +1,16 @@
 // app-icon.ts — which icon the RUNNING app hands the OS for its taskbar / Dock button.
-//
-// WHY this exists: the installed app's icon is chosen per platform by electron-builder.yml
-// (Windows .ico, Mac .icns on Apple's ~80% grid). But the app also swaps that icon at runtime
-// for themes, and every swap used to reset to assets/icon.png — the edge-to-edge Windows tile.
-// On a Mac, which draws no tile of its own, that made the Dock icon jump a size bigger than
-// every other app about a second after launch (reported by Mac users, 2026-09-27). This file
-// keeps the runtime icon matching what the installer ships, and makes theme icons fit too.
+// Runtime icon swaps (themes) must match what electron-builder.yml ships: macOS draws no
+// tile, so an edge-to-edge image looks bigger than every other Dock icon.
 import path from 'path';
 import { nativeImage, type NativeImage } from 'electron';
 
-// The share of the canvas Apple's grid gives the icon's body. Same number build-icons.mjs uses
-// for icon-mac.svg (translate 4.69, scale 0.8047 on a 48 box), so a scaled theme icon lands
-// exactly where the shipped Mac icon sits.
+// The share of the canvas Apple's grid gives the icon body; matches build-icons.mjs's
+// icon-mac.svg, so a scaled theme icon sits exactly where the shipped one does.
 export const MAC_ICON_SCALE = 0.8047;
 
 /** The bundled default icon file for each platform. Mirrors electron-builder.yml. */
 export function defaultAppIconFile(platform: NodeJS.Platform): string {
-  // WHY .ico on Windows: it carries 16–256px each drawn from the vector, so the taskbar's
-  // small sizes keep the mascot's eyes sharp. A 1024px PNG shrunk to 16px blurs them.
+  // .ico on Windows: each small size is drawn from the vector; a shrunk PNG blurs.
   if (platform === 'win32') return 'icon.ico';
   if (platform === 'darwin') return 'icon-mac.png';
   return 'icon.png';
@@ -63,8 +56,7 @@ export function centerOnCanvas(src: Uint8Array, sw: number, sh: number, cw: numb
 export function fitForMacDock(img: NativeImage): NativeImage {
   const { width, height } = img.getSize();
   const bitmap = img.toBitmap();
-  // WHY bail on a size mismatch: a multi-resolution image can hand back a bitmap that is not
-  // width×height×4. Showing it unscaled beats reading pixels at the wrong offsets.
+  // A multi-resolution image can return a bitmap that is not width×height×4.
   if (!width || !height || bitmap.length !== width * height * 4) return img;
   if (!reachesEdge(bitmap, width, height)) return img;
   const scaled = img.resize({ width: Math.round(width * MAC_ICON_SCALE), height: Math.round(height * MAC_ICON_SCALE), quality: 'best' });
@@ -74,15 +66,9 @@ export function fitForMacDock(img: NativeImage): NativeImage {
   return nativeImage.createFromBitmap(centerOnCanvas(sBitmap, s.width, s.height, width, height), { width, height });
 }
 
-// ── The Mac Dock while a theme is on (brand round 28) ──
-// macOS 26 ("Tahoe") draws the bundled Liquid Glass icon itself and re-colours it for the user's
-// icon look (Default, Dark, Clear, Tinted). A picture the app swaps in while it runs is flat — the
-// Mac adds no glass to it — so Destin chose, per look:
-//   Default        → the theme's icon (white tile, theme face)
-//   Dark, Clear    → the theme's face on see-through glass (`macGlass`)
-//   Tinted         → no swap: the Liquid Glass icon stays, tinted like every other app
-// When the look can't be read, the Dock is left alone (the one choice that never clashes).
-// Macs before 26 have no looks and no Liquid Glass: they always get the theme's icon.
+// ── The Mac Dock while a theme is on ──
+// macOS 26 recolours only the bundled Liquid Glass icon; a swapped-in picture is flat. So per
+// icon look, Tinted or unreadable leaves the bundled icon. Older Macs have no looks.
 export type MacIconLook = 'default' | 'dark' | 'clear' | 'tinted' | 'unknown';
 export type DockChoice = 'bundle' | 'app' | 'glass';
 

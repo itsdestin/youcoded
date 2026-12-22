@@ -1,8 +1,5 @@
-// The session picker's saved-folder store (~/.claude/youcoded-folders.json).
-// Extracted from ipc-handlers.ts so other main-process code (the sync-spaces
-// import flow rewrites an entry's path when a folder is MOVED into
-// ~/YouCoded/Projects/) can share one reader/writer instead of duplicating the
-// file format. The file is a bare JSON array of SavedFolder.
+// The session picker's saved-folder store (~/.claude/youcoded-folders.json), a bare JSON array of SavedFolder.
+// One reader/writer for all of main.
 import os from 'os';
 import path from 'path';
 
@@ -11,14 +8,11 @@ import { atomicWriteSync } from './atomic-write';
 import { readStoreFile } from './store-file';
 export type { SavedFolder };
 
-/** True on the phone (the only host started headless). WHY (card #213, Destin 2026-11-08): there,
- *  home is the app's own private top folder (settings files such as providers.json), not a place the
- *  user keeps work, so it is never offered as a project and a session with no folder opens in the
- *  app-owned empty "No folder" instead (no-folder.ts). */
+/** True on the phone, where home is the app's private folder: never offered as a project; a session
+ *  with no folder opens in "No folder" (no-folder.ts). */
 export function homeIsAppPrivate(): boolean { return !!process.env.YOUCODED_HEADLESS_PORT; }
 
-/** Drops a Home entry where home is the app's private folder (the phone); unchanged elsewhere.
- *  Every phone install before this change already saved one, so filtering (not just skipping the seed) is needed. */
+/** Drops a saved Home entry on the phone (existing installs have one). */
 export function withoutPrivateHome<T extends { path: string }>(folders: T[]): T[] {
   if (!homeIsAppPrivate()) return folders;
   const home = path.resolve(os.homedir());
@@ -45,13 +39,8 @@ export function writeFolders(folders: SavedFolder[], file: string = foldersFileP
   atomicWriteSync(file, JSON.stringify(folders, null, 2));
 }
 
-/** The ONE way to compare two folder paths for "same folder".
- *  WHY: this was spelled four ways (always lower-case, Windows-only lower-case, a Windows-only
- *  helper, plain ===). Windows and macOS disks ignore letter case (and Project View hands in
- *  a lowercase-drive `c:\\…` while the store holds `C:\\…`), so they compare lower-cased;
- *  Linux disks are case-sensitive, so `/home/a/Docs` and `/home/a/docs` are two folders there.
- *  Unicode is normalised to NFC because macOS spells accented names decomposed. Reads
- *  process.platform per call so tests can stub it. */
+/** The ONE "same folder" comparison: case-blind on Windows/macOS, not on Linux; NFC because macOS
+ *  decomposes accents. Reads process.platform per call so tests can stub it. */
 export function pathKey(p: string): string {
   const r = path.resolve(p).normalize('NFC');
   return process.platform === 'win32' || process.platform === 'darwin' ? r.toLowerCase() : r;

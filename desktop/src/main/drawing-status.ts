@@ -1,13 +1,8 @@
-// drawing-status.ts — is this window drawn with the graphics chip, or on the processor? (card #351, lighter-effects
-// deck, 2026-12-12.) The renderer offers "Reduce visual effects" once when the answer is "processor": frosted glass
-// drawn on the processor costs ~80 ms a frame, which made clicks and scrolling lag (measured on the desktop PC).
+// drawing-status.ts — is this window drawn with the graphics chip, or on the processor? The renderer offers
+// "Reduce visual effects" for the latter (frosted glass on the processor costs ~80 ms a frame).
 //
-// WHY Chromium's own answer (gpu_compositing): it is certain. "disabled_software" / "unavailable_software" mean the
-// page is composited in software; anything "enabled" means the graphics chip draws. Guessing from timings would
-// sometimes offer the window on a busy but healthy computer.
-//
-// WHY re-checked after a graphics reset: the chip can reset mid-session (21 resets on the laptop on 2026-12-11), and
-// after too many Chromium gives up on it and draws on the processor for the rest of the run, with no other sign.
+// Chromium's gpu_compositing word is certain; timing guesses would misfire on a busy computer. Re-checked after a
+// graphics reset: after too many Chromium silently draws on the processor for the rest of the run.
 import { app } from 'electron';
 
 /** Chromium's compositing status words that mean "drawn on the processor". */
@@ -41,13 +36,11 @@ export function watchDrawingStatus(onChange: (withoutGpu: boolean) => void): voi
   };
   app.on('child-process-gone', (_event, details) => { if (details.type === 'GPU') recheck(); });
   app.on('gpu-info-update', recheck);
-  // WHY one late look (code review F7): Chromium may settle on processor drawing shortly after start-up without either
-  // signal above; a single check once the app has settled catches that. One timer, once.
+  // One late look: Chromium may settle on processor drawing after start-up with neither signal above.
   setTimeout(recheck, 15000);
 }
 
-// The offer is shown once per launch across every window: the first window to claim it while drawing without the
-// graphics chip gets it. A launch-long flag, not saved: next launch asks again (Destin, lighter-effects deck D-4).
+// Offered once per launch across every window (first claim wins). Not saved, so the next launch asks again.
 let offerClaimed = false;
 export function claimDrawingOffer(): boolean {
   if (offerClaimed || !drawingWithoutGpu()) return false;

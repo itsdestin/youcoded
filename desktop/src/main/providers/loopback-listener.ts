@@ -1,14 +1,6 @@
-// The small web listener a sign-in waits on ("the browser comes back to this device"), shared by the ChatGPT and
-// OpenRouter sign-ins.
-//
-// WHY this exists (2026-12-03, first test on a real iPhone, card #89): the ChatGPT sign-in ended on "Safari can't
-// open the page because it couldn't connect to the server" at http://localhost:1455. Two things can leave nobody
-// listening there, and which one happened that day is NOT known; this closes both:
-//   1. The address says "localhost", which a device may look up as the IPv6 loopback (::1) while the listener was
-//      bound to the IPv4 one (127.0.0.1) only. So the same port is also opened on ::1 when the device allows it.
-//   2. iOS suspends an app that is off screen (the person leaves to fetch a code) and can take its listening
-//      sockets away. Everything still looks open from inside. `revive()` knocks on our own door and listens again
-//      on the same port if nobody answers; the phone calls it when the app is back on screen.
+// The listener a sign-in waits on (ChatGPT and OpenRouter). Also bound on ::1, since "localhost" may resolve there.
+// iOS can take away a suspended app's listening sockets while they look open, so `revive()` knocks on our own
+// door and reopens the same port if nobody answers.
 import http from 'node:http';
 import net from 'node:net';
 
@@ -33,7 +25,7 @@ function bind(port: number, host: string, make: () => net.Server, log: Log): Pro
     server.once('error', reject);
     server.listen(port, host, () => {
       server.off('error', reject);
-      // A post-bind 'error' is not seen in practice, but an unhandled one would take the whole backend down.
+      // An unhandled post-bind 'error' would take the backend down.
       server.on('error', (err) => log('sign-in listener error', err instanceof Error ? err.message : String(err)));
       resolve(server);
     });
@@ -59,8 +51,8 @@ export function listenLoopback(port: number, handler: LoopbackHandler, log: Log 
 /** The same listener for raw connections, passed on as they are (the iPhone's Claude Code sign-in, ios/runtime/box). */
 export function listenLoopbackSockets(port: number, onSocket: (socket: net.Socket) => void, log: Log = () => {}): Promise<LoopbackListener> {
   return listenWith(port, () => {
-    // WHY the connections are remembered: a raw server, unlike a web one, cannot drop them itself, and its `close` waits
-    // for every one of them, so a single stale connection would keep `revive` from ever opening the port again.
+    // A raw server cannot drop its connections and `close` waits for them: one stale
+    // connection would stop `revive`, so track them.
     const live = new Set<net.Socket>();
     const server = net.createServer((socket) => { live.add(socket); socket.once('close', () => live.delete(socket)); onSocket(socket); });
     return Object.assign(server, { closeAllConnections: () => { for (const s of live) s.destroy(); } });
@@ -77,8 +69,7 @@ async function listenWith(port: number, make: () => net.Server, log: Log): Promi
     const address = v4.address();
     const bound = typeof address === 'object' && address ? address.port : p;
     servers = [v4];
-    // Best effort: a device with IPv6 switched off, or another program on that port, just leaves the IPv4 one.
-    // benign: the IPv4 listener above is already open and is the one every sign-in worked on before this file
+    // benign: IPv6 off or the port taken leaves the IPv4 listener, which is open
     try { servers.push(await bind(bound, '::1', make, log)); } catch { /* IPv4 alone still works */ }
     return bound;
   };

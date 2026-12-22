@@ -1,13 +1,7 @@
 // ui.ts — the small singles: platform:get, commands:list, ui:action (both directions), and system:notify-stack-state.
 //
-// WHY (2026-10-01 one-core R3-8): each was an ipcMain handler in ipc-handlers.ts and, for four of them, a `case` in
-// remote-server.ts. What the phone sees is unchanged except where noted:
-//   - platform:get answers the COMPUTER's platform on both doors (the screens that ask are about what can be installed
-//     or run there).
-//   - commands:list: a failure now answers the generic error the phone's page rejects, not a bare `{ ok:false }`.
-//   - ui:action (a phone's screen action) and ui:action:broadcast (a window's) are two names for the two directions of
-//     one relay: phone to the other phones and this computer's windows, window to every phone.
-//   - system:notify-stack-state is the computer's alone (the phone door refuses it from the table).
+// platform:get answers the COMPUTER's platform on both doors. ui:action (from a phone) and ui:action:broadcast
+// (from a window) are the two directions of one relay.
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -21,8 +15,7 @@ let deps: UiDeps | null = null;
 export function bindUi(next: UiDeps): void { deps = next; }
 
 export const uiChannels: MainChannelDef[] = [
-  // Reports process.platform so the renderer can gate UI (hide Install buttons on macOS-only integrations on Windows).
-  // The raw Node code: the renderer humanises it (platform-display.ts).
+  // The raw Node code, for gating UI; the renderer humanises it (platform-display.ts).
   defineChannel({ name: IPC.PLATFORM_GET, kind: 'handle', handler: () => process.platform }),
 
   // The merged slash-command list for the CommandDrawer (and the phone's / menu). Before main hands it over: empty.

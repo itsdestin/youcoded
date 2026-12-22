@@ -16,8 +16,6 @@ export function mergeCommandSources(
   ccBuiltin: CommandEntry[],
   skills: SkillEntry[],
 ): CommandEntry[] {
-  // Build the skill-name set (names normalized with leading slash for
-  // comparison against CommandEntry.name).
   const skillNames = new Set<string>(skills.map((s) => `/${s.displayName}`));
 
   const byName = new Map<string, CommandEntry>();
@@ -26,26 +24,14 @@ export function mergeCommandSources(
   for (const entry of filesystem) byName.set(entry.name, entry);
   for (const entry of youcoded)   byName.set(entry.name, entry);
 
-  // Drop anything that collides with a skill name.
   for (const skillName of skillNames) byName.delete(skillName);
 
   return Array.from(byName.values());
 }
 
-// Stateful provider. Caches the merged list for the session lifetime,
-// invalidated via `invalidateCache()` when plugin install/uninstall changes
-// the filesystem. Mirrors the LocalSkillProvider caching pattern.
-//
-// getCommands() is async because LocalSkillProvider.getInstalled() is async
-// (even though its body is synchronous — the declaration is `async`, so it
-// always returns a Promise). Awaiting the skills list is load-bearing: the
-// skill-name dedup step in mergeCommandSources requires a real SkillEntry[]
-// array, not a Promise.
 export class CommandProvider {
   private cache: CommandEntry[] | null = null;
-  // WHY: the list depends on the current project folder and on files in
-  // ~/.claude/commands, neither of which fires invalidateCache(). Remember
-  // which folder and when, so a different folder or an old list is rebuilt.
+  // A project switch or an edit under ~/.claude/commands fires no invalidateCache(), hence folder + age.
   private cacheCwd: string | null = null;
   private cacheAt = 0;
   private static readonly CACHE_TTL_MS = 2000;
@@ -77,7 +63,6 @@ export class CommandProvider {
 
     const youcoded = expandWithAliases(YOUCODED_COMMANDS);
 
-    // Filesystem: user + project + plugin commands
     const user = scanCommandsFromDir(path.join(claudeDir, 'commands'));
     const project = cwd ? scanCommandsFromDir(path.join(cwd, '.claude', 'commands')) : [];
     const plugin = scanAllPluginCommandDirs(claudeDir);
@@ -91,8 +76,7 @@ export class CommandProvider {
   }
 }
 
-// Walk `~/.claude/plugins/marketplaces/*/plugins/*/commands/` and collect
-// every plugin's namespaced commands.
+// `~/.claude/plugins/marketplaces/*/plugins/*/commands/`
 function scanAllPluginCommandDirs(claudeDir: string): CommandEntry[] {
   const marketplacesRoot = path.join(claudeDir, 'plugins', 'marketplaces');
   const out: CommandEntry[] = [];

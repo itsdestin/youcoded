@@ -1,11 +1,5 @@
-// Rotating, batched, async JSONL writer for the hitch recorder (hitch-recorder.ts).
-// Same private-file pattern as providers/chatgpt-request-diagnostics.ts (dir 0700, file 0600,
-// rotate by rename at a size cap), with three differences that matter here:
-//  - lines are BUFFERED in memory and flushed at most every `flushMs` (2 s), so a burst of
-//    hitches is one write, not one per line;
-//  - the file is opened, appended and CLOSED on every flush — it is never held open, so a
-//    reader (scripts/perf-lab/hitch-report.mjs) can read it from outside while the app runs;
-//  - nothing here is synchronous: the main process must never block on this (performance rule 1).
+// Rotating, batched, async JSONL writer for the hitch recorder. Lines are buffered and flushed at most every
+// `flushMs`; the file is closed after each flush so an outside reader can read it; nothing is synchronous.
 import { promises as fsp } from 'node:fs';
 import { join } from 'node:path';
 
@@ -19,9 +13,7 @@ export interface WriterOptions {
   /** Queued-but-unwritten bytes beyond which new lines are dropped (counted), so a stuck disk cannot grow memory. */
   maxQueueBytes?: number;
   fs?: Pick<typeof fsp, 'mkdir' | 'stat' | 'rename' | 'open'>;
-  /** A line written FIRST into every fresh file after a rotation (null = nothing). WHY: the startup line (which says
-   *  installed vs developer build) is written once per launch; after a rotation the live file lost it, and the reader
-   *  could no longer say which build the data came from (owner's log, 2026-12-21). */
+  /** Written first into each file after a rotation (null = nothing), so either file says which build it is. */
   header?: () => object | null;
 }
 
@@ -54,7 +46,7 @@ export class RotatingJsonlWriter {
     if (this.queued + line.length > this.o.maxQueueBytes) { this.lost++; return; }
     this.queue.push(line);
     this.queued += line.length;
-    // WHY one-shot, armed on the first line: nothing wakes up while there is nothing to write.
+    // One-shot: nothing wakes up while there is nothing to write.
     if (!this.timer && !this.flushing) {
       this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, this.o.flushMs);
       this.timer.unref();
@@ -93,7 +85,6 @@ export class RotatingJsonlWriter {
         // rename replaces an existing hitches.1.jsonl atomically: two files max, never a gap.
         await fs.rename(live, join(dir, this.o.rotatedFile));
         this.rotations++;
-        // The fresh file starts with the header (the launch's startup line), so either file alone says which build it is.
         text = this.headerLine() + text;
       }
       const handle = await fs.open(live, 'a', 0o600);

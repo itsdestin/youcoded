@@ -1,11 +1,6 @@
-// update-exit.ts — the few instant steps that install an update while the app is exiting, the Mac swap
-// helper they hand off to, and the record of an attempt (#183 T3, design §4 and rev 4).
-//
-// WHY its own module: the exit hook runs after teardown, from Electron's will-quit AND from the 10 s
-// watchdog right before app.exit(), so it may do only instant work (rev 4 F4): one rename, one small file
-// write, one detached spawn. Everything slow (hashing, the brake, mounting a disk image) happened earlier,
-// in update-service.ts's prepare step and at download time. Keeping the instant part here makes that
-// promise checkable: `runExitPlan` is synchronous and a test scans its source for anything async.
+// The instant steps that install an update as the app exits, the Mac swap helper, and the attempt record. The exit
+// hook runs from will-quit and the watchdog right before app.exit(), so only instant work goes here; a test scans
+// `runExitPlan` for anything async.
 import fs from 'fs';
 import path from 'path';
 import { spawn as nodeSpawn } from 'child_process';
@@ -34,29 +29,25 @@ export function nsisArgs(relaunch: boolean): string[] {
 }
 
 /**
- * The instant exit steps. SYNCHRONOUS ON PURPOSE (design rev 4 F4): the process is about to end, so
- * nothing may be awaited here; the sync calls are on the main-blocking-calls allowlist with that reason.
- * Writes the attempt record first (so a spawn that dies still counts), then does exactly one thing.
- * Returns whether the install step was handed off.
+ * SYNCHRONOUS ON PURPOSE: the process is ending (allowlisted in main-blocking-calls). Returns
+ * whether the install was handed off.
  */
 export function runExitPlan(plan: ExitPlan, relaunch: boolean, deps: ExitDeps): boolean {
   const warn = deps.warn ?? (() => {});
   try {
-    // WHY before the step, not after: the next launch decides "did it work" from this file alone.
+    // Before the step: the next launch judges success from this file alone.
     fs.writeFileSync(deps.attemptPath, JSON.stringify({ version: plan.version, at: (deps.now ?? Date.now)(), failures: deps.failures }));
   } catch (e) { warn('could not write attempt.json', e); }
   try {
     if (plan.kind === 'win-nsis') {
       const child = (deps.spawn ?? nodeSpawn)(plan.installer, nsisArgs(relaunch), { detached: true, stdio: 'ignore', windowsHide: false });
-      // WHY relaunch on a failed start (review): Restart was pressed, so the app must not just vanish when
-      // the installer never ran; the old version reopens and the attempt record counts the failure.
+      // Restart was pressed: if the installer never ran, reopen rather than vanish.
       child.on?.('error', (e: Error) => { warn('installer did not start', e); if (relaunch) deps.relaunch(); });
       child.unref();
       return true;
     }
     if (plan.kind === 'appimage') {
-      // Same folder as the running image, so this is one atomic rename (design D20); the running process
-      // keeps its open file, the next start runs the new one.
+      // Same folder, so one atomic rename; the running process keeps its open file.
       fs.renameSync(plan.staged, plan.target);
       if (relaunch) deps.relaunch();
       return true;
@@ -67,7 +58,7 @@ export function runExitPlan(plan: ExitPlan, relaunch: boolean, deps: ExitDeps): 
     return true;
   } catch (e) {
     warn('exit install step failed', e);
-    // Same reasoning: a spawn that threw, a rename or go-file write that failed. Nothing was installed.
+    // Nothing was installed: reopen.
     if (relaunch) { try { deps.relaunch(); } catch { /* the process is exiting anyway */ } }
     return false;
   }
@@ -90,33 +81,12 @@ export async function readAttempt(attemptPath: string): Promise<AttemptRecord | 
 // ─── macOS swap helper ──────────────────────────────────────────────────────
 
 /**
- * The helper, as FIXED script text. It is never built from paths: they arrive as positional arguments
- * ($1..$8), so a space or a quote in one cannot change what runs (design §4). Used twice: as the user
- * (writable bundle) and as root (the one password box, started through osascript).
- *
- *   $1 pid of the app   $2 the installed bundle   $3 the staged new bundle   $4 the go file
- *   $5 what to delete when finished (the staged app, or its private folder)
- *   $6 'user' | 'root'  $7 the running app's designated requirement (root re-checks it)  $8 the user's uid
- *
- * It waits for the app to EXIT, then looks for the go file (rev 4 F2): present = swap, absent = delete the
- * staging and stop. So a held Restart, a crash, a SIGTERM or a plain quit with the switch off never swaps.
- * It gives up after 24 h. Any failed step puts the old bundle back.
- *
- * Interrupted swap (review): between `mv old → old.bak` and `mv staged → old` the bundle path briefly does
- * not exist. A helper that is killed there leaves only `old.bak`; the next helper's first act is to put it
- * back. The writable case stages BESIDE the bundle (same volume), so both moves are renames and the gap is
- * microseconds. The password case stages in $TMPDIR, which may be another volume, so `mv staged → old` can be
- * a copy and the gap longer: that case relies on this recovery and on the rollback below.
- *
- * Root mode (code review F2) never trusts anything a user can rename. The staged app sits in a folder the
- * USER owns, and a same-user process can swap a different folder into that path at any moment: checking an app
- * by path and then moving it by path would install whatever won the race, as root. So root first COPIES the
- * staged app into a folder it creates itself (mktemp -d under a root-owned location, mode 700), takes ownership
- * of the copy, runs the `codesign -R` check on THAT copy, and moves only that copy into place. Nothing
- * user-writable is read after the copy. It also refuses a symlinked folder/app and a folder that does not
- * belong to the starting user ($8) before copying, and uses `chown -h` so a link is never followed.
- * The YC_* variables are test seams only (a Linux runner has no codesign/open); osascript's root shell
- * starts with a clean environment, so they cannot reach the real run.
+ * FIXED script text: paths arrive only as arguments, never built into it. Run as the user or as root (osascript).
+ *   $1 app pid  $2 installed bundle  $3 staged bundle  $4 go file  $5 delete when done
+ *   $6 'user'|'root'  $7 designated requirement  $8 user's uid
+ * Waits for exit; swaps only if the go file exists. Restores old.bak if a swap was interrupted.
+ * Security: root mode copies the staged app into its own folder and verifies and installs THAT copy,
+ * never a user-writable path. YC_* are test seams (osascript's root shell has a clean environment).
  */
 export const MAC_HELPER_SCRIPT = `
 pid="$1"; old="$2"; staged="$3"; go="$4"; cleanup="$5"; mode="$6"; req="$7"; uid="$8"
@@ -179,15 +149,14 @@ export interface MacHelperInput {
 }
 
 /** Where the go file lives and what the helper deletes, by where the staged app sits. */
-// WHY path.posix (CI on Windows): these are macOS paths wherever the function runs, so they are read as POSIX paths.
+// path.posix: these are macOS paths even when tests run on Windows.
 export function macGoPaths(staged: string): { goFile: string; cleanup: string; mode: 'user' | 'root' } {
   // Password case: `<tmp>/youcoded-update-<v>/YouCoded.app` in a mode-700 folder that holds the go file too.
   if (path.posix.basename(staged) === 'YouCoded.app' && path.posix.basename(path.posix.dirname(staged)).startsWith('youcoded-update-')) {
     const folder = path.posix.dirname(staged);
     return { goFile: path.posix.join(folder, 'go'), cleanup: folder, mode: 'root' };
   }
-  // Writable case: the hidden `.YouCoded-update-<v>.app` beside the bundle; its go file is a sibling (the
-  // startup sweep removes both, and nothing is ever written INSIDE the staged bundle: that breaks its seal).
+  // Writable case: the go file is a sibling, never INSIDE the bundle (that breaks its seal).
   return { goFile: staged + '.go', cleanup: staged, mode: 'user' };
 }
 
@@ -198,10 +167,9 @@ export function macHelperArgv(i: MacHelperInput): string[] {
 }
 
 /**
- * The administrator start: ONE osascript call that raises the Mac's own password box and starts the
- * same helper as root, in the background, returning at once. The AppleScript is fixed text; the helper
- * script and every path ride as arguments and are quoted by AppleScript's own `quoted form of`.
- * Every argument is non-empty and none starts with "-" (osascript would read that as its own option).
+ * One osascript call: the Mac's password box, then the helper as root in the background. Fixed
+ * AppleScript; everything else is an argument quoted by `quoted form of`. No argument may be empty
+ * or start with "-".
  */
 export function macRootStartArgs(i: MacHelperInput): string[] {
   const argv = macHelperArgv({ ...i, mode: 'root' }).slice(1); // [script, 'sh', pid, …]

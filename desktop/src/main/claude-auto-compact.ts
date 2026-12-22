@@ -2,9 +2,8 @@ import type { AutoCompactState } from '../shared/claude-control-types';
 
 // The size at which Claude Code summarizes a chat by itself, and how full the chat is against it.
 //
-// WHY this exists (Destin, 2026-12): since Claude Code 2.1.336 the status line's percentage is measured against the auto-compact
-// size (400k on a 1M model), but the app kept multiplying it by the model's full window, so a chat holding 193k read as 480k.
-// The status line never says which size it used, so it is read from where Claude Code keeps it.
+// Since Claude Code 2.1.336 the status line's percentage is measured against the auto-compact size (400k on a
+// 1M model), not the model's window. It never says which size it used, so it is read from Claude Code's settings.
 
 /** Claude Code's own default on a model that holds a million tokens (`/autocompact` shows "auto (400k tokens)", 2.1.350). */
 const DEFAULT_ON_LARGE_MODELS = 400_000;
@@ -89,7 +88,7 @@ export const autoCompactSizes = new AutoCompactSizes();
 /**
  * A chat's status-line figures with the window it is really measured against, and the percent left from the true token count.
  * WHY from the count: Claude Code's own percentage changes meaning when a reopened chat gets its first message (full window
- * before, auto-compact size after), which is the jump Destin saw.
+ * before, auto-compact size after), so it jumps.
  */
 export function withAutoCompact(
   sessionId: string, stats: Record<string, any>, percentLeft: number | undefined,

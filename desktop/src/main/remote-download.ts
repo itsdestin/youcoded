@@ -1,36 +1,5 @@
-// Download over remote access — a short-lived link, always saved, never
-// displayed, resumable (remote access batch 3, technical design 2026-09-10 §10;
-// contract rows R9, R10, R18, R20).
-//
-// WHY a link and not the bytes over the WebSocket: a 60 MB file through the
-// socket would sit in the renderer as one string, block the chat while it
-// arrived, and give the phone nothing to pause or resume. A plain HTTP GET lets
-// the browser's own download manager do what it already does — progress, a
-// notification, resume after a drop — and keeps the chat usable (R9).
-//
-// WHY the token is the whole secret: 32 random bytes, base64url, in memory
-// only. The GET carries no cookie and no device credential (a download manager
-// on Android fetches from its own process and has neither), so the link itself
-// is what authorizes. It is bound to the device and socket that minted it, dies
-// with the process, with an unpair (R10), and after five idle minutes.
-//
-// WHY the identity compare and not the flag: between mint and GET the file at
-// that path can be swapped for a symlink to a secret. O_NOFOLLOW refuses that
-// where it exists (not Windows, R3-6); comparing the opened handle's dev/ino
-// against the mint-time identity refuses it everywhere, so the compare is the
-// guard and the flag is a courtesy (R2-1). A filesystem that reports inode 0
-// has no stable identity to compare, so a mint there is refused outright.
-//
-// Hardened after the T7 review (2026-09-10): the stream slot is reserved before
-// the first await and released from a close listener attached at once, so a
-// burst cannot beat the cap and a hang-up mid-open cannot leak a slot or a file
-// handle (findings 1, 2); identity is pinned through an OPEN handle at mint and
-// the path re-resolved on both sides, so a folder swapped for a link on the way
-// is caught (3); a stalled transfer is ended after an idle timeout and "busy"
-// answers 503 (5); the link is renewed when a transfer ends (6); If-Match is
-// honoured (7); refusals carry their real cause (8); links per device are
-// capped (10); a pipe cannot block a file thread (11); a file cut short ends
-// the connection (12).
+// Remote-access download: an HTTP GET so the browser's download manager does the work (saved, resumable). It sends
+// no credential, so the link's random token authorizes; it expires and dies with an unpair.
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
@@ -46,21 +15,11 @@ type FileHandle = fs.promises.FileHandle;
 
 /** Sliding: renewed by every GET and again when a transfer ends. */
 export const DOWNLOAD_TOKEN_TTL_MS = 5 * 60_000;
-/** Per SOCKET (R3-7): two tabs are two sockets, two budgets. */
+/** Per socket: two tabs are two budgets. */
 export const MAX_LIVE_STREAMS_PER_SOCKET = 2;
-/**
- * Links one device may hold at once. WHY a cap: every mint reads the project
- * index and sidecars and keeps an entry for five minutes, so a loop of mints
- * would otherwise grow the map without bound (T7 review, finding 10). Sixteen
- * is far more than a person tapping Download can use; the oldest goes first.
- */
+/** Links per device, so a loop of mints cannot grow the map without bound; the oldest goes first. */
 export const MAX_TOKENS_PER_DEVICE = 16;
-/**
- * How long a transfer may make no progress before the host ends it. WHY: a
- * phone that changes networks mid-download without a clean disconnect leaves
- * the connection open until TCP gives up (~15 min on Linux), holding a stream
- * slot the whole time (T7 review, finding 5).
- */
+/** A phone that switches networks mid-download would otherwise hold a slot until TCP gives up (~15 min). */
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 
 const TOKEN_BYTES = 32;
@@ -86,14 +45,8 @@ export interface MintRequest {
 }
 
 /**
- * Refusal codes, each naming what the host actually decided. The phone's
- * notice puts them into words and must never guess (download-file.ts):
- *   sensitive      the real path is in the private set (keys, credentials, .env)
- *   kept-on-computer  the real path is on the phone deny list (phone-read-deny.ts: .git, keys, the app's own secrets…)
- *   outside-roots  not under any folder the computer shows, nor a tracked file
- *   not-a-file     a folder, a pipe, a device
- *   not-allowed    no stable identity (inode 0), or the path changed under us
- *   busy, orphan, no path — as named; anything else is an I/O error's own text
+ * Refusal codes, worded by the phone (download-file.ts), which must not guess: sensitive, kept-on-computer
+ * (phone-read-deny.ts), outside-roots, not-a-file, not-allowed, busy, orphan, no path; else an I/O error's text.
  */
 export type MintResult =
   | { ok: true; url: string; name: string; sizeBytes: number }
@@ -117,14 +70,7 @@ export interface RemoteDownloadsOptions {
   afterOpenForTest?: (realPath: string) => Promise<void>;
 }
 
-/**
- * The path an open handle really refers to, where the platform can say
- * (Linux: /proc/self/fd). WHY: a folder on the way swapped for a link and
- * swapped BACK between the open and a re-resolve passes every path-string
- * check (T7 re-review, finding 3); the kernel's answer does not move. Elsewhere
- * null, and the identity compare plus the re-resolve remain the guard — that
- * swap-and-swap-back window is the documented residue on macOS and Windows.
- */
+/** The path an open handle really refers to (Linux only, else null). */
 async function openedPathOf(fh: FileHandle): Promise<string | null> {
   if (process.platform !== 'linux') return null;
   return fs.promises.readlink(`/proc/self/fd/${fh.fd}`).catch(() => null);
@@ -164,8 +110,7 @@ function parseRange(header: string | undefined, size: number): { start: number; 
     end = size - 1;
   } else {
     start = Number(a);
-    // An inverted range-spec is invalid, and an invalid Range is ignored
-    // (RFC 9110 section 14.2), not refused (T7 review, finding 14).
+    // An invalid Range is ignored, not refused (RFC 9110 §14.2).
     if (b !== '' && Number(b) < start) return null;
     end = b === '' ? size - 1 : Math.min(Number(b), size - 1);
   }
@@ -200,29 +145,16 @@ export class RemoteDownloads {
     this.afterOpenForTest = opts.afterOpenForTest;
   }
 
-  /**
-   * Read-only; no final-component symlink where the platform can refuse one;
-   * never block on a pipe or device. A regular file ignores O_NONBLOCK, and a
-   * FIFO opened without it waits for a writer on a shared libuv thread — four
-   * such opens would stall every file read in the main process (finding 11).
-   * Both optional flags are undefined on Windows.
-   */
+  /** O_NONBLOCK: a pipe opened without it waits on a shared libuv thread. Both optional flags are undefined
+   *  on Windows. */
   private openFlags(): number {
     return fs.constants.O_RDONLY
       | (fs.constants.O_NONBLOCK ?? 0)
       | (this.noFollow ? (fs.constants.O_NOFOLLOW ?? 0) : 0);
   }
 
-  /**
-   * Policy, in order (§10.1): resolve the real path; a sensitive real path is
-   * refused first; then allowed when the bytes-read authorization says so
-   * (saved folders, indexed projects and tracked externals — the set read-binary
-   * uses), or — given a projectRoot and an artifactId — when the artifact read
-   * authorization passes for a record the sidecar actually holds. The caller
-   * (remote-server.ts) passes the record only for a folder the computer shows
-   * or a live session runs in. No size gate: Download exists for the file the
-   * phone will not preview.
-   */
+  /** Order: real path; sensitive refused; then bytes-read authorization, or a sidecar record's artifact-read
+   *  authorization. No size gate: Download is for what the phone will not preview. */
   async mint(req: MintRequest, who: { deviceId: string; socketId: string }): Promise<MintResult> {
     this.sweepExpired();
     const { absolutePath } = req;
@@ -235,8 +167,7 @@ export class RemoteDownloads {
       return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
     }
     if (isSensitivePath(canonicalize(realPath, null))) return { ok: false, error: 'sensitive' };
-    // WHY (2026-10-01 one-core R3-SEC): Download is phone-only, so the phone deny list applies to every mint, on the
-    // resolved path and the name the phone gave (`.git/config`, `id_rsa`, `*.pem`, the remote password file…).
+    // Download is phone-only, so the phone deny list applies, to the given and resolved paths.
     if (await isPhoneDeniedFile(absolutePath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
 
     const bytes = await authorizeBytesRead(realPath);
@@ -250,11 +181,7 @@ export class RemoteDownloads {
       return { ok: false, error: 'outside-roots' };
     }
 
-    // Pin the identity through an OPEN handle, then confirm the path still
-    // leads where it did. WHY not stat(realPath): stat follows symlinks, so a
-    // folder on the way swapped for a link during the (slow) authorization
-    // above would pin the secret's identity under a harmless-looking path, and
-    // the GET's identity compare would then agree with it (finding 3).
+    // Pin the identity through an OPEN handle, not stat(), then confirm the path still leads there.
     await this.beforePinForTest?.(realPath);
     let fh: FileHandle;
     try {
@@ -279,9 +206,7 @@ export class RemoteDownloads {
       await fh.close().catch(() => { /* already closed */ });
     }
 
-    // Capacity: drop this device's oldest links first (Map order is mint order),
-    // but never one with a download streaming right now — its resume would get
-    // a permanent 404 (T7 re-review, finding 5). If every link is busy, say so.
+    // Drop this device's oldest links (Map order), never a streaming one: its resume would 404 for good.
     const mine = [...this.tokens.values()].filter((t) => t.deviceId === who.deviceId);
     const excess = mine.length - (MAX_TOKENS_PER_DEVICE - 1);
     if (excess > 0) {
@@ -296,25 +221,17 @@ export class RemoteDownloads {
       token, deviceId: who.deviceId, socketId: who.socketId, realPath, name,
       dev: st.dev, ino: st.ino, expiresAt: this.now() + DOWNLOAD_TOKEN_TTL_MS,
     });
-    // The name rides the URL so the Android download manager — which picks a
-    // file name before it sees a header — has one; the host never reads it
-    // back (the token is the only thing looked up).
+    // The name is in the URL for Android's download manager, which names the file before seeing headers.
     return { ok: true, url: `${ROUTE_PREFIX}${token}/${encodeURIComponent(wellFormed(name))}`, name, sizeBytes: Number(st.size) };
   }
 
-  /**
-   * The artifact route: a record the project's sidecar holds, resolved and
-   * authorized the way artifacts:get does (symlinks resolved, in-root for
-   * internals, protected paths refused), and it must resolve to the SAME real
-   * file the phone named.
-   */
+  /** A sidecar record, authorized as artifacts:get does; it must resolve to the same real file. */
   private async authorizedAsArtifact(projectRoot: string, artifactId: string, realPath: string): Promise<boolean> {
     const sidecar = await readSidecarShared(projectRoot).catch(() => null);
     if (!sidecar || 'corrupted' in sidecar) return false;
     const artifact = sidecar.artifacts.find((a) => a.id === artifactId);
     if (!artifact) return false;
-    // A `../` record is judged the way artifacts:get judges it (re-review C5);
-    // without this its relative location resolved against the app's own folder.
+    // A `../` record's relative location would otherwise resolve against the app's own folder.
     const judged = await judgeRecordLocation(projectRoot, artifact).catch(() => null);
     if (judged && !judged.ok) return false;
     const fullPath = judged?.ok ? judged.realPath
@@ -324,11 +241,7 @@ export class RemoteDownloads {
     return !!auth && auth.ok && auth.realPath === realPath;
   }
 
-  /**
-   * Every link a device held AND every download it has streaming: removing a
-   * device ends its right to download at once, not after its current transfer
-   * finishes (R10; T7 re-review, finding 4). Called on unpair.
-   */
+  /** On unpair: drops its links AND ends its streaming downloads at once. */
   revokeDevice(deviceId: string): void {
     for (const [token, entry] of this.tokens) if (entry.deviceId === deviceId) this.tokens.delete(token);
     for (const res of [...(this.liveResponses.get(deviceId) ?? [])]) res.destroy();
@@ -345,21 +258,15 @@ export class RemoteDownloads {
     return this.live.get(socketId) ?? 0;
   }
 
-  /**
-   * Route anything under `/download/`. Returns false for any other path so the
-   * caller falls through to the app; true means the response is owned here —
-   * including a malformed download path, which gets 404 rather than the app
-   * page (finding 14). Matched BEFORE the static handler and the Vite proxy, or
-   * the SPA fallback would answer an expired link with index.html and a 200.
-   */
+  /** True = owned here, malformed paths included (404). Must run BEFORE the static handler and Vite proxy, or a
+   *  dead link gets index.html with a 200. */
   handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const pathname = (req.url ?? '').split('?')[0];
     if (pathname !== '/download' && !pathname.startsWith(ROUTE_PREFIX)) return false;
     const m = ROUTE.exec(pathname);
     if (!m) { this.notFound(res); return true; }
     void this.serve(m[1], req, res).catch(() => {
-      // Anything unexpected mid-response: end it without a body. The client's
-      // download manager shows a failed transfer and retries the same URL.
+      // The download manager retries the same URL.
       if (!res.headersSent) res.writeHead(500, { 'Content-Length': '0', 'Cache-Control': 'no-store' });
       res.end();
     });
@@ -367,8 +274,7 @@ export class RemoteDownloads {
   }
 
   private notFound(res: http.ServerResponse): void {
-    // Empty body, deliberately: an unknown, expired or revoked link says
-    // nothing about which of the three it was (R20 — never a page).
+    // Empty on purpose: unknown, expired and revoked look the same.
     res.writeHead(404, { 'Content-Length': '0', 'Cache-Control': 'no-store' });
     res.end();
   }
@@ -381,10 +287,7 @@ export class RemoteDownloads {
       this.notFound(res);
       return;
     }
-    // The cap is on STREAMS, keyed by the minting socket: a resume after a drop
-    // counts against the dead socket's budget, never the new one, by intent
-    // (§10). Over the cap: 503 + Retry-After, which download managers retry
-    // (a 429 is a permanent failure to Android's; finding 5).
+    // Streams are capped per minting socket. 503, not 429: Android's download manager treats 429 as permanent.
     const socketId = entry.socketId;
     const inUse = this.live.get(socketId) ?? 0;
     if (inUse >= MAX_LIVE_STREAMS_PER_SOCKET) {
@@ -393,11 +296,8 @@ export class RemoteDownloads {
       return;
     }
 
-    // Reserve the slot NOW, before the first await, and release it from a
-    // close listener attached NOW. WHY both: a check here and a count after the
-    // awaits let a burst of GETs all pass before any counted (finding 2), and a
-    // listener attached after the awaits never hears a hang-up that happened
-    // during them — the slot and the file handle leaked for good (finding 1).
+    // Reserve the slot and attach the close listener BEFORE the first await: else a burst beats the cap and a
+    // hang-up leaks the slot and handle.
     this.live.set(socketId, inUse + 1);
     this.liveByToken.set(token, (this.liveByToken.get(token) ?? 0) + 1);
     const deviceId = entry.deviceId;
@@ -412,16 +312,12 @@ export class RemoteDownloads {
       fh = null;
       if (h) void h.close().catch(() => { /* already closed */ });
     };
-    // A per-transfer idle timer, refreshed by progress. WHY not the socket's own
-    // timeout (as before): clearing it when the response closed also cancelled
-    // the server's keep-alive timer, and a pipelined second request's transfer
-    // lost its timer to the first response's close (T7 re-review, finding 2).
+    // Own idle timer: the socket timeout is shared with keep-alive and pipelined requests.
     const idle = setTimeout(() => res.destroy(), this.idleTimeoutMs);
     idle.unref?.();
     const progressed = () => { idle.refresh(); };
     res.on('drain', progressed);
-    // Set once this request's file headers are sent: only a request that served
-    // the file renews its link (finding 7).
+    // Only a request that served the file renews its link.
     let served = false;
     res.on('close', () => {
       closed = true;
@@ -432,8 +328,7 @@ export class RemoteDownloads {
       if (t <= 0) this.liveByToken.delete(token); else this.liveByToken.set(token, t);
       deviceResponses.delete(res);
       if (deviceResponses.size === 0 && this.liveResponses.get(deviceId) === deviceResponses) this.liveResponses.delete(deviceId);
-      // Sliding from the END of a transfer too: a long download that drops
-      // after nearly five minutes must still be resumable (finding 6).
+      // Renewed at the end too, so a long download that drops can resume.
       const current = this.tokens.get(token);
       if (served && current) current.expiresAt = this.now() + DOWNLOAD_TOKEN_TTL_MS;
       if (stream) stream.destroy(); else dropHandle();
@@ -442,7 +337,7 @@ export class RemoteDownloads {
     try {
       fh = await this.openForServe(entry.realPath, this.openFlags());
     } catch {
-      // ELOOP (a symlink where a file was), ENOENT, EACCES: all the same answer.
+      // Every open failure gets the same answer.
       if (!closed) this.notFound(res);
       return;
     }
@@ -460,14 +355,10 @@ export class RemoteDownloads {
       return;
     }
     if (closed) { dropHandle(); return; }
-    // The identity compare — the guard on every platform — plus the path still
-    // resolving to itself: O_NOFOLLOW guards only the last component, so a
-    // folder on the way swapped for a link must be caught here (finding 3).
+    // Same identity, same resolved path, still not denied.
     if (st.dev !== entry.dev || st.ino !== entry.ino || !st.isFile()
         || realNow !== entry.realPath || (opened !== null && opened !== entry.realPath)
         || isSensitivePath(canonicalize(realNow, null))
-        // WHY (2026-10-01 one-core R3-SEC): the same deny list again at the GET, in case the file was swapped for a
-        // link to a secret after the link was minted.
         || await isPhoneDeniedFile(realNow)) {
       this.tokens.delete(token);     // a link that can never succeed again
       dropHandle();
@@ -480,9 +371,7 @@ export class RemoteDownloads {
     const etag = `"${st.dev}-${st.ino}-${size}-${Math.floor(mtimeMs)}"`;
     const lastModified = new Date(mtimeMs).toUTCString();
 
-    // If-Match: Android's download manager resumes with it. A file edited in
-    // place keeps its inode, so without this a resume would stitch the new
-    // version's tail onto the old half (finding 7). Strong comparison only.
+    // Android resumes with If-Match; a file edited in place would otherwise be stitched onto the old half.
     const ifMatch = typeof req.headers['if-match'] === 'string' ? req.headers['if-match'].trim() : undefined;
     if (ifMatch !== undefined && ifMatch !== '*' && !ifMatch.split(',').map((t) => t.trim()).includes(etag)) {
       dropHandle();
@@ -490,10 +379,7 @@ export class RemoteDownloads {
       res.end();
       return;
     }
-    // If-Range: a resume is only a resume when the file is the one the client
-    // has half of. Only the ETag counts — Last-Modified has one-second
-    // resolution, so an edit within that second would pass a date — and any
-    // mismatch answers 200 from byte 0 (finding 14).
+    // If-Range: only the ETag counts (dates have one-second resolution); a mismatch sends from byte 0.
     const ifRange = typeof req.headers['if-range'] === 'string' ? req.headers['if-range'].trim() : undefined;
     const rangeAllowed = !ifRange || ifRange === etag;
     const range = rangeAllowed ? parseRange(typeof req.headers.range === 'string' ? req.headers.range : undefined, size) : null;
@@ -519,8 +405,7 @@ export class RemoteDownloads {
     };
     if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
     res.writeHead(range ? 206 : 200, headers);
-    // A GET that serves the file renews its link (§10: sliding expiry); a HEAD,
-    // a refusal or a failure does not (finding 7).
+    // Sliding expiry: GET only.
     if (req.method === 'GET') {
       served = true;
       entry.expiresAt = this.now() + DOWNLOAD_TOKEN_TTL_MS;
@@ -532,9 +417,7 @@ export class RemoteDownloads {
       return;
     }
 
-    // The stream owns the handle from here (autoClose). A file cut short while
-    // it is read ends the CONNECTION, never a response shorter than its
-    // Content-Length that a client could keep waiting on (finding 12).
+    // The stream owns the handle now. A file cut short ends the CONNECTION, or the client would wait on it.
     const s = fh.createReadStream({ start, end, autoClose: true });
     stream = s;
     fh = null;

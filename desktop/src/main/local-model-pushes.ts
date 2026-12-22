@@ -29,7 +29,7 @@ export function wireLocalModelPushes(deps: LocalModelPushDeps) {
   // The last chat on a model closing unloads it. releaseModel, not unloadModel: a model set to "keep loaded" stays.
   nativeHost.setModelReleasedHandler((modelId) => { void engineManager.releaseModel(modelId); });
 
-  // Each chat is told its model's state only when it changes (load progress and a model switch both count).
+  // Push a chat its model's state only when it changes.
   const lastState = new Map<string, string>(); // session id -> last pushed signature
   const pushState = (sessionId: string, m: Pick<EngineModel, 'id' | 'state' | 'sizeBytes' | 'loadedBytes' | 'loadExpectedMs'>) => {
     const sig = `${m.id}:${m.state}:${m.loadedBytes ?? ''}:${m.loadExpectedMs ?? ''}`;

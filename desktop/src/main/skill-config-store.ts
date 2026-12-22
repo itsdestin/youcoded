@@ -6,23 +6,15 @@ import { atomicWriteSync } from './atomic-write';
 
 const CONFIG_PATH = path.join(os.homedir(), '.claude', 'youcoded-skills.json');
 
-// Per-writer counter for save()'s temp filename — see the comment there.
-
-// The built-in theme slugs (YouCoded pair first), seeded as favorites on first-read so a new user
-// sees a populated Appearance panel. Mirrors the skill-favorites seeding in
-// createDefaultConfig. Must stay in sync with BUILTIN_THEMES in theme-context.tsx.
+// Seeded as favorites so a new user's Appearance panel is populated. Keep in sync with BUILTIN_THEMES
+// in theme-context.tsx.
 const DEFAULT_THEME_FAVORITES = ['youcoded', 'youcoded-night', 'light', 'dark', 'midnight', 'creme'];
 
-// The built-ins the seed held before the YouCoded pair shipped (v1.3.1). A profile
-// with favorites but no `themeFavoritesOffered` record was seeded with exactly these.
+// A profile with favorites but no `themeFavoritesOffered` record was seeded with exactly these.
 const ORIGINAL_BUILTIN_THEMES = ['light', 'dark', 'midnight', 'creme'];
 
-/** Star each built-in theme this profile has never been offered, once. Returns true
- *  when the config changed, so the caller persists exactly once.
- *  WHY (Destin, 2026-10-22: "our new youcoded/youcoded night themes dont seem to be
- *  selectable"): the Appearance panel shows favorites only, and the seed runs once —
- *  so a profile seeded before a built-in existed never showed it. The offered record
- *  is what makes it once: a user who later unstars a built-in keeps it unstarred. */
+/** Stars each built-in theme this profile was never offered (the panel shows only favorites). The offered
+ *  record keeps a later unstar. True when the config changed. */
 function offerNewBuiltinThemes(config: UserSkillConfig): boolean {
   const offered = new Set(config.themeFavoritesOffered ?? ORIGINAL_BUILTIN_THEMES);
   const fresh = DEFAULT_THEME_FAVORITES.filter(s => !offered.has(s));
@@ -37,8 +29,7 @@ function offerNewBuiltinThemes(config: UserSkillConfig): boolean {
 const DEFAULT_CHIPS: ChipConfig[] = [
   { skillId: 'journaling-assistant', label: 'Journal', prompt: "let's journal" },
   { skillId: 'claudes-inbox', label: 'Inbox', prompt: 'check my inbox' },
-  // WHY everyday chips (2026-11-01 phone test): "Git Status / Review PR / Fix Tests" read as developer jargon to the
-  // app's general audience. Only NEW configs get these — saved chip lists are never rewritten.
+  // Everyday wording for a general audience. Only new configs get these; saved chips are never rewritten.
   { label: 'Summarize', prompt: 'summarize this for me: ' },
   { label: 'Plan my day', prompt: 'help me plan my day' },
   { label: 'Explain this', prompt: 'explain this in simple terms: ' },
@@ -59,12 +50,11 @@ function createDefaultConfig(existingSkillIds: string[]): UserSkillConfig {
 
 export class SkillConfigStore {
   private config: UserSkillConfig | null = null;
-  // WHY: set when the file could not be READ (locked, no permission). The file is
-  // probably fine, so while this is set save() must not overwrite it with defaults.
+  // Set when the file could not be read (locked, no permission): save() must not overwrite it.
   private readFailed = false;
 
   load(): UserSkillConfig {
-    // WHY: after a failed read we retry on the next call instead of trusting the stand-in defaults.
+    // After a failed read, retry rather than trust the stand-in defaults.
     if (this.config && !this.readFailed) return this.config;
     this.readFailed = false;
     try {
@@ -75,17 +65,10 @@ export class SkillConfigStore {
       // Ensure packages field exists even on v2 configs created before this field
       if (!this.config.packages) this.config.packages = {};
 
-      // Phase 6 monolith-layer migration removed: decomposition-v3 is a clean
-      // break (plan §9.1). The packages map is now authoritative; hook-,
-      // integration-, and mcp-reconciler populate runtime state from
-      // filesystem manifests on launch instead of a one-time migration.
-
       return this.config;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
-      // WHY: a read/IO error (file busy, locked by antivirus, permission) says nothing
-      // about the file's contents. Resetting here would overwrite the user's real
-      // favorites/chips/private prompts. Use defaults in memory only and leave the file alone.
+      // A read error says nothing about the contents: use defaults in memory and leave the file.
       if (typeof code === 'string' && code !== 'ENOENT') {
         console.error('[SkillConfigStore] Could not read config, leaving file untouched:', err);
         this.readFailed = true;
@@ -96,7 +79,7 @@ export class SkillConfigStore {
       if (fs.existsSync(CONFIG_PATH)) {
         console.error('[SkillConfigStore] Corrupt config, backing up:', err);
         try {
-          // WHY: a unique name per incident, so a second incident cannot overwrite the first backup.
+          // Unique per incident, so a second cannot overwrite the first backup.
           fs.copyFileSync(CONFIG_PATH, `${CONFIG_PATH}.${Date.now()}.bak`);
         } catch { /* best-effort backup */ }
       }
@@ -112,7 +95,7 @@ export class SkillConfigStore {
   }
 
   private save(): void {
-    if (this.readFailed) return; // WHY: never overwrite a file we could not read
+    if (this.readFailed) return; // never overwrite a file we could not read
     // Atomic with a temp name per write: the dev instance and the installed app both write this file.
     atomicWriteSync(CONFIG_PATH, JSON.stringify(this.config, null, 2));
   }
@@ -135,10 +118,7 @@ export class SkillConfigStore {
 
   getThemeFavorites(): string[] {
     const config = this.load();
-    // Lazy seed on first access. Config written back in the same call so the
-    // seed survives even if the caller never mutates. We only seed when the
-    // key is missing — an empty array is a legitimate user state (they
-    // unstarred everything) and must be preserved.
+    // Seed only when the key is missing (empty = user unstarred all), and persist at once.
     if (config.themeFavorites === undefined) {
       config.themeFavorites = [...DEFAULT_THEME_FAVORITES];
       config.themeFavoritesOffered = [...DEFAULT_THEME_FAVORITES];
@@ -184,12 +164,7 @@ export class SkillConfigStore {
     return this.load().privateSkills;
   }
 
-  // A marketplace prompt must keep its MARKETPLACE id: update() looks the row
-  // up by that id, so a minted `user:` one would make every refresh a no-op.
-  // That already happened to work — `{ id, ...skill }` spread the caller's id
-  // last, so it silently won — but only by accident of property order, which a
-  // tidy-up would have quietly broken. It is deliberate now. Hand-made prompts
-  // (Settings, share links) pass no id and keep the generated one.
+  // A marketplace prompt must keep its MARKETPLACE id (update() looks it up); hand-made ones pass none.
   createPromptSkill(skill: Omit<SkillEntry, 'id'> & { id?: string }): SkillEntry {
     const config = this.load();
     if (config.privateSkills.length >= 100) {
@@ -221,9 +196,7 @@ export class SkillConfigStore {
     config.favorites = config.favorites.filter(f => f !== id);
     config.chips = config.chips.filter(c => c.skillId !== id);
     delete config.overrides[id];
-    // …and the package record. A marketplace-installed prompt now records one
-    // (so the Update badge can light); leaving it behind after an uninstall
-    // would keep counting a ghost item in the Library's "Updates" tab.
+    // Drop the package record too, or the Library's "Updates" tab counts a ghost.
     if (config.packages) delete config.packages[id];
     this.save();
   }
@@ -245,14 +218,8 @@ export class SkillConfigStore {
     this.save();
   }
 
-  // Phase 3b: update just the version field after a successful update.
-  // Does NOT touch components, config, or other metadata.
-  // Marketplace overhaul Task 17: `commit` moves with it, but ONLY when the
-  // caller actually replaced the files on disk. Recording a new commit for an
-  // update that changed nothing would clear the "update available" badge while
-  // the old code is still installed — the same silent lie the local-source
-  // upgrade path was fixed for. Omitting the argument leaves the stored commit
-  // untouched rather than erasing it.
+  // Pass `commit` ONLY when files were actually replaced, or the update badge clears on old code.
+  // Omitting it keeps the stored one.
   updatePackageVersion(id: string, newVersion: string, commit?: string): void {
     const config = this.load();
     const pkg = config.packages?.[id];
@@ -280,10 +247,7 @@ export class SkillConfigStore {
     config.favorites = config.favorites.filter(f => f !== id);
     config.chips = config.chips.filter(c => c.skillId !== id);
     delete config.overrides[id];
-    // Built-in theme slugs (light/dark/midnight/creme) cannot be uninstalled via
-    // marketplace, so no package key like `theme:light` will ever arrive here.
-    // If that invariant changes (e.g., built-ins become uninstallable), revisit
-    // whether we want to strip seeded defaults from favorites on uninstall.
+    // Built-in themes cannot be uninstalled, so no seeded default arrives here.
     if (id.startsWith('theme:') && config.themeFavorites) {
       const slug = id.slice('theme:'.length);
       config.themeFavorites = config.themeFavorites.filter(s => s !== slug);

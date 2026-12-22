@@ -1,11 +1,6 @@
-// folder-usage.ts — when each SYNCED PROJECT was last used, for the new-session folder list (card #143 b, Destin Q-8: "if its synced,
-// then shouldnt it be in the list?"). A synced project is only a row the picker synthesizes, so it must NOT become a saved folder
-// (removal, "Sync stopped" and the import flow would see it); its stamps live in a small file beside the saved-folders file.
-//
-// WHY in memory (performance rule 1: the main process has one thread, and its blocking-call list may only shrink): the stamps are
-// loaded ONCE with fs.promises and kept current here; the folder list reads the in-memory copy, and a change is written back with an
-// async, atomic, coalesced write whose errors are swallowed — a slow or failing disk can never hold up, or stop, a session start.
-// A list asked for before the first load finishes simply has no stamps for that one call (the folder handler awaits the load first).
+// When each SYNCED PROJECT was last used, for the new-session folder list. A synced project must NOT become a saved folder
+// (removal, "Sync stopped" and import would see it), so its stamps live in a file beside the saved-folders file.
+// Kept in memory and written async, so a slow or failing disk can never hold up or stop a session start.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

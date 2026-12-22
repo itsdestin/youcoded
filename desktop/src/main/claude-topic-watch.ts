@@ -46,8 +46,7 @@ export function createClaudeTopicWatch(deps: TopicWatchDeps) {
   function attachTopicWatch(desktopId: string, claudeId: string) {
     try {
       const watcher: fs.FSWatcher = fs.watch(path.join(topicDir, `topic-${claudeId}`), { persistent: false }, (eventType) => {
-        // The hook's daily prune recreates old files on a new inode: Linux reports 'rename' and the watch goes dead
-        // without an 'error'.
+        // The hook's daily prune recreates files on a new inode: the watch goes dead with no 'error'.
         if (eventType === 'rename') {
           watcher.close();
           if (topicWatchers.get(desktopId) === watcher) { topicWatchers.delete(desktopId); startPolling(desktopId, claudeId); }

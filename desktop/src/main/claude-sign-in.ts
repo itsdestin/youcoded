@@ -1,12 +1,7 @@
 // claude-sign-in.ts — "Sign in again" for Claude Code, from the chat card and Settings.
 //
-// WHY (card #236): when Claude's login runs out the person used to be told to run /login in a
-// terminal. This runs the SAME `claude auth login` first launch already uses (openClaudeLogin, below,
-// which opens the browser itself — so nothing here opens a tab) and keeps it alive until the
-// browser round-trip is done, exactly like first-run.ts handleOAuthLogin.
-//
-// The caller (the chat card / Settings card) polls `claude-code:status` to learn the end; this
-// only answers "the browser is open" (true) and then finishes in the background.
+// Runs `claude auth login` (which opens the browser itself) and keeps it alive until the round-trip is done.
+// It answers as soon as the browser is open; the caller polls `claude-code:status` for the end.
 import { log } from './logger';
 import { returnToApp } from './headless/host-bridge';
 import { claudeBox } from './claude-box';
@@ -17,21 +12,15 @@ import type { ClaudeAccount } from './providers/claude-account';
  *  card's own poll gives every provider (provider-sign-in-store.ts). */
 const CLAUDE_SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const POLL_MS = 2000;
-/** The longest wait for the login link. WHY 15 s, not the old fixed 1.5 s: the wait now ends the
- *  moment the link is printed (usually well under a second), so the cap only matters on a slow start
- *  — a cold boot or a just-updated CLI — where 1.5 s failed a login that would have worked. */
+/** The longest wait for the login link; it ends as soon as the link is printed. Long for a cold boot
+ *  or a just-updated CLI. */
 export const LOGIN_LINK_WAIT_MS = 15_000;
 /** The same on an iPhone, where the wait may also have to start the box again and then Claude Code inside it. */
 const BOX_LOGIN_LINK_WAIT_MS = 60_000;
 
-/** The ONE way the app opens Claude Code's login: start `claude auth login`, wait for its link,
- *  and end the process when no link came. WHY shared (1.3.4 bug): first launch (first-run.ts) and
- *  "Sign in again" (below) each had their own copy of these steps; the copies drifted and only the
- *  newer one broke in the installed app. Both screens now go through here. Resolves the running
- *  login (its `url` is set) or null when no link appeared.
- *  `start` runs synchronously before the wait, so a caller that must Cancel DURING the wait (up to
- *  15 s) keeps the process's kill from inside its own `start` — a cancelled login left running holds
- *  Claude's browser-callback port and an immediate retry collides with it. */
+/** The ONE way the app opens Claude Code's login (first launch and "Sign in again"). Resolves the running
+ *  login, or null (and kills it) when no link appeared. `start` runs before the wait so a caller can Cancel
+ *  during it: a cancelled login left running holds the browser-callback port and a retry collides. */
 export async function openClaudeLogin(start: () => OAuthLogin = realStart): Promise<OAuthLogin | null> {
   const login = start();
   const url = await login.waitForUrl(claudeBox() ? BOX_LOGIN_LINK_WAIT_MS : LOGIN_LINK_WAIT_MS);
@@ -47,7 +36,7 @@ export interface ClaudeSignInDeps {
   returnToApp?: () => void;
 }
 
-/** The sentence shown when no login link appeared (same words first-run uses). */
+/** The sentence shown when no login link appeared. */
 export const NO_LOGIN_LINK_MESSAGE = 'Could not get login URL from Claude Code.';
 
 /** The sentence shown when the login ended with an error after the browser opened (denied, or the
@@ -108,10 +97,8 @@ export class ClaudeSignIn {
         this.login = l; // WHY here, before the wait: Cancel during the link wait ends this process
         l.onExit((code) => {
           if (code === 0) { exitedOk = true; return; }
-          // WHY (bug): a login that exits with an error (denied, or the CLI failed) used to leave
-          // `this.login` set, so the card spun for 10 minutes and a second press was answered "true"
-          // without opening a browser. Only the CURRENT login counts: Cancel and the 10-minute end
-          // clear `this.login` first, so their own kill is not reported as a failure.
+          // An error exit (denied, or the CLI failed) must clear `this.login`, or the card spins and a second press
+          // opens nothing. Only the CURRENT login counts: Cancel and the timeout clear it first.
           if (this.login === l && round === this.round) {
             this.login = null;
             this.failure = SIGN_IN_ENDED_MESSAGE;

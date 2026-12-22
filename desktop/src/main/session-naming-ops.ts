@@ -1,6 +1,5 @@
-// The four naming channels' bodies (table entries in ipc/session.ts, so a phone's rename passes the same gates): the
-// naming preference, and who owns one conversation's name. A `sessionId` is a live desktop id (the session strip) or
-// a saved conversation id (the Resume browser); the id map resolves the first and passes the second through.
+// The four naming channels' bodies (table entries in ipc/session.ts). A `sessionId` is a live desktop id or
+// a saved conversation id; the id map resolves the first and passes the second through.
 import type { ModelBinding } from '../shared/provider-types';
 import type { NativeRuntime } from './create-runtime';
 import { checkNamingModel } from './naming-model-check';

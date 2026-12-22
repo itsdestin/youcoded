@@ -1,5 +1,4 @@
-// Which chats need the person: every window reports its chats' attention state; the merged summary goes back to all
-// windows (and pops a docked buddy out).
+// Every window reports its chats' attention state; the merged summary goes to all windows and pops out a docked buddy.
 import { BrowserWindow, webContents } from 'electron';
 import { IPC, type AttentionState, type AttentionSummary, type SessionStatusDotColor } from '../shared/types';
 
@@ -18,8 +17,7 @@ export interface AttentionBuddy {
 export function createWindowAttention(getBuddy: () => AttentionBuddy | null) {
   const reports = new Map<number, Map<string, AttentionReport>>(); // window id -> session id -> state
 
-  // Also pulled by a window on mount: the push is on change only, so a new window would otherwise read a chat that is
-  // already mid-turn as grey until its state next flipped.
+  // Also pulled on mount: the push is on change only.
   const summary = (): AttentionSummary => {
     const perSession: Record<string, AttentionReport> = {};
     let anyNeedsAttention = false;

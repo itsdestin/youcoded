@@ -1,8 +1,5 @@
-// Turns raw pixels into a PNG file, off the engine's thread. Run by png-encode.ts as a Node worker_threads Worker.
-//
-// WHY our own small encoder (2026-12-21, card #378): Electron's nativeImage.toPNG() is synchronous and nativeImage does not
-// exist off the main thread, so one 4K screenshot froze every window for ~0.6 s. Reading the raw pixels out takes ~3 ms; only
-// the compression is slow, and that is what happens here. No project imports, so the compiled file runs standalone.
+// Raw pixels to PNG in a worker (png-encode.ts). Own encoder because nativeImage.toPNG() is synchronous, main-thread
+// only, and froze every window on a large screenshot. No project imports, so it runs standalone.
 import { parentPort, workerData, isMainThread } from 'worker_threads';
 import { crc32, deflateSync } from 'zlib';
 
@@ -20,7 +17,7 @@ function chunk(type: string, data: Uint8Array): Buffer {
 
 export function encodePng({ bgra, width, height, colour }: PngJob): Buffer {
   if (!(width > 0 && height > 0) || bgra.length !== width * height * 4) throw new Error('pixel count does not match the size');
-  // A picture with no see-through pixel (every screenshot) is stored without the opacity channel: a quarter less to compress.
+  // An opaque picture drops the alpha channel: less to compress.
   let opaque = true;
   for (let i = 3; i < bgra.length; i += 4) if (bgra[i] !== 255) { opaque = false; break; }
   const bpp = opaque ? 3 : 4;
@@ -41,8 +38,7 @@ export function encodePng({ bgra, width, height, colour }: PngJob): Buffer {
       }
       if (!opaque) row[o + 3] = a;
     }
-    // Each row is stored as differences from its left neighbour (1) or the row above (2), whichever is smaller: the usual PNG
-    // way to make compression work.
+    // PNG filter: differences from the left (1) or the row above (2), whichever is smaller.
     let left = 0, up = 0;
     for (let k = 0; k < stride; k++) {
       const l = (row[k] - (k >= bpp ? row[k - bpp] : 0)) & 255;

@@ -1,5 +1,4 @@
-// The buddy at launch: where he sat last time, KDE's work area where Electron cannot see it, the window manager, and
-// the buddy:* channels' backing.
+// The buddy at launch: saved position, KDE's work area, the window manager and the buddy:* channels.
 import { app, BrowserWindow, screen } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -37,9 +36,8 @@ export async function startBuddy(o: BuddyBootOptions): Promise<BuddyWindowManage
   const writer = createDebouncedJsonWriter({ file, getValue: () => positions }); // debounced: a drag saves on every move
   const save = (): void => writer.schedule();
 
-  // Before the buddy exists, and awaited: on native Wayland an app cannot move its own windows, so a KDE script does.
-  // This removes scripts left by deleted profiles (they fight over the buddy) and updates ours; elsewhere it is a no-op.
-  // Both catches: the buddy channels are bound below, and the helper is optional.
+  // Awaited before the buddy exists: on native Wayland a KDE script moves him, and scripts left by deleted profiles
+  // fight over him. Both catches: the helper is optional and the channels below must still bind.
   await syncHelperOnLaunch().catch(() => { /* benign: an un-swept orphan is inert; launch matters more */ });
   // benign: no answer means no helper is needed
   const helperAtLaunch = await refreshBuddyHelperStatus().catch(

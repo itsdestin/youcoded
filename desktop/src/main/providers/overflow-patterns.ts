@@ -1,14 +1,8 @@
 // "Is this provider error really 'the conversation is too long for the window'?" — the wording table.
 //
-// Ported from pi-mono https://github.com/badlogic/pi-mono/blob/main/packages/ai/src/utils/overflow.ts (MIT, fae6210, 2026-12-18): about 28 provider-labelled
-// patterns, rate-limit lookalikes excluded, plus the two overflows a provider never reports as an error.
-// WHY (plan §4): ours matched a handful of exact sentences, so every provider not in that handful (xAI, Google,
-// Groq, Together, llama.cpp, LM Studio, Kimi, Mistral variants ...) showed a red "failed" card instead of
-// summarising and carrying on. Status code decides first (provider-failure.ts); these patterns are the second
-// line — pi's own caveat — so they are used only when the status is one a too-long refusal can have.
-//
-// The first field only says where the wording was seen; matching does not depend on the provider's label
-// (a custom endpoint's id is user-chosen), exactly as in pi.
+// Ported from pi-mono https://github.com/badlogic/pi-mono/blob/main/packages/ai/src/utils/overflow.ts (MIT).
+// Status code decides first (provider-failure.ts); wording is only the second line. `provider` says where a
+// wording was seen; matching ignores it (a custom endpoint's id is user-chosen).
 
 interface OverflowPattern { provider: string; re: RegExp }
 
@@ -42,11 +36,9 @@ export const OVERFLOW_PATTERNS: readonly OverflowPattern[] = [
   { provider: 'generic', re: /token limit exceeded/i },
 ];
 
-/** Wording that looks like overflow but is throttling. WHY: AWS formats a throttle as "Too many tokens, please wait
- *  before trying again", which the generic "too many tokens" pattern would turn into a pointless summary
- *  (pi NON_OVERFLOW_PATTERNS). */
+/** Throttling worded like overflow: AWS says "Too many tokens, please wait before trying again". */
 const NON_OVERFLOW_PATTERNS: readonly RegExp[] = [
-  // pi matches only its own formatted prefix "Throttling error:"; we see the raw AWS name too, so "ThrottlingException:" is added.
+  // We also see the raw AWS name, "ThrottlingException:".
   /^(?:Throttling(?: error|Exception)|Service unavailable):/i,
   /rate limit/i,
   /too many requests/i,
@@ -65,7 +57,7 @@ export function isOverflowWording(message: unknown, status?: number): boolean {
   return OVERFLOW_PATTERNS.some(p => p.re.test(text));
 }
 
-/** Cerebras answers an overflow with a bare 400/413 and no body at all (pi CEREBRAS_BODYLESS_OVERFLOW_PATTERN). */
+/** Cerebras answers an overflow with a bare 400/413 and no body. */
 export function isCerebrasBodylessOverflow(message: unknown, url: unknown): boolean {
   return /cerebras/i.test(String(url ?? '')) && /^4(?:00|13)\s*(?:status code)?\s*\(no body\)/i.test(String(message ?? ''));
 }
@@ -78,10 +70,8 @@ export interface OverflowUsage {
   contextWindow?: number | null;
 }
 
-/** The two overflows a provider never reports as an error (pi isContextOverflow cases 2 and 3):
- *  - z.ai accepts an over-long request and answers; the tell is a "stop" whose prompt is bigger than the window.
- *  - Xiaomi MiMo trims the prompt to fill the window exactly and answers "length" with zero output; the tell is
- *    zero output and a prompt within 1% of the window. */
+/** Overflows never reported as errors: z.ai answers "stop" with a prompt over the window; Xiaomi MiMo
+ *  trims to fill it and answers "length" with no output (prompt within 1% of the window). */
 export function silentOverflowKind(u: OverflowUsage): 'accepted-over-window' | 'filled-window-no-room' | null {
   const window = u.contextWindow;
   if (!window || window <= 0) return null;
