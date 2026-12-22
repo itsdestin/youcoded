@@ -88,6 +88,27 @@ export async function lastReplyLine(store: ChatStore, version: Buffer, from: num
 }
 
 /**
+ * How far a stored copy is made of FINISHED turns, as a count of lines: all of them when nothing was said after the last finished reply (bookkeeping such as the turn-time line does not count), else through that reply.
+ * The chat summary's `replyEndLines`: "there are lines past this" means a turn was left open.
+ * WHY it exists: the number of replies was saved there, so nearly every chat read as cut off mid-reply.
+ */
+export async function finishedThroughOf(store: ChatStore, version: Buffer, lines: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number> {
+  const ends = (await store.replyEnds(version)).confirmed;
+  let done = ends.length ? Math.min(lines, Math.max(...ends) + 1) : 0;
+  let open = false;
+  for (let a = done; a < lines; a += 512) {
+    const batch = await store.read(version, 0, a, Math.min(lines, a + 512));
+    if (batch === 'evicted') return lines;   // (what cannot be read is not reported as an open turn)
+    for (let i = 0; i < batch.length; i++) {
+      const info = analyseLine(runtime, batch[i]);
+      if (info.endLooking || info.nativeEnd || info.interrupt) { done = a + i + 1; open = false; }
+      else if (info.conversation) open = true;
+    }
+  }
+  return open ? done : lines;
+}
+
+/**
  * Where a STOPPED turn ends in lines [from, to) of a stored version, or null. A stopped turn is the person's prompt, Claude's cut-off reply (maybe nothing) and the interrupt line Claude Code writes when Stop is pressed: the
  * last conversation line in the range is that interrupt. The store cannot confirm such a reply end (nothing follows it), yet it is the end of a turn the person has seen and stopped. Returns the 0-based position of the interrupt line.
  * WHY (Destin, Dec 17: a stopped message stays in the chat after a move): a move's point is the last CONFIRMED reply end, which dropped this turn; the point now reaches through it.

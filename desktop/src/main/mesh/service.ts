@@ -73,7 +73,7 @@ import { cleanedSetting } from './control/settings';
 import { isRecordKey, fieldFits, SETTING_FIELDS, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
-import { messageLinesOf, queuedPromptsInStore } from './store/file-messages';
+import { finishedThroughOf, messageLinesOf, queuedPromptsInStore } from './store/file-messages';
 import { foldedChats } from './chat-fold';
 import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
@@ -1262,6 +1262,11 @@ export class MeshService {
     if (r === 'evicted') throw new Error('evicted');
     return r;
   }
+  /** The summary's `replyEndLines` for the copy `ver` (store/file-messages.ts finishedThroughOf). */
+  private async finishedThrough(chat: string, ver: string, lines: number): Promise<number> {
+    const local = await this.rep.localId(Buffer.from(ver, 'hex'));
+    return finishedThroughOf(this.#repStore as import('./store').ChatStore, local, lines, chat.startsWith('native:') ? 'native' : 'claude-code');
+  }
   /** The host says where its chat stands (design 5.4 "Summary"): once per FINISHED reply, only the host, only when the count of finished replies went up since its last summary. Called after lines were saved. */
   private async summaryIfHost(chat: string): Promise<void> {
     const hc = this.#hostChange; const ctl = this.#ctl; const rep = this.#rep; const store = this.#repStore;
@@ -1280,7 +1285,7 @@ export class MeshService {
     // The name is read once per chat (from the file the feed follows, the same reader the local list uses) and kept; a chat that still has none is looked at again at the next finished reply only. A real title replaces it through the first two terms. The name is chat text: never logged.
     // WHY the app's own generated title first (2026-12-17): it is the name this device's list shows; see titleGenerated
     const title = this.#generatedTitles.get(chat) ?? sum.title ?? last?.title ?? await this.fallbackTitleOf(chat, sum.lines);
-    await ctl.summary(chat, { title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
+    await ctl.summary(chat, { title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: await this.finishedThrough(chat, ver, sum.lines), model: sum.model });
   }
   /** The first-message name of a chat, as this device's own list shows it, remembered per chat once found. Null when the file has no usable first message yet. */
   private async fallbackTitleOf(chat: string, lines: number): Promise<string | null> {
@@ -2498,7 +2503,7 @@ export class MeshService {
     const local = await this.rep.localId(Buffer.from(ver, 'hex'));
     const sum = await store.summary(local);
     this.#summarizedReplies.set(c.chatId, sum.replyEnds);
-    await ctl.summary(c.chatId, { title: sum.title ?? title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
+    await ctl.summary(c.chatId, { title: sum.title ?? title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: await this.finishedThrough(c.chatId, ver, sum.lines), model: sum.model });
   }
   /** The network changed (wifi joined or left): look at the interfaces again. A later settings/engine hook calls this. */
   async refreshNetwork(): Promise<void> { await this.#direct?.refreshInterfaces(); }
