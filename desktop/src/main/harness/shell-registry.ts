@@ -387,7 +387,7 @@ export class ShellRegistry extends EventEmitter {
       logPath, logStream, tail: [], partial: '', lastReadBytes: 0, captureEnv: spec.captureEnv,
       startedAt: spec.startedAt, status: 'running', detached: flags.detached, explicit: flags.explicit, leftover: spec.leftover,
       // From acceptedToolCallIds (acceptance can precede this object), never from bare delivery.
-      admin: this.acceptedToolCallIds.has(spec.toolUseId),
+      admin: !spec.leftover && this.acceptedToolCallIds.has(spec.toolUseId),
       reported: false, exited, resolveExited, lineSeq: 0, capSeq: -1, ringReadSeq: 0, logPending: 0, logWaiters: [], logDone: null, changeTimer: null,
       longRunTimers: [],
     };
@@ -762,6 +762,13 @@ export class ShellRegistry extends EventEmitter {
 
   async killAll(reason: ShellStopReason, opts: { graceMs?: number } = {}): Promise<void> {
     const orphans = [...this.restored.values()].filter((r) => r.rec.status === 'running').map((r) => this.killRestored(r.rec.shellId, reason, opts));
-    await Promise.all([...this.list().filter((r) => r.status === 'running').map((r) => this.kill(r.shellId, reason, opts)), ...orphans]);
+    const running = this.list().filter((r) => r.status === 'running');
+    // What a finished command left behind may be an app with unsaved work (`editor notes.txt &`), so closing
+    // a chat or quitting leaves it alone; only Stop or KillShell ends it. Nobody is left to tell about it.
+    for (const run of running.filter((r) => r.leftover)) {
+      run.reported = true;
+      for (const t of run.longRunTimers.splice(0)) clearTimeout(t);
+    }
+    await Promise.all([...running.filter((r) => !r.leftover).map((r) => this.kill(r.shellId, reason, opts)), ...orphans]);
   }
 }

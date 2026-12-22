@@ -807,20 +807,22 @@ export const BashTool = defineTool({
           const stillRunning = process.platform !== 'win32' && !!child.pid && groupAlive(child.pid);
           // With no registry nothing could stop it later, so keep waiting: the time limit kills the group.
           if (stillRunning && !ctx.shells) return;
-          let note = '';
+          // The output is still held open, so say so even where it cannot be followed (Windows, or a
+          // process that left the command's group).
+          let note = 'Something this command started may still be running; it cannot be followed or stopped from here.\n';
           if (stillRunning) {
             try {
               const run = ctx.shells!.adopt({
                 toolUseId: ctx.toolCallId ?? 'unknown', command: args.command, description: args.description, cwd: startCwd, child, startedAt,
                 seedLog: null, recent: tailBuf, logPath: null, logStream: null, captureEnv: false, leftover: true,
               });
-              note = `Something this command started is still running in the background (shell id ${run.shellId}). KillShell stops it; you'll be told when it ends.\n`;
+              note = `Something this command started is still running in the background (shell id ${run.shellId}). KillShell stops it; you'll be told when it ends. Closing the chat does not stop it.\n`;
             } catch {
               return; // not registered: our listeners stay, and the time limit ends it
             }
-          } else {
-            onCallExit();
           }
+          // The command is over either way: a held administrator password must not wait for what it left.
+          onCallExit();
           child.stdout!.off('data', onStdout);
           child.stderr!.off('data', onStderr);
           child.off('close', onClose);
