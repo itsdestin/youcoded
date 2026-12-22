@@ -104,7 +104,11 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
   // What New or Open last failed with. `general`: cause unknown, so guess nothing, offer a report.
   const [actionError, setActionError] = useState<{ message: string; general: boolean; retry: () => void } | null>(null);
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
+  // On a slow folder a second click arrives before the first file exists, and would make a second one.
+  const creating = useRef(false);
   const create = async (kind: OfficeKind) => {
+    if (creating.current) return;
+    creating.current = true;
     setActionError(null);
     try {
       const r = await officeBridge()?.create(kind, projectRoot);
@@ -115,6 +119,8 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
     } catch (e) {
       console.error('[Office] creating a new file failed', e);
       setActionError({ message: "Office couldn't create a new file.", general: true, retry: () => void create(kind) });
+    } finally {
+      creating.current = false;
     }
   };
   const pick = async () => {
@@ -392,7 +398,7 @@ function NewCard({ kind, onClick }: { kind: OfficeKind; onClick: () => void }) {
       role="button"
       tabIndex={0}
       onClick={onClick}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) onClick(); } }}
       // card-raised: it sits in the Pages grid.
       className="bg-panel border border-edge rounded-lg p-4 flex items-center gap-3 cursor-pointer card-interactive card-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent select-none"
     >
