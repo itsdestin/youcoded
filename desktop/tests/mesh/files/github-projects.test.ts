@@ -67,10 +67,11 @@ describe('projects already synced through GitHub', () => {
     const want = ['edited.txt', 'new-a.txt', 'new-b.txt', 'shared.txt'];
     await rounds(ra, rb, A, B, () => JSON.stringify(files(ra)) === JSON.stringify(want) && JSON.stringify(files(rb)) === JSON.stringify(want));
     expect(read(rb, 'edited.txt')).toBe('first\nmore on A\n');
-    // the set-aside older history is kept for this run; a later start, finding it holds nothing the new one does not, removes it
-    for (const r of [ra, rb]) expect(oldHistories(r)).toHaveLength(1);
+    // the newest set-aside history stays (going back to the older sync needs it); an earlier one that holds nothing the new one does not is removed at a later start
+    for (const r of [ra, rb]) { expect(oldHistories(r)).toHaveLength(1); fs.cpSync(path.join(r, '.youcoded', oldHistories(r)[0]), path.join(r, '.youcoded', 'sync.old-1.git'), { recursive: true }); }
+    const newest = [ra, rb].map((r) => oldHistories(r).find((n) => n !== 'sync.old-1.git'));
     await restart([ra], [rb]);
-    for (const r of [ra, rb]) expect(oldHistories(r)).toEqual([]);
+    expect([ra, rb].map((r) => oldHistories(r))).toEqual(newest.map((n) => [n]));
   }, 400_000);
 
   it('an older history holding anything the new one does not is kept', async () => {
@@ -78,8 +79,9 @@ describe('projects already synced through GitHub', () => {
     const old = (args: string[]): string => execFileSync('git', ['--git-dir', path.join(ra, '.youcoded', 'sync.git'), ...args], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
     old(['update-ref', 'refs/heads/kept-aside', old(['commit-tree', 'HEAD^{tree}', '-m', 'only here'])]);
     await mesh({ A: [ra], B: [rb] });
+    for (const r of [ra, rb]) fs.cpSync(path.join(r, '.youcoded', oldHistories(r)[0]), path.join(r, '.youcoded', 'sync.old-9999999999999.git'), { recursive: true });
     await restart([ra], [rb]);
-    expect(oldHistories(ra)).toHaveLength(1); expect(oldHistories(rb)).toEqual([]);
+    expect(oldHistories(ra)).toHaveLength(2); expect(oldHistories(rb)).toEqual(['sync.old-9999999999999.git']);
   }, 400_000);
 
   it('combine when one device had not fetched the newest GitHub version', async () => {

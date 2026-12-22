@@ -147,6 +147,8 @@ function makeTransport(backup = false): GitTransport {
     // WHY its own repository for the backup (switch-over, old and new never share files): the Mesh keeps each project's history in `.youcoded/sync.git` and moves its `main` there; the old engine commits,
     // resets and moves `main` in the same place, so a push-only backup running there would have changed the Mesh's own history. The backup keeps to `backup.git`; it only READS the project's files.
     ...(backup ? { gitDirName: 'backup.git' } : {}),
+    // WHY only the two-way sync: it runs again only when the Mesh no longer does (switch-over rollback, or the Mesh switched off); the backup never writes the Mesh's history
+    takeBackFromMesh: !backup,
     deviceName: selfDeviceName(), // the phone's real name, not "localhost" (device-registry)
     getAuthToken: async () => {
       try { return (await getGithubClient()?.getToken())?.token ?? null; }
