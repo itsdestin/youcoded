@@ -229,11 +229,15 @@ describe('online guessing: the code burns after 3 failures counted on E', () => 
     second.forEach(({ tag, r }) => r.forEach((m) => E.onMessage(tag, m)));
     expect(E.evaluatedCount).toBeLessThanOrEqual(MAX_FAILURES);
   });
-  it('connections beyond the cap get "busy" and cost no guess', () => {
+  // WHY not "busy": connections that never go further cost their sender nothing, and they shut the real device out for a minute at a time
+  it('connections that never confirm make room for a new one, oldest first, and cost no guess', () => {
     const { E } = makeSet();
     const inv = E.openInvite();
     const answers = Array.from({ length: MAX_CONNECTIONS + 4 }, (_, i) => E.onMessage('c' + i, newDev(inv).start()));
-    expect(answers.filter((a) => tOf(a[0]) === 'busy')).toHaveLength(4);
+    expect(answers.filter((a) => tOf(a[0]) === 'pake2')).toHaveLength(MAX_CONNECTIONS + 4);
+    const honest = newDev(inv);
+    pipeRun(E, honest);
+    expect(honest.result?.ok).toBe(true);
     expect(E.failureCount).toBe(0);
   });
   it('a full man in the middle with guessed codes: E counts 1 failure, N is left waiting and has revealed nothing', () => {

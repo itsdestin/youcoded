@@ -404,9 +404,14 @@ export class Existing {
         throw e;
       }
       if (this.#conns.size >= MAX_CONNECTIONS) {
-        // Bound memory: first drop half-open connections that have sat idle, then refuse.
+        // Bound memory: first drop half-open connections that have sat idle, then the oldest half-open one. WHY not just refuse: opening a connection costs nothing and tries no
+        // code, so a few of them shut the real device out. The real one confirms within one round trip; a connection past that stage is never dropped.
         for (const [k, v] of this.#conns) if (v.stage === 'await-confirm' && this.#now() - v.born > HALF_OPEN_TTL_MS) this.#conns.delete(k);
-        if (this.#conns.size >= MAX_CONNECTIONS) return [msg('busy')];
+        if (this.#conns.size >= MAX_CONNECTIONS) {
+          const oldest = [...this.#conns].find(([, v]) => v.stage === 'await-confirm');
+          if (!oldest) return [msg('busy')];
+          this.#conns.delete(oldest[0]);
+        }
       }
       const sid = sidFor(this.#invite.room);
       const cp = new CPace({ prs: this.#invite.secret, ci: PAIR_CI, sid, role: 'responder', generator: this.#generator });
