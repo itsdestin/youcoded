@@ -34,7 +34,9 @@ export interface RecordsMesh {
   knowsChat(chatId: string): Promise<boolean>;
   /** The flags the log holds for a chat (`tag:<id>` among them). */
   flagsOf(chat: string): Promise<Record<string, boolean>>;
-  flagChat(chatId: string, name: string, on: boolean): Promise<void>;
+  flagChat(chatId: string, name: string, on: boolean, at?: number): Promise<void>;
+  /** When each of those was set (MeshService.flagTimesOf). Absent in a test double: the Mesh's value then wins. */
+  flagTimesOf?(chat: string): Promise<Record<string, number>>;
   /** The session id of the file this device placed the chat in under a fresh name (MeshService.placedSessionOf), or null. */
   placedSessionOf?(chat: string): string | null;
   /** Is a transcript file of this chat known to be on this device (MeshService.holdsChatFile)? Never guesses yes. */
@@ -87,24 +89,39 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       const root = d.personalRoot(); const name = recordIdOf(key); if (!root || !name) return;
       const s = await mesh.settingsOf(key);
       if (await applyRemoteProject(root, name, repoNameForSpace({ id: `project:${name}`, kind: 'project', root: '' }), { displayName: asText(s.displayName), description: asText(s.description), stopped: asBool(s.stopped), removed: asBool(s.removed) }, now())) d.refreshed?.('projects');
-    } else if (scope === 'chat') { await applyNote(key); await applyChatModesOf(key); await applyFlags(key); }
+    } else if (scope === 'chat') { await applyNote(key); await applyChatModesOf(key); await syncFlags(key); }
   }
-  // Pin, complete and tags, written into this device's record like the note, so every screen reads one answer and a chat that moves here keeps them.
-  // A flag the Mesh has never said anything about is left as the record has it. A chat with no record gets one only when its file is on this device
-  // (a chat just taken over may not have one yet); otherwise it would be a blank "phantom" (see applyNote).
-  async function applyFlags(chat: string): Promise<void> {
+  // A time from a file can be anything (a wrong clock, a hand-made value): held to what the log accepts; one that is not a date counts as no time.
+  const timeOf = (iso: string | undefined): number => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? clampAt(t, Date.now()) : 0; };
+  // Pin, complete and tags, kept the same in this device's record and in the Mesh, BOTH ways, per flag: the newer one wins. WHY not simply "the Mesh's value": a value set here while the Mesh was off, or
+  // when "the other devices were not told", is newer than what the Mesh holds. A value written into the record keeps the Mesh's time, or it would pass for newer than a later change made elsewhere.
+  // A chat with no record gets one only when its file is on this device (a chat just taken over may not have one yet); otherwise it would be a blank "phantom" (see applyNote).
+  const ourFlag = (name: string): boolean => name === 'priority' || name === 'complete' || name.startsWith('tag:');
+  async function syncFlags(chat: string): Promise<void> {
     const p = chatParts(chat); const store = d.store(); if (!p || !store) return;
-    const flags = Object.entries(await mesh.flagsOf(chat)).filter(([name]) => name === 'priority' || name === 'complete' || name.startsWith('tag:'));
-    if (flags.length === 0) return;
     const placed = mesh.placedSessionOf?.(chat) ?? null;
     const fileHere = mesh.holdsChatFile?.(chat) ?? false;
+    const here: Array<{ id: string; flags: Record<string, { value: boolean; updatedAt: string }> }> = [];
     for (const id of new Set([p.id, ...(placed ? [placed] : [])])) {
       const rec = await store.get(p.provider, id);
-      if (!rec && !(fileHere && id === (placed ?? p.id))) continue;
-      for (const [name, on] of flags) {
-        if ((rec?.flags?.[name]?.value ?? false) === on) continue;
-        await store.setFlag(p.provider, id, name, on);
-        d.refreshed?.('flags', { sessionId: id, flag: name, value: on });
+      if (rec || (fileHere && id === (placed ?? p.id))) here.push({ id, flags: rec?.flags ?? {} });
+    }
+    const log = await mesh.flagsOf(chat); const times = await mesh.flagTimesOf?.(chat) ?? {};
+    const known = await mesh.knowsChat(chat);
+    const names = new Set([...Object.keys(log), ...here.flatMap((h) => Object.keys(h.flags))].filter(ourFlag));
+    for (const name of names) {
+      const mine = here.map((h) => h.flags[name]).filter(Boolean).sort((x, y) => timeOf(y.updatedAt) - timeOf(x.updatedAt))[0];
+      let value = log[name]; let at = times[name] ?? 0;
+      // WHY a flag that is off here and unknown to the Mesh writes nothing: absent already reads as off
+      if (known && mine && (value === undefined ? mine.value : mine.value !== value && timeOf(mine.updatedAt) > at && times[name] !== undefined)) {
+        value = mine.value; at = timeOf(mine.updatedAt);
+        await mesh.flagChat(chat, name, value, at);
+      }
+      if (value === undefined) continue;
+      for (const h of here) {
+        if ((h.flags[name]?.value ?? false) === value) continue;
+        await store.setFlag(p.provider, h.id, name, value, at ? new Date(at).toISOString() : undefined);
+        d.refreshed?.('flags', { sessionId: h.id, flag: name, value });
       }
     }
   }
@@ -130,11 +147,17 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   // (its first claim, a reply), which is when its record appears.
   async function applyNote(chat: string): Promise<void> {
     const p = chatParts(chat); const store = d.store(); if (!p || !store) return;
-    const note = (await mesh.settingsOf(chat)).note; if (typeof note !== 'string') return;
-    const rec = await store.get(p.provider, p.id);
+    const rec = await store.get(p.provider, p.id); if (!rec) return;
+    const note = (await mesh.settingsOf(chat)).note; const at = (await mesh.settingTimesOf(chat)).note ?? 0;
     // WHY also the cleaned form (2026-12-19): the Mesh may hold the person's note in its stored form (line breaks normalised); that is the same note, so the file is left alone
-    if (!rec || rec.note === note || cleanedSetting('note', rec.note) === note) return;
-    await store.setNote(p.provider, p.id, note);
+    if (rec.note === note || (note !== undefined && cleanedSetting('note', rec.note) === note)) return;
+    // WHY newest wins here too (see syncFlags). An empty note here never wins: a record that never had one looks the same as one that was cleared.
+    if (rec.note && (typeof note !== 'string' || timeOf(rec.noteUpdatedAt) > at)) {
+      if (await mesh.knowsChat(chat)) await mesh.setSetting(chat, 'note', rec.note, timeOf(rec.noteUpdatedAt), true);
+      return;
+    }
+    if (typeof note !== 'string') return;
+    await store.setNote(p.provider, p.id, note, at ? new Date(at).toISOString() : undefined);
     // WHY the chat and its new note ride along: the screens that already show this chat (the Resume list and its details box) update that one row from the event, and only a plain "something changed" told nothing to them (a note that arrived from another device stayed unseen for minutes)
     d.refreshed?.('notes', { sessionId: p.id, note });
   }
@@ -182,17 +205,11 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       await putField(key, await mesh.settingsOf(key), await mesh.settingTimesOf(key), { field: 'note', value: rec.note, at: Number.isNaN(at) ? 0 : at }, false);
     }
   }
-  // WHY the pin, complete and tags a chat already carries go in once too: records no longer travel by themselves, so one set before this device had the Mesh would never reach another device. Only a flag the log has NEVER said anything about is written (as ON): once the log has a value for it, that value stands (a flag has no readable time to compare, so
-  // the log is taken as the newer; a live toggle is written the moment it is made, so only an edit made while this device could not reach the log is ever in doubt). A flag that is off here writes nothing (absent already reads as off).
+  // Chats the Mesh knows whose record here carries a flag it has never heard of (set before this device had the Mesh): the same rule, at start.
   async function importChatFlags(): Promise<void> {
     const store = d.store(); if (!store) return;
     for (const provider of ['claude', 'native'] as const) for (const rec of await store.list(provider)) {
-      const on = Object.entries(rec.flags ?? {}).filter(([k, v]) => (k === 'priority' || k === 'complete' || k.startsWith('tag:')) && v.value === true).map(([k]) => k);
-      if (on.length === 0) continue;
-      const key = `${provider === 'native' ? 'native' : 'claude-code'}:${rec.id}`;
-      if (!(await mesh.knowsChat(key))) continue;
-      const have = await mesh.flagsOf(key);
-      for (const name of on) if (!(name in have)) await mesh.flagChat(key, name, true);
+      if (Object.keys(rec.flags ?? {}).some(ourFlag)) await syncFlags(`${provider === 'native' ? 'native' : 'claude-code'}:${rec.id}`);
     }
   }
   async function importChatModes(): Promise<void> {
@@ -201,7 +218,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   }
   async function applyAll(): Promise<void> {
     for (const r of await mesh.recordSettings()) await applyKey(r.key);
-    for (const c of await mesh.chatSettings()) { await applyNote(c.key); await applyChatModesOf(c.key); await applyFlags(c.key); }
+    for (const c of await mesh.chatSettings()) { await applyNote(c.key); await applyChatModesOf(c.key); await syncFlags(c.key); }
   }
 
   const offLocal = (d.localChanges ?? onLocalRecordChange)((c) => { void toMesh(c); });

@@ -1187,7 +1187,7 @@ export class MeshService {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
-      const feed = new ChatFeed({ placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChat(c), onAppended: async (chat) => {
+      const feed = new ChatFeed({ placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onAppended: async (chat) => {
           // WHY a chat this device does NOT host speaks for its late lines (one writer per chat): its file may still grow after the seal (a stray write, a slow exit); the duty pass writes the release that keeps a real late message as a labelled side version. (A device that learned of the move from the log has no memory of handing the chat away, so the host entries decide.)
           // WHY the baseline is taken before the host check (2026-12-17): the first look at a chat can come before this device knows it runs it; a /rename written after that first look must still count as new.
           await this.customTitleBaseline(chat);
@@ -2577,6 +2577,8 @@ export class MeshService {
   }
 
   /** First time this device writes a chat into the store: say "I host it" and give it a title. Skipped when this device's claim already exists (a restart). No chat text is logged. */
+  /** WHY told: a chat's file appearing here is when its pin, complete, tags and note can be written into its record, though nothing about it changed in the log. */
+  private async recordChatAndTell(c: { chatId: string; path: string; head: { lines: number; hash: string } }): Promise<void> { await this.recordChat(c); this.tellRecordListeners(c.chatId); }
   private async recordChat(c: { chatId: string; path: string; head: { lines: number; hash: string } }): Promise<void> {
     const ctl = this.#ctl; const store = this.#repStore;
     if (!ctl || !store) return;
@@ -2645,7 +2647,9 @@ export class MeshService {
   }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
   /** Destin, watching deck W-13: full parity. Set or clear one named flag (`complete`, `priority`, `tag:<id>`) on a chat everywhere (a `flag` control entry). Each flag is its own name, so two devices setting DIFFERENT flags both keep theirs. */
-  async flagChat(chatId: string, name: string, on: boolean): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on); }
+  async flagChat(chatId: string, name: string, on: boolean, at?: number): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on, at); }
+  /** The signed time of the entry behind each flag (see ChatControl.flagsAt). */
+  async flagTimesOf(chat: string): Promise<Record<string, number>> { return this.#ctl ? { ...(await this.#ctl.row(chat)).flagsAt } : {}; }
   /**
    * Chat settings (the note) and personal records (tags, projects) as the Mesh holds them. `set*` writes an entry ONLY when the value differs from what the log already says, so applying what arrived, importing twice, or saving the same value
    * again writes nothing (no echo between devices, no growth from a repeat). `at` is when the value was really set (see ControlLog.setting).

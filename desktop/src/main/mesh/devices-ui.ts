@@ -638,7 +638,8 @@ export class MeshDevicesUi {
   /** Destin, watching deck W-13: full parity. Watch another conversation of a chat's host (the new one after a /clear), as `openChat` does for a chat from the list. */
   /** A rename / flag made from another device lands in the control log, so every device's Resume list shows it (the same entries a rename made here would write). Throws by name when the log is not running. */
   renameChat(chatId: string, title: string): Promise<void> { return this.#svc.renameChat(chatId, title); }
-  flagChat(chatId: string, name: string, on: boolean): Promise<void> { return this.#svc.flagChat(chatId, name, on); }
+  flagChat(chatId: string, name: string, on: boolean, at?: number): Promise<void> { return this.#svc.flagChat(chatId, name, on, at); }
+  flagTimesOf(chat: string): Promise<Record<string, number>> { return this.#svc.flagTimesOf(chat); }
   placedSessionOf(chat: string): string | null { return this.#svc.placedSessionOf(chat); }
   holdsChatFile(chat: string): boolean { return this.#svc.holdsChatFile(chat); }
   syncPersonalFiles(folder: string): Promise<boolean> { return this.#svc.syncPersonalFiles(folder); }
