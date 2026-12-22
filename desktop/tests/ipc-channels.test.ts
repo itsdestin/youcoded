@@ -180,8 +180,8 @@ describe('browser:* channel parity', () => {
   const contract = readSource('src', 'shared', 'backend-contract.ts');
   const REQUESTS = [...contract.matchAll(/^\s*(BROWSER_[A-Z_]+):\s*'(browser:[^']+)'/gm)]
     .filter(([, k]) => !['BROWSER_STATE_CHANGED', 'BROWSER_FRAME', 'BROWSER_INFO_CHANGED'].includes(k));
-  it('names twenty request channels (non-vacuity)', () => {
-    expect(REQUESTS.length).toBe(20);
+  it('names twenty-one request channels (non-vacuity)', () => {
+    expect(REQUESTS.length).toBe(21);
   });
   // The one exception: a phone answers the Browser's card.
   const PHONE_ALLOWED = ['BROWSER_ANSWER'];

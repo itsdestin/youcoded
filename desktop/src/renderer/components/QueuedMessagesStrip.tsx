@@ -4,6 +4,7 @@ import { workbenchQueuePreview } from '../workbench-mode';
 import { EditPencilButton } from './EditPencilButton';
 import { Chip } from './ui/Chip';
 import { fileNameOf } from './AttachmentChip';
+import { refsAsLabels } from './context-menu/compose-ref';
 import { FileKindIcon } from './project-view/icons';
 import { fileKind } from '../../shared/artifacts/categorization';
 
@@ -124,7 +125,7 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
             {/* File chips sit inline after the words; a long message truncates so
                 they stay visible. On a phone the row may wrap (words keep 6rem). */}
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 gap-y-1" data-testid="queued-row-text">
-              <div className="truncate text-sm text-fg-2 min-w-[6rem] max-w-full shrink sm:min-w-0">{q.content}</div>
+              <div className="truncate text-sm text-fg-2 min-w-[6rem] max-w-full shrink sm:min-w-0">{refsAsLabels(q.content)}</div>
               {q.attachments && q.attachments.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1 shrink-0 max-w-full" data-testid="queued-file-chips">
                   {q.attachments.slice(0, MAX_NAME_CHIPS).map((p, i) => (
