@@ -86,7 +86,8 @@ describe('source-positioned boundaries', () => {
       };
     };
     const parts = [
-      pieces('assistant-thinking', 'think', ['\n\n', 'weigh', ' it'], 5),
+      // The empty last piece is a heartbeat to the reducer and must not become the paragraph's last piece.
+      pieces('assistant-thinking', 'think', ['\n\n', 'weigh', ' it', ''], 5),
       pieces('assistant-text', 'one', ['\n', ' ', 'be', '\n\n', 'fore'], 10),
       pieces('assistant-text', 'two', ['after', ' words'], 30),
     ];

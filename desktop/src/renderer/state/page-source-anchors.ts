@@ -103,8 +103,10 @@ export function reconcilePageSources(session: SessionChatState, events: Transcri
       : refs.findIndex(ref => event.data.text.slice(ref.start, ref.end).trim() !== '');
     if (from < 0) return refs.map(ref => cut(ref.eventUuid, ref.start, ref.end));
     const head = refs[from];
-    folded.lastOf.set(head.eventUuid, refs.at(-1)!.eventUuid);
-    for (let i = from + 1; i < refs.length; i++) folded.ids.push(refs[i].eventUuid);
+    // An empty thinking piece is a heartbeat to the reducer, never part of a paragraph, so it is not recorded.
+    const rest = refs.slice(from + 1).filter(ref => ref.end > ref.start || event.type === 'assistant-text');
+    if (rest.length) folded.lastOf.set(head.eventUuid, rest.at(-1)!.eventUuid);
+    for (const ref of rest) folded.ids.push(ref.eventUuid);
     return [...refs.slice(0, from).map(ref => cut(ref.eventUuid, ref.start, ref.end)),
       cut(head.eventUuid, head.start, event.data.text.length)];
   });
