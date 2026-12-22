@@ -685,7 +685,12 @@ describe('EngineSupervisor', () => {
         if (pid === 9999 && sig === 'SIGKILL') portHolder = 4242;
         return true;
       }) as any);
+      const os = await import('os');
+      const fsp = await import('fs/promises');
+      const pidFilePath = `${os.tmpdir()}/yc-reap-record-${process.pid}.pid`;
+      await fsp.writeFile(pidFilePath, '9999'); // an earlier run of this copy recorded it
       sup = makeSupervisor(healthAfter(0), {
+        pidFilePath,
         pidOnPort: () => portHolder,
         exeForPid: (pid: number) => (pid === 9999 ? '/x/engine/llama-b9992/llama-server' : null),
       });
@@ -693,6 +698,7 @@ describe('EngineSupervisor', () => {
       expect(killSpy).toHaveBeenCalledWith(9999, 'SIGKILL'); // orphan reaped before spawn
       expect(base).toBe('http://127.0.0.1:9999/v1');          // then our child is adopted
       expect(sup.status()).toBe('running');
+      await fsp.rm(pidFilePath, { force: true });
     } finally {
       killSpy.mockRestore();
     }
@@ -714,6 +720,46 @@ describe('EngineSupervisor', () => {
       expect(killSpy).not.toHaveBeenCalled();
     } finally {
       killSpy.mockRestore();
+    }
+  });
+
+  // Stand-in processes: real, harmless node children that play "an llama-server on our port".
+  it('never stops a llama-server this copy did not start, and does stop its own leftover', async () => {
+    const real = await vi.importActual<typeof import('child_process')>('child_process');
+    const os = await import('os');
+    const fsp = await import('fs/promises');
+    const dir = await fsp.mkdtemp(`${os.tmpdir()}/yc-reaper-`);
+    const standIn = () => real.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    const [other, ours] = [standIn(), standIn()];
+    const alive = (p: ChildProcess) => p.exitCode === null && p.signalCode === null;
+    const gone = (p: ChildProcess) => new Promise<void>((done) => { if (!alive(p)) done(); else p.once('exit', () => done()); });
+    const attempt = async (holder: number) => {
+      const child = makeFakeChild();
+      mockSpawn.mockReturnValue(child);
+      sup = makeSupervisor(vi.fn(async () => { throw new Error('ECONNREFUSED'); }), {
+        pidFilePath: `${dir}/server.pid`, pidOnPort: () => holder,
+        exeForPid: () => '/x/engine/llama-server', readyDeadlineMs: 50,
+      });
+      await expect(sup.ensureRunning()).rejects.toThrow();
+    };
+    try {
+      // An earlier run of this copy started `ours` (and died without stopping it).
+      const child = makeFakeChild();
+      (child as any).pid = ours.pid;
+      mockSpawn.mockReturnValue(child);
+      sup = makeSupervisor(healthAfter(0), { pidFilePath: `${dir}/server.pid` });
+      await sup.ensureRunning();
+
+      await attempt(other.pid!);
+      await new Promise((r) => setTimeout(r, 200)); // a signal would have landed by now
+      expect(alive(other)).toBe(true);
+
+      await fsp.writeFile(`${dir}/server.pid`, String(ours.pid)); // the failed attempt above recorded its own child
+      await attempt(ours.pid!);
+      await gone(ours);
+    } finally {
+      other.kill('SIGKILL'); ours.kill('SIGKILL');
+      await fsp.rm(dir, { recursive: true, force: true });
     }
   });
 

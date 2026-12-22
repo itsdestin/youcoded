@@ -1725,6 +1725,7 @@ export class EngineManager extends EventEmitter {
     this.supervisor = new EngineSupervisor({
       binaryPath: installed.binaryPath,
       port: this.port,
+      pidFilePath: path.join(this.userDataDir, 'engine', `server-${this.port}.pid`),
       // A CALLBACK, not the values: the supervisor re-reads config.json at every
       // spawn, so changing a speed switch or the context length and restarting
       // now actually restarts with the new setting. Passing cfg.* here is what

@@ -58,6 +58,8 @@ export interface EngineSpawnConfig {
 export interface EngineSupervisorOpts {
   binaryPath: string;
   port: number;
+  /** Records the pid of the engine this copy started (per profile): the only process a later run may stop. */
+  pidFilePath?: string;
   /** Read fresh at every spawn — see the header. */
   readConfig: (forSpawn?: boolean) => EngineSpawnConfig;
   /** Told right after models.ini was REALLY written for a spawn, with the external sections it carries. WHY (final
@@ -693,7 +695,7 @@ export class EngineSupervisor extends EventEmitter {
     // Without a single-instance lock, a previous run's llama-server can outlive the app
     // (the old quit path lost the SIGTERM race) and keep the port bound. Our child then
     // can't bind, and — before the identity guard above — we'd have adopted the orphan.
-    // If the listener is a llama-server that is NOT our live child, kill it so this
+    // If the listener is the leftover engine this copy recorded, kill it so this
     // spawn gets the port. Where the port→PID tool is unavailable the reaper is a
     // no-op and the conflict simply surfaces as the child's startup exit (unchanged).
     await this.reapStaleEngineOnPort();
@@ -815,6 +817,8 @@ export class EngineSupervisor extends EventEmitter {
       spawnError = err?.message ?? String(err);
       exitedDuringStartup = true;
     });
+
+    await this.recordPid(child.pid);
 
     const deadline = Date.now() + readyDeadlineMs;
     while (Date.now() < deadline && !exitedDuringStartup) {
@@ -948,18 +952,28 @@ export class EngineSupervisor extends EventEmitter {
     return pid === child.pid;
   }
 
-  /** Kill a llama-server squatting on our port that is NOT our live child (a stale
-   *  orphan from a previous run). Best-effort; never throws, and never touches our
-   *  own child or a process we can't confirm is llama-server. Runs before spawn so
-   *  this instance can actually bind the fixed port instead of adopting the orphan. */
+  /** Kill the llama-server an earlier run of this copy left on our port. Only the recorded pid, and only if it
+   *  is still a llama-server: another copy's engine or the person's own must never be stopped. */
   private async reapStaleEngineOnPort(): Promise<void> {
     const pid = await this.pidOnOurPort();
     if (pid == null) return;                       // nothing (identifiably) on the port
     if (this.child && this.child.pid === pid) return; // our own live child — leave it
+    if (pid !== await this.recordedPid()) return;  // not started by this copy
     let exe: string | null = null;
     try { exe = await (this.opts.exeForPid ?? defaultExeForPid)(pid); } catch { return; }
-    if (exe == null || !exe.includes('llama-server')) return; // not confirmably our engine — never kill it
+    if (exe == null || !exe.includes('llama-server')) return; // the pid was reused by another program
     try { process.kill(pid, 'SIGKILL'); } catch { /* already gone / not ours to kill */ }
+  }
+
+  private async recordPid(pid: number | undefined): Promise<void> {
+    if (!this.opts.pidFilePath || pid == null) return;
+    // Without the record a leftover engine is left running; the next start then reports the port conflict.
+    try { await fs.promises.writeFile(this.opts.pidFilePath, String(pid)); } catch { /* benign: see above */ }
+  }
+
+  private async recordedPid(): Promise<number | null> {
+    if (!this.opts.pidFilePath) return null;
+    try { return Number(await fs.promises.readFile(this.opts.pidFilePath, 'utf8')) || null; } catch { return null; }
   }
 
   /** Who listens on our port; null = unknown (a lookup that throws counts as unknown). */
