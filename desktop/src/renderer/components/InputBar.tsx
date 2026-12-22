@@ -34,7 +34,7 @@ import { usePopupOpen } from '../hooks/use-esc-close';
 import BrailleBurst from './BrailleBurst';
 import FlowingKeywordsText from './FlowingKeywords';
 import StopButton from './StopButton';
-import { isTypingTarget } from '../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget } from '../utils/is-typing-target';
 import { SEND_HELD_BACK } from '../utils/notice-words';
 // Central slash-command router. All /-prefixed messages flow through here
 // so interception is consistent between typed input and drawer selection.
@@ -62,17 +62,6 @@ import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
 import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
 import { newSendId } from '../state/send-ids';
-
-// WHY: the composer auto-focus listener must leave controls and composite widgets
-// with their own keyboard behavior focused so they can handle Enter and arrows.
-const isInteractiveTarget = (el: Element | null | undefined): boolean => {
-  const target = el as HTMLElement | null;
-  // `?.`: a key pressed with nothing focused can arrive with the window as its target, which has no closest().
-  if (!target) return false;
-  return !!target.closest?.(
-    'button, a[href], input, textarea, select, summary, [role="application"], [role="button"], [role="link"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"]',
-  );
-};
 
 export interface InputBarHandle {
   queueDraftSnapshot: () => import('../state/queued-edit-actions').QueueDraftSnapshot;
