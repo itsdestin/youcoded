@@ -760,6 +760,7 @@ export class GitTransport implements SyncTransport {
     const tracked = new Set(await names(['ls-files', '-z']));
     const edited = new Set(await names(['diff', '--name-only', '-z', '--no-renames']));
     const files: HeldFiles['files'] = [];
+    const places = new Map<string, 'folder' | 'file' | 'nothing'>();
     for (const rel of incoming) {
       const heldBack = tracked.has(rel) && edited.has(rel) && isNeverSyncPath(rel);
       if (tracked.has(rel) && !heldBack) continue;
@@ -772,7 +773,7 @@ export class GitTransport implements SyncTransport {
         saved = true;
       } catch (e: any) {
         // Windows says ENOENT, not ENOTDIR, for a path below a file.
-        const above = e?.code === 'ENOTDIR' || e?.code === 'ENOENT' ? await this.fileAbove(space, rel) : null;
+        const above = e?.code === 'ENOTDIR' || e?.code === 'ENOENT' ? await this.fileAbove(space, rel, places) : null;
         if (above !== null) {
           if (this.isSynced(space, above, tracked)) continue; // git merges that file
           throw Object.assign(new Error(`ENOTDIR: a file that does not sync is where a folder is coming: ${above}`), { code: 'ENOTDIR' });
@@ -786,17 +787,32 @@ export class GitTransport implements SyncTransport {
     return { dir, files };
   }
 
-  /** The file sitting where a folder of `rel` is coming, or null when nothing is in the way. */
-  private async fileAbove(space: SyncSpace, rel: string): Promise<string | null> {
+  /** The file sitting where a folder of `rel` is coming, as it is spelled on this disk, or null when
+   *  nothing is in the way. `places` keeps each folder's answer for one pull of many files. */
+  private async fileAbove(space: SyncSpace, rel: string, places: Map<string, 'folder' | 'file' | 'nothing'>): Promise<string | null> {
     const parts = rel.split('/');
     for (let i = 1; i < parts.length; i++) {
       const above = parts.slice(0, i).join('/');
-      let st: fs.Stats;
-      try { st = await fs.promises.stat(path.join(space.root, above)); }
-      catch (e: any) { if (e?.code === 'ENOENT') return null; throw e; } // nothing there, so nothing below it either
-      if (!st.isDirectory()) return above;
+      let place = places.get(above);
+      if (!place) {
+        try { place = (await fs.promises.stat(path.join(space.root, above))).isDirectory() ? 'folder' : 'file'; }
+        catch (e: any) { if (e?.code !== 'ENOENT') throw e; place = 'nothing'; }
+        places.set(above, place);
+      }
+      if (place === 'nothing') return null; // so nothing below it either
+      if (place === 'file') return this.nameOnDisk(space, parts.slice(0, i));
     }
     return null;
+  }
+
+  /** On Windows and Mac `notes` also finds `Notes`; git's list has only the real spelling. */
+  private async nameOnDisk(space: SyncSpace, parts: string[]): Promise<string> {
+    const real: string[] = [];
+    for (const part of parts) {
+      const names = await fs.promises.readdir(path.join(space.root, ...real));
+      real.push(names.includes(part) ? part : names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part);
+    }
+    return real.join('/');
   }
 
   /** A file git does not sync could be replaced with nothing holding its bytes. */

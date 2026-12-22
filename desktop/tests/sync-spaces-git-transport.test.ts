@@ -84,6 +84,16 @@ describe('GitTransport specifics', () => {
       } finally { await h.cleanup(); }
     });
 
+    // Mac and Windows disks find `Notes` under `notes`; elsewhere these are two names and nothing is in the way.
+    it('a synced file whose name differs only in capitals does not stop sync', async () => {
+      const { h, a, b, put } = await turned('Notes');
+      try {
+        fs.rmSync(path.join(a.root, 'Notes'), { recursive: true }); put(a, 'notes/in.md', 'from A\n'); await h.transport.push(a, 'capitals');
+        await h.transport.pull(b);
+        expect(texts(b.root)).toContain('from A');
+      } finally { await h.cleanup(); }
+    });
+
     it.each([
       ['an ignored file', 'z', 'project', (b: SyncSpace) => fs.appendFileSync(path.join(b.root, '.youcoded', 'sync.git', 'info', 'exclude'), '/z\n')],
       ['a file kept on this computer', PERSONAL_KEPT_HERE[0].slice(0, -1), 'personal', () => {}],
