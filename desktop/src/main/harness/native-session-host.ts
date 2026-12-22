@@ -1,7 +1,6 @@
 // The live native sessions and the glue that turns their transcript events into screen events and saved records.
 // Events are forwarded at once and appended behind, on one chain per chat: the UI never waits for disk, and two writes
 // to one chat never interleave.
-import { trackWrite } from './tracked-write';
 import type { Allowance } from '../../shared/work-limit';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -9,6 +8,7 @@ import * as path from 'path';
 import { stampSubagent } from '../../shared/types';
 import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, NativeContextSizeResult, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, SessionContext, SessionContextText } from '../../shared/types';
 import { HostedShells } from './hosted-shells';
+import { ChatModelSettings } from './chat-model-settings';
 import { ChatHistory, markPersistFailed, type Continuation } from './chat-history';
 import { ParentDeliveries, reportKey } from './specialists/parent-deliveries';
 import { Delegations } from './specialists/delegations';
@@ -52,14 +52,9 @@ import { DelegationLedger, type DelegationRecord } from './specialists/delegatio
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore } from './permission-mode-store';
-import { ContextSizeStore } from './context-size-store';
-import { EffortStore } from './reasoning/store';
-import { planFor } from './reasoning/wire';
-import { clampLevel } from './reasoning/effort';
-import type { SessionReasoningWiring } from './reasoning/session-policy';
-import type { ChatEffort, EffortChoices, ReasoningFacts } from '../../shared/reasoning-types';
+import type { ReasoningFacts } from '../../shared/reasoning-types';
 import { isChatEffort } from '../../shared/reasoning-types';
-import { CONTEXT_MODE_NOMINAL, type ContextMode } from '../../shared/context-preferences';
+import { type ContextMode } from '../../shared/context-preferences';
 import { hasAdminApproval } from '../../shared/admin-approval';
 import { fitInjection } from './injection/injection-budget';
 import { frameSkillInvocation } from './skills/skill-invocation';
@@ -238,17 +233,8 @@ export class NativeSessionHost extends EventEmitter {
   // Read fresh on every tool call; a user's choice is also saved so resume restores it.
   private modeFor = new Map<string, NativePermissionMode>();
   private modeStore?: PermissionModeStore;
-  // Each ChatGPT/OpenRouter chat's context size, also saved per chat.
-  private contextModeFor = new Map<string, ContextMode>();
-  private contextSizes?: ContextSizeStore;
-  // Thinking level per chat, also saved; absent = Auto. Helpers read their parent's.
-  private effortFor = new Map<string, ChatEffort>();
-  private efforts?: EffortStore;
-  // Loaded once per model, because the session record is built synchronously.
-  private reasoningFacts = new Map<string, ReasoningFacts | null>();
-  private contextSizeWrites = new Set<Promise<void>>(); // size saves still in flight; resume waits for them
-  private effortWrites = new Set<Promise<void>>(); // thinking-level saves still in flight; resume waits for them too
-
+  // Each chat's context size and thinking level.
+  private readonly settings: ChatModelSettings;
   // "Always allow" rules remembered this session. Memory is the truth here: the disk write is async, so it can fail or
   // lose a race with the next tool call.
   private rememberedFor = new Map<string, PermissionRule[]>();
@@ -421,7 +407,7 @@ export class NativeSessionHost extends EventEmitter {
     private readStepGuard: () => number | null = () => null,
     continuation: Continuation = {},
     // Null = the catalog does not say; nothing about thinking is then sent.
-    private reasoningFactsLookup: (binding: ModelBinding) => Promise<ReasoningFacts | null> = async () => null,
+    reasoningFactsLookup: (binding: ModelBinding) => Promise<ReasoningFacts | null> = async () => null,
   ) {
     super();
     this.broker.on('hook-event', (event) => this.emit('hook-event', event));
@@ -437,8 +423,7 @@ export class NativeSessionHost extends EventEmitter {
     this.nativeHome = nativeHome;
     this.delegatedModels = nativeHome ? new DelegatedModels(nativeHome) : undefined;
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
-    this.contextSizes = nativeHome ? new ContextSizeStore(nativeHome) : undefined;
-    this.efforts = nativeHome ? new EffortStore(nativeHome) : undefined;
+    this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup);
     this.continuation = continuation;
     this.history = new ChatHistory({ store: this.store, continuation, get: (sessionId) => this.live.get(sessionId) });
     this.deliveries = new ParentDeliveries({
@@ -717,7 +702,7 @@ export class NativeSessionHost extends EventEmitter {
   private async refreshLocalSlots(sessionId: string, entry: LiveEntry): Promise<void> {
     try {
       const binding = entry.session.binding;
-      const r = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
+      const r = await this.resolveContextAndProfile(binding, this.settings.contextMode(sessionId));
       if (this.live.get(sessionId) !== entry) return;   // destroyed while we asked
       // The model was switched while asking: this reading is for the old one.
       const now = entry.session.binding;
@@ -829,7 +814,7 @@ export class NativeSessionHost extends EventEmitter {
       ready: () => {
         try {
           // The size choice is on every copy of the record, so an unchanged one sends nothing.
-          const context = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
+          const context = { ...this.buildSessionContext(entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
           if (JSON.stringify(context) !== JSON.stringify(entry.sessionContext)) {
             entry.sessionContext = context; this.emit('session-context', { sessionId, context });
           }
@@ -901,7 +886,7 @@ export class NativeSessionHost extends EventEmitter {
     // Every chat carries the "what the assistant was given" line: after the listeners, before held messages run. Never
     // fatal.
     try {
-      entry.sessionContext = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
+      entry.sessionContext = { ...this.buildSessionContext(entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
       this.emit('session-context', { sessionId, context: entry.sessionContext });
       // Loads without blocking the open.
       void this.refreshEffort(sessionId, entry);
@@ -941,7 +926,7 @@ export class NativeSessionHost extends EventEmitter {
   private republishWindow(sessionId: string, entry: LiveEntry): void {
     const prev = entry.sessionContext;
     if (!prev) return;
-    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
+    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
     if (next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
       && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)
       && JSON.stringify(next.effort) === JSON.stringify(prev.effort)) return;
@@ -994,7 +979,7 @@ export class NativeSessionHost extends EventEmitter {
     const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(opts.binding));
     this.assertStartup(start);
     // A new chat keeps the default size from now on.
-    this.rememberContextMode(opts.sessionId, contextMode, null);
+    this.settings.rememberContextMode(opts.sessionId, contextMode, null);
     await this.store.create({
       v: 1,
       sessionId: opts.sessionId,
@@ -1019,7 +1004,7 @@ export class NativeSessionHost extends EventEmitter {
       // A failed construction releases its own connections without waiting for them.
       session = new HarnessSession(
         { sessionId: opts.sessionId, cwd: opts.cwd, harness, binding: opts.binding, contextLength, profile, pricing, free,
-          reasoning: this.reasoningWiring(opts.sessionId),
+          reasoning: this.settings.reasoningWiring(opts.sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
           commitCompaction: proposal => this.history.commitCompaction(opts.sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(opts.sessionId, session),
@@ -1075,7 +1060,7 @@ export class NativeSessionHost extends EventEmitter {
     const preset = resolvePreset(this.presetIdFor.get(parentId));
     const binding = opts.binding ?? parent.session.binding;
     // A helper runs at its parent chat's size.
-    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(parentId));
+    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.settings.contextMode(parentId));
 
     // Drawn first: the ask router labels its card with this name.
     let takenNames = this.takenNamesOf.get(parentId);
@@ -1116,7 +1101,7 @@ export class NativeSessionHost extends EventEmitter {
     const { parentId, childId, workDir, title, specialist, binding, parentToolCallId, reservation } = args;
     const preset = resolvePreset(this.presetIdFor.get(parentId));
     // A helper runs at its parent chat's size.
-    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(parentId));
+    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.settings.contextMode(parentId));
 
     const [gitSnapshot, triggers, projectInstructionFiles] = await Promise.all([gitSnapshotAsync(workDir), buildTriggerIndex(workDir), prepareProjectInstructions(workDir, profile.injectionBudgetTokens)]);
     const session = this.buildSpecialistSession(
@@ -1147,7 +1132,7 @@ export class NativeSessionHost extends EventEmitter {
       {
         sessionId: childId, cwd: workDir, binding, contextLength, profile, pricing, free,
         // A helper keeps the chat's thinking level.
-        reasoning: this.reasoningWiring(parentId),
+        reasoning: this.settings.reasoningWiring(parentId),
         commitCompaction: proposal => this.history.commitCompaction(childId, session, proposal),
         // No step limit from the root chat: a helper is bounded by its tools, its parent and the hire budget.
         harness: preset.manifest,
@@ -1215,8 +1200,8 @@ export class NativeSessionHost extends EventEmitter {
     };
     this.live.set(childId, entry);
     // Its own in-memory copy of the parent's size, so a later model change does not save the default.
-    const parentMode = this.contextModeFor.get(parentId);
-    if (parentMode) this.contextModeFor.set(childId, parentMode);
+    const parentMode = this.settings.contextMode(parentId);
+    if (parentMode) this.settings.holdContextMode(childId, parentMode);
     this.retainModel(childId, binding.modelId);
     let siblings = this.childrenOf.get(parentId);
     if (!siblings) { siblings = new Set(); this.childrenOf.set(parentId, siblings); }
@@ -1255,16 +1240,13 @@ export class NativeSessionHost extends EventEmitter {
     const preset = resolvePreset(header.harnessId);
     // Profile the model that will run, which may be the override.
     const binding = bindingOverride ?? header.binding;
-    // A chat keeps its own saved size; one without takes today's default once. Waits for saves still in flight, so a
-    // quick reopen does not read the old value.
-    if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
-    // Likewise the thinking level. Waited here, not in destroy(): a save stuck on another process's lock must not
-    // use up the app's quit time.
-    if (this.effortWrites.size) await Promise.all([...this.effortWrites]);
+    // A chat keeps its own saved size; one without takes today's default once. Saves are waited here, not in
+    // destroy(): one stuck on another process's lock must not use up the app's quit time.
+    await this.settings.savesSettled();
     this.assertStartup(start);
-    const savedMode = this.contextSizes?.get(sessionId) ?? null;
+    const savedMode = this.settings.savedContextMode(sessionId);
     const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
-    this.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
+    this.settings.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
     this.assertStartup(start);
     // The saved mode wins over the preset's, so "Ask first" survives a resume.
     this.seedMode(sessionId, this.modeStore?.get(sessionId) ?? preset.defaultMode);
@@ -1282,7 +1264,7 @@ export class NativeSessionHost extends EventEmitter {
       // A failed rebuild releases its connections.
       session = new HarnessSession(
         { sessionId, cwd, harness, binding, contextLength, profile, pricing, free,
-          reasoning: this.reasoningWiring(sessionId),
+          reasoning: this.settings.reasoningWiring(sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
           commitCompaction: proposal => this.history.commitCompaction(sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(sessionId, session),
@@ -1626,73 +1608,17 @@ export class NativeSessionHost extends EventEmitter {
     if (entry) entry.quiescing = false;
   }
 
-  /** Keeps a chat's size in memory and saves it when it differs from `saved` (disk's value). */
-  private rememberContextMode(sessionId: string, mode: ContextMode | undefined, saved: ContextMode | null): void {
-    if (!mode) return;
-    this.contextModeFor.set(sessionId, mode);
-    if (mode === saved) return;
-    if (!this.contextSizes) return;
-    trackWrite(this.contextSizeWrites, this.contextSizes.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode)).catch((err) => {
-      log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s context size; a reopen will start from the default', { sessionId, error: String(err) });
-    });
-  }
-
-  // ---- Thinking level per chat (harness/reasoning/) ----
-
-  private effortOf(sessionId: string): ChatEffort {
-    const known = this.effortFor.get(sessionId);
-    if (known) return known;
-    const saved = this.efforts?.get(sessionId) ?? 'auto';
-    // Cached only while live: a helper outliving its parent would otherwise put the entry back.
-    if (this.live.has(sessionId)) this.effortFor.set(sessionId, saved);
-    return saved;
-  }
-
-  /** The model's facts and this chat's current choice, read at request time. A helper passes its parent's id. */
-  private reasoningWiring(ownerId: string): SessionReasoningWiring {
-    return {
-      factsFor: (binding) => this.loadReasoningFacts(binding),
-      chatEffort: () => this.effortOf(ownerId),
-    };
-  }
-
-  private async loadReasoningFacts(binding: ModelBinding): Promise<ReasoningFacts | null> {
-    const key = `${binding.providerId}\u0000${binding.modelId}`;
-    const cached = this.reasoningFacts.get(key);
-    if (cached) return cached;
-    let facts: ReasoningFacts | null = null;
-    try { facts = await this.reasoningFactsLookup(binding); } catch { facts = null; }
-    // "Not said" may only mean the catalog has not loaded, so it is not cached.
-    if (facts) this.reasoningFacts.set(key, facts);
-    return facts;
-  }
-
-  /** The picker's Effort row. `chosen` is what is actually sent (clamped to the model); the saved choice is kept. */
-  private effortInfo(sessionId: string, entry: LiveEntry): EffortChoices | null {
-    const b = entry.session.binding;
-    const facts = this.reasoningFacts.get(`${b.providerId}\u0000${b.modelId}`);
-    const saved = this.effortOf(sessionId);
-    // Unknown model: nothing is sent, so nothing is claimed.
-    if (!facts) return { chosen: 'auto', levels: [], canTurnOff: false };
-    const plan = planFor(facts, saved);
-    // "auto" shows as the provider's default level; a plain on/off model keeps "auto".
-    const chosen: ChatEffort = plan.kind === 'off' ? 'off' : plan.kind === 'level' ? plan.level
-      : facts.defaultsOff && facts.canTurnOff ? 'off'
-      : facts.defaultLevel && facts.levels.length > 0 ? clampLevel(facts.defaultLevel, facts.levels) : 'auto';
-    return { chosen, levels: facts.levels, canTurnOff: facts.canTurnOff };
-  }
-
   private async refreshEffort(sessionId: string, entry: LiveEntry): Promise<void> {
     try {
       const binding = entry.session.binding;
-      let facts = await this.loadReasoningFacts(binding);
+      let facts = await this.settings.loadReasoningFacts(binding);
       // The model list may still be loading at open, so retry until the chat closes or changes model.
       for (const wait of EFFORT_FACTS_RETRY_MS) {
         if (facts) break;
         await new Promise<void>((r) => { const t = setTimeout(r, wait); t.unref?.(); });
         const now = entry.session.binding;
         if (this.live.get(sessionId) !== entry || now.providerId !== binding.providerId || now.modelId !== binding.modelId) return;
-        facts = await this.loadReasoningFacts(binding);
+        facts = await this.settings.loadReasoningFacts(binding);
       }
       if (this.live.get(sessionId) === entry) this.republishWindow(sessionId, entry);
     } catch (err) { log('WARN', 'NativeSessionHost', 'could not describe the chat\u2019s thinking choices', { sessionId, error: String(err) }); }
@@ -1703,23 +1629,9 @@ export class NativeSessionHost extends EventEmitter {
     const entry = this.live.get(sessionId);
     if (!entry) return { status: 'failed', reason: 'not-live' };
     if (!isChatEffort(effort)) return { status: 'failed', reason: 'error', detail: 'Unknown thinking level.' };
-    this.effortFor.set(sessionId, effort);
-    if (this.efforts) trackWrite(this.effortWrites, this.efforts.set(sessionId, () => this.effortFor.get(sessionId) ?? effort)).catch((err) => {
-      log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s thinking level; a reopen will start on the model\u2019s default', { sessionId, error: String(err) });
-    });
+    this.settings.chooseEffort(sessionId, effort);
     this.republishWindow(sessionId, entry);
     return { status: 'changed' };
-  }
-
-  /** The Context popup's facts. `capped`: the model holds less than the size picked. `local` and `fixed` sizes are not
-   *  chosen here. */
-  private contextSizeInfo(sessionId: string, entry: LiveEntry): SessionContext['contextSize'] {
-    const mode = this.contextModeFor.get(sessionId);
-    const type = entry.session.profileSnapshot.providerType;
-    if (type === 'local-engine') return { kind: 'local' };
-    if (!mode || (type !== 'chatgpt' && type !== 'openrouter')) return { kind: 'fixed' };
-    const window = entry.session.contextWindowTokens;
-    return { kind: 'chosen', mode, capped: window != null && window < CONTEXT_MODE_NOMINAL[mode] };
   }
 
   /** One chat's size, like switchModel: too small for the history answers 'needs-summary' and changes nothing. */
@@ -1730,7 +1642,7 @@ export class NativeSessionHost extends EventEmitter {
     const type = entry.session.profileSnapshot.providerType;
     if (type !== 'chatgpt' && type !== 'openrouter') return { status: 'failed', reason: 'not-adjustable' };
     // Re-binding the same size would fence history for nothing.
-    if (this.contextModeFor.get(sessionId) === mode) return { status: 'changed' };
+    if (this.settings.contextMode(sessionId) === mode) return { status: 'changed' };
     const binding = entry.session.binding;
     const { contextLength } = await this.resolveContextAndProfile(binding, mode);
     if (this.live.get(sessionId) !== entry) return { status: 'failed', reason: 'not-live' };
@@ -1744,14 +1656,14 @@ export class NativeSessionHost extends EventEmitter {
       summarized = true;
     }
     // setBinding reads the mode from contextModeFor, so set it first.
-    const previous = this.contextModeFor.get(sessionId) ?? null;
-    this.contextModeFor.set(sessionId, mode);
+    const previous = this.settings.contextMode(sessionId) ?? null;
+    this.settings.holdContextMode(sessionId, mode);
     const applied = await this.setBinding(sessionId, binding);
     if (!applied) {
-      if (previous) this.contextModeFor.set(sessionId, previous); else this.contextModeFor.delete(sessionId);
+      this.settings.holdContextMode(sessionId, previous);
       return { status: 'failed', reason: 'not-live' };
     }
-    this.rememberContextMode(sessionId, mode, previous);
+    this.settings.rememberContextMode(sessionId, mode, previous);
     return summarized ? { status: 'changed', summarized: true } : { status: 'changed' };
   }
 
@@ -1762,7 +1674,7 @@ export class NativeSessionHost extends EventEmitter {
     if (!entry) return { status: 'failed', reason: 'not-live' };
     if (!this.entryReady(entry)) return { status: 'failed', reason: 'error', detail: 'This conversation has not finished starting.' };
     // A model switch keeps the chat's size.
-    const { contextLength } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
+    const { contextLength } = await this.resolveContextAndProfile(binding, this.settings.contextMode(sessionId));
     if (this.live.get(sessionId) !== entry) return { status: 'failed', reason: 'not-live' };
     const fit = entry.session.fitForWindow(contextLength);
     if (fit === 'too-small') return { status: 'failed', reason: 'too-small' };
@@ -1785,15 +1697,15 @@ export class NativeSessionHost extends EventEmitter {
     const oldModelId = entry.session.binding.modelId;
     // Re-resolved because a swap can cross capability tiers. A chat with no chosen size takes the default the first
     // time it needs one.
-    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
+    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await this.resolveContextAndProfile(binding, this.settings.contextMode(sessionId));
     if (this.live.get(sessionId) !== entry || !this.entryReady(entry)) return false;
-    if (contextMode && !this.contextModeFor.has(sessionId)) this.rememberContextMode(sessionId, contextMode, null);
+    if (contextMode && !this.settings.contextMode(sessionId)) this.settings.rememberContextMode(sessionId, contextMode, null);
     entry.session.setBinding(binding, contextLength, profile, pricing, free);
     entry.refreshSlotsAfterTurn = slotsUnknown;
     // The label changes on every screen.
     this.emit('model-changed', { sessionId, model: binding.modelId });
     // The thinking row must describe the new model.
-    await this.loadReasoningFacts(binding);
+    await this.settings.loadReasoningFacts(binding);
     this.republishWindow(sessionId, entry);
     // The old checkpoint no longer matches the prompt or account.
     this.history.publish(sessionId, entry, 'rebinding');
@@ -1971,8 +1883,7 @@ export class NativeSessionHost extends EventEmitter {
       markPersistFailed(entry);
     }
     this.live.delete(sessionId);
-    this.contextModeFor.delete(sessionId);
-    this.effortFor.delete(sessionId);
+    this.settings.forget(sessionId);
     this.deliveries.forget(sessionId);
     // Dropped so a resume starts from disk. modeFor is kept: its save is in the background, and the choice must
     // survive close and resume.

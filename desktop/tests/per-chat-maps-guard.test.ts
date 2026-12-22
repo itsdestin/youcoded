@@ -16,12 +16,15 @@ const LISTS: Record<string, Record<string, string>> = {
   'harness/hosted-shells.ts': { registries: F, sidecars: F, restores: F, draining: 'exempt: emptied when the kill settles' },
   'harness/specialists/parent-deliveries.ts': { pendingDeliveryParents: F, inMemoryFallback: F, pendingHostNotices: F, receipts: 'exempt: a local variable inside one function' },
   'harness/specialists/delegations.ts': { unwrittenOutcomes: 'exempt: emptied by its own bounded retries' },
+  'harness/chat-model-settings.ts': {
+    contextModes: F, effortFor: F, reasoningFacts: 'exempt: keyed by model (a catalog fact), not per chat',
+    contextSizeWrites: 'exempt: each save removes itself when it settles',
+    effortWrites: 'exempt: each save removes itself when it settles (same as contextSizeWrites)',
+  },
   'harness/native-session-host.ts': {
     live: F, modelRefs: 'exempt: keyed by model, released per chat', specialistMetaByChildId: F,
     modeFor: 'exempt: one short word per chat, kept on purpose so the chosen mode survives close and resume',
-    rememberedFor: F, contextModeFor: F, effortFor: F, reasoningFacts: 'exempt: keyed by model (a catalog fact), not per chat', childrenOf: F, takenNamesOf: F, specialistSlots: F, activeWriterChild: F, specialistSpawnCounts: F,
-    contextSizeWrites: 'exempt: each save removes itself when it settles',
-    effortWrites: 'exempt: each save removes itself when it settles (same as contextSizeWrites)',
+    rememberedFor: F, childrenOf: F, takenNamesOf: F, specialistSlots: F, activeWriterChild: F, specialistSpawnCounts: F,
     presetIdFor: F, lastQueueAnnounced: F, destroying: 'exempt: holds a teardown only while it runs',
   },
 };
