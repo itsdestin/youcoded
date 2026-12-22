@@ -24,7 +24,7 @@ export function setupEndedOn(state: FirstRunState): Ended | null {
   if (state.authMode === 'oauth') return { runtime: 'claude' };
   if (state.authMode === 'chatgpt') return { runtime: 'native', providerId: 'chatgpt' };
   if (state.setupProvider) return { runtime: 'native', providerId: state.setupProvider };
-  // A key with no provider named is one for Claude Code (first-run.ts handleApiKeySubmit).
+  // Signed in with no provider named (a state saved by an older version): Claude Code.
   return state.authComplete ? { runtime: 'claude' } : null;
 }
 

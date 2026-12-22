@@ -1495,26 +1495,6 @@ export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000): Pro
   return false;
 }
 
-/** Submit an API key for authentication. Key is passed as an array arg — no shell interpolation. */
-export async function submitApiKey(key: string): Promise<{ success: boolean; error?: string }> {
-  try {
-    const claudePath = resolveClaudeCommand();
-    await runCommand(claudePath, ['auth', 'set-key', key]);
-
-    const check = await detectAuth();
-    if (!check.installed) {
-      return { success: false, error: check.error ?? 'Auth check failed after setting key' };
-    }
-
-    log('INFO', 'prereq', 'API key set and verified');
-    return { success: true };
-  } catch (err) {
-    const msg = String(err);
-    log('ERROR', 'prereq', 'API key submission failed', { error: msg });
-    return { success: false, error: msg };
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Utility functions
 // ---------------------------------------------------------------------------

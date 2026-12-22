@@ -113,13 +113,9 @@ export const firstRunChannels: MainChannelDef[] = [
     name: IPC.FIRST_RUN_SUBMIT_API_KEY, kind: 'handle', desktopOnly: true,
     handler: async ({ key, service }) => {
       const m = manager();
-      if (!m) return;
-      // With a service (F-2) the key runs on YouCoded's own assistant; without one it is the old
-      // Claude Code key path.
-      try {
-        if (service) await m.handleNativeApiKey(key, service, nativeDeps().nativeDeps);
-        else await m.handleApiKeySubmit(key);
-      } catch (e) { log('ERROR', 'FirstRun', 'API key submit failed', { error: String(e) }); }
+      // The key screen always names a service; a request without one is ignored.
+      if (!m || !service) return;
+      try { await m.handleNativeApiKey(key, service, nativeDeps().nativeDeps); } catch (e) { log('ERROR', 'FirstRun', 'API key submit failed', { error: String(e) }); }
     },
   }),
   defineChannel({
