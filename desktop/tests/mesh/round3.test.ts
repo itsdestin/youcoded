@@ -7,7 +7,7 @@ import { toHex } from '../../src/main/mesh/crypto/bytes';
 import { encode, decode } from '../../src/main/mesh/crypto/cbor';
 import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import {
-  MAX_ADMISSIONS_PER_SIGNER, MAX_ENTRIES_PER_DEVICE, MAX_KNOWN_KEYS, MAX_REMOVALS_PER_SIGNER, MAX_SET_DEVICES,
+  MAX_ENTRIES_PER_DEVICE, MAX_KNOWN_KEYS, MAX_SET_DEVICES,
   RosterVerifier, makeAddEntry, makeGenesisEntry, makeHelloEntry, makeRemoveEntry, makeRenameEntry, seenForNextEntry, type AdoptedRule, type MutualRule, type SignedEntry,
 } from '../../src/main/mesh/crypto/roster';
 import { parseStatement } from '../../src/main/mesh/crypto/generation';
@@ -38,7 +38,7 @@ describe('serious 1: a senior hostile device cannot make itself unremovable with
       expect(v.removed.has(hex(A.deviceId))).toBe(false);
     });
   }
-  it('junk removals that name REAL devices (a signer is limited to MAX_REMOVALS_PER_SIGNER distinct targets) cannot crowd out the honest removal either', () => {
+  it('junk removals that name REAL devices (one per distinct target is ranked) cannot crowd out the honest removal either', () => {
     const X = generateIdentity(), A = generateIdentity();
     const others = ids(6);
     const g = makeGenesisEntry(X, 'X', 'linux', 1);
@@ -49,7 +49,6 @@ describe('serious 1: a senior hostile device cannot make itself unremovable with
     for (let i = 0; i < 200; i++) { const t = [X, A, ...others.slice(0, 3)][i % 5]; const e = makeRemoveEntry(X, t.deviceId, [prev.id], 10 + i); v.add(e); prev = e; }
     v.add(makeRemoveEntry(A, X.deviceId, [prev.id], 9999));
     expect(v.removed.has(hex(X.deviceId))).toBe(true);
-    expect(MAX_REMOVALS_PER_SIGNER).toBeGreaterThanOrEqual(MAX_SET_DEVICES / 2);
   });
 });
 
@@ -113,9 +112,9 @@ describe('serious 2: devices a removed device admitted (the swappable rule), and
     const v = new RosterVerifier('both');
     const entries: SignedEntry[] = [makeGenesisEntry(devs[0], 'g', 'linux', 1)];
     v.add(entries[0]);
-    // devices are admitted in a small tree so no signer passes its own admission limit
+    // devices are admitted in a small tree, so several signers take part
     for (let d = 1; d < devs.length; d++) {
-      const by = devs[Math.floor((d - 1) / MAX_ADMISSIONS_PER_SIGNER)];
+      const by = devs[Math.floor((d - 1) / 4)];
       const e = makeAddEntry(by, info(devs[d]), seenForNextEntry(entries, by.deviceId), d + 1);
       entries.push(e); v.add(e);
     }
@@ -129,18 +128,6 @@ describe('serious 2: devices a removed device admitted (the swappable rule), and
     for (const e of [...entries, rem, late]) v2.add(e);
     expect(v2.facts.get(hex(late.id))!.void).toBe(false);
   });
-  it('a device may admit at most MAX_ADMISSIONS_PER_SIGNER devices: the next add is refused on arrival and does not use anybody else\'s room', () => {
-    const [A, ...rest] = ids(MAX_ADMISSIONS_PER_SIGNER + 3);
-    const v = new RosterVerifier('both');
-    const g = makeGenesisEntry(A, 'A', 'linux', 1);
-    v.add(g);
-    let prev = g;
-    for (let i = 0; i < MAX_ADMISSIONS_PER_SIGNER; i++) { prev = makeAddEntry(A, info(rest[i]), [prev.id], 2 + i); v.add(prev); }
-    expect(() => v.add(makeAddEntry(A, info(rest[MAX_ADMISSIONS_PER_SIGNER]), [prev.id], 50))).toThrow(/admission quota/);
-    // another member's admissions are untouched
-    const viaB = makeAddEntry(rest[0], info(rest[MAX_ADMISSIONS_PER_SIGNER + 1]), [prev.id], 60);
-    expect(() => v.add(viaB)).not.toThrow();
-  });
   it(`at most MAX_KNOWN_KEYS (${MAX_KNOWN_KEYS}) device keys are ever named, so the log can never fill (${MAX_KNOWN_KEYS} x ${MAX_ENTRIES_PER_DEVICE} stays under the limit)`, () => {
     const v = new RosterVerifier('both');
     const root = generateIdentity();
@@ -150,7 +137,7 @@ describe('serious 2: devices a removed device admitted (the swappable rule), and
     const log: SignedEntry[] = [g];
     let refused = 0;
     for (let i = 1; i < MAX_KNOWN_KEYS + 6; i++) {
-      const by = signers[Math.floor((i - 1) / MAX_ADMISSIONS_PER_SIGNER)];
+      const by = signers[Math.floor((i - 1) / 4)];
       const n = generateIdentity();
       const e = makeAddEntry(by, info(n), seenForNextEntry(log, by.deviceId), 1 + i);
       try { v.add(e); log.push(e); signers.push(n); } catch (err) { if (/too many device keys/.test((err as Error).message)) refused++; else throw err; }
@@ -175,7 +162,7 @@ describe('serious 2: devices a removed device admitted (the swappable rule), and
     const g = makeGenesisEntry(devs[0], 'a', 'linux', 1); await roster.append(g);
     const entries = [g];
     for (let d = 1; d < devs.length; d++) {
-      const by = devs[Math.floor((d - 1) / MAX_ADMISSIONS_PER_SIGNER)];
+      const by = devs[Math.floor((d - 1) / 4)];
       if (roster.activeDevices().length >= MAX_SET_DEVICES) {
         // free a place first by removing the previous extra, as an owner would
         const victim = devs[d - 1 - (MAX_SET_DEVICES - 1) + 3];
@@ -498,24 +485,24 @@ describe('work per evaluation is bounded by who can sign, not by how much one si
     expect(v.diag.considered).toBe(0);
     expect(v.diag.folds).toBeLessThanOrEqual(2);
   });
-  it('one signer naming many REAL devices is ranked on at most MAX_REMOVALS_PER_SIGNER of them', () => {
-    const devs = ids(MAX_REMOVALS_PER_SIGNER + 5);
+  it('one signer naming many REAL devices is ranked once per device, however often it repeats itself', () => {
+    const devs = ids(13);
     const g = makeGenesisEntry(devs[0], 'g', 'linux', 1);
     const v = new RosterVerifier('both');
     v.add(g);
     const log: SignedEntry[] = [g];
-    for (let d = 1; d < devs.length; d++) { const by = devs[Math.floor((d - 1) / MAX_ADMISSIONS_PER_SIGNER)]; const e = makeAddEntry(by, info(devs[d]), seenForNextEntry(log, by.deviceId), d + 1); log.push(e); v.add(e); }
+    for (let d = 1; d < devs.length; d++) { const by = devs[Math.floor((d - 1) / 4)]; const e = makeAddEntry(by, info(devs[d]), seenForNextEntry(log, by.deviceId), d + 1); log.push(e); v.add(e); }
     let prev = log[log.length - 1];
-    for (let d = 1; d < devs.length; d++) { prev = makeRemoveEntry(devs[0], devs[d].deviceId, [prev.id], 100 + d); v.add(prev); }
+    for (let d = 1; d < devs.length; d++) { prev = makeRemoveEntry(devs[0], devs[d].deviceId, [prev.id], 100 + d); v.add(prev); prev = makeRemoveEntry(devs[0], devs[d].deviceId, [prev.id], 200 + d); v.add(prev); }
     void v.removed;
-    expect(v.diag.considered).toBe(MAX_REMOVALS_PER_SIGNER);
+    expect(v.diag.considered).toBe(devs.length - 1);
   });
   it('a removal by a device admitted AFTER a slot was freed (set was full) is still ranked, so an honest late device can remove the thief', () => {
     const devs = ids(MAX_SET_DEVICES + 2); // [0] creator, [1..15] fill the set, [16] = late honest device, thief = devs[2]
     const log: SignedEntry[] = [makeGenesisEntry(devs[0], 'g', 'linux', 1)];
     const v = new RosterVerifier('both');
     v.add(log[0]);
-    for (let d = 1; d < MAX_SET_DEVICES; d++) { const by = devs[Math.floor((d - 1) / MAX_ADMISSIONS_PER_SIGNER)]; const e = makeAddEntry(by, info(devs[d]), seenForNextEntry(log, by.deviceId), d + 1); log.push(e); v.add(e); }
+    for (let d = 1; d < MAX_SET_DEVICES; d++) { const by = devs[Math.floor((d - 1) / 4)]; const e = makeAddEntry(by, info(devs[d]), seenForNextEntry(log, by.deviceId), d + 1); log.push(e); v.add(e); }
     expect(v.active().length).toBe(MAX_SET_DEVICES);
     const freed = makeRemoveEntry(devs[0], devs[9].deviceId, seenForNextEntry(log, devs[0].deviceId), 200); log.push(freed); v.add(freed);
     const late = makeAddEntry(devs[5], info(devs[MAX_SET_DEVICES]), [freed.id], 201); log.push(late); v.add(late);
