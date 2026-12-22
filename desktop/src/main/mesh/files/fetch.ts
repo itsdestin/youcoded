@@ -26,6 +26,7 @@ import {
   FETCH_CHUNK_BYTES, FETCH_CHUNK_LEGACY, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_WORKING, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, parseWorkingBody, probeBody, workingBody,
   type HeadBody, type HolderRefusal, type InfoBody, type CannotShareWhy,
+  KIND_FETCH_SIDE, parseSideBody, sideBody, type SideBody, type SideWant,
 } from './fetch-wire';
 
 export interface FetchLink {
@@ -83,8 +84,10 @@ export interface HolderOptions {
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
+  /** Set ONLY for the holder of a chat's side files (mesh/side-files): it then answers `side`, `get` and `end` and nothing else (the project holder answers the rest). `pack` writes one bundle to `file`. */
+  side?: { dir: string; pack(body: SideBody, file: string, signal: AbortSignal): Promise<HolderRefusal | null> };
 }
-interface Transfer { sender: string; req: string; project: MeshProject; file: string; total: number; sha: Buffer; tip: string; count: number; timer: ReturnType<typeof setTimeout> | null; ctl: AbortController }
+interface Transfer { sender: string; req: string; /** null: a side-files bundle, never kept after a transfer (it is made again, byte for byte, from the files) */ project: MeshProject | null; file: string; total: number; sha: Buffer; tip: string; count: number; timer: ReturnType<typeof setTimeout> | null; ctl: AbortController }
 
 // WHY a prepared copy is KEPT for a while after the other device stops asking for pieces (instead of deleted at once): "turn off the phone half way" must continue, and the pieces already received only
 // fit the SAME file. A fresh cut of the same history is not guaranteed to be byte-identical, so the file itself is kept (one per project, with a small index beside it) and handed out again
@@ -142,6 +145,8 @@ export class FetchHolder {
     const sender = f.header.from.toString('hex');
     if (!HEX32.test(sender) || !this.#o.isMember(sender)) return;       // WHY silent: a removed or unknown device gets nothing, not even a refusal to learn from
     const kind = f.header.kind;
+    if (kind === KIND_FETCH_SIDE) return this.#o.side ? this.side(sender, parseSideBody(f.body)) : undefined;
+    if (this.#o.side && kind !== KIND_FETCH_GET && kind !== KIND_FETCH_END) return;
     if (kind === KIND_FETCH_PROBE) return this.probe(sender, parseProbeBody(f.body));
     if (kind === KIND_FETCH_BEGIN) return this.begin(sender, parseBeginBody(f.body));
     if (kind === KIND_FETCH_GET) return this.get(sender, parseGetBody(f.body));
@@ -330,6 +335,29 @@ export class FetchHolder {
     }
   }
 
+  private async side(sender: string, b: SideBody): Promise<void> {
+    if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) return;
+    const k = `${sender}:${b.id}`; const ctl = new AbortController();
+    const refuse = (reason: HolderRefusal): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason }));
+    // WHY one bundle per asking device: each is up to 256 MB of this disk, and an asker only ever wants one at a time
+    if (this.#running.size >= 4 || [...this.#running.keys()].some((r) => r.startsWith(`${sender}:`))) return refuse('busy');
+    this.#running.set(k, ctl);
+    const file = path.join(this.#o.side!.dir, `fetch-${b.id}.bundle`);
+    try {
+      for (const [other, t] of [...this.#transfers]) if (t.sender === sender) await this.drop(other);
+      await fs.promises.mkdir(this.#o.side!.dir, { recursive: true, mode: 0o700 });
+      const no = await this.#o.side!.pack(b, file, ctl.signal);
+      if (no) { await fs.promises.rm(file, { force: true }); return refuse(no); }
+      const total = (await fs.promises.stat(file)).size;
+      const sha = await sha256OfFile(file, ctl.signal);
+      this.#transfers.set(k, { sender, req: b.id, project: null, file, total, sha, tip: '0'.repeat(40), count: 1, timer: null, ctl }); this.touch(k);
+      this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total, sha, tip: '0'.repeat(40), count: 1 }));
+    } catch (e) {
+      await fs.promises.rm(file, { force: true });
+      if (!ctl.signal.aborted) { this.#o.log?.('fetch-side-failed', { err: String((e as Error).message).slice(0, 80) }); refuse('error'); }
+    } finally { this.#running.delete(k); }
+  }
+
   /**
    * The project's own git repository, cut once as a bundle (`git bundle create --all`). It only READS the repository (git's own bundle command writes the new file, never the repository), and the bundle
    * goes through the same pieces, checksum and cleanup as a first copy. Nothing arrives in the receiver's folder until the receiver has checked it (fetcher.ts). Refused as `no-project` when there is no ordinary
@@ -453,7 +481,7 @@ export class FetchHolder {
     const t = this.#transfers.get(k); if (!t) return;
     this.#transfers.delete(k); if (t.timer) clearTimeout(t.timer);
     const dir = path.dirname(t.file);
-    if (!keep) { await removeIfPlainFile(t.file); const kp = await readKept(dir); if (kp && t.file.endsWith(`fetch-${kp.id}.bundle`)) await dropKept(dir, kp); return; }
+    if (!keep || !t.project) { await removeIfPlainFile(t.file); const kp = await readKept(dir); if (kp && t.file.endsWith(`fetch-${kp.id}.bundle`)) await dropKept(dir, kp); return; }
     // one kept copy per project: an older one is replaced
     const old = await readKept(dir);
     if (old && !t.file.endsWith(`fetch-${old.id}.bundle`)) await dropKept(dir, old);
@@ -594,13 +622,20 @@ export class FetchClient {
 
   /** Ask `to` to prepare the copy. The holder may need minutes for a big project; the same request is repeated every few seconds (a repeat is answered from memory, never worked twice). */
   async begin(to: string, project: string, chat: string, signal?: AbortSignal, repo = false, have?: string): Promise<BeginResult> {
+    return this.prepare(to, KIND_FETCH_BEGIN, (id) => beginBody({ id, project, chat, ...(repo ? { repo: true } : {}), ...(repo && have ? { have } : {}) }), signal);
+  }
+  /** Ask `to` for a bundle of a chat's side files (no `want`: the list of what there is). */
+  async side(to: string, chat: string, want: SideWant[] | undefined, signal?: AbortSignal): Promise<BeginResult> {
+    return this.prepare(to, KIND_FETCH_SIDE, (id) => sideBody({ id, chat, ...(want ? { want } : {}) }), signal);
+  }
+  private async prepare(to: string, kind: string, body: (id: string) => CborValue, signal?: AbortSignal): Promise<BeginResult> {
     const id = newId(); const key = `${to}:${id}`;
     let answer: HeadBody | null = null;
     this.#heads.set(key, (b) => { answer = b; });
     try {
       const deadline = Date.now() + (this.#o.prepareMs ?? 30 * 60_000); let unsent = 0;
       while (!answer && Date.now() < deadline && !signal?.aborted) {
-        if (!this.send(to, KIND_FETCH_BEGIN, beginBody({ id, project, chat, ...(repo ? { repo: true } : {}), ...(repo && have ? { have } : {}) }))) { if (++unsent >= 3) return { ok: false, reason: 'offline' }; } else unsent = 0;
+        if (!this.send(to, kind, body(id))) { if (++unsent >= 3) return { ok: false, reason: 'offline' }; } else unsent = 0;
         const until = Date.now() + (this.#o.askWaitMs ?? 6000);
         while (!answer && Date.now() < until && !signal?.aborted) await sleep(Math.min(25, until - Date.now()), signal);
       }
