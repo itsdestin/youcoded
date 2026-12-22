@@ -1093,6 +1093,16 @@ function removeListener(channel: string, handler: Callback): void {
   }
 }
 
+/** An `onX(cb)` member: listens on `channel` and returns the function that stops. Each call gets its
+ *  own handler, so one callback subscribed twice is two subscriptions. */
+function subscribe(channel: string) {
+  return (cb: Callback) => {
+    const handler: Callback = (...args: any[]) => cb(...args);
+    addListener(channel, handler);
+    return () => removeListener(channel, handler);
+  };
+}
+
 function dispatchEvent(type: string, ...args: any[]): void {
   const set = listeners.get(type);
   if (set) {
@@ -2307,18 +2317,12 @@ export function installShim(): void {
         return () => removeListener('remote:conversation-status', handler);
       },
       // Batch 2 (§7): the asks still open after a reconnect's hook replay.
-      hookReplayComplete: (cb: Callback) => {
-        const handler = addListener('hook:replay-complete', cb);
-        return () => removeListener('hook:replay-complete', handler);
-      },
+      hookReplayComplete: subscribe('hook:replay-complete'),
       hookEvent: (cb: Callback) => addListener('hook:event', cb),
       statusData: (cb: Callback) => addListener('status:data', cb),
       // Per-session summaries (one-core R5-3): a phone draws its dots and attention sound from these, because it no longer receives the
       // events of conversations it is not watching. A late subscriber is told the latest at once (it missed the push).
-      attentionChime: (cb: Callback) => {
-        const handler = addListener('attention:chime', cb);
-        return () => removeListener('attention:chime', handler);
-      },
+      attentionChime: subscribe('attention:chime'),
       sessionSummary: (cb: Callback) => {
         const handler = addListener('session:summary', cb);
         if (lastSessionSummaries) cb(lastSessionSummaries);
@@ -2330,20 +2334,20 @@ export function installShim(): void {
       sessionMoved: (cb: Callback) => addListener('session:moved', cb),
       // Return UNSUBSCRIBE fns (not the raw cb) so the tag hooks' off() cleanup
       // actually removes the listener — parity with preload, prevents leaks.
-      sessionMetaChanged: (cb: Callback) => { addListener('session:meta-changed', cb); return () => removeListener('session:meta-changed', cb); },
+      sessionMetaChanged: subscribe('session:meta-changed'),
       // Pushed when the tag registry changes (create/update/delete).
-      tagsChanged: (cb: Callback) => { addListener('tags:changed', cb); return () => removeListener('tags:changed', cb); },
+      tagsChanged: subscribe('tags:changed'),
       // Specialists 1c (Task 8) — one hire's ledger record changed. Unsubscribe
       // fn, matching preload's specialistEvent (both keep window.claude.on's
       // shape consistent for the specialists card's cleanup effects).
-      specialistEvent: (cb: Callback) => { addListener('specialists:event', cb); return () => removeListener('specialists:event', cb); },
+      specialistEvent: subscribe('specialists:event'),
       // G-1: background command run records — mirrors preload's on.shellEvent.
-      shellEvent: (cb: Callback) => { addListener('native:shell-event', cb); return () => removeListener('native:shell-event', cb); },
-      agySideUpdate: (cb: Callback) => { addListener('agy:side-update', cb); return () => removeListener('agy:side-update', cb); },
+      shellEvent: subscribe('native:shell-event'),
+      agySideUpdate: subscribe('agy:side-update'),
       // See remote-shim handleMessage above: the Android app's own runtime and the computer's host both push it.
       sessionPermissionMode: (cb: Callback) => addListener('session:permission-mode', cb),
       // The shared lines and live facts the host's record publishes (one-core R5-4a).
-      sessionLive: (cb: Callback) => { addListener('session:live', cb); return () => removeListener('session:live', cb); },
+      sessionLive: subscribe('session:live'),
       uiAction: (cb: Callback) => addListener('ui:action:received', cb),
       transcriptEvent: (cb: (event: import('../shared/types').TranscriptEvent) => void) => addListener('transcript:event', cb),
       // Full chat state snapshot received from host on connect (remote browsers only).
@@ -2375,10 +2379,7 @@ export function installShim(): void {
     // renderer sees .status (404 unknown/blocked handle, 429 caps, 400 self-request).
     social: {
       ...shared.social,
-      onPresenceEvent: (cb: (ev: Record<string, unknown>) => void) => {
-        const handler = addListener('social:presence-event', cb as Callback);
-        return () => removeListener('social:presence-event', handler);
-      },
+      onPresenceEvent: subscribe('social:presence-event'),
     },
     // Marketplace write endpoints — same shape as preload.ts.
     marketplaceApi: shared.marketplaceApi,
@@ -2394,10 +2395,7 @@ export function installShim(): void {
       // events from the Android file-watcher and post-install broadcasts.
       // theme-context calls this with (slug) => readFile(slug) to refresh the
       // appearance picker when a theme is installed/edited externally.
-      onReload: (cb: Callback) => {
-        const handler = addListener('theme:reload', cb);
-        return () => removeListener('theme:reload', handler);
-      },
+      onReload: subscribe('theme:reload'),
       marketplace: {
         ...shared.theme.marketplace,
         // Publish-lifecycle: read-side APIs work on Android (registry fetch + gh PR lookup)
@@ -2515,10 +2513,7 @@ export function installShim(): void {
       // goes to the computer to pass on; a change there arrives as appearance:sync.
       // tests/remote-shim.test.ts.
       broadcast: (prefs: Record<string, any>) => { fire('appearance:broadcast', prefs); },
-      onSync: (cb: (prefs: Record<string, any>) => void) => {
-        const handler = addListener('appearance:sync', cb);
-        return () => removeListener('appearance:sync', handler);
-      },
+      onSync: subscribe('appearance:sync'),
     },
     defaults: shared.defaults,
     // Anonymous analytics opt-out — mirror of preload.ts.
@@ -2549,11 +2544,7 @@ export function installShim(): void {
     // unsubscribe function to match preload's shape.
     syncSpaces: {
       ...shared.syncSpaces,
-      onEvent: (cb: (e: unknown) => void) => {
-        const handler: Callback = (e: any) => cb(e);
-        addListener('syncspaces:event', handler);
-        return () => removeListener('syncspaces:event', handler);
-      },
+      onEvent: subscribe('syncspaces:event'),
     },
     // Connect-GitHub modal (device-flow auth). Same shared shape as preload's
     // window.claude.github so the modal renders identically on remote browsers.
@@ -2561,11 +2552,7 @@ export function installShim(): void {
     // connect-done push. Token never crosses the WS (only status/login/error do).
     github: {
       ...shared.github,
-      onConnectDone: (cb: (payload: { ok: boolean; login?: string; error?: string }) => void) => {
-        const handler: Callback = (p: any) => cb(p);
-        addListener('github:connect-done', handler);
-        return () => removeListener('github:connect-done', handler);
-      },
+      onConnectDone: subscribe('github:connect-done'),
     },
     folders: shared.folders,
     artifacts: {
@@ -2591,11 +2578,7 @@ export function installShim(): void {
         openAsDownload(url, typeof res.name === 'string' ? res.name : '');
         return { ...res, url };
       },
-      onChanged: (cb: (event: any) => void) => {
-        const handler: Callback = (evt: any) => cb(evt);
-        addListener('artifacts:changed', handler);
-        return () => removeListener('artifacts:changed', handler);
-      },
+      onChanged: subscribe('artifacts:changed'),
     },
     pages: remotePages.bridge,
     // Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-
@@ -2604,26 +2587,18 @@ export function installShim(): void {
     docComments: {
       ...shared.docComments,
       // `projectRoot` (F3, T5 review): mirrors preload.ts's onChanged shape.
-      onChanged: (cb: (evt: { path: string; projectRoot?: string }) => void) => {
-        const handler: Callback = (evt: any) => cb(evt);
-        addListener('docComments:changed', handler);
-        return () => removeListener('docComments:changed', handler);
-      },
+      onChanged: subscribe('docComments:changed'),
     },
     git: {
       ...shared.git,
-      onChanged: (cb: (event: any) => void) => {
-        const handler: Callback = (evt: any) => cb(evt);
-        addListener('git:changed', handler);
-        return () => removeListener('git:changed', handler);
-      },
+      onChanged: subscribe('git:changed'),
     },
     // Office is desktop only (R28). WHY every member routes through invoke(): the host has no handler, so the
     // call is refused ("Office isn't available via remote access yet.") — not a "not a function" crash.
     // No onUnsavedPrompt: the quit gate is the desktop window's own (unsaved-quit.ts). onChanged never fires (restore is refused).
     office: {
       ...shared.office,
-      onChanged: (cb: (p: { path: string; token: string }) => void) => { const h: Callback = (p: any) => cb(p); addListener('office:changed', h); return () => removeListener('office:changed', h); },
+      onChanged: subscribe('office:changed'),
     },
     // Project View IPC — sibling to artifacts. Object-payload invoke style
     // mirrors the artifacts namespace above; the literal 'project:*' channel
@@ -2947,21 +2922,9 @@ export function installShim(): void {
       // Fire-and-forget like interrupt above — the stalled card needs no answer.
       retry: (sessionId: string) => fire('native:retry', { sessionId }),
       continueTurn: (sessionId: string) => fire('native:continue-turn', { sessionId }),
-      onSessionContext: (cb: (e: unknown) => void) => {
-        const handler: Callback = (payload: any) => cb(payload);
-        addListener('native:session-context', handler);
-        return () => removeListener('native:session-context', handler);
-      },
-      onModelState: (cb: (s: unknown) => void) => {
-        const handler: Callback = (payload: any) => cb(payload);
-        addListener('native:model-state', handler);
-        return () => removeListener('native:model-state', handler);
-      },
-      onPermissionMode: (cb: (e: { sessionId: string; mode: string }) => void) => {
-        const handler: Callback = (payload: any) => cb(payload);
-        addListener('native:permission-mode', handler);
-        return () => removeListener('native:permission-mode', handler);
-      },
+      onSessionContext: subscribe('native:session-context'),
+      onModelState: subscribe('native:model-state'),
+      onPermissionMode: subscribe('native:permission-mode'),
     },
     // Provider registry — WS transport. upsert sends the config as the whole
     // payload (remote-server reads `payload` directly); remove/test read
@@ -3039,16 +3002,8 @@ export function installShim(): void {
     // unsubscribe, matching provider/dev patterns above.
     engine: {
       ...shared.engine,
-      onInstallProgress: (cb: (p: unknown) => void) => {
-        const handler: Callback = (payload: any) => cb(payload);
-        addListener('engine:install-progress', handler);
-        return () => removeListener('engine:install-progress', handler);
-      },
-      onStatusChanged: (cb: (s: unknown) => void) => {
-        const handler: Callback = (payload: any) => cb(payload);
-        addListener('engine:status-changed', handler);
-        return () => removeListener('engine:status-changed', handler);
-      },
+      onInstallProgress: subscribe('engine:install-progress'),
+      onStatusChanged: subscribe('engine:status-changed'),
     },
     // Model manager (Plan C) — WS transport. Positional-ish payloads match how
     // remote-server.ts's WS cases read them (payload.query / payload.repo /
@@ -3056,11 +3011,7 @@ export function installShim(): void {
     // server pushes models:download-progress via the WS dispatcher above.
     models: {
       ...shared.models,
-      onDownloadProgress: (cb: (p: unknown) => void) => {
-        const handler: Callback = (payload: any) => cb(payload);
-        addListener('models:download-progress', handler);
-        return () => removeListener('models:download-progress', handler);
-      },
+      onDownloadProgress: subscribe('models:download-progress'),
     },
     // WHY `satisfies`: a compile-time-only check (no runtime effect) that this
     // object implements every `session`, `on` and favorites member preload.ts
