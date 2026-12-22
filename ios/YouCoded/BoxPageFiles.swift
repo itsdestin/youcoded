@@ -5,9 +5,8 @@ import WebKit
 /// own web view, and answers the page's name lookups.
 final class BoxPageFiles: NSObject, WKURLSchemeHandler {
     static let shared = BoxPageFiles()
-    /// The page's address. NEVER change either word: the phone keeps the box's lasting disk (the installed Claude Code and
-    /// its tools) under this address, so a new one would make every person download it all again. They are called
-    /// "lab" because the box began as an experiment of that name (card #89).
+    /// NEVER change either word: the box's lasting disk is stored under this address, so a new one means
+    /// downloading it all again.
     static let scheme = "youcoded-lab"
     static let host = "lab"
     /// Name lookups still being answered: a reply to a request the page has dropped would crash the app.

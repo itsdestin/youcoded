@@ -118,8 +118,7 @@ android {
         }
     }
 
-    // WHY (2026-10-14, Android clean rebuild): the bundled programs ship as jniLibs so Android unpacks them
-    // into the one folder an app may execute from. They must stay files on disk, not inside the APK.
+    // The bundled programs ship as jniLibs and must stay files on disk: only that folder may execute.
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -215,15 +214,13 @@ if (!ciPackagingDependencies) {
     }
 }
 
-// The phone's programs and the desktop backend (Android clean rebuild, 2026-10-14). Both are cached by
-// Gradle: they rebuild only when their scripts, pins or the desktop source change.
+// The programs and the backend are cached by Gradle: rebuilt when scripts, pins or desktop source change.
 fun bashCommand(script: File, vararg args: String): List<String> = listOf("bash", script.absolutePath) + args
 
 val buildBackend = tasks.register<Exec>("buildBackend") {
     description = "Pack the desktop backend for the phone (app/runtime/build-backend.sh)"
     group = "build"
-    // The backend compiles with the desktop's own dependencies, which bundleWebUi installs (npm ci). WHY (CI,
-    // 2026-10-15): on a fresh checkout this task ran first and found no node_modules.
+    // The backend compiles with the desktop's dependencies, which bundleWebUi installs, so it runs first.
     dependsOn(bundleWebUi)
     val repoRoot = rootProject.projectDir
     val script = file("runtime/build-backend.sh")
@@ -234,8 +231,7 @@ val buildBackend = tasks.register<Exec>("buildBackend") {
     inputs.dir(File(repoRoot, "desktop/src/main"))
     inputs.dir(File(repoRoot, "desktop/src/shared"))
     inputs.dir(File(repoRoot, "desktop/hook-scripts"))
-    // The backend compiles a few renderer modules and ships the skill registry from there, plus these files
-    // (independent review, 2026-10-15: without them a change there shipped the previous backend).
+    // The backend also takes some renderer modules, the skill registry and these files: all are inputs.
     inputs.dir(File(repoRoot, "desktop/src/renderer"))
     inputs.file(File(repoRoot, "desktop/package.json"))
     inputs.file(File(repoRoot, "desktop/scripts/install-hooks.js"))
@@ -320,7 +316,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
-    // Serves the bundled page over https://appassets.androidplatform.net instead of file:// (2026-10-30 security audit A2).
+    // Serves the bundled page over https://appassets.androidplatform.net instead of file://.
     implementation("androidx.webkit:webkit:1.12.1")
 
 

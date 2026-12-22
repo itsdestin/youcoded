@@ -33,9 +33,8 @@ process.cwd = () => job.cwd;
 process.argv = ['node', ...(job.mode === 'file' ? [job.file!] : []), ...job.args];
 (process as { title: string }).title = 'node';
 
-// --- What was piped in. WHY not the thread's own input stream: input that a script never reads keeps such a thread
-// alive for ever (measured 2026-12-07), where a real `node` simply ends. So the piped text is handed over as data and
-// becomes a stream only if the script asks for `process.stdin`; `fs.readFileSync(0)` and '/dev/stdin' read it too.
+// --- Piped input, handed over as data: a thread's stdin that is never read keeps it alive forever.
+// Read through process.stdin, readFileSync(0) or /dev/stdin.
 const piped = Buffer.from(job.stdin ?? '', 'latin1');
 let stdinStream: Readable | undefined;
 Object.defineProperty(process, 'stdin', { configurable: true, get: () => (stdinStream ??= Object.assign(Readable.from(piped.length ? [piped] : []), { isTTY: false, fd: 0 })) });

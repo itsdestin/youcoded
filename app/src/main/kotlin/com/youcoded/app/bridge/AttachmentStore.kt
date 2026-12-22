@@ -10,7 +10,7 @@ import java.io.InputStream
 object AttachmentStore {
     /** Larger than anything the assistant can usefully read; small enough that a few picks cannot fill a phone. */
     const val MAX_BYTES = 100L * 1024 * 1024
-    // WHY seven days, not one (Destin, 2026-11-10): coming back to a chat two days later, "the file I sent" was gone.
+    // Seven days: a chat resumed days later still finds its file.
     const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
     /** Longest file name kept, in UTF-8 bytes (filesystems limit bytes, not letters; 255 is the usual ceiling). */
@@ -89,8 +89,7 @@ object AttachmentStore {
     /** Counts while copying (size is often unknown); throws Refused past maxBytes and leaves nothing behind. */
     fun save(root: File, name: String, input: InputStream, maxBytes: Long = MAX_BYTES, now: Long = System.currentTimeMillis()): File {
         root.mkdirs()
-        // Each pick gets its own folder, so the path's last part is the real file name and two picks of
-        // "image.jpg" cannot overwrite each other (2026-11-01 phone test).
+        // A folder per pick keeps the real file name and stops two "image.jpg" overwriting each other.
         var folder = File(root, "$now")
         var n = 0
         while (!folder.mkdirs()) {

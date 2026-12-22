@@ -111,7 +111,7 @@ async function main() {
   const authH = () => ({ authorization: `Bearer ${accessToken}` });
   const interestingHeaders = (r) => { const h = {}; r.headers.forEach((v, k) => { if (/ratelimit|rate-limit|usage|limit|plan|retry|x-request-id|openai|codex|reset|window/i.test(k)) h[k] = v; }); return h; };
 
-  // --followup: the questions the first run left open (run 1, 2026-10-05).
+  // --followup: the questions the first run left open.
   if (argv.includes('--usage-hunt')) {
     await usageHunt({ authH, interestingHeaders });
     // Leave no "YouCoded" connection behind in the account's ChatGPT settings.

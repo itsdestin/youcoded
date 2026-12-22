@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { identity, hash } from './ci-evidence.mjs';
 import { isMain } from './ci-policy.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
-// WHY (2026-11-10): the separate releaseTest build is gone; the debug build is itself R8-shrunk now.
+// The debug build is itself R8-shrunk.
 const scopes = ['jvm', 'debug'];
 const jvmPrefixes = ['Debug', 'Release'].map(variant => `app/build/test-results/test${variant}UnitTest/`);
 function scopePrefixes(scope) {

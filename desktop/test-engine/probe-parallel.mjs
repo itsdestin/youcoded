@@ -42,8 +42,7 @@ async function runBatch(n) {
   }
 
   const rows = [];
-  // Review F1 (2026-09-04): the baseline used to be "the N=1 row", so a list without 1
-  // (e.g. 2,4,8) left it null and every percentage printed Infinity. Measure it once here.
+  // Measure the baseline here, so a list without 1 still has one.
   let singleAvg;
   try {
     singleAvg = (await runBatch(1)).avg;

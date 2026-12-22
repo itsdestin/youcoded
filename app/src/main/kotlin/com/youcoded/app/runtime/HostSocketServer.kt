@@ -55,8 +55,7 @@ class HostSocketServer(
         }
     }
 
-    // WHY (background notifications, 2026-11-01): the phone must tell the backend when the app comes on or off screen
-    // (host-bridge.ts onHostEvent), so "done" clears only when the person actually looks. One JSON line, no id.
+    // Tells the backend when the app comes on or off screen, so "done" clears only when looked at.
     private val writers = java.util.concurrent.CopyOnWriteArrayList<OutputStreamWriter>()
     fun emit(event: String, params: JSONObject) {
         val line = JSONObject().put("event", event).put("params", params).toString()

@@ -47,15 +47,14 @@ async function api(method, path, data) {
 }
 
 const say = (s) => console.log(s);
-// A tester's address, masked for these PUBLIC logs: enough for Destin to know who it is ("be***@i***.com"), not enough to email.
+// A masked address for these PUBLIC logs.
 const mask = (email) => { const [l = '', d = ''] = String(email).split('@'); const tld = d.includes('.') ? d.slice(d.lastIndexOf('.')) : ''; return `${l.slice(0, 2)}***@${d.slice(0, 1)}***${tld}`; };
 
 // Internal testers: Marketing role, a group given PUBLIC builds only (never our test copy). The list
 // is a secret and never printed: the repo and logs are public. Group add happens on a later run.
 const INTERNAL_GROUP = 'Internal testers (public builds)';
 async function internalTesters(app, build) {
-  // WHY two secrets (Destin, 2026-12-14, adding one more tester): a secret cannot be read back, so appending to INTERNAL_TESTERS
-  // would mean rewriting the whole list blind and dropping the people already on it. INTERNAL_TESTERS_MORE holds additions.
+  // Two secrets: a secret cannot be read back, so additions go in INTERNAL_TESTERS_MORE.
   const lines = `${process.env.INTERNAL_TESTERS || ''}\n${process.env.INTERNAL_TESTERS_MORE || ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return;
   const groups = (await api('GET', `/v1/apps/${app.id}/betaGroups?limit=200`)).data;
@@ -72,8 +71,7 @@ async function internalTesters(app, build) {
     const lastName = rest.join(' ') || '-';
     const who = `internal tester ${n + 1} (${mask(email)})`;
     const user = (await api('GET', `/v1/users?filter[username]=${encodeURIComponent(email)}`)).data[0];
-    // The state Apple holds for this person, said in every run (Destin, 2026-12-14: "idk how to see who is failing"): whether
-    // they are on the Apple team yet, which role, and whether TestFlight knows them as a tester of this app.
+    // Said every run: whether they are on the Apple team, their role, and whether TestFlight knows them.
     const known = (await api('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${app.id}`).catch(() => ({ data: [] }))).data[0];
     say(`${who}: ${user ? `on the Apple team (roles: ${(user.attributes.roles || []).join(', ') || 'none'})` : 'not on the Apple team yet'}; ${known ? `TestFlight tester, state ${known.attributes.state || 'unknown'}, invite ${known.attributes.inviteType || 'unknown'}` : 'not a TestFlight tester yet'}`);
     if (!user) {
@@ -83,9 +81,7 @@ async function internalTesters(app, build) {
       say(`${who}: invited (Apple emails them; run again after they accept)`);
       continue;
     }
-    // WHY caught per tester (2026-12-13): Apple answered 409 "Tester(s) cannot be assigned" for one tester, and the
-    // throw stopped the whole run before the build was sent for review. One tester Apple refuses must not hold up
-    // the build for everyone else; the line says so and the run goes on.
+    // Caught per tester: one Apple refuses must not stop the build going to review.
     try {
       const tester = (await api('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${app.id}`)).data[0];
       if (tester) await api('POST', `/v1/betaGroups/${group.id}/relationships/betaTesters`, [{ type: 'betaTesters', id: tester.id }]);
@@ -107,8 +103,7 @@ const NOTES = [
 ].join('\n');
 
 const DESCRIPTION = 'YouCoded is an AI assistant that runs on your own AI account: a Claude or ChatGPT plan, OpenRouter, or an API key. Chat, work on files on your phone, install skills and themes from the community marketplace, and run Claude Code on the phone itself (iOS 27 or later).';
-// WHY no sign-in named first: testers use their own accounts, all treated equally (Destin, 2026-12-13); Apple's
-// reviewer, who also reads this, is pointed at the API key by their own notes.
+// Testers use their own accounts; Apple's reviewer is pointed to the key by their own notes.
 const WHAT_TO_TEST = 'Thanks for trying YouCoded on iPhone! Please try: signing in with whichever you have (a Claude plan, a ChatGPT plan, OpenRouter, or an API key), chatting, opening files the assistant makes, the Marketplace (install a theme or skill), and switching themes. Tell us anything that looks wrong or feels slow: take a screenshot in TestFlight to send feedback, or write to support@youcoded.ai.';
 
 async function main() {

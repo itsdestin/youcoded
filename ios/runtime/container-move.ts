@@ -76,8 +76,7 @@ function fixTranscripts(sessions: string, id: string, report: MoveReport, seen: 
         const after = rewrite(before, id, seen);
         if (after === before) continue;
         const tmp = `${full}.moving`;
-        // WHY the date is kept (Destin's iPhone, 2026-12-11: after an update every earlier chat said "just now"): the
-        // chat list sorts and dates chats by when their file last changed, and this correction is not a change to the chat.
+        // Keep the file's date: chats sort by it, and this correction is not a change to the chat.
         const was = fs.statSync(full);
         fs.writeFileSync(tmp, after, 'latin1');
         fs.utimesSync(tmp, was.atime, was.mtime);

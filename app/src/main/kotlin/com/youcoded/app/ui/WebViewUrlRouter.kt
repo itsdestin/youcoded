@@ -53,15 +53,12 @@ object WebViewUrlPolicy {
     fun decide(url: String, isPairedHost: (host: String, port: Int) -> Boolean, devServersInApp: Boolean = false): UrlDecision {
         val uri = parse(url)
         if (uri != null && isMintedDownload(uri, isPairedHost)) return UrlDecision.DOWNLOAD
-        // WHY every file: address is refused now (2026-10-30 audit A2): the page is no longer a file:// page, so nothing legitimate
-        // is one, and the WebView has file access switched off. The page's own address on the app's private https name loads in
-        // place; any other address on that private name is refused too (it is not a real website to hand to a browser).
+        // file: is refused. The page's own private https name loads in place; other paths on it are refused.
         if (url.startsWith("file:")) return UrlDecision.BLOCK
         if (isBundledAsset(url)) return UrlDecision.LOAD
         if (uri?.host.equals("appassets.androidplatform.net", ignoreCase = true)) return UrlDecision.BLOCK
-        // WHY only when asked (independent review, 2026-10-15): Claude Code now runs ON the phone, so a link to a dev
-        // server it started (http://localhost:5173) would replace the app's own page — and reach the app's JavaScript
-        // bridge. Only a debug build, whose own page may come from a laptop's dev server, keeps them in place.
+        // A localhost link (a server Claude Code started) would replace the app's page and reach its bridge,
+        // so only debug builds keep it in place.
         if (isDevServer(uri)) return if (devServersInApp) UrlDecision.LOAD else UrlDecision.OPEN_EXTERNALLY
         // Only web and mail links leave the app; intent:, content: and the like would start other apps.
         // Matched on raw text, case-insensitive.
@@ -91,7 +88,7 @@ object WebViewUrlPolicy {
         cleaned = UNSAFE_NAME_CHARS.replace(cleaned, "_")
         cleaned = SEPARATOR_RUNS.replace(cleaned, " ").trim()
         if (cleaned.isEmpty() || cleaned.all { it == '.' }) return FALLBACK_NAME
-        // A leading dot would save a hidden file (T8 re-review, finding 7).
+        // A leading dot would save a hidden file.
         cleaned = cleaned.replace(Regex("^\\.+"), "_")
         return fitBytes(cleaned)
     }
@@ -105,8 +102,7 @@ object WebViewUrlPolicy {
         val path = uri.rawPath ?: return false
         if (!MINTED_PATH.matches(path)) return false
         val (host, port) = hostAndPort(uri, scheme) ?: return false
-        // WHY (2026-10-30 audit A1): the download token travels in the address, so a plain http link is trusted only on a
-        // Tailscale address; it is refused as a download (and so never handed to the download manager) anywhere else.
+        // The token is in the address, so plain http is a download only on a Tailscale address.
         if (!CleartextPolicy.isAllowed(scheme, host)) return false
         return isPairedHost(host, port)
     }

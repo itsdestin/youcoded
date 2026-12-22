@@ -174,7 +174,6 @@ async function main() {
   process.exit(exitCodeFor({ failed, total: results.length, appWrong }));
 }
 
-// WHY exit 2 on a crash (2026-11-19, Destin: alerts must tell a broken CHECK apart from a broken Claude Code): an
-// uncaught error would exit 1, the code for "users are affected", and send the wrong phone alert.
+// Exit 2 on a crash: 1 means "users affected" and would send the wrong alert.
 const crashed = (e) => { console.error(e); process.exit(2); };
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) await main().catch(crashed);

@@ -50,7 +50,7 @@ async function run($){
    }catch(e){rec.error=String(e&&e.message||e);}
    await send($,url,{result:rec});
   }
-  // The real failure (2026-10-22): SEND the emoji message, let Claude answer with the same text, then type the next message.
+  // The failure needs an emoji message, the same text in the reply, then another message.
   const said=probes.find(p=>p[0]==='checklist prompt')[1];
   await $.prompt.fill({text:said,mode:'replace'});await wait($,600);
   await send($,url,{submit:true});await wait($,5000);

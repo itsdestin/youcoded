@@ -334,8 +334,7 @@ async function notifyPhone(newUrgent, repo) {
   await fetch(`https://ntfy.sh/${topic}`, {
     method: 'POST',
     headers: { Title: 'YouCoded security alert', Priority: 'high', Tags: 'warning', Click: `https://github.com/${repo}/issues?q=is%3Aopen+label%3A${LABEL}` },
-    // WHY "hotfix candidate": Destin chose (2026-11-07) that an urgent item is answered by telling
-    // the assistant "yes hotfix", which runs the normal reviewed hotfix process (runbook §7).
+    // "hotfix candidate": urgent items are answered by the reviewed hotfix process (runbook §7).
     body: `${newUrgent.length} new urgent security item(s) — hotfix candidate. Tap to open GitHub; say "yes hotfix" to the assistant to start the fix.`,
   });
 }

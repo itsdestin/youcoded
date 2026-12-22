@@ -142,8 +142,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         }
     }
 
-    // WHY (2026-11-01 phone test): a "needs you" alert put the session id on its intent but nothing read it. The activity is
-    // single-top, so a tap while the app is open arrives in onNewIntent; a tap from a closed app arrives in onCreate.
+    // A "needs you" tap arrives in onNewIntent when the app is open (single-top), else in onCreate.
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -171,9 +170,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
         // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
         val density = LocalDensity.current
-        // The keyboard's FINAL height, known as soon as it starts to slide (imeAnimationTarget), sent once — the page
-        // glides there by itself (keyboard.css). Sending every frame of the slide kept the page restyling every frame
-        // and still trailed the keyboard (Destin: "still feels a bit stuttery/flickery").
+        // Send the keyboard's FINAL height once, as it starts to slide; the page glides there itself.
+        // Per-frame updates stutter.
         @OptIn(ExperimentalLayoutApi::class)
         val ime = WindowInsets.imeAnimationTarget
         val nav = WindowInsets.navigationBars
@@ -225,8 +223,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 host.expectedToken = ready.token
                 val view = webView
                 if (view != null) {
-                    // WHY (2026-10-30 audit A2): the page moved from a file:// address to an https one, and saved look settings are kept
-                    // per address, so they are copied across once first. Always opens the page, even if the copy fails.
+                    // Saved look settings are per address: copy them from the old file:// page first. Always opens the
+                    // page, even if the copy fails.
                     LegacyStorageMigration.prepare(applicationContext, view) { view.loadUrl(AppWebView.pageUrl(ready.port, ready.token)) }
                 }
             }
@@ -253,9 +251,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     private fun Failed(detail: String) {
         val retrying = remember { mutableStateOf(false) }
         val showDetails = remember { mutableStateOf(false) }
-        // WHY (2026-11-09 final review, Q-14): Report bug used to open a public ticket with app log lines already
-        // in it, unannounced. It now opens this panel first: what the report holds, the exact log lines, and a
-        // tick to leave them out, like the bug-report step in the rest of the app.
+        // Report bug shows what the report holds, with the log lines optional, before anything public opens.
         val reporting = remember { mutableStateOf(false) }
         val includeLog = remember { mutableStateOf(true) }
         val logLines = remember(detail) { startupLogLines(detail) }

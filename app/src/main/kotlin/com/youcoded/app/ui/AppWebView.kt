@@ -40,9 +40,7 @@ object AppWebView {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                // WHY file access is OFF (2026-10-30 security audit A2): the page is now served by WebViewAssetLoader from
-                // https://appassets.androidplatform.net, so nothing needs file:// any more, and a script that ever ran in the page can no
-                // longer read the app's private files by address.
+                // File access is OFF: the page is served over https, so no script in it can read private files.
                 allowFileAccess = false
                 allowContentAccess = false
                 @Suppress("DEPRECATION")
@@ -99,9 +97,7 @@ object AppWebView {
                     val uri = request?.url ?: return null
                     if (uri.scheme == "theme-asset") return themeAsset(themesDir, uri)
                     assetLoader.shouldInterceptRequest(uri)?.let { return it }
-                    // WHY (2026-10-30 audit A1, "Tailscale only"): any plain http request the page makes (a picture, a fetch) to a
-                    // host other than the phone itself or Tailscale is refused here, in code, because Android's network config
-                    // cannot name an address range. Encrypted (https) requests are untouched.
+                    // Refuse plain http except to this phone and Tailscale; Android's network config cannot name a range.
                     if (!CleartextPolicy.isAllowed(uri.scheme, uri.host)) {
                         return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", null, "Blocked".byteInputStream())
                     }
@@ -113,7 +109,7 @@ object AppWebView {
                     android.util.Log.d("AppWebView", "${m.messageLevel()}: ${m.message()} [${m.sourceId()}:${m.lineNumber()}]")
                     return true
                 }
-                // Recordings (card 267 task 10): the page's own getUserMedia. See MicPagePolicy for who may.
+                // The page's getUserMedia; MicPagePolicy decides.
                 override fun onPermissionRequest(request: PermissionRequest) {
                     val osAllowed = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
                     if (MicPagePolicy.allows(request.origin.toString(), request.resources.toList(), osAllowed)) request.grant(request.resources) else request.deny()

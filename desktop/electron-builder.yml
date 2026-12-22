@@ -57,8 +57,7 @@ linux:
   category: Development
   # maintainer is required by the deb/rpm packagers.
   maintainer: itsdestin <itsdestin@users.noreply.github.com>
-  # WHY: Linux package tools and app stores show this one line as the app's summary.
-  # Keep it matching the website's title (2026-10-22).
+  # Linux package tools and stores show this as the summary; keep it matching the website's title.
   synopsis: Your personal AI assistant and open source everything app
   # App stores read this from the AppImage. The other packages carry an unused copy.
   extraFiles:
@@ -73,8 +72,8 @@ pacman:
     - libnotify
     - alsa-lib
 npmRebuild: false
-# WHY (2026-11-04): Electron 44's own download marks every file writable by any user (0666/0777); this hook takes the
-# group/other write bit off before fuses and signing. See the script's header. Pinned by tests/after-pack-permissions.test.ts.
+# Takes away other users' write bit before fuses and signing (see the script).
+# Pinned by tests/after-pack-permissions.test.ts.
 afterPack: scripts/after-pack-permissions.cjs
 # Fuses stop other programs starting the app as a debuggable Node or swapping in a loose app folder.
 # runAsNode stays ON: the browser installer, page programs and the askpass helper start the app as

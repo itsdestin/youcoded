@@ -34,7 +34,7 @@ object SignInReturn {
             (query.split("&").any { it.startsWith("redirect_uri=") } || path.contains("oauth"))) return true
         // OpenRouter's sign-in page (callback_url comes back to the phone's own loopback address).
         if ((host == "openrouter.ai" || host.endsWith(".openrouter.ai")) && path.startsWith("/auth")) return true
-        // GitHub's "enter your code" page, used by the GitHub connect (Destin, final review Q-12).
+        // GitHub's "enter your code" page.
         if (host == "github.com" && path.startsWith("/login/device")) return true
         return host == "api.youcoded.ai" && path.startsWith("/auth/")
     }
@@ -60,7 +60,7 @@ object SignInReturn {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Sign-in finished", NotificationManager.IMPORTANCE_HIGH))
             val open = PendingIntent.getActivity(context, 0, back, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             nm.notify(NOTIFICATION_ID, Notification.Builder(context, CHANNEL_ID)
-                // WHY not "Signed in" (review, 2026-11-10): this also shows after a sign-in that failed.
+                // Not "Signed in": this also shows after a failed sign-in.
                 .setContentTitle("Back to YouCoded")
                 .setContentText("Tap to go back to YouCoded.")
                 .setSmallIcon(android.R.drawable.stat_notify_chat)

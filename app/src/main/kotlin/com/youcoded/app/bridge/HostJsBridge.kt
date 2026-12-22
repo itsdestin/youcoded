@@ -37,15 +37,14 @@ class HostJsBridge(
         fun setBackStackEmpty(empty: Boolean)
     }
 
-    /** This run's page token (MainActivity sets it when it loads the page). A call without it is ignored: Android
-     *  hands this object to every frame, and only the app's own page knows the token (independent review, 2026-10-15). */
+    /** This run's page token: Android hands this object to every frame, so calls without it are ignored. */
     @Volatile var expectedToken: String = ""
 
     private val main = Handler(Looper.getMainLooper())
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var voice: VoiceRecognizer? = null
     private var micDenied = false
-    // Read aloud's phone voice (card 267 task 9): Android's own TextToSpeech, made on first use.
+    // Android's TextToSpeech, made on first use.
     private var phoneVoice: PhoneVoice? = null
     private fun phoneVoice(): PhoneVoice = phoneVoice ?: PhoneVoice(context) { event -> push("speech:event", event) }.also { phoneVoice = it }
 
@@ -72,8 +71,7 @@ class HostJsBridge(
             "android:get-paired-devices" -> reply(id, JSONObject().put("devices", readDevices()))
             "android:save-paired-device" -> {
                 val host = p.optString("host"); val port = p.optInt("port", 9900)
-                // WHY (2026-10-30 audit A1): a computer is saved only at an address the app may reach without encryption; the page
-                // shows this message as "Couldn’t save <name>: ...".
+                // Only addresses that may be reached without encryption are saved; the page shows this message.
                 if (!CleartextPolicy.isAllowedHost(host)) throw IllegalArgumentException(CleartextPolicy.MESSAGE)
                 val kept = without(readDevices(), host, port)
                 val device = JSONObject().put("name", p.optString("name", "Computer")).put("host", host).put("port", port).put("password", p.optString("password"))
@@ -88,8 +86,8 @@ class HostJsBridge(
                     JSONObject().put("type", "remove").put("host", p.optString("host")).put("port", p.optInt("port", 9900)))
                 reply(id, true)
             }
-            // WHY the app answers (Destin, 2026-11-10): the backend's Tailscale check looks for a computer program the phone
-            // does not have and always said "not connected". `on` is null when the phone would not say.
+            // The app answers because the backend's Tailscale check needs a program the phone lacks. `on` is null
+            // when the phone would not say.
             "android:tailscale-status" -> reply(id, JSONObject().put("on", com.youcoded.app.ui.TailscaleProbe.isOn() ?: JSONObject.NULL))
             // The warning's button: the Tailscale app if it is installed, else its Play Store page. `opened` false: neither worked.
             "android:open-tailscale" -> {
@@ -101,15 +99,11 @@ class HostJsBridge(
                 reply(id, JSONObject().put("opened", opened))
             }
             "android:scan-qr" -> main.post { ui.scanQr { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
-            // WHY (2026-11-01 phone test): the paperclip asked the headless backend for a file dialog, which has no
-            // screen and always answered "cancelled". The system picker lives here, so the phone's paperclip asks
-            // the app; picked files are copied into a folder the backend can read and their paths returned.
+            // The headless backend has no file dialog, so the app picks and copies files where it can read them.
             "android:pick-files" -> main.post {
                 ui.pickFiles { uris ->
                     io.launch {
-                        // WHY (2026-11-09 final review, Q-15): yesterday's copies go first so the folder cannot grow
-                        // without limit; each file then succeeds or fails on its own, and every file left out is
-                        // named on screen (one bad file used to drop the whole pick, silently).
+                        // Clear old copies first; then each file succeeds or fails alone, and every one left out is named.
                         AttachmentStore.sweep(java.io.File(context.filesDir, "tmp/attachments"))
                         // WHY: copyAll turns any provider failure into a refusal, so the app never crashes
                         // here and the reply below is always sent.
@@ -156,12 +150,11 @@ class HostJsBridge(
                     }
                 }
             }
-            // Recordings (card 267 task 10): the page records with its own microphone, so it only needs the phone's permission first (the same question voice typing asks).
+            // Recordings need only the microphone permission; the page records.
             "recording:ensure-mic" -> main.post { ui.ensureMicPermission { granted -> reply(id, JSONObject().put("granted", granted == true)) } }
             "voice:stop" -> { main.post { voice?.stop() }; reply(id, JSONObject().put("ok", true)) }
             "voice:cancel" -> { main.post { voice?.cancel() }; reply(id, JSONObject().put("ok", true)) }
-            // Read aloud with the device's own voice (owner, 2026-12-13): the platform-neutral speech:* contract (docs/android-runtime.md, "Device voice host contract"),
-            // which the iOS app answers the same way. The page sends the sentences; progress comes back as speech:event pushes.
+            // Read aloud: the platform-neutral speech:* contract (docs/android-runtime.md), shared with iOS.
             "speech:status" -> phoneVoice().status { reply(id, it) }
             "speech:speak" -> {
                 val list = p.optJSONArray("sentences") ?: JSONArray()
@@ -208,8 +201,7 @@ class HostJsBridge(
                 if (it.moveToFirst()) it.getString(0) else null
             }
         }.getOrNull() ?: uri.lastPathSegment ?: "attachment"
-        // Keep the name readable but safe: no folders or unsafe characters, but accented and non-Latin letters stay
-        // (Destin, 2026-11-17). Rules and tests live in AttachmentStore.safeName.
+        // AttachmentStore.safeName keeps non-Latin letters and drops unsafe characters.
         val name = AttachmentStore.safeName(displayName)
         val root = java.io.File(context.filesDir, "tmp/attachments")
         val input = runCatching { resolver.openInputStream(uri) }.getOrNull()

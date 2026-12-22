@@ -151,8 +151,7 @@ function android() {
     execFileSync('magick', [face, '-filter', 'Lanczos', '-resize', `${facePx}x${facePx}`, '-background', 'none', '-gravity', 'center', '-extent', `${px}x${px}`,
       path.join(dir, 'ic_launcher_foreground.png')]);
     const mono = path.join(TMP, `mono-${bucket}.png`);
-    // 50dp, not the full 66dp safe zone: themed glyphs on a home screen sit at about half the tile (Destin,
-    // 2026-10-15: at 66dp the face's outline nearly touched the tile's edge).
+    // 50dp, not 66: at full size the outline nearly touches the tile's edge.
     execFileSync('rsvg-convert', ['-w', String(Math.round(MONO_DP * scale)), '-h', String(Math.round(MONO_DP * scale)), monoSvg, '-o', mono]);
     execFileSync('magick', [mono, '-background', 'none', '-gravity', 'center', '-extent', `${px}x${px}`, path.join(dir, 'ic_launcher_monochrome.png')]);
   }

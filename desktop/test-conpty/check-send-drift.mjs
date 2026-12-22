@@ -32,7 +32,7 @@ const { Terminal } = require('@xterm/headless');
 
 const YOUCODED_STATUSLINE = fs.readFileSync(path.join(desktop, 'hook-scripts', 'statusline.sh'), 'utf8');
 const SIZES = [{ cols: 80, rows: 24 }, { cols: 120, rows: 40 }, { cols: 45, rows: 30 }];
-// 600: with the old reader, 300 still fit the stand-in status line's box at 80×24 and 600 did not (seen red 2026-11-18).
+// 600 characters: long enough to overflow the box at 80×24.
 const LENGTHS = [20, 300, 600, 1500, 12000];
 const CASES = [
   ...['classic', 'fullscreen'].flatMap((renderer) => SIZES.flatMap((size) => LENGTHS.map((length) => ({
@@ -221,7 +221,6 @@ async function main() {
   process.exit(failed.length ? 1 : 0);
 }
 
-// WHY exit 2 on a crash (2026-11-19, Destin: alerts must tell a broken CHECK apart from a broken Claude Code): an
-// uncaught error would exit 1, the code for "users are affected", and send the wrong phone alert.
+// Exit 2 on a crash: 1 means "users affected" and would send the wrong alert.
 const crashed = (e) => { console.error(e); process.exit(2); };
 await main().catch(crashed);

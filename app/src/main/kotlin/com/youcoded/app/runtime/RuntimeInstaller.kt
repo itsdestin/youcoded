@@ -66,9 +66,7 @@ class RuntimeInstaller(private val context: Context) {
         progress("Unpacking tools…")
         File(etc, "ssl/certs").mkdirs()
         copyAsset("runtime/ca-certificates.crt", File(etc, "ssl/certs/ca-certificates.crt"))
-        // WHY (2026-11-09 final review): unpacking used to add to whatever an older version left here. After an
-        // update that changed the ICU version there were two icu/<version> folders, none was chosen, and the
-        // assistant crashed at startup again. Everything in share comes from share.tgz, so start it empty.
+        // Start share/ empty: two icu versions left by an update crash the backend.
         clearDir(File(usr, "share"))
         untarGz(context.assets.open("runtime/share.tgz"), File(usr, "share"))
 

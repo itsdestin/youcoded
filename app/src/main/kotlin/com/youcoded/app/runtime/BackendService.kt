@@ -234,8 +234,8 @@ class BackendService : Service() {
             } else if (MainActivity.visible) startActivity(view) else Notifier.showLink(applicationContext, "Open link", url, view)
             null
         }
-        // Card 267 task 11: "Open" on a made picture, sound or video. The backend resolves the file from its own list (the page only sends an id).
-        // The backend also sends this for "show in folder" with a FOLDER path: Android's Files app cannot see this app's private storage, so a folder is refused.
+        // Open a made file (the page sends only an id). A FOLDER is refused: Android's Files app cannot see
+        // private storage.
         "openPath" -> {
             val decision = MediaOpen.decide(params.optString("path"), installer.home)
             // The reason travels back to the backend (media:open-file answers "could not open it"; any other caller gets this text).
@@ -310,9 +310,8 @@ class BackendService : Service() {
     }
 
     private fun watchForeground() {
-        // WHY explicit values: the start callback fires inside MainActivity's super.onStart(), before it sets `visible = true`.
-        // Kept so onDestroy can remove it (review, 2026-11-10): each restarted service used to leave its watcher
-        // behind, holding the dead service and doing this work again on every app open.
+        // Explicit values: the start callback fires before MainActivity sets `visible`. Kept so onDestroy can
+        // remove it, or each restart leaves a watcher holding the dead service.
         val watcher = object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: android.app.Activity) { if (a is MainActivity) { statusNotifier.cancelNeeds(); tellForeground(true) } }
             override fun onActivityStopped(a: android.app.Activity) { if (a is MainActivity) tellForeground(false) }

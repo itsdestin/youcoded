@@ -209,7 +209,7 @@ const BASE = [
     steps: [
       ...sendMessage('hi'), { waitFor: 'two', state: 'none', note: 'after reply' }, { wait: 800 },
       { keys: '\u000f', pending: true, note: 'ctrl+o' },
-      // Verified 2026-09-29: text + Enter typed here is dropped, nothing sent.
+      // Text + Enter here is dropped.
       { waitFor: 'Showing detailed transcript', state: 'modal', note: 'transcript view' },
       { wait: 1200 },
       { keys: '\u000f', pending: true },
@@ -391,7 +391,7 @@ const BASE = [
   { name: 'slash-theme', description: '/theme (menu with a diff preview inside)', steps: slash('theme', 'Choose the text style') },
   { name: 'slash-login', description: '/login (menu)', steps: slash('login', 'Select login method') },
   { name: 'slash-help', description: '/help (tabs, shortcut table)', steps: slash('help', 'for shell mode') },
-  // 2.1.326 renamed the panel's "Total cost" row to "Estimated cost" (drift run 2026-11-17).
+  // The panel's "Total cost" row is "Estimated cost" from 2.1.326.
   { name: 'slash-usage', description: '/usage (information panel)', steps: slash('usage', '(Total|Estimated) cost') },
   { name: 'slash-effort', description: '/effort (slider)', steps: slash('effort', 'Faster') },
   { name: 'slash-memory', description: '/memory (menu)', steps: slash('memory', 'Auto-memory') },
@@ -552,7 +552,7 @@ const BASE = [
     description: '← on an empty message box opens the agents view: its box starts a NEW background session',
     steps: [
       { keys: '\u001b[D', pending: true, note: 'left arrow' },
-      // Verified 2026-09-29: text + Enter here is a task for a new session.
+      // Text + Enter here is a task for a new session.
       { waitFor: 'describe a task for a new session|enter to return', state: 'modal', note: 'agents view' },
       { wait: 1500 },
       { keys: ESC, pending: true },

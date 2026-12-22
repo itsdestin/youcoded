@@ -21,7 +21,7 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
         "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
         "android:tailscale-status", "android:open-tailscale",
         "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
-        // Card 267 (merged with master 2026-12-21): the same list the Android app declares, so one page serves both phones.
+        // The same list Android declares, so one page serves both.
         "recording:ensure-mic", "speech:status", "speech:speak", "speech:stop",
     ]
 
@@ -57,8 +57,7 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
         case "android:save-paired-device":
             let host = p["host"] as? String ?? ""
             let port = (p["port"] as? NSNumber)?.intValue ?? PairedDevices.defaultPort
-            // A computer is saved only at an address the app may reach without encryption (2026-10-30 audit A1);
-            // the page shows this message as "Couldn’t save <name>: ...".
+            // Only addresses that may be reached without encryption are saved; the page shows this message.
             guard CleartextPolicy.isAllowedHost(host) else { reply(id, nil, error: CleartextPolicy.message); return }
             var kept = without(readDevices(), host: host, port: port)
             kept.append(["name": p["name"] as? String ?? "Computer", "host": host, "port": port, "password": p["password"] as? String ?? ""])
@@ -149,8 +148,7 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
             voice?.cancel()
             reply(id, ["ok": true])
 
-        // Recordings (card 267 task 10): the page records with its own microphone; it only needs the phone's microphone permission first.
-        // WHY the microphone alone and not VoiceRecognizer.requestPermissions: that one also asks for speech recognition, which a recording does not use.
+        // Ask for the microphone alone: VoiceRecognizer.requestPermissions also asks for speech recognition.
         case "recording:ensure-mic":
             AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
                 self?.reply(id, ["granted": granted])

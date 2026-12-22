@@ -13,8 +13,7 @@ test('phone musl: vendored Alpine patches older than the current package are a f
   assert.deepEqual(checkMuslPatches({ vendored: undefined, alpineMusl: '1.2.6-r3', branch: 'v3.24' }), []);
 });
 
-// WHY (2026-12-19): a comment added inside PORTABLE_GIT made its version unreadable, which would have silently
-// stopped the Git for Windows check.
+// A comment inside PORTABLE_GIT once made its version unreadable and would silently stop the check.
 test('every pinned version the watch checks can be read from the real files', async () => {
   const pins = await readPins(fileURLToPath(new URL('..', import.meta.url)));
   for (const [name, value] of Object.entries(pins)) assert.ok(value, `${name} could not be read`);

@@ -705,17 +705,15 @@ extension RootViewController: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
         reloadPage()
     }
 
-    /// Load the page again. WHY the cap and the failure handlers below (2026-12-19 iPhone lifecycle fix): a reload that failed
-    /// (nothing answered yet) left a white page with no message and no retry, and a page that died every time it loaded would
-    /// have reloaded forever. Three reloads in a minute is the limit; then the person is told, in the same screen as other failures.
+    /// Reload, capped at three a minute, with failure handlers: otherwise a failed reload leaves a white
+    /// page and a dying one reloads forever.
     private func reloadPage() {
         guard case .ready(let port, let token) = BackendRunner.shared.state, failedView == nil else { return }
         let now = Date()
         reloadTimes = reloadTimes.filter { now.timeIntervalSince($0) < 60 } + [now]
         if reloadTimes.count > 3 {
-            // WHY a Try again (2026-12-19 review): the backend can still be waking up when the page fails to load, which hit the
-            // cap within seconds and left a screen whose only way out was to force-quit the app. Try again clears the count,
-            // lifts the cover and loads the page once more; a page that really keeps dying lands back here after three more.
+            // Try again clears the count: the backend may only have been slow to wake, and force-quit would be
+            // the only way out.
             show(failure: "The page keeps stopping. Try again, or close YouCoded and open it again; your conversations are saved.",
                  retry: { [weak self] in
                      guard let self else { return }

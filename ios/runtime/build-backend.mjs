@@ -27,9 +27,10 @@ export const WORKER_ENTRIES = [
 ];
 const MAIN_ENTRY = 'main/headless/ios-main.ts';
 
-/** The built-in command line (design: docs/active/specs/2026-11-26-iphone-in-app-command-line.md). Its worker thread and
- *  its start-up registration live in ios/runtime/shell/, NOT under desktop/src: the packages it needs (just-bash,
- *  just-git) are installed only here, so desktop and Android can never pull them in. */
+/**
+ * The built-in command line. Its worker and registration live in ios/runtime/shell/, so desktop and
+ * Android never get just-bash or just-git.
+ */
 const SHELL_DIR = path.join(HERE, 'shell');
 const SHELL_WORKER = { file: path.join(SHELL_DIR, 'worker.ts'), out: 'ios-shell/worker.js' };
 /** The thread a `node` command's script runs on (shell/node-runner.ts). */

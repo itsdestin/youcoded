@@ -16,8 +16,7 @@ function buildPrefix(seed, approxTokens = 2000) {
 }
 const PREFIX = buildPrefix('P');
 
-// One request path for every row (review F3: the cold request used to be a copy of this
-// without the HTTP check, so an error body became a confident wrong verdict).
+// One request path for every row, so an error body cannot become a confident verdict.
 async function chat(userContent, systemPrefix = PREFIX) {
   const start = performance.now();
   const res = await fetch(`${base}/v1/chat/completions`, {

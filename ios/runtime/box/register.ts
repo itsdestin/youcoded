@@ -33,9 +33,8 @@ function ensure(): Promise<BoxBridge> {
   // once ("the box is not running"). A box that has stopped is forgotten here and started again.
   if (live && !live.isUp()) { log('INFO', 'box', 'the box had stopped; starting it again'); try { live.close(); } catch { /* benign: already closed */ } live = null; starting = null; }
   if (starting) return starting;
-  // WHY the screen is held on (Destin okayed this for setup; pre-merge review, 2026-12-16): a locked iPhone suspends the
-  // app within seconds, which cuts the box's connections and ends a first start's download. Holding it also buys iOS's
-  // short extra time when the person leaves the app (RootViewController keepAwake). A later start takes a second or two.
+  // Keep the screen on during a first start: a locked iPhone suspends the app and ends the download.
+  // It also buys iOS's extra time after leaving (keepAwake).
   const awake = powerSaveBlocker.start();
   let gaveUp: ((e: Error) => void) | null = null; let quiet: NodeJS.Timeout | undefined; let lastNews = ''; let settled = false;
   const news = () => { if (settled) return; clearTimeout(quiet); quiet = setTimeout(() => gaveUp?.(new Error('the box did not start in time')), QUIET_LIMIT_MS); };
@@ -58,7 +57,7 @@ function ensure(): Promise<BoxBridge> {
       // The first start downloads Claude Code (about 110 MB), so this may take a minute on a slow connection.
       await hostCall('boxStart', { port: bridge.port, token: bridge.token, home: os.homedir() }, 30_000);
       const up = await Promise.race([bridge.ready, new Promise<never>((_, no) => { gaveUp = no; news(); })]);
-      // WHY the box's own words (first outside tester, 2026-12-13): the bare sentence left nothing to act on.
+      // Include the box's own words: the bare sentence leaves nothing to act on.
       if (!up.claude) throw new Error(`Claude Code could not be installed in the box${up.claudeError ? ` (${up.claudeError})` : ''}`);
       // Permission prompts and session start-up reach the app through Claude Code's hook scripts (node-pty-box.ts
       // gives each session this socket's name).

@@ -57,7 +57,7 @@ class WebViewUrlRouterTest {
         }
     }
 
-    // 2026-10-30 audit A1: a plain-http download token may only cross Tailscale, even from a computer the phone is paired with.
+    // A plain-http download token may only cross Tailscale, even from a paired computer.
     @Test fun `a plain download from a paired computer outside Tailscale is not saved`() {
         for (url in listOf(
             "http://192.168.1.20:9900/download/$token/report.pdf",
@@ -103,9 +103,7 @@ class WebViewUrlRouterTest {
         assertEquals(UrlDecision.LOAD, decide("https://appassets.androidplatform.net/assets/web/index.html", devServersInApp = false))
     }
 
-    // A downloaded .html in the phone's storage, tapped, used to load AS the
-    // app's own page — sharing its storage (which holds the pairing credential)
-    // and its file access (T8 re-review, finding 1).
+    // A tapped downloaded .html must not load as the app's page, with its storage.
     @Test fun `no other file address loads in the app, or leaves it`() {
         for (url in listOf(
             "file:///storage/emulated/0/Download/report.html",
@@ -158,7 +156,7 @@ class WebViewUrlRouterTest {
         }
     }
 
-    // 2026-10-30 security audit A3: only web and mail links may start another app.
+    // Only web and mail links may start another app.
     @Test fun `links that are not web or mail addresses are refused, not handed to Android`() {
         for (url in listOf(
             "intent://scan/#Intent;scheme=zxing;end",
@@ -220,9 +218,7 @@ class WebViewUrlRouterTest {
         assertEquals("invoice_fdp.apk", name("invoice%E2%80%AEfdp.apk"))
         assertEquals("a_b.txt", name("a%C2%85b.txt"))
         assertEquals("a_b.txt", name("a%E2%80%8Fb.txt"))
-        // A line or paragraph separator, or a run of spaces, used to push ".apk"
-        // out of sight after "invoice.pdf" (T8 re-review, finding 2): each shows
-        // as one ordinary space, so the whole name stays in view.
+        // Separators and runs of spaces must not push ".apk" out of sight.
         assertEquals("invoice.pdf .apk", name("invoice.pdf%E2%80%A8.apk"))
         assertEquals("invoice.pdf .apk", name("invoice.pdf%E2%80%A9%E2%80%A9.apk"))
         assertEquals("invoice.pdf .apk", name("invoice.pdf" + "%20".repeat(60) + ".apk"))
@@ -231,8 +227,7 @@ class WebViewUrlRouterTest {
         assertEquals("invoice.pdf.apk", name("invoice.pdf%E3%85%A4%E3%85%A4%E1%85%9F%E2%A0%80%CD%8F.apk"))
     }
 
-    // A name that starts with a dot would be saved as a hidden file the person
-    // cannot see in Downloads (T8 re-review, finding 7).
+    // A leading dot would hide the file.
     @Test fun `a saved file is never hidden`() {
         assertEquals("_gitignore", name(".gitignore"))
         assertEquals("_x.txt", name("...x.txt"))

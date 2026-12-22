@@ -61,9 +61,7 @@ export function serveFs(ws: FsSocket, mount: FsMount, single = true): void {
   const handle = (m: Msg) => { const f = open.get(m.h); if (!f) throw refuse('EBADF'); return f; };
   const ops: Record<string, (m: Msg, data: Buffer) => Promise<unknown>> = {
     getattr: async (m) => attr(await P.lstat(real(m.path))),
-    // WHY (Destin's iPhone, build 24: "the device is out of disk space ... 0 MB free"): with no answer here the
-    // shared folder told the box it had no room at all, so npm and other installers refused to start. This is
-    // the real folder's real free space.
+    // Answer with the real free space, or installers in the box refuse to start.
     statfs: async () => {
       const s = await P.statfs(root);
       return { bsize: s.bsize, blocks: s.blocks, bfree: s.bfree, bavail: s.bavail, files: s.files, ffree: s.ffree };

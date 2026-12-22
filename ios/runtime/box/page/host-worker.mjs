@@ -134,8 +134,7 @@ async function lendSharedMemory() {
 async function smpTrial(build) {
   try {
     const dir = await navigator.storage.getDirectory();
-    // WHY the note carries the app's build number: a note left by one build stopped every later build from ever
-    // trying again, also after the engine itself was replaced (Destin's phone, 2026-12-12). One try per build.
+    // The note carries the build number, so a later build tries again.
     const note = 'smp-trying-' + (build || '0');
     let failedBefore = false;
     try { await dir.getFileHandle(note); failedBefore = true; } catch { /* benign: no note means no unfinished try */ }
@@ -148,9 +147,8 @@ let vm;
 try {
   const support = await checkSupport();
   if (!support.ok) throw new Error('this iPhone cannot run the box: ' + support.problems.join('; '));
-  // WHY several processors (2026-12-11, first real task on Destin's iPhone: a 20-second test run took 13 minutes to
-  // start; the box had one processor): the engine can give the box more, each on a thread of the page. `cpus` in
-  // the address says how many; what the box really got is logged below (the engine falls back to one by itself).
+  // One processor makes a test run take minutes to start. `cpus` asks for more; the engine falls back
+  // to one by itself.
   let cpus = Math.max(1, Math.min(8, Number(q.get('cpus') || 1)));
   // An iPhone page lacks the SharedArrayBuffer name even when isolated; rebuild it via WebAssembly,
   // prove a thread shares it, else use one processor.
@@ -168,12 +166,10 @@ try {
   const disk = await openDataDisk({ template: bundledBoot(kernel).datadisk, backend: 'opfs', size: Number(q.get('diskMB') || 4096) * 1048576 });
   vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relayNet(q.get('relay'), q.get('token')), disks: [disk], memoryMiB: Number(q.get('mem') || 1280), ...(cpus > 1 ? { cpus } : {}) });
   const st = (() => { try { return vm.stats(); } catch { return {}; } })();
-  // Why fewer processors than asked, in the engine's own words and with what this thread has (Destin's iPhone gave
-  // "1 of 4 asked, not-isolated" on build 38 although the page itself was isolated).
+  // Log why fewer processors than asked.
   if (st.cpuLimit) log(`processors refused: ${(() => { try { return webCpuBlocker(); } catch (e) { return 'check failed: ' + e; } })() ?? 'no reason given'}; here: isolated=${self.crossOriginIsolated === true} sharedMemory=${typeof SharedArrayBuffer} workers=${typeof Worker} waitAsync=${typeof Atomics.waitAsync}`);
   log(`started (lasting disk: ${disk.persistent === true}; processors: ${st.cpus ?? '?'}${st.cpuLimit ? ' of ' + st.cpuLimit.requested + ' asked, ' + st.cpuLimit.reason : ''})`);
-  // WHY the kernel's own last words are logged when sharing the home folder fails: with four processors the kernel
-  // "exited" at this step on Destin's phone (2026-12-11 and 12, two engine releases) and nothing said why.
+  // Log the kernel's last words if sharing home fails.
   let said = '';
   try { vm.onOutput((bytes) => { said = (said + new TextDecoder().decode(bytes)).slice(-3000); }); } catch { /* benign: diagnostics only */ }
   try { await vm.mount(home, await remoteFs(door('fs'), log)); }
@@ -220,9 +216,8 @@ try {
   const tools = haveTools ? { out: 'had', err: '' } : await sh(toolsScript, 1800000).catch((e) => ({ out: 'failed', err: String(e && e.message || e) }));
   if (toolsWatch) clearInterval(toolsWatch);
   log(`tools: ${tools.out || tools.err}`);
-  // WHY this stops the start (pre-merge review, 2026-12-16): Claude Code refuses to work without bash, so a box whose
-  // tools never arrived used to report itself ready and then end every chat with no reason. A box that only lacks an
-  // extra (Python, say) still starts. apk's own last words go to setup's "Show details".
+  // Without bash Claude Code cannot work, so stop here; a missing extra still starts. apk's words go to
+  // "Show details".
   if (tools.out === 'failed' && (await sh('command -v bash git curl node >/dev/null 2>&1 && echo had', 20000)).out !== 'had') {
     const said = (await sh('tail -c 400 /tmp/apk-tools.log', 5000).catch(() => ({ out: '' }))).out;
     throw new Error(`Claude Code's tools could not be installed in the box (${(said + ' ' + tools.err).replace(/\s+/g, ' ').trim() || 'nothing printed'})`);

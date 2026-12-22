@@ -7,8 +7,7 @@ import { promises as dns } from 'node:dns';
 const SERVICES = [
   {
     name: 'Online games rooms (Connect 4, Chess)',
-    // desktop/src/renderer/game/party-client.ts PARTYKIT_HOST. The rooms moved from
-    // hosted PartyKit (shut down 2026-10-23) into the marketplace Worker on 2026-11-01.
+    // desktop/src/renderer/game/party-client.ts PARTYKIT_HOST: the rooms live in the marketplace Worker.
     url: 'https://api.youcoded.ai/parties/connectfour/health-check',
     loses: 'Connect 4 and Chess matches cannot start',
     // A websocket-only room answers GET with 404 "Not implemented", as does a missing one: check the body.
