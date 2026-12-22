@@ -78,13 +78,35 @@ export async function repeatedPromptsOf(file: string): Promise<number> {
  */
 export async function lastReplyLine(store: ChatStore, version: Buffer, from: number, to: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number | null | 'evicted'> {
   if (runtime !== 'claude-code' || to <= from) return null;   // (a native turn's end is confirmed by its own line)
-  let last: number | null = null;
-  for (let a = from; a < to; a += 512) {
-    const batch = await store.read(version, 0, a, Math.min(to, a + 512));
+  // WHY from the END backwards: the last reply is almost always within a few lines of `to`; reading forwards went through the whole chat first (about a second for 60 MB)
+  for (let b = to; b > from; b -= 512) {
+    const a = Math.max(from, b - 512);
+    const batch = await store.read(version, 0, a, b);
     if (batch === 'evicted') return 'evicted';
-    for (let i = 0; i < batch.length; i++) if (analyseLine(runtime, batch[i]).endLooking) last = a + i;
+    for (let i = batch.length - 1; i >= 0; i--) if (analyseLine(runtime, batch[i]).endLooking) return a + i;
   }
-  return last;
+  return null;
+}
+
+/**
+ * How far a stored copy is made of FINISHED turns, as a count of lines: all of them when nothing was said after the last finished reply (bookkeeping such as the turn-time line does not count), else through that reply.
+ * The chat summary's `replyEndLines`: "there are lines past this" means a turn was left open.
+ * WHY it exists: the number of replies was saved there, so nearly every chat read as cut off mid-reply.
+ */
+export async function finishedThroughOf(store: ChatStore, version: Buffer, lines: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number> {
+  const ends = (await store.replyEnds(version)).confirmed;
+  let done = ends.length ? Math.min(lines, Math.max(...ends) + 1) : 0;
+  let open = false;
+  for (let a = done; a < lines; a += 512) {
+    const batch = await store.read(version, 0, a, Math.min(lines, a + 512));
+    if (batch === 'evicted') return lines;   // (what cannot be read is not reported as an open turn)
+    for (let i = 0; i < batch.length; i++) {
+      const info = analyseLine(runtime, batch[i]);
+      if (info.endLooking || info.nativeEnd || info.interrupt) { done = a + i + 1; open = false; }
+      else if (info.conversation) open = true;
+    }
+  }
+  return open ? done : lines;
 }
 
 /**

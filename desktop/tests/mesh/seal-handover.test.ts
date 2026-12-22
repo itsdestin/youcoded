@@ -119,6 +119,20 @@ describe('the holder seals its head; the taker waits for it', () => {
     expect(await A.svc.sealOf(CHAT), 'none of the three wrote a seal').toBeNull();
   }, 120_000);
 
+  it('the chat summary says as a LINE number how far the chat is finished (never a count of replies), so a finished chat is not read as cut off mid-reply', async () => {
+    const summaryOf = async (d: Dev) => (await (d.svc as unknown as { hostChange: { decision: (c: string) => Promise<{ control: { summary: { lines: number; replyEndLines: number } | null } }> } }).hostChange.decision(CHAT)).control.summary;
+    const { A, B } = await two([...done(1), ...done(2)]);
+    await W.until(async () => (await summaryOf(B)) !== null, 'B has the summary', 30_000);
+    expect(await summaryOf(B)).toMatchObject({ lines: 6, replyEndLines: 6 });
+    // the next question is asked and not answered: everything after the finished turns is past the number
+    fs.appendFileSync(fileOf(A), Buffer.concat([...done(3), cc.user('question 4', { sessionId: SESSION })]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await summaryOf(B))?.lines === 10, 'B has the newer summary', 60_000);
+    const s = (await summaryOf(B))!;
+    expect(s.replyEndLines).toBeGreaterThanOrEqual(8);   // through the third reply
+    expect(s.replyEndLines).toBeLessThan(s.lines);
+  }, 120_000);
+
   it('the app leaves a note of each chat\'s main version beside the store for the audit, and it matches the chat list', async () => {
     const { A } = await two([...done(1)]);
     const f = path.join(A.dir, 'mesh', 'main-versions.json');

@@ -86,9 +86,6 @@ async function rig(names: string[] = ['A', 'B']) {
     const move = async (to: Dev): Promise<void> => {
       const from = runsOn as Dev; target = to;
       await W.inSync(60_000);   // (the other device holds what this one wrote: the real world moves at network speed, this one at the speed of the virtual clock)
-      // WHY also "every device has heard who runs it" (chains with no message between moves): in sync covers the chat's lines, not a takeover still on its way to the device that just gave the chat away
-      const t0 = Date.now();
-      await W.until(async () => (await Promise.all(all.map((d) => d.svc.chats()))).every((rows) => rows.find((x) => x.chatId === CHAT)?.hostDeviceName === from.name), `all have heard that ${from.name} runs the chat`, 180_000, 500);
       // WHY the clock is moved while the move runs: a refusal that is retried ("still checking") waits on the virtual clock, which stands still while the test only awaits the call
       let done = false; const mp = from.svc.moveChatTo(to.svc.status().deviceId, CHAT).finally(() => { done = true; });
       await W.until(() => done, `the move to ${to.name} finishes`, 120_000, 250); const r = await mp;

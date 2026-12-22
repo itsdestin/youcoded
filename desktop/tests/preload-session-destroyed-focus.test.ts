@@ -32,8 +32,9 @@ describe('the preload\'s move events', () => {
     const { api, listeners } = boot();
     const got: unknown[][] = [];
     api.on.sessionDestroyed((...a: unknown[]) => got.push(a));
-    for (const h of listeners['session:destroyed'] ?? []) h({}, 'old-tab', 0, 'new-tab');
-    expect(got).toEqual([['old-tab', 0, 'new-tab', undefined, undefined]]);   // the last two (handing over, moved chat) ride the same event
+    for (const h of listeners['session:destroyed'] ?? []) h({}, 'old-tab', 0, 'new-tab', true, 'claude-code:c1');
+    // (the last two: the end is a hand-over, and which chat moved; App.tsx keeps the old tab on screen with them)
+    expect(got).toEqual([['old-tab', 0, 'new-tab', true, 'claude-code:c1']]);
   });
   it('session:handed-over hands the renderer the old tab and the tab that shows the chat now', () => {
     const { api, listeners } = boot();

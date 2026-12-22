@@ -3174,6 +3174,8 @@ function AppInner() {
   // On this computer's own window the old tab (kept on screen until now) is removed by the same steps as any close, and the new tab is shown if the old one was on screen: ONLY the named replacement ever replaces it.
   // A phone or the web has no old tab to remove: it just follows (select / wait). Never selects a tab that is not there. The words need no carrying: both tabs share one draft (state/chat-draft.ts).
   const finishHandOver = useCallback((oldId: string, newId: string): void => {
+    // WHY (a native chat keeps one id on every device): the "new" tab IS the old one, now showing the chat where it runs. Swapping them removed it, with its box and its place on screen.
+    if (oldId === newId) { noteStarted(oldId); clearChatNotice(oldId, 'chat-moved-away'); return; }
     if (!swapGateRef.current.claim(oldId, newId)) return;   // already swapped by the other announcement
     if (!isRemoteMode() && sessionsRef.current.some((x) => x.id === oldId)) {
       shareDraft(oldId, newId);

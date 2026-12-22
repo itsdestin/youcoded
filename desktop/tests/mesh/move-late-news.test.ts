@@ -1,0 +1,164 @@
+// A move asked of a device whose news is behind: the chat moved away from it, and the entry saying so has not arrived yet. It used to answer "already mine" from its own stale log, start nothing, and the device that
+// ran the chat ended its session: success reported, the chat running nowhere. Every case here asks one thing: the chat runs on EXACTLY one device, and a move that says it worked is true.
+// Real services on a virtual clock. The stand-in for the app keeps one session list PER device (which device a call belongs to is carried through async work), so two writers cannot hide.
+// Run: nice -n 15 npx vitest run tests/mesh/move-late-news.test.ts   (from desktop/)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cc } from '../../src/main/mesh/store/fixtures';
+import { bindMoveHost } from '../../src/main/mesh/move-bridge';
+import { MemoryCarrier } from '../../src/main/mesh/carrier-memory';
+import { serviceWorld, Virtual } from './service-world';
+
+const SESSION = '5c2f8a41-7b19-4d0e-9a63-1e4d7c9b2f10';
+const CHAT = `claude-code:${SESSION}`;
+type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
+
+const who = new AsyncLocalStorage<string>();
+let W: ReturnType<typeof serviceWorld>;
+beforeEach(() => {
+  // WHY every way INTO a service is tagged with the device it belongs to: a frame sent by one device is delivered from that device's own call chain, and would otherwise be taken for its work
+  for (const k of ['onPass', 'onRing', 'onConnected', 'onPresence'] as const) {
+    const real = MemoryCarrier.prototype[k] as (this: MemoryCarrier, cb: (...a: unknown[]) => void) => void;
+    vi.spyOn(MemoryCarrier.prototype, k).mockImplementation(function (this: MemoryCarrier, cb: (...a: unknown[]) => void) { const dev = this.dev; real.call(this, (...a: unknown[]) => who.run(dev, () => cb(...a))); } as never);
+  }
+  const timer = Virtual.prototype.setTimeout;
+  vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
+});
+afterEach(async () => { bindMoveHost(null); await W?.stopAll(); vi.restoreAllMocks(); });
+
+/** serviceWorld's `pair`, with each side's steps tagged as that side's own work. */
+async function pair(host: Dev, joiner: Dev): Promise<void> {
+  const H = <T>(fn: () => T): T => who.run(host.name, fn); const J = <T>(fn: () => T): T => who.run(joiner.name, fn);
+  const { room, code } = H(() => host.svc.openPairing());
+  let toHost: Buffer[] = [J(() => joiner.svc.joinStart({ room: Buffer.from(room, 'hex'), code }))];
+  let decided = false;
+  for (let i = 0; i < 20 && toHost.length; i++) {
+    const toJoiner = H(() => toHost.flatMap((m) => host.svc.hostPairingMessage('c', m)));
+    toHost = [];
+    for (const m of toJoiner) toHost.push(...(await J(() => joiner.svc.joinMessage(m))).out);
+    const p = host.svc.pairingPrompt();
+    if (p && !decided) { decided = true; for (const m of await H(() => host.svc.hostPairingDecide(p.conn, true))) toHost.push(...(await J(() => joiner.svc.joinMessage(m))).out); }
+  }
+  if (!joiner.svc.inSet()) throw new Error('pairing did not finish');
+}
+
+/** Devices with one finished turn of a chat that A runs. */
+async function world(names: string[] = ['A', 'B']) {
+  W = serviceWorld(names);
+  const all: Record<string, Dev> = {};
+  for (const n of names) all[n] = await who.run(n, () => W.boot(n));
+  await who.run('A', () => all.A.svc.createSet()); for (const n of names.slice(1)) await pair(all.A, all[n]);
+  await W.until(() => Object.values(all).every((d) => d.svc.status().rosterCount >= names.length + 1), 'all know all', 60_000);
+  for (const d of Object.values(all)) (d.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => Object.values(all).filter((x) => x !== d && x.carrier.online).map((x) => x.svc.status().deviceId);
+  /** The devices that have a live session of the chat. */
+  const running = new Set<string>(['A']);
+  const here = (): string => { const d = who.getStore(); if (!d) throw new Error('a call to the app with no device'); return d; };
+  bindMoveHost({
+    hasSession: () => running.has(here()), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, canStart: async () => null,
+    endSession: async () => { running.delete(here()); return { windowId: 1 }; },
+    startSession: async () => { running.add(here()); return true; },
+  });
+  const dir = path.join(all.A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([cc.user('a question', { sessionId: SESSION, cwd: os.tmpdir() }), cc.block('h1', 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()]));
+  await who.run('A', () => all.A.svc.chatFeedPoke());
+  await W.until(async () => (await Promise.all(Object.values(all).map((d) => d.svc.chats()))).every((rows) => rows.find((r) => r.chatId === CHAT)?.lines === 3), 'every device holds the chat', 30_000);
+  await W.inSync(60_000);
+
+  /** Start a move on `from`; the caller drives the clock with `finish`. */
+  const start = (from: string, to: string) => {
+    const s: { done: boolean; result: unknown } = { done: false, result: null };
+    void who.run(from, () => all[from].svc.moveChatTo(all[to].svc.status().deviceId, CHAT)).then((r) => { s.result = r; s.done = true; });
+    return s;
+  };
+  const finish = async (...moves: Array<{ done: boolean }>): Promise<void> => { await W.until(() => moves.every((m) => m.done), 'the moves answer', 5_000_000, 250); await W.elapse(15_000, 500); };   // (generous: an asker that hears nothing keeps listening for a while timed by the real clock, not this virtual one)
+  const move = async (from: string, to: string) => { const m = start(from, to); await finish(m); return m.result; };
+  const hostsOn = async (on: string): Promise<string | null | undefined> => (await all[on].svc.chats()).find((r) => r.chatId === CHAT)?.hostDeviceName;
+  /** `n` stops hearing control entries (who runs what) while everything else still reaches it. Returns how to let the news through. */
+  const deaf = (n: string): (() => Promise<void>) => {
+    const c = all[n].carrier; const realFetch = c.fetchAfter.bind(c);
+    c.fetchAfter = async (g, seq) => (g.startsWith('ctl.') ? { frames: [], more: false } : realFetch(g, seq));
+    const others = Object.values(all).filter((d) => d.name !== n);
+    for (const d of others) d.carrier.passFilter = (g, to) => (g.startsWith('ctl.') && (to === c.deviceHex || to === 'all') ? 'drop' : 'deliver');
+    return async () => { c.fetchAfter = realFetch; for (const d of others) d.carrier.passFilter = null; c.setOnline(true); await W.elapse(12_000, 500); };
+  };
+  return { all, running, start, finish, move, hostsOn, deaf };
+}
+
+describe('a move asked of a device that has not heard the chat left it', () => {
+  it('the news arrives late: the device waits for it, takes the chat and runs it, and only it', async () => {
+    const { running, move, start, finish, hostsOn, deaf } = await world();
+    const hear = deaf('A');
+    expect(await move('A', 'B')).toMatchObject({ ok: true });
+    expect(await hostsOn('A'), 'A has not heard that B took the chat').toBe('A');
+    const back = start('B', 'A');
+    await W.elapse(3_000, 250);
+    expect(back.done, 'still waiting, nothing answered from the old news').toBe(false);
+    expect([...running]).toEqual(['B']);
+    await hear();
+    await finish(back);
+    expect(back.result).toMatchObject({ ok: true });
+    expect([...running]).toEqual(['A']);
+  }, 300_000);
+
+  it('the news never arrives: the move is refused as still checking, the chat keeps running where it was, and a later try works', async () => {
+    const { running, move, hostsOn, deaf, all } = await world();
+    const hear = deaf('A');
+    expect(await move('A', 'B')).toMatchObject({ ok: true });
+    expect(await move('B', 'A')).toMatchObject({ ok: false, reason: 'chat-checking' });
+    expect([...running]).toEqual(['B']);
+    expect(all.B.svc.sendHeld(CHAT), 'B can still be typed into').toBeNull();
+    // the news arrives after the refusal; the second try goes through
+    await hear();
+    expect(await hostsOn('A')).toBe('B');
+    expect(await move('B', 'A')).toMatchObject({ ok: true });
+    expect([...running]).toEqual(['A']);
+  }, 300_000);
+
+  it('the asked device goes off while it waits for the news: no success, and the chat keeps running where it was', async () => {
+    const { running, move, start, finish, deaf, all } = await world();
+    deaf('A');
+    expect(await move('A', 'B')).toMatchObject({ ok: true });
+    const back = start('B', 'A');
+    await W.elapse(3_000, 250);
+    all.A.carrier.setOnline(false);
+    await finish(back);
+    expect(back.result).toMatchObject({ ok: false });
+    expect([...running]).toEqual(['B']);
+  }, 300_000);
+
+  it('a third device asks the one that is behind to take the chat from the one running it: refused until the news is there', async () => {
+    const { running, move, deaf } = await world(['A', 'B', 'C']);
+    const hear = deaf('A');
+    expect(await move('A', 'B')).toMatchObject({ ok: true });
+    expect(await move('C', 'A')).toMatchObject({ ok: false, reason: 'chat-checking' });
+    expect([...running]).toEqual(['B']);
+    await hear();
+    expect(await move('C', 'A')).toMatchObject({ ok: true });
+    expect([...running]).toEqual(['A']);
+  }, 300_000);
+
+  it('a repeat of a move that already happened answers yes only with the chat really running there', async () => {
+    const { running, move } = await world();
+    expect(await move('A', 'B')).toMatchObject({ ok: true });
+    running.clear();   // B's session ended (closed, or B restarted) while the chat is still B's
+    expect(await move('A', 'B')).toMatchObject({ ok: true });
+    expect([...running]).toEqual(['B']);
+  }, 300_000);
+
+  it('two devices ask at nearly the same moment: at most one move succeeds and the chat runs on exactly one device', async () => {
+    for (const [first, second] of [[['A', 'B'], ['C', 'C']], [['A', 'B'], ['A', 'C']], [['C', 'B'], ['A', 'C']]]) {
+      const { running, start, finish } = await world(['A', 'B', 'C']);
+      const one = start(first[0], first[1]); const two = start(second[0], second[1]);
+      await finish(one, two);
+      const results = [one, two].map((m) => m.result as { ok: boolean });
+      const winners = [first[1], second[1]].filter((_, i) => results[i].ok);
+      expect(running.size, `${first} and ${second}: ${JSON.stringify(results)} runs on ${[...running]}`).toBe(1);
+      expect(winners.length, `${first} and ${second}: ${JSON.stringify(results)}`).toBeLessThanOrEqual(1);
+      if (winners.length === 1) expect([...running]).toEqual(winners);
+      await W.stopAll(); bindMoveHost(null);
+    }
+  }, 600_000);
+});

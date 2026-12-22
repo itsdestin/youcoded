@@ -27,6 +27,12 @@ export async function openWatchRetrying(open: () => Promise<{ ok: true; sessionI
   return false;
 }
 
+/** `paired` from the chat list: the device the list says the chat is on (what an open would ask) is still in the person's set. WHY the list and not the control log's host: a removed device's chat can have no host there while the list still shows it on that device, "off". */
+export function stillPaired(rows: ReadonlyArray<{ chatId: string; hostDevice: string }>, chat: string, isMember: (device: string) => boolean): boolean {
+  const on = rows.find((r) => r.chatId === chat)?.hostDevice;
+  return !on || on === 'pending' || isMember(on);
+}
+
 type OpenResult = { ok: true; sessionId?: string } | { ok: false; reason: string } | undefined;
 export interface WatchOpensDeps {
   /** Show the chat where it runs now. `wanted` is asked again once the other device answered: false = announce no tab. */
@@ -37,10 +43,12 @@ export interface WatchOpensDeps {
   runsHere(chat: string): boolean;
   /** The service has stopped. */
   finished(): boolean;
+  /** Is the device that runs the chat now still one of the person's paired devices? A device that is only off still is. */
+  paired(chat: string): Promise<boolean>;
   after(ms: number, fn: () => void): { cancel(): void };
   log(event: string, fields?: Record<string, string | number>): void;
 }
-interface Waiting { chat: string; windowId: number | null; ended: string | undefined; cancelled: boolean; wake: (() => void) | null; run: Promise<boolean> }
+interface Waiting { chat: string; windowId: number | null; ended: string | undefined; cancelled: boolean; done: boolean; wake: (() => void) | null; run: Promise<boolean> }
 const PAUSE_MS = 800;
 /** The longest pause between asks of a device that cannot be reached. A device coming back on ends a pause early (`wake`). */
 const UNREACHABLE_PAUSE_MAX_MS = 30_000;
@@ -57,16 +65,18 @@ export class WatchOpens {
   open(chat: string, windowId: number | null, endedSessionId?: string): Promise<boolean> {
     const going = this.#by.get(chat);
     // WHY joined only for the same old tab: a chat that came back and moved again has another old tab, and the earlier loop would swap the wrong one
-    if (going && going.ended === endedSessionId && !going.cancelled) return going.run;
+    // WHY only a loop still going (`done`): a finished, refused one stays listed for `shownHere`; joining it meant a native chat (its tab id never changes) was never asked about again
+    if (going && going.ended === endedSessionId && !going.cancelled && !going.done) return going.run;
     if (going) this.#cancel(going);
-    const w: Waiting = { chat, windowId, ended: endedSessionId, cancelled: false, wake: null, run: Promise.resolve(false) };
+    const w: Waiting = { chat, windowId, ended: endedSessionId, cancelled: false, done: false, wake: null, run: Promise.resolve(false) };
     this.#by.set(chat, w);
     const over = (): boolean => this.d.finished() || w.cancelled || this.d.runsHere(chat);
     let answer!: (ok: boolean) => void;
     w.run = new Promise<boolean>((res) => { answer = res; });
     let pause = PAUSE_MS; let lastRefusal = 'none';
     void openWatchRetrying(
-      async () => { const r = await this.d.open(chat, windowId, endedSessionId, () => !over()); if (r && !r.ok) lastRefusal = r.reason; return r; },
+      // WHY asked here each time: a removed device never comes back on, so "off" would be waited out for ever
+      async () => { const r = (await this.d.paired(chat)) ? await this.d.open(chat, windowId, endedSessionId, () => !over()) : { ok: false as const, reason: 'unpaired' }; if (r && !r.ok) lastRefusal = r.reason; return r; },
       (reason) => new Promise<void>((res) => {
         const slow = !!reason && UNREACHABLE.has(reason);
         const ms = slow ? pause : PAUSE_MS;
@@ -79,10 +89,11 @@ export class WatchOpens {
       (sessionId) => { this.#by.delete(chat); if (windowId !== null && endedSessionId) this.d.swap(windowId, endedSessionId, sessionId); },
       (reason, attempt) => this.d.log('handover-open-retry', { reason, attempt }),
     ).then((ok) => {
+      w.done = true;
       // WHY the entry stays after a refusal: the old tab is still there, and `shownHere` must still be able to replace it
       if (!ok && !over()) this.d.log('handover-open-refused', { reason: lastRefusal });
       answer(ok);
-    }, () => { this.d.log('handover-open-threw'); answer(false); /* benign: the old tab stays and says the chat moved, with its own button to open it */ });
+    }, () => { w.done = true; this.d.log('handover-open-threw'); answer(false); /* benign: the old tab stays and says the chat moved, with its own button to open it */ });
     return w.run;
   }
 

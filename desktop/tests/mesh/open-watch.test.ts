@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openWatchRetrying, WatchOpens } from '../../src/main/mesh/open-watch';
+import { openWatchRetrying, stillPaired, WatchOpens } from '../../src/main/mesh/open-watch';
 
 describe('showing a moved chat again on the device that runs it now', () => {
   it('waits for a copy that is not listed yet, and opens it when it is', async () => {
@@ -129,8 +129,9 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
   const rig = () => {
     const sleeps: Array<{ ms: number; fire: () => void }> = [];
     const swaps: unknown[][] = []; const asks: Array<() => boolean> = [];
-    const st = { reply: { ok: false, reason: 'host-offline' } as { ok: true; sessionId: string } | { ok: false; reason: string }, runsHere: false };
+    const st = { reply: { ok: false, reason: 'host-offline' } as { ok: true; sessionId: string } | { ok: false; reason: string }, runsHere: false, paired: true };
     const w = new WatchOpens({
+      paired: async () => st.paired,
       open: async (_chat, _w, _ended, wanted) => { asks.push(wanted); return st.reply; },
       swap: (...a) => { swaps.push(a); }, runsHere: () => st.runsHere, finished: () => false,
       after: (ms, fn) => { sleeps.push({ ms, fire: fn }); return { cancel: () => undefined }; }, log: () => undefined,
@@ -190,6 +191,33 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
     await r.tick();
     expect(r.asks.length).toBe(1);
   });
+  it('an open that was refused is asked again at the next hand-over, even with the same old tab id (a native chat keeps its id)', async () => {
+    const r = rig();
+    r.st.reply = { ok: false, reason: 'update-needed' };
+    expect(await r.w.open('c', 3, 'old')).toBe(false);
+    await r.settle();
+    r.st.reply = { ok: true, sessionId: 'watch-1' };
+    expect(await r.w.open('c', 3, 'old')).toBe(true);
+    expect(r.asks.length).toBe(2);
+  });
+  it('a refused open still gives way to a tab of the chat opened another way', async () => {
+    const r = rig();
+    r.st.reply = { ok: false, reason: 'update-needed' };
+    await r.w.open('c', 3, 'old'); await r.settle();
+    r.w.shownHere('c', 'other-tab');
+    expect(r.swaps).toEqual([[3, 'old', 'other-tab']]);
+  });
+  it('stops asking once the device that runs the chat is no longer one of the paired devices, and keeps asking while it is only off', async () => {
+    const r = rig();
+    r.st.reply = { ok: false, reason: 'device-offline' };
+    await r.w.open('c', 3, 'old');
+    await r.tick(); await r.tick();
+    const whileOff = r.asks.length;
+    expect(whileOff).toBeGreaterThan(1);
+    r.st.paired = false;
+    await r.tick(); await r.tick(); await r.tick();
+    expect(r.asks.length).toBe(whileOff);
+  });
   it('a chat moved away a second time starts a fresh open for its new old tab', async () => {
     const r = rig();
     await r.w.open('c', 3, 'old');
@@ -199,6 +227,67 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
     r.w.wake(); await r.settle();
     expect(r.swaps).toEqual([[3, 'old-2', 'watch-1']]);
   });
+});
+
+describe('a watch tab replaced by this device\u2019s own session of the chat', () => {
+  const run = async (localId: string) => {
+    const { AudienceFills } = await import('../../src/main/audience-fill');
+    const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
+    const { IPC } = await import('../../src/shared/backend-contract');
+    const sent: Array<[string, unknown]> = []; const subs: Array<{ onOpen(r: unknown): void }> = [];
+    const proxy = { version: 'v1', hostDevice: 'd', state: 'live', subscribe(l: { onOpen(r: unknown): void }) { subs.push(l); return () => undefined; }, close() { /* nothing to let go */ } };
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push([channel, args[0]]); }, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: () => 'native:s1' });
+    const shown = rc.show(proxy as never, {});
+    for (const l of [...subs]) l.onOpen({ ok: true, hostSessionId: 's1', before: [], after: [], headSeq: 0 });
+    await shown; sent.length = 0;
+    rc.closeWatchesOf('native:s1', localId);
+    return { sent, IPC };
+  };
+  it('with its own id, the tab is closed for the window', async () => {
+    const { sent, IPC } = await run('local-2');
+    expect(sent.map((x) => x[0])).toEqual([IPC.SESSION_DESTROYED]);
+  });
+  it('with the SAME id (a native chat), the tab stays and only stops being a watched one: an end-of-tab event would remove the local session\u2019s tab', async () => {
+    const { sent, IPC } = await run('s1');
+    expect(sent.map((x) => x[0])).toEqual([IPC.SESSION_WATCH_STATE]);
+    expect(sent[0][1]).toMatchObject({ sessionId: 's1', state: 'closed' });
+  });
+});
+
+// The person presses "Open chat" on the old tab while the automatic open of the moved chat is still waiting for the other device: both ask for the same watched copy.
+describe('"Open chat" pressed while the automatic open is mid-request', () => {
+  it.each(['the automatic open asked first', 'the person asked first'] as const)('%s: one tab is announced, the other ask says only "id-clash", and the old tab still gives way', async (order) => {
+    const { AudienceFills } = await import('../../src/main/audience-fill');
+    const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
+    const { IPC } = await import('../../src/shared/backend-contract');
+    const created: unknown[] = []; const swaps: unknown[][] = []; const subs: Array<{ onOpen(r: unknown): void }> = []; let closed = 0;
+    const proxy = { version: 'v1', hostDevice: 'd', state: 'live', subscribe(l: { onOpen(r: unknown): void }) { subs.push(l); return () => undefined; }, close() { closed++; } };
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { if (channel === IPC.SESSION_CREATED) created.push(args[0]); }, isLocalSession: () => false, defaultWindowId: () => 7 });
+    const opens = new WatchOpens({
+      paired: async () => true, open: async (_c, w, ended, wanted) => rc.show(proxy as never, { windowId: w ?? undefined, replacesTab: ended, stillWanted: wanted }),
+      swap: (...a) => { swaps.push(a); }, runsHere: () => false, finished: () => false, after: () => ({ cancel: () => undefined }), log: () => undefined,
+    });
+    // devices-ui.ts openChat without `replacesTab`: the person's own ask, which tells the pending open when it succeeded
+    const press = async () => { const r = await rc.show(proxy as never, {}); if (r.ok) opens.shownHere('c', r.sessionId); return r; };
+    let person!: ReturnType<typeof press>; let auto!: Promise<boolean>;
+    if (order === 'the person asked first') { person = press(); auto = opens.open('c', 3, 'old'); } else { auto = opens.open('c', 3, 'old'); await Promise.resolve(); await Promise.resolve(); person = press(); }
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    for (const l of [...subs]) l.onOpen({ ok: true, hostSessionId: 's1', before: [], after: [], headSeq: 0 });
+    const [mine] = await Promise.all([person, auto]);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(created.length).toBe(1);
+    expect(closed).toBe(0);
+    // the old tab is replaced exactly once: by the pending open's swap, or (the person's ask lost) by the same swap the automatic one makes
+    expect(swaps).toEqual([[3, 'old', 's1']]);
+    if (!mine.ok) expect(mine.reason).toBe('id-clash');   // which the window treats as "already open": no message (App.openMovedChat)
+  });
+});
+
+describe('is the device a moved chat is on still one of the paired devices', () => {
+  const rows = [{ chatId: 'on-b', hostDevice: 'b' }, { chatId: 'unsettled', hostDevice: 'pending' }, { chatId: 'nobody', hostDevice: '' }];
+  const member = (d: string) => d === 'a';
+  it('no for a chat the list shows on a removed device', () => { expect(stillPaired(rows, 'on-b', member)).toBe(false); expect(stillPaired(rows, 'on-b', () => true)).toBe(true); });
+  it('not judged while it is unsettled, unnamed or not listed', () => { for (const c of ['unsettled', 'nobody', 'missing']) expect(stillPaired(rows, c, member)).toBe(true); });
 });
 
 describe('RemoteChats.show for an open nobody waits for any more', () => {
