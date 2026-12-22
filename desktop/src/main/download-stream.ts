@@ -158,7 +158,7 @@ async function fetchOnce(o: FetchToFileOptions, attempt: Attempt): Promise<{ byt
     }
     o.onProgress?.(received, total);
   } finally {
-    const released = reader.cancel().catch(() => {}); // release the body on every exit path
+    const released = reader.cancel().catch(() => {}); // benign: releasing the body on every exit path; the download's own error is already on its way
     if (!o.stall) await released; // WHY not awaited with a stall limit: a dead connection may never answer the cancel either
     await new Promise<void>((resolve) => ws.end(() => resolve()));
   }

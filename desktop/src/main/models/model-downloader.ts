@@ -134,6 +134,8 @@ export class ModelDownloader {
         }
         const emit = (received: number, state: DownloadProgress['state'] = 'downloading') =>
           onProgress({ ...base, state, receivedBytes: doneBytes + received, currentPart: i + 1 });
+        // Said before the server answers, or pressing Download shows nothing on a slow line.
+        emit(await statSize(partialPath) ?? 0);
 
         const received = await this.downloadFile(
           hfResolveUrl(repo, filePath), partialPath, entry.abort.signal, emit,

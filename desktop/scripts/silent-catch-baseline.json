@@ -311,9 +311,6 @@
     "isFileOpenElsewhere": 1,
     "writeFileMutation": 2
   },
-  "main/download-stream.ts": {
-    "fetchToFile": 1
-  },
   "main/electron-platform.ts": {
     "sendSyncEventToWindows": 1
   },

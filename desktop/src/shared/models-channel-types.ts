@@ -78,7 +78,7 @@ export interface ModelsChannelTypes {
   'models:download': { request: { repo: string; quant: Parameters<Rt['modelManager']['download']>[1] }; response: { downloadId: string } | null };
   'models:download-cancel': { request: { downloadId: string }; response: true };
   'models:delete': { request: { id: string; shownFiles?: string[] }; response: true };
-  'models:installed': { request: void; response: Answer<'engineManager', 'installedModels'> };
+  'models:installed': { request: void; response: Answer<'modelManager', 'installedModels'> };
   'models:resume': { request: { modelId: string }; response: { downloadId: string } };
   'models:settings': { request: { modelId: string }; response: StoredModelSettings | null };
   'models:set-settings': { request: { modelId: string; patch?: ModelSettingsWrite }; response: StoredModelSettings | null };

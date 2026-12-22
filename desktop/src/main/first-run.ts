@@ -610,7 +610,8 @@ export class FirstRunManager extends EventEmitter {
   /** A download from the local setup card finishes setup: the app opens and keeps downloading (the band
    *  reads the record written here). Only on the sign-in step, and only the first download. */
   async handleSetupDownloadProgress(p: DownloadProgress, deps: FirstRunNativeDeps): Promise<void> {
-    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || p.state !== 'downloading') return;
+    // Bytes, not the start event: a download the server refuses must leave setup where it is.
+    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || p.state !== 'downloading' || p.receivedBytes <= 0) return;
     this.setupDownloadClaimed = true;
     this.noteSetupChoice('download');
     let label = p.repo.split('/').pop() ?? p.repo;

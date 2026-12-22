@@ -95,6 +95,15 @@ export function activeDownload(downloads: Record<string, DownloadProgress>, repo
   );
 }
 
+/** Why this option's newest download stopped, when it did. */
+export function downloadFailure(downloads: Record<string, DownloadProgress>, repo: string, option: { quant: string; variant?: string }): string | null {
+  const want = quantOptionKey(option);
+  // Ids sort by start time, so a later try replaces an earlier failure.
+  const newest = Object.values(downloads).filter((d) => d.repo === repo && quantOptionKey(d) === want)
+    .sort((a, b) => (a.downloadId < b.downloadId ? 1 : -1))[0];
+  return newest?.state === 'error' ? (newest.message ?? 'Download failed') : null;
+}
+
 export function DownloadProgressRow({ dl }: { dl: DownloadProgress }) {
   const pct = dl.totalBytes > 0 ? Math.min(100, Math.round((dl.receivedBytes / dl.totalBytes) * 100)) : 0;
   return (
