@@ -1,8 +1,8 @@
 // The Content-Security-Policy of the app's main page (renderer/index.html), built in ONE place. Vite stamps it into
 // index.html as a <meta> tag (vite.config.ts), covering the desktop window, the phone's browser and the Android WebView.
 //
-// WHY script-src is wide open (tried tightening it): HTML previews and app "pages" are <iframe srcdoc> documents, which
-// INHERIT the parent's policy, and they need inline scripts, eval (CDN builds) and CDN scripts. script-src can become
+// WHY script-src is wide open (tried tightening it): every HTML preview and app "page" is an <iframe srcdoc> document that
+// INHERITS the parent's policy, and each needs inline scripts, eval (CDN builds) and CDN scripts. script-src can become
 // 'self' only once those frames are served from their own address (as the Office editor's `office:` scheme is).
 // Every source list below must stay wide enough for those previews.
 //
