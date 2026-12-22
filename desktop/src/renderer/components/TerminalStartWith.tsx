@@ -28,6 +28,8 @@ export function TerminalStartWith({ value, onChange }: { value: string; onChange
         size="sm"
         aria-label="Start with"
         onCard
+        // One of its hosts is the session menu (z-9000): without this the list opens behind it.
+        escapeHost
         value={value}
         onChange={onChange}
         options={[{ value: '', label: 'Plain terminal' }, ...programs.map((p) => ({ value: p.id, label: p.name }))]}

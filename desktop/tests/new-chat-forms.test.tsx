@@ -7,6 +7,7 @@ import { mountAgyApp } from './helpers/mount-agy-app';
 import SessionStrip from '../src/renderer/components/SessionStrip';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { BuddyNewSessionForm } from '../src/renderer/components/buddy/BuddyNewSessionForm';
+import { POPOVER_Z } from '../src/renderer/components/overlays/Overlay';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
@@ -160,6 +161,17 @@ describe('the plain Terminal choice', () => {
 
   it('session menu: creates a terminal', async () => {
     expect((await stripRequest(unlocked, pickTerminal)).slice(0, 4)).toEqual(['/p', false, '', 'shell']);
+  });
+
+  it('session menu: the program list opens above the menu, not behind it', async () => {
+    const request = await stripRequest({}, async () => {
+      await pickTerminal();
+      fireEvent.click(screen.getByRole('button', { name: 'Start with' }));
+      const option = await screen.findByRole('option', { name: 'Codex' });
+      expect((option.closest('[data-select-portal]') as HTMLElement).style.zIndex).toBe(String(POPOVER_Z));
+      fireEvent.click(option);
+    });
+    expect(request.slice(2, 4)).toEqual(['codex', 'shell']);
   });
 
   it('welcome screen: starting with an installed program', async () => {

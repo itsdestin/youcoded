@@ -186,7 +186,8 @@ const sessionEntries: MainChannelDef[] = [
       // The folder list orders by last use: only a new session the person starts counts (not a resume),
       // and only once it exists, so a failed start moves no folder.
       const started = boundOps.createSession(ctx.sender ?? null, opts);
-      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteMilestone('setup_ready'); }, () => {});
+      // A plain terminal has no assistant, so it does not show setup worked.
+      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id && info.provider !== 'shell') noteMilestone('setup_ready'); }, () => {});
       if (typeof opts?.cwd === 'string' && opts.cwd && !opts.resumeSessionId) {
         const cwd = opts.cwd;
         void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteFolderUsed(cwd); }, () => {});
