@@ -109,25 +109,3 @@ export function decodeRecord(buf: Buffer, pos: number): Rec | null {
 }
 
 export const recPos = (n: number): number => HDR + n * REC;
-
-/** Small framed-list format used for parked appends and set-aside tails: u32 count, then (u32 len, bytes)*, then crc32. */
-export function frameLines(lines: Uint8Array[]): Buffer {
-  const parts: Buffer[] = [];
-  const head = Buffer.alloc(4); head.writeUInt32BE(lines.length); parts.push(head);
-  for (const l of lines) { const h = Buffer.alloc(4); h.writeUInt32BE(l.length); parts.push(h, Buffer.from(l.buffer, l.byteOffset, l.byteLength)); }
-  const body = Buffer.concat(parts);
-  const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(body));
-  return Buffer.concat([body, tail]);
-}
-export function unframeLines(buf: Buffer): Buffer[] | null {
-  if (buf.length < 8) return null;
-  if (crc32(buf, 0, buf.length - 4) !== buf.readUInt32BE(buf.length - 4)) return null;
-  const n = buf.readUInt32BE(0); const out: Buffer[] = []; let p = 4;
-  for (let i = 0; i < n; i++) {
-    if (p + 4 > buf.length - 4) return null;
-    const l = buf.readUInt32BE(p); p += 4;
-    if (p + l > buf.length - 4) return null;
-    out.push(buf.subarray(p, p + l)); p += l;
-  }
-  return p === buf.length - 4 ? out : null;
-}
