@@ -1,10 +1,5 @@
 // ── backend-contract.ts — the one description of what the app's backend offers ──
 //
-// WHY (2026-09-29 one-core R2): the same feature list used to be kept by hand in
-// SEVEN places — shared/types.ts's IPC constant, preload's inlined copy (the
-// sandbox cannot import), ipc-handlers, remote-server's `case` labels,
-// remote-shim, the workbench's fake backend, and useIpc.ts's second, mostly-`any`
-// copy of the window.claude type. Only `session` and `on` were compile-checked.
 // This file is the single source for:
 //   1. IPC            — every channel NAME (types.ts re-exports it, so both doors
 //                       and the tests read one list).
@@ -278,9 +273,6 @@ export const IPC = {
   SYNC_SPACES_CREATE_PROJECT: 'syncspaces:create-project',
   SYNC_SPACES_IMPORT_PROJECT: 'syncspaces:import-project',
   SYNC_SPACES_RENAME_PROJECT: 'syncspaces:rename-project',
-  // Synced project description (Task 3). preload.ts keeps its own inlined copy
-  // of this constant (sandboxed preload can't import); this is the copy
-  // ipc-handlers.ts resolves IPC.SYNC_SPACES_SET_PROJECT_DESCRIPTION against.
   SYNC_SPACES_SET_PROJECT_DESCRIPTION: 'syncspaces:set-project-description',
   SYNC_SPACES_STOP_PROJECT: 'syncspaces:stop-project',
   // Remove a synced project everywhere: stop + off every device's lists (backlog row 10).

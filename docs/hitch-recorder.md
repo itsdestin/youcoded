@@ -3,8 +3,8 @@
 An always-on, private, local record of the app's stutters, stalls and memory. Built 2026-10-05
 (perf gap review M1-M3). Code: `desktop/src/main/hitch-recorder.ts` (main half, privacy header),
 `hitch-validate.ts` (what a window may send), `hitch-log-writer.ts` (rotating async writer), and
-`installHitchRecorder` inside `desktop/src/main/preload.ts` (window half; inline because the sandboxed
-preload cannot import). Tests: `desktop/tests/hitch-*.test.ts`. Reader: `scripts/perf-lab/hitch-report.mjs`
+`installHitchRecorder` inside `desktop/src/main/preload.ts` (window half, written in preload so it needs no second
+per-window registration). Tests: `desktop/tests/hitch-*.test.ts`. Reader: `scripts/perf-lab/hitch-report.mjs`
 in the workspace repo.
 
 **File:** `<userData>/perf/hitches.jsonl`, rolling over at 5 MiB to `hitches.1.jsonl` (two files, ~10 MiB at most).

@@ -612,7 +612,7 @@ describe('folders:set-description channel parity (desktop surfaces)', () => {
 });
 
 // Connect-GitHub modal (device-flow auth, 2026-07-14). The four REQUEST channels
-// have full four-surface desktop parity (preload inlined literal / remote-shim
+// have full four-surface desktop parity (preload / remote-shim
 // invoke literal / ipc-handlers IPC.* constant / remote-server switch case) plus
 // an Android not-implemented-on-mobile stub so a mobile invoke rejects fast. The
 // github:connect-done PUSH event is asserted only where it's CONSUMED (preload +
@@ -735,8 +735,7 @@ describe('native:*/provider:* channel parity', () => {
 });
 
 // Regression net for the search:* IPC channels (Phase 2 Plan B — keyed Tavily/
-// Exa WebSearch upgrades). Full four-surface parity: preload.ts (inlined
-// literal) / remote-shim.ts (invoke literal) / ipc-handlers.ts (IPC.* constant) /
+// Exa WebSearch upgrades). Full four-surface parity: preload.ts / remote-shim.ts (invoke literal) / ipc-handlers.ts (IPC.* constant) /
 // SessionService.kt (not-implemented-on-mobile stub). Drift would silently break
 // the Search provider settings on one platform.
 describe('search:* channel parity', () => {
@@ -992,8 +991,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   // A dropped SECOND argument is invisible everywhere else: main receives an
   // empty patch, changes nothing, returns the settings unchanged, and the dialog
   // renders that as a save that worked — the user toggles "Keep loaded" on,
-  // reopens, and it is off again with no error. preload cannot be imported (it
-  // calls contextBridge at load), so the call shape is pinned as text.
+  // reopens, and it is off again with no error. The call shape is pinned as text.
   it('preload forwards every argument of the two-argument channels', () => {
     const src = bridgeSource('preload');
     // One object per call since one-core R2 (same keys the phone shim sends).
@@ -1965,7 +1963,7 @@ describe('pages:* Phase 2 channel parity', () => {
   const VIDEO = ['pages:video-start', 'pages:video-stop', 'pages:video-ping'];
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
-  it('every type is declared in shared/backend-contract.ts and preload.ts, which cannot import it', () => {
+  it('every type is declared in shared/backend-contract.ts and sent by preload', () => {
     const shared = read('src', 'shared', 'backend-contract.ts');
     const preload = bridgeSource('preload');
     for (const t of PHASE_2) {

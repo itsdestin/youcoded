@@ -1,5 +1,4 @@
-// Renderer half of the hitch recorder, which lives INLINE in the sandboxed preload (it cannot
-// import modules). Same approach as buddy-zoom.test.ts: transpile the real preload and run it in a
+// Renderer half of the hitch recorder, which lives inside preload.ts. Same approach as buddy-zoom.test.ts: transpile the real preload and run it in a
 // vm with fake browser objects, so what is tested is the code that ships.
 import vm from 'node:vm';
 import ts from 'typescript';
@@ -108,7 +107,7 @@ describe('privacy of the script invoker and source (renderer half)', () => {
   });
 });
 
-describe('renderer hitch recorder (inlined in preload)', () => {
+describe('renderer hitch recorder (in preload)', () => {
   it('adds nothing to window.claude', () => {
     const { exposed } = boot();
     const keys = Object.keys(exposed[0]);

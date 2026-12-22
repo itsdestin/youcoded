@@ -44,8 +44,7 @@ const PLAYABLE_PUSHES = new Set<string>([
 ]);
 
 // ── Hitch recorder, renderer half (2026-10-05) ─────────────────────────────────────────
-// WHY here: the sandboxed preload cannot import another module, and a second preload file
-// would need its own per-window registration. The main half (hitch-recorder.ts) documents
+// WHY here: a second preload file would need its own per-window registration. The main half (hitch-recorder.ts) documents
 // what is and is not recorded; this half only OBSERVES what the browser already measured:
 // it adds no work when nothing is slow (the observers call back only for a >50 ms frame or
 // a >=104 ms interaction) and never reads text, keys or element content. Desktop only —
@@ -1455,9 +1454,7 @@ contextBridge.exposeInMainWorld('claude', {
     onSocketEvent: (cb: (e: unknown) => void) => { const h = (_e: unknown, ev: unknown) => cb(ev); ipcRenderer.on(IPC.PAGES_SOCKET_EVENT, h); return () => ipcRenderer.removeListener(IPC.PAGES_SOCKET_EVENT, h); },
   },
   // Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-
-  // build-design.md §1.6). Channel strings are inlined, as in the git and artifacts
-  // namespaces above (Electron's sandboxed preload forbids a relative import).
-  // Every call sends ONE object argument (never positional args) so main's
+  // build-design.md §1.6). Every call sends ONE object argument (never positional args) so main's
   // handler can destructure `{path, ...}` uniformly — reply/resolve/reopen/
   // move all carry `path`, containment-checked identically to add's own
   // (review 3, F1): the sidecar holding a comment id can only be found by
