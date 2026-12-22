@@ -1,37 +1,13 @@
-// Shared edit/delete affordances for a comment or reply — CommentCard (both
-// its open and resolved branches, plus each reply row) and HighlightHoverCard
-// (Reading mode's hover preview, plus its reply rows) all need the identical
-// icon pair, inline editor and delete confirm. One file so the two surfaces
-// can't drift the way Avatar.tsx's own WHY describes two earlier byte-
-// identical copies doing.
-//
-// Design (Destin's decisions, docs/archive/design/2026-09-24-doc-comments/
-// doc-comments.edit-delete.questions.answers.json):
-// E-1: small Edit/Delete ICONS next to the Resolve toggle, not a ⋯ menu —
-//      "this is how most other editors do it". Hover-revealed on desktop
-//      (matches the app's other row-level icon affordances — ProjectSwitcher's
-//      remove-project ×), always visible+tappable on touch via the app's own
-//      `.touch-reveal`/`.coarse-hit` conventions (narrow-viewport.md: "hover-
-//      only affordances have no touch path").
-// E-2: anyone's comment/reply can be edited or deleted — no author check.
-// E-3: deleting a thread's first comment deletes the whole thread. True for
-//      free in this data model (a thread IS one DocComment plus its nested
-//      `replies`), so the delete-confirm copy just SAYS so.
-// E-4: delete asks first, inline — "Delete this comment and its 3 replies?"
-//      with Delete/Cancel. No dedicated confirm-popover primitive exists in
-//      `components/ui/` today, and this is small enough not to need one: it
-//      reuses the same `<Button>` primitive every other confirmation in the
-//      app already uses (ProjectView's Remove-project confirm, TagManagerPopup's
-//      two-step delete), inline in the card rather than a new Scrim/OverlayPanel
-//      — never a hand-rolled dialog, but not a floating popover either.
-// E-5: no "edited" marker — editing a comment/reply just replaces its text.
+// Edit/delete icons, inline editor and delete confirm, shared by CommentCard and
+// HighlightHoverCard. Product decisions: anyone's comment or reply can be edited or deleted;
+// deleting a thread's first comment deletes the thread; delete asks first, inline; no
+// "edited" marker. Icons are hover-revealed, always visible on touch.
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { FIELD_SIZE, FIELD_TEXT } from '../ui/field';
 import { Tooltip } from '../ui';
 
-/** 24×24 viewBox, stroke currentColor, the app's shared inline-icon
- *  convention (menu-icons.tsx, detail-tool-icons.tsx). */
+/** The app's inline-icon convention (menu-icons.tsx, detail-tool-icons.tsx). */
 function IconSvg({ children, className = 'w-3.5 h-3.5' }: { children: React.ReactNode; className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -40,9 +16,7 @@ function IconSvg({ children, className = 'w-3.5 h-3.5' }: { children: React.Reac
   );
 }
 
-// className is threaded through (default undefined, so IconSvg's own
-// 'w-3.5 h-3.5' still applies) so EditingPill below can shrink the glyph to
-// fit its pill without a second near-identical icon component.
+// `className` lets EditingPill shrink the glyph.
 function EditGlyph({ className }: { className?: string } = {}) {
   return (
     <IconSvg className={className}>
@@ -62,37 +36,15 @@ function DeleteGlyph() {
   );
 }
 
-/** narrow-viewport.md: "hover-only affordances have no touch path" —
- *  `.touch-reveal` keeps these visible under `pointer: coarse`; `.coarse-hit`
- *  gives them a real touch target despite the small glyph. The resolve toggle
- *  next to these (E-1: "next to the Resolve toggle") stays unconditionally
- *  visible — only edit/delete are hover-gated, so the row isn't three icons
- *  deep at rest. A bare `<button>`, like `CompleteToggle` right beside it
- *  (SessionCardDetails.tsx) — not the `<Button>` primitive: lint's
- *  `no-restyle` rule refuses overriding `<Button>`'s own opacity/transition
- *  from a caller's className (it "owns its effects"), which is exactly what
- *  a hover-reveal needs to do here.
- *
- *  WHY `cursor-pointer` is explicit here (Destin, dev instance: "cursor
- *  seems to flicker/stutter when hovering between/across the different
- *  buttons"): browsers' own UA stylesheet sets a bare `<button>` to
- *  `cursor: default`, which BREAKS inheritance — it doesn't fall back to
- *  whatever an ancestor's `cursor-pointer` resolves to, it overrides it.
- *  The card background these buttons sit on (CommentsMargin.tsx's per-card
- *  wrapper, `.state-layer` rows, etc.) already says `cursor-pointer`, so the
- *  ~2px `gap-0.5` between these tightly-packed icons showed POINTER
- *  (inherited from that background) while the icons themselves showed
- *  DEFAULT (the UA override) — the cursor glyph flipped every time the
- *  pointer crossed a button edge while sweeping Resolve → Edit → Delete.
- *  Same fix on the wrapping `<div>` below and on `CompleteToggle` closes
- *  every gap in the row, so nothing in it can disagree with anything else. */
+/** `.touch-reveal`/`.coarse-hit`: hover-only controls have no touch path (narrow-viewport.md).
+ *  A bare <button> because lint's `no-restyle` forbids overriding <Button>'s opacity.
+ *  `cursor-pointer` is explicit, here and on the wrapping rows: a button's default cursor
+ *  would flicker against the card's pointer in the gaps between icons. */
 const ICON_BUTTON =
   'rounded-sm p-0.5 text-fg-faint hover:text-fg-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse-hit cursor-pointer ' +
   'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch-reveal transition-opacity';
 
-// WHY not exported (knip): only CommentRowActions below calls this now — the
-// restyle moved every external call site (CommentCard, HighlightHoverCard)
-// onto CommentRowActions, which owns the editing/not-editing swap.
+// Not exported (knip): only CommentRowActions uses it.
 function EditDeleteButtons({ onEdit, onDelete, editLabel, deleteLabel, className = '' }: {
   onEdit: () => void;
   onDelete: () => void;
@@ -101,10 +53,7 @@ function EditDeleteButtons({ onEdit, onDelete, editLabel, deleteLabel, className
   className?: string;
 }) {
   return (
-    // cursor-pointer on the row itself too — the gap-0.5 slivers between (and
-    // around) the two buttons are this <div>, not the buttons, so without it
-    // the same flicker this file's WHY describes reopens between Edit and
-    // Delete specifically.
+    // cursor-pointer on the row too: the gaps between buttons are this <div> (see ICON_BUTTON).
     <div className={`flex items-center gap-0.5 shrink-0 cursor-pointer ${className}`.trim()}>
       <Tooltip text={editLabel}>
         <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(); }} aria-label={editLabel} className={ICON_BUTTON}>
@@ -120,22 +69,12 @@ function EditDeleteButtons({ onEdit, onDelete, editLabel, deleteLabel, className
   );
 }
 
-/** Destin, 2026-09-28 review deck (D-2): "undo my dark editing pill idea.
- *  keep editing and the icon, but leave as bare text without pill/container."
- *  So: quiet muted text + pencil, no fill, no border — the same look as the
- *  name line's other muted text. Still a button (clicking it cancels the edit),
- *  with the row's steady cursor. */
+/** Plain muted text and pencil, no pill; still a button (cancels the edit). */
 const EDITING_PILL =
   'inline-flex items-center gap-1 shrink-0 text-2xs text-fg-muted hover:text-fg-2 cursor-pointer coarse-hit transition-colors ' +
   FOCUS_RING;
 
-/** Ask 3 (Destin, 2026-09-28, restyle round): while a row is being edited,
- *  its Edit pencil (and, for CommentRowActions below, Delete/Resolve too)
- *  sit exactly where they'd otherwise be, replaced by this one quiet "Editing ✎" label. Clicking it cancels the
- *  edit — same effect as InlineEditField's Cancel button, just reachable
- *  from the exact spot the eye is already on.
- *
- *  Not exported (knip): only CommentRowActions below renders it. */
+/** Stands where the row's Edit/Delete controls were while editing; clicking it cancels. */
 function EditingPill({ onCancel }: { onCancel: () => void }) {
   return (
     <Tooltip text="Cancel editing">
@@ -152,13 +91,7 @@ function EditingPill({ onCancel }: { onCancel: () => void }) {
   );
 }
 
-/** Ask 2+3, shared by CommentCard and HighlightHoverCard so the swap between
- *  "Edit/Delete icons (+ an optional trailing node, e.g. Resolve)" and "the
- *  Editing pill alone" is written once. While `editing` is true this row's
- *  own Delete AND `trailing` (a top-level comment's Resolve toggle) are both
- *  gone, not just Edit — ask 2's "hide that comment's delete + resolve
- *  buttons" / "hide that reply's own delete button" falls out of returning
- *  ONLY the pill, with nothing else in this row to hide separately. */
+/** While `editing`, the pill replaces Edit, Delete and `trailing` (the Resolve toggle). */
 export function CommentRowActions({ editing, onEdit, onDelete, onCancelEdit, editLabel, deleteLabel, trailing }: {
   editing: boolean;
   onEdit: () => void;
@@ -177,41 +110,18 @@ export function CommentRowActions({ editing, onEdit, onDelete, onCancelEdit, edi
   );
 }
 
-/** WHY (Destin, 2026-09-28: the edit box cut text off after two lines): the
- *  comment boxes grow with what's typed, up to a cap, then scroll. CSS
- *  `field-sizing: content` does it with no script measuring the box on every
- *  keystroke (performance.md rule 6 — the InputBar's scrollHeight approach
- *  reads layout per key); Electron's Chromium supports it. */
+/** Comment boxes grow with the text up to a cap. CSS `field-sizing` avoids measuring the
+ *  box on every keystroke (performance.md rule 6). */
 const GROWING_FIELD_STYLE = { fieldSizing: 'content', minHeight: '3.2em', maxHeight: '14em', overflowY: 'auto' } as React.CSSProperties;
 
-/** Inline replacement for a comment/reply's text while editing it. Mounted
- *  only while the caller's own edit-mode flag is true, and that flag NEVER
- *  flips from something typed inside this field — only from the Edit button
- *  that opened it and Save/Cancel/Escape here — so it can never unmount
- *  mid-keystroke the way the recent draft-focus bug did (doc-comments-
- *  store.ts's `commitDraft`/CommentCard's `editingDraft`, both keyed off a
- *  flag a keystroke could flip). A local `value` buffer, not the live store
- *  text: nothing is saved until Save/Enter.
- *
- *  Restyle (Destin, 2026-09-28, re-reviewing the dev instance):
- *  - The surface/padding/text-size/focus-border here already match
- *    CommentComposer's (both go through FIELD_TEXT + FIELD_SIZE.sm on an
- *    FIELD_SURFACE-equivalent wrapper) — what didn't match was Save reading
- *    as a light secondary button next to the composer's dark filled send
- *    arrow. Save is now `variant="primary"`, the SAME filled look as that
- *    arrow, through the Button primitive rather than a hand-rolled class.
- *    Cancel stays `ghost` — quiet, as asked.
- *  - Clearing the box to nothing swaps Save for a `danger` Delete button
- *    (E-4's existing inline confirm is what it opens — `onRequestDelete`,
- *    not a second delete path) — Enter while empty does the same. Typing
- *    text back swaps it right back to Save; both branches read off the same
- *    `isEmpty`, so there's no separate state to fall out of sync. */
+/** Inline editor for a comment or reply; nothing is saved until Save/Enter. Its edit-mode
+ *  flag must never depend on typed text, or it unmounts mid-keystroke. An emptied box swaps
+ *  Save for Delete, which opens the same confirm as the Delete icon. */
 export function InlineEditField({ text, onSave, onCancel, onRequestDelete, className = 'mt-1' }: {
   text: string;
   onSave: (text: string) => void;
   onCancel: () => void;
-  /** Empty-box Delete (via the button or Enter) — same delete confirm the
-   *  standalone Delete icon opens, never a second/silent deletion path. */
+  /** Empty-box Delete (button or Enter): the same confirm, never a second deletion path. */
   onRequestDelete: () => void;
   className?: string;
 }) {
@@ -222,15 +132,7 @@ export function InlineEditField({ text, onSave, onCancel, onRequestDelete, class
   const save = () => { if (!isEmpty) onSave(value.trim()); };
   const submit = () => { if (isEmpty) onRequestDelete(); else save(); };
   return (
-    // Destin, 2026-09-28: Cancel/Save move INSIDE the field's own border,
-    // bottom-right — one bordered box (textarea on top, buttons at the
-    // bottom) instead of a border on the textarea and a separate row below
-    // it. Same structure InputGroup.tsx's own WHY describes ("the border
-    // moves to a wrapper and the field goes bare"), just stacked instead of
-    // inline — this row is TWO buttons (Cancel + Save), which is why it's
-    // built here rather than through InputGroup itself: that primitive's
-    // own §11.9 sub-rule limits it to a single submit action inside, and
-    // this box deliberately carries both, on Destin's explicit ask.
+    // One bordered box with both buttons inside. Not InputGroup: it allows only one action.
     <div className={`${className} w-full rounded-lg border border-edge-dim bg-inset focus-within:border-accent`}>
       <textarea
         ref={ref}
@@ -243,11 +145,7 @@ export function InlineEditField({ text, onSave, onCancel, onRequestDelete, class
           else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
         }}
         placeholder="Edit…"
-        // Bare, like InputGroup.Field — FIELD_SURFACE's border/background
-        // live on the wrapper div above; the Textarea primitive would put a
-        // second border on this element instead.
-        // scroll-mask: past the 14em cap the out-of-view lines fade like every other scroll area;
-        // its scroll padding keeps the caret's line clear of the fade (2026-10-15).
+        // Bare: the wrapper owns the border. `scroll-mask` fades overflow past the height cap.
         className={`scroll-mask w-full resize-none bg-transparent border-0 outline-none leading-snug ${FIELD_TEXT} ${FIELD_SIZE.sm}`}
         data-edit-menu
       />
@@ -263,9 +161,7 @@ export function InlineEditField({ text, onSave, onCancel, onRequestDelete, class
   );
 }
 
-/** E-4's inline confirm — no Scrim/OverlayPanel, just the same danger/ghost
- *  button pair every other confirmation in the app uses, placed where the
- *  content it's about to remove was. */
+/** Inline delete confirm, placed where the content it removes was. */
 export function DeleteConfirmRow({ label, onConfirm, onCancel, className = 'mt-2' }: {
   label: string;
   onConfirm: () => void;
@@ -283,9 +179,7 @@ export function DeleteConfirmRow({ label, onConfirm, onCancel, className = 'mt-2
   );
 }
 
-/** "Delete this comment?" / "Delete this comment and its 3 replies?" — E-3's
- *  own wording: the count is what tells the reader a whole thread is going,
- *  not just its top note. */
+/** The reply count tells the reader the whole thread is going. */
 export function deleteCommentLabel(replyCount: number): string {
   if (replyCount === 0) return 'Delete this comment?';
   return `Delete this comment and its ${replyCount} repl${replyCount === 1 ? 'y' : 'ies'}?`;

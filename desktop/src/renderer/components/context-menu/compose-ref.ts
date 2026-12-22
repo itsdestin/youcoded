@@ -1,22 +1,6 @@
-// Reference tokens — the inline-pill mechanism for "Ask about this" and
-// "Send to assistant", ported from the "inline & conversational" mockup
-// (Style C, session/comments-mock-c) at Destin's explicit direction (round 2):
-// he wants a reference to read as a pill INSIDE the sentence, not as a
-// separate chip row above the composer (round 1's QuoteReferenceChip, now
-// deleted).
-//
-// WHY a textarea, not contentEditable: "Ask about this" used to build a
-// scaffold STRING (quoted text + a lead sentence) and drop it straight into
-// the composer's plain text — editable, and indistinguishable from anything
-// the user typed. The brief wants the reference to feel ATTACHED, like an
-// @mention pill, never quoted prose you could accidentally mangle. Rewriting
-// InputBar as contentEditable would touch IME/voice/slash-command/paste
-// plumbing far outside this mockup's scope — so a ComposeRef rides INSIDE the
-// textarea's plain-text value as a short delimited marker, and a
-// transparent-text overlay (the mirror layer InputBar already has for voice/
-// keyword highlighting) renders a real pill in its place. See InputBar.tsx's
-// mirror layer and UserMessage.tsx (sent bubbles decode the same marker so a
-// reference reads identically before and after sending).
+// Reference pills for "Ask about this". The composer is a textarea, not contentEditable (IME,
+// voice and paste plumbing), so a ref rides in its text as a delimited marker that InputBar's
+// mirror layer draws as a pill; sent bubbles (UserMessage.tsx) decode the same marker.
 export interface ComposeRef {
   id: string;
   /** Pill text, e.g. '“the sync step…”' or 'line 2 · notes.txt'. */
@@ -26,8 +10,7 @@ export interface ComposeRef {
   path?: string;
   /** doc kind only — the file's display name (not the full path). */
   fileName?: string;
-  /** doc kind — the selected text itself (capped), so hovering or clicking
-   *  the chip can find and light up where it came from. */
+  /** doc kind: the selected text (capped), to light up where it came from. */
   quote?: string;
   /** chat kind — the timeline entry (ChatView data-entry-key) it came from. */
   entryKey?: string;
@@ -37,19 +20,13 @@ export interface ComposeRef {
   sheet?: string;
   /** doc kind, code/raw text — 1-indexed inclusive line range. */
   lineRange?: [number, number];
-  /** Present when this ref represents an EXISTING comment thread (batched via
-   *  Comments mode's "Send to assistant") rather than a fresh selection —
-   *  lets a click jump straight to that thread's highlight. */
+  /** An existing comment thread, so a click jumps to its highlight. */
   commentId?: string;
-  /** Ask Your Assistant's ONE summary chip for every open comment on a file
-   *  (review deck R-5: one chip per comment was too much) — hovering it
-   *  lights up all of their highlights. */
+  /** Ask Your Assistant's ONE summary chip for every open comment on a file. */
   commentIds?: string[];
 }
 
-// U+2983 / U+2984 LEFT/RIGHT WHITE CURLY BRACKET — chosen because neither
-// appears in ordinary typed text or Markdown/code, so the marker can never be
-// confused with real content when it rides through as plain text.
+// Brackets that don't occur in ordinary text or code.
 const OPEN = '⦃';
 const CLOSE = '⦄';
 
@@ -63,81 +40,19 @@ function baseName(p: string): string {
   return p.replace(/\\/g, '/').split('/').pop() || p;
 }
 
-// ── Wire format (build design §6.2, review 1 F11/F12, review 2 F2/F7, T7 review F1/F2) ─
-//
-// WHY this replaced `${OPEN}${encodeURIComponent(JSON.stringify(ref))}${CLOSE}`:
-// that produced unreadable percent-encoded JSON in the model's own turn (the
-// literal text a "Ask about this" chip sends is exactly what Claude Code
-// reads as the user's prompt) — the bug the design doc's §6.1 opens with.
-// The delimiters stay; the payload is now a small fixed grammar built from
-// the fields a ComposeRef already carries, so the model sees a normal quoted
-// excerpt plus a path/id instead of a JSON blob.
-//
-// PTY-safety (F12): every structural separator this grammar invents is `_`,
-// NEVER a literal space. YouCoded types this text into Claude Code's PTY in
-// chunks (`pty-worker.js`), and a chunk boundary landing on a literal space
-// byte is exactly the kind of thing that can go missing in transit — the old
-// JSON scheme was accidentally safe here only because `encodeURIComponent`
-// never emits a literal space. The quote/path VALUES keep their own real
-// characters (including any spaces of their own — ordinary prose already
-// flows through chat messages today); only the syntax this file invents is
-// underscore-joined.
-//
-// Escaping (F7, tightened by T7 review's F1/F2): a literal `\`, `"` is
-// backslash-escaped inside a QUOTE (`escapeQuote`); a PATH additionally
-// escapes its own literal `_` the same way (`escapePath`), because a path is
-// the one value this grammar also splits on `_` for an optional line/cell
-// suffix. `escapeText`'s single-pass `unescapeText` reverses either: every
-// backslash in an escaped string is there ONLY because it introduces the next
-// character literally, so replaying that rule left-to-right recovers the
-// original text exactly regardless of how many backslashes the original text
-// itself contained (T7 review, F1 test: a path containing `\`).
-//
-// F1 (high, T7 review): the old `findClosingQuote` took the LAST unescaped `"`
-// followed by `_`/end, so a `"` legally present in a path (Linux/macOS allow
-// it) could sit right before a `_` and get picked as the closing quote
-// instead of the real one — decoding the wrong quote AND the wrong file. Two
-// independent fixes, both applied: (1) `findClosingQuote` now takes the FIRST
-// such `"`, matching where the true closing quote always is once the quote's
-// own contents are correctly escaped; (2) a path's own `"` (and `\`, and `_`)
-// are now escaped too, so a path can no longer contribute an unescaped `"` to
-// the payload at all — belt and suspenders, since either fix alone would have
-// closed the specific bug this review found, but only both together make every
-// path character structurally inert.
-//
-// F2 (medium, T7 review): `splitPathSuffix` used to run an END-anchored regex
-// over the raw (unescaped) remainder, so an extension-less path that itself
-// ends in something shaped like `_L2-3` or `_cell_A1` (e.g. `notes/draft_L2-3`)
-// was misread as a real line-range/cell suffix, truncating the path. Escaping
-// a path's own `_` (above) removes the ambiguity at the source:
-// `splitEscapedPathAndSuffix` scans the escaped remainder LEFT-TO-RIGHT for
-// the first UNESCAPED `_` — the path's own underscores are never unescaped,
-// so the only unescaped `_` that can exist is the real structural separator
-// `pathSuffix()` inserts (or none, meaning no suffix at all).
-//
-// Four forms (F2/review-2 added the 4th — the original 3-form draft broke
-// every shipped chat-message/code-block "Ask about this", a live, R15-covered
-// feature):
-//   1. doc quote (ephemeral, no comment):      "<quote>"_<path>[_L<a>-<b>|_cell_<C>[_<sheet>]]
-//   2. an existing comment thread:              comment_<commentId>_"<quote>"_<path>
-//   3. a chat message / code block (pathless):  chat_<entryKey>_"<quote>"
-//   4. Ask Your Assistant's summary chip:        <N>_open_comments_<path>_use_ReadFileComments_to_read_them
-//      (deliberately a POINTER, not the comments themselves — see
-//      CommentsFloatingActions.tsx's own comment. A decoded summary chip
-//      therefore cannot recover which N comments it covered, only the count:
-//      `use-ref-source-highlight.ts`'s `rangeFor` and `ReadingHighlights.tsx`'s
-//      jump listener recover "every currently open comment on `ref.path`"
-//      from the LIVE STORE instead — see those files, F3 — rather than from
-//      the wire text; `jumpToRef` still opens the file itself via `ref.path`
-//      when nothing local answers the hover/click.)
-//
-// `<path>` in forms 1/2/4 is always `escapePath(ref.path)` on the wire and
-// `unescapePath(...)` on the way back out.
+// ── Wire format ─────────────────────────────────────────────────────────
+// This text IS the prompt the model reads, so it is a small readable grammar, not encoded JSON:
+//   1. doc quote:            "<quote>"_<path>[_L<a>-<b>|_cell_<C>[_<sheet>]]
+//   2. comment thread:       comment_<commentId>_"<quote>"_<path>
+//   3. chat message / code:  chat_<entryKey>_"<quote>"
+//   4. summary chip:         <N>_open_comments_<path>_use_ReadFileComments_to_read_them
+//      (a pointer only: it decodes with no ids, so readers use every open comment on the path)
+// Separators are `_`, never a space: the text is typed into the PTY in chunks, and a space at
+// a chunk boundary can be lost.
+// Escaping: `\` and `"` in a quote; a path also escapes `_`, or `draft_L2-3` would read as a
+// line suffix and a `"` in a path as the closing quote.
 function escapeText(s: string, extra: RegExp): string {
-  // Order matters: escaping `\` FIRST means the later `extra` pass only ever
-  // matches characters that were literally in the original text (it can't
-  // accidentally re-touch a backslash this pass just inserted), which is what
-  // makes `unescapeText`'s single left-to-right pass an exact inverse.
+  // `\` first, so `unescapeText`'s single left-to-right pass is an exact inverse.
   return s.replace(/\\/g, '\\\\').replace(extra, (c) => `\\${c}`);
 }
 
@@ -162,9 +77,7 @@ function unescapeQuote(q: string): string {
   return unescapeText(q);
 }
 
-// A path escapes its own `"` (F1 — never let a path's quote mark be read as
-// this payload's closing quote) AND its own `_` (F2 — never let a path's
-// underscore be read as this grammar's separator or an `_L…`/`_cell_…` suffix).
+
 function escapePath(p: string): string {
   return escapeText(p, /[_"]/g);
 }
@@ -173,9 +86,7 @@ function unescapePath(p: string): string {
   return unescapeText(p);
 }
 
-/** True when the `"` at index `i` is escaped — preceded by an ODD run of
- *  literal backslashes (an even run, including zero, means those backslashes
- *  are themselves escaped/absent and this `"` is a real, structural mark). */
+/** True when `s[i]` follows an ODD run of backslashes. */
 function isEscapedAt(s: string, i: number): boolean {
   let count = 0;
   let j = i - 1;
@@ -183,10 +94,7 @@ function isEscapedAt(s: string, i: number): boolean {
   return count % 2 === 1;
 }
 
-/** `_cell_<C>[_<sheet>]` or `_L<start>-<end>`, whichever `ref` carries — the
- *  optional suffix after a doc quote's path (form 1). Inserted UNESCAPED
- *  (real literal `_`s) — it always comes after an escaped path, whose own
- *  `_`s can never be mistaken for it (F2, see `splitEscapedPathAndSuffix`). */
+/** Form 1's suffix. Its `_`s are unescaped; the path's own are escaped, so no confusion. */
 function pathSuffix(ref: ComposeRef): string {
   if (ref.cell) return `_cell_${ref.cell}${ref.sheet ? `_${ref.sheet}` : ''}`;
   if (ref.lineRange) return `_L${ref.lineRange[0]}-${ref.lineRange[1]}`;
@@ -194,8 +102,7 @@ function pathSuffix(ref: ComposeRef): string {
 }
 
 function encodeRefPayload(ref: ComposeRef): string {
-  // Checked first: CommentsFloatingActions sets BOTH commentId and
-  // commentIds on its one summary ref, and the summary form must win.
+  // First: the summary ref also carries commentId, and the summary form must win.
   if (ref.commentIds && ref.commentIds.length > 0 && ref.path) {
     return `${ref.commentIds.length}_open_comments_${escapePath(ref.path)}_use_ReadFileComments_to_read_them`;
   }
@@ -208,26 +115,14 @@ function encodeRefPayload(ref: ComposeRef): string {
   return `"${escapeQuote(ref.quote ?? '')}"_${escapePath(ref.path ?? '')}${pathSuffix(ref)}`;
 }
 
-/** Encodes a ComposeRef as an inert plain-text marker (see the wire-format
- *  block above for the grammar and why it replaced percent-encoded JSON). */
+/** A ComposeRef as a plain-text marker. */
 function encodeRefMarker(ref: ComposeRef): string {
   return `${OPEN}${encodeRefPayload(ref)}${CLOSE}`;
 }
 
 const MARKER_RE = /⦃([^⦃⦄]*)⦄/g;
 
-/** Locates a payload's closing quote mark: the FIRST `"` (index > 0, i.e. not
- *  the opening mark itself) that is NOT itself escaped and is immediately
- *  followed by a recognized trailing token (`_`, or the end of the payload).
- *
- *  WHY first, not last (F1, T7 review — was LAST until this fix): a path may
- *  legally contain its own `"` (Linux/macOS allow it), and with `escapePath`
- *  now escaping a path's own `"` too, no unescaped `"` can survive inside the
- *  path region at all — but taking the FIRST match is kept anyway as the
- *  structural guarantee: the real closing quote is always the first
- *  unescaped one once the quote's own contents are correctly escaped, so this
- *  no longer depends on every caller having escaped its path correctly.
- *  Returns -1 for a malformed/hand-edited payload. */
+/** The closing quote: the FIRST unescaped `"` followed by `_` or the end. -1 if malformed. */
 function findClosingQuote(payload: string): number {
   for (let i = 1; i < payload.length; i++) {
     if (payload[i] !== '"' || isEscapedAt(payload, i)) continue;
@@ -237,9 +132,7 @@ function findClosingQuote(payload: string): number {
   return -1;
 }
 
-/** Reads a leading `"…"` off `payload` (which must start with `"`),
- *  unescaping `\"`. `rest` is whatever follows the closing mark, for the
- *  caller to keep parsing (a path, or nothing for the chat form). */
+/** Reads a leading `"…"`; `rest` is what follows it. */
 function extractQuote(payload: string): { quote: string; rest: string } | null {
   if (!payload.startsWith('"')) return null;
   const end = findClosingQuote(payload);
@@ -247,14 +140,7 @@ function extractQuote(payload: string): { quote: string; rest: string } | null {
   return { quote: unescapeQuote(payload.slice(1, end)), rest: payload.slice(end + 1) };
 }
 
-/** Finds the boundary between an escaped path and this form's optional
- *  structural suffix (`_L<a>-<b>` / `_cell_<C>[_<sheet>]`) — F2, T7 review.
- *  `escapePath` escapes every literal `_` a real path contains, so scanning
- *  left-to-right for the first UNESCAPED `_` finds the true separator (the
- *  ONLY one `pathSuffix()` ever inserts unescaped) and never a literal
- *  underscore — or an `_L…`/`_cell_…`-shaped run of one — sitting inside a
- *  real filename (`notes/draft_L2-3`, `x_cell_A1`). No unescaped `_` at all
- *  means the whole remainder is the path and there is no suffix. */
+/** Splits at the first UNESCAPED `_`, the only one `pathSuffix` inserts. */
 function splitEscapedPathAndSuffix(rem: string): { escapedPath: string; suffix: string | null } {
   for (let i = 0; i < rem.length; i++) {
     if (rem[i] === '_' && !isEscapedAt(rem, i)) {
@@ -264,8 +150,7 @@ function splitEscapedPathAndSuffix(rem: string): { escapedPath: string; suffix: 
   return { escapedPath: rem, suffix: null };
 }
 
-/** Splits `<escaped-path>[_L<start>-<end>|_cell_<C>[_<sheet>]]` — form 1's
- *  optional suffix — and unescapes the path back to its real characters. */
+/** Form 1's `<path>[suffix]`, with the path unescaped. */
 function splitPathSuffix(rem: string): { path: string; lineRange?: [number, number]; cell?: string; sheet?: string } {
   const { escapedPath, suffix } = splitEscapedPathAndSuffix(rem);
   const path = unescapePath(escapedPath);
@@ -274,23 +159,12 @@ function splitPathSuffix(rem: string): { path: string; lineRange?: [number, numb
   if (cellMatch) return { path, cell: cellMatch[1], sheet: cellMatch[2] || undefined };
   const lineMatch = /^L(\d+)-(\d+)$/.exec(suffix);
   if (lineMatch) return { path, lineRange: [Number(lineMatch[1]), Number(lineMatch[2])] };
-  // The unescaped `_` we split on wasn't actually followed by a recognized
-  // suffix shape — not something `encodeRefPayload` ever produces, but a
-  // hand-edited/malformed marker degrades to "the rest is all path" rather
-  // than losing text.
+  // Unrecognized suffix (hand-edited marker): treat it all as path rather than lose text.
   return { path: unescapePath(rem) };
 }
 
-/** Reverses `encodeRefPayload`. Returns null for anything that doesn't match
- *  one of the grammar's four forms — the caller treats that as plain text
- *  rather than throwing (same "never crash a render over a mangled marker"
- *  policy the old JSON parser's `catch` had). Reconstructs everything the
- *  pill/hover/click machinery reads (quote, path, cell/sheet, lineRange,
- *  commentId, entryKey) and a human-readable `label` matching the same
- *  formulas `build-menu.ts`/`CommentsFloatingActions.tsx` use when they first
- *  build a ref, so a reference reads the same before and after sending in
- *  every case the wire format can actually carry (see the summary-chip note
- *  above for the one case it can't). */
+/** Reverses `encodeRefPayload`; null (kept as plain text) if it matches none of the forms.
+ *  Labels use the same formulas as when the ref was built, so it reads the same once sent. */
 function decodeRefPayload(payload: string): ComposeRef | null {
   const summary = /^(\d+)_open_comments_(.+)_use_ReadFileComments_to_read_them$/.exec(payload);
   if (summary) {
@@ -311,8 +185,7 @@ function decodeRefPayload(payload: string): ComposeRef | null {
 
   if (payload.startsWith('comment_')) {
     const afterKind = payload.slice('comment_'.length);
-    // A comment id (`c-${randomUUID()}`, T1's schema) has no `_` or `"` of
-    // its own, so the first `_"` run unambiguously starts the quote.
+    // A comment id has no `_` or `"`, so the first `_"` starts the quote.
     const qStart = afterKind.indexOf('_"');
     if (qStart < 0) return null;
     const commentId = afterKind.slice(0, qStart);
@@ -338,7 +211,7 @@ function decodeRefPayload(payload: string): ComposeRef | null {
     if (qStart < 0) return null;
     const entryKey = afterKind.slice(0, qStart);
     const parsed = extractQuote(afterKind.slice(qStart + 1));
-    if (!parsed || parsed.rest.length > 0) return null; // the quote is the LAST element in this form
+    if (!parsed || parsed.rest.length > 0) return null; // nothing may follow the quote here
     return {
       id: genRefId(),
       kind: 'chat',
@@ -369,10 +242,8 @@ export type ComposeSegment =
   | { type: 'text'; value: string }
   | { type: 'ref'; ref: ComposeRef; raw: string };
 
-/** Splits composer/bubble text into plain-text runs and decoded ref tokens.
- *  A marker that fails to parse (hand-edited, truncated by a paste, or one
- *  whose quoted text happens to contain a raw ⦃/⦄) degrades to plain text
- *  rather than throwing — never crash a render over a mangled marker. */
+/** Splits text into plain runs and refs. A mangled marker stays plain text: never crash a
+ *  render over one. */
 export function splitComposeRefs(text: string): ComposeSegment[] {
   const parts: ComposeSegment[] = [];
   let last = 0;
@@ -388,28 +259,14 @@ export function splitComposeRefs(text: string): ComposeSegment[] {
   return parts;
 }
 
-/** True for a decoded Ask Your Assistant summary chip (form 4) — F3, review
- *  3. The wire format deliberately never carries `commentIds` (§6.2 — "the
- *  comments themselves reach the assistant through its comment tools, not the
- *  chip"), so a decode of it is the ONLY `kind: 'doc'` ref with a `path` and
- *  no `quote`/`commentId`/`cell`/`lineRange` at all — every other decoded doc
- *  form always sets `quote`. `use-ref-source-highlight.ts` and
- *  `ReadingHighlights.tsx` use this to recover "every open comment on this
- *  path" from the live store instead of from the (deliberately id-less) wire
- *  text. */
+/** A decoded summary chip: the only doc ref with a path and no quote, id, cell or lines. */
 export function isSummaryChipRef(ref: ComposeRef): boolean {
   return ref.kind === 'doc' && !!ref.path && !ref.quote && !ref.commentId && !ref.cell && !ref.lineRange;
 }
 
-// ── Chip ↔ source text (Destin, 2026-09-24: "i should be able to click the
-// chip and have it focus/highlight the originating text… should be hover
-// sensitive as well") ──────────────────────────────────────────────────────
-// Hover: 'youcoded:ref-hover' with the ref (or null on leave) — an open viewer
-// of that file tints the source text while the pointer is on the chip.
-// Click: 'youcoded:jump-to-ref' — an open viewer of that file scrolls to the
-// text and flashes it, and marks the event handled. When no viewer answered,
-// the caller's `openFile` opens the file and the jump waits as `pendingJump`
-// until that viewer mounts and its content has loaded (useRefSourceHighlight).
+// ── Chip ↔ source text ──
+// Hover sends 'youcoded:ref-hover'; click sends 'youcoded:jump-to-ref', which an open viewer
+// marks handled. Otherwise `openFile` opens the file and the jump waits as `pendingJump`.
 
 /** Hovering a chip (null when the pointer leaves it). */
 export function dispatchRefHover(ref: ComposeRef | null): void {
@@ -445,24 +302,11 @@ export function truncateQuote(quote: string, max = 28): string {
   return oneLine.length > max ? `${oneLine.slice(0, max - 1).trimEnd()}…` : oneLine;
 }
 
-// ── Draft tokens: what the COMPOSER holds while you type ─────────────────
-//
-// WHY a second, display-sized form (Destin, 2026-09-24: "if I ask about text
-// my cursor ends up in the completely wrong position. I can't really tell
-// where I'm typing in relation to the chip"): the textarea used to hold the
-// full encoded marker (the URL-encoded JSON above, often 150+ invisible
-// characters) while the mirror layer drew a short pill in its place — so the
-// textarea's caret was measured against text the user could not see, and
-// drifted far to the right of the pill. A draft token holds EXACTLY the
-// characters the mirror draws: "⦃" + a zero-width key + the label + "⦄". The
-// mirror renders the same string (brackets and key transparent, the label on
-// a chip fill), so both layers lay out identically and the caret always sits
-// where it looks like it does. The full marker is only produced on send
-// (expandDraftTokens), which is what the sent bubble and transcript keep.
-//
-// The key is the ref's slot in a module-level registry, written in binary
-// with two zero-width characters and ended by a word joiner. Module-level so a
-// draft that survives a session switch or remount still resolves.
+// ── Draft tokens: what the composer holds while you type ──
+// The textarea must hold EXACTLY the characters the mirror draws, or its caret drifts from
+// what you see. So a draft token is "⦃" + zero-width key + label + "⦄"; the full marker is made
+// only on send (expandDraftTokens). The key registry is module-level, so a draft survives a
+// session switch or remount.
 const ZW0 = '​';
 const ZW1 = '‌';
 const ZW_END = '⁠';
@@ -509,9 +353,7 @@ export function draftTokenRanges(text: string): Array<{ start: number; end: numb
   return [...text.matchAll(DRAFT_RE)].map((m) => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
 }
 
-/** Turns draft tokens into the full markers the sent bubble decodes. A token
- *  whose ref is unknown (e.g. pasted from another app run) degrades to its
- *  label as plain text rather than sending invisible characters. */
+/** Draft tokens → full markers. An unknown ref degrades to its label, not invisible characters. */
 export function expandDraftTokens(text: string): string {
   return text.replace(DRAFT_RE, (_m, key: string, label: string) => {
     const ref = draftRegistry.get(key);
