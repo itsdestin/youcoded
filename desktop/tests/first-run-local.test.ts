@@ -126,9 +126,22 @@ describe('ensureSetupRunner', () => {
     expect(e.install).toHaveBeenCalledTimes(4);
   });
 
-  it('is not a failure when Settings is already installing it', async () => {
-    const e = engine(async () => { throw new Error('An engine install is already running.'); });
+  it('waits out an install started in Settings, then installs it itself if that one failed', async () => {
+    let calls = 0;
+    const e = engine(async () => {
+      if (++calls < 4) throw new Error('An engine install is already running.');
+      throw new Error('Download stalled');
+    });
     await ensureSetupRunner(e, 0);
+    expect(e.install).toHaveBeenCalledTimes(5);
+    expect(setupRunnerError()).toBe('Download stalled');
+  });
+
+  it('is not a failure when the install started in Settings succeeds', async () => {
+    let installed = false;
+    const e = { installed: () => installed, install: vi.fn(async () => { installed = true; throw new Error('An engine install is already running.'); }) };
+    await ensureSetupRunner(e, 0);
+    expect(e.install).toHaveBeenCalledTimes(1);
     expect(setupRunnerError()).toBeNull();
   });
 });

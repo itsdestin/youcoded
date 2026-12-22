@@ -153,6 +153,49 @@ describe('a direct API key is checked before it is saved', () => {
   });
 });
 
+describe('a slow check does not undo a later choice', () => {
+  it('Cancel during the internet check after a failed install leaves no failure card', async () => {
+    const fr = await atSignIn();
+    m.detectClaude.mockResolvedValue({ installed: false });
+    m.installClaude.mockResolvedValue({ success: false, error: 'Download stalled' });
+    let online!: (v: boolean) => void;
+    let asked = 0;
+    fr.checkInternet = () => (++asked === 1 ? Promise.resolve(true) : new Promise((r) => { online = r; }));
+    const run = fr.handleOAuthLogin();
+    await vi.waitFor(() => expect(asked).toBe(2));
+    await fr.cancelAuth();
+    online(true);
+    await run;
+    expect(fr.getState().lastError).toBeUndefined();
+    expect(row(fr, 'claude').status).not.toBe('failed');
+  });
+
+  it('a key submitted again after Back keeps the provider it is using', async () => {
+    const rows: { id: string; type: string }[] = [];
+    const answers: ((v: any) => void)[] = [];
+    const p = {
+      list: vi.fn(async () => [...rows]),
+      upsert: vi.fn(async (v: any) => { rows.push({ id: 'new-id', type: v.type }); return 'new-id'; }),
+      setKey: vi.fn(async (id: string) => { if (!rows.some((r) => r.id === id)) throw new Error('no such provider'); }),
+      remove: vi.fn(async (id: string) => { rows.splice(rows.findIndex((r) => r.id === id), 1); }),
+      testConnection: vi.fn(() => new Promise((r) => { answers.push(r); })),
+    };
+    const fr = await atSignIn();
+    const first = fr.handleNativeApiKey('sk-ant-x', 'anthropic', { providers: p } as any);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await fr.cancelAuth();
+    const second = fr.handleNativeApiKey('sk-ant-x', 'anthropic', { providers: p } as any);
+    await new Promise((r) => setTimeout(r, 0));
+    answers[0]({ ok: true, message: '', verdict: 'verified' });
+    await first;
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]({ ok: true, message: '', verdict: 'verified' });
+    await second;
+    expect(fr.getState().lastError).toBeUndefined();
+    expect(fr.getState().currentStep).toBe('COMPLETE');
+  });
+});
+
 describe('the stopped card says what is wrong', () => {
   it('no internet when an install fails offline', async () => {
     m.detectGit.mockResolvedValue({ installed: false });
@@ -164,6 +207,14 @@ describe('the stopped card says what is wrong', () => {
     fr.checkInternet = async () => true;
     await fr.retry();
     expect(stoppedSentence(fr.getState())).toBe("Git couldn't be installed.");
+  });
+
+  it('a disk that fills during a download asks for space', async () => {
+    m.detectGit.mockResolvedValue({ installed: false });
+    m.installGit.mockResolvedValue({ success: false, error: 'ENOSPC: no space left on device, write' });
+    const fr = new FirstRunManager();
+    await fr.run();
+    expect(stoppedSentence(fr.getState())).toBe('Not enough free space. Free up about 500 MB, then try again.');
   });
 
   it('a full disk asks for space', async () => {

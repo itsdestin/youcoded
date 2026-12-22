@@ -62,15 +62,19 @@ export function ensureSetupRunner(engine: { installed(): boolean; install(): Pro
   if (engine.installed()) return Promise.resolve();
   runnerRun ??= (async () => {
     runnerError = null;
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    for (let attempt = 1; attempt <= 2 && !engine.installed();) {
       try { await engine.install(); return; }
       catch (e) {
         const message = e instanceof Error ? e.message : String(e);
-        log('WARN', 'first-run', 'Model runner install failed', { attempt, error: message });
-        // Someone pressed Install in Settings: that run owns it, so it is no failure of this one.
-        if (/already running/i.test(message)) return;
-        if (attempt === 2) runnerError = message;
-        else await new Promise((r) => setTimeout(r, retryDelayMs));
+        // Someone pressed Install in Settings. Wait it out without using up a try: if theirs fails,
+        // ours still runs, so the band never sits on "Finishing" with nothing installing.
+        if (!/already running/i.test(message)) {
+          log('WARN', 'first-run', 'Model runner install failed', { attempt, error: message });
+          if (attempt === 2) runnerError = message;
+          attempt++;
+          if (attempt > 2) break;
+        }
+        await new Promise((r) => setTimeout(r, retryDelayMs));
       }
     }
   })().finally(() => { runnerRun = null; });

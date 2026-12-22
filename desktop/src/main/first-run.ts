@@ -174,6 +174,8 @@ export class FirstRunManager extends EventEmitter {
   private stopOAuth: (() => void) | null = null;
   /** The way in last pressed that can leave a failed row, for Try again. */
   private lastWay: (() => Promise<unknown>) | null = null;
+  /** The newest key check: the next one waits, so a superseded one cannot remove its provider. */
+  private keyCheck: Promise<void> = Promise.resolve();
   /** Test hook: the app's own online check. */
   checkInternet: () => Promise<boolean> = checkInternet;
 
@@ -397,7 +399,7 @@ export class FirstRunManager extends EventEmitter {
         });
         this.updateState({
           lastError: `Failed to install ${label}: ${result.error}`,
-          stopReason: await this.offlineReason(),
+          stopReason: await this.stopReasonFor(result.error),
         });
         log('ERROR', 'first-run', `${label} installation failed`, {
           error: result.error,
@@ -441,11 +443,13 @@ export class FirstRunManager extends EventEmitter {
       this.updateState({ statusMessage: 'Installing Node.js...' });
       const nodeResult = await ensureNode();
       if (!nodeResult.success) {
+        // Asked before the round check: a Cancel during this internet check must win.
+        const stopReason = await this.stopReasonFor(nodeResult.error);
         if (round !== this.authRound) return this.abandonInstall(); // cancelled: no card for it
         this.updatePrereq('node', { status: 'failed', error: nodeResult.error });
         this.updatePrereq('claude', { status: 'skipped' });
         this.updatePrereq('auth', { status: 'waiting' });
-        this.updateState({ authMode: 'none', lastError: `Failed to install Node.js, which Claude Code needs: ${nodeResult.error}`, stopReason: await this.offlineReason() });
+        this.updateState({ authMode: 'none', lastError: `Failed to install Node.js, which Claude Code needs: ${nodeResult.error}`, stopReason });
         log('ERROR', 'first-run', 'Node.js install failed', { error: nodeResult.error });
         return { url: null };
       }
@@ -466,10 +470,11 @@ export class FirstRunManager extends EventEmitter {
       let installed: Awaited<ReturnType<typeof installClaude>>;
       try { installed = await installClaude(); } finally { stopProgress(); this.state.claudeInstall = undefined; }
       if (!installed.success) {
+        const stopReason = await this.stopReasonFor(installed.error);
         if (round !== this.authRound) return this.abandonInstall();
         this.updatePrereq('claude', { status: 'failed', error: installed.error });
         this.updatePrereq('auth', { status: 'waiting' });
-        this.updateState({ authMode: 'none', lastError: `Failed to install Claude Code: ${installed.error}`, stopReason: await this.offlineReason() });
+        this.updateState({ authMode: 'none', lastError: `Failed to install Claude Code: ${installed.error}`, stopReason });
         log('ERROR', 'first-run', 'Claude Code install failed', { error: installed.error });
         return { url: null };
       }
@@ -537,6 +542,13 @@ export class FirstRunManager extends EventEmitter {
   }
 
 
+  /** The plain reason behind a failed install, when there is one. */
+  private async stopReasonFor(error: string | undefined): Promise<'offline' | 'disk' | undefined> {
+    // A disk can fill during the download, after the free-space check before setup passed.
+    if (/ENOSPC|no space left|not enough space/i.test(error ?? '')) return 'disk';
+    return this.offlineReason();
+  }
+
   private async offlineReason(): Promise<'offline' | undefined> {
     // benign: a check that cannot say counts as online, so the card keeps naming the failed install
     return (await this.checkInternet().catch(() => true)) ? undefined : 'offline';
@@ -590,6 +602,19 @@ export class FirstRunManager extends EventEmitter {
     const round = ++this.authRound;
     this.startWay();
     this.updateState({ authMode: 'apikey', lastError: undefined });
+    const before = this.keyCheck;
+    let done!: () => void;
+    this.keyCheck = new Promise<void>((resolve) => { done = resolve; });
+    await before;
+    try {
+      await this.checkAndSaveKey(round, key, service, deps);
+    } finally {
+      done();
+    }
+  }
+
+  private async checkAndSaveKey(round: number, key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
+    if (round !== this.authRound) return; // Back was pressed while an earlier check finished
     this.noteSetupChoice('key');
     if (service !== 'openrouter' && !isDirectProvider(service)) {
       this.updateState({ lastError: 'That kind of key is not supported here.' });
