@@ -1,5 +1,4 @@
-// The tools offered to the model: the preset's own, plus Skill, Task, browser and MCP ones matched to the current
-// profile.
+// The tools offered to the model: the preset's plus Skill, Task, browser and MCP ones for the profile.
 import { ai } from './ai-sdk';
 import { log } from '../logger';
 import type { CapabilityProfile } from './capability-profile';
@@ -18,26 +17,26 @@ import { requestFixedTokens, APPROX_CHARS_PER_TOKEN } from './message-size';
 
 export class SessionTools {
   readonly byName: Map<string, NativeTool>;
-  // Servers the LAST build() left off for budget.
+  // Servers the last build() left off for budget.
   dropped: string[] = [];
-  // Only tools attached from MCP are removed by a re-sync, not ones merely named "mcp__*".
+  // Re-sync removes only these, not anything named "mcp__*".
   private mcpToolNames = new Set<string>();
-  /** What the last MCP sync was computed against (dirty check). */
+  // What the last MCP sync was computed against.
   private mcpSyncedFor: { budget: number; servers: ReadyServer[] | undefined } | undefined;
   private sizing: Record<string, { description?: string; inputSchema?: unknown }> | null = null;
 
-  /** `opts` is the session's own object (setMcpServers replaces a field on it); `profile` is read live. */
+  // `opts` is the session's own object (setMcpServers replaces a field); `profile` is read live.
   constructor(private opts: HarnessSessionOpts, private profile: () => CapabilityProfile) {
     this.byName = new Map((opts.tools ?? []).map((t) => [t.name, t]));
   }
 
-  /** The MCP server list changed: sync it again on the next build. */
+  // Re-sync on next build.
   mcpChanged(): void { this.mcpSyncedFor = undefined; }
 
-  /** The model changed: the last build's schemas no longer size a request. */
+  // Model changed: last build's schemas no longer size a request.
   forgetSizing(): void { this.sizing = null; }
 
-  /** The skills the session is told about, also what the context panel lists. */
+  // Also what the context panel lists.
   scopedSkills(): SkillCatalog {
     const catalog = this.opts.skillCatalog ?? createSkillCatalog();
     const allow = this.opts.harness.skills;
@@ -46,8 +45,7 @@ export class SessionTools {
       : catalog;
   }
 
-  /** The Skill tool follows the current profile, re-checked per build because a model switch changes it. Its listing
-   *  costs prompt space on every turn. */
+  // Re-checked per build (model switch); its listing costs prompt space every turn.
   private syncSkillTool(): void {
     const wanted = this.profile().exposeSkillCatalog;
     if (!wanted) { this.byName.delete('Skill'); return; }
@@ -61,22 +59,20 @@ export class SessionTools {
     this.byName.set('Skill', createSkillTool(scoped, this.profile().injectionBudgetTokens * 4));
   }
 
-  /** Task and ModelSearch need profile.canDelegate and a non-helper session (no depth 2); re-checked per build. */
+  // Needs canDelegate and a non-helper session (no depth 2); re-checked per build.
   private syncTaskTool(): void {
     const wanted = this.profile().canDelegate && !this.opts.isSpecialistChild;
     if (!wanted) { this.byName.delete('Task'); this.byName.delete('ModelSearch'); return; }
-    // Rebuilt every turn so new specialist files show up. The live roster can change mid-turn; a removed id is refused
-    // by task.ts.
+    // Rebuilt each turn for new specialist files; task.ts refuses a removed id.
     this.byName.set('Task', createTaskTool(this.opts.specialistRoster ?? BUILTIN_ROSTER, this.opts.cwd));
     if (!this.byName.has('ModelSearch')) this.byName.set('ModelSearch', ModelSearchTool);
   }
 
-  /** Whole servers in registry order, stopping at the first over budget. Rebuilt only when budget or the server array
-   *  changes. */
+  // Whole servers in registry order, stopping at the first over budget.
   private syncMcpTools(): void {
     const rawServers = this.opts.mcpServers;
     const budget = this.profile().mcpToolBudgetTokens;
-    // Compare rawServers: a fresh `[]` default would never equal itself.
+    // Compare rawServers: a fresh `[]` default never equals itself.
     if (this.mcpSyncedFor && this.mcpSyncedFor.budget === budget && this.mcpSyncedFor.servers === rawServers) return;
     this.mcpSyncedFor = { budget, servers: rawServers };
 
@@ -90,7 +86,7 @@ export class SessionTools {
       const tools = mcpToolsFor(server);
       const cost = estimateToolSchemaTokens(tools);
       if (spent + cost > this.profile().mcpToolBudgetTokens) {
-        // The whole tail is dropped, so list all of it.
+        // The whole tail is dropped, so list it all.
         this.dropped = servers.slice(i).map((s) => s.id);
         log('WARN', 'HarnessSession', 'MCP server(s) dropped from this session — over the tool budget', {
           sessionId: this.opts.sessionId, droppedServerIds: this.dropped, mcpToolBudgetTokens: this.profile().mcpToolBudgetTokens,
@@ -102,9 +98,9 @@ export class SessionTools {
     }
   }
 
-  /** No `execute`: the SDK only reports tool calls, and we own the loop. */
+  // No `execute`: we own the loop.
   build(): Record<string, any> {
-    // A tool-less model gets no schema, or it emits broken calls.
+    // A tool-less model emits broken calls if given schemas.
     if (!this.profile().supportsTools) { this.dropped = []; this.sizing = {}; return {}; }
     this.syncSkillTool();
     this.syncTaskTool();
@@ -112,13 +108,13 @@ export class SessionTools {
     syncBrowserTools(this.byName, !!this.opts.toolServices?.browser && fullSession);
     syncMediaTools(this.byName, !!this.opts.toolServices?.media && fullSession);
     this.syncMcpTools();
-    // Small models get shorter wording, same tools.
+    // Small models get shorter wording.
     const simplified = this.profile().maxToolPresentation === 'simplified';
     const out: Record<string, any> = {};
     for (const t of this.byName.values()) {
       const schema = t.rawInputSchema ? ai().jsonSchema(t.rawInputSchema as any) : ai().zodSchema(t.inputSchema);
       const full = t.descriptionFor?.({ supportsVision: this.profile().supportsVision }) ?? t.description;
-      // Keep the vision wording in the short form too, or a small vision model never learns Read handles images.
+      // Short form keeps vision wording, or a small vision model never learns Read handles images.
       const shortDesc = t.shortDescriptionFor?.({ supportsVision: this.profile().supportsVision }) ?? t.shortDescription ?? full;
       out[t.name] = ai().tool({ description: simplified ? shortDesc : full, inputSchema: schema });
     }
@@ -126,8 +122,7 @@ export class SessionTools {
     return out;
   }
 
-  /** Chars/4 estimate of system prompt and tool schemas, used when the provider reports no usage. Schemas ride every
-   *  request. */
+  // Chars/4 estimate used when the provider reports no usage; schemas ride every request.
   fixedCost(systemText: string): number {
     return this.sizing
       ? requestFixedTokens(systemText, this.sizing)
@@ -135,7 +130,7 @@ export class SessionTools {
         + (this.profile().supportsTools ? estimateToolSchemaTokens([...this.byName.values()]) : 0);
   }
 
-  /** What a request's sizing depends on, so a measured reading is never reused under different tools. */
+  // So a measured reading is never reused under different tools.
   signature(): unknown {
     return this.sizing ? Object.entries(this.sizing).map(([name, t]) =>
       [name, t.description, (t.inputSchema as { jsonSchema?: unknown })?.jsonSchema ?? t.inputSchema])
