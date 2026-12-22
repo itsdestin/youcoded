@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import { z } from 'zod';
 import { structuredPatch } from 'diff';
 import { defineTool } from './registry';
+import { log } from '../../logger';
 import { canonicalize, resolveP } from './guards';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
@@ -50,6 +51,13 @@ export function preserveFormat(original: string, edited: string): string {
   if (crlf) out = out.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
   if (hasBom && out.charCodeAt(0) !== 0xfeff) out = '﻿' + out;
   return out;
+}
+
+/** Keeps what is about to be replaced, so the person can put it back. A failure never stops the write. */
+export async function keepBefore(ctx: ToolContext, abs: string, before: Buffer, after: string): Promise<void> {
+  if (!ctx.services?.fileVersions || before.equals(Buffer.from(after, 'utf8'))) return;
+  await ctx.services.fileVersions.keep(abs, before, ctx.sessionId)
+    .catch((e) => log('WARN', 'FileVersions', 'keeping a copy failed', { error: String(e) }));
 }
 
 // ── Normalised fallback for "old_string not found" ────────────────────────
@@ -214,6 +222,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
         };
       }
       const final = preserveFormat(original, edited);
+      await keepBefore(ctx, abs, originalBuf, final);
       await fs.promises.writeFile(abs, final);
       ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
       return { text: `Edited ${args.file_path}. ${NORMALISED_MATCH_NOTE}`, structuredPatch: hunks };
@@ -239,6 +248,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
       };
     }
     const final = preserveFormat(original, edited);
+    await keepBefore(ctx, abs, originalBuf, final);
     await fs.promises.writeFile(abs, final);
     ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
     return { text: `Edited ${args.file_path}.`, structuredPatch: hunks };

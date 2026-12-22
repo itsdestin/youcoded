@@ -1,6 +1,7 @@
 // Request/response rows of the artifacts:*, project:*, git:*, chatsearch:*, pages:*, fs:read-head and file:upload channels.
 // ChannelTypes extends this. Push channels are not rows: they have no request.
 // Answers are derived from the handler functions so they cannot drift; those are TYPE imports only (shared/ never loads main/).
+import type { FileRestoreResult, FileVersionList } from './artifacts/file-versions-types';
 import type * as ReadService from '../main/artifacts/read-service';
 import type * as ProjectRead from '../main/project-read-service';
 import type * as GitService from '../main/git/git-service';
@@ -53,6 +54,8 @@ export interface FilesChannelTypes {
   'artifacts:append-version': { request: { projectRoot: string; sessionId: string; args: AppendVersionArgs }; response: { ok: boolean; project: Awaited<ReturnType<typeof ensureProjectCoalesced>>['project'] } | { ok: false; error: 'not-a-file' } };
   'artifacts:rename': { request: { projectRoot: string; artifactId: string; newName: string }; response: Answer<typeof renameArtifact> };
   'artifacts:remove-record': { request: { projectRoot: string; artifactId: string }; response: Answer<typeof removeArtifactRecord> };
+  'artifacts:versions': { request: { projectRoot: string; artifactId: string }; response: FileVersionList };
+  'artifacts:restore-version': { request: { projectRoot: string; artifactId: string; versionId: string; confirmed?: boolean }; response: FileRestoreResult };
   'artifacts:save': {
     request: { projectRoot: string; projectId: string; projectName: string; artifactId: string; content: string; sessionId: string; baseMtimeMs?: number; confirmed?: boolean };
     response: { ok: true; mtimeMs?: number } | Exclude<Answer<typeof authorizeArtifactWrite>, { ok: true }> | { ok: false; error: string };

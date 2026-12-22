@@ -375,6 +375,14 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/files/open/a-launch-brief#git-review', 'pane', 'viewer'), mark: 'chat/files',
     open: ['Review changes', '▸ a1b2c3d chat: cache the per-session selector…', { do: 'hover', target: { role: 'button', labelStarts: '▸ a1b2c3d chat: cache the per-session selector' } }] },
   { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'] },
+  // Earlier versions of a file the assistant changed (use-file-versions-screen.ts).
+  chat('chat/files/versions', 'dialog', 'viewer'),
+  { ...chat('chat/files/versions#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
+  { ...chat('chat/files/versions#none', 'dialog', 'viewer'), params: { versions: 'none' } },
+  { ...chat('chat/files/versions#missing', 'dialog', 'viewer'), params: { versions: 'missing' } },
+  { ...chat('chat/files/versions#restore-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.restoreVersion' }, open: ['Restore'] },
+  { ...chat('chat/files/versions#load-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.versions' } },
+  { ...chat('chat/files/versions#phone-remote', 'dialog', 'narrow'), params: { connection: 'remote' }, viewport: { width: 390, height: 844 } },
   chat('chat/files/open/a-q3-sales-comments', 'pane', 'viewer'),
   // Exercises the real Add comment action, not a seeded draft.
   { ...chat('chat/files/open/a-q3-sales-comments#new-comment', 'pane', 'viewer'),

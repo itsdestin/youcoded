@@ -30,6 +30,7 @@ import { createSkillCatalog } from './harness/skills/skill-catalog';
 import { sessionDiscovery } from './session-discovery';
 import { startAdminPassword } from './harness/admin-password-startup';
 import { AcceptedHistoryStore } from './harness/accepted-history-store';
+import { installFileVersions } from './artifacts/file-versions';
 import { ImagePreparer } from './harness/image-prepare';
 import { IMAGE_CACHE_DIR_NAME } from './harness/image-support';
 import { createResizeService } from './image-resize-service';
@@ -260,6 +261,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const reasoningFactsFor = async (binding: ModelBinding): Promise<ReasoningFacts | null> => {
     try { return await modelCatalog.reasoningFactsFor(binding, await providerRegistry.list(), { cacheOnly: true }); } catch { return null; }
   };
+  const fileVersions = installFileVersions(userDataDir);
   const nativeHost = new NativeSessionHost(
     new SessionStore(nativeHome),
     // Pass the per-turn opts (e.g. serialToolCalls for small local models) straight through.
@@ -316,6 +318,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // Services handed to every native tool's ToolContext.
     {
       search: searchService,
+      // Keeps what Write and Edit replace; a helper's change is listed under the chat that hired it.
+      fileVersions: { keep: (p, before, sessionId) => fileVersions.keep(p, before, nativeHost.rootChatOf(sessionId)) },
       // Its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
       // Its presence attaches make_picture (syncMediaTools); registerIpcHandlers installs the real runner

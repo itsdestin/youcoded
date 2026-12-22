@@ -8,6 +8,7 @@ import { MenuIcon } from '../context-menu/menu-icons';
 import { isWorkbenchDocument } from '../../workbench-mode';
 import type { DocumentTab } from '../ui';
 import type { OfficeBridge, OfficeFile, OfficeKind, OfficeStatus, OfficeVersion } from '../../../shared/office-types';
+import { formatVersionTime } from '../../utils/format-time';
 import { HistoryGlyph, HomeGlyph, KIND_LABEL, OfficeKindGlyph } from './office-icons';
 import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
 import { officeFileFor } from './office-files';
@@ -472,7 +473,7 @@ function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; sho
           {versions.map((v) => (
             <div key={v.id} className="flex items-center gap-3 h-11 px-2 rounded-md hover:bg-inset">
               <div className="min-w-0 flex-1">
-                <div className="text-sm text-fg">{when(v.at)}</div>
+                <div className="text-sm text-fg">{formatVersionTime(v.at)}</div>
                 <div className="text-2xs text-fg-muted">{REASON[v.reason]}</div>
               </div>
               <Button variant="secondary" size="sm" onClick={() => void restore(v)} disabled={restoring !== null}>
@@ -499,15 +500,4 @@ function relative(iso: string): string {
   const d = Math.floor(h / 24);
   if (d < 30) return `${d} d ago`;
   return new Date(iso).toLocaleDateString();
-}
-
-/** "Today, 2:14 PM" / "Yesterday, 9:03 AM" / "12 Sep, 4:40 PM". */
-function when(iso: string): string {
-  const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const today = new Date();
-  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return `Today, ${time}`;
-  if (d.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
-  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
 }

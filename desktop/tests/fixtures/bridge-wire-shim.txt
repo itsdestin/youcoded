@@ -116,6 +116,9 @@ artifacts.rename#2 | artifacts:rename {"projectRoot":{"sessionId":"s","id":"i","
 artifacts.resolvePath#0 | artifacts:resolve-path {} wait 30000 | = | = | reject unsupported
 artifacts.resolvePath#1 | artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} wait 30000 | = | = | reject unsupported
 artifacts.resolvePath#2 | artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} wait 30000 | = | = | reject unsupported
+artifacts.restoreVersion#0 | artifacts:restore-version {} wait 30000 | = | = | reject unsupported
+artifacts.restoreVersion#1 | artifacts:restore-version {"projectRoot":"s0","artifactId":"s1","versionId":"s2","confirmed":"s3"} wait 30000 | = | = | reject unsupported
+artifacts.restoreVersion#2 | artifacts:restore-version {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"versionId":3,"confirmed":true} wait 30000 | = | = | reject unsupported
 artifacts.save#0 | artifacts:save {} wait 30000 | = | = | reject unsupported
 artifacts.save#1 | artifacts:save {"projectRoot":"s0","projectId":"s1","projectName":"s2","artifactId":"s3"} wait 30000 | = | = | reject unsupported
 artifacts.save#2 | artifacts:save {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectId":{"raw":true},"projectName":3,"artifactId":true} wait 30000 | = | = | reject unsupported
@@ -125,6 +128,9 @@ artifacts.searchContent#2 | artifacts:search-content {"projectRoot":{"sessionId"
 artifacts.unwatchProject#0 | artifacts:unwatch-project {} wait 30000 | = | = | reject unsupported
 artifacts.unwatchProject#1 | artifacts:unwatch-project {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
 artifacts.unwatchProject#2 | artifacts:unwatch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+artifacts.versions#0 | artifacts:versions {} wait 30000 | = | = | reject unsupported
+artifacts.versions#1 | artifacts:versions {"projectRoot":"s0","artifactId":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.versions#2 | artifacts:versions {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true}} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#0 | artifacts:watch-project {} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#1 | artifacts:watch-project {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#2 | artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
