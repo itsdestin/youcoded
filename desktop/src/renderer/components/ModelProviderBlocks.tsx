@@ -14,7 +14,7 @@ import BrailleSpinner from './BrailleSpinner';
 import { PlanWindows, type PlanUsage } from './plan-windows';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 import { getCapabilities } from '../platform';
-import { startSignIn, cancelSignIn, resetSignIn, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
+import { startSignIn, cancelSignIn, markSignedIn, resetSignIn, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 
@@ -552,8 +552,9 @@ function openRouterSignInApi(): {
 
 export function OpenRouterBlock() {
   useScreenOpen('settings/assistant/cloud/openrouter', () => {}); // photo-only build: the card is on the Cloud page already
-  // Builtin provider id 'openrouter'. undefined = loading, null = not found.
+  // Builtin provider id 'openrouter'. undefined = not read yet, null = not found.
   const [openrouter, setOpenrouter] = useState<ProviderStatus | null | undefined>(undefined);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   // photo-only build: the paste-a-key modal.
   useScreenOpen('settings/assistant/cloud/openrouter/key', () => setConnectOpen(true));
@@ -570,8 +571,10 @@ export function OpenRouterBlock() {
     try {
       const list = await window.claude.providers.list() as ProviderStatus[];
       setOpenrouter(list.find((p) => p.id === 'openrouter' || p.type === 'openrouter') ?? null);
+      setLoadFailed(false);
     } catch {
-      setOpenrouter(null);
+      // Keep the last row. With none, say the read failed: "Not connected" would be a guess.
+      setLoadFailed(true);
     }
   }, []);
   // Opening the page checks the key (no credit spent), so no Test button is needed.
@@ -586,15 +589,20 @@ export function OpenRouterBlock() {
     })();
   }, [refresh]);
 
+  // The sign-in is the shared store's (one with the chat's card, so Cancel here ends it there too).
+  // Main's status is also read, for a round opened elsewhere and for why the last one failed.
+  const shared = useSignInPhase('openrouter');
   const readSignIn = useCallback(async () => {
     try { setSignIn(await openRouterSignInApi()!.status()); } catch { /* keep the last state */ }
   }, []);
-  useEffect(() => { if (signInSupported) void readSignIn(); }, [signInSupported, readSignIn]);
+  useEffect(() => { if (signInSupported) void readSignIn(); }, [signInSupported, readSignIn, shared.phase]);
+  const waiting = shared.phase === 'checking' || shared.phase === 'waiting' || signIn.state === 'waiting';
   // Poll while the browser is open; afterwards re-read the row and drop cached provider types.
   const wasWaiting = useRef(false);
   useEffect(() => {
-    if (signIn.state === 'waiting') {
+    if (waiting) {
       wasWaiting.current = true;
+      if (!signInSupported) return;
       const t = setInterval(() => { void readSignIn(); }, 1000);
       return () => clearInterval(t);
     }
@@ -604,38 +612,21 @@ export function OpenRouterBlock() {
       invalidateProviderTypeCache();
       recheckExpiredSignIns(); // the gear's dot rechecks once sign-in ends
     }
-  }, [signIn.state, readSignIn, refresh]);
+  }, [waiting, signInSupported, readSignIn, refresh]);
 
-  // Offline: say why instead of opening a tab that never loads.
-  const [offline, setOffline] = useState(false);
-  const startSignIn = async () => {
-    try {
-      const net = await window.claude?.network?.check?.();
-      if (net?.online === false) { setOffline(true); return; }
-    } catch { /* a failed check proves nothing — go on */ }
-    setOffline(false);
-    try {
-      await openRouterSignInApi()!.signIn();
-    } catch (e) {
-      setSignIn({ state: 'failed', message: e instanceof Error ? e.message : 'Could not open the sign-in page.' });
-      return;
-    }
-    await readSignIn();
-  };
+  const offline = shared.phase === 'offline';
+  const failure = shared.phase === 'failed' ? shared.message
+    : shared.phase !== 'signed-in' && signIn.state === 'failed' ? signIn.message : null;
+  const signInAgain = () => void startSignIn('openrouter');
   // "Try again" runs the page-open check.
   const retest = async () => {
     try { if (openrouter?.id) await window.claude.providers.test(openrouter.id); } catch { /* the verdict below says what happened */ }
     await refresh();
   };
-  const cancelSignIn = async () => {
-    try { await openRouterSignInApi()!.cancelSignIn(); } catch { /* the poll shows the truth */ }
-    await readSignIn();
-  };
 
   const connected = openrouter?.hasKey === true;
   const words = openRouterKeyWords(openrouter?.health);
-  const waiting = signIn.state === 'waiting';
-
+  const unread = loadFailed && openrouter === undefined;
 
   return (
     <>
@@ -669,17 +660,17 @@ export function OpenRouterBlock() {
               <BrailleSpinner size="sm" />
               Waiting for the browser…
             </span>
-          ) : openrouter === undefined ? 'Checking…'
+          ) : unread ? null : openrouter === undefined ? 'Checking…'
             // A key problem is said only in the notice below.
             : connected ? (words.broken || words.unchecked ? null : words.status) : 'Not connected'}
           // No account to visit with a refused key.
           account={connected && !waiting && !words.broken ? OPENROUTER_CREDITS_URL : undefined}
           detail={waiting ? null
-            : signIn.state === 'failed' && signIn.message ? { text: signIn.message, tone: 'bad' }
+            : failure ? { text: failure, tone: 'bad' }
             : null}
           // A broken key is a danger box with the way back in; an unchecked one a warning box.
           notice={offline && !waiting ? { tone: 'danger', text: 'No internet connection. Connect, then try again.',
-              actions: <Button size="sm" onClick={() => void startSignIn()}>Try again</Button> }
+              actions: <Button size="sm" onClick={signInAgain}>Try again</Button> }
             : waiting || !connected || !(words.broken || words.unchecked) || !words.detail ? null : {
             tone: words.broken ? 'danger' : 'warning',
             text: words.detail.text,
@@ -688,11 +679,11 @@ export function OpenRouterBlock() {
               openrouter?.connectedVia === 'key' ? (
                 <Button size="sm" onClick={() => setConnectOpen(true)}>API Key</Button>
               ) : openrouter?.connectedVia === 'browser' ? (
-                <Button size="sm" onClick={() => void startSignIn()}>Sign in with OpenRouter</Button>
+                <Button size="sm" onClick={signInAgain}>Sign in with OpenRouter</Button>
               ) : (
               <>
                 <Button variant="secondary" size="sm" onClick={() => setConnectOpen(true)}>API Key</Button>
-                <Button size="sm" onClick={() => void startSignIn()}>Sign in with OpenRouter</Button>
+                <Button size="sm" onClick={signInAgain}>Sign in with OpenRouter</Button>
               </>
               )
             ) : (
@@ -704,8 +695,8 @@ export function OpenRouterBlock() {
               </>
             ),
           }}
-          action={waiting ? (
-            <Button variant="secondary" size="sm" onClick={() => void cancelSignIn()}>
+          action={unread ? null : waiting ? (
+            <Button variant="secondary" size="sm" onClick={() => cancelSignIn('openrouter')}>
               Cancel
             </Button>
           ) : signInSupported && (!connected || words.broken) ? (
@@ -714,13 +705,13 @@ export function OpenRouterBlock() {
             connected && words.broken && openrouter?.connectedVia === 'key' ? (
               <Button size="sm" onClick={() => setConnectOpen(true)}>API Key</Button>
             ) : connected && words.broken && openrouter?.connectedVia === 'browser' ? (
-              <Button size="sm" onClick={() => void startSignIn()}>Sign in with OpenRouter</Button>
+              <Button size="sm" onClick={signInAgain}>Sign in with OpenRouter</Button>
             ) : (
             <>
               <Button variant="secondary" size="sm" onClick={() => setConnectOpen(true)}>
                 API Key
               </Button>
-              <Button size="sm" onClick={() => void startSignIn()}>
+              <Button size="sm" onClick={signInAgain}>
                 Sign in with OpenRouter
               </Button>
             </>
@@ -735,7 +726,9 @@ export function OpenRouterBlock() {
               Connect to OpenRouter
             </Button>
           )}
-        />
+        >
+          {unread && <ErrorState variant="inline" message="Couldn't load your OpenRouter connection." onRetry={() => void refresh()} />}
+        </ProviderRow>
       </div>
 
       {/* Direct keys and custom endpoints, as same-level cards with no heading. */}
@@ -783,6 +776,7 @@ function ConnectOpenRouterModal({
       await onSaved();
       recheckExpiredSignIns(); // a new key can clear the gear's red dot
       if (res?.ok) {
+        markSignedIn('openrouter');
         setNote({ tone: 'ok', text: res?.message ?? 'Connected.' });
         setKeyDraft('');
         setTimeout(onClose, 700); // brief success flash, then close

@@ -43,6 +43,11 @@ export function resetSignIn(provider: SignInProvider): void {
   if (p === 'signed-in' || p === 'failed' || p === 'offline') set(provider, IDLE);
 }
 
+/** The provider was fixed another way (a pasted key): the chat's card stops saying it is broken. */
+export function markSignedIn(provider: SignInProvider): void {
+  set(provider, { phase: 'signed-in' });
+}
+
 /** Sign in and report how it ended, joining one already open. */
 export async function signInAndWait(provider: SignInProvider): Promise<SignInPhase> {
   void startSignIn(provider);
@@ -119,6 +124,7 @@ async function readOutcome(provider: SignInProvider, api: any): Promise<'done' |
   }
   const s = await api.openrouter.status();
   if (s?.state === 'failed') return { failed: s.message ?? "OpenRouter didn't finish signing in." };
+  if (s?.cancelled) return { failed: 'The sign-in was cancelled.' };
   return s?.state === 'idle' ? 'done' : null;
 }
 
