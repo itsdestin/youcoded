@@ -54,7 +54,10 @@ export function OfficeSaveFailed({ path, message, frame, onCloseWithoutSaving, c
           </div>
         )}
       {confirming && visible && (
-        <CloseWithoutSavingConfirm
+        <ConfirmLoss
+          title="Close without saving?"
+          body="Your changes since the last save will be lost."
+          action="Close"
           onCancel={() => setConfirming(false)}
           onConfirm={() => { setConfirming(false); frame.current?.discard(); onCloseWithoutSaving(); }}
         />
@@ -63,22 +66,23 @@ export function OfficeSaveFailed({ path, message, frame, onCloseWithoutSaving, c
   );
 }
 
-function CloseWithoutSavingConfirm({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) {
+/** Asked before Office throws typing away. */
+export function ConfirmLoss({ title, body, action, onConfirm, onCancel }: { title: string; body: string; action: string; onConfirm: () => void; onCancel: () => void }) {
   // The app's confirm shell (<Dialog>: scrim, Esc = Cancel through the shared Esc stack).
   return (
     <Dialog
       open
       onClose={onCancel}
-      title="Close without saving?"
+      title={title}
       size="prompt"
       layer={3}
       destructive
-      noScreen="opens only after a real save has failed, which the photo build's fake host never produces"
+      noScreen="opens only after a real save failure or crash, which the photo build's fake host never produces"
     >
-      <p className="text-sm text-fg-2 pb-4">Your changes since the last save will be lost.</p>
+      <p className="text-sm text-fg-2 pb-4">{body}</p>
       <div className="flex gap-2 justify-end">
         <Button variant="secondary" onClick={onCancel}>Cancel</Button>
-        <Button variant="danger" onClick={onConfirm}>Close</Button>
+        <Button variant="danger" onClick={onConfirm}>{action}</Button>
       </div>
     </Dialog>
   );

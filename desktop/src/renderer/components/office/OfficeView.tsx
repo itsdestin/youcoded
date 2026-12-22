@@ -130,7 +130,8 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
             {/* Save As / Export: its own slot, so it never hides "Saving…". */}
             {/* Truncated (full text on hover) so a long name never squeezes the tabs. */}
             {/* Edits kept for a file that changed since: the person chooses. */}
-            <OfficeRecoverOffer path={front.file.path} frame={frontFrame} className="max-w-xl" />
+            {/* Keyed: a confirm opened for one document must not carry to the next tab. */}
+            <OfficeRecoverOffer key={front.file.path} path={front.file.path} frame={frontFrame} visible={visible} className="max-w-xl" />
             {saveState.phase !== 'failed' && saveState.note && <Tooltip text={saveState.note}>
               <span className="text-2xs text-fg-muted truncate max-w-xs" role="status">{saveState.note}</span>
             </Tooltip>}
