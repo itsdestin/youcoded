@@ -7,7 +7,7 @@ import { Button, ErrorState, Pill } from '../ui';
 import BrailleSpinner from '../BrailleSpinner';
 import { CheckIcon, FailIcon, StoppedIcon } from '../Icons';
 import { useElapsed } from './ToolBody';
-import { friendlyToolDisplay } from '../ToolCard';
+import { friendlyToolDisplay } from '../tool-card/tool-display';
 import type { ShownHelper, ShownStep, StepState } from '../../../shared/workflow-plan';
 import type { ToolCallState } from '../../../shared/types';
 import type { WorkflowStopResult } from '../../../shared/workflow-stop-driver';

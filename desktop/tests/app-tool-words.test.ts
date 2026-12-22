@@ -2,7 +2,7 @@
 // Plain words on the cards of YouCoded's own tools (document comments, Pages, the Browser) in every chat type, and no card or group
 // headline claiming a file was created or changed when the step was refused or failed.
 import { describe, expect, it } from 'vitest';
-import { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
 import type { ToolCallState } from '../src/shared/types';
 

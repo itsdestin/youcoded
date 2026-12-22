@@ -4,7 +4,8 @@ import type { AttentionState } from '../state/chat-types';
 import BrailleSpinner from './BrailleSpinner';
 import { Button } from './ui';
 import { isAgyLimitMessage } from '../../shared/agy-usage';
-import { isChatGptAppLimitMessage, isChatGptLimitMessage } from '../../shared/chatgpt-types';
+import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL, isChatGptAppLimitMessage, isChatGptLimitMessage } from '../../shared/chatgpt-types';
+import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { FoldRow } from './ui/FoldRow';
 import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-copy';
@@ -45,15 +46,9 @@ interface Props {
   /** Plan-limit card (Sign in with ChatGPT; review round 2, P-9): the Switch
    *  Providers button opens the model picker for THIS conversation. */
   onSwitchProviders?: () => void;
-  /** Plan-limit card: opens OpenAI's upgrade page (chatgpt.com/explore/pro) so
-   *  the user can raise the exhausted window, side by side with switching
-   *  providers. Shown only for a plan-limit error, like Switch providers. */
-  onUpgradePlan?: () => void;
-  /** Official-route limit card: opens ChatGPT's usage page, where the user sees
-   *  what is left and can raise YouCoded's share of the plan. */
-  onManageUsage?: () => void;
-  /** OpenRouter "not enough credit" card: opens OpenRouter's add-credit page. */
-  onAddCredit?: () => void;
+  /** The full app's cards also link to the account pages (upgrade plan, ChatGPT usage, OpenRouter
+   *  credit); the buddy's small window leaves it off. */
+  accountLinks?: boolean;
   /** What KIND of failure the native error was (provider-failure.ts). With it the
    *  card says one plain sentence and offers that kind's way forward
    *  (error-card-copy.ts); without it (an older host) it renders as before. */
@@ -89,6 +84,8 @@ const OPEN_SETTINGS_CODES = new Set([
 function isProviderConfigError(message: string | null | undefined): boolean {
   return !!message && /Settings → (Providers|Model Providers)|Assistant settings → Cloud providers/.test(message);
 }
+
+const openPage = (url: string) => () => { void window.claude.shell.openExternal(url); };
 
 const COPY: Record<Props['state'], string> = {
   'stuck': 'Still waiting on your assistant — check Terminal view if this persists.',
@@ -126,7 +123,7 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onSummarise, provider }: Props) {
+export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, provider }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
   // — see that field's own comment for why the elapsed number is only
@@ -202,7 +199,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
     && (errorCode ? OPEN_SETTINGS_CODES.has(errorCode) : isProviderConfigError(errorMessage));
   // Not enough OpenRouter credit for THIS request: the fix is on OpenRouter's
   // site, not in Settings — so this card's one action is Add credit.
-  const showAddCredit = state === 'error' && errorCode === 'openrouter-credit-short' && !!onAddCredit;
+  const showAddCredit = state === 'error' && errorCode === 'openrouter-credit-short' && !!accountLinks;
   // A used-up ChatGPT plan window is not a failure to retry — the message
   // already names when it resets — so Try again is withheld and the one useful
   // action is offered instead: carry on with another connected provider.
@@ -214,8 +211,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // Antigravity's used-up plan: same card, minus the plan links (we know of no upgrade page to send anyone to).
   const planLimit = codexLimit || appLimit || (state === 'error' && isAgyLimitMessage(errorMessage));
   const showSwitch = planLimit && !!onSwitchProviders;
-  const showUpgrade = codexLimit && !!onUpgradePlan;
-  const showManageUsage = appLimit && !!onManageUsage;
+  const showUpgrade = codexLimit && !!accountLinks;
+  const showManageUsage = appLimit && !!accountLinks;
 
   return (
     // in-view: opts the bubble into wallpaper-driven bubble glassmorphism
@@ -257,13 +254,13 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
           // Upgrade path for the exhausted plan: OpenAI's own upgrade page
           // (the URL the Codex CLI's limit error names). Destin's requested
           // label AND style: transparent (secondary), left of Switch providers.
-          <Button size="sm" variant="secondary" onClick={onUpgradePlan} className="ml-auto shrink-0">
+          <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_UPGRADE_URL)} className="ml-auto shrink-0">
             Upgrade plan
           </Button>
         )}
         {showManageUsage && (
           // Same place and style as Upgrade plan on the other route's card.
-          <Button size="sm" variant="secondary" onClick={onManageUsage} className="ml-auto shrink-0">
+          <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_MANAGE_USAGE_LINK)} className="ml-auto shrink-0">
             Manage usage
           </Button>
         )}
@@ -277,7 +274,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
           </Button>
         )}
         {showAddCredit && (
-          <Button size="sm" onClick={onAddCredit} className="ml-auto shrink-0">
+          <Button size="sm" onClick={openPage(OPENROUTER_CREDITS_URL)} className="ml-auto shrink-0">
             Add credit
           </Button>
         )}
@@ -316,12 +313,12 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
 }) {
   const billing = billingUrl(providerType);
   // The card opens its own bug report, carrying the provider's exact words (as
-  // EngineCard does) — so App, held at its line budget, wires nothing new.
+  // EngineCard does), so App wires nothing.
   const [reporting, setReporting] = React.useState(false);
   const press: Partial<Record<ErrorCardAction, (() => void) | undefined>> = {
     'try-again': handlers.onRetry, 'open-settings': handlers.onOpenProviderSettings, 'switch-model': handlers.onSwitchProviders,
     'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true),
-    'billing': billing ? () => { void window.claude.shell.openExternal(billing); } : undefined,
+    'billing': billing ? openPage(billing) : undefined,
   };
   // An action whose handler this screen lacks (a phone without the picker, say) is left out, never a dead button.
   const actions = copy.actions.filter((a) => press[a]);

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The renderer side of `agy:side-update` (slice 2b): the store, the two chat notes, the command drawer's own list, the status-bar chips, the
 // context popup wording, the runtime label, and that no Antigravity chat shows PTY-only UI.
+import { createDrawerFilterStore } from '../src/renderer/state/drawer-filter-store';
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -106,8 +107,10 @@ describe('the quiet chat notes', () => {
   });
 });
 
+const filterWith = (text: string) => { const store = createDrawerFilterStore(); store.set(text); return store; };
+
 describe('the command drawer lists the agent\'s own commands', () => {
-  const baseProps = { open: true, searchMode: true, externalFilter: '/', onSelect: () => {}, onClose: () => {}, onOpenManager: () => {}, onOpenMarketplace: () => {} };
+  const baseProps = { open: true, searchMode: true, filterStore: filterWith('/'), onSelect: () => {}, onClose: () => {}, onOpenManager: () => {}, onOpenMarketplace: () => {} };
   it('turns agy\'s list into drawer entries that run as `/name args` prompt text (not interpreted here)', () => {
     const e = agyCommandEntries([{ name: 'compact', description: 'Compact now' }, { name: 'goal', input: { hint: 'the goal' } }]);
     expect(e[0]).toMatchObject({ name: '/compact', source: 'filesystem', clickable: true });

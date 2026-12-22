@@ -41,9 +41,8 @@ import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send
 import { shellEndKind, shellFacts, specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
 
-// Parsed views for expanded tool cards. One dispatcher + inline view functions;
-// splitting per-file only becomes worthwhile if a single view grows past ~80
-// lines. Falls back to a polished raw view for anything we haven't specialized.
+// Parsed views for expanded tool cards: one dispatcher and inline view functions.
+// Falls back to a polished raw view for anything we haven't specialized.
 
 // --- Shared helpers ---
 

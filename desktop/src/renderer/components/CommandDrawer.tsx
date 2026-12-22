@@ -20,10 +20,9 @@ import { agyCommandEntries } from '../state/agy-side-feed';
 interface Props {
   open: boolean;
   searchMode: boolean;
-  externalFilter?: string; // Filter driven by InputBar when slash-triggered
   // WHY: App passes the filter as a store the drawer subscribes to, instead of
   // the string itself, so typing after "/" re-renders only this drawer and not
-  // the whole App shell (see state/drawer-filter-store.ts). Wins over externalFilter.
+  // the whole App shell (see state/drawer-filter-store.ts).
   filterStore?: DrawerFilterStore;
   onSelect: (skill: SkillEntry) => void;
   onSelectCommand: (entry: CommandEntry) => void;
@@ -45,7 +44,7 @@ interface Props {
 const categoryChips = ['personal', 'work', 'development', 'admin', 'other'] as const;
 type CategoryChip = typeof categoryChips[number];
 
-function CommandDrawer({ open, searchMode, externalFilter: externalFilterProp, filterStore, onSelect, onSelectCommand, provider, sessionId, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
+function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectCommand, provider, sessionId, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
   const { drawerSkills, drawerCommands: ownCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
   // WHY the agent's own list replaces ours for Antigravity: Claude Code's and YouCoded's commands do not exist in an agy chat, and the agent
   // advertises exactly which ones it runs (available_commands_update). Skills stay (they are plain prompts the chat can send).
@@ -64,8 +63,7 @@ function CommandDrawer({ open, searchMode, externalFilter: externalFilterProp, f
   // it asks the marketplace to load (audit W16); the plugin-name badges fill
   // in a beat after the first open.
   const mp = useMarketplace(open);
-  const storeFilter = useDrawerFilter(filterStore);
-  const externalFilter = filterStore ? storeFilter : externalFilterProp;
+  const externalFilter = useDrawerFilter(filterStore); // InputBar's text after "/"
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryChip | null>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);

@@ -9,7 +9,7 @@ import { Tooltip } from '../ui';
 
 interface Props {
   connection: GameConnection;
-  /** Chess's own PartyKit client (spec §3.1). Same interface, its own room —
+  /** Chess's own room client (spec §3.1). Same interface, its own room —
    *  passed straight through to the shell, which picks by the open game's id. */
   chessConnection: GameConnection;
   incognito?: boolean;

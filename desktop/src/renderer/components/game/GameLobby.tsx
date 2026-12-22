@@ -138,7 +138,7 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
     <div className="flex flex-col gap-4 p-3">
       {/* Incoming challenge — challengeFrom is account identity: .id is the
           stable key passed to respondToChallenge, .name the visible tag. Room
-          codes still exist INTERNALLY as the capability token for PartyKit rooms
+          codes still exist INTERNALLY as the capability token for game rooms
           — accepting joins by the received code below. */}
       {state.challengeFrom && (
         // WHY a Callout (quick-fix batch): the guide's one notice box. Buttons
@@ -267,7 +267,7 @@ function JoiningScreen({ connection }: { connection: GameConnection }) {
   }, [timedOut, connection, dispatch]);
 
   // The only way here is accepting a friend's challenge, so the room code
-  // (still the internal PartyKit capability token) means nothing to the user —
+  // (still the internal capability token) means nothing to the user —
   // don't display it. Removed with the manual create/join UI, 2026-07-09.
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-6 px-4 py-8">
@@ -291,7 +291,7 @@ function WaitingScreen({ connection }: { connection: GameConnection }) {
 
   // The only way here is challenging a friend, so the old share-this-room-code
   // display (code boxes + Copy Code) came out with the manual create/join UI
-  // (2026-07-09). The room code still exists internally as the PartyKit
+  // (2026-07-09). The room code still exists internally as the
   // capability token — the challenge message already delivered it to the friend.
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-6 px-4 py-8">

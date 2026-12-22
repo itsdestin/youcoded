@@ -111,7 +111,7 @@ describe('float chrome never reaches another chrome style', () => {
     expect(readSource(join(RENDERER, 'components/EditPencilButton.tsx'))).toContain('className} shrink-0');
     expect(readSource(join(RENDERER, 'components/tags/SessionTagsChip.tsx'))).toContain('className="status-chip flex');
     expect(readSource(join(RENDERER, 'components/HeaderBar.tsx'))).toContain('className="caption-buttons flex bg-inset');
-    expect(readSource(join(RENDERER, 'components/SessionStrip.tsx'))).toContain('data-status={color} className={`session-dot ');
+    expect(readSource(join(RENDERER, 'components/header/session-marks.tsx'))).toContain('data-status={color} className={`session-dot ');
     expect(readSource(join(RENDERER, 'components/ScreenBand.tsx'))).toContain('className="header-controls-left flex');
     expect(readSource(join(RENDERER, 'components/game/GamePanel.tsx'))).toContain('className={`game-panel relative');
     expect(readSource(join(RENDERER, 'components/TerminalView.tsx'))).toContain('className="terminal-wallpaper"');
@@ -192,7 +192,7 @@ describe('the approved float look', () => {
     expect(readSource(join(RENDERER, 'themes/theme-engine.ts'))).toMatch(/\[data-wallpaper\] \[data-chrome-style='float'\] \.session-menu\.glass-overlay:not\(\.phone-page\) \{\s*background-color: color-mix\(in srgb, var\(--inset\) 24%/);
     // The list's ends fade to clear (a mask), not under a painted panel band —
     // every chrome style (quick-fix batch, LB-5): the list is a .scroll-mask.
-    expect(readSource(join(RENDERER, 'components/SessionStrip.tsx'))).toContain('className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1"');
+    expect(readSource(join(RENDERER, 'components/header/SessionMenuLists.tsx'))).toContain('className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1"');
     expect(readSource(join(RENDERER, 'components/SessionStrip.tsx'))).toContain('className={`session-menu glass-overlay');
     // WHY the fill is restated: Golden Sunbreak's custom_css paints its own gold thumb.
     expect(css).toMatch(/::-webkit-scrollbar-thumb \{\s*background: var\(--scrollbar-thumb\)/);

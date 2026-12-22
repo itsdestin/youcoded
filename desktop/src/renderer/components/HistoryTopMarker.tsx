@@ -4,7 +4,7 @@ import { ErrorState } from './ui';
 /**
  * The top of the chat list while older messages exist: the invisible marker whose appearance loads the previous page, or — after a
  * page really failed to load — the thin notice with Try again (card #134). The marker is removed while the notice shows so a
- * still-visible marker cannot re-fire the failing read in a loop. Lives here to keep ChatView inside its line budget.
+ * still-visible marker cannot re-fire the failing read in a loop.
  */
 export function HistoryTopMarker({ failed, sentinelRef, onRetry }: {
   failed: boolean; sentinelRef: React.Ref<HTMLDivElement>; onRetry: () => void;

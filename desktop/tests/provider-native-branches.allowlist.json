@@ -39,7 +39,6 @@
   "renderer/components/header/session-runtime-label.ts": 1,
   "renderer/components/model-chip.ts": 1,
   "renderer/components/model/availability.ts": 1,
-  "renderer/components/native-send.ts": 1,
   "renderer/components/tool-views/SessionRefActions.tsx": 1,
   "renderer/dev/workbench/OpenTasksPractice.tsx": 1,
   "renderer/dev/workbench/fixture-loader.ts": 1,

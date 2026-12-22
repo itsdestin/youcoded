@@ -8,14 +8,16 @@
 // forced flushes a second for the length of a reply. Both values change only
 // with the theme, so they now carry theme-keyed dependency lists.
 //
-// Guard: at most ONE useLayoutEffect in SessionStrip.tsx runs without a
+// Guard: at most ONE useLayoutEffect in the strip runs without a
 // dependency list — the drag-settle effect, which early-returns unless a drop
 // just happened and reads nothing from the DOM otherwise.
 import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { readStripped, RENDERER } from './helpers/guard-scope';
 
-const FILE = join(RENDERER, 'components', 'SessionStrip.tsx');
+// The strip and the two hooks that hold its effects, read as one.
+const readStrip = () => ['SessionStrip.tsx', 'header/use-pill-drag.ts', 'header/use-pill-packing.ts']
+  .map((f) => readStripped(join(RENDERER, 'components', f))).join('\n');
 
 /** Every `useLayoutEffect(` call, with whether its closing line carries deps.
  *  The strip's effects are top-level statements of the component (one fixed
@@ -45,7 +47,7 @@ function layoutEffects(src: string): Array<{ line: number; hasDeps: boolean }> {
 
 describe('SessionStrip layout effects', () => {
   it('at most one runs without a dependency list (the drag-settle effect)', () => {
-    const effects = layoutEffects(readStripped(FILE));
+    const effects = layoutEffects(readStrip());
     expect(effects.length).toBeGreaterThanOrEqual(4); // the file has several; a miscount means the parser broke
     const bare = effects.filter((e) => !e.hasDeps);
     expect(bare.map((e) => e.line), `dependency-less useLayoutEffect at lines ${bare.map((e) => e.line).join(', ')}`).toHaveLength(1);
@@ -56,7 +58,7 @@ describe('SessionStrip layout effects', () => {
     // same commit as the theme change — BEFORE the provider's passive effect
     // has written the new theme to the DOM — and reads the OUTGOING theme.
     // `themeApplied` is bumped one render after the DOM is current.
-    const src = readStripped(FILE);
+    const src = readStrip();
     expect(src).toMatch(/getComputedStyle\(nameEl\)\.font[\s\S]{0,200}\}, \[themeApplied, hasPills\]\);/);
     expect(src).toMatch(/motionWindowMs\(pillBarRef\.current\)[\s\S]{0,120}\}, \[themeApplied\]\);/);
     expect(src).not.toMatch(/\}, \[[^\]]*\b(themeSlug|theme|reducedEffects)\b[^\]]*\]\);/);
@@ -69,7 +71,7 @@ describe('SessionStrip layout effects', () => {
   // layout over ~200 switches in a real window. jsdom has no ResizeObserver or layout, so
   // the render-budget test cannot see the re-subscription; this pins its shape.
   it('repack is stable and the room is read in the observer, not on every switch', () => {
-    const src = readStripped(FILE);
+    const src = readStrip();
     // Behaviour-level: repack has no dependencies of its own (stable identity), and the observer effect is
     // not keyed on the active session — so a switch cannot tear the observer down.
     const repack = /const repack = useCallback\([\s\S]*?\}, (\[[^\]]*\])\);/.exec(src);

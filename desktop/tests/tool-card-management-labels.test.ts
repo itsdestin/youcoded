@@ -5,7 +5,7 @@
 // Covers the single card's label (friendlyToolDisplay) and the collapsed group's sentence
 // (buildToolGroupHeadline), which must agree.
 import { describe, it, expect } from 'vitest';
-import { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
 
 const card = (toolName: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Textarea, Tooltip } from './ui';
 import { OTHER, OTHER_LABEL, OTHER_DESCRIPTION, textPlaceholder, type AskQuestion } from './ask-question-normalize';
+import { UnconfirmedNote } from './tool-card/use-permission-respond';
 
 /**
  * The question card drawn for the buddy's small window (buddy rebuild, 2026-10-25): buddy-rebuild-review#N-2 "i
@@ -107,11 +108,7 @@ export function AskQuestionCompact({
           : <Button size="sm" disabled={!thisAnswered || responding} onClick={() => setStep(qi + 1)}>Next</Button>}
         <Button size="sm" variant="ghost" disabled={responding} onClick={onDeny}>Dismiss</Button>
       </div>
-      {unconfirmed && (
-        <p role="alert" className="text-3xs text-fg-muted leading-relaxed">
-          YouCoded couldn&apos;t confirm your answer reached the session. If this is still waiting for you, answer again.
-        </p>
-      )}
+      {unconfirmed && <UnconfirmedNote />}
     </div>
   );
 }

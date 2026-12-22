@@ -5,6 +5,8 @@
 // configuration problem (message contains "Settings → Providers", the phrase
 // emitted by main/providers/provider-registry.ts) AND a handler is wired.
 
+import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL } from '../src/shared/chatgpt-types';
+import { OPENROUTER_CREDITS_URL } from '../src/shared/provider-types';
 import React from 'react';
 import { beforeEach, describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/react';
@@ -43,7 +45,7 @@ describe('AttentionBanner — provider-config Open settings jump', () => {
     expect(openSettingsButton(container)).toBeNull();
   });
 
-  it('does NOT show the button when no handler is wired (e.g. remote client)', () => {
+  it('does NOT show the button when account links are off (the buddy)', () => {
     const { container } = render(
       <AttentionBanner state="error" errorMessage={CONFIG_ERROR} />
     );
@@ -55,7 +57,9 @@ describe('AttentionBanner — the plan-limit card', () => {
   // The exact sentence chatGptLimitMessage() emits (shared/chatgpt-types.ts);
   // the card keys on it via isChatGptLimitMessage().
   const LIMIT_MSG = "You have reached ChatGPT's 5-hour session limit (Resets @ 6:43pm).";
-  afterEach(() => cleanup());
+  const openExternal = vi.fn();
+  beforeEach(() => { openExternal.mockClear(); (window as any).claude = { shell: { openExternal } }; });
+  afterEach(() => { cleanup(); delete (window as any).claude; });
 
   function planButtons(container: HTMLElement): { switchBtn: HTMLButtonElement | null; upgradeBtn: HTMLButtonElement | null } {
     return {
@@ -64,21 +68,19 @@ describe('AttentionBanner — the plan-limit card', () => {
     };
   }
 
-  it('shows Upgrade plan only for a plan-limit error when a handler is wired', () => {
-    const onUpgrade = vi.fn();
-    const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} onUpgradePlan={onUpgrade} />);
+  it('shows Upgrade plan only for a plan-limit error where account links are on', () => {
+    const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} accountLinks />);
     const { switchBtn, upgradeBtn } = planButtons(container);
     expect(upgradeBtn).not.toBeNull();
     expect(switchBtn).toBeNull(); // no onSwitchProviders wired
     fireEvent.click(upgradeBtn!);
-    expect(onUpgrade).toHaveBeenCalledTimes(1);
+    expect(openExternal).toHaveBeenCalledWith(CHATGPT_UPGRADE_URL);
   });
 
   it('offers BOTH Switch providers and Upgrade plan side by side', () => {
     const onSwitch = vi.fn();
-    const onUpgrade = vi.fn();
     const { container } = render(
-      <AttentionBanner state="error" errorMessage={LIMIT_MSG} onSwitchProviders={onSwitch} onUpgradePlan={onUpgrade} />
+      <AttentionBanner state="error" errorMessage={LIMIT_MSG} onSwitchProviders={onSwitch} accountLinks />
     );
     const { switchBtn, upgradeBtn } = planButtons(container);
     expect(switchBtn).not.toBeNull();
@@ -86,37 +88,36 @@ describe('AttentionBanner — the plan-limit card', () => {
     fireEvent.click(switchBtn!);
     fireEvent.click(upgradeBtn!);
     expect(onSwitch).toHaveBeenCalledTimes(1);
-    expect(onUpgrade).toHaveBeenCalledTimes(1);
+    expect(openExternal).toHaveBeenCalledWith(CHATGPT_UPGRADE_URL);
   });
 
   it('does NOT show Upgrade plan for a generic runtime error', () => {
     const { container } = render(
-      <AttentionBanner state="error" errorMessage={RUNTIME_ERROR} onUpgradePlan={vi.fn()} />
+      <AttentionBanner state="error" errorMessage={RUNTIME_ERROR} accountLinks />
     );
     expect(planButtons(container).upgradeBtn).toBeNull();
   });
 
-  it('does NOT show Upgrade plan when no handler is wired (e.g. remote client)', () => {
+  it('does NOT show Upgrade plan when account links are off (the buddy)', () => {
     const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} />);
     expect(planButtons(container).upgradeBtn).toBeNull();
   });
 
   it('the official route\'s limit offers Manage usage and Switch Providers — no Upgrade plan, no Try again', () => {
-    const onManage = vi.fn();
     const { container } = render(
       <AttentionBanner state="error" errorMessage={CHATGPT_APP_LIMIT_MESSAGE} onRetry={vi.fn()}
-        onSwitchProviders={vi.fn()} onUpgradePlan={vi.fn()} onManageUsage={onManage} />
+        onSwitchProviders={vi.fn()} accountLinks />
     );
     const { switchBtn, upgradeBtn } = planButtons(container);
     expect(switchBtn).not.toBeNull();
     expect(upgradeBtn).toBeNull();
     expect(buttonByText(container, 'Try again')).toBeNull();
     fireEvent.click(buttonByText(container, 'Manage usage')!);
-    expect(onManage).toHaveBeenCalledTimes(1);
+    expect(openExternal).toHaveBeenCalledWith(CHATGPT_MANAGE_USAGE_LINK);
   });
 
   it('the Codex route\'s limit never offers Manage usage', () => {
-    const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} onManageUsage={vi.fn()} />);
+    const { container } = render(<AttentionBanner state="error" errorMessage={LIMIT_MSG} accountLinks />);
     expect(buttonByText(container, 'Manage usage')).toBeNull();
   });
 });
@@ -240,20 +241,22 @@ describe('AttentionBanner — errorCode picks the action', () => {
     });
 
   it('not enough credit offers Add credit, and not Settings', () => {
-    const onAddCredit = vi.fn();
+    const openExternal = vi.fn();
+    (window as any).claude = { shell: { openExternal } };
     const { container } = render(
       <AttentionBanner state="error" errorMessage="x" errorCode="openrouter-credit-short"
-        onOpenProviderSettings={vi.fn()} onAddCredit={onAddCredit} />,
+        onOpenProviderSettings={vi.fn()} accountLinks />,
     );
     expect(openSettingsButton(container)).toBeNull();
     fireEvent.click(button(container, 'Add credit')!);
-    expect(onAddCredit).toHaveBeenCalledOnce();
+    expect(openExternal).toHaveBeenCalledWith(OPENROUTER_CREDITS_URL);
+    delete (window as any).claude;
   });
 
   it('a refused request never offers Settings, even if its text names the screen', () => {
     const { container } = render(
       <AttentionBanner state="error" errorMessage="flagged — see Assistant settings → Cloud providers"
-        errorCode="openrouter-request-refused" onOpenProviderSettings={vi.fn()} onAddCredit={vi.fn()} />,
+        errorCode="openrouter-request-refused" onOpenProviderSettings={vi.fn()} accountLinks />,
     );
     expect(openSettingsButton(container)).toBeNull();
     expect(button(container, 'Add credit')).toBeNull();

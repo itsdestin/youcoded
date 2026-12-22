@@ -3,7 +3,7 @@ import { isNotifyUserToolName } from '../../../shared/notify-user';
 import type { SubagentSegment } from '../../../shared/types';
 import MarkdownContent from '../MarkdownContent';
 import ToolBody from './ToolBody';
-import { friendlyToolDisplay } from '../ToolCard';
+import { friendlyToolDisplay } from '../tool-card/tool-display';
 import { isAgyAsk } from './AgyAskDetails';
 import { SpecialistAskBlock } from '../specialists/SpecialistAskBlock';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon } from '../Icons';

@@ -9,7 +9,7 @@ import { noteSendFailed } from './chat-notice-store';
 import type { ChatAction, SessionChatState } from './chat-types';
 import type { NativeSendResult, SessionProvider } from '../../shared/types';
 import type { ConversationQueueReply } from '../../shared/conversation-queue-channel-types';
-import { sendChatMessage } from '../components/native-send';
+import { sendNativeMessage } from '../components/native-send';
 import { newSendId } from './send-ids';
 import { SEND_CHECK_EVENT } from './send-reconcile';
 import { runPending, optimisticScreen } from './pending-action';
@@ -209,13 +209,9 @@ export type NativeOutcome =
   | { status: 'failed'; result: NativeSendResult | undefined; sendId: string }
   | { status: 'unsure'; sendId: string };
 
-/**
- * Which native:send provider a send goes out as. WHY a named helper, not `'native'` literals: Antigravity rides the same channel and the
- * same sent / unsure / not-sent answers, but a Claude Code or shell send must never reach it (they have their own transports).
- */
-function nativeLikeProvider(provider: SessionProvider | undefined): 'native' | 'antigravity' {
-  if (sendsThroughNativeChannel(provider)) return provider;
-  throw new Error(`sendToNative: ${String(provider)} has no native:send transport`);
+/** WHY: a Claude Code or shell send must never reach native:send (they have their own transports). */
+function assertNativeChannel(provider: SessionProvider | undefined): void {
+  if (!sendsThroughNativeChannel(provider)) throw new Error(`sendToNative: ${String(provider)} has no native:send transport`);
 }
 
 export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
@@ -227,7 +223,8 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   let result: NativeSendResult | undefined;
   let unknown = false;
   try {
-    result = await sendChatMessage(nativeLikeProvider(o.provider), o.sessionId, o.ptyText, o.paths, sendId);
+    assertNativeChannel(o.provider);
+    result = await sendNativeMessage(o.sessionId, o.ptyText, o.paths, sendId);
   } catch (err) {
     console.error('native send invoke rejected:', err);
     unknown = !!(err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown;
@@ -273,7 +270,7 @@ async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<Nativ
   o.dispatch({ type: 'QUEUED_MESSAGE_ADDED', sessionId: o.sessionId, queueId, content, timestamp: Date.now(), attachments: o.paths });
   let result: NativeSendResult | undefined;
   try {
-    result = await sendChatMessage('antigravity', o.sessionId, o.ptyText, o.paths, sendId);
+    result = await sendNativeMessage(o.sessionId, o.ptyText, o.paths, sendId);
   } catch (err) {
     // WHY failed-without-an-answer for a plain rejection: main throws for "uncertain" (agy may have seen it), which the composer words as "can't tell"
     // and keeps the draft (retainFailedOutgoing, note 'unsure'); only a LOST connection (outcomeUnknown) is drawn here as a bubble with the note.
@@ -310,7 +307,8 @@ async function sendToNativeNow(o: OutgoingSend, sendId: string): Promise<NativeO
     async send() {
       let result: NativeSendResult | undefined;
       try {
-        result = await sendChatMessage(nativeLikeProvider(o.provider), o.sessionId, o.ptyText, o.paths, sendId);
+        assertNativeChannel(o.provider);
+        result = await sendNativeMessage(o.sessionId, o.ptyText, o.paths, sendId);
       } catch (err) {
         if ((err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown) throw err;
         console.error('native send invoke rejected:', err);

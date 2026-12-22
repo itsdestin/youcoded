@@ -1226,10 +1226,6 @@
   "renderer/components/SessionDrawer.tsx": {
     "<top-level>": 1
   },
-  "renderer/components/SessionStrip.tsx": {
-    "SessionStrip": 4,
-    "resolveAndRoute": 1
-  },
   "renderer/components/SignInNotices.tsx": {
     "LiveClaudeSignInNotice": 1,
     "useOpenRouterConnectedVia": 1,
@@ -1239,10 +1235,6 @@
   "renderer/components/SoundSettings.tsx": {
     "SoundCategorySection": 1,
     "SoundButton": 2
-  },
-  "renderer/components/StatusBar.tsx": {
-    "loadVisibility": 1,
-    "saveVisibility": 1
   },
   "renderer/components/SyncAdditionalBackups.tsx": {
     "useBackupActions": 1
@@ -1332,6 +1324,13 @@
   "renderer/components/guide/guide-state.ts": {
     "write": 1
   },
+  "renderer/components/header/SessionMenuLists.tsx": {
+    "SessionMenuLists": 1
+  },
+  "renderer/components/header/use-pill-drag.ts": {
+    "usePillDrag": 3,
+    "resolveAndRoute": 1
+  },
   "renderer/components/marketplace/FeedbackSection.tsx": {
     "FeedbackSection": 1
   },
@@ -1404,6 +1403,10 @@
   },
   "renderer/components/project-view/hidden-files.ts": {
     "storeShowHidden": 1
+  },
+  "renderer/components/status-bar/widget-catalog.ts": {
+    "loadVisibility": 1,
+    "saveVisibility": 1
   },
   "renderer/components/terminal-hidden-size.ts": {
     "saveTerminalBottomInset": 1,

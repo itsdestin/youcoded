@@ -118,15 +118,6 @@ describe('PromptCard — Resume Session', () => {
     expect(screen.queryByText(/Enter to confirm/)).toBeNull();
   });
 
-  it('keyboard shortcuts can be disabled for multi-card feeds', () => {
-    const prompt = resumePrompt();
-    render(
-      <PromptCard prompt={prompt} sessionId="s1" onSelect={onSelect} keyboardShortcuts={false} />,
-    );
-    fireEvent.keyDown(window, { key: '2' });
-    expect(onSelect).not.toHaveBeenCalled();
-  });
-
   it('shows the folder-trust question as an ordinary card with Claude Code\'s own two choices', () => {
     // WHY (2026-11-01): the full-screen trust takeover was removed; trust is a
     // card like every other menu, answered through the same onSelect path.

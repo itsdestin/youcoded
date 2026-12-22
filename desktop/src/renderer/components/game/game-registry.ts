@@ -39,7 +39,7 @@ export interface SoloGameProps {
 export interface GameDefinition {
   /** Stable id. NOTE: for Connect 4 this is 'connect-four' because that is the
    *  string already on the wire (usePartyGame.ts sends it today) — deliberately
-   *  NOT the same as `party` below, which is the PartyKit party name. */
+   *  NOT the same as `party` below, which is the room server's party name. */
   id: string;
   name: string;
   kind: GameKind;
@@ -59,8 +59,8 @@ export interface GameDefinition {
    *  `format` turns the raw number into what the board shows, so "31 pipes"
    *  and "12,480" are the game's vocabulary and not the shell's. */
   scoring?: { label: string; higherIsBetter: boolean; format: (score: number) => string };
-  /** Versus games only: the PartyKit party that referees it. Distinct from `id`
-   *  — the shipped party is spelled 'connectfour' (partykit.json) while the
+  /** Versus games only: the room-server party that referees it. Distinct from `id`
+   *  — the shipped party is spelled 'connectfour' while the
    *  wire's gameType is 'connect-four'. Keeping both fields avoids a migration. */
   party?: string;
 }

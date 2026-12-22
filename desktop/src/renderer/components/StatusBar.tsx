@@ -4,15 +4,13 @@ import { announceFailed } from '../utils/announce';
 import { versionPillTooltip } from './version-pill-tooltip';
 import { useState, useCallback, useEffect, useSyncExternalStore, memo, type ReactNode } from 'react';
 import { useChatStore } from '../state/chat-context';
-import { useEscClose } from '../hooks/use-esc-close';
-import { createPortal } from 'react-dom';
 import { useTheme, type ContextDisplay } from '../state/theme-context';
 import type { PermissionMode, SessionContext } from '../../shared/types';
 import type { NativePermissionMode } from '../../shared/permission-types';
 import { isExpired } from '../../shared/announcement';
 import type { SyncWarning } from '../../main/sync-state';
 import { deriveWarningSeverity } from '../state/sync-display-state';
-import { type WidgetId, type SessionRuntime, type RelevanceContext, nativeDisplayTotals, widgetApplies, widgetUnavailableReason } from '../state/status-widgets';
+import { type WidgetId, type SessionRuntime, nativeDisplayTotals, widgetApplies } from '../state/status-widgets';
 import { FastIcon } from './Icons';
 import { useAgySide, agyContextLeft, agyModeWords } from '../state/agy-side-store';
 import { agyChipWords } from './model-chip';
@@ -28,7 +26,7 @@ import { SessionTagsChip } from './tags/SessionTagsChip';
 import SpecialistsChip from './SpecialistsChip';
 import WorkflowChip from './WorkflowChip';
 import BackgroundCommandsChip from './BackgroundCommandsChip';
-import { CARD_LEVEL_1, CARD_LEVEL_2, CheckboxMark, Dialog, FoldRow, RowStatus, SectionLabel, SettingRow, Toggle, Tooltip } from './ui';
+import { Dialog, RowStatus, Tooltip } from './ui';
 import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
 import type { SessionTotals } from '../state/session-totals';
@@ -36,9 +34,9 @@ import { selectCacheReuse, selectReuseDisplay } from '../state/cache-reuse';
 import { CLAUDE_ALIASES, CLAUDE_ALIAS_LABELS, type ClaudeAlias } from '../../shared/model-ids';
 import { formatTime12, formatDayLong, formatMonthDay } from '../../shared/time-format';
 import { usableOtherWindows, windowLengthLabel } from './plan-windows';
-import { useScreenOpen, ScreenMark } from '../shoot-mode';
-
-// --- Session stats shape (written by statusline.sh to .session-stats-{id}.json) ---
+import { useScreenOpen } from '../shoot-mode';
+import { LOCKED_WIDGETS, useWidgetVisibility } from './status-bar/widget-catalog';
+import { WidgetConfigPopup } from './status-bar/WidgetConfigPopup';
 
 interface SessionStats {
   costUsd: number | null;
@@ -510,249 +508,6 @@ const warnStyles = {
   neutral: 'bg-panel text-fg-2 border-edge-dim',
 };
 
-// --- Widget visibility system ---
-
-// Widget categories and definitions with info tooltips
-// defaultVisible: true = shown for new installs, false = opt-in only
-interface WidgetDef {
-  id: WidgetId;
-  label: string;
-  defaultVisible: boolean;
-  locked?: boolean;     // core control — always on, non-toggleable in the config menu
-  description: string;  // Its first sentence is the row's hint in the config popup
-  /** A hint written for the row when the first sentence would drop a caveat the user needs
-   *  (final review F45: "informational only on Pro/Max", "resets on a rolling window"). */
-  hint?: string;
-}
-
-interface WidgetCategory {
-  name: string;
-  widgets: WidgetDef[];
-}
-
-const WIDGET_CATEGORIES: WidgetCategory[] = [
-  // WHY first and locked: these are the controls the bar always draws. Listing
-  // them here (instead of a lone "always on" tag beside Tags & note) tells the
-  // user up front what cannot be switched off, so the rows below are all choices.
-  {
-    name: 'Always on', // WHY sentence case (labels batch): feeds the section heading below verbatim.
-    widgets: [
-      {
-        id: 'model',
-        label: 'Model',
-        defaultVisible: true,
-        locked: true,
-        description: 'Which model this session is using. Click it to switch models.',
-      },
-      {
-        id: 'permission-mode',
-        label: 'Permissions',
-        defaultVisible: true,
-        locked: true,
-        description: 'How much Claude may do without asking first. Click it to change the mode.',
-      },
-      {
-        id: 'session-tags',
-        label: 'Tags & note',
-        defaultVisible: true,
-        locked: true,
-        description: 'Tag the current session and attach a freeform note. Always shown next to the model and permission controls.',
-      },
-      {
-        id: 'announcement',
-        label: 'Announcements',
-        defaultVisible: true,
-        locked: true,
-        description: 'Messages from the YouCoded team — new releases, outages, tips. Click the announcement in the bar to read the whole message.',
-      },
-      {
-        // WHY always on (popup-cards-8#W-1, Destin: "we should also make the version chip
-        // always-on"): it is where an available update shows, so it must not be switched off.
-        id: 'version',
-        label: 'Version',
-        defaultVisible: true,
-        locked: true,
-        description: 'Current YouCoded version. Glows when an update is available.',
-      },
-    ],
-  },
-  {
-    name: 'Rate limits',
-    widgets: [
-      {
-        id: 'usage-5h',
-        label: '5h usage',
-        defaultVisible: true,
-        description: 'Shows how much of your 5-hour rate limit you\'ve used. Resets on a rolling window.',
-        hint: 'How much of your 5-hour limit you\'ve used; it resets on a rolling window.',
-      },
-      {
-        id: 'usage-7d',
-        label: '7d usage',
-        defaultVisible: true,
-        description: 'Shows how much of your 7-day rate limit you\'ve used. Resets on a rolling window.',
-        hint: 'How much of your 7-day limit you\'ve used; it resets on a rolling window.',
-      },
-    ],
-  },
-  {
-    name: 'Session',
-    widgets: [
-      {
-        id: 'context',
-        label: 'Context %',
-        defaultVisible: true,
-        description: 'How much of your assistant\'s conversation memory remains. Lower means it may forget earlier context.',
-      },
-      {
-        id: 'session-cost',
-        label: 'Session cost',
-        defaultVisible: false,
-        description: 'Estimated cost of this session in USD. For Pro/Max subscribers this is informational only (you\'re not billed per-token).',
-        hint: 'Estimated cost in US dollars — only an estimate on Pro and Max plans, which aren\'t billed per token.',
-      },
-      {
-        id: 'session-time',
-        label: 'Session duration',
-        defaultVisible: false,
-        description: 'Total session time and how much of it your assistant spent thinking (API time). Helps you understand your workflow pace.',
-      },
-      {
-        id: 'active-ratio',
-        label: 'Active ratio',
-        defaultVisible: false,
-        description: 'What percentage of the session your assistant was actively thinking (API time / wall time). Low means you\'re mostly reading; high means it is doing heavy lifting.',
-      },
-    ],
-  },
-  {
-    name: 'Tokens',
-    widgets: [
-      {
-        id: 'tokens-in',
-        label: 'Input tokens',
-        defaultVisible: false,
-        description: 'Cumulative input tokens sent to your assistant this session. Includes your messages, files, and system context.',
-      },
-      {
-        id: 'tokens-out',
-        label: 'Output tokens',
-        defaultVisible: false,
-        description: 'Cumulative output tokens your assistant has generated this session. Higher means more verbose responses.',
-      },
-      {
-        id: 'cache-stats',
-        label: 'Cache efficiency',
-        defaultVisible: false,
-        description: 'Tokens read from the prompt cache vs created. Higher cached reads mean faster, cheaper requests.',
-      },
-      {
-        // The id stays 'cache-hit-rate' on purpose — it is the persisted key for
-        // everyone who already turned this chip on. Only what it MEASURES and
-        // what it is CALLED changed; renaming the id would silently reset them.
-        id: 'cache-hit-rate',
-        label: 'Context reuse',
-        defaultVisible: false,
-        description: 'How much of each prompt was reused from cache instead of re-read. Reused context is cheaper and much faster.',
-      },
-      {
-        id: 'output-speed',
-        label: 'Output speed',
-        defaultVisible: false,
-        description: 'Average output tokens per second across the session. Varies by model — Haiku is fastest, Opus is slowest.',
-      },
-    ],
-  },
-  {
-    name: 'Code',
-    widgets: [
-      {
-        id: 'code-changes',
-        label: 'Code changes',
-        defaultVisible: false,
-        description: 'Lines of code added and removed this session. A quick productivity snapshot.',
-      },
-      {
-        id: 'git-branch',
-        label: 'Git branch',
-        defaultVisible: false,
-        description: 'The current git repository and branch for your working directory.',
-      },
-    ],
-  },
-  {
-    name: 'Tasks',
-    widgets: [
-      {
-        id: 'open-tasks',
-        label: 'Open tasks',
-        defaultVisible: true,
-        description: 'Chip showing tasks Claude is tracking in the current session (running + pending counts). Hides when there are no open tasks. Click to see the full list.',
-      },
-    ],
-  },
-  {
-    name: 'App',
-    widgets: [
-      {
-        id: 'sync-warnings',
-        label: 'Sync warnings',
-        defaultVisible: true,
-        description: 'Alerts when sync isn\'t working (no internet, stale data, unsynced skills).',
-      },
-      {
-        id: 'theme',
-        label: 'Theme',
-        defaultVisible: true,
-        description: 'Shows the active theme. Click to cycle through your configured themes.',
-      },
-    ],
-  },
-];
-
-// Flat list for iteration
-const ALL_WIDGET_DEFS = WIDGET_CATEGORIES.flatMap((c) => c.widgets);
-const DEFAULT_VISIBLE = new Set<WidgetId>(ALL_WIDGET_DEFS.filter((w) => w.defaultVisible).map((w) => w.id));
-
-const LOCKED_WIDGETS = new Set<WidgetId>(ALL_WIDGET_DEFS.filter((w) => w.locked).map((w) => w.id));
-
-const STORAGE_KEY = 'youcoded-statusbar-widgets';
-
-function loadVisibility(): Set<WidgetId> {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      const arr = JSON.parse(stored) as WidgetId[];
-      // Only keep IDs that still exist in our definitions
-      return new Set(arr.filter((id) => ALL_WIDGET_DEFS.some((w) => w.id === id)));
-    }
-  } catch { /* ignore */ }
-  // Fresh install — use defaultVisible flags, not ALL
-  return new Set(DEFAULT_VISIBLE);
-}
-
-function saveVisibility(visible: Set<WidgetId>) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...visible]));
-  } catch { /* ignore */ }
-}
-
-function useWidgetVisibility() {
-  const [visible, setVisible] = useState<Set<WidgetId>>(loadVisibility);
-
-  const toggle = useCallback((id: WidgetId) => {
-    setVisible((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      saveVisibility(next);
-      return next;
-    });
-  }, []);
-
-  return { visible, toggle };
-}
-
 // --- Icons ---
 
 // Pencil SVG icon (inline to avoid extra dependencies)
@@ -810,128 +565,6 @@ function CompactRow({ on, children }: { on: boolean; children: ReactNode }) {
     <div className="status-row-uniform scroll-mask-x scroll-mask--chips px-3 flex-1 min-w-0 flex flex-nowrap items-center gap-x-1 overflow-x-auto overflow-y-hidden scrollbar-none [&>*]:shrink-0 [&_button]:whitespace-nowrap">
       {children}
     </div>
-  );
-}
-
-/** A widget's hint: the first sentence of its description. */
-const firstSentence = (text: string) => { const m = text.match(/^.*?[.!?](\s|$)/); return (m ? m[0] : text).trim(); };
-
-// --- Config Popup ---
-// Centered modal (matches SettingsPanel popup style) for customizing status bar widgets
-
-function WidgetConfigPopup({ open, onClose, visible, toggle, relevance }: {
-  open: boolean;
-  onClose: () => void;
-  visible: Set<WidgetId>;
-  toggle: (id: WidgetId) => void;
-  /** What this session can actually show — the SAME values the bar itself
-   *  gates on, so the menu can never offer a chip the bar refuses to draw. */
-  relevance: RelevanceContext;
-}) {
-  useEscClose(open, onClose);
-  // Track whether the Theme widget's cycle editor is expanded. Separate from
-  // expandedInfo because the cycle editor is Theme-specific and collapses the
-  // info panel when opened (and vice-versa) — they're mutually exclusive rows.
-  const [cycleEditorOpen, setCycleEditorOpen] = useState(false);
-  useScreenOpen('chat/status-bar/themes', () => setCycleEditorOpen(true)); // photo-only build
-  // Theme list + cycle membership come from the theme context, consumed here
-  // so the Theme pill's cycle can be edited without leaving the widget popup.
-  const { allThemes, cycleList, setCycleList } = useTheme();
-  // Scroll-fade: hide scrollbar, fade edges to signal hidden scroll room.
-
-  if (!open) return null;
-
-  const toggleCycle = (slug: string) => {
-    if (cycleList.includes(slug)) {
-      // Keep at least one theme in the cycle — otherwise the pill has nothing to rotate to.
-      const next = cycleList.filter(s => s !== slug);
-      if (next.length > 0) setCycleList(next);
-    } else {
-      setCycleList([...cycleList, slug]);
-    }
-  };
-
-  return createPortal(
-    <>
-      {/* This popup already used the outer-flex-wrapper centering that Dialog
-          now owns -- it was one of the two places that had independently
-          discovered transform centering breaks a bounded scroll region. Its
-          "No flex-1" workaround is gone too: that was needed because its body
-          was a bare scrolling div with no min-height:0, which Dialog's body
-          supplies. */}
-      {/* WHY no line under the title, and an "Always on" section instead (final-fixes#PR-7d,
-          Destin: "remove subheader under status bar widgets, add a new "always on" section with
-          model, permission, tag/not, etc lines with on but greyed toggles that can't be
-          disabled"; popup-cards-1#PC-2 kept other popups' lines but not this one). */}
-      <Dialog screen="chat/status-bar" open onClose={onClose} title="Status bar widgets" size="panel">
-        {/* WHY labelled cards with a hint under every name (pick-menus, 2026-10-01; Destin,
-            LB-9: "rethink these kinds of checkbox menus … this still doesn't look/feel
-            right"): the rows sat bare on the popup (guide: a label first, nothing bare)
-            and every explanation hid behind its own (i). The hint is the description's
-            first sentence; the "Best for" advice behind the (i) is dropped. Switches on
-            the right, like Settings (pick-menus#PM-1). */}
-        {WIDGET_CATEGORIES.map((cat) => (
-          <section key={cat.name}>
-            <SectionLabel className="mb-2">{cat.name}</SectionLabel>
-            {/* WHY spaced rows, no divide-y (final review F17; decisions "Card levels": never a
-                full-width line inside a card) — 8px between rows (decisions "Popup spacing"). */}
-            <div className={`${CARD_LEVEL_1} px-3 py-2.5 space-y-2`}>
-              {cat.widgets.map((w) => {
-                const reason = widgetUnavailableReason(w.id, relevance);
-                const on = !!w.locked || visible.has(w.id);
-                const hint = reason ?? w.hint ?? firstSentence(w.description);
-                const canToggle = !w.locked && !reason;
-                // An always-on row shows its switch on and greyed, never a control (PR-7d).
-                return (
-                  <div key={w.id} data-widget-row={w.id}>
-                    {/* The shared settings row (switch vertically centred beside title and
-                        hint). A row that doesn't apply here is dimmed with its reason as the
-                        hint and NO switch — not a control in this session; its saved choice
-                        returns in a session where it applies. */}
-                    <SettingRow
-                      header
-                      variant="item"
-                      title={w.label}
-                      description={hint}
-                      className={reason ? 'opacity-50' : ''}
-                      control={w.locked || canToggle ? <Toggle checked={on} disabled={!!w.locked} onChange={() => { if (!w.locked) toggle(w.id); }}
-                        aria-label={w.locked ? `${w.label} (always on)` : w.label} /> : undefined}
-                    />
-                    {/* The Theme pill's cycle: which themes a tap rotates through. A fold
-                        under its own row instead of a pencil beside it. */}
-                    {w.id === 'theme' && !reason && (
-                      <FoldRow className="mt-2" title="Theme cycle" description={`${cycleList.length} theme${cycleList.length === 1 ? '' : 's'} — tap the pill to rotate`}
-                        open={cycleEditorOpen} onToggle={setCycleEditorOpen}>
-                        <ScreenMark name="chat/status-bar/themes" />
-                        <div className={`${CARD_LEVEL_2} p-1`}>
-                          {allThemes.map(t => {
-                            const inCycle = cycleList.includes(t.slug);
-                            const isOnly = inCycle && cycleList.length === 1;
-                            return (
-                              <Tooltip key={t.slug} text={(isOnly ? 'At least one theme must stay in the cycle' : undefined) ?? ''}>
-                                <button type="button" onClick={() => toggleCycle(t.slug)} disabled={isOnly}
-                                  className={`flex items-center gap-2 w-full px-2 py-1 rounded-sm text-left text-2xs transition-colors ${isOnly ? 'cursor-not-allowed' : 'hover:bg-inset'}`}>
-                                  {/* WHY no colour dot before the name (final-review#CH-17, Destin:
-                                      "remove the weird color dots next to the themes"): the tick and
-                                      the theme's name are the whole row. */}
-                                  <CheckboxMark checked={inCycle} />
-                                  <span className="text-fg truncate">{t.name}</span>
-                                </button>
-                              </Tooltip>
-                            );
-                          })}
-                        </div>
-                      </FoldRow>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        ))}
-      </Dialog>
-    </>,
-    document.body
   );
 }
 
@@ -1656,8 +1289,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       )}
 
       {/* Output speed — derived: outputTokens / apiDuration. Rule 1 (spec §3):
-          no value, no chip. Deliberately stays LAST-TURN for both runtimes (see
-          the speedTokPerSec comment above) — never fed by nativeTotals.
+          no value, no chip. Session average for Claude Code, last turn for native (see
+          speedTokPerSec) — never fed by nativeTotals.
           WHY the ternary's fallback branch is NOT dead: ss (sessionStats) is
           always null in a native session, so speedTokPerSec there falls back to
           nativeChips and this chip renders with the generic string below — do

@@ -1,3 +1,4 @@
+import { contrastOfLuminance, mixRgb, parseHex, rgbLuminance, toHex } from './colour-math';
 import type { ThemeTokens, ThemeShape, ThemeFont, ThemeBackground, ThemeLayout, ThemeEffects, ThemeOverlay, ThemeDefinition, ChromeStyle } from './theme-types';
 // Dev-only `?chrome=` override; a no-op in production (workbench-mode.ts).
 import { workbenchChromeStyle } from '../workbench-mode';
@@ -196,43 +197,15 @@ function applyEffects(effects: ThemeEffects | undefined): void {
   div.style.backgroundRepeat = backgrounds.map(() => 'repeat').join(', ');
 }
 
-/** Parses a hex color string (#RRGGBB) into [r, g, b] components (0-255). */
-function parseHex(hex: string): [number, number, number] {
-  const clean = hex.replace(/^#/, '');
-  return [
-    parseInt(clean.slice(0, 2), 16) || 0,
-    parseInt(clean.slice(2, 4), 16) || 0,
-    parseInt(clean.slice(4, 6), 16) || 0,
-  ];
-}
-
-/** Relative luminance of an [r, g, b] triplet (0-255) — WCAG 2.0 formula. */
-function rgbLuminance(r: number, g: number, b: number): number {
-  const toLinear = (c: number) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-}
-
-/** WCAG 2.0 contrast ratio of two hex colours. Mirrors scripts/audit-theme-contrast.mjs
- *  so runtime derivation and the CI audit agree. */
+/** WCAG contrast ratio between two hex colors (1:1 … 21:1). Mirrors scripts/audit-theme-contrast.mjs
+ *  so runtime derivation and the CI audit agree on what "readable" means. */
 function contrastRatio(hexA: string, hexB: string): number {
-  const lA = rgbLuminance(...parseHex(hexA));
-  const lB = rgbLuminance(...parseHex(hexB));
-  const [hi, lo] = lA > lB ? [lA, lB] : [lB, lA];
-  return (hi + 0.05) / (lo + 0.05);
+  return contrastOfLuminance(rgbLuminance(...parseHex(hexA)), rgbLuminance(...parseHex(hexB)));
 }
 
-function toHex(r: number, g: number, b: number): string {
-  return '#' + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase();
-}
-
-/** Linear RGB blend of two hexes. t=0 returns a, t=1 returns b. */
+/** Linear blend of two hexes, upper case. t=0 returns a, t=1 returns b. */
 function mixHex(a: string, b: string, t: number): string {
-  const [ar, ag, ab] = parseHex(a);
-  const [br, bg, bb] = parseHex(b);
-  return toHex(ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t);
+  return toHex(mixRgb(parseHex(a), parseHex(b), t)).toUpperCase();
 }
 
 /**

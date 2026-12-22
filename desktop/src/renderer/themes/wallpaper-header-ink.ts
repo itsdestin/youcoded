@@ -1,4 +1,6 @@
 // Pure source-pixel estimate for cushion/float chrome. No browser or theme state lives here.
+import { contrastOfLuminance, rgbLuminance } from './colour-math';
+
 export type RGB = readonly [number, number, number];
 type ActiveStatus = 'red' | 'green' | 'blue' | 'amber';
 type StatusColors = Readonly<Record<ActiveStatus | 'gray', RGB>>;
@@ -26,12 +28,9 @@ interface HeaderInk {
 const valid = (color: RGB) => Array.isArray(color) && color.length === 3
   && color.every(v => Number.isFinite(v) && v >= 0 && v <= 255);
 const css = (color: RGB) => `rgb(${color.map(Math.round).join(' ')})`;
-const lum = (color: RGB) => color.map(channel => {
-  const v = channel / 255;
-  return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
-}).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+const lum = (c: RGB) => rgbLuminance(c[0], c[1], c[2]);
 /** WCAG contrast ratio between two opaque colours. */
-export const contrastRatio = (a: RGB, b: RGB) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
+export const contrastRatio = (a: RGB, b: RGB) => contrastOfLuminance(lum(a), lum(b));
 const ratio = contrastRatio;
 const floor = (color: RGB, pixels: readonly RGB[]) => {
   // A loop, not Math.min(...): wallpaper samples can exceed the argument limit.

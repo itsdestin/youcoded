@@ -19,8 +19,9 @@ const ROOT = path.resolve(__dirname, '../src/renderer');
 /** Files allowed their own window-level Enter, and why. A ratchet: an entry that no longer
  *  matches must be removed. */
 const ALLOWED: Record<string, string> = {
-  'components/ToolCard.tsx': 'chat cards (permission, question): Enter presses the card\'s highlighted button; outside the guide ("Not covered yet") and gated to the chat on screen (card-keys-context)',
-  'components/PromptCard.tsx': 'Claude Code prompt cards: same roving-button rule as ToolCard',
+  'components/tool-card/PermissionButtons.tsx': 'the chat card approval row: Enter presses the highlighted button; outside the guide ("Not covered yet") and gated to the chat on screen (card-keys-context)',
+  'components/tool-card/AskUserQuestionCard.tsx': 'the chat card question: Enter picks the focused option, same gate as the approval row',
+  'components/PromptCard.tsx': 'Claude Code prompt cards: same roving-button rule as the approval row',
   'components/InputBar.tsx': 'the message box: Enter sends a message, not a popup confirm',
 };
 
