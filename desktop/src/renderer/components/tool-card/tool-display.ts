@@ -24,8 +24,6 @@ function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max) + '…' : s;
 }
 
-// asString (the unknown-input validator this file introduced in PR #295) moved
-// to utils/tool-input.ts so ToolBody.tsx can share the exact same idiom.
 
 /**
  * Specialists 1c — what a Task card's header says. Kept out of the switch so
@@ -41,10 +39,8 @@ function taskDisplay(
 ): { label: string; detail: string } {
   const taskId = asString(input.task_id);
   const prompt = asString(input.prompt);
-  // WHY each management call has its own verb, in the right tense (Destin, 2026-10-22:
-  // "checking the status of subagents or sending additional notes often still reports as
-  // 'hiring specialist', which makes it seem like were adding a new subagent when we arent").
-  // `active` undefined (a caller with no status) reads as the "-ing" form.
+  // Each management call has its own verb and tense, so checking on or noting a helper never reads as hiring one.
+  // `active` undefined reads as the "-ing" form.
   const now = ctx?.active !== false;
   // `list: true` alone asks for the roster — nothing is hired.
   if (input.list === true && !taskId) {
@@ -116,24 +112,16 @@ export function friendlyToolDisplay(
     };
   }
   const { toolName, input } = tool;
-  // Q1-Q5's group verbs, reused here so a single card's label tracks status
-  // the same way a group's does — past tense once done, "-ing" while running
-  // — instead of showing "Reading foo.ts" forever, complete or not (Destin,
-  // 2026-09-06 follow-up). The specific file/command/pattern moves into the
-  // detail line so the label stays the plain-language action, not the argument.
-  // awaiting-approval counts as "active" too — it hasn't happened yet, so the
-  // past-tense form ("Ran a command") would claim something that isn't true.
-  // A Claude Code background run is still active after its call returned —
-  // "Running a command" while it works, "Ran a command" only once it ends.
+  // Past tense once done, "-ing" while running, as the group verbs do; the file or command goes in the detail
+  // line. awaiting-approval counts as active (it has not happened), and so does a Claude Code background run
+  // after its call returned.
   const active = tool.status === 'running' || tool.status === 'awaiting-approval'
     || tool.ccBackground?.status === 'running';
 
-  // The Browser (2026-10-13): one wording for both session kinds — a native
-  // call is "BrowserAct", a Claude Code one "mcp__youcoded-browser-<id>__BrowserAct".
+  // The Browser: one wording for both session kinds ("BrowserAct" and "mcp__youcoded-browser-<id>__BrowserAct").
   const browserTool = browserToolOf(toolName);
   if (browserTool) return browserToolDisplay(browserTool, input, active);
-  // WHY failed is its own state (Destin, after-walkthrough Q-shared-words): a refused step read "Created a file" with a small x. A card
-  // that failed says what did NOT happen; toolActionLabel's third argument does the same for the file tools below.
+  // Failed is its own state: the card says what did NOT happen.
   const failed = tool.status === 'failed';
   // YouCoded's own comment and Pages tools, in every chat type's spelling (utils/app-tool-words.ts), before the generic MCP fallback.
   const own = appToolDisplay(toolName, input, active ? 'active' : failed ? 'failed' : 'done');
@@ -163,8 +151,7 @@ export function friendlyToolDisplay(
       return { label, detail };
     }
 
-    // WHY file names only in Read/Write/Edit rows (2026-11-01 phone test): rows showed raw device paths like
-    // /data/user/0/com.youcoded.app.dev/files/home/plants.md. The full path is still in the expanded card.
+    // File names only: raw device paths are long; the expanded card has the full path.
     case 'Read': {
       const fp = asString(input.file_path);
       const label = toolActionLabel('Read', active);
@@ -194,7 +181,7 @@ export function friendlyToolDisplay(
       const files = Array.isArray(raw) ? raw.filter((f): f is string => typeof f === 'string') : [];
       const names = files.map(basename);
       return {
-        // Fix: a non-array `files` (malformed input) used to read "Sent 0 files".
+        // A non-array `files` (malformed input) must not read "Sent 0 files".
         label: files.length === 1 ? 'Sent a file' : files.length ? `Sent ${files.length} files` : 'Sent files',
         detail: names.length ? `· ${names.join(', ')}` : '',
       };
@@ -244,8 +231,8 @@ export function friendlyToolDisplay(
     case 'Grep': {
       const pattern = asString(input.pattern);
       const label = toolActionLabel('Grep', active);
-      // Fix: validate each field before interpolating — a malformed (non-string)
-      // glob/path/type used to render "[object Object]" or crash basename().
+      // Validate each field before interpolating: a malformed glob/path/type renders "[object Object]" or crashes
+      // basename().
       const glob = asString(input.glob);
       const grepPath = asString(input.path);
       const grepType = asString(input.type);
@@ -292,8 +279,7 @@ export function friendlyToolDisplay(
       });
     }
 
-    // Claude Code's helper and background-task management, and the native command checks
-    // (2026-10-22): their wording lives in management-labels.ts.
+    // Claude Code's helper/background-task management and the native command checks: management-labels.ts.
     case 'SendMessage':
     case 'ListAgents':
     case 'TaskOutput':
@@ -353,10 +339,7 @@ export function friendlyToolDisplay(
     }
 
     case 'TodoWrite': {
-      // Fix: a non-array todos (an object survives `|| []` — it's truthy)
-      // must never crash .filter()/.find(). Fell all the way through to the
-      // generic default before this case existed, showing the bare internal
-      // name "TodoWrite" with no detail at all (Destin, 2026-09-06).
+      // A non-array todos (a truthy object) must never crash .filter()/.find().
       const raw = input.todos;
       const todos = Array.isArray(raw) ? raw : [];
       const isTodoItem = (t: unknown): t is Record<string, unknown> => !!t && typeof t === 'object';
@@ -422,7 +405,7 @@ export function friendlyToolDisplay(
     }
 
     case 'ExitPlanMode': {
-      // WHY its own words for Antigravity (agy/plan-file.ts): its plan has no buttons; an ordinary message answers it.
+      // Antigravity's plan has no buttons; an ordinary message answers it (agy/plan-file.ts).
       return { label: input.answerInChat === true ? 'Plan ready. Reply to approve it or ask for changes.' : 'Plan ready — would you like to proceed?', detail: '' };
     }
 

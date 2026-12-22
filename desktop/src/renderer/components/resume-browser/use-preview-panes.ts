@@ -13,47 +13,24 @@ export function usePreviewPanes(open: boolean, cloneOrganizeId: string | null) {
   // from expandedId because in variants b/c nothing expands in the list at all.
   const [previewId, setPreviewId] = useState<string | null>(null);
   // ── One arrival, not three ──────────────────────────────────────────────
-  // Everything in the sheet — the header card, the conversation, the action
-  // card — changes at ONE moment, and that moment is after the new transcript
-  // is both read and painted. Three separate moments is what this replaced:
-  // the header and action card swapped on the click (local data), the
-  // transcript blanked and came back a second later (a disk read), and its
-  // bubbles painted a beat after that again (forty markdown blocks take longer
-  // than a frame to build, so the arrival — running on the compositor —
-  // started before they were drawn). Destin, 2026-09-10: "the header/footer
-  // cards switch, THEN the animation happens, THEN the messages pop in."
-  //
-  // So the sheet renders `shownId`, which LAGS `previewId` until the read
-  // settles. The click's acknowledgement is the row lighting up in the list,
-  // which is instant; the previous conversation stays on screen meanwhile,
-  // because the new one is built in its own hidden layer (paneIds, below)
-  // rather than in place of it.
-  //
-  // `staged` is the frame in between: the new content is committed and laid
-  // out while the sheet is still transparent, so the expensive paint happens
-  // invisibly. Only then does `.switch-arrival` go on. Without it the bubbles
-  // paint after the animation has begun, which is the third beat above.
+  // Header card, conversation and action card change at ONE moment, after the new transcript is read and
+  // painted. So the sheet renders `shownId`, which LAGS `previewId` until the read settles (the row lighting up
+  // is the click's acknowledgement), and the new one is built in its own hidden layer (paneIds).
+  // `staged` is the frame between: committed and laid out while transparent, so the expensive markdown paint
+  // happens invisibly before `.switch-arrival` runs.
   const [shownId, setShownId] = useState<string | null>(null);
   const [arrival, setArrival] = useState<'staged' | 'run' | null>(null);
-  // ── The header card tucks away while you read back (Destin, 2026-09-11) ──
-  // A preview opens on the NEWEST message, so reading it means scrolling UP,
-  // and the floating card covered the top of what you were reading. Scrolling
-  // up slides it out through the top of the sheet; scrolling down brings it
-  // back. `tuckMark` is the position the last decision was made from, so slow
-  // moves add up against it instead of each being judged alone.
+  // ── The header card tucks away while you read back ──
+  // A preview opens on the newest message, so reading means scrolling up, where the floating card covers the top:
+  // scrolling up slides it out, down brings it back. `tuckMark` is where the last decision was made from, so
+  // slow moves add up.
   const [headerTucked, setHeaderTucked] = useState(false);
   const tuckMark = useRef<{ el: EventTarget | null; top: number; height: number }>({ el: null, top: 0, height: 0 });
   // ── Conversations kept built ────────────────────────────────────────────
-  // A click used to read and format its conversation from scratch every time,
-  // even one previewed a moment ago: 0.6–1 s from click to settled on large
-  // conversations (measured 2026-09-11). The main chat switches in half a
-  // millisecond because every open conversation stays built and merely hidden;
-  // this keeps the last few previewed the same way, plus the one the pointer is
-  // resting on or pressing (warmPane), so most clicks only reveal a layer that
-  // is already there.
-  //
-  // `paneIds` is in INSERTION order and never reordered — React moving a
-  // layer's DOM node would reset its scroll position. Recency is paneUsedAt.
+  // Reading and formatting a large conversation takes most of a second, so the last few previewed stay built
+  // and hidden, plus the one the pointer rests on or presses (warmPane).
+  // `paneIds` is in INSERTION order, never reordered: moving a layer's DOM node resets its scroll position.
+  // Recency is paneUsedAt.
   const [paneIds, setPaneIds] = useState<string[]>([]);
   const paneUsedAt = useRef(new Map<string, number>());
   // Mounted layers whose first read has finished. A layer that unmounts drops
@@ -104,9 +81,8 @@ export function usePreviewPanes(open: boolean, cloneOrganizeId: string | null) {
   const onPreviewScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.target;
     if (!(el instanceof HTMLElement)) return;
-    // Card #190: a conversation too short to scroll has room reserved under the
-    // card instead (SessionPreviewPane fitTopInset), so the card stays put —
-    // sliding it away would only leave that room empty.
+    // A conversation too short to scroll has room reserved under the card instead (SessionPreviewPane fitTopInset),
+    // so the card stays put.
     if (el.hasAttribute('data-top-reserved')) return;
     // Only the conversation on screen counts. A hidden layer jumps itself to
     // its newest message when its read lands, and that is not the reader moving.
@@ -129,9 +105,8 @@ export function usePreviewPanes(open: boolean, cloneOrganizeId: string | null) {
     setHeaderTucked(moved < 0);
   };
   // ── The card's real height, for the room a short conversation reserves ──
-  // (card #190). Measured, never hard-coded: the card grows with tags, a note,
-  // a long title. A callback ref: read when the card mounts (during commit, so
-  // before paint) and again whenever it resizes; 0 while there is no card.
+  // Measured, never hard-coded (tags, a note, a long title grow it). A callback ref: read at mount (before
+  // paint) and on resize; 0 while there is no card.
   const [headerHeight, setHeaderHeight] = useState(0);
   const headerRo = useRef<ResizeObserver | null>(null);
   const headerStripRef = useCallback((el: HTMLDivElement | null) => {

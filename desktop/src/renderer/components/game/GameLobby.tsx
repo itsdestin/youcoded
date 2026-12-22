@@ -8,7 +8,7 @@ import type { HeadToHead } from '../../state/marketplace-api-client';
 import { recordSentence, recordsByOpponent } from './head-to-head';
 import { useFriends, type ApiResult } from './useFriends';
 import { NameWithPill, PresencePill } from './FriendsPanel';
-// WHY (Office fix round 5): the reload button reloads the window, so open Office documents save first.
+// The reload button reloads the window, so open Office documents save first.
 import { reloadAfterOfficeSave } from '../office/office-store';
 // Task 7c, workbench-only auto-play — see the effect below and
 // dev/workbench/fake-party.ts. isWorkbenchAutoplay() is false in every
@@ -28,13 +28,8 @@ interface Props {
   onAddFriend?: () => void;
 }
 
-// Classify the lobby error so the hint matches the actual cause.
-// Tone rules for this screen (Destin's direction):
-//  - no jargon, no "error codes" in the user-facing hint
-//  - don't catastrophize — most of these resolve themselves in seconds
-//  - tell the user what *they* can do, not what the code is doing
-// The raw code stays in the headline string (from the reducer) for
-// debugging, but the hint below it is always plain language.
+// Classify the lobby error so the hint matches the cause. Tone: no jargon or error codes in the hint, no
+// catastrophizing, say what the user can do. The raw code stays in the headline (from the reducer) for debugging.
 function classifyPartyError(msg: string | null): { hint: string } {
   // Note: the not-signed-in case is no longer an error — it's handled by the
   // SignInScreen gate in GameLobby (identity comes from the marketplace sign-in,
@@ -85,12 +80,8 @@ function ErrorScreen({ connection }: { connection: GameConnection }) {
     setTimeout(() => setRetrying(false), 4000);
   };
 
-  // WHY ErrorState, not the big red "!" disc over a red line (error-notices-1,
-  // 2026-10-12): that screen was the old "errors are a mark, not a box" rule. The
-  // guide now makes every error the one notice box, buttons inside at the right, and
-  // a problem takes the place of what it is about — here the whole game pane. The
-  // words are the same two (the connection's own error, then the hint); Retry is the
-  // filled button, last; "Reload app" still appears only after two retries.
+  // An error is the one notice box (design guide) in place of the whole pane: connection error then hint, Retry
+  // filled and last; "Reload app" only after two retries.
   const more = [
     ...(retryCount >= 2 ? [{ label: 'Reload app', onClick: () => reloadAfterOfficeSave() }] : []),
     { label: 'Dismiss', onClick: () => dispatch({ type: 'CLEAR_CHALLENGE' }) },
@@ -102,19 +93,15 @@ function ErrorScreen({ connection }: { connection: GameConnection }) {
         moreActions={more}
         busy={retrying}
         onRetry={handleRetry}
-        // The machine detail under Details, inside the box (popup-cards-8#Q-1: Details sits inside the error box, everywhere).
+        // The machine detail under Details, inside the error box.
         details={detail ?? undefined}
       />
     </div>
   );
 }
 
-// The lobby (redesign backlog row 11). Destin: "this game panel should just show
-// scores for each person and such with challenge. no add friend in game panels."
-// Everything social — your own presence, add a friend, requests, unfriend/block —
-// moved to the friends panel at the top of the Games list (FriendsPanel.tsx). What
-// stays is what you came to a game for: an incoming challenge, and each friend with
-// their live state, your record against them AT THIS GAME, and Challenge.
+// The lobby: what you came to a game for (an incoming challenge; each friend with live state, your record at THIS
+// game, Challenge). Everything social lives in the friends panel on the Games list (FriendsPanel.tsx).
 function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFriend }: Props) {
   const state = useGameState();
   const dispatch = useGameDispatch();
@@ -204,10 +191,7 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
       <section>
         <SectionLabel className="mb-2">Friends</SectionLabel>
         {f.merged.length > 0 ? (
-          // The Settings list (Destin picked it, G2C-2): each friend its own boxed row, 8px
-          // apart (guide "Lists and menus" → settings-style lists are boxed rows; SettingRow).
-          // Name with its status pill beside it, no @handle (G2-7); your record at this game as
-          // a sentence under it (GC-3); Challenge at the right.
+          // Settings-style boxed rows: name with status pill (no @handle), your record beneath, Challenge right.
           <div className="flex flex-col gap-2">
             {f.merged.map((row) => {
               const rec = records.get(row.id);
@@ -215,8 +199,7 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
                 <SettingRow
                   key={row.id}
                   variant="nav"
-                  // Presence is real while incognito too (a hidden connection, round 5), but a
-                  // challenge would reveal you — so no Challenge until you go online.
+                  // Presence is real while incognito (hidden connection), but a challenge would reveal you.
                   title={<NameWithPill name={row.name} pill={state.connected ? <PresencePill row={row} /> : undefined} />}
                   description={rec ? recordSentence(rec, row.name) : 'Not played yet'}
                   control={row.online && !incognito ? <ChallengeButton onClick={() => connection.challengePlayer(row.id, gameId)} /> : undefined}
@@ -225,9 +208,8 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
             })}
           </div>
         ) : f.loaded ? (
-          // Guide "Empty states": first time → a card, a short explanation and one
-          // full-width filled button. Adding friends happens on the Games list now,
-          // so the button goes there (Destin: "no add friend in game panels").
+          // Empty state: a card with a short explanation and one filled button to the Games list, where friends
+          // are added.
           <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-3`}>
             <p className="text-sm text-fg">No friends yet. Add a friend on the Games list, then challenge them here.</p>
             <Button variant="primary" className="w-full" onClick={onAddFriend}>Add a friend</Button>
@@ -242,10 +224,8 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
   );
 }
 
-/** Challenge only when the friend has a live presence entry. FILLED (Destin, G2-8: "challenge
- *  button should be dark probably") — it is the action this page exists for. This overrides
- *  change 47's "outlined, so a row of them doesn't read as alerts" and the guide's "one filled
- *  button per view" whenever two friends are online; recorded in the friction log. */
+/** Challenge only when the friend has a live presence entry. FILLED on purpose, overriding "one filled button per
+ *  view". */
 function ChallengeButton({ onClick }: { onClick: () => void }) {
   return <Button size="sm" onClick={onClick} className="shrink-0">Challenge</Button>;
 }
@@ -266,9 +246,7 @@ function JoiningScreen({ connection }: { connection: GameConnection }) {
     }
   }, [timedOut, connection, dispatch]);
 
-  // The only way here is accepting a friend's challenge, so the room code
-  // (still the internal capability token) means nothing to the user —
-  // don't display it. Removed with the manual create/join UI, 2026-07-09.
+  // Only reached by accepting a friend's challenge, so the room code (the capability token) is never displayed.
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-6 px-4 py-8">
       <div className="flex flex-col items-center gap-2">
@@ -289,10 +267,7 @@ function JoiningScreen({ connection }: { connection: GameConnection }) {
 function WaitingScreen({ connection }: { connection: GameConnection }) {
   const dispatch = useGameDispatch();
 
-  // The only way here is challenging a friend, so the old share-this-room-code
-  // display (code boxes + Copy Code) came out with the manual create/join UI
-  // (2026-07-09). The room code still exists internally as the
-  // capability token — the challenge message already delivered it to the friend.
+  // Only reached by challenging a friend; the room code is the capability token the challenge already delivered.
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-6 px-4 py-8">
       <div className="flex flex-col items-center gap-2">
@@ -373,10 +348,8 @@ export default function GameLobby({ connection, incognito, onToggleIncognito, ga
   if (state.partyError && !incognito) return <ErrorScreen connection={connection} />;
   if (state.screen === 'joining') return <JoiningScreen connection={connection} />;
   if (state.screen === 'waiting') return <WaitingScreen connection={connection} />;
-  // Show connecting spinner while the platform layer opens the presence socket
-  // (setup screen, not incognito). The slow-connect hint that used to live here
-  // was tied to the retired PartyKit client's HTTP probe — removed with it
-  // (Task 7). A real socket failure surfaces via PARTY_ERROR → ErrorScreen above.
+  // Spinner while the platform layer opens the presence socket. A real socket failure surfaces via PARTY_ERROR →
+  // ErrorScreen above.
   if (!state.connected && !incognito) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 px-4 py-8">

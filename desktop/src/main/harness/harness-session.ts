@@ -864,7 +864,7 @@ export class HarnessSession extends EventEmitter {
       injectionBudgetTokens: this.profile.injectionBudgetTokens,
       toolNames: [...this.toolByName.keys()],
       droppedMcpServers: [...this.tools.dropped],
-      skills: ((c) => c.list().map((sk) => ({ ...sk, scope: c.scopeOf?.(sk.id) })))(this.tools.scopedSkills()), // scope: the panel's Global/Project tabs sort on it (#251)
+      skills: ((c) => c.list().map((sk) => ({ ...sk, scope: c.scopeOf?.(sk.id) })))(this.tools.scopedSkills()), // scope: the panel's Global/Project tabs sort on it
       // Small models get no Skill tool, though /name still works.
       skillsOffered: this.profile.exposeSkillCatalog && this.profile.supportsTools,
     };
@@ -2078,16 +2078,10 @@ export class HarnessSession extends EventEmitter {
       const verdict = checkPathGuard(subject, this.opts.cwd, this.opts.internalReadRoots);
       if (verdict.kind === 'deny') return { text: verdict.reason, isError: true };
       if (verdict.kind === 'external') {
-        // Before raising the ask: did the model INVENT this outside path for a
-        // file that actually lives in the workspace? (2026-08-16 stuck-session
-        // investigation — a local model turned Glob's workspace-relative
-        // "ROADMAP.md" into "/youcoded-dev/ROADMAP.md" and the turn hung on an
-        // approval prompt for a location that exists nowhere.) Answering with
-        // the real path is both more useful and less alarming than asking the
-        // user to authorize fiction. Only fires for tools whose target must
-        // pre-exist, only when the outside path is confirmed absent, and only
-        // when the replacement is confirmed present INSIDE the cwd jail — so
-        // it can never widen what the model may reach.
+        // Before asking: did the model INVENT this outside path for a file that lives in the workspace
+        // (local models turn a relative "ROADMAP.md" into "/proj/ROADMAP.md")? Answer with the real path
+        // instead. Only for tools whose target must pre-exist, only when the outside path is confirmed
+        // absent and the replacement present inside the cwd jail, so it never widens what is reachable.
         const match = REQUIRES_EXISTING_TARGET.has(call.toolName)
           ? workspaceMatchFor(subject, this.opts.cwd, isExistingFile)
           : null;
@@ -2113,10 +2107,7 @@ export class HarnessSession extends EventEmitter {
       }
     }
 
-    // 3a. Card #207: a comment tool pointed at a file in another folder. Before
-    //     this, ReadFileComments had no path subject at all and the store
-    //     refused the call outright ("path-outside-project"), so the person
-    //     was never asked. Now it asks — once, or for the rest of this chat —
+    // 3a. A comment tool pointed at a file in another folder asks the person (once, or for the rest of this chat),
     //     and the tool keeps that file's comments by its real location.
     const commentsReach = outsideCommentsVerdict(call.toolName, args, this.opts.cwd);
     if (commentsReach.kind === 'deny') return { text: commentsReach.reason, isError: true };
@@ -2136,8 +2127,7 @@ export class HarnessSession extends EventEmitter {
       // Denied below every rule, same as a deny-list hit — never logs the
       // command, only which of the four words tripped it.
       log('INFO', 'HarnessSession', 'the admin floor refused a command outright', { sessionId: this.opts.sessionId, word: adminVerdict.word });
-      // Per-word message (review T1-4): pkexec/run0 vs doas/su fail for
-      // DIFFERENT reasons — refuseMessage states the true one for each word.
+      // refuseMessage is per word: pkexec/run0 and doas/su fail for different reasons.
       return { text: refuseMessage(adminVerdict.word), isError: true };
     }
     const isAdmin = adminVerdict?.kind === 'admin';
@@ -2190,11 +2180,9 @@ export class HarnessSession extends EventEmitter {
       // same rule a root session's own remember-rule listener would.
       const d = await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: call.toolName, toolInput: call.input as any, denyListed: decision.denyListed, external: externalAsk, ...(floorStop ? { floorStop } : {}), subject }));
       if (d.behavior === 'canceled') return 'interrupted';
-      // Task 8: d.message carries specific copy for a deny that ISN'T a real
-      // user decline — e.g. child-ask-router's outside-the-folder refusal for
-      // a specialist, which must not read as "the user said no" when no user
-      // was ever asked. Falls back to the real-decline copy
-      // (still accurate for an actual respond({behavior:'deny'})).
+      // d.message carries specific copy for a deny that ISN'T a real user decline (e.g. a specialist's
+      // outside-the-folder refusal, where no user was asked, must not read as "the user said no"); else the
+      // real-decline copy.
       if (d.behavior !== 'allow') return { text: d.message ?? 'The user declined this action. Ask what they would like instead, or try a different approach.', isError: true };
       // Yes on a website's first-visit card covers that site for the rest of this chat.
       if (call.toolName === 'WebFetch' && typeof subject === 'string') this.approvedSites.add(subject);
@@ -2204,7 +2192,7 @@ export class HarnessSession extends EventEmitter {
         && (call.toolName === 'Write' || call.toolName === 'Edit')) this.externalEditsAllowed = true;
       if (d.allowEditsForChat === true && !externalAsk && !floorStop && !this.opts.isSpecialistChild
         && (call.toolName === 'Write' || call.toolName === 'Edit')) this.editsAllowedForChat = true;
-      // Card #207: the comment-tool counterpart — main assistant only.
+      // The comment-tool counterpart: main assistant only.
       if (externalAsk && commentsReach.kind === 'outside' && !this.opts.isSpecialistChild
         && d.allowOutsideCommentsForSession === true) this.outsideCommentsAllowed = true;
       // WHY: a later destructive-command ask can carry a valid admin choice
@@ -2245,8 +2233,8 @@ export class HarnessSession extends EventEmitter {
       }
     }
 
-    // 4b. Same-website guard (review deck round 3, Q-7): only a link-following download allowed by a saved one-website rule
-    //     (or just saved with Always allow) is walked and rewritten; a plain Yes, exact grant or mode runs as typed.
+    // 4b. Same-website guard: only a link-following download allowed by a saved one-website rule (or one just
+    //     saved with Always allow) is walked and rewritten; a plain Yes, exact grant or mode runs as typed.
     let execArgs = args;
     const guardHost = decision.action === 'allow' ? decision.downloadGuard?.host : ask_savedDownloadHost;
     if (guardHost !== undefined && isBash && typeof subject === 'string') {
@@ -2261,9 +2249,8 @@ export class HarnessSession extends EventEmitter {
       sessionId: this.opts.sessionId,
       cwd: this.opts.cwd,
       signal: this.abort!.signal,
-      // Task 6/7: the Task tool's own call id, threaded through as
-      // createChild's future parentToolCallId so the host can stamp the
-      // child's display events with the launch card they belong under.
+      // The Task tool's own call id, createChild's parentToolCallId, so the host stamps the child's display events
+      // with their launch card.
       toolCallId: call.toolCallId,
       // This session's CURRENT binding identifies the provider for automatic
       // specialist defaults and serves an explicit `model: "parent"` request.
@@ -2286,9 +2273,7 @@ export class HarnessSession extends EventEmitter {
       // NativeSessionHost.shellsFor). Spread so an unwired session leaves
       // ctx.shells genuinely absent rather than explicitly undefined.
       ...(this.opts.shells ? { shells: this.opts.shells } : {}),
-      // admin-password design §2.3/§6/§11 task 5: same spread convention —
-      // absent means Bash never registers/never gets the askpass env,
-      // exactly the pre-feature behavior.
+      // Same spread convention: absent means Bash never registers or gets the askpass env.
       ...(this.opts.runningCalls ? { runningCalls: this.opts.runningCalls } : {}),
       ...(this.opts.adminPasswordEnv ? { adminPasswordEnv: this.opts.adminPasswordEnv } : {}),
       ...(this.opts.adminPasswordService ? { adminPasswordService: this.opts.adminPasswordService } : {}),

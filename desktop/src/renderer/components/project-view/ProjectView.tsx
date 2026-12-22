@@ -166,9 +166,8 @@ export function ProjectView(props: ProjectViewProps) {
   const dispatch = useArtifactDispatch();
   const projectViewOpen = useArtifactSelector((s) => s.projectViewOpen);
   const [projects, setProjects] = useState<CentralIndexProject[]>([]);
-    // `projects` starts as [], same as a new install's answer: this flag stops the first-run card
-    // flashing before the index replies.
-  // index answers. False until phase 1 of the load below resolves.
+    // `projects` starts as [], same as a new install's answer: this flag stops the first-run card flashing before
+    // the index replies. False until phase 1 of the load below resolves.
   const [indexLoaded, setIndexLoaded] = useState(false);
   // The first read of the list failed (newest open only); Try again bumps `indexTry`.
   const [indexFailed, setIndexFailed] = useState(false);
@@ -308,7 +307,7 @@ export function ProjectView(props: ProjectViewProps) {
     let cancelled = false;
     // The loaded flag is NOT reset per open: the last list stays until replaced, or it flickers.
     setIndexFailed(false);
-    // Phase 1: the fast list, so a project is selected without waiting on disk scans.
+    // First the fast list, so a project is selected without waiting on disk scans.
     window.claude.artifacts.listProjectsIndex().then((res: any) => {
       if (cancelled) return;
       // A refused read must show, not leave "Select a project".
@@ -319,7 +318,7 @@ export function ProjectView(props: ProjectViewProps) {
       // one browsed.
       setActiveProject(matchProjectByPath(res.projects, activeCwdRef.current)
         ?? (res.projects.length > 0 ? res.projects[0] : null));
-      // Phase 2: file and conversation counts merge in when ready.
+      // Then file and conversation counts merge in when ready.
       (window.claude as any).artifacts.listProjectsIndex({ withCounts: true }).then((res2: any) => {
         if (cancelled || !res2?.ok) return;
         setProjects(res2.projects);

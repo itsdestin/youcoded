@@ -9,12 +9,8 @@ import { chatgptUsageFixture, chatgptPlanPin } from './usage';
 
 export function createAccountMocks(ctx: MockContext) {
   const { store, openrouterKey } = ctx;
-  // Sign in with ChatGPT, pinned by `?chatgpt=` (signed-out 
-  //  waiting 
-  //  signed-in 
-  //  free 
-  //  blocked;
-  // default signed-in Plus, so the picker shows plan models). Unpinned, Sign in finishes after ~2.5s.
+  // Sign in with ChatGPT, pinned by `?chatgpt=` (signed-out | waiting | signed-in | free | blocked; default
+  // signed-in Plus, so the picker shows plan models). Unpinned, Sign in finishes after ~2.5s.
   const chatgptPin = chatgptPlanPin();
   const CHATGPT_SIGNED_IN: ChatGptAccountStatus = {
     state: 'signed-in', email: 'destin@example.com', plan: 'plus',

@@ -1,6 +1,7 @@
-// How a recording is told to the model and recognised in the chat (card 267 task 10, design §10). Pure.
+// How a recording is told to the model and recognised in the chat. Pure.
 //
-// §10: "Audio-capable models get the WAV; others (Claude Code included) get the built-in speech-to-text's written copy; the recording stays in the message."
+// Audio-capable models get the WAV; others (Claude Code included) get the built-in speech-to-text's written copy;
+// the recording stays in the message.
 
 /** The files the recorder makes (main/media/recording-store.ts). WHY the name and the folder are both checked: a chat message can carry any path, and only a
  *  file the app itself named, in the folder the app keeps recordings in, is drawn as a sound. */
@@ -9,8 +10,8 @@ export function isRecordingPath(p: string): boolean {
   const name = parts[parts.length - 1] ?? '';
   const dir = parts[parts.length - 2] ?? '';
   const home = dir === 'YouCoded' && parts[parts.length - 3] === 'Music';
-  // WHY: since 2026-12-19 a new recording is saved in the app's own per-chat folder (<home>/.youcoded/recordings/<chat>/); the project's Recordings folder and Music/YouCoded
-  // are still recognised so recordings an earlier version saved there keep drawing as sounds.
+  // New recordings are saved under <home>/.youcoded/recordings/<chat>/; the project's Recordings folder and
+  // Music/YouCoded are still recognised so older ones keep drawing as sounds.
   const own = parts[parts.length - 3] === 'recordings' && parts[parts.length - 4] === '.youcoded' && dir !== '';
   return /^Recording \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}( \(\d+\))?\.wav$/.test(name) && (dir === 'Recordings' || home || own);
 }

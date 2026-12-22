@@ -65,14 +65,9 @@ function grantFolderName(workDir: unknown, sessionCwd?: string): string {
 // menu, never a fixed list (the old fixed list could approve on "No").
 
 /**
- * One card for SEVERAL skill invocations in a turn: "Invoked 2 skills:
- * brainstorming and writing-plans" (Destin, 2026-09-02 bubble-grouping deck,
- * B-7: "instead of one card above another, a single card that concatenates").
- * Same dashed, non-interactive shell as the single Skill card — it is an
- * annotation, not an expandable card. Status is the stack's: a failed skill
- * shows the fail glyph, one still launching shows the spinner, else the note.
- * Rendered by AssistantTurnBubble's trailing skill row when a turn invoked
- * two or more skills; a single skill keeps its own card.
+ * One card for SEVERAL skill invocations in a turn ("Invoked 2 skills: a and b"): the dashed, non-interactive
+ * shell of the single Skill card, since it is an annotation. A failed skill shows the fail glyph, one still
+ * launching the spinner. AssistantTurnBubble renders it for two or more; a single skill keeps its own card.
  */
 export function StackedSkillsCard({ skills }: { skills: ToolCallState[] }) {
   const names = skills.map((t) => skillBareName(t.input) || 'skill');
@@ -109,18 +104,9 @@ interface Props {
 }
 
 export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, ask }: Props) {
-  // Seed from the module-level mode so a card that mounts AFTER Ctrl+O fired
-  // (e.g. when its parent tool group just opened) starts in the right state.
-  // Chatsearch cards used to force-open here (their whole point was the
-  // Preview/Resume buttons, hidden by a collapsed header) — reversed by the
-  // owner (Task 4, compare surface 'chatsearch-results' R2 'b-closed'):
-  // search results are skimmed once and scrolled past, so they now behave
-  // like every other tool card and start collapsed same as anything else.
-  // A helper's ask is the ONE thing that still force-opens a card, and it
-  // applies to a chatsearch card too: its buttons are useless behind a
-  // collapsed header (Specialists 1c).
-  // WHY: a workflow waiting for the user's OK also opens (approved design, deck cc-workflows-messaging C-7):
-  // its steps are what the user is agreeing to, and a folded card showed only Yes/No.
+  // Seeded from the module-level mode so a card mounting AFTER Ctrl+O starts in the right state. Chatsearch
+  // cards start collapsed like any other. A helper's ask force-opens (its buttons are useless collapsed), and so
+  // does a workflow awaiting OK: its steps are what the user is agreeing to.
   const workflowAsk = tool.toolName === 'Workflow' && tool.status === 'awaiting-approval';
   // WHY every Antigravity ask too, except a command or a question: the header gives at most one argument, and what the person is agreeing to is all of
   // them, so they must not be behind a click. A command is on the closed card itself (AgyAskDetails),
@@ -134,38 +120,28 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
-  // Optional: the workbench tool gallery (?mode=workbench&view=tools) renders
-  // ToolCard outside the ArtifactProvider. Missing cwd just drops the folder
-  // name from the confirm header rather than crashing the card.
-  // WHY a narrow selector (perf, 2026-09-23): the whole state redrew this memoized card on any file write.
+  // Optional: the workbench tool gallery renders ToolCard outside the ArtifactProvider.
+  // A narrow selector: the whole state would redraw this memoized card on any file write.
   const sessionCwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   // Specialists 1c: a `task_id` call names ANOTHER card's child — look up that
   // child's run so the header can say "Note to Wren…" (a narrow selector, so
   // this memoized card does not re-render on every session update).
   const taskTargetId = tool.toolName === 'Task' ? asString(tool.input.task_id) : '';
   const taskTarget = useSpecialistRunByChild(sessionId, taskTargetId || undefined);
-  // Task 10: same lookup TaskConsentBlock uses, so the Always-allow gate
-  // below and the consent envelope above never disagree about whether this
-  // hire is a built-in. Hooks can't be called conditionally, so this runs
-  // for every card — `agent` is '' for anything that isn't an untargeted
-  // Task hire, and useSpecialistDefinition('') returns undefined for free.
+  // The same lookup as TaskConsentBlock, so the Always-allow gate and the consent envelope never disagree about a
+  // built-in. Hooks can't be conditional, so it runs for every card: `agent` is '' unless it is an untargeted Task
+  // hire, and useSpecialistDefinition('') returns undefined for free.
   const hireAgent = tool.toolName === 'Task' && !taskTargetId ? asString(tool.input.agent) : '';
-  // Fix (Task 10 review): cwd must be gated the SAME as agentId, not passed
-  // through unconditionally — passing the real cwd for every card forced a
-  // per-project specialists.list() disk read (three folders) off the FIRST
-  // tool card of ANY kind in a session, hire or not, and every other card
-  // then subscribed to that cache entry and re-rendered on its changes (the
-  // roster hook is useState+useEffect, not useSyncExternalStore, so
-  // React.memo on ToolCard does not stop it). A hire card still has a truthy
-  // hireAgent, so it is unaffected — this only collapses NON-hire cards onto
-  // the one shared empty-cwd cache entry instead of a fresh per-project read.
+  // cwd is gated like agentId: passing it for every card forces a per-project specialists.list() disk read off
+  // the first tool card of any kind, and every card then re-renders on that cache entry (the roster hook is
+  // useState + useEffect, so memo does not stop it). Non-hire cards share the empty-cwd entry.
   const hireDefinition = useSpecialistDefinition(hireAgent ? sessionCwd : undefined, hireAgent || undefined);
   // A management call (SendMessage, TaskOutput, TaskStop, BashOutput, KillShell) names
   // the helper or command it acts on — look up that one name (a narrow selector; every
   // other card has no target and subscribes to nothing).
   const targetLabel = useBackgroundTarget(sessionId, managementTargetId(tool.toolName, tool.input));
-  // A message to another of your sessions: your title for it and what became of it (deck cc-workflows-messaging A-7, A-8).
-  // Subscribes to nothing on any other card.
+  // A message to another of your sessions: your title for it and what became of it. Subscribes to nothing on any
+  // other card.
   const peer = usePeerMessage(sessionId, tool);
   const display: { label: string; detail: React.ReactNode } = ask ? { label: ask.label, detail: ask.detail ?? '' }
     // WHY the plain wording: a server can give its tool the name of one of the app's own, whose wording would then say something else
@@ -178,16 +154,13 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
     targetLabel,
     peer,
   });
-  // Specialists 1c: the REAL status of a Task card is its run record, not its
-  // tool result — a background hire's result is only the launch ack (Destin's
-  // 1b hands-on, Test 4: the card read ✓ while the child was still working).
+  // The REAL status of a Task card is its run record: a background hire's result is only the launch ack.
   const run = tool.toolName === 'Task' ? tool.specialistRun : undefined;
   // G-1: a Bash card with a shell-run record shows the RUN's state the same
   // way — its tool result is only the launch acknowledgment.
   const shell = tool.toolName === 'Bash' ? tool.shellRun : undefined;
-  // Claude Code's background Agent / Bash (2026-09-24): same idea — the
-  // receipt says 'complete', the run record says whether the work is done.
-  // Only on a receipt that succeeded; a failed launch shows the tool's failure.
+  // Claude Code's background Agent / Bash likewise: the receipt says 'complete', the run record says whether the
+  // work is done. Only on a successful receipt; a failed launch shows the tool's failure.
   const ccBg = tool.status === 'complete' ? tool.ccBackground : undefined;
   const runIcon: 'spinner' | 'check' | 'fail' | 'stopped' | 'ended' | null =
     tool.status === 'awaiting-approval' ? null
@@ -214,10 +187,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   const cardBorder = isCompactSkill
     ? 'border border-dashed border-edge-dim/60'
     : 'border border-edge';
-  // select-none: the title row is chrome, not highlightable or copyable
-  // (Destin, 2026-09-10). The expandable header is a <button>, which
-  // globals.css already covers; the compact-skill header is a <div>, so the
-  // class is what covers it. The card's BODY (commands, output) stays selectable.
+  // select-none: the title row is chrome. The compact-skill header is a <div>, so globals.css's <button> rule
+  // does not cover it. The body stays selectable.
   const headerClass = isCompactSkill
     ? 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'
     : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left hover:bg-inset/50 transition-colors select-none';
@@ -237,13 +208,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         <QuestionIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
       )}
       {runIcon === null && tool.status === 'complete' && (
-        // Skills get the note glyph on success — visually distinct from
-        // the generic check used by every other tool, since "skill ran"
-        // carries different meaning ("Claude consulted instructions/notes")
-        // than "command finished." Failed skills still use the FailIcon.
-        // A chatsearch card gets the chat bubble for the same reason (Destin,
-        // 2026-08-27 gate, M-row): a tick says "the command exited 0", which
-        // is the least interesting thing about a list of past conversations.
+        // Skills get the note glyph on success ("consulted instructions", not "command finished"), chatsearch
+        // cards the chat bubble: a tick says only that the command exited 0.
         isCompactSkill ? (
           <NoteIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
         ) : isChatsearch ? (
@@ -312,22 +278,18 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         </div>
       )}
 
-      {/* One-core R6-2: the answer is drawn but the computer has not confirmed it yet. Shown only if the wait is noticeable (a fast link never flashes it). */}
+      {/* The answer is drawn but the computer has not confirmed it yet; shown only if the wait is noticeable. */}
       {tool.status === 'running' && tool.answerPending && <PendingAnswerNote />}
 
       {/* Permission / AskUserQuestion / ExitPlanMode UI */}
       {tool.status === 'awaiting-approval' && (tool.requestId || tool.expired) && (() => {
         // AskUserQuestion needs its own UI with option selection instead of Yes/No
         const isAskUser = tool.toolName === 'AskUserQuestion' && isValidQuestions(tool.input);
-        // ExitPlanMode is Claude Code's own plan menu, not a Yes/No permission —
-        // PlanApprovalCard renders the rows that menu is actually showing.
+        // ExitPlanMode is Claude Code's own plan menu; PlanApprovalCard renders the rows it is actually showing.
         const isPlanApproval = tool.toolName === 'ExitPlanMode';
-        // A KEPT card (the hook socket died, requestId cleared) whose Claude Code
-        // menu may still be live. The plan card needs no socket — it answers by
-        // typing into the menu — so it keeps working unchanged and settles the
-        // card quietly. Every other kept card gets ExpiredApprovalActions.
-        // `expired` is only ever set on the Claude Code hook path ('hook-closed');
-        // native sessions have no terminal and never keep a card (chat-reducer).
+        // A KEPT card (hook socket died, requestId cleared) whose Claude Code menu may still be live. The plan
+        // card needs no socket (it types into the menu), so it keeps working; other kept cards get
+        // ExpiredApprovalActions. `expired` is only set on the Claude Code hook path.
         if (tool.expired || !tool.requestId) {
           const settle = () => {
             if (!sessionId) return;
@@ -346,7 +308,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             window.claude?.remote?.broadcastAction(action);
           }
         };
-        // One-core R6-2: a phone answers at once (state/phone-actions.ts); the computer's own window and a helper's ask keep the old path.
+        // A phone answers at once (state/phone-actions.ts); the computer's window and a helper's ask do not.
         const answerNow = (decision: object): boolean => !!sessionId && !!tool.requestId && !tool.specialist && answerPermission({
           sessionId, requestId: tool.requestId, decision, dispatch,
           tools: () => chatStore.getSession(sessionId).toolCalls,
@@ -381,15 +343,10 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
               // FIRST, so the socket release below cannot come back to this
               // device as "answered elsewhere"…
               onRespondedCb();
-              // (A card that became KEPT while the keys went in — Esc and
-              // clear-context make Claude Code kill the hook — is rendered by
-              // the kept branch above, and PlanApprovalCard calls the LATEST
-              // onAnswered, so that branch's settle runs instead of this.)
-              // …then release the hook's held socket with NO decision. The relay
-              // prints no decision and Claude Code ignores it (measured on
-              // 2.1.281: a decision-less hook answer leaves its own menu live and
-              // a late one changes nothing). Never a deny here: a deny that beat
-              // the keystroke would reject the plan the user just approved.
+              // (A card that became KEPT while the keys went in — Esc and clear-context make Claude Code kill the
+              // hook — is rendered by the kept branch above, and PlanApprovalCard calls the LATEST onAnswered.)
+              // …then release the hook's held socket with NO decision: Claude Code ignores it, leaving its own
+              // menu live. Never a deny: one that beat the keystroke would reject the approved plan.
               if (tool.requestId) {
                 window.claude.session.respondToPermission(tool.requestId, {}).catch(() => {});
               }
@@ -411,32 +368,11 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             filePath={typeof (tool.input as any)?.file_path === 'string' ? (tool.input as any).file_path : undefined}
             chainsHonoured={tool.chainsHonoured}
             folderName={sessionCwd ? basename(sessionCwd) : undefined}
-            // Budget gates are a plain Yes/No "Continue?" — no "Always allow".
-            // `tool.external` joins them: the engine forces an ask for every path
-            // outside the session folder and never consults the stored rules
-            // there, so offering "Always allow" would promise a grant that can
-            // never fire. Spec 2026-08-11, finding 3.
-            // Specialists 1c: a `task_id` management call (note / resume / stop)
-            // grants nothing new, so there is nothing an "Always allow" could
-            // remember — and offering it invited a blanket-delegation misread
-            // (plan 1b checklist, Test 10).
-            //
-            // Task 10 / Global Constraint (hire grants — two independent
-            // protections). Half (b) USED to hide Always-allow for every hire
-            // whose source !== 'builtin'. D2 (2026-08-26) replaces the reason it
-            // was hidden rather than removing the protection: the danger was
-            // never "a file-defined helper gets a grant", it was "a grant keyed
-            // by a NAME survives the file changing under it". The subject now
-            // carries the file's content hash (tools/task.ts), so an edit that
-            // widens the file's tools no longer matches the old grant — which
-            // means the option can safely be offered, and Destin gets the
-            // across-projects grant he asked for on helpers in his own folders.
-            //
-            // What half (b) still enforces, unchanged: DEFAULT-CLOSED while the
-            // definition is unknown. `hireDefinition` is undefined until the
-            // lookup POSITIVELY resolves (never shown-then-hidden), and an
-            // unresolved hire must never be offered a grant optimistically —
-            // we would not know which width it was even asking for.
+            // No "Always allow" for: budget gates (plain "Continue?"); `tool.external` (the engine forces an ask
+            // for every path outside the session folder, so a grant could never fire); a `task_id` management
+            // call (grants nothing new). A hire's grant subject carries the helper file's content hash
+            // (tools/task.ts), so an edited file no longer matches. DEFAULT-CLOSED while `hireDefinition` is
+            // unresolved: never shown-then-hidden, since the width being asked for is unknown.
             site={tool.toolName === 'WebFetch' ? siteKeyFor((tool.input as any)?.url) : undefined}
             floorStop={tool.floorStop}
             // `tool.floorStop`: a floor (protected-folder removal, secret file)
@@ -456,8 +392,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             // card's copy moves. A file-defined helper gets the sentence that
             // matches the subject tools/task.ts will actually build for it.
             alwaysAllowNote={tool.toolName === 'Task' && !tool.input?.task_id && hireDefinition
-              // Destin's 2026-08-26/27 copy review: "covers", and the re-ask
-              // clause reads from the file's side ("If its file changes").
+              // Reviewed wording.
               ? (hireDefinition.grantScope === 'user'
                   ? "Always allow covers this helper in every project. If its file changes, you'll be asked again."
                   : hireDefinition.grantScope === 'project'
@@ -473,10 +408,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         );
       })()}
 
-      {/* The admin password card: this command's sudo is waiting for the
-          computer password (design 2026-09-25, status flip 2026-09-26 —
-          the card now reads 'awaiting-approval', same as a permission ask,
-          so it can't be mistaken for a still-running command). */}
+      {/* The admin password card: this command's sudo is waiting for the computer password. The card reads
+          'awaiting-approval', like a permission ask, so it can't be mistaken for a running command. */}
       {tool.status === 'awaiting-approval' && tool.passwordAsk && (
         <AdminPasswordPrompt
           ask={tool.passwordAsk}

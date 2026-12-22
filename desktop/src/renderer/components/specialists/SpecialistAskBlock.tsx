@@ -9,17 +9,9 @@ import { siteKeyFor } from '../../../shared/site-key';
 type ToolSegment = Extract<SubagentSegment, { type: 'tool' }>;
 
 /**
- * A helper's permission ask: the SAME PermissionButtons the top-level card
- * uses (same decisions, same "Always allow" derivation, same keyboard
- * handling) — a helper's ask is not a lesser ask. One addition over the
- * top-level row: an "external" (outside-the-folder) note. (The amber "waited
- * 5 minutes, then carried on" line is gone: since 2026-09-16 a helper waits
- * for the answer with no time limit, like the main assistant.)
- *
- * Rendered in TWO places from one component (Destin, 1c round 1: buttons deep
- * inside a card are impossible to navigate): inside the Task card's Activity
- * row, AND in the specialists popup (SpecialistsChip), which is where asks
- * are managed centrally. Same requestId → answering in either place clears both.
+ * A helper's permission ask: the SAME PermissionButtons as the top-level card (decisions, "Always allow"
+ * derivation, keyboard), plus an outside-the-folder note. Rendered in two places, the Task card's Activity row
+ * and the specialists popup; same requestId, so answering either clears both.
  */
 export function SpecialistAskBlock({ segment, sessionId, specialistName, compact = false, leading }: {
   segment: ToolSegment;
@@ -35,11 +27,8 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
   // Narrow selector: redraws only when this session's cwd changes.
   const sessionCwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
 
-  // admin-password (coordinator, 2026-09-26): a helper's OWN sudo nests here
-  // exactly like its permission ask (chat-types.ts's own comment on the
-  // segment's passwordAsk field) — same card position, different UI: the
-  // password field, never Yes/No/Always (a password ask has no requestId of
-  // its own on this row — see needsUserAnswer/askIdOf in specialist-cards.ts).
+  // A helper's OWN sudo nests here like its permission ask (chat-types.ts, segment.passwordAsk): the password
+  // field, never Yes/No/Always (it has no requestId of its own on this row).
   if (segment.passwordAsk) {
     const ask = segment.passwordAsk;
     return (
@@ -72,9 +61,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
       </div>
     );
   }
-  // Destin's 2026-08-26/27 copy review: the outside-the-folder note is now a
-  // full sentence, so the name lands MID-sentence — "The specialist" would
-  // read as a capitalised stranger there. Same name, sentence-case default.
+  // The name lands mid-sentence in the outside-the-folder note, so the default is sentence case.
   const whoMid = specialistName ?? 'the specialist';
   const onResponded = () => {
     if (!sessionId) return;
@@ -121,10 +108,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
       )}
       {segment.external && (
         <p className={`${note} text-fg-muted`}>
-          {/* Destin's 2026-08-26/27 copy review: a sentence, not a fragment.
-              The "no Always allow" clause went because the button is simply
-              absent here (suppressAlwaysAllow) — naming a control that is not
-              on screen was the noise. */}
+          {/* No "no Always allow" clause: the button is simply absent here (suppressAlwaysAllow). */}
           This is outside the project folder, so {whoMid} has to ask every time.
         </p>
       )}

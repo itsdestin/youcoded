@@ -9,8 +9,7 @@ interface OtherPlanWindow extends PlanWindow { minutes: number }
 export interface PlanUsage {
   five_hour?: PlanWindow | null;
   seven_day?: PlanWindow | null;
-  /** Windows that are neither 5h nor 7d (OpenAI's free plan reports one 30-day window), drawn
-   *  after those two. */
+  /** Windows that are neither 5h nor 7d (OpenAI's free plan has one 30-day window), drawn after those two. */
   other?: OtherPlanWindow[] | null;
 }
 

@@ -20,10 +20,9 @@ export function sendNativeMessage(
   return sendId ? window.claude.native.send(sessionId, text, filePaths, sendId) : window.claude.native.send(sessionId, text, filePaths);
 }
 
-/** The undo of the native join above, for Edit on a waiting message: the host's queue keeps the joined text
- *  (`paths… words`) and lists the paths beside it. WHY (card #62 fault c): Edit used to put that joined text, paths
- *  and all, into the box and drop the files. When the text does not start with exactly those paths (an older
- *  computer lists none), it comes back whole with no files — what Edit always did. */
+/** The undo of the native join above, for Edit on a waiting message: the queue keeps the joined text
+ *  (`paths… words`) and lists the paths beside it. When the text does not start with exactly those paths (an
+ *  older computer lists none), it comes back whole with no files. */
 export function nativeQueuedDraft(content: string, paths: readonly string[] | undefined): { text: string; paths: string[] } {
   const prefix = (paths ?? []).join(' ');
   if (!prefix || !content.startsWith(prefix)) return { text: content, paths: [] };

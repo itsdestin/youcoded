@@ -1,5 +1,5 @@
-// Built-in themes' previews (youcoded-dev scripts/ui-review/theme-previews.py), bundled
-// because built-ins have no folder on disk.
+// Built-in themes' previews (workspace scripts/ui-review/theme-previews.py), bundled because built-ins have no
+// folder on disk.
 import midnight from './previews/midnight.png';
 import dark from './previews/dark.png';
 import light from './previews/light.png';

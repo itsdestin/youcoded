@@ -46,11 +46,8 @@ function usePanelFold(): boolean {
   return folded;
 }
 
-/**
- * Pages needing attention (a warning dot), ONLY for actually broken states: a blocked ChatGPT
- * plan, a refused OpenRouter key, a local engine that failed to start. Re-checked while open so
- * the dot clears as soon as it is fixed.
- */
+/** Pages needing attention (a warning dot), ONLY for broken states: a blocked ChatGPT plan, a refused
+ *  OpenRouter key, a local engine that failed to start. Re-checked while open so the dot clears once fixed. */
 function useAttention(open: boolean): Set<PageId> {
   const [pages, setPages] = useState<Set<PageId>>(() => new Set());
   const [tick, setTick] = useState(0);

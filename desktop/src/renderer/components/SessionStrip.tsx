@@ -38,22 +38,16 @@ interface Props {
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
   onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void | Promise<StartAnswer>;
-  // WHY (2026-09-07): name is optional so the confirm prompt can show a real
-  // session name for a "sessions in other windows" row — that session isn't
-  // in the `sessions` array App.tsx uses to look names up by id.
+  // name is optional so the confirm prompt can show a real name for a "sessions in other windows" row, which is
+  // not in the `sessions` array names are otherwise looked up in.
   onCloseSession: (id: string, name?: string) => void;
   sessionStatuses?: Map<string, SessionStatusColor>;
-  // WHY: `onResumeSession` is no longer accepted here. The strip never invoked
-  // it — resuming is owned by the ResumeBrowser modal, opened via
-  // `onOpenResumeBrowser` below. App/HeaderBar were still passing it through;
-  // those call sites are updated in the same commit.
+  // No `onResumeSession`: resuming is owned by the ResumeBrowser modal (`onOpenResumeBrowser`).
   onOpenResumeBrowser: () => void;
   onReorderSessions?: (fromIndex: number, toIndex: number) => void;
   defaultModel?: string;
-  /** The saved default across EVERY provider (Assistant settings → Default
-   *  model). `defaultModel` beside it is the Claude alias this form has always
-   *  had; on its own it could not express "my default is GPT-5.6", which is why
-   *  a non-Claude default was written down and then ignored (contract R5). */
+  /** The saved default across EVERY provider (Assistant settings → Default model). `defaultModel` beside it is
+   *  only the Claude alias and cannot express a non-Claude default. */
   defaultStartModel?: ModelChoice;
   defaultSkipPermissions?: boolean;
   defaultProjectFolder?: string;
@@ -61,11 +55,10 @@ interface Props {
   windowDirectory?: WindowDirectory | null;
   /** This renderer's own window id — excluded from remote sessions group. */
   myWindowId?: number | null;
-  /** The buddy's chat window (buddy rebuild, 2026-10-25): it SHOWS any window's sessions and owns none. So nothing here
-   *  can be dragged — a reorder would reorder another window's strip, and a tear-off would pull a session out of the
-   *  window that owns it into a new one — the move-to-window menu is off, and the list is titled "All sessions". */
+  /** The buddy's chat window: it SHOWS any window's sessions and owns none. So nothing drags (a reorder or
+   *  tear-off would change the owning window), the move-to-window menu is off, and the list is "All sessions". */
   viewer?: boolean;
-  /** Phone layout round (header/phone-session-menu.tsx): the header's ☰ / + open this list. */
+  /** The phone layout's ☰ / + open this list (header/phone-session-menu.tsx). */
   menuApiRef?: React.MutableRefObject<{ openList: () => void; toggleList: () => void; openNewSession: () => void } | null>;
   /** The ☰ menu's places, drawn under the list when it is the side drawer. */
   drawerFooter?: React.ReactNode;
@@ -73,11 +66,8 @@ interface Props {
 
 /* ── Adaptive session name — shrinks font / adds lines to fit ── */
 
-// P-8 (2026-08-28): one line, cut with an ellipsis, full name on hover.
-// This used to wrap to three lines and shrink to 11px to fit the whole name,
-// which made six of ten rows two or three lines tall (70px against 42px) and
-// left the menu's rows visibly uneven. The project folder now sits on its own
-// second line under the name, so the name gets the row's full width.
+// One line, cut with an ellipsis, full name on hover: wrapping or shrinking makes uneven row heights. The
+// project folder sits on its own second line, so the name gets the row's full width.
 /* ── Main component ──────────────────────────────────────── */
 
 export default function SessionStrip({
@@ -87,10 +77,9 @@ export default function SessionStrip({
   defaultModel, defaultStartModel, defaultSkipPermissions, defaultProjectFolder,
   windowDirectory, myWindowId, viewer, menuApiRef, drawerFooter,
 }: Props) {
-  // SWITCH MARKS (2026-10-05): every user-driven switch from this strip says WHY and WHEN before it selects, so the hitch recorder
-  // can start its clock at the input event itself (state/switch-marks.ts). A press on the already-active session is not a switch
-  // and notes nothing (otherwise its stale timestamp would be blamed for the next, unrelated switch). A ref keeps this callback's
-  // identity stable across switches.
+  // Every user-driven switch says WHY and WHEN before it selects, so the hitch recorder starts its clock at the
+  // input event (state/switch-marks.ts). A press on the active session notes nothing, or its stale timestamp is
+  // blamed for the next switch. The ref keeps the callback's identity stable.
   const activeIdRef = useRef(activeSessionId);
   activeIdRef.current = activeSessionId;
   const onSelectSession = useCallback((id: string, cause: SwitchCause = 'pill', ev?: { timeStamp?: number; type?: string; detail?: number }) => {
@@ -108,8 +97,8 @@ export default function SessionStrip({
   // the ArtifactContext provider, so calling the hook at top level is safe.
   // Used by the FolderSwitcher "Manage projects…" footer to open Project View.
   const [menuOpen, setMenuOpen] = useState(false);
-  // WHY (phone layout, built 2026-12-06): in the phone layout this list IS the full-screen menu that the
-  // ☰ + name button opens (header/phone-screen-menu.tsx); everywhere else it is today's dropdown.
+  // In the phone layout this list IS the full-screen menu the ☰ + name button opens
+  // (header/phone-screen-menu.tsx); elsewhere it is a dropdown.
   const phone = usePhoneLayout();
   // The phone menu stays drawn while it slides out (header/phone-session-menu.tsx).
   const menuLeaving = usePhoneMenuLeaving(menuOpen, phone);
@@ -130,8 +119,8 @@ export default function SessionStrip({
   const { load, create } = form;
   // The New session button's body, shared with the phone header's + button.
   const openNewForm = useCallback(() => {
-    // WHY "No folder" on a phone (iPhone sweep F-7): the phone's first session opens on "No folder" (App.tsx openWelcomeForm); this form
-    // opened on "Select folder…", an unexplained empty choice with Create still enabled.
+    // "No folder" on a phone, matching the first session (App.tsx openWelcomeForm): "Select folder…" is an
+    // unexplained empty choice with Create still enabled.
     load({ cwd: defaultProjectFolder || (inPhoneApp() ? NO_FOLDER_CWD : ''), skipPermissions: defaultSkipPermissions, model: defaultModel, startModel: defaultStartModel });
     // usePreset re-arms the heuristic itself on the showNewForm
     // false→true edge — no manual touched reset needed here.
@@ -143,7 +132,7 @@ export default function SessionStrip({
   // Launch the new session in its own peer window instead of this one.
   // Hidden on platforms without multi-window support (Android / remote-shim).
   const [launchInNewWindow, setLaunchInNewWindow] = useState(false);
-  // WHY nativeWindows too (2026-11-01 phone test): the remote shim defines openDetached as a no-op, so a phone offered "Launch in new window".
+  // nativeWindows too: the remote shim defines openDetached as a no-op.
   const detachAvailable = getCapabilities().nativeWindows && typeof (window as any).claude?.detach?.openDetached === 'function';
   const menuRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -156,14 +145,12 @@ export default function SessionStrip({
   useEffect(() => {
     if (!menuOpen) return;
     const handler = (e: MouseEvent) => {
-      // WHY (Destin, 2026-12-09: "x on session details should go back to the sessions menu. currently closes it fully"):
-      // a popup opened from the menu (Session details, Rename, the close question) is portaled outside the menu's box,
-      // so a tap on its ✕ or its backdrop counted as "outside" and closed the menu under it. While a popup is on top
-      // of the menu, a tap belongs to that popup; closing it leaves the menu as it was.
-      // Phone only: the desktop dropdown's own pickers keep their old outside-click behaviour.
+      // A popup opened from the phone menu is portaled outside the menu's box, so a tap on its ✕ or backdrop
+      // would count as "outside" and close the menu under it. While a popup is on top, the tap is the popup's.
+      // Phone only.
       if (phoneRef.current && !menuIsTop()) return;
       const target = e.target as Node;
-      // Lights bar (round 4): the whole name stack is the list's button, so a press anywhere on it is not "outside".
+      // The whole name stack is the list's button, so a press anywhere on it is not "outside".
       const inTrigger = menuRef.current?.contains(target) || (target instanceof Element && !!target.closest('.session-name-stack'));
       const inDropdown = dropdownRef.current?.contains(target);
       // Fix: the FolderSwitcher's dropdown is PORTALED to document.body (to
@@ -280,10 +267,8 @@ export default function SessionStrip({
     setMenuOpen(prev => !prev);
     setShowNewForm(false);
   }, []);
-  // WHY: Escape left the All Sessions menu open — only the arrow closed it (UX tester, 2026-09-26).
-  // WHY the phone peels the form first (Destin, 2026-12-07: "back gestures dont go back properly"):
-  // on the full-screen menu the form is a step inside it, so Back returns to the list. The desktop
-  // dropdown keeps one Escape closing everything, as before.
+  // Escape closes the menu. On the phone's full-screen menu the New session form is a step inside it, so Back
+  // peels the form first; the desktop dropdown closes everything in one Escape.
   const showNewFormRef = useRef(showNewForm);
   showNewFormRef.current = showNewForm;
   const menuIsTop = useEscClose(menuOpen, useCallback(() => {
@@ -300,11 +285,10 @@ export default function SessionStrip({
   const nameOf = (id: string) => cardLatest.current.sessions.find((x) => x.id === id)?.name ?? 'Untitled session';
   const activeCardActions = useMemo<PhoneCardActions>(() => ({
     open: (id) => { (cardLatest.current.onSelectSession as (id: string, src?: string) => void)(id, 'menu'); setMenuOpen(false); },
-    // WHY the menu stays open under these (Destin, 2026-12-09: Session details "and closing it is bugged out ...
-    // flickery/jittery"): the menu used to close for the popup and be rebuilt when it closed. It now steps below the
-    // popup while it is up (menuCovered → phoneMenuStyle) and is simply there again afterwards, scroll and search kept.
+    // The menu stays open under these popups: it steps below while one is up (menuCovered → phoneMenuStyle), so
+    // closing keeps scroll and search. Rebuilding it flickers.
     details: (id) => setPhoneDetails({ id, name: nameOf(id) }),
-    // Closing several chats in a row stays in the menu (outside UX tester U5, 2026-12-07).
+    // Closing several chats in a row stays in the menu.
     close: (id) => cardLatest.current.onCloseSession(id, nameOf(id)),
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const pastCardDetails = useCallback((id: string, name: string) => setPhoneDetails({ id, name }), []);
@@ -361,7 +345,7 @@ export default function SessionStrip({
       <div
         ref={pillBarRef}
         data-session-strip
-        data-menu-open={menuOpen || undefined /* round 4: the lights under the name fade while the list is open (CSS :has) */}
+        data-menu-open={menuOpen || undefined /* the lights under the name fade while the list is open (CSS :has) */}
         // Pointer capture is set on this container during drag (see handlePointerDown).
         // React's event delegation still fires the pill's onPointerMove/onPointerUp
         // because events bubble up through the captured element, but we also listen
@@ -376,9 +360,8 @@ export default function SessionStrip({
         className={`session-strip relative flex items-center gap-0.5 ${phone ? 'cursor-pointer' : 'bg-inset'} rounded-full ${phone ? '' : 'px-1.5 py-0.5'} overflow-hidden min-w-0 shrink transition-shadow ${incomingDropActive ? 'ring-2 ring-accent/70' : ''}`}
       >
         {/* ── Session pills ──────────────────────────────── */}
-        {/* WHY plain text on the phone (Destin, 2026-12-07: "the session name in the top still slides
-            around"): the desktop pill animates its width and position as sessions switch and the row
-            repacks. The phone shows only the current name, so it is a still title that truncates. */}
+        {/* The phone shows only the current name, as a still truncating title: the desktop pill animates width
+            and position as sessions switch and the row repacks. */}
         {phone ? (
           <span className="session-phone-title block min-w-0 truncate text-sm font-medium text-fg-2 select-none">
             {sessions.find((x) => x.id === activeSessionId)?.name ?? ''}
@@ -396,8 +379,7 @@ export default function SessionStrip({
           // (pill-label-style.ts).
           const isDot = !displayPack.expanded.has(s.id);
 
-          // WHY pr-0 (2026-09-27): a dot ends in the 6px gap, a name in its 7px tail —
-          // each matching the left side. px-1.5 left the right visibly wider.
+          // pr-0: a dot ends in the 6px gap, a name in its 7px tail, so each matches the left side.
           const pillClass = `
                   relative flex items-center gap-1.5 rounded-full pl-1.5 pr-0 py-px
                   border select-none touch-none overflow-hidden
@@ -435,7 +417,7 @@ export default function SessionStrip({
                 onPointerDown={(e) => handlePointerDown(e, s.id, true)}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
-                // A plain-title bar's name IS the list button (round 3); the arrow beside it does the same.
+                // A plain-title bar's name IS the list button; the arrow beside it does the same.
                 onClick={(e) => (phone ? undefined /* the ☰ + name button owns the click */ : handleClick(s.id, e))}
                 onContextMenu={(e) => handlePillContextMenu(e, s.id)}
                 // 'html-drag' only (Linux/Wayland): the browser starts a native
@@ -444,11 +426,8 @@ export default function SessionStrip({
                 draggable={tearOffModel === 'html-drag' && !viewer}
                 onDragStart={(e) => handleDragStart(e, s.id)}
                 onDragEnd={handleDragEnd}
-                // Fix: these used to be `undefined` for pack-expanded pills.
-                // A pill the packer collapsed to a dot while the cursor was
-                // already on it therefore never received a mouseenter and sat
-                // as a dot until the user moved away and back. Always attach;
-                // decide inside, where pack state is read at event time.
+                // Always attach these, deciding inside: a pill the packer collapses under a resting cursor
+                // would otherwise never get a mouseenter.
                 onMouseEnter={() => handleEnter(s.id)}
                 onMouseLeave={handleLeave}
                 className={`${pillClass} ${isActive ? 'min-w-0 shrink' : 'shrink-0'} ${isBeingDragged ? 'cursor-grabbing' : ''}${veiledRef.current.has(s.id) ? ' session-pill--veiled' : ''}`}
@@ -470,12 +449,9 @@ export default function SessionStrip({
                       // 'hold' render of the settle: nothing may animate, see
                       // the layout effect above.
                       ? 'none'
-                      // `transform` gets the settle curve when a drop is gliding
-                      // home. During a drag a DOT stepping aside does not animate
-                      // at all — it jumps while veiled (see veiledRef) — and a
-                      // wide neighbour slides on the fast-deceleration curve; a
-                      // hover scales on the same curve. Never an overshoot: a
-                      // release must not spring.
+                      // `transform` gets the settle curve while a drop glides home. During a drag a stepping-aside
+                      // DOT does not animate (it jumps while veiled, veiledRef) and a wide neighbour slides on the
+                      // fast-deceleration curve, as hover scales. Never an overshoot: a release must not spring.
                       : `transform ${settle?.deltas.has(s.id) ? 'var(--dur-hover) var(--ease-settle)' : (dragging || settle !== null) && isDot ? '0s' : 'var(--dur-hover) var(--ease-out)'}, border-color var(--dur-hover) var(--ease-reveal), background-color var(--dur-hover) var(--ease-reveal), box-shadow var(--dur-hover) var(--ease-reveal), opacity var(--dur-hover) var(--ease-reveal)`,
                   // Four mutually exclusive transform states: the pill in hand
                   // (under the cursor), a dropped pill gliding home, a neighbour
@@ -491,11 +467,8 @@ export default function SessionStrip({
                         : dragOffsets.has(s.id)
                           ? `translateX(${dragOffsets.get(s.id)}px)`
                           : settle !== null && isDot
-                            // Through the settle too: at the drop the dots kept
-                            // `--flow` but lost the transform that applied it, so
-                            // a half-shrunk dot popped to full size under the
-                            // gliding pill while its ghost was still shrinking
-                            // (probed 2026-09-03, R9: 10px of contact at release).
+                            // Through the settle too, or a half-shrunk dot keeps `--flow` but loses the transform and
+                            // pops to full size under the gliding pill.
                             ? 'scale(var(--flow, 1))'
                             : (isHovered && !isActive) ? 'scale(1.02)' : undefined,
                   transformOrigin: (dragging || settle !== null) && isDot ? 'var(--flow-origin, center)' : undefined,
@@ -616,9 +589,8 @@ export default function SessionStrip({
           {...menuSwipe}
           // The phone layout's full-screen menu: globals.css keeps sideways touches inside it for the closing swipe.
           data-phone-menu={phone ? '' : undefined}
-          // P-8 (2026-08-28): w-72 was too narrow for a name and its project side by
-          // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
-          // hook only, for the 'float' chrome style's matching surface (float-chrome.css).
+          // w-[24rem] fits a name and its project side by side; 88vw keeps it on a phone. session-menu: class
+          // hook for the 'float' chrome style (float-chrome.css).
           className={`session-menu glass-overlay overlay-no-drag fixed flex flex-col w-[min(24rem,88vw)] bg-panel border border-edge rounded-lg shadow-lg z-[9000] overflow-hidden${phone ? ' phone-page' : ''}`}
           style={phone ? phoneMenuStyle(menuLeaving, menuCovered, menuEntry) : (() => {
             const triggerRect = triggerBtnRef.current?.getBoundingClientRect();
@@ -629,9 +601,8 @@ export default function SessionStrip({
             // Half the rendered width, which is min(384px, 88vw) — the clamp below
             // keeps the menu on screen, so it has to track the real width.
             const halfDropdown = Math.min(384, window.innerWidth * 0.88) / 2;
-            // WHY: a fixed 432px session list let its rows plus the New session
-            // form run below short windows. Cap the complete menu at the space
-            // below its trigger; the list is the flexing, scrollable portion.
+            // Cap the whole menu at the space below its trigger, or a fixed-height list plus the form runs off
+            // short windows; the list is the flexing, scrolling part.
             const belowTrigger = triggerRect
               ? `calc(100vh - ${triggerRect.bottom + 8}px - var(--kb-offset, 0px))`
               : 'calc(100vh - 8px - var(--kb-offset, 0px))';
@@ -656,9 +627,8 @@ export default function SessionStrip({
           {phone && <WallpaperBackdrop />}
           {shiftNavActive.current && <ScreenMark name="chat/switcher" />}
           {phone && <ScreenMenuTop onClose={closeMenuList} onReopen={reopenMenuList} onNew={openNewForm} formOpen={showNewForm} />}
-          {/* WHY a wrapper (phone only; `contents` elsewhere, so a computer's menu lays out exactly as before): everything
-              between the head and the tab bar is the page the bar pushes up under the head when it rises (PhoneTabBar,
-              Destin 2026-12-10: "it should push the whole page above it upwards"). One box moves and fades as one. */}
+          {/* A wrapper (phone only; `contents` elsewhere): everything between head and tab bar is the page
+              the rising bar pushes up, so it moves and fades as one box (PhoneTabBar). */}
           <div data-tab-push className={phone ? 'flex flex-col flex-1 min-h-0' : 'contents'}>
           <SessionMenuLists
             sessions={sessions} activeSessionId={activeSessionId} sessionStatuses={sessionStatuses} windowDirectory={windowDirectory}

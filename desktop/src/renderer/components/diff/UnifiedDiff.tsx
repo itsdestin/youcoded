@@ -59,8 +59,8 @@ export function UnifiedDiff({
   oldStr: string;
   newStr: string;
   structuredPatch?: StructuredPatchHunk[];
-  /** The host has its own scroll box (git review): drop the preview, cap and button so the
-   *  host is the only scroll surface. Rows still arrive a chunk at a time. */
+  /** The host has its own scroll box (git review): drop the preview, cap and button so the host is the only
+   *  scroll surface. Rows still arrive a chunk at a time. */
   fill?: boolean;
 }) {
   // Only small comparisons run here; large ones run off-thread, even while collapsed.

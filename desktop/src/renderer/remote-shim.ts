@@ -49,7 +49,7 @@ interface PendingRequest {
   type: string;
   /** Sent, no reply, timed out: it MAY have run. Asked about on reconnect, never retried. */
   outcomeUnknown?: boolean;
-  /** The screen's id for a chat message this request carries (`native:send`), so the outcome event can name the message (one-core R5-4b). */
+  /** The screen's id for a chat message this request carries (`native:send`), so the outcome event can name it. */
   sendId?: string;
 }
 

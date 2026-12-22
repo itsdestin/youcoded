@@ -29,9 +29,6 @@ export const GLOW_SHADOW: Record<SessionStatusColor, string> = {
   gray: 'none',
 };
 
-// WHY: `INDICATOR_COLOR` was the pre-tailwind status-dot palette. The strip
-// switched to theme-driven classes; the object was left behind. Removed in the
-// 2026-08-06 unused-code sweep.
 
 export function SessionDot({ color, isActive }: { color: SessionStatusColor; isActive: boolean }) {
   const breathing = color !== 'gray';
@@ -39,14 +36,8 @@ export function SessionDot({ color, isActive }: { color: SessionStatusColor; isA
     <span className="relative inline-flex items-center justify-center w-2.5 h-2.5 shrink-0">
       <span
         data-status={color} className={`session-dot relative w-2 h-2 rounded-full ${DOT_BG[color]}`}
-        // Perf: steps(8) instead of ease-in-out. This dot breathes whenever the
-        // session isn't gray — i.e. for every non-idle session, in the
-        // always-visible header — and on a 180Hz panel a smoothly-animating
-        // element costs ~29% of one CPU core (Chromium presents a frame per
-        // refresh; measured 2026-07-30, cost is per-frame not per-element).
-        // steps(8) = 8 opacity changes/sec: measured 3x cheaper, and visually
-        // indistinguishable on an 8px dot. See the .animate-pulse comment in
-        // globals.css + docs/archive/investigations/2026-07-30-idle-cpu-burn.md
+        // steps(8): this dot breathes for every non-idle session in the always-visible header, and a smooth animation
+        // presents at the panel's full refresh rate (~29% of a core at 180Hz). See .animate-pulse in globals.css.
         style={breathing ? { animation: 'breathe 2s steps(8) infinite' } : { opacity: isActive ? 1 : 0.5 }}
       />
     </span>
@@ -55,12 +46,8 @@ export function SessionDot({ color, isActive }: { color: SessionStatusColor; isA
 
 /* ── Status pill ─────────────────────────────────────────── */
 
-// P-8 (2026-08-28): the menu used to show the bare dot and nothing else, so the
-// colour was the whole message and you had to remember what amber meant. The
-// pill says it in words. Background and border are the dot's own colour at low
-// strength; the WORD is the theme's text colour, because the dot palette is
-// fixed (bg-green-400 and friends) and a green word on a pale theme measured
-// well under a readable contrast.
+// The status in words. Background and border are the dot's colour at low strength; the WORD is the theme's text
+// colour, because the fixed dot palette is unreadable as text on a pale theme.
 const STATUS_PILL: Record<SessionStatusColor, string> = {
   green: 'bg-green-400/15 border-green-400/30',
   red: 'bg-red-400/15 border-red-400/30',
@@ -85,8 +72,7 @@ export function StatusPill({ color, isActive, note, lastMessageAt }: { color: Se
   );
 }
 
-/** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Days all the way past a week.
- *  WHY at least 1m (Destin, 2026-12-21: "just show 1m immediately? no bare idle or 0m"). */
+/** "10m", "3h", "2d", short so the pill never pushes the name off a phone row. At least 1m (no bare "0m"). */
 function formatIdleAge(ms: number): string {
   const mins = Math.max(1, Math.floor(ms / 60000));
   if (mins < 60) return `${mins}m`;
@@ -108,11 +94,8 @@ export function FolderMark({ className = '' }: { className?: string }) {
 
 /* ── Tag marks (a named chip per tag, plus a page when there is a note) ── */
 
-// The tags a session carries, as the same named chips the tag picker and the
-// Resume Browser card use — spelled out, not colour-coded dots (Destin, P-8
-// review 2, 2026-08-28: "tags should not be dots, but full chips with spelled
-// names"). Pinned (the Priority flag) is not a tag: it shows as PinMark by the
-// status pill.
+// Tags show as the same named chips as the tag picker and Resume card, not colour dots. Pinned (the Priority flag)
+// is not a tag: it shows as PinMark by the status pill.
 
 /** The pin beside a pinned session's status pill (pick-menus-4#PM4-3: "by the status,
  *  but use the pinned icon from the pinned pill"). Pinned = the stored `priority` flag. */
@@ -124,9 +107,8 @@ export function PinMark({ sessionId }: { sessionId: string }) {
 }
 
 export function SessionTagMarks({ sessionId, byId }: { sessionId: string; byId: Map<string, TagRecord> }) {
-  // WHY the shared view (hitch audit 2026-11-27): an editing hook per row re-asked the backend on EVERY open, twice per
-  // row (with PinMark), and each late answer re-rendered its row mid-animation. The shared copy is fetched once per
-  // session and kept, so a reopen draws the chips on its first frame.
+  // The shared copy, fetched once per session: an editing hook per row re-asked the backend on every open and
+  // late answers re-rendered rows mid-animation.
   const meta = useSessionMetaView(sessionId);
   const applied = [...meta.tags].map((id) => byId.get(id)).filter((t): t is TagRecord => !!t);
   // Pinned is not a tag any more (pick-menus-2#PM2-3): PinMark shows it by the status.

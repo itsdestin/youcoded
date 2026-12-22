@@ -25,7 +25,6 @@ const SETUP_PROMPT_TITLES = new Set([
   'New MCP Server Found',
 ]);
 
-/**
 /** An unnamed mid-session dialog waits longer: permission, question and plan menus look the same and their hook
  *  event can trail by a few hundred ms. */
 export const GENERIC_CARD_DEBOUNCE_MS = 1000;

@@ -49,8 +49,8 @@ export interface PagesStoreDeps {
   localFallbackDir: () => string;
   /** project-watcher.noteOwnWrite, so our own data/pin writes are not echoed as external changes. */
   noteOwnWrite?: (absPath: string) => void;
-  /** Approvals and saved keys (Phase 2). Absent on a host without one, where
-   *  every connection then reads as unapproved — the safe answer. */
+  /** Approvals and saved keys. Absent on a host without them, where every connection reads as
+   *  unapproved (the safe answer). */
   connections?: PageConnectionsStore;
   /** Per-page freshness, kept in memory by the service and never on disk
    *  (design §3: approvals must not share a 60-a-minute write path). */
@@ -221,14 +221,12 @@ export class PagesStore {
     const icon = (typeof o.icon === 'string' && ICONS.has(o.icon) ? o.icon : 'page') as PageIcon;
     // WHY: tolerate missing/future/malformed icon metadata so it cannot make an otherwise readable page disappear.
     const customIcon = parsePageCustomIcon(o.customIcon);
-    // Phase 2 (§2): additive, and strict — parseConnections drops what it
-    // cannot vouch for and drops the whole list when it contradicts itself, so
-    // an old page.json with no `connections` still reads as a page.
+    // Additive and strict: parseConnections drops what it cannot vouch for, and the whole list when it
+    // contradicts itself, so a page.json with no `connections` still reads as a page.
     return { name, description, icon, ...(customIcon ? { customIcon } : {}), connections: parseConnections(o.connections) };
   }
 
-  /** Where a page's approvals are filed. Project pages use the project's
-   *  canonical path, never its display name (design review 1, finding 5). */
+  /** Where a page's approvals are filed. Project pages use the project's canonical path, never its display name. */
   async approvalKeyFor(id: string): Promise<string | null> {
     const loc = await this.locate(id);
     return loc ? approvalKey(loc.home, loc.slug) : null;

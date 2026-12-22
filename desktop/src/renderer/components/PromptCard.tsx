@@ -34,13 +34,9 @@ interface Props {
   onSelect: (button: PromptCardButton, label: string) => void | Promise<PromptAnswerResult>;
 }
 
-/** A sticky choice: it writes a preference into Claude Code's global config
- *  rather than just answering this prompt, so a mis-click follows the user
- *  forever. "Don't ask me again" on the Resume Session menu sets
- *  `resumeReturnDismissed: true` in ~/.claude.json and the prompt then never
- *  appears again on ANY session (read out of CC 2.1.220's bundle, 2026-07-26).
- *  These get a confirm step — the same treatment ToolCard gives a deny-listed
- *  "Always allow". */
+/** A sticky choice writes a preference into Claude Code's global config (e.g. "Don't ask me again" sets
+ *  `resumeReturnDismissed`), so a mis-click follows the user into every session. These get a confirm step, as
+ *  ToolCard does for a deny-listed "Always allow". */
 function isSticky(label: string): boolean {
   // "Use this and all future MCP servers in this project" (CC 2.1.281) is the
   // same kind of choice: it turns on every MCP server the folder ever adds.
@@ -57,10 +53,8 @@ export function trustSummary(prompt: InteractivePrompt): { name: string; path: s
   if (prompt.buttons.filter((b) => isExit(b.label)).length !== 1) return null;
   const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)((?:\n[^\s\n]+(?=\n|$))*)/.exec(prompt.description ?? '');
   if (!m) return null;
-  // WHY the lines after the first are joined on (Destin's iPhone, 2026-12-12): Claude Code breaks a path longer than
-  // its window across lines, and a phone's window is 50 characters wide. The card showed only the first 50, so the
-  // folder being judged was named wrongly. A following line with no space in it is more of the path; Claude Code's
-  // own next sentence always has spaces. (A long path that itself contains a space still stops early at that line.)
+  // Following lines are joined on: Claude Code wraps a long path at the window width (narrow on a phone). A line
+  // with no space is more of the path; its own next sentence always has spaces.
   const path = (m[1].trimEnd() + m[2].replace(/\n/g, '')).trim();
   const name = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
   return { name, path };
@@ -115,18 +109,15 @@ function shortcutOf(button: PromptCardButton): string | null {
  * that can't be taken back. Plus the CLI's own 1–9 number keys.
  */
 export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
-  // WHY (Destin, 2026-11-01 phone retest: "make this copy a bit prettier while making it take up less space … does this
-  // styling match existing permission cards?"): the folder-trust card is a permission ask, so it is drawn like one —
-  // a short summary of Claude Code's paragraph, the folder named, and green Yes first / red No like the permission row.
-  // Only when the folder could be read from Claude Code's text; otherwise the card stays the plain one below.
+  // The folder-trust card is a permission ask, so it is drawn like one (short summary, folder named, Yes first,
+  // red No). Only when the folder can be read from Claude Code's text; otherwise the plain card.
   const trust = useMemo(() => trustSummary(prompt), [prompt]);
   const buttons = useMemo(
     () => (trust ? [...prompt.buttons].sort((a, b) => Number(isExit(a.label)) - Number(isExit(b.label))) : prompt.buttons),
     [trust, prompt.buttons],
   );
-  // WHY (2026-11-01): on Claude Code's first-run theme picker the card starts on the plain "Dark mode" / "Light mode" row that matches the
-  // app's own look, instead of wherever Claude Code's cursor happens to sit — the owner asked for the app theme as the sensible default.
-  // Only a nudge to which button is highlighted; nothing is sent until the user presses one.
+  // On Claude Code's first-run theme picker, highlight the plain Dark/Light row matching the app's look rather
+  // than wherever the cursor sits. Highlight only; nothing is sent until a press.
   const appIsDark = useTheme().activeTheme?.dark;
   const defIdx = useMemo(() => {
     if (prompt.title === THEME_PICKER_TITLE && typeof appIsDark === 'boolean') {
@@ -169,8 +160,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
         sendingRef.current = true;
         setSending(true);
         setError(null);
-        // A rejection must still release the card (second review F1): a
-        // thrown answer used to leave every button dead for good.
+        // A rejection must still release the card, or every button stays dead.
         void (outcome as Promise<PromptAnswerResult>).then((r) => {
           sendingRef.current = false;
           if (!mounted.current) return;
@@ -202,8 +192,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
       // an answer to this card.
       if (e.defaultPrevented) return;
       if (isTypingTarget(e.target as Element)) return;
-      // WHY (Destin, approved in chat 2026-10-12): with a popup open, its keys are its own —
-      // Enter on an empty spot in the popup answered this card behind it, and a digit could too.
+      // With a popup open its keys are its own: Enter or a digit must not answer the card behind it.
       if (popupOpen()) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
@@ -240,7 +229,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
           <div className="border border-edge rounded-lg px-3 py-2 flex items-center gap-1.5">
             <CheckIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
             <span className="text-fg-faint text-xs select-none">|</span>
-            <span className="text-xs font-medium text-fg-2">{/[?:]$/.test(prompt.title) ? prompt.title : `${prompt.title}:`}</span>{/* WHY: "Trust This Folder?:" (2026-11-01 phone test) — no colon after a question */}
+            <span className="text-xs font-medium text-fg-2">{/[?:]$/.test(prompt.title) ? prompt.title : `${prompt.title}:`}</span>{/* No colon after a question ("Trust This Folder?:"). */}
             <span className="text-xs text-fg font-medium">{completed}</span>
           </div>
         </div>

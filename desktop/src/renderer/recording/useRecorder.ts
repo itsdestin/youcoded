@@ -1,4 +1,4 @@
-// The composer's recorder (card 267 task 10, design §10): Attach a recording → talk → Stop → the file is saved in the chat's project folder and attached.
+// The composer's recorder: Attach a recording → talk → Stop → the file is saved in the chat's project folder and attached.
 //
 // WHY it is its own hook and not part of useVoiceInput: voice typing turns speech into words in the box and owns the engine's one session; a recording keeps
 // the sound. They share the microphone code (voice-capture.ts) and, afterwards, the engine (transcribe.ts), nothing else.
@@ -108,7 +108,7 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     const { onAttach: attach, onProblem: problem, delivery: how } = live.current;
     try {
       const wav = slicesToWav(taken);
-      // WHY the slices are let go as soon as nothing needs them (review 2026-12-13): ten minutes is 19 MB, and the WAV already holds the same sound.
+      // Release the slices once unneeded: the WAV already holds the same 19 MB of sound.
       if (how !== 'written-copy') taken = null;
       if (wavSeconds(wav) < MIN_SECONDS) { problem('too-short'); return; }
       const saved = await bridge!.saveRecording(where, wav);

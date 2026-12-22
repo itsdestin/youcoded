@@ -1,6 +1,5 @@
-// The microphone itself, DESKTOP ONLY: probe() (could this computer listen?) and open()
-// (100 ms slices of sound plus loudness). No React, engine or Node APIs: web page only.
-// Design: docs/archive/specs/2026-09-05-voice-prompting-technical-design.md ("Renderer").
+// The microphone itself, DESKTOP ONLY: probe() (could this computer listen?) and open() (100 ms slices of sound
+// plus loudness). No React, engine or Node APIs: web page only.
 
 export type MicAccess = 'granted' | 'denied' | 'not-determined' | 'unknown';
 

@@ -9,7 +9,7 @@ import type { TagRecord } from '../../../shared/tags';
 import { sessionRuntimeLabel } from './session-runtime-label';
 import { FolderMark, PinMark, SessionTagMarks, StatusPill, type SessionEntry } from './session-marks';
 
-// WHY: the close "x" takes no room until its row is hovered, then widens in and the row slides over (Destin, 2026-10-30: a reserved empty gap read as a ragged edge); touch screens can't hover, so there it always shows, like ProjectSwitcher's remove button.
+// The close "x" takes no room until its row is hovered (a reserved gap reads as a ragged edge); touch cannot hover, so there it always shows.
 const CLOSE_X_CLASS = 'shrink-0 h-5 w-0 opacity-0 overflow-hidden flex items-center justify-center rounded-sm text-fg-faint hover:text-red-400 hover:bg-inset transition-[width,opacity] duration-150 motion-reduce:transition-none group-hover/row:w-5 group-hover/row:opacity-100 group-focus-within/row:w-5 group-focus-within/row:opacity-100 pointer-coarse:w-5 pointer-coarse:opacity-100';
 export function RowCloseButton({ onClick, onPointerDown }: {
   onClick: (e: React.MouseEvent) => void;

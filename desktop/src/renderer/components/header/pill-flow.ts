@@ -1,13 +1,9 @@
 // The dots flowing around the pill in hand: DOM-only, written each frame, never through React.
 import { PILL_GAP } from './pack-sessions';
 
-/** How close (px) a dot may be drawn to the pill in hand before it is hidden.
- *  Contact, near enough: every px here is empty space beside the pill
- *  (Destin, 2026-09-03, on 10px: "too much empty space on either side of the
- *  dragged chip"). It can be this small because the veil is decided on EVERY
- *  pointer move against where the pill is about to be drawn (handlePointerMove),
- *  not only between moves by the rAF loop — so a fast pointer cannot land the
- *  pill on a dot that is still drawn. */
+/** How close (px) a dot may be drawn to the pill in hand before it is hidden: near contact, since every px is
+ *  empty space beside the pill. It can be this small because the veil is decided on EVERY pointer move against
+ *  where the pill is about to be drawn (handlePointerMove), not only by the rAF loop. */
 export const VEIL_PX = 1;
 
 /** The row's gap between pills, in px. The dot flowing around the pill in
@@ -15,23 +11,14 @@ export const VEIL_PX = 1;
 const FLOW_GAP_PX = PILL_GAP;
 
 
-/** A collapsed pill: pl-1.5 (6) + dot (10) + gap-1.5 (6) + border (2). It was 28 with the
- *  dot 4px off-centre until 2026-09-27; the gap is now its right padding (pillClass). */
+/** A collapsed pill: pl-1.5 (6) + dot (10) + gap-1.5 (6, its right padding) + border (2). */
 export const COLLAPSED_PILL_PX = 24;
 
-/** One frame of the flow (see the note at dragOffsetsRef): scale every dot
- *  the pill is covering, and draw each one's ghost at its spot across the
- *  pill. A covered dot has TWO images — at its box and at the mirror spot
- *  one pill-width away on the other side — each shrinking towards its own
- *  far edge as the pill covers it, so the two sizes always sum to about
- *  one. Which image is the real dot is the yield (nextSlotId): before it
- *  the box is ahead of the pill and the ghost behind, after it the box has
- *  jumped behind and the ghost is what remains ahead. Since both are drawn
- *  either way, the swap itself changes nothing on screen, and the yield
- *  can fire where Chrome's does — the dot's centre — instead of at its far
- *  edge (2026-09-03, R7: the drop travelled a whole dot, see DRAG_TUNE).
- *  Direction plays no part: which side of the pill each image is on says
- *  which way it shrinks. */
+/** One frame of the flow (see dragOffsetsRef): scale every dot the pill covers and draw each one's ghost across
+ *  the pill. A covered dot has TWO images, at its box and at the mirror spot one pill-width away, each shrinking
+ *  towards its own far edge, so their sizes sum to about one. The yield (nextSlotId) swaps which image is the real
+ *  dot, which changes nothing on screen, so it can fire at the dot's centre, as Chrome's does, not its far edge.
+ *  Direction plays no part: which side of the pill an image is on says which way it shrinks. */
 export function flowDots(bar: HTMLElement, t: DOMRect, heldId: string, offsets: ReadonlyMap<string, number>, dotIds: ReadonlySet<string>) {
   const barL = bar.getBoundingClientRect().left;
   const G = FLOW_GAP_PX;
@@ -54,10 +41,8 @@ export function flowDots(bar: HTMLElement, t: DOMRect, heldId: string, offsets: 
     const off = offsets.get(id) ?? 0;
     const left = el.offsetLeft + off;
     const w = el.offsetWidth;
-    // Only a dot-SIZED pill flows. The pack calls the old active pill a dot
-    // the moment another is pressed, but it is still 190px wide and closing
-    // for --dur-reveal; shaping it drew a 77px ghost of its NAME beside it
-    // (fuzzed 2026-09-03, a cold press followed by an immediate drag).
+    // Only a dot-SIZED pill flows: the old active pill is called a dot the moment another is pressed but is still
+    // wide and closing, and shaping it draws a ghost of its NAME.
     if (w > COLLAPSED_PILL_PX + 1) { el.style.removeProperty('--flow'); el.style.removeProperty('--flow-origin'); return; }
     const at = scaleAt(left, w);
     if (at === null || at.k >= 1) {
@@ -67,13 +52,9 @@ export function flowDots(bar: HTMLElement, t: DOMRect, heldId: string, offsets: 
     }
     el.style.setProperty('--flow', String(at.k));
     el.style.setProperty('--flow-origin', at.origin);
-    // Its other image: the same dot one pill-width across the pill, on the
-    // side the box is not. Drawn while it has any size. A mirror the pill
-    // does not reach is drawn WHOLE, not dropped: the box is covered, so if
-    // its mirror is clear the dot's whole mass is over there — under the
-    // pill entire (k = 0) the mirror sits exactly one gap past the pill's
-    // far edge, and dropping it blinked the dot out for the frame before
-    // its yield (seen at the row's end, 2026-09-03).
+    // Its other image, one pill-width across, on the side the box is not. A mirror the pill does not reach is
+    // drawn WHOLE: the box is covered, so the dot's mass is over there; dropping it blinks the dot out for the
+    // frame before its yield.
     const mirror = at.origin === 'right center' ? left - (t.width + G) : left + (t.width + G);
     const m = scaleAt(mirror, w) ?? { k: 1, origin: at.origin === 'right center' ? 'left center' : 'right center' };
     if (m.k > 0) wanted.set(id, { src: el, left: mirror, k: m.k, origin: m.origin });

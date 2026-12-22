@@ -884,8 +884,7 @@ export class BuddyWindowManager {
     });
     win.on('closed', () => {
       this.chat = null;
-      // FIX: an OS-closed chat (not a toggle) used to strand the action bar
-      // visible with no chat. Tell the tracker so the bar fades out.
+      // An OS-closed chat (not a toggle) must tell the tracker, or the action bar is stranded with no chat.
       this.barVisibility.setChatOpen(false);
       this.syncEngagement();
     });
@@ -900,7 +899,7 @@ function debounce<T extends (...a: any[]) => void>(fn: T, ms: number): T {
   }) as T;
 }
 
-/** Which side of the chat the mascot is on, so the chat window grows out of him (buddy-rebuild-questions#Q-7). */
+/** Which side of the chat the mascot is on, so the chat window grows out of him. */
 function mascotSide(layout: GroupLayout): 'above' | 'below' {
   return layout.chat.y >= layout.mascot.y ? 'above' : 'below';
 }

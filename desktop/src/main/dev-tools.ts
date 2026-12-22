@@ -148,11 +148,8 @@ export function buildPrefillUrl(args: BuildPrefillUrlArgs): string {
   return url;
 }
 
-// ---------------------------------------------------------------------------
-// gatherDiagnostics — environment snapshot for bug reports
-// ---------------------------------------------------------------------------
-// Probes are best-effort and timeout-bounded. Output is plain text so the user can
-// review it before submitting.
+// gatherDiagnostics: environment snapshot for bug reports. Probes are best-effort and timeout-bounded;
+// output is plain text so the user can review it before submitting.
 
 interface DiagProbe {
   ok: boolean;

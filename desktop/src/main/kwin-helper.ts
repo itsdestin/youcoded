@@ -1,12 +1,10 @@
 /**
- * kwin-helper.ts — installs, updates and removes the bundled KWin script that
- * lets the buddy move itself on a Wayland desktop.
+ * Installs, updates and removes the bundled KWin script that lets the buddy move itself on Wayland.
  *
  * On native Wayland an app may not position its own windows and setPosition() fails SILENTLY, so a script
  * inside KWin (assets/kwin-helper/) moves the window when the app renames it. This file manages that script.
  *
- * KWin runtime claims below were measured: workspace
- * docs/archive/prototypes/2026-09-04-buddy-kwin-helper-probe/FINDINGS.md.
+ * The KWin runtime claims below were measured on a real compositor.
  * Everything the compositor touches is injected (KwinHelperIo) so tests need no KDE.
  */
 import fs from 'node:fs';

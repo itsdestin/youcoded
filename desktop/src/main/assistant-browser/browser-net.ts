@@ -69,8 +69,7 @@ export async function classifyUrl(raw: string, lookup: LookupFn = defaultLookup)
   return cls;
 }
 
-/** host:port as the approval key (review 2 #5: approving one local dev server
- *  must not approve the router). */
+/** host:port as the approval key: approving one local dev server must not approve the router. */
 export function hostPortKey(raw: string): string {
   try {
     const u = new URL(raw);

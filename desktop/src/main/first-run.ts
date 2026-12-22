@@ -85,10 +85,8 @@ const STATE_DIR = process.env.YOUCODED_TOOLKIT_STATE_DIR
 const STATE_FILE = path.join(STATE_DIR, 'first-run-state.json');
 const CONFIG_FILE = path.join(STATE_DIR, 'config.json');
 
-// WHY one queue for both files (backup fixes 2026-11-18): the setup state and the settings file are written
-// from many places, several in a row. Each write goes through a temp file and a rename (a crash can no longer
-// leave a cut-off file that restarts setup on a working install), and this chain keeps them in the order they
-// were asked, so a slow older write can never land on top of a newer one.
+// One queue for both the setup state and the settings file: each write is temp file + rename (a crash
+// cannot leave a cut-off file), and the chain stops a slow older write landing on top of a newer one.
 let firstRunWriteChain: Promise<void> = Promise.resolve();
 function queueFirstRunWrite(job: () => Promise<void>): Promise<void> {
   const next = firstRunWriteChain.then(job, job);
@@ -124,11 +122,8 @@ export async function healBackupConfig(): Promise<void> {
 }
 
 export function markSetupCompleted(): Promise<void> {
-  // WHY queued + atomic (backup fixes 2026-11-18): this file also holds the saved backup destinations
-  // (storage_backends). It was written with a plain writeFileSync, so a crash mid-write left a cut-off file,
-  // and a file that could not be PARSED was treated as "no config yet" and replaced by {setup_completed:true}
-  // — silently wiping every backup destination. Now: only a MISSING file means "empty"; any other read or
-  // parse failure leaves the file exactly as it is; the write goes through a temp file and a rename.
+  // This file also holds the saved backup destinations (storage_backends). Only a MISSING file means
+  // "empty": on any other read or parse failure leave it as it is, or every destination is wiped.
   return queueFirstRunWrite(async () => {
     try {
       // WHY the shared owner (B-2): backup-config.ts decides what "damaged" means for this file, repairs it from the
@@ -773,14 +768,13 @@ export class FirstRunManager extends EventEmitter {
 
   private advanceTo(step: FirstRunStep): void {
     this.state.currentStep = step;
-    // Setup staircase (analytics deck U-2): sent once per fresh install, ever.
+    // Setup staircase: sent once per fresh install, ever.
     if (step === 'COMPLETE') {
       noteMilestone('setup_done');
-      // WHY (backup fixes 2026-11-18): setup_completed was only ever written on one rare path, so a normal
-      // install relied on the state file alone; one damaged state file then re-ran setup on a working install.
+      // Also written here so one damaged state file cannot re-run setup on a working install.
       void markSetupCompleted();
     }
-    // Card #374: reached the sign-in choices (everything before it installed or was skipped).
+    // Reached the sign-in choices (everything before it installed or was skipped).
     if (step === 'AUTHENTICATE') noteMilestone('setup_signin');
     this.saveState();
     this.emitState();

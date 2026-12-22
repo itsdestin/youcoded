@@ -62,7 +62,7 @@ export function isIgnoredPath(relPath: string, isDirectory = true): boolean {
   return matchesAny(relPath, DEFAULT_IGNORES, isDirectory);
 }
 
-// "name (from Laptop, 2026-07-03).ext" → "name.ext" (see conflictCopyName).
+// "name (from Laptop, <date>).ext" → "name.ext" (see conflictCopyName).
 const CONFLICT_SUFFIX = / \(from .+, \d{4}-\d{2}-\d{2}\)/;
 
 /** True for a secret that must never leave this device, including a "(from …)" copy of one. */
@@ -95,7 +95,7 @@ export const MAX_SYNC_FILE_BYTES = 50 * 1024 * 1024;
 // is handled by the engine's WATCH_BUDGET.
 export const MAX_IMPORT_FILE_COUNT = 20_000;
 
-/** "notes (from Laptop, 2026-07-03).md": the visible conflict copy. */
+/** "notes (from Laptop, <date>).md": the visible conflict copy. */
 export function conflictCopyName(relPath: string, deviceName: string, when: Date): string {
   const date = when.toISOString().slice(0, 10);
   const dot = relPath.lastIndexOf('.');

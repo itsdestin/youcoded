@@ -16,16 +16,9 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 // Unlike regular tools (allow/deny), we must collect the user's selections
 // and return them via updatedInput.answers so Claude gets the actual answer.
 
-// Ledger G-2 (2026-08-26 harness comparison): every other harness lets the user
-// type their own answer; ours only offered the listed choices, and Dismiss ended
-// the turn. The card now adds an "Other" row per question plus one text box
-// whose placeholder flips between "Explain…" (Other picked — the text IS the
-// answer, so it's required) and "Add a note…" (a listed option picked — the
-// text is optional steering that rides along with the choice).
-//
-// The sentinel is an internal selection key only; it never reaches the model.
-// A model-authored option literally labelled "__other__" would collide, which
-// is not a real risk worth a second code path.
+// Each question gets an "Other" row plus one text box: "Explain…" when Other is picked (the text IS the answer,
+// required), "Add a note…" when a listed option is (optional steering). The sentinel is an internal selection key
+// that never reaches the model.
 
 export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
   tool: ToolCallState;
@@ -153,8 +146,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
       // An Enter InputBar already sent as a message is not an answer here.
       if (e.defaultPrevented) return;
       if (isTypingTarget(e.target as Element)) return;
-      // WHY (Destin, approved in chat 2026-10-12): with a popup open, its keys are its own —
-      // Enter on an empty spot in the popup answered this card behind it, and a digit could too.
+      // With a popup open its keys are its own: Enter or a digit must not answer the card behind it.
       if (popupOpen()) return;
 
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -267,18 +259,9 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
           </div>
         </div>
       ))}
-      {/* Submit + Deny buttons.
-
-          Unlike the permission triad above (which keeps its status colors), this
-          pair DOES go through ui/Button — Destin's call, spec §11.8 B. Two things
-          the migration deliberately drops:
-            - Submit hand-rolled its own disabled look (bg-inset/50 + bg-accent/70)
-              on top of a real `disabled` prop. The primitive's disabled:opacity-50
-              replaces that branch, and the enabled state goes to full accent.
-            - Dismiss had a grey→red hover as a bespoke "this rejects" signal.
-              Dismissing a question isn't destructive — nothing is lost, Claude
-              just doesn't get an answer — so it reads as `ghost`, and position
-              plus label already carry "this is the negative option". */}
+      {/* Submit + Deny. Unlike the permission triad (status colours), this pair goes through ui/Button. Dismissing
+          a question isn't destructive (nothing is lost, Claude just gets no answer), so it reads as `ghost`, with
+          no red hover. */}
       <div className="flex items-center gap-2 pt-1">
         <Button
           disabled={!allAnswered || responding}

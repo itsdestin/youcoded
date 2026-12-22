@@ -40,20 +40,9 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
   // its row list.
   const history = stored ?? { cursor: null, hasMore: false, loading: false };
   const historySentinelRef = useRef<HTMLDivElement | null>(null);
-  // Scroll anchoring. Anchored to an ELEMENT, not to a height delta.
-  //
-  // The first version measured scrollHeight before the fetch and added the growth
-  // to scrollTop afterwards. Destin's verdict was "a little jumpy" (2026-08-28),
-  // and height arithmetic is why: the number is captured a network round-trip
-  // early, so anything that changes height meanwhile corrupts it; it is applied
-  // exactly once, so markdown and code blocks that lay out a frame later shift the
-  // view again; and it fights Chromium's own scroll anchoring, which is already
-  // compensating for the same insertion.
-  //
-  // Anchoring to the topmost visible entry has none of those failure modes: it
-  // measures the drift that ACTUALLY happened and can be re-applied as late
-  // content settles, because "put this element back where it was" stays true no
-  // matter what else moved.
+  // Scroll anchoring is to an ELEMENT (the topmost visible entry), never a scrollHeight delta: a height number
+  // goes stale during the fetch, is applied once while markdown lays out later, and fights Chromium's own
+  // anchoring. "Put this element back" stays true however else things move.
   const prependAnchorRef = useRef<PrependAnchor | null>(null);
   /** Ends the correction window of the last prepend (see the layout effect below). */
   const endAnchorWindowRef = useRef<(() => void) | null>(null);
@@ -82,7 +71,7 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
   /** The timer fires long after the closure that scheduled it went stale. */
   const loadOlderPageRef = useRef<() => void>(() => {});
 
-  // Card #134 r4: set only by a real failure of the CURRENT conversation's request; cleared by success, Try again, switching conversation.
+  // Set only by a real failure of the CURRENT conversation's request; cleared by success, Try again, switching conversation.
   const [olderFailed, setOlderFailed] = useHeldFlag(scrollContainerRef, prependAnchorRef, captureScrollAnchor);
   const liveSessionRef = useRef(sessionId); liveSessionRef.current = sessionId;
   const loadOlderPage = useCallback(async () => {
@@ -94,14 +83,9 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
     dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId });
     const stillHere = () => liveSessionRef.current === sessionId;    try {
       const page = olderPage ? await olderPage(cursor) : await (window as any).claude?.detach?.requestTranscriptPage?.({ sessionId, beforeCursor: cursor });
-      // Main could not LOCATE the transcript — NOT "this is the beginning of the
-      // conversation". Recording it as a page would write hasMore:false and a
-      // null cursor into the reducer, which removes the sentinel for good and
-      // makes the rest of the conversation unreachable in this window (Destin,
-      // 2026-09-07). Treat it as a failed fetch, which keeps the cursor, and
-      // retry on a timer so it heals without needing a gesture the user may not
-      // even be able to make — at the top of the list there is nothing left to
-      // scroll, so nothing would re-trigger the sentinel.
+      // Main could not LOCATE the transcript, NOT "this is the beginning". Recording a page would write
+      // hasMore:false and a null cursor, making the rest unreachable. Treat as a failed fetch (keeps the cursor)
+      // and retry on a timer: at the top nothing is left to scroll, so nothing would re-trigger the sentinel.
       if (page?.unresolved) {
         const retry = unresolvedRetryRef.current;
         if (retry.attempts < UNRESOLVED_RETRY_LIMIT) {
@@ -151,12 +135,8 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
 
   useEffect(() => {
     if (!history.hasMore || history.loading || !history.cursor || olderFailed) return;
-    // No IntersectionObserver (an exotic WebView): fall back to nothing rather
-    // than eagerly loading the whole conversation, which is the cost this
-    // feature exists to avoid. There is NO scroll-handler backstop — this
-    // observer is the only trigger for an older page, so on such a WebView the
-    // conversation simply does not page. (A comment here used to promise "the
-    // scroll handler below covers that case"; there has never been one.)
+    // No IntersectionObserver (exotic WebView): do not eagerly load the whole conversation. This observer is the
+    // only trigger for an older page, so such a WebView simply does not page.
     if (typeof IntersectionObserver === 'undefined') return;
     const el = historySentinelRef.current;
     const root = scrollContainerRef.current;
@@ -169,21 +149,11 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
     return () => io.disconnect();
   }, [history.hasMore, history.loading, history.cursor, loadOlderPage, olderFailed]);
 
-  // Hold the reader's place across a prepended page. Runs BEFORE paint (useLayoutEffect), so the prepended
-  // turns are never SEEN to push the view down, and keeps correcting for a short window afterwards because
-  // a code block or an image inside the new page finishes laying out a frame or two later.
-  //
-  // WHY it follows the entry's place in the DOCUMENT and never its place on screen (2026-10-23): the first
-  // version put the entry back at the screen position it had when the page arrived. Every layout callback
-  // for the next 700 ms then dragged the view back to that spot, undoing whatever the reader had scrolled
-  // meanwhile (scrollbar drag, touch fling, keys, a scripted scroll; only a wheel/touch/key EVENT let go),
-  // and a page arriving right after a release moved the view ~1,600 px. Now the only thing corrected is
-  // the entry moving within the document (content ABOVE it changing height): its document position is
-  // unchanged by any scrolling, so nothing the reader does is ever undone, whatever the input.
-  //
-  // WHY the browser's own scroll anchoring is off for the window: it would also move scrollTop for the very
-  // same insertion, and with two correctors the shift is applied twice. Off here, this effect is the only
-  // one; the previous inline value is restored when the window ends.
+  // Hold the reader's place across a prepended page: before paint (useLayoutEffect), then for a short window
+  // because code blocks and images finish a frame or two later.
+  // Follow the entry's place in the DOCUMENT, never on screen: restoring a screen position would undo whatever
+  // the reader scrolled meanwhile. The document position only changes when content ABOVE changes height.
+  // Native scroll anchoring is off for the window, or the shift is applied twice; restored afterwards.
   useLayoutEffect(() => {
     const anchor = prependAnchorRef.current;
     if (!anchor) return;

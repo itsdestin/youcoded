@@ -14,7 +14,7 @@ export interface Maker {
   model: string;
 }
 
-// Model ids checked against each service's own docs, 2026-12-13.
+// Model ids must match each service's own docs.
 const MAKERS: readonly Maker[] = [
   { id: 'nano-banana', label: 'Google Nano Banana 2.1', service: 'google', model: 'gemini-nano-banana-2.1' },
   { id: 'gpt-image', label: 'GPT Image', service: 'openai', model: 'gpt-image-2.5-flare' },
@@ -179,7 +179,7 @@ export interface VideoMaker extends Maker {
   durations: readonly number[]; defaultDuration: number;
 }
 
-// Verified 2026-12-13. OpenAI's tts-1, tts-1-hd and gpt-4o-mini-tts SHUT DOWN 2027-01-06 with no /audio/speech replacement, so
+// OpenAI's tts-1, tts-1-hd and gpt-4o-mini-tts SHUT DOWN 2027-01-06 with no /audio/speech replacement, so
 // that maker will start failing. Veo 3.1 full is left out: one clip exceeds the video ceiling. Google video is Omni (old Veo is gone).
 const OPENAI_VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'] as const;
 const GEMINI_VOICES = ['Kore', 'Puck', 'Zephyr', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat'] as const;
@@ -214,7 +214,7 @@ export function clampDuration(maker: VideoMaker, want: number | undefined): numb
   return best;
 }
 
-// Pinned sound/video prices (dollars), 2026-12-13.
+// Pinned sound/video prices (dollars).
 export const MEDIA_PRICE_TABLES = {
   verifiedAt: '2026-12-13',
   /** Only to guess length from text. */
@@ -226,8 +226,8 @@ export const MEDIA_PRICE_TABLES = {
     audioTokensPerSec: 21,
   },
   geminiSpeech: {
-    // Gemini TTS prices DOUBLE on 2027-01-01, so the rate goes by date (speechRateFor): charging the later rate now would count double
-    // against the limit.
+    // Gemini TTS prices DOUBLE on 2027-01-01, so the rate goes by date (speechRateFor): charging the later
+    // rate now would count double against the limit.
     doublesOn: '2027-01-01T00:00:00Z',
     before: { textInputPerM: 0.5, audioOutputPerM: 9 },
     after: { textInputPerM: 1.0, audioOutputPerM: 18 },

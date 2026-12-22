@@ -1,7 +1,5 @@
-// Photo-only build support for `shoot` (scripts/shoot/): named screens open directly. A
-// build-time define (`__SHOOT__`, vite.config.ts), so the app and the public demo carry none
-// of it. Guard: tests/shoot-build-guard.test.ts.
-// Spec: docs/archive/specs/2026-09-24-shoot-and-explore.md (workspace repo).
+// Photo-only build support for `shoot` (scripts/shoot/): named screens open directly. A build-time define
+// (`__SHOOT__`, vite.config.ts), so the app and public demo carry none of it. Guard: shoot-build-guard.test.ts.
 import { useEffect, useRef } from 'react';
 
 declare const __SHOOT__: boolean;

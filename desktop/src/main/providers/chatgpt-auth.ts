@@ -466,9 +466,8 @@ export class ChatGptAuth {
     return { accountId: a.accountId, email: a.email, plan: a.plan, authGeneration: this.generation, credentialEpoch: a.credentialEpoch ?? 'legacy' };
   }
 
-  /** The cached windows with any whose reset has passed dropped — including
-   *  the `other` list (the free plan's 30-day window lives there). Pure over
-   *  the cache; null when nothing live remains. */
+  /** The cached windows, minus any whose reset has passed, including `other` (the free plan's 30-day window).
+   *  Pure over the cache; null when nothing live remains. */
   usageForStatus(): ChatGptUsage | null {
     const u = this.account?.usage;
     if (!u) return null;

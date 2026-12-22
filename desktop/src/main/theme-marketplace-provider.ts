@@ -286,7 +286,7 @@ export class ThemeMarketplaceProvider {
 
       await fs.promises.rm(themeDir, { recursive: true, force: true });
 
-      // Phase 3a: mirror install — remove package entry when uninstalling
+      // Mirror of install: remove the package entry.
       if (this.configStore) {
         try {
           this.configStore.removePackage(`theme:${slug}`);
@@ -397,7 +397,7 @@ export class ThemeMarketplaceProvider {
       }
     }
     if (oversized.length > 0) {
-      const fmt = (b: number) => formatBytes(b); // 1000-based (card #143)
+      const fmt = (b: number) => formatBytes(b); // 1000-based
       const list = oversized.map(f => `  • ${f.repoPath} (${fmt(f.bytes)})`).join('\n');
       throw new Error(
         `Cannot publish — the following files exceed the 10 MB registry limit:\n${list}\n\nResize or recompress them, then try again.`

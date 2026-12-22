@@ -72,8 +72,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   const hasErrorDetails = isBug && !!errorDetails;
   const errorOn = hasErrorDetails && includeContext;
 
-  // Reading them is what ticking the box means. It happens when they tick it, so the
-  // text is on screen for review before the review step — never collected silently.
+  // Ticking the box reads the logs then, so the text is on screen for review, never collected silently.
   const chooseLogs = async (on: boolean) => {
     setLogs(on);
     if (!on || logText) return;
@@ -246,7 +245,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
     </div>
   </section>;
 
-  // AI help: only on the review step, folded, its rows inside the folded card.
+  // AI help: only on the review step, folded.
   const aiHelp = <FoldRow title="Optional AI help" open={aiInfo} onToggle={setAiInfo}>
     <div className="space-y-2">
       <p className="text-xs text-fg-2">Only this ticket and what you chose to include go to your assistant. Nothing is sent automatically; it uses your plan.</p>

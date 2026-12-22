@@ -1726,8 +1726,7 @@ function AppInner() {
   // The rows of chats open in other windows show their idle time too.
   const timedDirectory = useDirectoryTimes(windowDirectory, sessionSummaries);
   const canBypass = currentSession?.skipPermissions ?? false;
-  // Native sessions: permission modes are a harness policy (Phase 2), not a
-  // PTY shift+tab cycle — hide the badge + cycle affordance for them.
+  // Native sessions: permission modes are a harness policy, not a PTY shift+tab cycle, so hide the badge and cycle.
   const isNativeSession = currentSession?.provider === 'native';
   // Which provider the model is billed to, and what the plan-limit card offers.
   const activeProviderType = useModelProviderType(
@@ -2232,9 +2231,8 @@ function AppInner() {
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
                 <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
-                  // Name the blocker so reaching for "Send anyway" is an informed
-                  // choice (it presses Esc into Claude Code first — which on a
-                  // live permission or plan menu DECLINES it).
+                  // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
+                  // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);
                 }} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
                 <StatusBar

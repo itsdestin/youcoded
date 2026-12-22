@@ -54,22 +54,15 @@ export function WidgetConfigPopup({ open, onClose, visible, toggle, relevance }:
           "No flex-1" workaround is gone too: that was needed because its body
           was a bare scrolling div with no min-height:0, which Dialog's body
           supplies. */}
-      {/* WHY no line under the title, and an "Always on" section instead (final-fixes#PR-7d,
-          Destin: "remove subheader under status bar widgets, add a new "always on" section with
-          model, permission, tag/not, etc lines with on but greyed toggles that can't be
-          disabled"; popup-cards-1#PC-2 kept other popups' lines but not this one). */}
+      {/* No line under the title; an "Always on" section (model, permission, tag/note…) with greyed, locked-on
+          toggles instead. */}
       <Dialog screen="chat/status-bar" open onClose={onClose} title="Status bar widgets" size="panel">
-        {/* WHY labelled cards with a hint under every name (pick-menus, 2026-10-01; Destin,
-            LB-9: "rethink these kinds of checkbox menus … this still doesn't look/feel
-            right"): the rows sat bare on the popup (guide: a label first, nothing bare)
-            and every explanation hid behind its own (i). The hint is the description's
-            first sentence; the "Best for" advice behind the (i) is dropped. Switches on
-            the right, like Settings (pick-menus#PM-1). */}
+        {/* Labelled cards with each description's first sentence as a visible hint; switches on the right, like
+            Settings. */}
         {WIDGET_CATEGORIES.map((cat) => (
           <section key={cat.name}>
             <SectionLabel className="mb-2">{cat.name}</SectionLabel>
-            {/* WHY spaced rows, no divide-y (final review F17; decisions "Card levels": never a
-                full-width line inside a card) — 8px between rows (decisions "Popup spacing"). */}
+            {/* Spaced rows, no full-width divider inside a card (design guide). */}
             <div className={`${CARD_LEVEL_1} px-3 py-2.5 space-y-2`}>
               {cat.widgets.map((w) => {
                 const reason = widgetUnavailableReason(w.id, relevance);
@@ -106,9 +99,7 @@ export function WidgetConfigPopup({ open, onClose, visible, toggle, relevance }:
                               <Tooltip key={t.slug} text={(isOnly ? 'At least one theme must stay in the cycle' : undefined) ?? ''}>
                                 <button type="button" onClick={() => toggleCycle(t.slug)} disabled={isOnly}
                                   className={`flex items-center gap-2 w-full px-2 py-1 rounded-sm text-left text-2xs transition-colors ${isOnly ? 'cursor-not-allowed' : 'hover:bg-inset'}`}>
-                                  {/* WHY no colour dot before the name (final-review#CH-17, Destin:
-                                      "remove the weird color dots next to the themes"): the tick and
-                                      the theme's name are the whole row. */}
+                                  {/* No colour dot before the name: the tick and name are the whole row. */}
                                   <CheckboxMark checked={inCycle} />
                                   <span className="text-fg truncate">{t.name}</span>
                                 </button>

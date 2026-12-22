@@ -2,8 +2,7 @@ import React from 'react';
 import { Tooltip } from './Tooltip';
 
 /**
- * The one button: never hand-roll `bg-accent text-on-accent` (design rule 1). The recipes
- * are approved choices (docs/archive/specs/2026-07-16-ui-consistency-design-spec.md §1.1).
+ * The one button: never hand-roll `bg-accent text-on-accent` (design rule 1). The recipes are owner-approved.
  */
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-outline' | 'charge' | 'on-accent' | 'on-accent-outline' | 'on-accent-solid' | 'raised' | 'toggle';

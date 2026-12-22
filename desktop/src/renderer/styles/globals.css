@@ -863,8 +863,7 @@ html[data-term-layout="phone"] {
 .session-pill--veiled { opacity: 0 !important; transition-duration: 0s !important; }
 
 /* Perf: any smooth animation presents at the full refresh rate (~29% of a core for one dot at 180Hz), and will-change
-   does not help; only fewer frames (steps()). steps(N) is per keyframe segment.
-   docs/archive/investigations/2026-07-30-idle-cpu-burn.md */
+   does not help; only fewer frames (steps()). steps(N) is per keyframe segment. */
 .animate-pulse { animation-timing-function: steps(8); }
 .animate-spin { animation-timing-function: steps(12); }
 
@@ -994,7 +993,7 @@ html[data-term-layout="phone"] {
 [data-wallpaper] .layer-surface {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
-[data-wallpaper] .game-panel.bg-panel { /* Games pane = the popups' panel tier (final-review#GM-1, GamePanel.tsx); no blur */ background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent); }
+[data-wallpaper] .game-panel.bg-panel { /* Games pane = the popups' panel tier (GamePanel.tsx); no blur */ background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent); }
 
 /* Tighter shadow inside rails: the default needs ~40px of clearance the scroll box clips. Plain CSS, as Tailwind's
    shadow variable chain is not all set. */
@@ -1500,8 +1499,8 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
           background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  /* Plays twice then stops, never infinite: background-position repaints text on the main thread every frame (~44-66% of
-     a core per keyword); will-change and steps() barely help. docs/archive/investigations/2026-07-30-idle-cpu-burn.md */
+  /* Plays twice then stops, never infinite: background-position repaints text on the main thread every frame (~44-66%
+     of a core per keyword); will-change and steps() barely help. */
   animation: flowing-word-pan 3s linear 2;
   /* No font-weight here: bold in the input mirror would push the caret out of line. */
 }

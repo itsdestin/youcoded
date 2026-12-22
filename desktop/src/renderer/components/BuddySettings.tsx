@@ -232,7 +232,7 @@ export default function BuddyButton() {
                   small helper to your KDE settings that moves it on the buddy&rsquo;s behalf.
                   Without this helper, the buddy floater cannot be enabled.
                   <br /><br />
-                  {/* Owner-approved wording: don't reword without review. */}
+                  {/* Approved wording: don't reword without review. */}
                   It only ever touches the buddy&rsquo;s own window. You can remove it again any
                   time from this menu.
                 </div>

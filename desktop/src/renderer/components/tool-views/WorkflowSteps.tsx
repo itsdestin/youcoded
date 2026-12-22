@@ -1,6 +1,5 @@
-// WorkflowSteps.tsx — a Claude Code workflow's steps, each helper a row under its step (deck cc-workflows-messaging A-4,
-// W-2 design "Steps list", approved 2026-12-08). Drawn by the workflow's chat card, its approval card and the Workflow chip's
-// popup, so all three read the same. Data: hooks/useWorkflowRuns.ts.
+// A Claude Code workflow's steps, each helper a row under its step. Drawn by the workflow's chat card, its
+// approval card and the Workflow chip's popup, so all three read the same. Data: hooks/useWorkflowRuns.ts.
 import { openTerminalView } from '../../utils/open-terminal-view';
 import { memo, useState } from 'react';
 import { Button, ErrorState, Pill } from '../ui';

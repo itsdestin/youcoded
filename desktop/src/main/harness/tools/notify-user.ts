@@ -1,6 +1,6 @@
-// NotifyUser — the assistant puts its own words on this conversation's light (shared/notify-user.ts, card #232). Stateless like
-// SendUserLink: it checks its input and answers. The session record reads the call itself and decides the light (session-record.ts
-// noteNotify); the chat shows nothing for it.
+// NotifyUser: the assistant's own words on this conversation's light (shared/notify-user.ts). Stateless: it
+// only checks input and answers. session-record.ts noteNotify reads the call and decides the light; the
+// chat shows nothing for it.
 import { z } from 'zod';
 import { defineTool } from './registry';
 import type { NativeTool } from './types';
@@ -20,7 +20,7 @@ export const NotifyUserTool = defineTool({
   async execute(args) { return { text: notifyReply(args.label) }; },
 });
 
-/** Attach it only for the main assistant on a model that does not run on this computer (deck e2-R-1, e2-R-4). Run on every step like the
+/** Attach it only for the main assistant on a model that does not run on this computer. Run on every step like the
  *  Browser's: a model switch can go either way. */
 export function syncNotifyTool(toolByName: Map<string, NativeTool>, wanted: boolean): void {
   if (!wanted) toolByName.delete(NOTIFY_USER_TOOL);

@@ -28,12 +28,11 @@ interface UseSubmitConfirmationArgs {
 }
 
 /**
-* Recovers chat→PTY submits that did not reach Claude. On Windows ConPTY the gap between
-* body and `\r` can collapse while Claude renders, so the `\r` arrives as paste text and the
-* message sits unsent (docs/archive/investigations/2026-04-24-chat-to-pty-submit-reliability.md).
-* The bubble's `pending` flag is the authority; if it stays set and Claude is idle with no
-* prompt up (canRetrySubmit), send one bare `\r`.
-*/
+ * Recovers chat→PTY submits that did not reach Claude: on Windows ConPTY the gap between body and `\r` can
+ * collapse while Claude renders, so the `\r` arrives as paste text and the message sits unsent. The bubble's
+ * `pending` flag is the authority; if it stays set and Claude is idle with no prompt up (canRetrySubmit), send
+ * one bare `\r`.
+ */
 export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
   // The timer reads the latest state, not a scheduled-time snapshot.
   const store = useChatStore();
