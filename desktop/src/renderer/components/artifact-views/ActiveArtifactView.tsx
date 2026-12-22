@@ -1,6 +1,7 @@
 // Views and edits one artifact; shared by SessionDrawer and ProjectView so the edit and
 // conflict-detection logic exists once.
 import { announceFailed } from '../../utils/announce';
+import { openFile } from '../../utils/open-file';
 import { plainMessage } from '../../utils/ipc-error';
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, forwardRef, useImperativeHandle, Suspense } from 'react';
 import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, isCodeEditorViewer, isCommentableBinaryViewer } from './RendererRegistry';
@@ -856,7 +857,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         <PartialFileBanner
           sizeBytes={contentInfo!.sizeBytes!}
           onLoadFull={loadFull}
-          onOpenExternally={() => window.claude.shell?.openPath?.(absolutePath)}
+          onOpenExternally={() => openFile(absolutePath)}
         />
       )}
       {showOlderEncodingNote && <OlderEncodingBanner />}

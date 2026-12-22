@@ -1,4 +1,5 @@
 import { getCapabilities } from '../../platform';
+import { openFile } from '../../utils/open-file';
 import { readAloud } from '../read-aloud/instance';
 import { speakableFromElement } from '../read-aloud/speakable';
 import { getSheetSelectionText } from '../artifact-views/artifact-find-bridge';
@@ -267,7 +268,7 @@ function filePillMenu(el: HTMLElement): MenuEntry[] {
   const entries: MenuEntry[] = [];
   if (getCapabilities().openInOs) {
     entries.push(
-      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => shell()?.openPath(abs) },
+      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => openFile(abs) },
       { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: () => shell()?.showItemInFolder(abs) },
       { type: 'sep' },
     );

@@ -100,6 +100,7 @@ import { FolderIcon as FolderCardIcon, DocIcon, ImageIcon, SheetIcon, CodeGlyphI
 import { ChevronIcon, ChatIcon } from '../../Icons';
 import { EmptyState, ErrorState, SectionLabel } from '../../ui';
 import { plainMessage } from '../../../utils/ipc-error';
+import { openFile as openInComputer } from '../../../utils/open-file';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 import { useOfficeHeaderAction } from '../../office/use-office-edit-screen';
@@ -1018,7 +1019,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   const canOpenInOs = getCapabilities().openInOs;
   const handleReveal = () => window.claude.shell?.showItemInFolder?.(absPath);
   // OS default app, for formats the viewer renders poorly or not at all.
-  const handleOpenExternal = () => window.claude.shell?.openPath?.(absPath);
+  const handleOpenExternal = () => openInComputer(absPath);
   const office = useOfficeHeaderAction(absPath, dispatch, () => viewRef.current?.cancelEdit());
   // Project and record go along with the path.
   const handleDownload = () => { void downloadFile(absPath, { projectRoot: project.path, artifactId: artifact.id }); };

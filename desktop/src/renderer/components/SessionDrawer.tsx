@@ -2,6 +2,7 @@
 // file takes the full panel width and a collapsible, pinnable list narrows it. The per-file top bar offers
 // click-to-rename, copy, download and fullscreen.
 import { announceFailed } from '../utils/announce';
+import { openFile } from '../utils/open-file';
 import { isUnsupportedHere } from '../utils/ipc-error';
 import { copyText } from './context-menu/clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -482,8 +483,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // the right action for formats the in-app viewer can't fully render. Desktop
   // only (shell.openPath); the button is gated on canOpenInOs like Reveal.
   const handleOpenExternal = useCallback(() => {
-    // shell.openPath answers with the OS's error text when it fails ('' on success); a rejection is a failure too.
-    if (absolutePath) void Promise.resolve(window.claude.shell?.openPath?.(absolutePath)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the file', err); }, (e) => announceFailed('open the file', e));
+    if (absolutePath) openFile(absolutePath);
   }, [absolutePath]);
 
   // A phone cannot reveal or open a file on another computer, so it gets Download. The project and record go
