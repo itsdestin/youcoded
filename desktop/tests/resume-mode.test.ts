@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { resolveResumeMode, type ResumeModeSources, type ResumeStartOpts } from '../src/main/carried-start';
 import { lastTranscriptMode } from '../src/main/transcript-permission-mode';
+import { previewResumeSkip } from '../src/main/resume-mode-sources';
 import { claudeStartMode } from '../src/main/claude-start-mode';
 import { buildSessionCreateArgs } from '../src/shared/session-create-args';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
@@ -19,10 +20,10 @@ const file = (lines: (object | string)[]): string => {
 };
 const rec = (permissionMode: string) => ({ type: 'permission-mode', permissionMode, sessionId: 's' });
 
-const sources = (o: { takeover?: string | null; recorded?: string | null; transcript?: string | null } = {}): ResumeModeSources => ({
+const sources = (o: { takeover?: string | null; recorded?: string | null; transcript?: string | null; at?: number; times?: { after?: number; before?: number } } = {}): ResumeModeSources => ({
   takeover: async () => (o.takeover ? { mode: o.takeover, sealed: true } : null),
-  recorded: async () => o.recorded ?? null,
-  transcript: async () => o.transcript ?? null,
+  recorded: async () => (o.recorded ? { mode: o.recorded, at: o.at } : null),
+  transcript: async () => (o.transcript ? { mode: o.transcript, ...o.times } : null),
 });
 const stored: (string | null)[] = [];
 const deps = { setNativeMode: async (_id: string, m: string | null) => { stored.push(m); }, log: () => {} };
@@ -33,20 +34,20 @@ const badge = (o: ResumeStartOpts) => claudeStartMode(!!o.skipPermissions, undef
 
 describe('lastTranscriptMode', () => {
   it('reads the last mode, in the badge\'s names', async () => {
-    expect(await lastTranscriptMode(file([rec('plan'), rec('bypassPermissions')]))).toBe('bypass');
-    expect(await lastTranscriptMode(file([rec('bypassPermissions'), { type: 'user', isSidechain: false, permissionMode: 'default' }, { type: 'assistant' }]))).toBe('normal');
-    expect(await lastTranscriptMode(file([rec('acceptEdits')]))).toBe('auto-accept');
+    expect((await lastTranscriptMode(file([rec('plan'), rec('bypassPermissions')])))?.mode).toBe('bypass');
+    expect((await lastTranscriptMode(file([rec('bypassPermissions'), { type: 'user', isSidechain: false, permissionMode: 'default' }, { type: 'assistant' }])))?.mode).toBe('normal');
+    expect((await lastTranscriptMode(file([rec('acceptEdits')])))?.mode).toBe('auto-accept');
   });
   it('ignores sidechains, quoted text and broken lines', async () => {
-    expect(await lastTranscriptMode(file([rec('plan'), { type: 'user', isSidechain: true, permissionMode: 'bypassPermissions' },
-      { type: 'user', message: { content: '"permissionMode":"bypassPermissions"' } }, '{"permissionMode":"bypassPermissions"']))).toBe('plan');
+    expect((await lastTranscriptMode(file([rec('plan'), { type: 'user', isSidechain: true, permissionMode: 'bypassPermissions' },
+      { type: 'user', message: { content: '"permissionMode":"bypassPermissions"' } }, '{"permissionMode":"bypassPermissions"'])))?.mode).toBe('plan');
   });
   it('finds a record far from the end of a long transcript, across read blocks', async () => {
     const filler = { type: 'assistant', text: 'é'.repeat(200_000) };
-    expect(await lastTranscriptMode(file([rec('plan'), filler, filler, filler]))).toBe('plan');
+    expect((await lastTranscriptMode(file([rec('plan'), filler, filler, filler])))?.mode).toBe('plan');
   });
   it('keeps an unknown mode as itself (never walks back to an older one), and is null with none or no file', async () => {
-    expect(await lastTranscriptMode(file([rec('bypassPermissions'), rec('someday')]))).toBe('someday');
+    expect((await lastTranscriptMode(file([rec('bypassPermissions'), rec('someday')])))?.mode).toBe('someday');
     expect(await lastTranscriptMode(file([{ type: 'user' }]))).toBeNull();
     expect(await lastTranscriptMode('/nowhere/x.jsonl')).toBeNull();
   });
@@ -59,9 +60,33 @@ describe('resolveResumeMode', () => {
     expect(badge(await run({}, sources({ transcript: 'bypass' })))).toBe('bypass');   // Mesh off / older than the control log
     expect((await run({}, sources({ recorded: 'bypass' }))).skipPermissions).toBe(true);
   });
-  it('takes takeover, then the control log, then the transcript', async () => {
+  it('a sealed takeover value wins outright', async () => {
     expect(badge(await run({}, sources({ takeover: 'plan', recorded: 'bypass', transcript: 'auto' })))).toBe('plan');
-    expect(badge(await run({}, sources({ recorded: 'normal', transcript: 'bypass' })))).toBe('normal');
+  });
+  it('takes the newer of the control log and the transcript', async () => {
+    const L = 1_000_000_000;
+    const both = (times: { after?: number; before?: number }, recorded = 'bypass', transcript = 'normal') => run({}, sources({ recorded, transcript, at: L, times }));
+    expect(badge(await both({ after: L + 3 * 60_000, before: L + 4 * 60_000 }))).toBe('normal');          // the change never reached the log
+    expect(badge(await both({ after: L - 9 * 60_000, before: L - 3 * 60_000 }))).toBe('bypass');           // the log is newer
+    expect(badge(await both({ after: L + 3 * 60_000, before: L + 4 * 60_000 }, 'plan', 'bypass'))).toBe('bypass');   // newer wins even when looser
+  });
+  it('takes the stricter when they cannot be ordered, and the default when one of them is unusable', async () => {
+    const L = 1_000_000_000;
+    for (const times of [{}, { after: L - 60_000, before: L + 60_000 }, { after: L - 9 * 60_000, before: L + 9 * 60_000 }]) {
+      expect(badge(await run({}, sources({ recorded: 'bypass', transcript: 'auto', at: L, times })))).toBe('auto');
+      expect(badge(await run({}, sources({ recorded: 'plan', transcript: 'bypass', at: L, times })))).toBe('plan');
+    }
+    const out = await run({ skipPermissions: false }, sources({ recorded: 'bypass', transcript: 'someday', at: L }));
+    expect([out.skipPermissions, out.startMode]).toEqual([false, undefined]);
+  });
+  it('gives each transcript record the times it was written between', async () => {
+    const t = (min: number) => `2026-01-01T00:0${min}:00.000Z`;
+    const f = file([{ type: 'assistant', timestamp: t(1) }, rec('plan'), { type: 'system', timestamp: t(3) }, { type: 'cost-state' }]);
+    expect(await lastTranscriptMode(f)).toEqual({ mode: 'plan', after: Date.parse(t(1)), before: Date.parse(t(3)) });
+    const user = file([{ type: 'user', timestamp: t(2), permissionMode: 'default' }]);
+    expect((await lastTranscriptMode(user))?.after).toBe(Date.parse(t(2)));
+    const trailing = file([{ type: 'assistant', timestamp: t(1) }, rec('auto')]);
+    expect(await lastTranscriptMode(trailing)).toMatchObject({ after: Date.parse(t(1)), before: fs.statSync(trailing).mtimeMs });
   });
   it('with no source, the start is left as the caller asked (device default)', async () => {
     const o = { ...claude, skipPermissions: true };
@@ -114,5 +139,22 @@ describe('what reaches the main process', () => {
     const set = NativeSessionHost.prototype.setStartMode as (this: typeof host, id: string, m: string | null) => Promise<void>;
     await set.call(host, 'n', 'ask'); expect(host.modeFor.get('n')).toBe('ask');
     await set.call(host, 'n', null); expect(host.modeFor.has('n')).toBe(false);
+  });
+});
+
+describe('the Resume screen asks what will happen', () => {
+  const ui = (o: { mode?: string; talkOnly?: boolean; note?: boolean } = {}) => ({
+    localFolder: async (d: string) => d, chatKeyFor: (k: string, id: string) => `${k}:${id}`,
+    startPlanFor: async () => (o.talkOnly ? { talkOnly: true, note: 'n' } : o.note ? { talkOnly: false, note: 'n' } : null),
+    carriedMode: async () => { throw new Error('a look must never use up a takeover value'); },
+    settingsOf: async () => (o.mode ? { permissionMode: o.mode } : {}), settingTimesOf: async () => ({ permissionMode: 1 }),
+  }) as never;
+  it('answers from the same records as the launch, and null when the device default decides', async () => {
+    expect(await previewResumeSkip(ui({ mode: 'bypass' }), 's', os.tmpdir())).toBe(true);
+    expect(await previewResumeSkip(ui({ mode: 'plan' }), 's', os.tmpdir())).toBe(false);
+    expect(await previewResumeSkip(ui(), 's', os.tmpdir())).toBeNull();
+    expect(await previewResumeSkip(null, 's', os.tmpdir())).toBeNull();
+    expect(await previewResumeSkip(ui({ mode: 'bypass', talkOnly: true }), 's', '/not/here')).toBe(false);
+    expect(await previewResumeSkip(ui({ mode: 'bypass', note: true }), 's', os.tmpdir())).toBe(true);
   });
 });

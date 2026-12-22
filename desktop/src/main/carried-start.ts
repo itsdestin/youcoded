@@ -1,7 +1,7 @@
 // carried-start.ts — the ONE place that decides which permission mode a reopened chat starts in, and applies it to the way it starts.
 // WHY (Destin, 2026-12-21: "yes always reopen with same permissions settings"): every resume (Resume list, Welcome back, buddy, phone, a move) comes back in the mode the chat last had, Skip permissions included. No caps (2026-12-19), no notice, no prompt.
 // WHY a file of its own: ipc-handlers.ts is already huge, and the rules here (what the device allows) deserve a test with fakes.
-import { chooseStartMode, type Carried } from './mesh/carried-mode';
+import { chooseStartMode, CLAUDE_ORDER, NATIVE_ORDER, type Carried } from './mesh/carried-mode';
 
 export interface CarriedStartDeps {
   /** An assistant chat's remembered mode lives in a per-device file read at resume: set it (a mode) or forget the old one (null). */
@@ -10,25 +10,52 @@ export interface CarriedStartDeps {
 }
 export interface ResumeStartOpts { provider?: string; resumeSessionId?: string; cwd?: string; skipPermissions?: boolean; skipPermissionsChosen?: boolean; startMode?: string }
 
-/** Where a chat's last mode can be read, newest authority first. Each is asked only if the ones before had nothing. */
+/** The control log's value and when it was written (the entry's signed time, ms). */
+export interface RecordedMode { mode: string; at?: number }
+/** The transcript's last mode, and the times it must lie between: written no earlier than `after`, no later than `before` (ms). */
+export interface TranscriptMode { mode: string; after?: number; before?: number }
+
+/** Where a chat's last mode can be read. */
 export interface ResumeModeSources {
   /** A chat just taken over from another device (mesh/carried-mode.ts), once. */
   takeover(): Promise<Carried | null>;
   /** The chat's control log (`permissionMode`). Nothing with the Mesh off. */
-  recorded(): Promise<string | null>;
+  recorded(): Promise<RecordedMode | null>;
   /** The last mode in the chat's own transcript (Claude Code chats only). */
-  transcript(): Promise<string | null>;
+  transcript(): Promise<TranscriptMode | null>;
+}
+
+/**
+ * WHY a margin (2026-12-21): the two times can come from two devices' clocks (the log entry is signed by whichever device wrote it; the transcript may have been written on another, and the Mesh's clock can lift a
+ * later entry past real time). Times closer than this are not treated as ordered. Honest clocks synced over the internet differ by seconds, so two minutes is far more than they need.
+ */
+export const CLOCK_MARGIN_MS = 2 * 60_000;
+
+/** The newer of the two records, or when they cannot be ordered the stricter. An unknown name is `none`: not a mode, so the device's own default. */
+function newerMode(native: boolean, log: RecordedMode, file: TranscriptMode): string {
+  if (log.mode === file.mode) return log.mode;
+  if (log.at !== undefined && file.after !== undefined && file.after > log.at + CLOCK_MARGIN_MS) return file.mode;
+  if (log.at !== undefined && file.before !== undefined && file.before < log.at - CLOCK_MARGIN_MS) return log.mode;
+  const order = native ? NATIVE_ORDER : CLAUDE_ORDER;
+  const a = order.indexOf(log.mode); const b = order.indexOf(file.mode);
+  return a < 0 || b < 0 ? 'none' : order[Math.min(a, b)];
+}
+
+/** The mode this chat last had, from the best record there is; null when nothing says. */
+export async function lastChatMode(native: boolean, from: ResumeModeSources): Promise<Carried | null> {
+  // WHY asked first and always: a takeover's value is used once, so it must be used up by this start even when the person's own choice wins later.
+  const carried = await from.takeover();
+  // WHY only a SEALED value ends the search: it was written at the moment of the hand-over. An unsealed one is just the control log, which is weighed against the transcript below.
+  if (carried?.sealed) return carried;
+  const log = await from.recorded();
+  const file = native ? null : await from.transcript();
+  const mode = log && file ? newerMode(native, log, file) : (log ?? file)?.mode;
+  return mode ? { mode, sealed: false } : null;
 }
 
 export async function resolveResumeMode<T extends ResumeStartOpts>(opts: T, from: ResumeModeSources, d: CarriedStartDeps): Promise<T> {
   if (opts.provider === 'shell' || !opts.resumeSessionId) return opts;
-  // WHY asked first and always: a takeover's value is used once, so it must be used up by this start even when the person's own choice wins below.
-  let carried = await from.takeover();
-  if (!carried) {
-    // WHY the first source that says anything wins, even something unknown: walking on to an older record could land on a looser mode.
-    const mode = (await from.recorded()) || (opts.provider === 'native' ? null : await from.transcript());
-    if (mode) carried = { mode, sealed: false };
-  }
+  const carried = await lastChatMode(opts.provider === 'native', from);
   // WHY nothing found changes nothing: the start stays the caller's (the device's default; Welcome back's own remembered switch; an assistant chat's saved mode on this device).
   return carried ? applyCarriedMode(opts, carried, d) : opts;
 }

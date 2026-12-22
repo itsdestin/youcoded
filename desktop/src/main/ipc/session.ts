@@ -75,6 +75,8 @@ export interface SessionOps {
    *  claimed before its first await (tests/ipc-handlers-create-ownership.test.ts). */
   createSession(sender: { id: number; isDestroyed?: () => boolean } | null, opts: any): Promise<any>;
   destroySession(sessionId: string): Promise<boolean>;
+  /** Will a resume with the switch left alone skip permissions? (resume-mode-sources.ts) */
+  resumeSkip(sessionId: string, projectPath: string): Promise<boolean | null>;
   /** `windowId` is the window whose terminal mounted (ctx.sender.id); flow control needs to know WHICH terminal is ready. */
   signalTerminalReady(sessionId: string, windowId?: number): void;
   /** Terminal flow control (perf): a window finished drawing `chars` characters of this session's output. */
@@ -493,6 +495,14 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({ name: IPC.SESSION_MENU_LOCK, kind: 'handle', handler: ({ sessionId, holder, action }) => menuAnswerLock.handle(sessionId, holder, action) }),
 
   // ── Browsing and history ─────────────────────────────────────────────────────
+  defineChannel({
+    name: IPC.SESSION_RESUME_MODE, kind: 'handle',
+    // WHY checked here: a phone's payload reaches this; the id is used in a file name.
+    handler: async (req, ctx) => ({
+      skipPermissions: typeof req?.sessionId === 'string' && SAFE_ID_RE.test(req.sessionId) && typeof req.projectPath === 'string'
+        ? await (await sessionOpsWhenReady(ctx)).resumeSkip(req.sessionId, req.projectPath) : null,
+    }),
+  }),
   defineChannel({
     name: IPC.SESSION_BROWSE, kind: 'handle',
     handler: (payload) => {

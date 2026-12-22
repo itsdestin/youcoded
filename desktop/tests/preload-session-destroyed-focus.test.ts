@@ -33,7 +33,7 @@ describe('the preload\'s move events', () => {
     const got: unknown[][] = [];
     api.on.sessionDestroyed((...a: unknown[]) => got.push(a));
     for (const h of listeners['session:destroyed'] ?? []) h({}, 'old-tab', 0, 'new-tab');
-    expect(got).toEqual([['old-tab', 0, 'new-tab']]);
+    expect(got).toEqual([['old-tab', 0, 'new-tab', undefined, undefined]]);   // the last two (handing over, moved chat) ride the same event
   });
   it('session:handed-over hands the renderer the old tab and the tab that shows the chat now', () => {
     const { api, listeners } = boot();

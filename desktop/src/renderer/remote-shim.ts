@@ -2326,6 +2326,7 @@ export function installShim(): void {
       destroy: (sessionId: string, opts?: { userClose?: boolean }) => invoke('session:destroy', { sessionId, userClose: opts?.userClose === true }),
       list: () => takeEarlyList() ?? invoke('session:list'),
       // includeOpen: also list the chats open right now, marked `open` (a page's chat list; the Resume list leaves them out).
+      resumeMode: (req: { sessionId: string; projectPath: string }) => invoke('session:resume-mode', req),
       browse: (opts?: { includeOpen?: boolean }) => invoke('session:browse', opts?.includeOpen ? { includeOpen: true } : undefined),
       // Fix: parameter order MUST match preload.ts — (sessionId, projectSlug, count, all).
       // The shim previously declared (sessionId, count, all, projectSlug), so every

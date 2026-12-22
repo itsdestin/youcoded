@@ -441,6 +441,24 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       expect(o).toMatchObject({ meshStart: true, talkOnly: { transcriptCwd: GONE }, resumeSessionId: 'ord-1', contextNote: 'TALK' });
       expect(String(o.cwd)).toContain(path.join('talk-only', 'shared')); expect(o.cwd).not.toBe(os.homedir());
     });
+    // WHY (2026-12-21): chat-only never skips, and the chat still gets its mode back once the project is here: it is noted in the control log, not launched.
+    it('chat-only: the chat\'s mode is kept in the control log and the start is not given it; the first full start reads the log, not the transcript', async () => {
+      stageRelay();
+      const setSetting = vi.fn(async () => true);
+      const ui = (p: unknown, mode?: string) => setActiveMeshUi({ startPlanFor: async () => p, localFolder: async (d: string) => d, chatKeyFor: (k: string, id: string) => `${k}:${id}`, carriedMode: async () => null, settingsOf: async () => (mode ? { permissionMode: mode } : {}), settingTimesOf: async () => ({ permissionMode: 1 }), setSetting } as never);
+      const dir = path.join(os.homedir(), '.claude', 'projects', 'resume-mode-chat-only'); const file = path.join(dir, 'ord-11.jsonl');
+      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, '{"type":"permission-mode","permissionMode":"bypassPermissions"}\n');
+      try {
+        ui({ chatId: 'claude-code:ord-11', talkOnly: true, note: 'TALK' }, 'bypass');
+        const only = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-11', cwd: GONE, name: 'x', skipPermissions: false });
+        expect(only.createSession.mock.calls.at(-1)![0]).toMatchObject({ skipPermissions: false });
+        expect(setSetting).toHaveBeenCalledWith('claude-code:ord-11', 'permissionMode', 'bypass');
+        fs.writeFileSync(file, '{"type":"user","timestamp":"2030-01-01T00:00:00Z","permissionMode":"default"}\n');   // what the chat-only stretch wrote
+        ui({ chatId: 'claude-code:ord-11', talkOnly: false, note: 'BACK' }, 'bypass');
+        const back = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-11', cwd: '/tmp', name: 'x', skipPermissions: false });
+        expect(back.createSession.mock.calls.at(-1)![0]).toMatchObject({ skipPermissions: true });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
     it('a project copied to a different place on this device: the start asks about THAT place (here), and the session opens there, not in the other device\'s path', async () => {
       stageRelay();
       const f = vi.fn(async () => ({ chatId: 'claude-code:ord-7', talkOnly: false, note: 'BACK' }));

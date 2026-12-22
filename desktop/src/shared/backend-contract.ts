@@ -189,6 +189,7 @@ export const IPC = {
   TRANSCRIPT_SHRINK: 'transcript:shrink',
   // Session browser
   SESSION_BROWSE: 'session:browse',
+  SESSION_RESUME_MODE: 'session:resume-mode',
   SESSION_HISTORY: 'session:history',
   // Mark/unmark a session flag (complete, priority, helpful, …)
   SESSION_SET_FLAG: 'session:set-flag',
@@ -1175,6 +1176,8 @@ interface SessionBridge {
   /** Ask the program to repaint once after a hidden window's backlog was cut. Desktop window only; a no-op for remote clients. */
   requestRepaint(sessionId: string): void;
   respondToPermission(requestId: string, decision: object): Promise<boolean>;
+  /** Will resuming this Claude Code chat skip permissions, with the switch left alone? null = the device default applies. */
+  resumeMode(req: { sessionId: string; projectPath: string }): Promise<{ skipPermissions: boolean | null }>;
   browse(): Promise<any[]>;
   /** Order is (sessionId, projectSlug, count, all) on every bridge and caller. */
   loadHistory(sessionId: string, projectSlug: string, count?: number, all?: boolean): Promise<any>;

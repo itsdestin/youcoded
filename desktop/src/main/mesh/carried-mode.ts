@@ -11,8 +11,8 @@ import type { SettingValue } from './control/settings';
 type StartKind = 'claude' | 'native';
 export interface Carried { mode: string; sealed: boolean }
 
-const CLAUDE_ORDER: readonly string[] = ['plan', 'normal', 'auto-accept', 'auto', 'bypass'];   // strictest first (plan only reads; bypass asks nothing)
-const NATIVE_ORDER: readonly string[] = ['ask', 'auto-edit', 'full-auto'];
+export const CLAUDE_ORDER: readonly string[] = ['plan', 'normal', 'auto-accept', 'auto', 'bypass'];   // strictest first (plan only reads; bypass asks nothing)
+export const NATIVE_ORDER: readonly string[] = ['ask', 'auto-edit', 'full-auto'];
 export const isClaudeMode = (m: string): boolean => CLAUDE_ORDER.includes(m);
 export const isNativeMode = (m: string): boolean => NATIVE_ORDER.includes(m);
 

@@ -1,5 +1,6 @@
 {
  "_note": "Every channel a PHONE may call, as of one-core R6-3 (2026-10-01). Any change to this list is a decision for Destin: edit it only with his approval. tests/phone-open-set.test.ts compares the live channel table to it.",
+ "_added_resume_mode": "2026-12-21: session:resume-mode (the Resume screen's Skip permissions switch shows what will really happen) - follows Destin's \"yes always reopen with same permissions settings\"; NOT yet confirmed by him as a phone channel.",
  "_added_set_context_size": "2026-12-10: native:set-context-size (the Context popup's per-chat size switch, card #342) — Destin approved phones using it on 2026-12-10 (\"allow it\").",
  "_added_continue_turn": "2026-10-21: native:continue-turn (the chat error card's Try again and the step limit's Keep going) — Destin signed off this widening on 2026-10-21 (\"yes should work on phone\").",
  "_added_settings_repair_notice": "2026-11-13: settings:repair-notice (the damaged-settings notice reaches phones and the Android app) — Destin, overnight deck C-1: yes.",
@@ -191,6 +192,7 @@
   "session-naming:set",
   "session-naming:title",
   "session:browse",
+  "session:resume-mode",
   "session:claude-control",
   "session:create",
   "session:destroy",

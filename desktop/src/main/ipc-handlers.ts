@@ -52,8 +52,8 @@ import { reportFailure } from './report-failure';
 import { makeMoveHost, signInForTakeover } from './mesh-move-host';
 import { adoptChatModes, launchModesOf } from './chat-modes';
 import { prepareFastSettings } from './launch-fast-settings';
-import { resolveResumeMode } from './carried-start';
-import { lastTranscriptMode } from './transcript-permission-mode';
+import { lastChatMode, resolveResumeMode } from './carried-start';
+import { previewResumeSkip, resumeModeSources } from './resume-mode-sources';
 import { isClaudeMode, isNativeMode } from './mesh/carried-mode';
 import { claudeModels, nativeModels } from './host-models';
 import { bindMoveHost } from './mesh/move-bridge';
@@ -638,6 +638,8 @@ export function registerIpcHandlers(
   // means the person is asked at most once, ever. Nothing mixes: a resume goes by conversation id, the transcript stays filed under the chat's own project (probed), this folder holds no conversation, and a chat with no tools
   // writes no notes into it. The folder is app-owned (under the app's data folder), empty, and named by no chat. `chat` stays in the signature for the callers.
   const talkOnlyScratchDir = async (_chat: string): Promise<string> => { await prepareTalkOnlySettings(app.getPath('userData')); /* throws talk-only-relay-missing: the start is refused where the person sees it */ const dir = path.join(app.getPath('userData'), 'talk-only', 'shared'); await fs.promises.mkdir(dir, { recursive: true }); return dir; };
+  // Sessions running chat-only, and the mode each chat really has. WHY: what such a session shows is not the chat's mode, so it is never recorded or sealed over it.
+  const chatOnlyModes = new Map<string, string | null>();
   const startSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, rawOpts: Parameters<SessionManager['createSession']>[0], attemptCheck?: () => void) => {
     // "No folder" (shared/no-folder.ts): the renderer's sentinel becomes the
     // app-owned empty folder here, before the session manager or the native
@@ -696,26 +698,32 @@ export function registerIpcHandlers(
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       // WHY findResumeBoundary for a normal resume (U1): a chat whose project was copied here is started in THIS device's folder but its file is under the other device's slug (transcript-page-source.ts findResumeBoundary)
       ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? await findResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : await findResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
+    let keptMode: string | null = null;
     // WHY here (Destin, 2026-12-21, "always reopen with same permissions settings"): every resume door comes through this function, so the chat's own permission mode is decided once, before anything is launched (carried-start.ts).
     if (opts.resumeSessionId && opts.provider !== 'shell') {
       try {
-        const id = opts.resumeSessionId; const native = opts.provider === 'native'; const ui = activeMeshUi();
-        // WHY through the alias (2026-12-19, review): a chat placed beside an older file resumes under a fresh id, so the plain id is not the chat's
-        const chat = ui?.chatKeyFor(native ? 'native' : 'claude-code', id);
-        const folder = opts.talkOnly ? opts.talkOnly.transcriptCwd : opts.cwd;
-        opts = await resolveResumeMode(opts, {
-          takeover: async () => (ui && chat ? ui.carriedMode(chat) : null),
-          recorded: async () => { const v = ui && chat ? (await ui.settingsOf(chat)).permissionMode : undefined; return typeof v === 'string' ? v : null; },
-          transcript: async () => { const file = resumeBoundary?.jsonlPath ?? (folder ? (await findResumeBoundary(folder, id))?.jsonlPath : undefined); return file ? lastTranscriptMode(file) : null; },
-        }, {
-          setNativeMode: (sid, mode) => nativeHost.setStartMode(sid, mode as NativePermissionMode | null),
-          log: (what, f) => log('INFO', 'IPC', what, f),
-        });
+        const native = opts.provider === 'native'; const ui = activeMeshUi();
+        const from = resumeModeSources({
+          ui, native, id: opts.resumeSessionId, folder: opts.talkOnly ? opts.talkOnly.transcriptCwd ?? undefined : opts.cwd,
+          transcriptPath: resumeBoundary?.jsonlPath, logOnly: !!(opts.talkOnly || opts.contextNote),
+        }, true);
+        const deps = {
+          setNativeMode: (sid: string, mode: string | null) => nativeHost.setStartMode(sid, mode as NativePermissionMode | null),
+          log: (what: string, f?: Record<string, unknown>) => log('INFO', 'IPC', what, f),
+        };
+        if (opts.talkOnly) {
+          // WHY kept and not launched: a chat-only start has no tools and never skips (session-manager.ts). The chat's mode is noted so it comes back once the project is here.
+          const own = await lastChatMode(native, from);
+          keptMode = own && (native ? isNativeMode(own.mode) : isClaudeMode(own.mode)) ? own.mode : null;
+          const chat = ui?.chatKeyFor(native ? 'native' : 'claude-code', opts.resumeSessionId);
+          if (ui && chat && keptMode) await ui.setSetting(chat, 'permissionMode', keptMode);
+        } else opts = await resolveResumeMode(opts, from, deps);
       } catch (cause) { log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
       checkWindow();
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
+    if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode);
     // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).
     // WHY the entry waits for the session to have really started (reviewer round 5): a Claude Code chat's first SessionStart report (a native chat: its resume succeeding) is the proof; a start that dies first leaves the log unchanged, so the next start sends the note again.
     if (afterStart && info.provider !== 'native') startAfter.set(info.id, afterStart);
@@ -1393,6 +1401,7 @@ export function registerIpcHandlers(
   // WHY (2026-12-18, permission mode moves with the chat): the chat's latest mode goes into the Mesh as it changes, so a chat taken over while this device is off can still start in it (never looser than the new device's own default: mesh/carried-mode.ts).
   // Only a chat this device runs (it has a Mesh id here); a value that is not a known mode is never written.
   runtime.records.onModeChange((id, mode) => {
+    if (chatOnlyModes.has(id)) return;   // chat-only: see chatOnlyModes
     const chat = meshHost()?.chatIdForSession(id); const ui = activeMeshUi();
     if (!chat || !ui || !(isClaudeMode(mode) || isNativeMode(mode))) return;
     void ui.setSetting(chat, 'permissionMode', mode).catch((cause) => log('WARN', 'IPC', 'could not tell the other devices which permission mode a chat is in', { error: String(cause) }));
@@ -2636,6 +2645,7 @@ export function registerIpcHandlers(
   bindSessionOps({
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
+    resumeSkip: (id, projectPath) => previewResumeSkip(activeMeshUi(), id, projectPath),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
     destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage, canWriteStoreRecord, publish, liveFacts, screens,
     naming: { get: namingGet, set: namingSet, title: namingTitle, rename: namingRename },
@@ -2673,7 +2683,7 @@ export function registerIpcHandlers(
     // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over
     claudeSignIn: async () => { claudeAccount.invalidate(); return signInForTakeover(await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))); },
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
-    modeOf: (id) => runtime?.records.facts(id)?.permissionMode ?? null,
+    modeOf: (id) => (chatOnlyModes.has(id) ? chatOnlyModes.get(id)! : runtime?.records.facts(id)?.permissionMode ?? null),
     modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
     startingFor: (conversationId) => startingConversations.has(conversationId) || sessionManager.listSessions().some((i) => i.status !== 'destroyed' && i.provider !== 'native' && i.resumeSessionId === conversationId),
   }));

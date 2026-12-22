@@ -393,6 +393,8 @@ export class SessionManager extends EventEmitter {
     // spawns bare.
     const args: string[] = [];
     // The mode Claude Code is told to start in, and so what the badge shows at once (claude-start-mode.ts).
+    // WHY (2026-12-21): a chat-only start (project not on this device) never skips permissions, whatever the chat, the caller or a settings file says; its mode is named so none of those decides it.
+    if (opts.talkOnly) opts = { ...opts, skipPermissions: false, startMode: 'normal' };
     const startMode = claudeStartMode(!!opts.skipPermissions, projectDefaultMode(resolvedCwd) ?? userDefaultMode(), opts.startMode);
     void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); // for the next session (claude-start-mode.ts)
     if (!isShell) {
