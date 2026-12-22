@@ -44,7 +44,7 @@ export const syncSpacesChannels: MainChannelDef[] = [
       String(p?.sourcePath ?? ''), String(p?.name ?? ''),
       (deps?.sessionManager.listSessions() ?? []).filter((s) => s.status !== 'destroyed').map((s) => s.cwd)),
   }),
-    // Cross-device rename (display name only) and stop-syncing.
+  // Cross-device rename (display name only) and stop-syncing.
   defineChannel({ name: IPC.SYNC_SPACES_RENAME_PROJECT, kind: 'handle', handler: (p) => syncSpacesRenameProject(String(p?.name ?? ''), String(p?.displayName ?? '')) }),
   defineChannel({ name: IPC.SYNC_SPACES_STOP_PROJECT, kind: 'handle', handler: (p) => syncSpacesStopProject(String(p?.name ?? '')) }),
   // Remove a synced project everywhere (backlog row 10) — same payload shape as stop.
@@ -73,7 +73,7 @@ export const syncSpacesChannels: MainChannelDef[] = [
     name: IPC.SYNC_SPACES_RENAME_DEVICE, kind: 'handle',
     handler: async (p) => {
       const pr = getManagedRoots()?.personalRoot;
-            // The catch passes the real error message so the rename box has a reason to show under Details.
+      // The catch passes the real error message so the rename box has a reason to show under Details.
       if (!pr) return { ok: false }; // a test pins this bare answer for a phone with no managed folders
       try { await renameDevice(pr, String(p?.id ?? ''), String(p?.name ?? '')); return { ok: true }; }
       catch (e) { return { ok: false, error: e instanceof Error && e.message ? e.message : undefined }; }

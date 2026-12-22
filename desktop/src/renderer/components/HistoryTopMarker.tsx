@@ -9,7 +9,7 @@ import { ErrorState } from './ui';
 export function HistoryTopMarker({ failed, sentinelRef, onRetry }: {
   failed: boolean; sentinelRef: React.Ref<HTMLDivElement>; onRetry: () => void;
 }) {
-    // No scroll code here: ChatView holds the reader's place with its element anchor (captureScrollAnchor).
+  // No scroll code here: ChatView holds the reader's place with its element anchor (captureScrollAnchor).
   if (!failed) return <div ref={sentinelRef} data-history-sentinel className="h-px" aria-hidden="true" />;
   return (
     <div className="px-4 pt-2" data-history-failed-box>

@@ -182,7 +182,7 @@ export function secretPathCheck(cwd: string): (rawPath: string) => boolean {
 
 /** The secret deny, applied to ONE spelling of a path (the typed one, or its real location). */
 function secretDenyReason(rawPath: string, canonical: string, cwd: string, homes = homeFolders(cwd)): string | null {
-    // isSensitivePath covers .ssh/.gnupg/.aws segments, credential basenames, .config/gh and dotenv files.
+  // isSensitivePath covers .ssh/.gnupg/.aws segments, credential basenames, .config/gh and dotenv files.
   if (isSensitivePath(canonical)) {
     return `Access to ${rawPath} is blocked: it looks like a credential or secret file. This cannot be overridden.`;
   }

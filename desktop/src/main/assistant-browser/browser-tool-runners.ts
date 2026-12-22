@@ -544,7 +544,7 @@ async function act(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserAct'>
       if (answer === 'allow_always' && !prefs.useMyChrome) await env.settings.allowSite(host);
     }
   }
-    // Re-check right before acting: a redirect or script may have moved the page while the person decided.
+  // Re-check right before acting: a redirect or script may have moved the page while the person decided.
   if (hostOf(page.url()).toLowerCase() !== host) {
     return err(`The page moved to ${hostOf(page.url())} while waiting, so nothing was done. Take a new outline.`);
   }

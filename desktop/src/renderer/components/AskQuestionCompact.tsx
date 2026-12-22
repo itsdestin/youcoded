@@ -29,8 +29,8 @@ export function AskQuestionCompact({
   // Which question shows, and which notes were opened.
   const [step, setStep] = useState(0);
   const [noteOpen, setNoteOpen] = useState<Record<string, boolean>>({});
-    // One question at a time, choices as wrapping chips (explanation in the tooltip), note box hidden behind
-    // "+ Note" (Other opens it, since there the text IS the answer).
+  // One question at a time, choices as wrapping chips (explanation in the tooltip), note box hidden behind
+  // "+ Note" (Other opens it, since there the text IS the answer).
   const q = questions[step] ?? questions[0];
   const qi = Math.min(step, questions.length - 1);
   const key = keyFor(q.question, qi);

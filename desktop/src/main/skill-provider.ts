@@ -90,7 +90,7 @@ const LIST_TIMEOUT_MS = 15_000;
 interface CacheMeta { fetchedAt: number; etag?: string; }
 
 export class LocalSkillProvider {
-    // Public so ThemeMarketplaceProvider can share the youcoded-skills.json packages map and marketplace IPC can read it.
+  // Public so ThemeMarketplaceProvider can share the youcoded-skills.json packages map and marketplace IPC can read it.
   public configStore = new SkillConfigStore();
   private installedCache: SkillEntry[] | null = null;
   // A list, not one slot: the command drawer and Antigravity's skills sync both listen.
@@ -283,7 +283,7 @@ export class LocalSkillProvider {
     });
 
     if (result.status === 'installed') {
-            // Record the marketplace version so the update flow can detect a newer one.
+      // Record the marketplace version so the update flow can detect a newer one.
       this.configStore.recordPackageInstall(id, {
         version: marketplaceEntry.version || '1.0.0',
         source: 'marketplace',
@@ -455,7 +455,7 @@ export class LocalSkillProvider {
       throw new Error(`Plugin directory not found: ${id}`);
     }
 
-        // Only user-created items may be published.
+    // Only user-created items may be published.
     const installed = await this.getInstalled();
     const skill = installed.find(s => s.id === id);
     if (!skill) {
@@ -475,7 +475,7 @@ export class LocalSkillProvider {
     for (const absPath of allFiles) {
       const relativePath = path.relative(pluginDir, absPath).replace(/\\/g, '/');
 
-              // Strip sensitive files before upload.
+      // Strip sensitive files before upload.
       if (SENSITIVE_PATTERNS.some(re => re.test(relativePath))) {
         console.log(`[SkillProvider] Skipping sensitive file: ${relativePath}`);
         continue;

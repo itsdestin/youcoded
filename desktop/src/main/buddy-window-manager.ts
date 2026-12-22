@@ -884,7 +884,7 @@ export class BuddyWindowManager {
     });
     win.on('closed', () => {
       this.chat = null;
-            // An OS-closed chat (not a toggle) must tell the tracker, or the action bar is stranded with no chat.
+      // An OS-closed chat (not a toggle) must tell the tracker, or the action bar is stranded with no chat.
       this.barVisibility.setChatOpen(false);
       this.syncEngagement();
     });

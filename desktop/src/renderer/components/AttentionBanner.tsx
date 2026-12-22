@@ -42,7 +42,7 @@ interface Props {
   /** Stalled card only: end the turn, keeping everything written so far.
    *  Identical to ESC — see ChatView, which wires it to the same handler. */
   onStop?: () => void;
-    /** Plan-limit card: opens the model picker for THIS conversation. */
+  /** Plan-limit card: opens the model picker for THIS conversation. */
   onSwitchProviders?: () => void;
   /** The full app's cards also link to the account pages (upgrade plan, ChatGPT usage, OpenRouter
    *  credit); the buddy's small window leaves it off. */
@@ -82,8 +82,8 @@ const openPage = (url: string) => () => { void window.claude.shell.openExternal(
 const COPY: Record<Props['state'], string> = {
   'stuck': 'Still waiting on your assistant — check Terminal view if this persists.',
   'session-died': 'Session ended unexpectedly.',
-    // 'error' is native-runtime only; the provider's detailed message rides the 'session-error' event, so this
-    // copy stays generic.
+  // 'error' is native-runtime only; the provider's detailed message rides the 'session-error' event, so this
+  // copy stays generic.
   'error': 'The model provider returned an error — this turn has ended.',
   // Deliberately non-committal: a hung upstream and a dead socket are
   // indistinguishable from inside the app and always will be, so the copy
@@ -118,21 +118,21 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // approximate there.
   const now = useSecondsTick(state === 'stalled' && stalledSince != null);
 
-    // The sorted error card: when main says what kind of failure this was, one plain sentence, the provider's
-    // words under Details, and that kind's buttons. Cards with their own (OpenRouter key and credit, ChatGPT
-    // sign-in and plan limits) get null and render below. An expired ChatGPT sign-in or refused OpenRouter key
-    // gets the fix on the card itself.
+  // The sorted error card: when main says what kind of failure this was, one plain sentence, the provider's
+  // words under Details, and that kind's buttons. Cards with their own (OpenRouter key and credit, ChatGPT
+  // sign-in and plan limits) get null and render below. An expired ChatGPT sign-in or refused OpenRouter key
+  // gets the fix on the card itself.
   if (state === 'error' && (errorCode === 'chatgpt-signin-expired' || errorCode === 'chatgpt-signin-required')) {
-        // A person who never connected ChatGPT is not told a sign-in "expired".
+    // A person who never connected ChatGPT is not told a sign-in "expired".
     return <ProviderSignInCard provider="chatgpt" neverSignedIn={errorCode === 'chatgpt-signin-required'} />;
   }
   // Antigravity answered "Authentication required": the card signs in with Google right here.
   if (state === 'error' && errorCode === AGY_SIGN_IN_REQUIRED) return <ProviderSignInCard provider="antigravity" />;
   if (state === 'error' && (errorCode === 'openrouter-key-rejected' || errorCode === 'openrouter-key-expired')) {
-        // Older connections never recorded how they were made, so both ways back are offered.
+    // Older connections never recorded how they were made, so both ways back are offered.
     return <ProviderSignInCard provider="openrouter" keyExpired={errorCode === 'openrouter-key-expired'} onPasteKey={() => { requestOpenRouterKeyBox(); onOpenProviderSettings?.(); }} />;
   }
-    // The app's own connection check failed twice (main sets this code).
+  // The app's own connection check failed twice (main sets this code).
   if (state === 'error' && errorCode === 'no-internet') return <NoInternetNotice onRetry={onRetry} />;
 
   const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType) : null;
@@ -184,8 +184,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // Not enough OpenRouter credit for THIS request: the fix is on OpenRouter's
   // site, not in Settings — so this card's one action is Add credit.
   const showAddCredit = state === 'error' && errorCode === 'openrouter-credit-short' && !!accountLinks;
-    // A used-up ChatGPT plan window is not retryable (the message names when it resets): no Try again, offer
-    // another connected provider instead.
+  // A used-up ChatGPT plan window is not retryable (the message names when it resets): no Try again, offer
+  // another connected provider instead.
   const codexLimit = state === 'error' && isChatGptLimitMessage(errorMessage);
   // The official route's limit names no reset time (OpenAI does not say), so
   // its way out is ChatGPT's own usage page rather than an upgrade link — the
@@ -234,7 +234,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
           </Button>
         )}
         {showUpgrade && (
-                    // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.
+          // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.
           <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_UPGRADE_URL)} className="ml-auto shrink-0">
             Upgrade plan
           </Button>
@@ -246,7 +246,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
           </Button>
         )}
         {showSwitch && (
-                    // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
+          // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
           <Button size="sm" onClick={onSwitchProviders} className="shrink-0">
             Switch providers
           </Button>
@@ -309,7 +309,7 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
       ))}
     </>
   ) : undefined;
-    // ChatNoticeBubble also draws the expired-sign-in and no-internet cards, so the three cannot drift apart.
+  // ChatNoticeBubble also draws the expired-sign-in and no-internet cards, so the three cannot drift apart.
   return (
     <>
       <ChatNoticeBubble tone="danger" line={copy.line} details={copy.details} buttons={buttons}

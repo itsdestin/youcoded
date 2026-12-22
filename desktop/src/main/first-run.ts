@@ -122,8 +122,8 @@ export async function healBackupConfig(): Promise<void> {
 }
 
 export function markSetupCompleted(): Promise<void> {
-    // This file also holds the saved backup destinations (storage_backends). Only a MISSING file means
-    // "empty": on any other read or parse failure leave it as it is, or every destination is wiped.
+  // This file also holds the saved backup destinations (storage_backends). Only a MISSING file means
+  // "empty": on any other read or parse failure leave it as it is, or every destination is wiped.
   return queueFirstRunWrite(async () => {
     try {
       // WHY the shared owner (B-2): backup-config.ts decides what "damaged" means for this file, repairs it from the
@@ -771,7 +771,7 @@ export class FirstRunManager extends EventEmitter {
     // Setup staircase (analytics deck U-2): sent once per fresh install, ever.
     if (step === 'COMPLETE') {
       noteMilestone('setup_done');
-          // Also written here so one damaged state file cannot re-run setup on a working install.
+      // Also written here so one damaged state file cannot re-run setup on a working install.
       void markSetupCompleted();
     }
     // Card #374: reached the sign-in choices (everything before it installed or was skipped).

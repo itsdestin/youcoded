@@ -98,7 +98,7 @@ function measureDropdown(
   const el = triggerRef.current;
   if (!el) return null;
   const rect = el.getBoundingClientRect();
-      // Clamp so the dropdown stays inside the row it hangs from and at least 8px inside the viewport.
+  // Clamp so the dropdown stays inside the row it hangs from and at least 8px inside the viewport.
   const bounds = boundsRef?.current?.getBoundingClientRect();
   const rightLimit = Math.min(window.innerWidth - 8, bounds ? bounds.right : Infinity);
   const maxLeft = Math.max(8, rightLimit - dropdownWidthPx);
@@ -174,15 +174,15 @@ interface PastSession {
   flags?: Partial<Record<FlagName, boolean>>;
   tags?: string[];   // applied custom-tag ids
   note?: string;
-    // Which runtime owns this session: 'claude' = a Claude Code transcript; 'native' = a YouCoded harness session
-    // (skips the CC-only resume options). Typed `string`: Conversation-Store rows populate it from a stored string.
+  // Which runtime owns this session: 'claude' = a Claude Code transcript; 'native' = a YouCoded harness session
+  // (skips the CC-only resume options). Typed `string`: Conversation-Store rows populate it from a stored string.
   provider?: string;
   // Native runtime only: the stored harness preset id ('assistant' | 'coder' |
   // legacy 'chat'). Currently unread here — it drove the "Coder"/"Assistant"
   // badge the model chip replaced. Kept because session.browse() returns it and
   // dropping it from the shape would hide it from any future surface.
   harnessId?: string;
-    // Conversation Store fields, present on store-fed rows only.
+  // Conversation Store fields, present on store-fed rows only.
   device?: string;   // last device that ran a turn
   // True when the conversation's project folder is not on THIS device (synced
   // in from elsewhere). Resume is disabled — there's no cwd to resume into.
@@ -191,26 +191,26 @@ interface PastSession {
   // into ~/.claude/projects yet (sync in flight). Resume is disabled too —
   // distinct flag so the note can say so accurately.
   notSyncedYet?: boolean;
-    // Portable reference to the model this conversation last ran with: pre-fills the resume selector when it
-    // matches a model on THIS device, and drives the model chip. Native rows get it from noteModelUsed
-    // (main/conversations/service.ts); Claude Code rows from session-browser's scan of the transcript's
-    // `message.model`. Absent when the transcript records no real model (`<synthetic>` lines are skipped). Do NOT
-    // fall back to the app default: that would print a guess as history.
+  // Portable reference to the model this conversation last ran with: pre-fills the resume selector when it
+  // matches a model on THIS device, and drives the model chip. Native rows get it from noteModelUsed
+  // (main/conversations/service.ts); Claude Code rows from session-browser's scan of the transcript's
+  // `message.model`. Absent when the transcript records no real model (`<synthetic>` lines are skipped). Do NOT
+  // fall back to the app default: that would print a guess as history.
   lastUsedModel?: import('../../shared/types').PortableModelRef;
 }
 
 interface Props {
   open: boolean;
   onClose: () => void;
-    // Returns whether a resume actually launched; the browser closes ONLY on success, so a failed create leaves it
-    // open to retry. `void` is kept for non-awaiting wiring (defaults to "close").
+  // Returns whether a resume actually launched; the browser closes ONLY on success, so a failed create leaves it
+  // open to retry. `void` is kept for non-awaiting wiring (defaults to "close").
   onResume: ResumeHandler;
   defaultModel?: string;
   defaultSkipPermissions?: boolean;
   /** Present = the Welcome back screen: the same browser, limited to the
    *  conversations that were open when the app last closed. */
   welcomeBack?: WelcomeBackMode;
-    /** A failure raised by this screen's own actions, shown on the screen itself, never in a chat's strip. */
+  /** A failure raised by this screen's own actions, shown on the screen itself, never in a chat's strip. */
   notice?: ScreenNoticeData | null;
   onNoticeDismiss?: () => void;
 }
@@ -272,7 +272,7 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
   visible: boolean;
   onSettled: (id: string) => void;
   onGone: (id: string) => void;
-    /** The floating card's measured height (see SessionPreviewPane). */
+  /** The floating card's measured height (see SessionPreviewPane). */
   topInset: number;
   onTopReserved: (id: string, reserved: boolean) => void;
 }) {
@@ -295,10 +295,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [launched, setLaunched] = useState<Set<string>>(new Set());
   const [resumingMany, setResumingMany] = useState(false);
-    // Native rows whose last model is not set up on this device. Worked out BEFORE the press and said on the row.
+  // Native rows whose last model is not set up on this device. Worked out BEFORE the press and said on the row.
   const [needsModel, setNeedsModel] = useState<Set<string>>(new Set());
-    // A Resume press that reopens only some ticked rows must say so. Set per press in resumeTicked; cleared on the
-    // next Resume or Start fresh press, never by a timer.
+  // A Resume press that reopens only some ticked rows must say so. Set per press in resumeTicked; cleared on the
+  // next Resume or Start fresh press, never by a timer.
   const [resumeStatus, setResumeStatus] = useState<string | null>(null);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const tickSeeded = useRef(false);
@@ -326,8 +326,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // reaches the field through it (see the open-effect below).
   const searchRef = useRef<HTMLDivElement>(null);
   const listRef = useScrollFade<HTMLDivElement>();
-    // A row that grows (tag/note sheet, resume options) can push partly behind Welcome back's fixed footer, so it
-    // is scrolled into view. Keyed by session id since any row can open.
+  // A row that grows (tag/note sheet, resume options) can push partly behind Welcome back's fixed footer, so it
+  // is scrolled into view. Keyed by session id since any row can open.
   const rowElRefs = useRef(new Map<string, HTMLDivElement>());
   // Wraps the filter pill row so outside-click can close the active dropdown.
   const filterRowRef = useRef<HTMLDivElement>(null);
@@ -381,8 +381,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Model, Skip permissions, new window and the in-flight resume — shared with
   // the Projects page's preview (ResumeOptions.tsx).
   const resumeOptions = useResumeOptions(defaultModel, defaultSkipPermissions);
-    // Show complete: completed sessions are hidden by default. Deliberately NOT persisted; resets on every open
-    // like the project/tag filters.
+  // Show complete: completed sessions are hidden by default. Deliberately NOT persisted; resets on every open
+  // like the project/tag filters.
   const [showComplete, setShowComplete] = useState(false);
 
   // Sessions the user flagged Complete during the current open. They stay
@@ -403,7 +403,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Single state instead of two booleans so the dropdowns are mutually exclusive.
   const [openPill, setOpenPill] = useState<'projects' | 'tags' | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
-    // Below 640px the chips give way to a filter button in the search pill: one popover holds all three.
+  // Below 640px the chips give way to a filter button in the search pill: one popover holds all three.
   const narrow = useNarrowViewport();
   useEffect(() => { if (!narrow) setFiltersOpen(false); }, [narrow]);
   const filtersPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -413,8 +413,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return r ? { top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) } : null;
   };
 
-    // Which card's Organize popover is open (session id) plus its anchor. A popover, not the expanded row:
-    // organizing is a different job from resuming, and works on rows that cannot be resumed here.
+  // Which card's Organize popover is open (session id) plus its anchor. A popover, not the expanded row:
+  // organizing is a different job from resuming, and works on rows that cannot be resumed here.
   const [organizeId, setOrganizeId] = useState<string | null>(null);
 
   // U1: whichever row just opened its Organize sheet or its resume-options
@@ -430,10 +430,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     rowElRefs.current.get(openId)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [wb, organizeId, expandedId]);
 
-    // Fetch sessions when opened. A failed load is not an empty list: never turn an error into "No previous
-    // sessions found".
-    // Past SLOW_LOAD_MS the spinner gains a "still loading" line. loadGen restarts the wait on "Try again", which
-    // starts a new load while `loading` is already true.
+  // Fetch sessions when opened. A failed load is not an empty list: never turn an error into "No previous
+  // sessions found".
+  // Past SLOW_LOAD_MS the spinner gains a "still loading" line. loadGen restarts the wait on "Try again", which
+  // starts a new load while `loading` is already true.
   const [loadSlow, setLoadSlow] = useState(false);
   const [loadGen, setLoadGen] = useState(0);
   useEffect(() => {
@@ -473,7 +473,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       setSelectedTagIds(new Set());
       setSortDir('desc');
       loadSessions();
-          // No autofocus on touch: the on-screen keyboard covers half the list.
+      // No autofocus on touch: the on-screen keyboard covers half the list.
       if (prefersTouchInput()) return;
       const t = setTimeout(() => searchRef.current?.querySelector('input')?.focus(), 50);
       return () => clearTimeout(t);
@@ -492,9 +492,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   }, [organizeId, openPill, expandedId, onClose, wb]);
   useEscClose(open && !renameSession, handleEscClose);
 
-    // Close the active filter dropdown on outside click, counting the portaled dropdowns (in document.body) as
-    // inside. A tap that only closed a menu must not travel on to the scrim and close the browser: the closing
-    // mousedown arms a one-shot capture listener that swallows the click.
+  // Close the active filter dropdown on outside click, counting the portaled dropdowns (in document.body) as
+  // inside. A tap that only closed a menu must not travel on to the scrim and close the browser: the closing
+  // mousedown arms a one-shot capture listener that swallows the click.
   const swallowNextClick = useRef(false);
   useEffect(() => {
     const swallow = (e: MouseEvent) => {
@@ -660,8 +660,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       const first = tickedRows.find((r) => !done.includes(r.sessionId));
       if (first) rowActions.current?.select(first);
       setTicked((prev) => new Set([...prev].filter((id) => !done.includes(id))));
-          // A partial resume must say why. The reason comes from the resume's own result (`needModel`, not the up-front
-          // check, which may still be loading); any other failure gets a plain "didn't reopen", never a guessed cause.
+      // A partial resume must say why. The reason comes from the resume's own result (`needModel`, not the up-front
+      // check, which may still be loading); any other failure gets a plain "didn't reopen", never a guessed cause.
       const remaining = tickedRows.filter((r) => !done.includes(r.sessionId));
       if (remaining.length === 0) return;
       const reopenedPart = done.length === 0 ? 'None reopened.' : `${done.length} reopened.`;
@@ -697,7 +697,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     : search.trim() ? { label: 'Clear search', onClick: () => setSearch('') }
     : filtersActive ? { label: 'Clear filters', onClick: () => { setSelectedProjects(new Set()); setSelectedTagIds(new Set()); } }
     : undefined;
-    // One project picked needs no group header: it would repeat the chip's label.
+  // One project picked needs no group header: it would repeat the chip's label.
   const grouped = useMemo(() => {
     if (search.trim() || selectedProjects.size <= 1) return null;
     return groupSessions(filtered, sortDir);
@@ -708,7 +708,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return sortSessions(filtered, sortDir);
   }, [filtered, sortDir]);
 
-    // Both modes flatten into ONE ordered list of headers + rows, so the reveal window is mode-agnostic.
+  // Both modes flatten into ONE ordered list of headers + rows, so the reveal window is mode-agnostic.
   const items = useMemo<ListItem[]>(() => {
     if (grouped) {
       const out: ListItem[] = [];
@@ -741,12 +741,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     [...selectedProjects].sort(), [...selectedTagIds].sort(),
   ]), [search, sortDir, showComplete, selectedProjects, selectedTagIds]);
 
-    // The reveal window is shared by every long list (hooks/use-chunked-reveal.ts).
+  // The reveal window is shared by every long list (hooks/use-chunked-reveal.ts).
   const { visible: visibleItems, hasMore, sentinelRef } =
     useChunkedReveal(items, { resetKey: queryKey, rootRef: listRef, active: open });
 
-    // Distinct projects with counts for the Projects dropdown, from the unfiltered list so narrowing never hides a
-    // project. Counts follow Show complete: a project with only finished conversations is not offered.
+  // Distinct projects with counts for the Projects dropdown, from the unfiltered list so narrowing never hides a
+  // project. Counts follow Show complete: a project with only finished conversations is not offered.
   const countable = useMemo(
     () => (showComplete ? sessions : sessions.filter((s) => !s.flags?.complete || stickyComplete.has(s.sessionId))),
     [sessions, showComplete, stickyComplete],
@@ -787,9 +787,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // measurement, which is sync in the click handler).
   useDropdownReposition(openPill === 'projects', projectsTriggerRef, 256, setProjectsDropdownPos, filterRowRef);
   useDropdownReposition(openPill === 'tags', tagsTriggerRef, 208, setTagsDropdownPos, filterRowRef);
-    // The panel re-centres when a pick changes the list height, moving the chips with no scroll or resize event, so
-    // menus are re-placed. Every setter keeps the previous object when nothing moved: this effect depends on
-    // filtersPos (phone menus live inside the panel), and a fresh object each run loops forever.
+  // The panel re-centres when a pick changes the list height, moving the chips with no scroll or resize event, so
+  // menus are re-placed. Every setter keeps the previous object when nothing moved: this effect depends on
+  // filtersPos (phone menus live inside the panel), and a fresh object each run loops forever.
   useLayoutEffect(() => {
     if (openPill === 'projects') setProjectsDropdownPos(samePos(measureDropdown(projectsTriggerRef, 256, filterRowRef)));
     if (openPill === 'tags') setTagsDropdownPos(samePos(measureDropdown(tagsTriggerRef, 208, filterRowRef)));
@@ -972,8 +972,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   };
 
   const handleConfirmResume = async (s: PastSession) => {
-        // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
-        // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.
+    // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
+    // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.
     if (await resumeOptions.resume(s, onResume)) {
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId));
       else onClose();
@@ -982,10 +982,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
   if (!open) return null;
 
-    // The expanded panel is INSIDE the card, so no border/fill of its own. No `bg-inset/50`: an opacity modifier is
-    // a different class that the overlay opacity cascade (globals.css `.layer-surface .bg-inset`) misses, so it
-    // goes translucent on wallpaper themes.
-    // The panel answers only "how do I relaunch this?": model, two toggles, Resume.
+  // The expanded panel is INSIDE the card, so no border/fill of its own. No `bg-inset/50`: an opacity modifier is
+  // a different class that the overlay opacity cascade (globals.css `.layer-surface .bg-inset`) misses, so it
+  // goes translucent on wallpaper themes.
+  // The panel answers only "how do I relaunch this?": model, two toggles, Resume.
   const renderExpandedOptions = (s: PastSession, opts?: { flush?: boolean }) => (
     <ResumeOptionsForm session={s} options={resumeOptions} onResume={() => handleConfirmResume(s)} flush={opts?.flush} />
   );
@@ -1081,8 +1081,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           separate keyboard handling. R5-1 keeps both edit cues visible even at rest. */}
       <div
         className={`flex items-center gap-1 px-3 pt-2 ${ICON_GUTTER}`}
-                  // The empty space between name and icons must also select. Clicks INSIDE a button are left to that
-                  // button, or the no-rename fallback selects twice and a narrow screen expands then collapses.
+        // The empty space between name and icons must also select. Clicks INSIDE a button are left to that
+        // button, or the no-rename fallback selects twice and a narrow screen expands then collapses.
         onClick={(e) => {
           if (inert || (e.target as HTMLElement).closest('button')) return;
           rowActions.current?.select(s);
@@ -1096,7 +1096,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             disabled={!canResume}
             onChange={(next) => setTick(s.sessionId, next)}
             aria-label={`Reopen ${s.name}`}
-                          // 14px box + 10px = the 24px that pl-9 adds back under the name, so tags and folder line align.
+            // 14px box + 10px = the 24px that pl-9 adds back under the name, so tags and folder line align.
             className="mr-2.5"
           />
         )}
@@ -1133,7 +1133,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         onClick={() => { if (!inert) rowActions.current?.select(s); }}
         aria-disabled={inert || undefined}
         aria-expanded={inert ? undefined : isExpanded}
-                // Explicit label: the session name is in the rename control, so this button would announce only metadata.
+        // Explicit label: the session name is in the rename control, so this button would announce only metadata.
         aria-label={s.name}
         className={`w-full text-left px-3 ${wb && !clone ? 'pl-9 ' : ''}pb-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
           inert ? 'text-fg-dim cursor-default' : isSelected ? 'text-fg' : 'text-fg-dim'
@@ -1204,7 +1204,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-                        // Opens Session details as a popup over Resume: an inline sheet does not fit the narrow card.
+          // Opens Session details as a popup over Resume: an inline sheet does not fit the narrow card.
           setOrg(s.sessionId);
         }}
         aria-label={`Organize ${s.name}`}
@@ -1240,9 +1240,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   };
 
 
-    // The action card at the FOOT of the sheet, where a conversation has its message box. ResumeOptionsForm
-    // verbatim (as the list's expanded card and the previews draw it), so those surfaces cannot drift. `flush`
-    // only drops the top hairline that would double the card's border.
+  // The action card at the FOOT of the sheet, where a conversation has its message box. ResumeOptionsForm
+  // verbatim (as the list's expanded card and the previews draw it), so those surfaces cannot drift. `flush`
+  // only drops the top hairline that would double the card's border.
   const renderActionCard = (s: PastSession) => (
     <div className="shrink-0 p-3 pt-0">
       <div className="rounded-lg border border-edge bg-panel shadow-[0_4px_16px_rgba(0,0,0,0.18)]">
@@ -1254,14 +1254,14 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.
           </div>
         ) : (<>
-                  {/* No folder chip: the header card at the top of the sheet already names the folder. */}
+        {/* No folder chip: the header card at the top of the sheet already names the folder. */}
         {renderExpandedOptions(s, { flush: true })}
         </>)}
       </div>
     </div>
   );
 
-    // The filter row: three chips, under the search box at desktop width and inside the phone popover below 640px.
+  // The filter row: three chips, under the search box at desktop width and inside the phone popover below 640px.
   const chipsRow = (
         <div ref={filterRowRef} className={narrow ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-2 mt-2 scroll-mask scroll-mask--chips relative overflow-x-auto overflow-y-hidden scrollbar-none'}>
           {/* Projects: pick-any menu over the distinct project paths in the loaded
@@ -1361,7 +1361,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               className="layer-surface w-52 max-w-[calc(100vw-1rem)] overflow-hidden"
               style={{ position: 'fixed', top: tagsDropdownPos.top, left: tagsDropdownPos.left, zIndex: 60 }}
             >
-                    {/* A failed tag read is not "No tags yet". */}
+              {/* A failed tag read is not "No tags yet". */}
               {registry.error && registry.tags.length === 0 ? (
                 <div className="px-3 py-3">
                   <ErrorState variant="inline" message={`Couldn't load your tags: ${registry.error}`} onRetry={registry.reload} />
@@ -1395,7 +1395,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                   })}
                 </div>
               )}
-                    {/* Footer: Clear only. */}
+              {/* Footer: Clear only. */}
               <div className={MENU_FOOTER}>
                 <button
                   type="button"
@@ -1459,8 +1459,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       <div className="fixed inset-0 flex items-center justify-center p-4 pointer-events-none" style={{ zIndex: CONTENT_Z[1] }}>
         <OverlayPanel
           layer={1}
-                  // max-sm: a phone may use the screen minus a scrim margin. Preview mode needs a DEFINITE height: with
-                  // only max-height a flex-1 child does not grow in Chromium, and the transcript column must scroll inside.
+          // max-sm: a phone may use the screen minus a scrim margin. Preview mode needs a DEFINITE height: with
+          // only max-height a flex-1 child does not grow in Chromium, and the transcript column must scroll inside.
           className={`w-full pointer-events-auto flex flex-col ${previewOn
             ? 'max-w-[1000px] h-[76vh]'
             : 'max-w-md max-h-[70vh] max-sm:max-h-[calc(100dvh-3rem)]'}`}
@@ -1478,7 +1478,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           : 'contents'}>
           <div className={previewOn ? 'w-[420px] flex flex-col h-full min-h-0' : 'contents'}>
           {/* Header */}
-                  {/* The tapered line and title styling are CSS scoped to this list column, not the transcript pane. */}
+          {/* The tapered line and title styling are CSS scoped to this list column, not the transcript pane. */}
           <div data-resume-header className="px-4 pt-4 pb-3 shrink-0 relative">
             {wb ? (
               // Welcome back: a heading that says why this appeared, and none of
@@ -1538,7 +1538,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 filterLabel="Filters"
               />
             ) : (
-                        // Its own box, not the shared search pill (deliberate).
+              // Its own box, not the shared search pill (deliberate).
               <div ref={searchRef} className="flex items-center gap-2 bg-inset rounded-lg px-3 py-2 border border-edge-dim">
                 <svg className="w-4 h-4 text-fg-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <circle cx="11" cy="11" r="7" />
@@ -1568,10 +1568,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             )}
             {!narrow && chipsRow}
             </>)}
-                    {/* No divider element: ResumeBrowser.css draws the tapered line on [data-resume-header]. */}
+            {/* No divider element: ResumeBrowser.css draws the tapered line on [data-resume-header]. */}
           </div>
 
-                    {/* Between filters and list, where the person is looking when a Resume press fails. */}
+          {/* Between filters and list, where the person is looking when a Resume press fails. */}
           {notice && <ScreenNotice className="px-4 pb-2" notice={notice} onDismiss={onNoticeDismiss} />}
 
           {/* Session list */}
@@ -1587,18 +1587,18 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               {loading ? (
                 <div className="flex flex-col items-center">
                   <LoadingState what="sessions" />
-                                    {/* A spinner alone never says whether anything is still happening; after a few seconds offer a
-                                        fresh try. No cause is claimed (docs/error-message-standards.md). */}
+                  {/* A spinner alone never says whether anything is still happening; after a few seconds offer a
+                      fresh try. No cause is claimed (docs/error-message-standards.md). */}
                   {loadSlow && (
                     <div className="flex flex-col items-center gap-2 -mt-4 pb-6">
                       <span className="text-xs text-fg-muted">Still loading — this is taking longer than usual.</span>
-                                            {/* Filled: Try again is the only, and main, action. */}
+                      {/* Filled: Try again is the only, and main, action. */}
                       <Button variant="primary" size="sm" onClick={loadSessions}>Try again</Button>
                     </div>
                   )}
                 </div>
               ) : loadError !== null ? (
-                              // mx-4: the list has no side padding, so this lines the box up with the search and filters.
+                // mx-4: the list has no side padding, so this lines the box up with the search and filters.
                 loadError ? (
                   <ErrorState className="mx-4" mode="recoverable" message={`Couldn\u2019t load your conversations: ${loadError}`} onRetry={loadSessions} variant="inline" />
                 ) : (
@@ -1694,11 +1694,11 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               }`}>
                 {s && (
                   <>
-                                        {/* The header is the list's card drawn again, floating so older messages pass under it.
-                                            pointer-events-none on the strip and auto on the card, so the gutter beside it does not
-                                            swallow scroll wheels. preview-header-slide / data-tucked slides it away while scrolling
-                                            back (onPreviewScroll); data-still on the staged frame stops a card for a newly picked
-                                            conversation sliding in. The open tags/note sheet holds it on screen. */}
+                    {/* The header is the list's card drawn again, floating so older messages pass under it.
+                        pointer-events-none on the strip and auto on the card, so the gutter beside it does not
+                        swallow scroll wheels. preview-header-slide / data-tucked slides it away while scrolling
+                        back (onPreviewScroll); data-still on the staged frame stops a card for a newly picked
+                        conversation sliding in. The open tags/note sheet holds it on screen. */}
                     <div
                       ref={headerStripRef}
                       className="preview-header-slide absolute inset-x-0 top-0 z-10 pt-2 pointer-events-none"

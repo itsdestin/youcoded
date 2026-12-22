@@ -53,8 +53,8 @@ export function trustSummary(prompt: InteractivePrompt): { name: string; path: s
   if (prompt.buttons.filter((b) => isExit(b.label)).length !== 1) return null;
   const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)((?:\n[^\s\n]+(?=\n|$))*)/.exec(prompt.description ?? '');
   if (!m) return null;
-    // Following lines are joined on: Claude Code wraps a long path at the window width (narrow on a phone). A line
-    // with no space is more of the path; its own next sentence always has spaces.
+  // Following lines are joined on: Claude Code wraps a long path at the window width (narrow on a phone). A line
+  // with no space is more of the path; its own next sentence always has spaces.
   const path = (m[1].trimEnd() + m[2].replace(/\n/g, '')).trim();
   const name = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
   return { name, path };
@@ -109,15 +109,15 @@ function shortcutOf(button: PromptCardButton): string | null {
  * that can't be taken back. Plus the CLI's own 1–9 number keys.
  */
 export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
-    // The folder-trust card is a permission ask, so it is drawn like one (short summary, folder named, Yes first,
-    // red No). Only when the folder can be read from Claude Code's text; otherwise the plain card.
+  // The folder-trust card is a permission ask, so it is drawn like one (short summary, folder named, Yes first,
+  // red No). Only when the folder can be read from Claude Code's text; otherwise the plain card.
   const trust = useMemo(() => trustSummary(prompt), [prompt]);
   const buttons = useMemo(
     () => (trust ? [...prompt.buttons].sort((a, b) => Number(isExit(a.label)) - Number(isExit(b.label))) : prompt.buttons),
     [trust, prompt.buttons],
   );
-    // On Claude Code's first-run theme picker, highlight the plain Dark/Light row matching the app's look rather
-    // than wherever the cursor sits. Highlight only; nothing is sent until a press.
+  // On Claude Code's first-run theme picker, highlight the plain Dark/Light row matching the app's look rather
+  // than wherever the cursor sits. Highlight only; nothing is sent until a press.
   const appIsDark = useTheme().activeTheme?.dark;
   const defIdx = useMemo(() => {
     if (prompt.title === THEME_PICKER_TITLE && typeof appIsDark === 'boolean') {
@@ -160,7 +160,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
         sendingRef.current = true;
         setSending(true);
         setError(null);
-            // A rejection must still release the card, or every button stays dead.
+        // A rejection must still release the card, or every button stays dead.
         void (outcome as Promise<PromptAnswerResult>).then((r) => {
           sendingRef.current = false;
           if (!mounted.current) return;
@@ -192,7 +192,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
       // an answer to this card.
       if (e.defaultPrevented) return;
       if (isTypingTarget(e.target as Element)) return;
-            // With a popup open its keys are its own: Enter or a digit must not answer the card behind it.
+      // With a popup open its keys are its own: Enter or a digit must not answer the card behind it.
       if (popupOpen()) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();

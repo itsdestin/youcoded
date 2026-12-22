@@ -51,7 +51,7 @@ export function CommentsFloatingActions({ path, beforeSend, sendVia, projectRoot
         disabled={openCount === 0}
         title={askTitle}
         onClick={send}
-                // solid-accent: opaque on wallpaper themes.
+        // solid-accent: opaque on wallpaper themes.
         className="solid-accent pointer-events-auto w-full"
       >
         <MenuIcon name="ask" />

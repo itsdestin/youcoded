@@ -31,17 +31,17 @@ export default function SpecialistsChip({ sessionId, compact = false, runtime }:
   if (summary.helpers.length === 0) return null;
 
   const { needsYou, working, finished, failed, stopped, ended, noun } = summary;
-    // A Claude Code session says "subagents", its own word; native hires stay "specialists".
+  // A Claude Code session says "subagents", its own word; native hires stay "specialists".
   const plural = `${noun}s`;
   const Noun = noun === 'subagent' ? 'Subagents' : 'Specialists';
   const label = needsYou > 0
     ? `${needsYou} need${needsYou === 1 ? 's' : ''} you`
     : working > 0
-              // Capitalised in the chip only: it names a thing, like a tab.
+      // Capitalised in the chip only: it names a thing, like a tab.
       ? `${working} ${working === 1 ? Noun.slice(0, -1) : Noun}`
-              // Failures and stops are said as such, never folded into "finished" with a check; failures first.
-              // No finished count: it would count only the loaded part of the chat and only grow.
-              // Antigravity's "ended" is treated like "stopped": shown only while nothing has finished.
+      // Failures and stops are said as such, never folded into "finished" with a check; failures first.
+      // No finished count: it would count only the loaded part of the chat and only grow.
+      // Antigravity's "ended" is treated like "stopped": shown only while nothing has finished.
       : [failed > 0 && `${failed} failed`, stopped > 0 && finished === 0 && `${stopped} stopped`, ended > 0 && finished === 0 && `${ended} ended`]
         .filter(Boolean).join(' · ') || Noun;
   const tooltip = needsYou > 0
@@ -136,11 +136,11 @@ function SpecialistManager({ summary, sessionId, canResume, onJump }: { summary:
 
 /** Status pill — the one word that answers "what state is this helper in". */
 function StatusPill({ h }: { h: HelperView }) {
-    // Every state is the shared Pill. Words stay in the text colour; amber is in the tint and outline.
+  // Every state is the shared Pill. Words stay in the text colour; amber is in the tint and outline.
   if (h.group === 'needs-you') return <Pill tone="warning" className="gap-1"><QuestionIcon className="w-3 h-3" />Needs you</Pill>;
-    // Green, not blue: StatusDot.tsx reads green = Working, blue = Response ready.
-    // The word stays on a theme text colour, green in the ring and tint (SessionStrip's STATUS_PILL): #4CAF50 as
-    // text measures ~1.5-2:1 on the light themes (floor 4.5:1). Re-measure before using text-green-400.
+  // Green, not blue: StatusDot.tsx reads green = Working, blue = Response ready.
+  // The word stays on a theme text colour, green in the ring and tint (SessionStrip's STATUS_PILL): #4CAF50 as
+  // text measures ~1.5-2:1 on the light themes (floor 4.5:1). Re-measure before using text-green-400.
   if (h.run.status === 'running') return <Pill tone="ok" className="gap-1"><BrailleSpinner size="xs" />{h.run.stale ? 'May be stuck' : 'Working'}</Pill>;
   if (h.run.status === 'interrupted' || h.run.status === 'ended') {
     const Icon = h.run.status === 'ended' ? EndedIcon : StoppedIcon;
@@ -159,7 +159,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
   const first = run.title.split(' ')[0];
   const done = h.group === 'finished';
   const jump = () => { jumpToCard(h.parentToolCallId); onJump(); };
-    // WHAT IT NEEDS: each ask is the shared compact Callout, request and buttons on one line, inset in the card.
+  // WHAT IT NEEDS: each ask is the shared compact Callout, request and buttons on one line, inset in the card.
   const asks = h.asks.map(seg => {
     const { label } = friendlyToolDisplay(segToTool(seg));
     const subject = askSubject(seg.input);
@@ -186,8 +186,8 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
 
   return (
     <div
-            // No amber outline: "Needs you" is said by the status pill and notice box, not by repainting the card.
-            // CARD_LEVEL_1 is the shared first-level card.
+      // No amber outline: "Needs you" is said by the status pill and notice box, not by repainting the card.
+      // CARD_LEVEL_1 is the shared first-level card.
       className={`${CARD_LEVEL_1} overflow-hidden ${done ? 'opacity-80' : ''}`}
       data-testid={`helper-card-${run.childId}`}
     >
@@ -209,7 +209,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
             </button>
             </Tooltip>
             )}
-                        {/* No role tag: the helper's name already says it. */}
+            {/* No role tag: the helper's name already says it. */}
             {/* A CC subagent has no model line (Claude Code does not report which
                 model ran it), so its TYPE — Explore / Plan / general-purpose —
                 takes that slot: with `description` used as the name above, the

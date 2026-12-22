@@ -23,13 +23,8 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
   const artifactDispatch = useArtifactDispatch(); // dispatch only: never redraws for artifact state
   const { willSkip } = form;
   return showNewForm ? (
-      // WHY not flex-1 on the phone: sharing the height with the list left the form floating
-      // mid-screen over an empty gap. Its own height puts it where New session was, above the tiles.
-      // WHY a card of its own on the phone (Destin on the deck, 2026-12-07, N-1: "i think this whole new
-      // session menu needs to be on its own card or something so it reads as a single menu"): the fields
-      // sat loose on the menu between the chat list and the places, so where the form began and ended was
-      // unclear. The app's first-level card holds it, under a "New session" heading with a ✕ that goes
-      // back to the list (as Back does).
+      // On the phone: not flex-1 (sharing height with the list leaves the form floating mid-screen), and its own
+      // first-level card with a "New session" heading and a ✕ back to the list, so it reads as one menu.
       <div
         className={`scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 ${phone ? `flex-none ${CARD_LEVEL_1} mx-3 mb-2` : 'flex-1 rounded-b-lg'} flex flex-col gap-2`}
         // WHY paddingBottom: while the phone's tab bar is raised it covers the form's foot; --tab-raise (set by PhoneTabBar)
@@ -59,7 +54,7 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
             owns no window to launch from and ignored the switch */}
         {detachAvailable && !viewer && (
           <div className="flex items-center justify-between">
-            {/* WHY "Launch in new window": sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
+            {/* Sentence case; the same words in aria-label, titles and hints. */}
             <label className="text-xs font-medium text-fg-muted">Launch in new window</label>
             {/* Shared Toggle (change 15) — same accent on-state as before. */}
             <Toggle

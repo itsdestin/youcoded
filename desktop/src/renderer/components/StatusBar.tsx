@@ -56,10 +56,10 @@ interface SessionStats {
 
 interface StatusData {
   usage: {
-        /** `utilization` null = the plan named this limit without a number (Antigravity only): drawn as Unknown. */
+    /** `utilization` null = the plan named this limit without a number (Antigravity only): drawn as Unknown. */
     five_hour?: { utilization: number | null; resets_at: string };
     seven_day?: { utilization: number | null; resets_at: string };
-        /** Plan windows of any other length, with their length in minutes (a free ChatGPT plan has one 30-day window). */
+    /** Plan windows of any other length, with their length in minutes (a free ChatGPT plan has one 30-day window). */
     other?: Array<{ utilization: number; resets_at: string; minutes: number }>;
   } | null;
   updateStatus: {
@@ -205,7 +205,7 @@ export interface NativeUsageInput {
   cacheCreationTokens?: number;
   tokensPerSecond?: number;
   liveProgress?: true;
-    /** How full the window is: the LAST step's prompt + its output. Distinct from inputTokens, which sums every
+  /** How full the window is: the LAST step's prompt + its output. Distinct from inputTokens, which sums every
    *  step and so re-counts history. Absent on older records. */
   contextUsedTokens?: number;
 }
@@ -245,10 +245,10 @@ export function selectNativeStatusChips(
 ): NativeStatusChips | null {
   if (!usage) return null;
   const tokensPerSecond = usage.tokensPerSecond ?? null;
-    // The gauge asks how close the window is to full: OCCUPANCY (last prompt plus reply), not in+out summed over
-    // steps, which re-counts history and resets each turn. Records without contextUsedTokens use in+out, the
-    // closest they have; live progress is cumulative and cannot. The override wins where it exists (its doc above).
-    // `??`, not truthiness: 0 is a legitimate post-/clear reading.
+  // The gauge asks how close the window is to full: OCCUPANCY (last prompt plus reply), not in+out summed over
+  // steps, which re-counts history and resets each turn. Records without contextUsedTokens use in+out, the
+  // closest they have; live progress is cumulative and cannot. The override wins where it exists (its doc above).
+  // `??`, not truthiness: 0 is a legitimate post-/clear reading.
   const contextUsedTokens = contextUsedOverride
     ?? usage.contextUsedTokens
     ?? (usage.liveProgress ? null : usage.inputTokens + usage.outputTokens);
@@ -419,7 +419,7 @@ interface Props {
    *  auto-detect the brand color when the model id alone is ambiguous. Unused
    *  for CC sessions (they use MODEL_DISPLAY keyed on the alias). */
   modelProviderType?: string | null;
-    /** Whose windows `statusData.usage` holds. 'chatgpt' (a native session on a Sign-in-with-ChatGPT provider)
+  /** Whose windows `statusData.usage` holds. 'chatgpt' (a native session on a Sign-in-with-ChatGPT provider)
    *  un-hides the two usage chips otherwise Claude-Code-only and points them at Model Providers. 'antigravity'
    *  does the same for that chat's model group and opens the usage card. Absent → 'claude'. */
   usagePlan?: 'claude' | 'chatgpt' | 'antigravity';
@@ -434,13 +434,13 @@ interface Props {
   // The chip renders identically for both — only the value + cycle handler differ.
   permissionMode?: PermissionMode | NativePermissionMode | 'unknown';
   onCyclePermission?: () => void;
-    /** The mode shown was drawn by a phone before the computer confirmed it. */
+  /** The mode shown was drawn by a phone before the computer confirmed it. */
   permissionPending?: boolean;
   // Fast + effort state and opener. When non-default, chips render next to the model
   // chip. Clicking either (or the model chip directly) opens the ModelPickerPopup.
   fast?: boolean;
   effort?: string;
-    /** True until the saved Effort/Fast values are read: the label and Fast chip hide rather than showing
+  /** True until the saved Effort/Fast values are read: the label and Fast chip hide rather than showing
    *  "auto"/off as if chosen. Absent = known. */
   modesUnread?: boolean;
   onOpenModelPicker?: () => void;
@@ -484,7 +484,7 @@ interface Props {
 const warnStyles = {
   danger: 'bg-red-400/15 text-fg-2 border-red-400/40',
   warn: 'bg-amber-500/15 text-fg-2 border-amber-500/40',
-    // Sync never set up (isSyncAlarm): a plain grey chip, not an alarm.
+  // Sync never set up (isSyncAlarm): a plain grey chip, not an alarm.
   neutral: 'bg-panel text-fg-2 border-edge-dim',
 };
 
@@ -493,7 +493,7 @@ const warnStyles = {
 // Pencil SVG icon (inline to avoid extra dependencies)
 function PencilIcon() {
   return (
-        // shrink-0: in the compact row's fixed-width pill the flex box would squeeze the picture to a few pixels.
+    // shrink-0: in the compact row's fixed-width pill the flex box would squeeze the picture to a few pixels.
     <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" className="shrink-0" xmlns="http://www.w3.org/2000/svg">
       <path d="M12.146.854a.5.5 0 0 1 .708 0l2.292 2.292a.5.5 0 0 1 0 .708l-9.5 9.5a.5.5 0 0 1-.168.11l-4 1.5a.5.5 0 0 1-.638-.638l1.5-4a.5.5 0 0 1 .11-.168l9.5-9.5zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5z"/>
     </svg>
@@ -577,7 +577,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const devLabel = window.claude?.devLabel ?? null;
   const { activeTheme, cycleTheme, contextDisplay } = useTheme();
   const { visible, toggle } = useWidgetVisibility();
-    // Phone layout: one row that swipes sideways, with short or icon pills.
+  // Phone layout: one row that swipes sideways, with short or icon pills.
   const compact = usePhoneLayout();
   const [popupOpen, setPopupOpen] = useState(false);
   useScreenOpen('chat/status-bar', () => setPopupOpen(true)); // photo-only build: `shoot` opens it by name
@@ -606,15 +606,15 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   // Antigravity's own facts (agy:side-update): live context size and its mode in its own words. Nothing is derived beyond what agy sent.
   const agySide = useAgySide(runtime === 'antigravity' ? sessionId ?? null : null);
   const agyContextPct = runtime === 'antigravity' ? agyContextLeft(agySide) : null;
-    // A ChatGPT-plan or Antigravity session HAS rolling windows, so the two chips otherwise reserved for Claude
-    // Code apply, fed with the windows App put in `usage` for this session.
+  // A ChatGPT-plan or Antigravity session HAS rolling windows, so the two chips otherwise reserved for Claude
+  // Code apply, fed with the windows App put in `usage` for this session.
   const planWindows = usagePlan === 'chatgpt' || usagePlan === 'antigravity';
   // Locked (Always On) widgets ignore the saved choice, so anyone who hid the
   // announcement before it became always-on sees it again.
   const show = (id: WidgetId) => (LOCKED_WIDGETS.has(id) || visible.has(id))
     && (widgetApplies(id, runtime) || (planWindows && (id === 'usage-5h' || id === 'usage-7d')));
-    // A usage chip opens the Claude account page or, for ChatGPT and Antigravity plans, the Cloud providers page
-    // whose card shows the plan and its windows.
+  // A usage chip opens the Claude account page or, for ChatGPT and Antigravity plans, the Cloud providers page
+  // whose card shows the plan and its windows.
   const openUsage = () => planWindows
     ? window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))
     : void Promise.resolve(window.claude.shell.openExternal('https://claude.ai/settings/usage')).catch((e) => announceFailed('open the browser', e));
@@ -637,12 +637,12 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const displayTotals = runtime === 'native'
     ? nativeDisplayTotals(nativeTotals, inProgressUsage) : nativeTotals ?? null;
 
-    // In/Out are SESSION TOTALS for both runtimes, including specialists; input is counted per request, which is
-    // what a provider bills. `nativeTotals` (a per-request sum, fed for Claude Code too) is the only token source:
-    // the statusline's numbers are one request's. Cost, duration and line counts still come from `ss`, which are
-    // session totals (only its `context_window.*` block is not).
-    // "Has anything been measured?" is asked once, of inputTokens (every billed request has a prompt), so a zero in
-    // any other field, e.g. a cold cache's 0 reads, is a real value and renders.
+  // In/Out are SESSION TOTALS for both runtimes, including specialists; input is counted per request, which is
+  // what a provider bills. `nativeTotals` (a per-request sum, fed for Claude Code too) is the only token source:
+  // the statusline's numbers are one request's. Cost, duration and line counts still come from `ss`, which are
+  // session totals (only its `context_window.*` block is not).
+  // "Has anything been measured?" is asked once, of inputTokens (every billed request has a prompt), so a zero in
+  // any other field, e.g. a cold cache's 0 reads, is a real value and renders.
   const measured = !!displayTotals && displayTotals.inputTokens > 0;
   const totalTokens = (v: number | undefined) => (measured ? v ?? null : null);
   const inTokens = totalTokens(displayTotals?.inputTokens);
@@ -651,9 +651,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   // native turn's cumulative snapshot. Never add the last completed turn again.
   const cacheReadTotal = totalTokens(displayTotals?.cacheReadTokens);
   const cacheCreationTotal = totalTokens(displayTotals?.cacheCreationTokens);
-    // Speed: Claude Code derives it from the session's summed output tokens over summed API seconds (both session
-    // scope; `ss.outputTokens` is one request's). Native keeps the provider's last-turn tokens/sec; the tooltip
-    // says which is which.
+  // Speed: Claude Code derives it from the session's summed output tokens over summed API seconds (both session
+  // scope; `ss.outputTokens` is one request's). Native keeps the provider's last-turn tokens/sec; the tooltip
+  // says which is which.
   const speedTokPerSec = outTokens != null && ss?.apiDuration != null && ss.apiDuration > 0
     ? Math.round(outTokens / ss.apiDuration)
     : nativeChips?.tokensPerSecond ?? null;
@@ -673,11 +673,11 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
 
   return (
     <div
-            // select-none: chrome, not copyable; its dialogs and hints portal out of this subtree.
+      // select-none: chrome, not copyable; its dialogs and hints portal out of this subtree.
       className="status-bar flex flex-wrap items-center gap-x-2 gap-y-1 px-2 sm:px-3 py-1 text-3xs text-fg-muted select-none"
-            // Compact phone row: one line, tighter gaps. Inline so the root keeps its literal class list (ast-grep
-            // chrome-root-select-none-status-bar reads the attribute's text). No side padding here: the scroller
-            // carries px-3 INSIDE it, so a pill never sits under the fade at rest.
+      // Compact phone row: one line, tighter gaps. Inline so the root keeps its literal class list (ast-grep
+      // chrome-root-select-none-status-bar reads the attribute's text). No side padding here: the scroller
+      // carries px-3 INSIDE it, so a pill never sits under the fade at rest.
       style={compact ? { flexWrap: 'nowrap', columnGap: '0.25rem', paddingLeft: 0, paddingRight: 0 } : undefined}
     >
       <CompactRow on={compact}>
@@ -689,7 +689,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         // Round 3: the computer icon alone ("some of these need to be shortened, like remote");
         // the words are in the hint and read out by screen readers.
         <Tooltip text="This phone is connected to your computer — the assistant runs there">
-                          {/* A plain pill like its neighbours, with a fixed status-green glow ("connected"). */}
+          {/* A plain pill like its neighbours, with a fixed status-green glow ("connected"). */}
           <span aria-label="Connected to your computer" className="flex items-center rounded-sm bg-panel border border-edge-dim text-fg-2">
             <span className="flex" style={{ filter: 'drop-shadow(0 0 1.5px rgb(34 197 94 / 0.45))' /* round 6: "reduce that green glow a LOT" */ }}><ComputerIcon /></span>
           </span>
@@ -866,11 +866,11 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       {/* A Claude Code workflow's own chip, beside the helpers' (deck cc-workflows-messaging A-5); hidden with none. */}
       <WorkflowChip sessionId={sessionId} />
 
-            {/* Background commands and watchers: own chip, hidden when nothing was left running. */}
+      {/* Background commands and watchers: own chip, hidden when nothing was left running. */}
       <BackgroundCommandsChip sessionId={sessionId} />
 
-            {/* Rate limits: one chip per window the plan reports (5h, 7d, then other lengths); none for a plan with no
-                windows. One recipe (UsageChip), pinned in plan-windows-other.test.tsx. */}
+      {/* Rate limits: one chip per window the plan reports (5h, 7d, then other lengths); none for a plan with no
+          windows. One recipe (UsageChip), pinned in plan-windows-other.test.tsx. */}
       {show('usage-5h') && usage?.five_hour != null && (
         <UsageChip label="5h" utilization={usage.five_hour.utilization}
           reset={format5hReset(usage.five_hour.resets_at)} onClick={openUsage} title={usageTitle} />
@@ -943,7 +943,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
               contextDisplay,
             );
             return (
-                            // Clickable: opens the SAME ContextPopup the Claude Code chip does (Compact and Clear work natively).
+              // Clickable: opens the SAME ContextPopup the Claude Code chip does (Compact and Clear work natively).
               <Tooltip text={`Context: ${nativeChips.contextPct}% of the model's window remaining${
                   nativeContextLength ? ` (${nativeChips.contextUsedTokens.toLocaleString()} of ${nativeContextLength.toLocaleString()} tokens used)` : ''
                 }`}>
@@ -980,9 +980,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         const nativeCost = displayTotals?.anyPriced ? displayTotals.costUsd : null;
         const cost = ccCost ?? nativeCost;
         if (cost == null) {
-                        // Nothing could be priced, for two opposite reasons. anyUnpriced: the provider DOES bill and we
-                        // have no published rate, so say so, dimmed (one priced turn would have made `cost` a number).
-                        // Only free (local) or nothing measured: render nothing.
+          // Nothing could be priced, for two opposite reasons. anyUnpriced: the provider DOES bill and we
+          // have no published rate, so say so, dimmed (one priced turn would have made `cost` a number).
+          // Only free (local) or nothing measured: render nothing.
           if (ccCost == null && displayTotals?.anyUnpriced) {
             return (
               <Tooltip text={"This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled."}>
@@ -1302,13 +1302,13 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           Red "Sync failing" for any danger-level warning,
           orange "Sync warning" for warn-only,
           nothing when synced. Click opens the panel where the descriptive copy lives. */}
-            {/* `cloudSync`: on an iPhone sync cannot run and its Settings row is hidden, so "Sync off" would nag. */}
+      {/* `cloudSync`: on an iPhone sync cannot run and its Settings row is hidden, so "Sync off" would nag. */}
       {show('sync-warnings') && getCapabilities().cloudSync && (() => {
         const handler = onOpenSync || onRunSync;
         const severity = deriveWarningSeverity(syncWarnings ?? []);
         if (severity === null) return null;
         const isFailing = severity === 'failing';
-                // A user who never turned sync on must not be told it failed: say "Sync off".
+        // A user who never turned sync on must not be told it failed: say "Sync off".
         const notSetUp = isFailing && (syncWarnings ?? []).every((w) => w.level !== 'danger' || w.code === 'PERSONAL_NOT_CONFIGURED');
         const label = notSetUp ? 'Sync off' : isFailing ? 'Sync failing' : 'Sync warning';
         const styleClass = notSetUp ? warnStyles.neutral : isFailing ? warnStyles.danger : warnStyles.warn;
@@ -1373,9 +1373,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           onClick={() => setUpdatePanelOpen(true)}
           className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors hidden sm:inline-flex ${
             updateStatus.update_available
-                            // steps(16): the glow runs for days until the user updates, in always-visible chrome; a smooth ease
-                            // presents at the full refresh rate (~30% of a core at 180Hz). Reduced effects stops the pulse and
-                            // keeps the amber tint (`update-chip-glow`, motion.css).
+              // steps(16): the glow runs for days until the user updates, in always-visible chrome; a smooth ease
+              // presents at the full refresh rate (~30% of a core at 180Hz). Reduced effects stops the pulse and
+              // keeps the amber tint (`update-chip-glow`, motion.css).
               ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)] animate-[version-glow_2s_steps(16)_infinite]'
               : 'bg-panel border-edge-dim hover:bg-inset'
           }`}
@@ -1404,7 +1404,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         </Tooltip>
       )}
 
-                {/* The pencil scrolls WITH the pills, so the fade sits at the screen edge. */}
+      {/* The pencil scrolls WITH the pills, so the fade sits at the screen edge. */}
       {compact && customizeButton}
       </CompactRow>
 

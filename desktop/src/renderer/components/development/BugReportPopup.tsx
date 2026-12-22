@@ -72,7 +72,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   const hasErrorDetails = isBug && !!errorDetails;
   const errorOn = hasErrorDetails && includeContext;
 
-    // Ticking the box reads the logs then, so the text is on screen for review, never collected silently.
+  // Ticking the box reads the logs then, so the text is on screen for review, never collected silently.
   const chooseLogs = async (on: boolean) => {
     setLogs(on);
     if (!on || logText) return;
@@ -141,7 +141,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
         setPhase('opened');
         return;
       }
-          // Back to the review step with every field still in state.
+      // Back to the review step with every field still in state.
       setError(r.error);
       setPhase('review');
     } catch (e: unknown) {
@@ -245,7 +245,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
     </div>
   </section>;
 
-    // AI help: only on the review step, folded.
+  // AI help: only on the review step, folded.
   const aiHelp = <FoldRow title="Optional AI help" open={aiInfo} onToggle={setAiInfo}>
     <div className="space-y-2">
       <p className="text-xs text-fg-2">Only this ticket and what you chose to include go to your assistant. Nothing is sent automatically; it uses your plan.</p>

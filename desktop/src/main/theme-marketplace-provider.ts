@@ -286,7 +286,7 @@ export class ThemeMarketplaceProvider {
 
       await fs.promises.rm(themeDir, { recursive: true, force: true });
 
-          // Mirror of install: remove the package entry.
+      // Mirror of install: remove the package entry.
       if (this.configStore) {
         try {
           this.configStore.removePackage(`theme:${slug}`);

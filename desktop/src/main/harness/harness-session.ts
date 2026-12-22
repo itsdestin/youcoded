@@ -2078,10 +2078,10 @@ export class HarnessSession extends EventEmitter {
       const verdict = checkPathGuard(subject, this.opts.cwd, this.opts.internalReadRoots);
       if (verdict.kind === 'deny') return { text: verdict.reason, isError: true };
       if (verdict.kind === 'external') {
-                      // Before asking: did the model INVENT this outside path for a file that lives in the workspace
-                      // (local models turn a relative "ROADMAP.md" into "/proj/ROADMAP.md")? Answer with the real path
-                      // instead. Only for tools whose target must pre-exist, only when the outside path is confirmed
-                      // absent and the replacement present inside the cwd jail, so it never widens what is reachable.
+        // Before asking: did the model INVENT this outside path for a file that lives in the workspace
+        // (local models turn a relative "ROADMAP.md" into "/proj/ROADMAP.md")? Answer with the real path
+        // instead. Only for tools whose target must pre-exist, only when the outside path is confirmed
+        // absent and the replacement present inside the cwd jail, so it never widens what is reachable.
         const match = REQUIRES_EXISTING_TARGET.has(call.toolName)
           ? workspaceMatchFor(subject, this.opts.cwd, isExistingFile)
           : null;
@@ -2130,7 +2130,7 @@ export class HarnessSession extends EventEmitter {
       // Denied below every rule, same as a deny-list hit — never logs the
       // command, only which of the four words tripped it.
       log('INFO', 'HarnessSession', 'the admin floor refused a command outright', { sessionId: this.opts.sessionId, word: adminVerdict.word });
-            // refuseMessage is per word: pkexec/run0 and doas/su fail for different reasons.
+      // refuseMessage is per word: pkexec/run0 and doas/su fail for different reasons.
       return { text: refuseMessage(adminVerdict.word), isError: true };
     }
     const isAdmin = adminVerdict?.kind === 'admin';
@@ -2238,8 +2238,8 @@ export class HarnessSession extends EventEmitter {
       }
     }
 
-        // 4b. Same-website guard: only a link-following download allowed by a saved one-website rule (or one just
-        //     saved with Always allow) is walked and rewritten; a plain Yes, exact grant or mode runs as typed.
+    // 4b. Same-website guard: only a link-following download allowed by a saved one-website rule (or one just
+    //     saved with Always allow) is walked and rewritten; a plain Yes, exact grant or mode runs as typed.
     let execArgs = args;
     const guardHost = decision.action === 'allow' ? decision.downloadGuard?.host : ask_savedDownloadHost;
     if (guardHost !== undefined && isBash && typeof subject === 'string') {

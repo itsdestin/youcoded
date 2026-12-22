@@ -10,7 +10,7 @@ export function wireClaudeQueues(manager: SessionManager, records: SessionRecord
  const bridge=manager.claudeBridgeForQueues?.(); if(!bridge)return undefined;
  return new ClaudeQueueRuntime({userDataRoot:root,bridge,manager,inputSafe:id=>screens.queueInputSafe(id),inputBlock:id=>screens.queueInputBlock(id),waitInputSafe:(id,deadline)=>screens.waitForQueueInputSafe(id,deadline),working:id=>records.facts(id)?.working===true,
   publish:(id,body)=>publish(id,IPC.SESSION_LIVE,{sessionId:id,...body}),
-    // Chat sends in a Claude Code chat go through this queue, never `session:input`, so the "sent a first
-    // message" milestone is noted here.
+  // Chat sends in a Claude Code chat go through this queue, never `session:input`, so the "sent a first
+  // message" milestone is noted here.
   noteSend:(id,sendId)=>{records.noteSend(id,sendId);noteMilestone('first_message');}});
 }

@@ -80,8 +80,8 @@ function ErrorScreen({ connection }: { connection: GameConnection }) {
     setTimeout(() => setRetrying(false), 4000);
   };
 
-    // An error is the one notice box (design guide) in place of the whole pane: connection error then hint, Retry
-    // filled and last; "Reload app" only after two retries.
+  // An error is the one notice box (design guide) in place of the whole pane: connection error then hint, Retry
+  // filled and last; "Reload app" only after two retries.
   const more = [
     ...(retryCount >= 2 ? [{ label: 'Reload app', onClick: () => reloadAfterOfficeSave() }] : []),
     { label: 'Dismiss', onClick: () => dispatch({ type: 'CLEAR_CHALLENGE' }) },
@@ -191,7 +191,7 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
       <section>
         <SectionLabel className="mb-2">Friends</SectionLabel>
         {f.merged.length > 0 ? (
-                    // Settings-style boxed rows: name with status pill (no @handle), your record beneath, Challenge right.
+          // Settings-style boxed rows: name with status pill (no @handle), your record beneath, Challenge right.
           <div className="flex flex-col gap-2">
             {f.merged.map((row) => {
               const rec = records.get(row.id);
@@ -199,7 +199,7 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
                 <SettingRow
                   key={row.id}
                   variant="nav"
-                                    // Presence is real while incognito (hidden connection), but a challenge would reveal you.
+                  // Presence is real while incognito (hidden connection), but a challenge would reveal you.
                   title={<NameWithPill name={row.name} pill={state.connected ? <PresencePill row={row} /> : undefined} />}
                   description={rec ? recordSentence(rec, row.name) : 'Not played yet'}
                   control={row.online && !incognito ? <ChallengeButton onClick={() => connection.challengePlayer(row.id, gameId)} /> : undefined}
@@ -208,8 +208,8 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
             })}
           </div>
         ) : f.loaded ? (
-                    // Empty state: a card with a short explanation and one filled button to the Games list, where friends
-                    // are added.
+          // Empty state: a card with a short explanation and one filled button to the Games list, where friends
+          // are added.
           <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-3`}>
             <p className="text-sm text-fg">No friends yet. Add a friend on the Games list, then challenge them here.</p>
             <Button variant="primary" className="w-full" onClick={onAddFriend}>Add a friend</Button>
@@ -246,7 +246,7 @@ function JoiningScreen({ connection }: { connection: GameConnection }) {
     }
   }, [timedOut, connection, dispatch]);
 
-    // Only reached by accepting a friend's challenge, so the room code (the capability token) is never displayed.
+  // Only reached by accepting a friend's challenge, so the room code (the capability token) is never displayed.
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-6 px-4 py-8">
       <div className="flex flex-col items-center gap-2">
@@ -267,7 +267,7 @@ function JoiningScreen({ connection }: { connection: GameConnection }) {
 function WaitingScreen({ connection }: { connection: GameConnection }) {
   const dispatch = useGameDispatch();
 
-    // Only reached by challenging a friend; the room code is the capability token the challenge already delivered.
+  // Only reached by challenging a friend; the room code is the capability token the challenge already delivered.
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-6 px-4 py-8">
       <div className="flex flex-col items-center gap-2">
@@ -348,8 +348,8 @@ export default function GameLobby({ connection, incognito, onToggleIncognito, ga
   if (state.partyError && !incognito) return <ErrorScreen connection={connection} />;
   if (state.screen === 'joining') return <JoiningScreen connection={connection} />;
   if (state.screen === 'waiting') return <WaitingScreen connection={connection} />;
-    // Spinner while the platform layer opens the presence socket. A real socket failure surfaces via PARTY_ERROR →
-    // ErrorScreen above.
+  // Spinner while the platform layer opens the presence socket. A real socket failure surfaces via PARTY_ERROR →
+  // ErrorScreen above.
   if (!state.connected && !incognito) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 px-4 py-8">

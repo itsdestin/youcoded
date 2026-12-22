@@ -40,9 +40,9 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
   // its row list.
   const history = stored ?? { cursor: null, hasMore: false, loading: false };
   const historySentinelRef = useRef<HTMLDivElement | null>(null);
-    // Scroll anchoring is to an ELEMENT (the topmost visible entry), never a scrollHeight delta: a height number
-    // goes stale during the fetch, is applied once while markdown lays out later, and fights Chromium's own
-    // anchoring. "Put this element back" stays true however else things move.
+  // Scroll anchoring is to an ELEMENT (the topmost visible entry), never a scrollHeight delta: a height number
+  // goes stale during the fetch, is applied once while markdown lays out later, and fights Chromium's own
+  // anchoring. "Put this element back" stays true however else things move.
   const prependAnchorRef = useRef<PrependAnchor | null>(null);
   /** Ends the correction window of the last prepend (see the layout effect below). */
   const endAnchorWindowRef = useRef<(() => void) | null>(null);
@@ -83,9 +83,9 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
     dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId });
     const stillHere = () => liveSessionRef.current === sessionId;    try {
       const page = olderPage ? await olderPage(cursor) : await (window as any).claude?.detach?.requestTranscriptPage?.({ sessionId, beforeCursor: cursor });
-            // Main could not LOCATE the transcript, NOT "this is the beginning". Recording a page would write
-            // hasMore:false and a null cursor, making the rest unreachable. Treat as a failed fetch (keeps the cursor)
-            // and retry on a timer: at the top nothing is left to scroll, so nothing would re-trigger the sentinel.
+      // Main could not LOCATE the transcript, NOT "this is the beginning". Recording a page would write
+      // hasMore:false and a null cursor, making the rest unreachable. Treat as a failed fetch (keeps the cursor)
+      // and retry on a timer: at the top nothing is left to scroll, so nothing would re-trigger the sentinel.
       if (page?.unresolved) {
         const retry = unresolvedRetryRef.current;
         if (retry.attempts < UNRESOLVED_RETRY_LIMIT) {
@@ -135,8 +135,8 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
 
   useEffect(() => {
     if (!history.hasMore || history.loading || !history.cursor || olderFailed) return;
-        // No IntersectionObserver (exotic WebView): do not eagerly load the whole conversation. This observer is the
-        // only trigger for an older page, so such a WebView simply does not page.
+    // No IntersectionObserver (exotic WebView): do not eagerly load the whole conversation. This observer is the
+    // only trigger for an older page, so such a WebView simply does not page.
     if (typeof IntersectionObserver === 'undefined') return;
     const el = historySentinelRef.current;
     const root = scrollContainerRef.current;
@@ -149,11 +149,11 @@ export function useOlderHistory({ sessionId, olderPage, timeline, history: store
     return () => io.disconnect();
   }, [history.hasMore, history.loading, history.cursor, loadOlderPage, olderFailed]);
 
-    // Hold the reader's place across a prepended page: before paint (useLayoutEffect), then for a short window
-    // because code blocks and images finish a frame or two later.
-    // Follow the entry's place in the DOCUMENT, never on screen: restoring a screen position would undo whatever
-    // the reader scrolled meanwhile. The document position only changes when content ABOVE changes height.
-    // Native scroll anchoring is off for the window, or the shift is applied twice; restored afterwards.
+  // Hold the reader's place across a prepended page: before paint (useLayoutEffect), then for a short window
+  // because code blocks and images finish a frame or two later.
+  // Follow the entry's place in the DOCUMENT, never on screen: restoring a screen position would undo whatever
+  // the reader scrolled meanwhile. The document position only changes when content ABOVE changes height.
+  // Native scroll anchoring is off for the window, or the shift is applied twice; restored afterwards.
   useLayoutEffect(() => {
     const anchor = prependAnchorRef.current;
     if (!anchor) return;

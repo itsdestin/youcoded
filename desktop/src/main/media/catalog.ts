@@ -226,8 +226,8 @@ export const MEDIA_PRICE_TABLES = {
     audioTokensPerSec: 21,
   },
   geminiSpeech: {
-        // Gemini TTS prices DOUBLE on 2027-01-01, so the rate goes by date (speechRateFor): charging the later
-        // rate now would count double against the limit.
+    // Gemini TTS prices DOUBLE on 2027-01-01, so the rate goes by date (speechRateFor): charging the later
+    // rate now would count double against the limit.
     doublesOn: '2027-01-01T00:00:00Z',
     before: { textInputPerM: 0.5, audioOutputPerM: 9 },
     after: { textInputPerM: 1.0, audioOutputPerM: 18 },

@@ -71,8 +71,8 @@ export default function UsageCard({ snapshot: s }: Props) {
   // A chat whose only edit was too large to count still shows the total and why.
   const showLines = !!(s.linesAdded || s.linesRemoved || s.largeChangesLeftOut);
   const showSessionSection = showCost || showUnpriced || s.duration != null || showTokens || showLines;
-    // Any window counts (a free plan has only a 30-day one). Antigravity can give a reset with no utilization,
-    // drawn as Unknown.
+  // Any window counts (a free plan has only a 30-day one). Antigravity can give a reset with no utilization,
+  // drawn as Unknown.
   const windowFrom = (utilization: number | null, resets: string | null) => (utilization != null || (s.subscriptionPlan === 'antigravity' && resets != null)
     ? { utilization, resets_at: resets ?? '' } : null);
   const fiveHour = windowFrom(s.fiveHourUtilization, s.fiveHourResetsAt);

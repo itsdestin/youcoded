@@ -157,7 +157,7 @@ export class SessionScreens {
   /** Queue automation needs positive parsed ownership; a missing/unknown reading is NEVER safe. */
   queueInputSafe(sessionId: string): boolean { return this.queueInputBlock(sessionId) === null; }
 
-    /**
+  /**
    * Why queue automation may not type into this session right now, or null. The reason only explains why a
    * message waits (Send now); every non-null one refuses alike.
    *  - 'no-terminal' / 'updating': no reading yet, or bytes still being parsed (both pass on their own);

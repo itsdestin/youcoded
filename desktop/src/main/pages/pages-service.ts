@@ -151,7 +151,7 @@ class PagesService {
     }
   }
 
-    /** From the project watcher: a change under a known project's Pages/ folder is a pages change too. */
+  /** From the project watcher: a change under a known project's Pages/ folder is a pages change too. */
   onProjectChange(evt: ExternalChangeEvent): void {
     const rel = evt.artifactId;
     if (typeof rel === 'string' && isUnderPagesDir(evt.projectRoot, rel)) this.schedule();

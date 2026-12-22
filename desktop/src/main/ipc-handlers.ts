@@ -743,7 +743,7 @@ export function registerIpcHandlers(
       return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
     },
     chime: () => {
-            // One window only, or two open windows chime twice for one reply.
+      // One window only, or two open windows chime twice for one reply.
       const id = windowRegistry?.getLastFocusedMainId();
       sendToRenderer(id != null ? webContents.fromId(id) : (!mainWindow.isDestroyed() ? mainWindow.webContents : null), IPC.ATTENTION_CHIME, []);
       remoteServer?.broadcast({ type: IPC.ATTENTION_CHIME, payload: {} });
@@ -1138,7 +1138,7 @@ export function registerIpcHandlers(
         log('INFO', 'SessionMap', 'remapping session id', {
           desktopId, from: current, to: claudeId, hookEventName, source,
         });
-              // Claude Code's own `source: "clear"` says this rotation is a /clear, so every screen draws "Conversation cleared".
+        // Claude Code's own `source: "clear"` says this rotation is a /clear, so every screen draws "Conversation cleared".
         liveFacts.noteSessionStart(desktopId, source, claudeId);
         void claudeQueues?.identityChanged(desktopId,source ?? 'unknown',claudeId).catch(error => log('WARN','ClaudeQueue','Identity transition paused',{error:String(error)}));
       }
@@ -1183,7 +1183,7 @@ export function registerIpcHandlers(
         // Remember the watcher's own path for scroll-back after exit: a path built from our cwd can miss through a symlink.
         const watched = transcriptWatcher.pageSourceFor(desktopId);
         if (watched) pager.remember(desktopId, watched);
-              // Tell the Conversation Store this session's cwd, so activity upserts carry projectName/originalPath.
+        // Tell the Conversation Store this session's cwd, so activity upserts carry projectName/originalPath.
         noteSessionStarted(claudeId, ccCwd, 'claude');
         // Resumes acquired before spawn. New ids acquire here; a denial stops the writer, offline is allowed.
         if (leaseWiring && !admittedResumes.has(desktopId) && leasesEnabled()) {
@@ -1315,8 +1315,8 @@ export function registerIpcHandlers(
     deviceId: () => getMachineIdentity(app.getPath('userData'))?.id ?? null,
     localFallbackDir: () => app.getPath('userData'),
     noteOwnWrite,
-        // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).
-        // officeListed: the built-in Office page is listed and pinnable only where the add-on is installed (pages-store.ts).
+    // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).
+    // officeListed: the built-in Office page is listed and pinnable only where the add-on is installed (pages-store.ts).
     connections: new PageConnectionsStore(app.getPath('userData'), secretsStore), officeListed: async () => (await import('./office/office-root')).officeAvailable(),
     // A new reader each call: the store caches, and would keep the token from before a sign-in or sign-out.
     youcodedToken: () => createAuthStore(app.getPath('userData')).getToken(),

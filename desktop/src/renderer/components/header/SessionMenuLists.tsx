@@ -112,23 +112,13 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
         <div
           ref={sessionListRef}
           className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1"
-          // WHY (2026-09-07, Destin): lets a "sessions in other windows" row be
-          // dragged straight back into this window's list — reuses the same
-          // dragAdopt() main already uses for the header pill bar's cross-window
-          // drop, just triggered by a plain in-page drag confined to this
-          // dropdown instead of an OS-level drag. Separate from the pointer-based
-          // reorder system above (session-strip-motion.md) — deliberately not
-          // touching that fragile, heavily-reviewed code path. Background stays
-          // inline (not a class) so this div's className keeps matching the
-          // literal string
-          // scripts/ast-grep/rules/shortcuts-dialog-keeps-scroll-body.yml
-          // pins (retired tests/menu-row-reachability.test.ts, Plan B 2026-09-16).
+          // Lets a "sessions in other windows" row be dragged into this window's list (the same dragAdopt() as
+          // the header's cross-window drop, as an in-page drag). Deliberately separate from the pointer reorder
+          // system (session-strip-motion.md). Background stays inline so className keeps matching the literal
+          // string pinned by scripts/ast-grep/rules/shortcuts-dialog-keeps-scroll-body.yml.
           style={{
-            // WHY 316px (quick-fix batch, 2026-09-29; ui-quick-fixes#QF-1: "reduce
-            // the number of sessions shown by default to like 6.5"): six rows of
-            // ~48px plus half of a seventh, so the cut-off row says "scroll for
-            // more". 55vh still wins on short windows.
-            // Phone shapes own their height, so the list fills the panel.
+            // 316px: six ~48px rows plus half a seventh, so the cut-off row says "scroll for more". 55vh wins on
+            // short windows. Phone shapes own their height.
             maxHeight: phone ? undefined : 'min(316px, 55vh)',
             background: peerDropActive ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : undefined,
           }}
@@ -207,13 +197,7 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
                   const r = e.currentTarget.getBoundingClientRect();
                   setMenuDropIndex(e.clientY < r.top + r.height / 2 ? idx : idx + 1);
                 }}
-                // WHY bg-accent/10 for the active session, not bg-inset
-                // (fix batch 1, 2026-09-24): the active row and the
-                // default hover both used the SAME token, so a hovered
-                // row could look identical to the actually-active one
-                // (job D's hover/selected collision). Only the colour
-                // token changes here — every drag/motion class above and
-                // below this line is untouched.
+                // Active uses bg-accent/10, not bg-inset, which is also the hover fill.
                 className={`relative flex items-center pr-1 group/row select-none touch-pan-y ${
                   menuDragId === s.id ? 'opacity-40 ' : ''
                 }${
@@ -263,8 +247,7 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
                     setMenuDragId(s.id);
                   }}
                   onDragEnd={endMenuDrag}
-                  // Phone rows drop the grip too (round 6): it is a hover handle, and its width pushed the
-                  // row's text off the heading's left edge.
+                  // Phone rows drop the grip: a hover handle whose width pushes text off the heading's edge.
                   className={`shrink-0 flex items-center pl-1.5 transition-opacity ${isAndroid() || viewer || phone ? 'hidden' : 'opacity-0 group-hover/row:opacity-100 cursor-grab active:cursor-grabbing'}`}
                 >
                   <DragGrip />
@@ -288,9 +271,7 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
                     e.preventDefault();
                     if (!suppressClick.current) { onSelectSession(s.id, 'menu', e); closeMenu(); }
                   }}
-                  // WHY px-3 on phone rows (round 6, Destin: "make the left/right margin on each session row
-                  // a bit more consistent, and also make it better match the 'your sessions' line margin"): the
-                  // heading is mx-3, so rows start and end 12px in, the same on both sides.
+                  // px-3 on phone rows: the heading is mx-3, so rows start and end 12px in.
                   className={`flex-1 text-left ${phone ? 'px-3' : 'pl-1 pr-1.5'} py-1.5 flex items-center min-w-0 cursor-pointer`}
                 >
                   <SessionRowBody
@@ -352,16 +333,9 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
           }))
           .filter((g) => g.sessions.length > 0);
         if (remoteGroups.length === 0) return null;
-        // WHY (2026-09-07, Destin): rows here used to be a flat button with a
-        // bare dot — visually a different UI from "sessions in this window"
-        // right above it. This mirrors that section's card markup (background,
-        // folder subtitle, status pill, runtime line, tags) so the two read as
-        // one list. The click target and the trailing "→ window" tag still
-        // differ; the drag grip and close button are real here too — drag
-        // adopts the session into this window (native HTML5 drag, dropped on
-        // the "this window" list above), close destroys it outright (main's
-        // session:destroy already takes any session id regardless of which
-        // window owns it — no new IPC needed for either).
+        // Mirrors the card markup of the "this window" rows so the two read as one list; the click target and the
+        // "→ window" tag differ. Drag adopts the session into this window, close destroys it (session:destroy takes
+        // any session id).
         let remoteIdx = 0;
         return (
           <>

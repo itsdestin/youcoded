@@ -86,7 +86,7 @@ interface Props {
    *  provider-config error bubble (missing/disabled key) can jump the user
    *  straight to the fix. App owns Settings open-state, so it passes this down. */
   onOpenProviderSettings?: () => void;
-    /** Plan-limit card's Switch providers button: opens the model picker. Shown only for a plan-limit error. */
+  /** Plan-limit card's Switch providers button: opens the model picker. Shown only for a plan-limit error. */
   onSwitchProviders?: () => void;
   /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */
   accountLinks?: boolean;
@@ -100,16 +100,16 @@ interface Props {
   onCancelQueued?: (sessionId: string, queueId: string) => void;
   onEditQueued?: (sessionId: string, queueId: string, text: string) => void;
   onSendQueuedNow?: (sessionId: string, queueId: string) => void;
-    /** A phone is filling this conversation, or is about to. While it has no content yet the screen says it is
+  /** A phone is filling this conversation, or is about to. While it has no content yet the screen says it is
    *  catching up instead of drawing an empty conversation. Never set on the computer. */
   filling?: boolean;
-    /** Fake local-model state for the workbench width review only. */
+  /** Fake local-model state for the workbench width review only. */
   modelLoadingDemo?: boolean;
   /** Native session's model id and provider type (strings: stable props). The
    *  error card names the provider and picks its billing page from them. */
   model?: string;
   providerType?: string;
-    /** The buddy's chat window hosts this view. No room for a side pane, so it never opens the files drawer or a
+  /** The buddy's chat window hosts this view. No room for a side pane, so it never opens the files drawer or a
    *  game, and a Preview card asks the main window. Spacing is the buddy's own CSS (buddy.css), not this flag. */
   compact?: boolean;
 }
@@ -135,15 +135,15 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
   const dispatch = useChatDispatch();
-    // The control card's Try again reads this chat's live state (a refused retry leaves when the reply ends).
-    // A ref, not a new subscription, so no row re-renders.
+  // The control card's Try again reads this chat's live state (a refused retry leaves when the reply ends).
+  // A ref, not a new subscription, so no row re-renders.
   const stateRef = useRef(state);
   stateRef.current = state;
   const getSessionForRows = useCallback((id: string) => (id === sessionId ? stateRef.current : undefined), [sessionId]);
 
-    // A phone watches only a few conversations, so a newly opened one may still be on its way. Until then the
-    // input bar says "Catching up with your computer…" (ConnectionStrip.tsx) and this view does not draw
-    // "Start a conversation", which would claim a conversation with history is empty.
+  // A phone watches only a few conversations, so a newly opened one may still be on its way. Until then the
+  // input bar says "Catching up with your computer…" (ConnectionStrip.tsx) and this view does not draw
+  // "Start a conversation", which would claim a conversation with history is empty.
   const waitingForFill = !!filling && state.timeline.length === 0;
   const { showTimestamps, reducedEffects } = useTheme();
 
@@ -155,8 +155,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   //  • `reducedEffects` is folded in here rather than at the class, so the
   //    timer never even starts when the user has effects off.
   const arriving = useOneShotWindow(sessionActive) && sessionActive && !reducedEffects;
-    // Artifact drawer state. Narrow selectors: selecting the whole state redraws every open chat on any
-    // session's file write.
+  // Artifact drawer state. Narrow selectors: selecting the whole state redraws every open chat on any
+  // session's file write.
   const drawerOpen = useArtifactSelector((s) => s.drawerOpenBySession[sessionId] ?? false);
   const drawerExpandedFlag = useArtifactSelector((s) => s.drawerExpanded);
   const artifactDispatch = useArtifactDispatch();
@@ -238,7 +238,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const chatRootRef = useRef<HTMLDivElement>(null);
   const queuedStripRef = useRef<HTMLDivElement>(null);
   const modelStatusRef = useRef<HTMLDivElement>(null);
-    // Coming back after the model went to sleep: load it and re-read this chat in the background.
+  // Coming back after the model went to sleep: load it and re-read this chat in the background.
   useReturnWarm({ rootRef: chatRootRef, sessionId, visible, modelId: state.modelInfo?.modelId, modelState: state.modelState,
     everResident: state.modelEverResident, isThinking: state.isThinking, load: (modelId, sid) => { void window.claude.models.load(modelId, sid); } });
   // Ctrl+F find-over-chat-history. Searches the message timeline (contentRef)
@@ -247,9 +247,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Photo-only build: only the chat on screen answers to `shoot` (one ChatView per session).
   useScreenOpen('chat/find', () => setFindOpen(true), undefined, visible);
 
-    // "What the assistant was given" opens ONLY from the strip above the conversation, never by itself: an
-    // unasked panel lands as the person is about to type and teaches them to dismiss the warning unread. The
-    // strip turns amber when something was cut.
+  // "What the assistant was given" opens ONLY from the strip above the conversation, never by itself: an
+  // unasked panel lands as the person is about to type and teaches them to dismiss the warning unread. The
+  // strip turns amber when something was cut.
   const [contextPopupOpen, setContextPopupOpen] = useState(false);
   // Photo-only build: same `visible` gating as chat/find above, so only the
   // on-screen session's copy answers.
@@ -292,15 +292,15 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     return null;
   }, [state.timeline, state.assistantTurns]);
 
-    // findArchiveBoundary walks the whole timeline back to the last /compact or /clear marker (often to index 0),
-    // and a streaming session renders per delta. Memoised on the timeline, whose identity changes only when an
-    // entry is appended. Pinned by tests/ChatView-render-cost.test.tsx.
-    // Visible boundaries split presentation, never the turn that owns tools/usage.
-    // With no boundary the projection keeps the original timeline reference.
+  // findArchiveBoundary walks the whole timeline back to the last /compact or /clear marker (often to index 0),
+  // and a streaming session renders per delta. Memoised on the timeline, whose identity changes only when an
+  // entry is appended. Pinned by tests/ChatView-render-cost.test.tsx.
+  // Visible boundaries split presentation, never the turn that owns tools/usage.
+  // With no boundary the projection keeps the original timeline reference.
   const presentation = useMemo(() => projectTimeline(state.timeline, state.assistantTurns), [state.timeline, state.assistantTurns]);
   const archiveBoundary = useMemo(() => findArchiveBoundary(presentation.timeline), [presentation.timeline]);
-    // Phone only: which messages keep their time (state/message-time-marks.ts). Null on a computer, so no row's
-    // props change there. Touch as well as narrow: width alone would hide times from a mouse user in a narrow window.
+  // Phone only: which messages keep their time (state/message-time-marks.ts). Null on a computer, so no row's
+  // props change there. Touch as well as narrow: width alone would hide times from a mouse user in a narrow window.
   const narrowView = useNarrowViewport() && prefersTouchInput();
   // Keyed on the reducer's timeline, NOT the turns (performance.md rule 4): the turns change with every streamed word,
   // the set of messages and their times only when a message arrives, and this walks the whole conversation.
@@ -351,11 +351,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     return () => { observer.disconnect(); cancelAnimationFrame(raf); };
   }, [visible, scrollToBottom, stickRef]);
 
-    // Auto-scroll on new content while still stuck to the bottom. Reads stickRef, NOT atBottom state, which is a
-    // render behind a streaming delta and would undo a scroll the user just made.
-    // lastActivityAt is deliberately not a dep: it changes on every delta, and scrollToBottom's scrollHeight read
-    // is then a forced layout of the whole transcript per token. The ResizeObserver on contentRef below already
-    // re-pins that growth after layout. Pinned by tests/ChatView-render-cost.test.tsx.
+  // Auto-scroll on new content while still stuck to the bottom. Reads stickRef, NOT atBottom state, which is a
+  // render behind a streaming delta and would undo a scroll the user just made.
+  // lastActivityAt is deliberately not a dep: it changes on every delta, and scrollToBottom's scrollHeight read
+  // is then a forced layout of the whole transcript per token. The ResizeObserver on contentRef below already
+  // re-pins that growth after layout. Pinned by tests/ChatView-render-cost.test.tsx.
   useEffect(() => {
     if (stickRef.current) scrollToBottom();
   }, [state.timeline.length, state.isThinking, scrollToBottom, stickRef]);
@@ -376,9 +376,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     const isNewBottomEntry = last !== lastEntryRef.current;
     lastEntryRef.current = last;
     const tail = last as { kind?: string; message?: unknown } | undefined;
-        // The transcript echo of a message already on screen REBUILDS that bubble (pending → confirmed, same
-        // `message` object). If another entry lands in the same batch, length changes too: without this check the
-        // echo reads as a fresh send and yanks a reader who scrolled up back to the bottom.
+    // The transcript echo of a message already on screen REBUILDS that bubble (pending → confirmed, same
+    // `message` object). If another entry lands in the same batch, length changes too: without this check the
+    // echo reads as a fresh send and yanks a reader who scrolled up back to the bottom.
     const isEcho = prev?.kind === 'user' && prev.pending === true && tail?.message === prev.message;
     if (isNewBottomEntry && tail?.kind === 'user' && !isEcho) stickToBottom();
     // state.timeline is intentionally not a dep — only its length matters here,
@@ -448,12 +448,12 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // it is used rather than hand-tracking a Set of observed nodes.
   const observeEntry = useObservedRef<HTMLDivElement>(bubbleObserverRef);
 
-    // Entries far outside the viewport render as a spacer of their last height; nothing leaves the reducer
-    // (use-entry-folding.ts). Find reveals and pins only the selected row.
-    // `sessionActive`: a background pane is content-visibility:hidden, which the folding observer reads as
-    // "everything scrolled away"; without this a tab is blank when you come back (INACTIVE_FOLD_MS).
-    // First-draw plan: only the newest screens are drawn, older entries start as spacers. Decided ONCE on mount
-    // (useState initialiser). Why it cannot jump: state/first-draw-plan.ts.
+  // Entries far outside the viewport render as a spacer of their last height; nothing leaves the reducer
+  // (use-entry-folding.ts). Find reveals and pins only the selected row.
+  // `sessionActive`: a background pane is content-visibility:hidden, which the folding observer reads as
+  // "everything scrolled away"; without this a tab is blank when you come back (INACTIVE_FOLD_MS).
+  // First-draw plan: only the newest screens are drawn, older entries start as spacers. Decided ONCE on mount
+  // (useState initialiser). Why it cannot jump: state/first-draw-plan.ts.
   const [firstDraw] = useState(() => planFirstDraw(presentation.timeline, presentation.assistantTurns, streamingTurnId));
   const folding = useEntryFolding(true, scrollContainerRef, sessionActive, firstDraw);
 
@@ -461,10 +461,10 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // the three reasons messages popped in. WHY per step: the hook's header.
   useSwitchFirstFrame(visible, scrollContainerRef, stickToBottom, folding.unfoldNearViewport);
 
-    // One ref for both observers (blur gating and folding), so an entry carries a single callback ref.
-    // Depend on the two REGISTRATION callbacks, never on `folding`: it is a fresh object every render, and a ref
-    // callback with a new identity is detached and re-attached on every entry every render, which also restarts
-    // the fold idle timer so folding never fires.
+  // One ref for both observers (blur gating and folding), so an entry carries a single callback ref.
+  // Depend on the two REGISTRATION callbacks, never on `folding`: it is a fresh object every render, and a ref
+  // callback with a new identity is detached and re-attached on every entry every render, which also restarts
+  // the fold idle timer so folding never fires.
   const registerFold = folding.registerEntry;
   // Live entry element per key, for the archived-entry hint, which sits beside
   // its entry rather than wrapping it (TimelineEntryHint.tsx says why).
@@ -485,8 +485,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Arrow key scrolling with acceleration when not typing
   const scrollSpeed = useRef(0);
   useEffect(() => {
-        // Gated on `visible`: every open session keeps its ChatView mounted and this listener is on `window`, so
-        // ungated one ArrowUp scrolls and un-pins every hidden chat. Same rule as Ctrl+F below.
+    // Gated on `visible`: every open session keeps its ChatView mounted and this listener is on `window`, so
+    // ungated one ArrowUp scrolls and un-pins every hidden chat. Same rule as Ctrl+F below.
     if (!visible) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(document.activeElement)) return;
@@ -563,28 +563,28 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     return () => window.removeEventListener('keydown', onKey, true);
   }, [visible]);
 
-    // A click on a "quoted words" chip (chat-ref-highlight.ts) scrolls to a message that may still be a spacer.
-    // Release the stick here: a programmatic scroll does not un-pin, so when the spacer became its real body the
-    // ResizeObserver above would re-pin to the bottom and undo the jump. Only the visible chat answers.
+  // A click on a "quoted words" chip (chat-ref-highlight.ts) scrolls to a message that may still be a spacer.
+  // Release the stick here: a programmatic scroll does not un-pin, so when the spacer became its real body the
+  // ResizeObserver above would re-pin to the bottom and undo the jump. Only the visible chat answers.
   useEffect(() => {
     if (!visible) return;
     const onJump = (e: Event) => {
-            // holdPosition, not releaseStick: the quoted words are usually the reply just above, so the jump ends near
-            // the bottom, where a plain release re-arms and follows a new reply away from the quote.
+      // holdPosition, not releaseStick: the quoted words are usually the reply just above, so the jump ends near
+      // the bottom, where a plain release re-arms and follows a new reply away from the quote.
       if ((e as CustomEvent<{ ref?: { kind?: string } }>).detail?.ref?.kind === 'chat') holdPosition();
     };
     window.addEventListener('youcoded:jump-to-ref', onJump);
     return () => window.removeEventListener('youcoded:jump-to-ref', onJump);
   }, [visible, holdPosition]);
 
-    // The on-screen keyboard: the page no longer shrinks for it, so the scroller's padding grows instead. While
-    // the Android keyboard glides the padding is untouched (it would re-check the whole page each step,
-    // useVisualViewport.ts) and messages ride up by transform (`lift`); on settle the padding takes the new value
-    // and the view re-pins in the same frame the transform is removed.
+  // The on-screen keyboard: the page no longer shrinks for it, so the scroller's padding grows instead. While
+  // the Android keyboard glides the padding is untouched (it would re-check the whole page each step,
+  // useVisualViewport.ts) and messages ride up by transform (`lift`); on settle the padding takes the new value
+  // and the view re-pins in the same frame the transform is removed.
   useEffect(() => {
     if (!visible) return;
-        // The scroller as the glide began: messages move only as far as the re-pin will really scroll. A short
-        // conversation does not scroll, so moving it the keyboard's full height would lift it and drop it back.
+    // The scroller as the glide began: messages move only as far as the re-pin will really scroll. A short
+    // conversation does not scroll, so moving it the keyboard's full height would lift it and drop it back.
     let start: { contentHeight: number; visibleHeight: number; scrollTop: number } | null = null;
     // How far the browser itself already scrolled when a closing glide grew the scroller at its start (below).
     let grown = 0;
@@ -599,9 +599,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           const cs = getComputedStyle(scroller);
           const contentHeight = content.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
           start = { contentHeight, visibleHeight: scroller.clientHeight, scrollTop: scroller.scrollTop };
-                  // At the START of a closing glide the scroller takes its full height at once (the keyboard still covers
-                  // that strip), or the messages sliding down are cut off at its old bottom edge until the end. The
-                  // browser's own clamp of the scroll position is measured and taken back out of the slide.
+          // At the START of a closing glide the scroller takes its full height at once (the keyboard still covers
+          // that strip), or the messages sliding down are cut off at its old bottom edge until the end. The
+          // browser's own clamp of the scroll position is measured and taken back out of the slide.
           if (lift < 0) {
             scroller.style.marginBottom = '0px';
             grown = start.scrollTop - scroller.scrollTop;
@@ -638,9 +638,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     if (stickRef.current) scrollToBottom();
   }, [findOpen, scrollToBottom, stickRef]);
 
-    // Wheel and trackpad scrolling are left ENTIRELY to the browser: no wheel handler here. The built-in engine
-    // already coasts, catches and boosts flicks; a homemade one (preventDefault + multiplier + glide) fights it
-    // and stutters while a reply streams. Passive wheel listeners that only READ intent are fine.
+  // Wheel and trackpad scrolling are left ENTIRELY to the browser: no wheel handler here. The built-in engine
+  // already coasts, catches and boosts flicks; a homemade one (preventDefault + multiplier + glide) fights it
+  // and stutters while a reply streams. Passive wheel listeners that only READ intent are fine.
 
   const handlePromptSelect = useCallback(
     (promptId: string, button: PromptCardButton, label: string, promptTitle?: string) => {
@@ -672,15 +672,15 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const rowActionsRef = useRef<TimelineRowActions>({ promptSelect: handlePromptSelect, dispatch, getSession: getSessionForRows });
   rowActionsRef.current = { promptSelect: handlePromptSelect, dispatch, getSession: getSessionForRows };
 
-    // .model-status-strip and .jump-to-bottom share .queued-messages-strip's offset band, and streaming content
-    // would settle behind the strip. Publish its measured height as --queued-strip-height on chatRootRef (the
-    // common ancestor of all of them); globals.css adds it to the floats' bottom and .chat-scroll's padding-bottom.
-    // Measured by ResizeObserver, not rows × height: rows wrap and font size varies.
-    // Scoped to this ChatView, not documentElement: every session's ChatView is mounted, so a root var would let a
-    // background queue move the visible session's floats. Re-runs only on the empty/non-empty boundary; the
-    // observer handles height changes.
+  // .model-status-strip and .jump-to-bottom share .queued-messages-strip's offset band, and streaming content
+  // would settle behind the strip. Publish its measured height as --queued-strip-height on chatRootRef (the
+  // common ancestor of all of them); globals.css adds it to the floats' bottom and .chat-scroll's padding-bottom.
+  // Measured by ResizeObserver, not rows × height: rows wrap and font size varies.
+  // Scoped to this ChatView, not documentElement: every session's ChatView is mounted, so a root var would let a
+  // background queue move the visible session's floats. Re-runs only on the empty/non-empty boundary; the
+  // observer handles height changes.
   const QUEUED_STRIP_GAP = 'var(--chat-float-gap, 0.375rem)'; // the shared stack gap — see :root in globals.css
-    // Measure the real strip with review-only rows too, keeping the composer clearance.
+  // Measure the real strip with review-only rows too, keeping the composer clearance.
   const queuePreview = workbenchQueuePreview();
   const hasQueuedMessages = state.queuedMessages.length > 0 || (!!queuePreview && queuePreview !== 'idle-after');
   useEffect(() => {
@@ -718,10 +718,10 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     return () => observer.disconnect();
   }, [hasQueuedMessages]);
 
-    // .jump-to-bottom and .model-status-strip have the same `bottom:` calc and would overlap. Publish
-    // ModelLoadingBar's height as --model-status-height; globals.css adds it to ONLY .jump-to-bottom (adding it to
-    // the strip would push it above itself). Whether the bar shows is decided inside it, so read
-    // modelStatusRef.current after render (null = nothing drawn) rather than re-deriving it here.
+  // .jump-to-bottom and .model-status-strip have the same `bottom:` calc and would overlap. Publish
+  // ModelLoadingBar's height as --model-status-height; globals.css adds it to ONLY .jump-to-bottom (adding it to
+  // the strip would push it above itself). Whether the bar shows is decided inside it, so read
+  // modelStatusRef.current after render (null = nothing drawn) rather than re-deriving it here.
   const MODEL_STATUS_GAP = 'var(--chat-float-gap, 0.375rem)'; // the shared stack gap, so every band stacks evenly
   useEffect(() => {
     const root = chatRootRef.current;
@@ -769,8 +769,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         bottom: 0,
         display: 'flex',
         flexDirection: 'column',
-                // `undefined`, not 'visible': the active pane INHERITS visibility so an ancestor can hide the chat column
-                // (App's data-screen-open). Explicit 'visible' would paint the chat through the page view's glass.
+        // `undefined`, not 'visible': the active pane INHERITS visibility so an ancestor can hide the chat column
+        // (App's data-screen-open). Explicit 'visible' would paint the chat through the page view's glass.
         visibility: visible ? undefined : 'hidden',
         opacity: visible ? 1 : 0,
         pointerEvents: visible ? 'auto' : 'none',
@@ -813,7 +813,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               floating header's extra margin. Use the actual provider name. */}
           {state.timeline.length === 0 && !state.isThinking && !waitingForFill && (
             <div
-                        // select-none: a hint, not content; Ctrl+A must not paint it.
+              // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
               style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}
             >
@@ -863,8 +863,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                animating transform on the scroll container would make it a
                containing block and disturb useStickToBottom's measurements. */}
            <div ref={contentRef} className={arriving ? 'switch-arrival' : undefined}>
-                {/* The session's starting-context strip; clicking opens the full accounting (SessionContextPopup). Above
-                    the first message so it shows before any timeline exists. in-view gives it the bubbles' glass. */}
+        {/* The session's starting-context strip; clicking opens the full accounting (SessionContextPopup). Above
+            the first message so it shows before any timeline exists. in-view gives it the bubbles' glass. */}
         {state.sessionContext && (
           <div className="px-4 pt-3 in-view">
             <SessionContextBanner context={state.sessionContext} onOpen={() => setContextPopupOpen(true)} />
@@ -879,11 +879,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         {state.timeline.length === 0 && !state.isThinking ? null : (
           <>
             {(() => {
-                          // Entries above the last compaction are faded: the model's context is only the summary, but the user
-                          // may still re-read them. /clear is treated exactly the same: it draws the line, never wipes.
+              // Entries above the last compaction are faded: the model's context is only the summary, but the user
+              // may still re-read them. /clear is treated exactly the same: it draws the line, never wipes.
               const { index: lastArchiveIdx, kind: archiveKind } = archiveBoundary;
-                          // A sign-in card shows only while its reply is the last thing in the chat: it leaves as soon as the
-                          // person sends another message.
+              // A sign-in card shows only while its reply is the last thing in the chat: it leaves as soon as the
+              // person sends another message.
               let lastAssistantIdx = -1;
               for (let i = presentation.timeline.length - 1; i >= 0; i--) {
                 const kind = presentation.timeline[i].kind;
@@ -895,7 +895,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 // row itself is ChatTimelineRow, memoised so a streamed word
                 // re-renders only the entry that changed (see its header).
                 let turn: AssistantTurn | undefined;
-                              // null = a retired "See previous messages" marker an older build may still persist.
+                // null = a retired "See previous messages" marker an older build may still persist.
                 const entryKey = timelineEntryKey(entry);
                 if (entryKey === null) return null;
                 if (entry.kind === 'assistant-turn') {
@@ -964,18 +964,18 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 gated on the thinking area. */}
             {(() => {
               const thinkingArea = state.isThinking && !hasAwaitingApproval && !hasRunningTools;
-                          // 'stalled' is here not because it is terminal (the turn is alive) but because it must render even
-                          // while a preparing tool card is 'running' and thinkingArea is false.
+              // 'stalled' is here not because it is terminal (the turn is alive) but because it must render even
+              // while a preparing tool card is 'running' and thinkingArea is false.
               const terminalAttention =
                 state.attentionState === 'error'
                 || state.attentionState === 'session-died'
                 || state.attentionState === 'stalled';
-                          // Local model not resident yet (cold load or waking): the turn waits on the ENGINE, so show a static
-                          // "Loading…" rather than the thinking spinner.
+              // Local model not resident yet (cold load or waking): the turn waits on the ENGINE, so show a static
+              // "Loading…" rather than the thinking spinner.
               const modelNotResident = state.modelState != null && state.modelState !== 'loaded';
               if (thinkingArea && state.attentionState === 'ok') {
-                              // While compacting, CompactingCard is already the status. Gated HERE, not on `thinkingArea`: that
-                              // also gates the 'stuck' banner, which must still show during a long operation that may hang.
+                // While compacting, CompactingCard is already the status. Gated HERE, not on `thinkingArea`: that
+                // also gates the 'stuck' banner, which must still show during a long operation that may hang.
                 if (state.compactionPending) return null;
                 return modelNotResident
                   ? (
@@ -1033,13 +1033,13 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               }
               return null;
             })()}
-                        {/* The Browser's ask card: the assistant is waiting on the person (site permission, final step,
-                            "needs you", download). Reads only this conversation's slice. */}
+            {/* The Browser's ask card: the assistant is waiting on the person (site permission, final step,
+                "needs you", download). Reads only this conversation's slice. */}
             {browserSupported() ? <BrowserAskCard sessionId={sessionId} />
-                            // A phone: the card the computer published.
+              // A phone: the card the computer published.
               : state.browserAsk && <PhoneBrowserAskCard sessionId={sessionId} prompt={state.browserAsk} />}
-                        {/* The media money card: the host's `media-ask` fact, so every window and a phone draw it and it clears
-                            for all once one answers. key = the ask's id, so a new card starts with its own picks. */}
+            {/* The media money card: the host's `media-ask` fact, so every window and a phone draw it and it clears
+                for all once one answers. key = the ask's id, so a new card starts with its own picks. */}
             {state.mediaAsk && <MediaAskCard key={state.mediaAsk.id} sessionId={sessionId} ask={state.mediaAsk} />}
           </>
         )}
@@ -1100,7 +1100,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           <>
             <div className="frame-divider" />
             <div className="drawer-pane">
-                        {/* Own boundary: a crash in the files drawer must not take the chat (or app) down. */}
+              {/* Own boundary: a crash in the files drawer must not take the chat (or app) down. */}
               <ErrorBoundary name="Files">
                 <SessionDrawer
                   sessionId={sessionId}
@@ -1134,7 +1134,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         </button>
       )}
 
-            {/* The session-start context panel ("what the assistant began with"), opened from the strip. */}
+      {/* The session-start context panel ("what the assistant began with"), opened from the strip. */}
       <SessionContextPopup
         open={contextPopupOpen}
         onClose={() => setContextPopupOpen(false)}

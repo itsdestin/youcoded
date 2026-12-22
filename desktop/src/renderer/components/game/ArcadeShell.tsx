@@ -130,7 +130,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
 
   const { server, board, serverError, boardError, retry } = useArcadeData(openGame?.kind === 'solo' ? openGame : null, !!signedIn);
 
-    /** ONE best per game for every place in this file, so a run just finished cannot show on one and not another. */
+  /** ONE best per game for every place in this file, so a run just finished cannot show on one and not another. */
   const bests = useMemo(() => mergeBests(server ?? {}, localBest), [server, localBest]);
   const bestOf = (id: string) => bests[id];
 
@@ -141,7 +141,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     // their score. A run ending is the GAME's moment: it shows the result and
     // offers Play again. Leaving is the player's choice, through `onExit`.
     if (!openGame) return;
-        // Written to disk too, so closing the panel does not forget it.
+    // Written to disk too, so closing the panel does not forget it.
     const best = recordRun(openGame.id, score);
     setLocalBest((b) => ({ ...b, [openGame.id]: best }));
     // Signed out, or the board unreachable, the run still counted locally —
@@ -171,15 +171,15 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     if (openGame) applyGameDefaultWidth(openGame.defaultPaneWidth);
   }, [openGame, applyGameDefaultWidth]);
 
-    // Leaving a game must end its run, or coming back drops you into a board frozen since you left.
-    // ITS OWN EFFECT, keyed on openGame ALONE: sharing the effect above (which depends on a theme-context
-    // function) ends a run in progress when that function's identity changes, e.g. finishing a pane-edge drag.
+  // Leaving a game must end its run, or coming back drops you into a board frozen since you left.
+  // ITS OWN EFFECT, keyed on openGame ALONE: sharing the effect above (which depends on a theme-context
+  // function) ends a run in progress when that function's identity changes, e.g. finishing a pane-edge drag.
   useEffect(() => {
     setPlaying(false);
   }, [openGame]);
 
-    // A challenge arriving while the picker is open lands on the game it is FOR (`challengeGame`). Routed once per
-    // challenge (keyed on the sender), or pressing Back with it unanswered reopens the game at once.
+  // A challenge arriving while the picker is open lands on the game it is FOR (`challengeGame`). Routed once per
+  // challenge (keyed on the sender), or pressing Back with it unanswered reopens the game at once.
   const routedChallengeFrom = useRef<string | null>(null);
   useEffect(() => {
     const from = state.challengeFrom?.id ?? null;
@@ -190,8 +190,8 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
       const g = GAMES.find((x) => x.id === state.challengeGame);
       setOpenGame(g ?? GAMES.find((x) => x.id === 'connect-four') ?? null);
     } else if (openGame.kind === 'versus' && state.screen === 'lobby') {
-            // A challenge for the OTHER versus game while one lobby is open: move to its lobby, or Accept joins the
-            // wrong game's room. Only from an idle lobby, and behind the once-per-challenge guard.
+      // A challenge for the OTHER versus game while one lobby is open: move to its lobby, or Accept joins the
+      // wrong game's room. Only from an idle lobby, and behind the once-per-challenge guard.
       const g = GAMES.find((x) => x.id === state.challengeGame);
       if (g && g.kind === 'versus' && g.id !== openGame.id) setOpenGame(g);
     }
@@ -226,8 +226,8 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
       onlineNames: state.onlineUsers
         .filter((u) => u.name !== state.username)
         .map((u) => u.name),
-          // Only a REPORTED failure marks versus unavailable ("not connected yet" would flash every launch). One state
-          // for tiles and the friends card so offline, incognito and unreachable read the same on both.
+      // Only a REPORTED failure marks versus unavailable ("not connected yet" would flash every launch). One state
+      // for tiles and the friends card so offline, incognito and unreachable read the same on both.
       versusUnavailable: signedIn && copy?.greysVersus ? copy.tile : undefined,
       versusNote: signedIn && copy && !copy.greysVersus ? copy.tile : undefined,
     });
@@ -269,10 +269,10 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
         {openGame?.kind === 'solo' && !playing && board !== null && <ScreenMark name={`chat/games/${openGame.id === 'twenty-forty-eight' ? '2048' : openGame.id}`} />}
         {openGame?.kind === 'versus' && <ScreenMark name={`chat/games/${openGame.id}${inPlay ? '' : '/lobby'}`} />}
         {!openGame && (
-                    // Friends first, games below; 16px between the two groups (design guide).
+          // Friends first, games below; 16px between the two groups (design guide).
           <div className="flex flex-col gap-4 p-3">
             <FriendsPanel incognito={incognito} onToggleIncognito={onToggleIncognito} social={social} onRetry={() => connection.reconnectLobby()} />
-                        {/* A failed online read is said out loud; the tiles still show this computer's saved bests. */}
+            {/* A failed online read is said out loud; the tiles still show this computer's saved bests. */}
             {serverError && (
               <ErrorState variant="inline" message={`Couldn't load your online best scores. The ones saved on this ${deviceNoun()} are still shown.`} details={serverError} onRetry={retry} />
             )}
@@ -294,7 +294,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
                 <openGame.Play
                   onEnd={endRun}
                   best={bestOf(openGame.id)}
-                                // No "New best" when the online best failed to load: it may be higher than this computer knows.
+                  // No "New best" when the online best failed to load: it may be higher than this computer knows.
                   onlineBestUnknown={!!serverError}
                   onExit={() => setPlaying(false)}
                 />
