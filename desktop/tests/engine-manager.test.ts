@@ -807,6 +807,45 @@ describe('EngineManager — on a temp home', () => {
       expect(mgr.status().configApplyWaitingForReply).toBe(true);
     });
 
+    /** A manager whose supervisor is a stand-in, already built for the planted install. */
+    function withSupervisor(over: Record<string, unknown>) {
+      plantInstall();
+      const mgr = new EngineManager(home, userData, 9999);
+      const sup: any = {
+        status: () => 'running', busy: () => false, resetStrikes: vi.fn(),
+        stop: vi.fn(async () => {}), ensureRunning: vi.fn(async () => 'url'), ...over,
+      };
+      (mgr as any).supervisor = sup;
+      (mgr as any).supervisorBinary = (mgr as any).currentInstall().binaryPath;
+      return { mgr, sup };
+    }
+
+    // An old error card's "Restart engine" can be pressed after the engine came back.
+    it('restart() leaves a running engine alone while a reply is streaming', async () => {
+      const { mgr, sup } = withSupervisor({ busy: () => true });
+      await mgr.restart();
+      expect(sup.stop).not.toHaveBeenCalled();
+    });
+
+    it('a second restart() during the first joins it instead of stopping the half-started engine', async () => {
+      let ready!: () => void;
+      const boot = new Promise<void>((res) => { ready = res; });
+      const { mgr, sup } = withSupervisor({ status: () => 'error', ensureRunning: vi.fn(() => boot) });
+      const both = [mgr.restart(), mgr.restart()];
+      await vi.waitFor(() => expect(sup.ensureRunning).toHaveBeenCalled());
+      ready();
+      await Promise.all(both);
+      expect(sup.stop).toHaveBeenCalledOnce();
+      expect(sup.ensureRunning).toHaveBeenCalledOnce();
+    });
+
+    it('restart() does not stop a start that is already under way', async () => {
+      const { mgr, sup } = withSupervisor({ status: () => 'starting' });
+      await mgr.restart();
+      expect(sup.stop).not.toHaveBeenCalled();
+      expect(sup.ensureRunning).toHaveBeenCalledOnce();
+    });
+
     it('recordReply stores the exact rates and pushes status-changed', () => {
       plantInstall();
       const mgr = new EngineManager(home, userData, 9999);

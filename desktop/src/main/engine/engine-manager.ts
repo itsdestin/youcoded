@@ -1202,14 +1202,27 @@ export class EngineManager extends EventEmitter {
     return this.supervisor!.listModels();
   }
 
+  private restarting: Promise<void> | null = null;
+
   /** User-initiated recovery: clear the strike-out and boot fresh. */
-  async restart(): Promise<void> {
+  restart(): Promise<void> {
+    // A second press during the boot would stop the half-started engine.
+    this.restarting ??= this.restartNow().finally(() => { this.restarting = null; });
+    return this.restarting;
+  }
+
+  private async restartNow(): Promise<void> {
     const inst = this.currentInstall();
     if (!inst) throw new Error('The local engine is not installed yet.');
     await this.rebuildSupervisor(inst);
-    this.supervisor!.resetStrikes();
-    await this.supervisor!.stop();
-    await this.supervisor!.ensureRunning();
+    const supervisor = this.supervisor!;
+    // An old error card's button can arrive after the engine came back: stopping it would cut off
+    // whichever chat is mid-reply.
+    if (supervisor.status() === 'running' && supervisor.busy()) return;
+    supervisor.resetStrikes();
+    // A start already under way is the fresh boot asked for.
+    if (supervisor.status() !== 'starting') await supervisor.stop();
+    await supervisor.ensureRunning();
   }
 
   registryHook(): LocalEngineHook {

@@ -56,7 +56,7 @@ function ProgressBar({ percent, eased = false }: { percent: number; eased?: bool
 }
 
 /** Its own component because the bar's easing is a hook. */
-function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['claudeInstall']> }) {
+function ClaudeInstallCard({ install, onCancel }: { install: NonNullable<FirstRunState['claudeInstall']>; onCancel: () => void }) {
   const { stage, ratio, mb, toolsDone, toolsTotal } = install;
   const toolsRatio = toolsTotal ? Math.min(1, (toolsDone ?? 0) / toolsTotal) : 0;
   const reported = stage === 'download' ? 30 + 70 * Math.min(1, Math.max(0, ratio ?? 0)) : stage === 'tools' ? 3 + 27 * toolsRatio : 3;
@@ -72,6 +72,8 @@ function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['cl
       <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
       <ProgressBar percent={pct} eased />
       <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
+      {/* A stalled download must not hold the person here: the other ways in are behind this. */}
+      <Button variant="ghost" className="self-center" onClick={onCancel}>Cancel</Button>
     </div>
   );
 }
@@ -96,7 +98,7 @@ function AuthScreen({
   onChatGpt: () => void;
   onOpenRouter: () => void;
   onAntigravity: () => void;
-  onApiKey: (key: string, service: KeyService) => void;
+  onApiKey: (key: string, service: KeyService) => void | Promise<void>;
   // Claude Code installs after "Log in with Claude", not before this screen.
   claudeInstalling: boolean;
   /** iPhone only: first-start stage and download share. */
@@ -116,7 +118,7 @@ function AuthScreen({
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
 
   if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
-    return <ClaudeInstallCard install={claudeInstall} />;
+    return <ClaudeInstallCard install={claudeInstall} onCancel={onCancel} />;
   }
   if (authMode === 'oauth' && claudeInstalling) {
     return (
@@ -124,6 +126,7 @@ function AuthScreen({
         <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
           Installing Claude Code…
         </StatusStrip>
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     );
   }
@@ -149,7 +152,7 @@ function AuthScreen({
   if (keyOpen) {
     return (
       <div className={card}>
-        <ApiKeySetup onBack={() => setKeyOpen(false)} onSubmit={onApiKey} />
+        <ApiKeySetup onBack={() => { setKeyOpen(false); onCancel(); }} onSubmit={onApiKey} />
       </div>
     );
   }
@@ -194,7 +197,7 @@ function AuthScreen({
 
 /** A failed step: a plain sentence and Retry; the raw message (URLs, tool names) is folded
  *  under "Show details", never the headline. */
-function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; detail: string; busy: boolean; onRetry: () => void }) {
+function SetupStopped({ sentence, detail, busy, onRetry, onWithoutGit }: { sentence: string; detail: string; busy: boolean; onRetry: () => void; onWithoutGit?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="brand-card w-full p-6 flex flex-col gap-5" role="alert">
@@ -210,6 +213,7 @@ function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; d
       <Button variant="primary" size="lg" className="brand-primary w-full" onClick={onRetry} disabled={busy}>
         {busy ? 'Trying again…' : 'Try again'}
       </Button>
+      {onWithoutGit && <Button variant="secondary" size="lg" className="w-full -mt-2" onClick={onWithoutGit} disabled={busy}>Continue without Git</Button>}
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-center text-sm text-fg-muted hover:text-fg transition-colors">
         {open ? 'Hide details' : 'Show details'}
       </button>
@@ -234,7 +238,8 @@ function CompletionCard() {
 
 
 interface FirstRunViewProps {
-  onComplete: () => void;
+  /** `reopened`: an existing install signing in again, not a new one. */
+  onComplete: (reopened?: boolean) => void;
 }
 
 export default function FirstRunView({ onComplete }: FirstRunViewProps) {
@@ -270,7 +275,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   useEffect(() => {
     if (!state) return;
     if (state.currentStep === 'LAUNCH_WIZARD' || state.currentStep === 'COMPLETE') {
-      const timer = setTimeout(onComplete, 1500);
+      const timer = setTimeout(() => onComplete(!!state.reopened), 1500);
       return () => clearTimeout(timer);
     }
   }, [state?.currentStep]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -315,9 +320,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     window.claude.firstRun.startAuth('antigravity');
   }, []);
 
-  const handleApiKey = useCallback((key: string, service: KeyService) => {
-    window.claude.firstRun.submitApiKey(key, service);
-  }, []);
+  const handleApiKey = useCallback((key: string, service: KeyService) => window.claude.firstRun.submitApiKey(key, service), []);
 
   const launching =
     state?.currentStep === 'LAUNCH_WIZARD' || state?.currentStep === 'COMPLETE';
@@ -378,6 +381,8 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
               detail={state.lastError}
               busy={busy}
               onRetry={handleRetry}
+              onWithoutGit={state.prerequisites.some((p) => p.name === 'git' && p.status === 'failed')
+                ? () => { void window.claude.firstRun.continueWithoutGit(); } : undefined}
             />}
             {/* An offline sign-in shows its notice in SignInChoices instead. */}
             {state?.lastError && !stopped && !state.lastErrorOffline && (

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The setup-download strip is in every chat for the app's life and each read blocks main on a file, so it
 // polls only while a setup download shows.
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LocalModelDownloadStrip, type SetupDownloadStatus } from '../src/renderer/components/LocalModelDownloadStrip';
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
@@ -80,18 +80,18 @@ it('coming back on screen re-reads once, so a quiet strip is not final', async (
   expect(read).toHaveBeenCalledTimes(3); // polling again while it is showing
 });
 
-it('words each stop, and shows why Resume was refused', async () => {
-  answer = { state: 'stopped', modelLabel: 'Qwen', percent: 40, minutesLeft: null, message: 'The download kept failing.' };
-  (window as any).claude.firstRun.resumeLocalDownload = vi.fn().mockRejectedValue(new Error('Not enough space.'));
+it('shows the real reason, and a refused Resume says why', async () => {
+  answer = { state: 'stopped', modelLabel: 'Qwen', percent: 40, minutesLeft: null, problem: 'No space left on the disk.' };
+  (window as any).claude.firstRun.resumeLocalDownload = vi.fn(async () => { throw new Error('There is nothing to resume.'); });
   render(strip()); await settle();
-  expect(screen.getByText('The download kept failing.')).toBeTruthy();
-  await act(async () => { screen.getByText('Resume download').click(); });
-  expect(screen.getByText('Not enough space.')).toBeTruthy();
+  expect(screen.getByText('No space left on the disk.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Resume download' }));
+  await settle();
+  expect(screen.getByText('There is nothing to resume.')).toBeTruthy();
 });
 
-it('a failed engine install keeps the band, with Try again', async () => {
-  answer = { state: 'engine', modelLabel: 'Qwen', percent: 0, minutesLeft: null, message: 'Engine download failed.' };
+it('a runner that could not be installed offers Try again', async () => {
+  answer = { state: 'stopped', modelLabel: 'Qwen', percent: 100, minutesLeft: null, problem: 'Download stalled', runnerFailed: true };
   render(strip()); await settle();
-  expect(screen.getByText('Engine download failed.')).toBeTruthy();
-  expect(screen.getByText('Try again')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
 });

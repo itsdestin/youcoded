@@ -76,6 +76,23 @@ export function workbenchScreenFrame(): ScreenFrame {
   return (SCREEN_FRAMES as readonly string[]).includes(raw) ? (raw as ScreenFrame) : 'cards';
 }
 
+/** Whether an open page's assistant starts open, for pictures (pages-finish step 3). It floats over the
+ *  page's bottom right on every screen (round 3: Destin picked floating on a computer, and asked for it on
+ *  a phone), hidden behind a round chat button there. `?pageChat=open` opens it on load; without it, or
+ *  outside the workbench, it starts closed (the button alone). */
+export function workbenchPageChat(): { openOnLoad: boolean } {
+  if (!isWorkbenchMode()) return { openOnLoad: false };
+  return { openOnLoad: new URLSearchParams(location.search).get('pageChat') === 'open' };
+}
+
+/** The page's earlier versions, for pictures (pages-finish step 3, the Undo round: Destin picked a Versions list
+ *  in the chat's header over Undo under each reply, and asked for it to work "like any other typical version history
+ *  menu", any version put back). `?pageVersions=open` opens the list on load; outside the workbench it starts shut. */
+export function workbenchPageVersionsOpen(): boolean {
+  if (!isWorkbenchMode()) return false;
+  return new URLSearchParams(location.search).get('pageVersions') === 'open';
+}
+
 /** `?chrome=float`: review a chrome layout on any theme without editing its manifest; null =
 *  the theme's own. String literals: this module must not import the theme layer. */
 export type ChromeStyleOverride = 'default' | 'floating' | 'float';
