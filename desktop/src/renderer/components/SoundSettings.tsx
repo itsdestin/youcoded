@@ -199,6 +199,7 @@ export default function NotificationsButton() {
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
+      // benign: storage full or blocked only means the choice is not remembered after a restart
       try { localStorage.setItem(SOUND_MUTED_KEY, next ? '1' : '0'); } catch {}
       return next;
     });
@@ -207,6 +208,7 @@ export default function NotificationsButton() {
   // The shared Slider hands over the number, not an event.
   const setVolumeValue = useCallback((v: number) => {
     setVolume(v);
+    // benign: storage full or blocked only means the choice is not remembered after a restart
     try { localStorage.setItem(SOUND_VOLUME_KEY, String(v)); } catch {}
   }, []);
 
