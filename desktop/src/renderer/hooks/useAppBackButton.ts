@@ -6,13 +6,13 @@ import { useEscStackEmpty, useEscStackDepth, useDismissTop } from './use-esc-clo
 import { useBrowserBackDismiss } from './use-browser-back';
 
 export function useAppBackButton() {
-  // Android takes hardware Back only while something can be dismissed. A no-op on desktop.
+  // Android takes hardware Back only while something can be dismissed.
   const escStackEmpty = useEscStackEmpty();
   useEffect(() => {
     window.claude.system?.notifyStackState?.(escStackEmpty);
   }, [escStackEmpty]);
 
-  // Hardware Back dismisses the top layer, through a ref so the listener is not re-added.
+  // Through a ref, so the listener stays.
   const dismissTop = useDismissTop();
   const dismissTopRef = useRef(dismissTop);
   useEffect(() => { dismissTopRef.current = dismissTop; }, [dismissTop]);
@@ -22,7 +22,6 @@ export function useAppBackButton() {
     const unsubscribe = window.claude.system?.onBack?.(handler);
     return unsubscribe;
   }, []);
-  // A phone's web browser on remote access: its own Back (the edge swipe) closes the top screen, menu or popup, as the
-  // phone app's Back does, instead of leaving YouCoded (hooks/use-browser-back.ts).
+  // In a phone browser on remote access, Back closes the top layer instead of leaving (hooks/use-browser-back.ts).
   useBrowserBackDismiss(usePhoneLayout() && getPlatform() === 'browser', useEscStackDepth(), dismissTop);
 }

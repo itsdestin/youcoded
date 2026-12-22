@@ -1,5 +1,3 @@
-// The two dots on the settings gear: a blue one while no other device is connected, a red one when sync or a sign-in
-// is failing.
 import { isSyncAlarm } from '../state/sync-display-state';
 import { useState, useEffect, useMemo } from 'react';
 import type { SyncWarning } from '../../main/sync-state';
@@ -9,7 +7,7 @@ import { useExpiredSignIns } from './useExpiredSignIns';
 export function useSettingsBadges(syncWarnings: SyncWarning[] | null) {
   const [settingsBadge, setSettingsBadge] = useState(false);
 
-  // The gear's "Set up remote access" badge: shown while no remote client is connected. One read, then status pushes.
+  // Blue: no remote client connected.
   useEffect(() => {
     const claude = window.claude;
     if (!claude?.remote) return;
@@ -22,13 +20,13 @@ export function useSettingsBadges(syncWarnings: SyncWarning[] | null) {
     return () => { off?.(); };
   }, []);
 
-  // The gear also reads sync-spaces failures, the same way the Sync panel does.
+  // Red also covers sync-spaces failures.
   const [spacesFailing, setSpacesFailing] = useState(false);
   useEffect(() => {
     const api = window.claude?.syncSpaces;
     if (typeof api?.status !== 'function') return;
     let cancelled = false;
-    // Only the newest request may set the dot — answers can arrive out of order.
+    // Newest request wins.
     let seq = 0;
     const load = () => {
       const mine = ++seq;
@@ -37,16 +35,15 @@ export function useSettingsBadges(syncWarnings: SyncWarning[] | null) {
         .catch(() => {}); // benign: no sync-spaces host (e.g. the phone), so no dot
     };
     load();
-    // Any event: turning sync off arrives as 'projects-changed', not error/synced.
+    // Any event: turning sync off arrives as 'projects-changed'.
     const off = api.onEvent?.(() => load());
     return () => { cancelled = true; if (typeof off === 'function') off(); };
   }, []);
 
-  // Red dot on the gear icon so the user can't miss a sync failure — from
-  // either sync system.
-  const signInExpired = useExpiredSignIns(); // card #236: an expired sign-in lights it too (round 2 Q-dot)
+  // Red dot for a failure in either sync system, or an expired sign-in.
+  const signInExpired = useExpiredSignIns();
   const settingsDangerBadge = useMemo(
-    () => spacesFailing || signInExpired || (syncWarnings ?? []).some(isSyncAlarm), // never-set-up is grey, no dot
+    () => spacesFailing || signInExpired || (syncWarnings ?? []).some(isSyncAlarm),  // never-set-up is grey, no dot
     [spacesFailing, signInExpired, syncWarnings],
   );
 
