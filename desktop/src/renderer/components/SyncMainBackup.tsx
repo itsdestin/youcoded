@@ -333,6 +333,13 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
   ) : null;
 
   const conflict = enabled && visibleSpaceEvents.some((e: any) => e.type === 'conflict');
+  // The copies this run made: a warning that names no file cannot be acted on. A chat's copy goes by its title.
+  const conflictNames = [...new Set(visibleSpaceEvents.flatMap((e: any) => (e.type === 'conflict' ? (e.copies ?? []) as string[] : [])))]
+    .map(rel => {
+      const chat = (rel.replace(/\\/g, '/').split('/').pop() ?? '').match(/^(.*?)( \(from .*\))\.jsonl?$/);
+      const title = chat && conversations?.find(c => c.sessionId === chat[1])?.name;
+      return title ? `${title}${chat[2]}` : rel;
+    });
   const notice = enabled ? [...visibleSpaceEvents].reverse().find((e: any) => e.type === 'notice') : null;
   // Named by conversation title when the file is a known transcript, else by path.
   const oversizeLine = enabled ? oversizeNotice(spacesStatus as unknown as SyncStatusData | null) : null;
@@ -466,6 +473,12 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
             {conflict && (
               <Callout tone="warning">
                 Conflicting changes were saved in separate files. Look for “(from …)” in their names.
+                {conflictNames.length > 0 && (
+                  <div className="mt-1.5 space-y-0.5">
+                    {conflictNames.slice(0, 5).map(n => <div key={n} className="text-xs break-words">{n}</div>)}
+                    {conflictNames.length > 5 && <div className="text-xs">+ {conflictNames.length - 5} more</div>}
+                  </div>
+                )}
               </Callout>
             )}
             {notice && <p className="text-xs text-fg-muted">{notice.message}</p>}

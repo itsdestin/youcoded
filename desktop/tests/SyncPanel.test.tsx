@@ -434,6 +434,17 @@ describe('Backup & sync — a partial status must not crash the app', () => {
     expect(await screen.findByText('All synced')).toBeInTheDocument();
   });
 
+  it('names the files a conflict was saved in', async () => {
+    installClaudeMock([]);
+    (window as any).claude.session.browse.mockResolvedValue([{ sessionId: 'abc', name: 'Trip plan', lastModified: 1 }]);
+    (window as any).claude.syncSpaces.status.mockResolvedValue({
+      ...spacesStatus(), recentEvents: [{ type: 'conflict', spaceId: 'personal', at: Date.now(), copies: ['notes (from Laptop, 2026-09-09).md', 'chats/abc (from Laptop, 2026-09-09).jsonl'] }],
+    });
+    await renderOpen();
+    expect(await screen.findByText('notes (from Laptop, 2026-09-09).md')).toBeInTheDocument();
+    expect(screen.getByText('Trip plan (from Laptop, 2026-09-09)')).toBeInTheDocument();
+  });
+
   it('explains conflict copies and where to find them without sync jargon', async () => {
     installClaudeMock([]);
     (window as any).claude.syncSpaces.status.mockResolvedValue({
