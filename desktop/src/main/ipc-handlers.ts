@@ -109,6 +109,10 @@ import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/s
 import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
+import { createMediaSupport } from './media/wiring';
+import { mediaOsActions } from './media/os-actions';
+import { installMediaSupport } from './media/service';
+import { startMediaRelay, stopMediaRelay } from './media/media-relay-main';
 import { RunningWorkTracker } from './running-work-tracker';
 import { SessionScreens } from './session-screens';
 import { setAppInputListener } from './social-handlers';
@@ -225,8 +229,26 @@ export function registerIpcHandlers(
     onModeRead: (id, mode) => { const info = sessionManager.getSession(id); if (info) info.permissionMode = mode; }, // WHY: see session-live.ts onModeRead
     // A Claude Code session: not native (its host says these things itself) and not a plain shell.
     isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); }, // WHY positive test: `!== native && !== shell` counted every new provider (Antigravity) as Claude Code and gave it a PTY screen reader
+    // A confirmed Stop also withdraws the chat's media card (a Claude Code turn has no signal to abort).
+    onStopConfirmed: (id) => mediaSupport.asks.clearChat(id, 'stop'),
   });
 
+  // Media making: one runner for both chat kinds, with its ask book and chat keys. Installed here (desktop and phone) for
+  // create-runtime's lazy `services.media` and ipc/media.ts.
+  const mediaSupport = createMediaSupport({
+    os: mediaOsActions,
+    registry: runtime.providerRegistry,
+    records: runtime.records,
+    publishAsk: (id, ask) => liveFacts.mediaAsk(id, ask),
+    publishJobs: (id, jobs) => liveFacts.mediaJobs(id, jobs),
+    // These two resume under the same id, so it is the chat's lasting one; a Claude Code chat's id changes with each launch.
+    ownsLastingId: (id) => { switch (sessionManager.getSession(id)?.provider) { case 'native': case 'antigravity': return true; default: return false; } },
+    isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); }, // an Antigravity chat is not Claude Code
+    log: (level, msg, data) => log(level, 'Media', msg, data as Record<string, unknown> | undefined),
+  });
+  installMediaSupport(mediaSupport);
+  // The Claude Code half: a relay hands make_picture to the same runner. Stopped in cleanup().
+  startMediaRelay(sessionManager, runtime.records);
   // What each Claude Code conversation has running in the background, from its own hooks: the status-bar chips read it.
   const runningWork = new RunningWorkTracker({
     publish: (id, work) => liveFacts.runningWork(id, work),
@@ -382,7 +404,11 @@ export function registerIpcHandlers(
       writerGenerations.set(info.id, (writerGenerations.get(info.id) ?? 0) + 1);
       sessionIdMap.set(info.id, opts.resumeSessionId);
       if (leaseWiring && leasesEnabled()) admittedResumes.add(info.id);
-      if (info.provider === 'claude') awaitingFirstResumeHook.add(info.id);
+      if (info.provider === 'claude') {
+        awaitingFirstResumeHook.add(info.id);
+        // A resumed conversation keeps its media chat key (and so its spending).
+        void mediaSupport.chatKeys.onSpawn(info.id, opts.resumeSessionId).then(() => mediaSupport.republishJobs(info.id)).catch((e) => log('WARN', 'Media', 'chat key at spawn failed', { error: String(e) }));
+      }
       // A resumed chat already has messages, so it counts as open at once; a new one only at its first message.
       if (info.provider !== 'shell') trackWelcomeBack(info.id, opts.resumeSessionId, info.provider, info.skipPermissions === true);
       // A resumed Claude Code pill shows "Resuming..." until the stored title (or the opening words, as the Resume list
@@ -701,6 +727,9 @@ export function registerIpcHandlers(
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
+    // Before the record goes, so withdrawing the media card publishes its clear.
+    mediaSupport.asks.clearChat(sessionId, 'exit');
+    mediaSupport.chatKeys.forget(sessionId);
     runtime.records.drop(sessionId); // the session is over: its record goes with it
     liveFacts.forget(sessionId);
     runningWork.forget(sessionId);
@@ -985,7 +1014,7 @@ export function registerIpcHandlers(
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     // The turn resets on every screen; the divider itself comes only from the record's own `clear` line.
-    if (event.type === 'context-clear') liveFacts.nativeCleared(event.sessionId, event.uuid, event.timestamp);
+    if (event.type === 'context-clear') { liveFacts.nativeCleared(event.sessionId, event.uuid, event.timestamp); mediaSupport.asks.clearChat(event.sessionId, 'transcript'); }
     // This line is what puts native conversations in the store. A native id IS the store's record id.
     noteTranscriptEvent(event.sessionId, event, 'native');
     if (event.type === 'user-message') trackWelcomeBack(event.sessionId, event.sessionId, 'native');
@@ -1139,6 +1168,7 @@ export function registerIpcHandlers(
       awaitingFirstResumeHook.delete(desktopId);
       if (current && current !== claudeId) {
         runtime.records.startNewTranscript(desktopId); // /clear or an in-session /resume: the pre-rotation messages are no longer what a screen shows
+        mediaSupport.asks.clearChat(desktopId, 'transcript'); // no media card outlives its conversation
         admittedResumes.delete(desktopId);
         teardownSessionWatchers(desktopId);
         // /clear fires no session-exit, so release the old id's lease here or its renew timer runs until quit.
@@ -1149,6 +1179,16 @@ export function registerIpcHandlers(
       sessionIdMap.set(desktopId, claudeId);
       welcomeBackStore?.remap(desktopId, claudeId);
       topics.start(desktopId, claudeId);
+      // Media chat key: the first conversation id is the chat's key, and a /clear writes an alias so spending follows
+      // the chat (an empty new transcript counts as a clear when `source` is missing).
+      {
+        const tp = typeof event.payload?.transcript_path === 'string' ? event.payload.transcript_path : undefined;
+        // The stat runs inside the per-session queue, so a slow one cannot reorder two SessionStarts.
+        void mediaSupport.chatKeys.onSessionStart(desktopId, claudeId, source, async () => {
+          if (!tp) return true;
+          try { return (await fs.promises.stat(tp)).size === 0; } catch { return true; }
+        }).then(() => mediaSupport.republishJobs(desktopId)).catch((e) => log('WARN', 'Media', 'chat key at SessionStart failed', { error: String(e) }));
+      }
 
       // Start watching the transcript file for this session
       const sessionInfo = sessionManager.getSession(desktopId);
@@ -1327,7 +1367,7 @@ export function registerIpcHandlers(
     statusFeed.stop();
     transcriptWatcher.stopAll();
     // Returns the engine-stop promise so quit can await it.
-    return (async () => { await claudeQueues?.close(); await runtime.cleanup(); })();
+    return (async () => { await claudeQueues?.close(); await stopMediaRelay(); await runtime.cleanup(); })();
   };
   // What first-run needs for a key, a model app or a download. `installed` is the registry's own answer.
   const firstRunDeps: FirstRunNativeDeps = {

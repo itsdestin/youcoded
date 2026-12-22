@@ -17,7 +17,7 @@
 // pieces practice page (kit-pieces-page.ts).
 import type { PageDocument } from '../../../../shared/pages-types';
 import { MONEY_PAGE } from './money/money';
-import { HOME_ASSISTANT_PAGE_HTML, HOME_ASSISTANT_PAGE_JSON } from './home-assistant-page';
+import { HOME_PAGE_HTML, HOME_PAGE_JSON } from './home-page';
 
 // A paint studio: tool rail (brush, eraser, line, rectangle, ellipse), a
 // palette with a custom colour, size and opacity, undo/redo/clear, and a
@@ -282,16 +282,18 @@ function connectedPages(): PageDocument[] {
       connections: [{ id: 'open', kind: 'open', approved: false }],
     },
     {
-      // Home-device deck (2026-10-01): the Home Assistant page, waiting for its
-      // first yes, so the device approval card (address box, key step with the
-      // Open Home Assistant button) is what opens. After Allow, the workbench's
-      // pretend Home Assistant (mock-shim's fake-home-assistant) answers it.
-      ...base, id: 'page-home', name: HOME_ASSISTANT_PAGE_JSON.name, icon: 'page',
-      description: HOME_ASSISTANT_PAGE_JSON.description,
-      customIcon: HOME_ASSISTANT_PAGE_JSON.customIcon,
+      // A device page waiting for its first yes: the approval card with its address box and key
+      // step. `socketHello` and `videoProfile` are here so the card lists everything a device can ask.
+      ...base, id: 'page-home', name: HOME_PAGE_JSON.name, icon: 'page',
+      description: HOME_PAGE_JSON.description,
+      customIcon: HOME_PAGE_JSON.customIcon,
       updatedAt: '2026-10-01T08:00:00.000Z', htmlStamp: 1790841600000,
-      html: HOME_ASSISTANT_PAGE_HTML,
-      connections: [{ ...(HOME_ASSISTANT_PAGE_JSON.connections[0] as { id: string; service: string; address: string; keyPage: string; keyHelp: { steps: string[] } }), kind: 'device', access: 'full', needsKey: true, approved: false, savedKey: false }],
+      html: HOME_PAGE_HTML,
+      connections: [{
+        ...HOME_PAGE_JSON.connections[0], needsKey: true, approved: false, savedKey: false,
+        socketHello: '{"type":"auth","access_token":"{{key}}"}',
+        videoProfile: { targetPrefix: 'camera.', send: '{"id":1,"type":"camera/offer","entity_id":{{target}},"offer":{{offer}}}', answer: 'event.answer', candidate: 'event.candidate', failed: 'event.message' },
+      }],
     },
     {
       ...base, id: 'page-release-board', name: 'Release board (reads GitHub, changed since allowed)', icon: 'list',

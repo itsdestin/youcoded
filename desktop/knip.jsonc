@@ -50,6 +50,9 @@
   // the `binaries` category stays at its default (error), so a NEW unlisted
   // binary still fails CI.
   "ignoreBinaries": [
+    // tests/bunzip2.test.ts compresses with the real bzip2 program and checks the app's own bzip2 reader (src/main/voice/bunzip2.ts) gives the same bytes. The
+    // app itself never runs it (that is the point of the reader); the test skips itself where the program is missing. Not an npm package.
+    "bzip2",
     // Creates a named pipe for tests/remote-download.test.ts, which proves a pipe
     // swapped in for a downloaded file cannot freeze a file thread on the host.
     // A POSIX utility (coreutils), not an npm package: Node has no mkfifo API.

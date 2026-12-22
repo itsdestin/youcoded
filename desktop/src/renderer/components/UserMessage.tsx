@@ -1,3 +1,4 @@
+import { ReadAloudChip, useIsReading } from './read-aloud/ReadAloudChip';
 import React from 'react';
 import { ChatMessage } from '../../shared/types';
 import LinkableText from './LinkableText';
@@ -5,6 +6,8 @@ import { splitFlowingKeywords } from './FlowingKeywords';
 import { formatBubbleTime } from '../utils/format-time';
 import { detectFilepaths } from '../hooks/useInlineFilepathDetector';
 import { FilepathToken } from './FilepathToken';
+import { RecordingBubbleBox } from './media/MediaRecording';
+import { isRecordingPath, splitRecordingRuns, stripWrittenCopies } from '../recording/copy';
 // Round 2 (Destin): a reference token typed via "Ask about this" / "Send to
 // assistant" rides in message.content as an invisible marker (compose-ref.ts)
 // — decode it back into the SAME pill the composer showed, inline in the
@@ -62,9 +65,14 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
     const p = attachments[i];
     if (!text.startsWith(p)) break;
     text = text.slice(p.length).replace(/^ /, '');
-    attachmentPills.push(<FilepathToken key={`a${i}`} path={p} sessionId={sessionId} />);
+    // A recording you sent (card 267 task 10) is drawn as a sound, in the bubble, instead of a file pill.
+    attachmentPills.push(isRecordingPath(p) ? <RecordingBubbleBox key={`a${i}`} path={p} /> : <FilepathToken key={`a${i}`} path={p} sessionId={sessionId} />);
     if (i < attachments.length - 1 || text.length > 0) attachmentPills.push(' ');
   }
+
+  // WHY (card 267 task 10): a model that cannot hear sound is sent a written copy of your recording after your words; your own bubble shows the recording, not that copy.
+  // Only when the message really carries a recording: a line someone typed or pasted that merely looks like it stays visible.
+  if (attachments.some(isRecordingPath) || splitRecordingRuns(content).some((r) => r.type === 'recording')) text = stripWrittenCopies(text);
 
   // Detect filepaths in a plain-text segment and render each as a clickable
   // pill that opens in the artifact viewer, same as assistant messages.
@@ -79,7 +87,8 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
     let cursor = 0;
     matches.forEach((m, mi) => {
       if (m.start > cursor) out.push(...renderTextRun(segment.slice(cursor, m.start), `${keyPrefix}t${mi}`));
-      out.push(<FilepathToken key={`${keyPrefix}p${mi}`} path={m.path} sessionId={sessionId} />);
+      // WHY (card 267 task 10): a conversation read back from Claude Code's record has lost its attachment list, so the recording is found in the words.
+      out.push(isRecordingPath(m.path) ? <RecordingBubbleBox key={`${keyPrefix}p${mi}`} path={m.path} /> : <FilepathToken key={`${keyPrefix}p${mi}`} path={m.path} sessionId={sessionId} />);
       cursor = m.end;
     });
     if (cursor < segment.length) out.push(...renderTextRun(segment.slice(cursor), `${keyPrefix}end`));
@@ -99,9 +108,19 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
     if (seg.type === 'ref') body.push(pill(seg.ref, `ref-${seg.ref.id}-${i}`));
-    else body.push(...renderProseSegment(seg.value, `s${i}-`));
+    else {
+      // Recordings named in the words (a chat read back without its attachment list) are drawn as sounds too.
+      splitRecordingRuns(seg.value).forEach((run, ri) => {
+        if (run.type === 'recording') body.push(<RecordingBubbleBox key={`rec-${i}-${ri}`} path={run.path} />);
+        else body.push(...renderProseSegment(run.value, `s${i}-${ri}-`));
+      });
+    }
   }
 
+  // Read aloud (card 267 task 9): the menu offers it on your own messages too (the approved design). The wrapper takes over the 80% cap so the chip can
+  // sit across the bubble's top outline, exactly as on a reply.
+  const readKey = `user:${message.id}`;
+  const reading = useIsReading(readKey);
   // The wording says what is KNOWN and how (error-message-standards.md): "not-sent" is the computer's record showing it never arrived; "unsure" is
   // the record unable to tell (it restarted, the question could not be asked, or no echo came back in time), so it claims nothing about a cause.
   // WHY the app's own notice card (Callout), unchanged, sitting INSIDE the bubble at its foot (Destin, pinned-bubbles-review-3#B-1, 2026-11-18:
@@ -127,15 +146,18 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
   );
 
   const bubble = (
-    <div className="user-bubble max-w-[80%] break-words rounded-2xl rounded-br-sm bg-accent px-5 py-3 text-sm text-on-accent whitespace-pre-wrap">
+    <div className="relative flex min-w-0 max-w-[80%]">
+    <div className={`user-bubble max-w-full break-words rounded-2xl rounded-br-sm bg-accent px-5 py-3 text-sm text-on-accent whitespace-pre-wrap${reading ? ' ring-2 ring-on-accent' : ''}`} data-read-key={readKey} data-read-session={sessionId}>
       {/* WHY: Find indexes authored text, not the optional timestamp beside it. */}
       <span data-message-find-body="0" data-message-find-plain>{body}</span>
       {showTimestamps && (
-        <div className="bubble-timestamp text-4xs text-on-accent/50 text-right mt-1 -mb-0.5 select-none leading-none">
+        <div data-no-read className="bubble-timestamp text-4xs text-on-accent/50 text-right mt-1 -mb-0.5 select-none leading-none">
           {formatBubbleTime(message.timestamp)}
         </div>
       )}
       {note}
+    </div>
+    <ReadAloudChip bubbleKey={readKey} />
     </div>
   );
   return <div className="flex justify-end px-4 py-2">{bubble}</div>;

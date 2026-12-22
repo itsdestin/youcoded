@@ -136,6 +136,23 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['voice:vocabulary'], apis: ['voiceVocabulary'], doors: { computer: 'works', phoneApp: 'not-yet', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: 'Destin, 2026-11-18 (V-2): hidden on the phone app until the phone\'s own speech engine can use it; kept here as not-yet so it stays on the to-do list.' },
 
+  // ── Making pictures, sound and video, and Read aloud (card 267) ───────────────────────────────────────────────────────
+  // WHY these rows (merge with master, 2026-12-21): master's check wants every channel a paired phone or browser is refused to belong to a row.
+  // The cells follow the `mediaOwner` capability: the computer and the Android app on its own backend own the files and the voice setting; a visitor sees
+  // the made media but is not offered Open, Save as, the recordings or the voice card (design §11).
+  { id: 'media-files', name: 'Open, show in folder or save a made picture, sound or video, and the making preferences', group: 'Making pictures, sound and video',
+    channels: ['media:open-file', 'media:reveal-file', 'media:save-as', 'media:prefs-get', 'media:prefs-set'], apis: [],
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'The files live on the computer or the phone that made them. On the phone app, Show in folder is not offered (the Files app cannot see the app\'s private folder). Not tried on a phone.' },
+  { id: 'recordings', name: 'Keep or delete the recordings saved with a chat', group: 'Making pictures, sound and video',
+    channels: ['recording:save', 'recording:delete'], apis: [],
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'Recordings are stored on the device that holds the chat; a paired phone or browser is a visitor and is not offered them.' },
+  { id: 'read-aloud-voice', name: 'Get the YouCoded voice for Read aloud', group: 'Voice',
+    channels: ['tts:download', 'tts:ack'], apis: [],
+    doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'Downloads the voice file onto the computer. The phone app reads aloud with the phone\'s own voice, and a browser or paired phone only uses cloud voices, so neither is offered the download.' },
+
   // ── Windows and desktop extras ────────────────────────────────────────────────────────────────────────────────────
   { id: 'detach-windows', name: 'Pop a chat into its own window or drag it between windows', group: 'Windows and desktop extras',
     channels: ['detach:', 'window:open-detached', 'session:detach-', 'session:drag-', 'window:focus-and-switch', 'session:drop-resolve'], apis: ['detach'],

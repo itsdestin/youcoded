@@ -9,25 +9,8 @@ export function seedSitePages(): PageDocument[] {
   const home = pages.find((p) => p.id === 'page-home')!;
   const money = pages.find((p) => p.id === 'page-money')!;
   return [
-    { ...home, pinned: true, description: 'A fictional household with simulated lights, media and climate controls.',
-      connections: home.connections?.map((c) => c.kind === 'device' ? { ...c, address: 'home.demo.invalid:8123', keyPage: 'http://home.demo.invalid:8123/profile', approved: true, savedKey: true, videoProfile: undefined } : c) },
+    { ...home, pinned: true, description: 'A made-up household with simulated lights, music and climate controls.',
+      connections: home.connections?.map((c) => c.kind === 'device' ? { ...c, address: 'home.demo.invalid:8123', keyPage: 'http://home.demo.invalid:8123/profile', approved: true, savedKey: true, socketHello: undefined, videoProfile: undefined } : c) },
     { ...money, name: 'Finance', description: 'Fictional demo accounts and synthetic transactions. Changes reset when you reload.', data: { ...(money.data as Record<string, unknown>), demoTitle: 'Finance' } },
   ];
-}
-
-/** Transform only response copies, including JSON nested inside socket envelopes. */
-export function siteHomeValue(value: unknown): unknown {
-  if (typeof value === 'string') {
-    try { if (/^[\[{]/.test(value)) return JSON.stringify(siteHomeValue(JSON.parse(value))); } catch { /* plain display text */ }
-    // The demo shows one name for both televisions in the study.
-    return value.replace(/Study Samsung TV/g, 'Study TV');
-  }
-  // WHY: the public demo has no cameras at all, even simulated recordings. Filter
-  // both template arrays and the keyed entity dictionaries used by live updates.
-  if (Array.isArray(value)) return value.filter((v) => !(v && typeof v === 'object' && /^camera\./.test(String(v.id ?? v.entity_id ?? '')))).map(siteHomeValue);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([key]) => !key.startsWith('camera.')).map(([key, v]) => [key, siteHomeValue(v)]));
-  return value;
-}
-export function siteHomeAnswer(answer: PageFetchResult): PageFetchResult {
-  return siteHomeValue(answer) as PageFetchResult;
 }

@@ -40,4 +40,10 @@ describe('AndroidManifest voice prompting requirements', () => {
     );
     expect(queriesRecognitionService).toBe(true);
   });
+
+  it('queries the text-to-speech service so Read aloud can see the phone\'s own voice', () => {
+    // Same Android 11+ package visibility rule: without it TextToSpeech finds no engine on any phone and Read aloud says the phone has none.
+    const actions = Array.from(doc.getElementsByTagName('action'));
+    expect(actions.some((el) => el.getAttribute('android:name') === 'android.intent.action.TTS_SERVICE')).toBe(true);
+  });
 });

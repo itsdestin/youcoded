@@ -9,6 +9,7 @@
 import type { InputBlock } from './cc-input-focus';
 import type { NativeStartupState } from './native-startup';
 import type { BrowserPrompt } from './browser-types';
+import type { MediaAskFact, MediaJobFact } from './media-types';
 
 // Types only: nothing here runs. In shared/ because the renderer reads them and renderer code does not import from main/.
 
@@ -57,6 +58,16 @@ export type SessionLiveBody =
    * the card and the assistant's click waited, timed out and was refused as "already declined". Every screen now gets it.
    */
   | { kind: 'browser-ask'; prompt: BrowserPrompt | null }
+  /**
+   * The media money card (picture, sound or video) this conversation waits on, or `null` once answered, withdrawn or timed out (card 267 §4).
+   * WHY a session fact like browser-ask: the card is asked from inside the runner for BOTH chat kinds, and a late window or a phone must draw it too.
+   */
+  | { kind: 'media-ask'; ask: MediaAskFact | null }
+  /**
+   * The videos this conversation is making (or just finished or lost), card 267 task 7. WHY a session fact: the poller lives in main and runs minutes after
+   * the tool call returned; every window and a phone draw the job card from this list, and a window that opens later gets it replayed.
+   */
+  | { kind: 'media-jobs'; jobs: MediaJobFact[] }
   /**
    * A running Claude Code workflow's progress, read by the computer from Claude Code's own record (main/workflow-watcher.ts): which
    * helpers started, finished or stopped, and what each is doing. A snapshot, keyed by the Workflow call's id, sent only when it

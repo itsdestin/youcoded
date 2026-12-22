@@ -80,6 +80,7 @@ import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-st
 import { createCloseRequestManager, createUpdatePromptTracker, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
 import { randomUUID } from 'crypto';
 import { startVoice, shutdownVoiceHandlers } from './voice/voice-handlers';
+import { shutdownTts, scheduleKokoroCleanup } from './voice/tts-handlers';
 import type { BuddyWindowManager } from './buddy-window-manager';
 import { startBuddy } from './buddy-boot';
 import { buildAppWindow, type AppWindowOptions } from './app-window';
@@ -409,7 +410,8 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
 function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   mainWindow = createAppWindow({ maximize: true });
   // Here, not in createAppWindow: that also builds tear-off and buddy windows, and the last mark wins.
-  mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); /* update downloads wait 60 s after this, so they never compete with startup */ });
+  // Both calls after the mark are housekeeping: update downloads wait 60 s, and the old voice cleanup follows the window.
+  mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); scheduleKokoroCleanup(); });
   // Installer launch check: did the main window render?
   if (isSmokeTest()) reportWhenRendered(mainWindow.webContents);
 
@@ -795,6 +797,7 @@ async function runShutdown(): Promise<void> {
   const socialStopped = shutdownStep('social', destroySocialHandlers);
   // Here, not in a second before-quit listener, which would miss the signal route and leave the speech engine running.
   try { shutdownVoiceHandlers(); } catch {}
+  try { shutdownTts(); } catch {} // benign: quitting; the read-aloud voice process also ends with the app
   const sessionsStopped = shutdownStep('sessions', () => sessionManager.destroyAll());
   const hooksStopped = shutdownStep('hooks', () => hookRelay.stop());
   const remoteStopped = shutdownStep('remote', () => remoteServer.stop());

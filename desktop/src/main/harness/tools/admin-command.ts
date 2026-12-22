@@ -154,7 +154,7 @@ function judgeAdmin(command: string, ctx?: AdminCommandContext): AdminVerdict | 
     return null;
   };
 
-  for (const reading of readingsOf(command)) {
+  for (const reading of readingsOf(command, tokenizePosix(ctx))) {
     const verdict = analyse(command, reading);
     if (verdict) return verdict;
   }

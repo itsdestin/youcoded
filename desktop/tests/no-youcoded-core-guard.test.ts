@@ -38,7 +38,6 @@ const ALLOWED: Record<string, [number, string]> = {
   // History comments explaining keeper code
   'hook-scripts/statusline.sh': [1, 'comment: only the archived plugin wrote the file read here'],
   'src/main/claude-code-registry.ts': [1, 'comment: the old clone used to live in the scanned directory'],
-  'src/main/skill-provider.ts': [2, 'comments: legacy install path, and the removed output-style helper'],
   'scripts/hygiene-check.mjs': [2, 'workspace sibling-repo names (the repo still exists, archived)'],
   // THEME VOCABULARY: source "youcoded-core" = built-in theme (registry-stamped, never rename)
   'src/shared/theme-marketplace-types.ts': [3, 'theme source vocabulary'],

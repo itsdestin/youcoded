@@ -16,6 +16,7 @@ import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
 import FolderSwitcher from '../FolderSwitcher';
+import ReadAloudVoice from './ReadAloudVoice';
 import SessionNaming from './SessionNaming';
 import SavedContextSettings from './SavedContextSettings';
 import { ErrorState, FieldError, FieldRow, SettingRow, Toggle, TypeableSelect } from '../ui';
@@ -324,6 +325,7 @@ function GeneralPage(ctx: PageContext) {
         {window.claude.native.supported === true && <SavedContextSettings />}
         {/* WHY: naming belongs with conversation defaults, not provider setup. */}
         <SessionNaming />
+        <ReadAloudVoice />
         {window.claude.native.supported === true && <StepGuardRow />}
         <SettingRow
           variant="item"

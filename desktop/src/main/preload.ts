@@ -1199,6 +1199,24 @@ contextBridge.exposeInMainWorld('claude', {
     onFrame: browserListen(IPC.BROWSER_FRAME),
     onInfoChanged: browserListen(IPC.BROWSER_INFO_CHANGED),
   },
+  media: {
+    ...shared.media,
+    saveRecording: (sessionId: string, wav: Uint8Array) => ipcRenderer.invoke(IPC.RECORDING_SAVE, { sessionId, wav }),
+    recordingAvailable: true,
+  },
+  // The basic voice's sound arrives as tts:chunk pushes to THIS window only.
+  tts: {
+    status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
+    download: (lang?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, { lang }),
+    speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
+    stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
+    ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),
+    onEvent: (cb: (e: unknown) => void) => {
+      const listener = (_e: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(IPC.TTS_CHUNK, listener);
+      return () => ipcRenderer.removeListener(IPC.TTS_CHUNK, listener);
+    },
+  },
   // GPU / performance preference — read and write the preferPowerSaving flag.
   // multiGpuDetected: false in the response means the UI section stays hidden.
   performance: {
