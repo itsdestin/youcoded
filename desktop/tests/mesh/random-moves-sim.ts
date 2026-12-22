@@ -108,8 +108,6 @@ export class Broken extends Error { after: string[] = []; constructor(readonly k
 export const EXPECTED: Record<string, string> = {
   'started-before-old-exited': 'the new device starts before the old program has closed (step 6: one hand-over after proof of exit)',
   'closing-lines-left-behind': 'what the program writes while closing or just after stays out of the main chat (step 6: the final line is read after exit)',
-  'left-main-after-removal': 'removing a device that had owned the chat puts the main chat back to an older copy: a removal carries no cut-off record (step 6, with the security work\'s rule)',
-  'continue-beaten': 'a hand-over made by a device that had not heard of a "Continue here" wins over it (step 5: the order rule)',
   'failed-move-left-on-target': 'after a kill, a move whose start fails there answers "cannot start" but the chat stays with that device (step 6: that is then the design, and the screen says so)',
   'moves-refused-by-clock': 'two devices whose clocks differ refuse each other\'s moves as stale (step 7: STALE_MS goes with the old moves)',
 };
@@ -123,7 +121,6 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const dev: Record<string, SDev> = {}; const app: Record<string, App> = {};
   const removed = new Set<string>(); const written: Mark[] = []; const unclosed = new Set<string>(); const exempt = new Set<string>(); const inMain = new Set<string>();
   let cut = false; let n = 0;
-  const hadIt = new Set<string>(); let ownerRemoved = false;   // a removed device had owned the chat
   const lost = new Set<string>();
   const seenBy: Record<string, Set<string>> = {};   // mark -> the devices whose screens showed it (what only one device ever had goes with it)
   const lateMarks = new Set<string>();
@@ -272,11 +269,10 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (!quietNow) continue;
       const main = new Set(copies.find((c) => c.main)?.marks ?? []); const all = new Set(copies.flatMap((c) => c.marks));
       mains.push([...main].join(''));
-      if (host) hadIt.add(host);
       const shown = `${d} main=${[...main].join('')} others=${copies.filter((c) => !c.main).map((c) => c.marks.join('')).join('|')}`;
       for (const m of written) if (!exempt.has(m.id) && !all.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'late-write-lost' : m.id[1] === 'p' ? 'message-lost' : 'reply-lost', `${m.id} (written on ${m.on}) is on no screen of ${shown}`);
       // (a reply with no "turn took" line after it cannot be told from one still being written: once a device is cut off it may move to the second version, never out of sight)
-      for (const m of inMain) if (!main.has(m) && !(cut && unclosed.has(m))) breaksNow(ownerRemoved ? 'left-main-after-removal' : 'left-main', `${m} was in the main chat and is no longer: ${shown}`);
+      for (const m of inMain) if (!main.has(m) && !(cut && unclosed.has(m))) breaksNow('left-main', `${m} was in the main chat and is no longer: ${shown}`);
       if (!cut) for (const m of written) if (!main.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
       if (app[d].open && host === d && app[d].file) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
@@ -415,7 +411,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const by = live().find((x) => x !== d && online(x));
         if (!by || live().length < 3 || removed.size) return;
         await drive(by, `remove ${d}`, () => dev[by].svc.removeDevice(idOf(d)));
-        cut = true; removed.add(d); if (hadIt.has(d)) ownerRemoved = true; Object.assign(app[d], { open: false, replying: false });
+        cut = true; removed.add(d); Object.assign(app[d], { open: false, replying: false });
         // what only the removed device ever held goes with it
         gone(d);
         await dev[d].svc.stop(); dev[d].carrier.setOnline(false);
