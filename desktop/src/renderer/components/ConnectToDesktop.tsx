@@ -2,7 +2,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useScreenOpen } from '../shoot-mode';
 import { plainMessage } from '../utils/ipc-error';
-import { Button, CARD_LEVEL_1, TextInput, Dialog, SettingRow, Callout, ErrorState, SectionLabel } from './ui';
+import { lastComputer } from '../last-computer';
+import { signInFailureText } from '../saved-computer-notices';
+import { PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from '../computer-answers';
+import type { SignInFailure } from '../remote-shim';
+import { Button, CARD_LEVEL_1, TextInput, Dialog, SettingRow, Callout, ErrorState, FieldError, SectionLabel } from './ui';
 
 interface PairedDevice {
   name: string;
@@ -15,7 +19,6 @@ export default function ConnectToDesktopButton() {
   const [open, setOpen] = useState(false);
   const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
   const [remoteConnected, setRemoteConnected] = useState(false);
-  const [connectedDeviceName, setConnectedDeviceName] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<{ message: string; retry: () => void } | null>(null);
   const [deviceError, setDeviceError] = useState<{ message: string; retry: () => void } | null>(null);
@@ -81,10 +84,23 @@ export default function ConnectToDesktopButton() {
     try {
       const { connectToHost } = await import('../remote-shim');
       await connectToHost(device.host, device.port, device.password);
-      setConnectedDeviceName(device.name);
       setOpen(false);
     } catch (err: any) {
-      setConnectError({ message: plainMessage(err, "Couldn't connect to this computer."), retry: () => { void doConnect(device); } });
+      const failure: SignInFailure | undefined = err?.signInFailure;
+      if (failure?.kind === 'refused' && failure.reason === 'invalid-credentials') {
+        // Trying the same password again cannot work: open this computer for editing. Saving replaces its row.
+        setFormName(device.name);
+        setFormHost(device.host);
+        setFormPort(String(device.port));
+        setFormPassword('');
+        setShowConnectForm(true);
+        setPasswordError(signInFailureText(failure));
+        return;
+      }
+      const message = !failure ? plainMessage(err, "Couldn't connect to this computer.")
+        : failure.kind !== 'unreachable' ? signInFailureText(failure)
+          : err.message === PHONE_COMPUTER_TOO_OLD ? PHONE_COMPUTER_TOO_OLD : PHONE_COMPUTER_UNREACHABLE;
+      setConnectError({ message, retry: () => { void doConnect(device); } });
     } finally {
       setConnecting(false);
     }
@@ -133,7 +149,6 @@ export default function ConnectToDesktopButton() {
     try {
       const { disconnectFromHost } = await import('../remote-shim');
       await disconnectFromHost();
-      setConnectedDeviceName('');
     } catch (err: any) {
       setConnectError({ message: plainMessage(err, 'Disconnect failed'), retry: () => { void handleDisconnect(); } });
     } finally {
@@ -152,6 +167,10 @@ export default function ConnectToDesktopButton() {
       } catch { /* invalid URL */ }
     }
   }, []);
+
+  // Read from the saved computers, so the name survives a reconnect or a restart of the app.
+  const last = remoteConnected ? lastComputer() : null;
+  const connectedDeviceName = pairedDevices.find(d => d.host === last?.host && d.port === last?.port)?.name ?? '';
 
   const subtitle = remoteConnected
     ? `Connected · ${connectedDeviceName || 'Desktop'}`
