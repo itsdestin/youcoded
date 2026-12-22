@@ -27,11 +27,12 @@ import { markScreensReady } from './state/screens-ready';
 import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
-import { announce } from './utils/announce';
+import { announce, announceFailed } from './utils/announce';
 import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
+import type { SharedFile, SharedIn } from './hooks/use-shared-into-app';
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
@@ -1635,7 +1636,7 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
     if (result?.path) { rememberAttachmentPreview(result.path, file); /* the browser's own copy, for the card's picture */ return result.path; }
     if (typeof result?.error === 'string') announce(result.error, { durationMs: 5000 });
   } catch (err) {
-    console.error('Failed to upload file:', file.name, err);
+    announceFailed(`attach ${file.name}`, err);
   }
   return null;
 }
@@ -2095,6 +2096,27 @@ export function installShim(): void {
       removePairedDevice: (host: string, port: number) =>
         hasAndroidHost() ? invokeAndroidHost('android:remove-paired-device', { host, port }) : Promise.resolve(),
       scanQr: () => hasAndroidHost() ? invokeAndroidHost('android:scan-qr') : Promise.resolve(null),
+      // What another app shared into this one, once (hooks/use-shared-into-app.ts).
+      takeShared: (): Promise<SharedIn | null> => hasAndroidHost() ? invokeAndroidHost('android:take-shared') : Promise.resolve(null),
+      // Paths the message box can send. Connected to a computer, the phone's own paths mean nothing there, so the
+      // bytes go up the same way Attach's do.
+      sharedPaths: async (files: SharedFile[]): Promise<string[]> => {
+        const list = Array.isArray(files) ? files : [];
+        if (!targetUrl) return list.map((f) => f.path);
+        const paths: string[] = [];
+        for (const f of list) {
+          try {
+            const res = await fetch(f.url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const blob = await res.blob();
+            const uploaded = await uploadFileToDesktop(new File([blob], f.name, { type: blob.type }));
+            if (uploaded) paths.push(uploaded);
+          } catch (err) {
+            announceFailed(`attach ${f.name}`, err);
+          }
+        }
+        return paths;
+      },
       // Ask the app: the backend looks for a `tailscale` program the phone lacks. `on: null` = unknown.
       tailscaleStatus: (): Promise<{ on: boolean | null }> => hasAndroidHost() ? invokeAndroidHost('android:tailscale-status') : Promise.resolve({ on: null }),
       openTailscale: (): Promise<{ opened: boolean }> => hasAndroidHost() ? invokeAndroidHost('android:open-tailscale') : Promise.resolve({ opened: false }),

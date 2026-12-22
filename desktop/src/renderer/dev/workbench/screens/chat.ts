@@ -222,6 +222,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
   // The one start screen phones keep: with past chats, a phone opens the newest.
   { name: 'welcome#phone-first', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  // Something shared in from another Android app: waiting on the new-chat screen, and landed in a chat's message box.
+  { name: 'welcome#shared-phone', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android', shared: 'photo' } },
+  { ...chat('chat#shared-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { platform: 'android', shared: 'photo' } },
+  { ...chat('chat#shared-text-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { platform: 'android', shared: 'text' } },
   { name: 'projects', tags: ['view', 'projects'] },
   { name: 'marketplace', tags: ['view', 'marketplace'] },
   { name: 'library', tags: ['view', 'marketplace'] },

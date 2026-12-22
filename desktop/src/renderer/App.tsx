@@ -53,6 +53,7 @@ import { modelChipFor } from './components/model-chip';
 import { isClaudeCode, hasModelPickerPopup } from '../shared/session-capabilities';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
+import { useSharedIntoApp } from './hooks/use-shared-into-app';
 import { useAppScreens } from './shoot-app-screens';
 import { ScreenMark, useScreenOpen } from './shoot-mode';
 import StartupNotices from './components/StartupNotices';
@@ -1833,6 +1834,24 @@ function AppInner() {
     // edge — no manual touched reset needed here.
     setWelcomeFormOpen(true);
   }, [sessionDefaults, phoneFirstSession]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Android's Share menu: the item waits for the list and the connection, then goes in the open chat's message box.
+  // WHY not a shell or taken-over chat: neither has one.
+  const sharedWaiting = useSharedIntoApp({
+    ready: isFirstRun === false && sessionListLoaded && !remoteCatchingUp && !phoneOpeningLastChat,
+    target: sessionId && !isShellSession && !movedGate ? sessionId : null,
+    deliver: (sid, text, paths) => {
+      // Whatever screen is up, the message box it landed in is what should be seen.
+      closeSettings(); setResumeRequested(false); setActiveView('chat');
+      dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' });
+      guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }));
+      if (gameState.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' });
+      if (currentViewMode !== 'chat') handleToggleView('chat');
+      inputBarRef.current?.addShared(sid, text, paths);
+    },
+    onNoChat: () => { if (!welcomeFormOpen) openWelcomeForm(); },
+  });
+  const sharedNote = sharedWaiting && <p className="welcome-hero text-sm text-fg-muted text-center select-none">{sharedWaiting}</p>;
+
   // Welcome back is asked once per launch, with no open chats, not while a phone catches up, and only in the leader window
   // (a remote screen never asks; a non-leader waits).
   const [welcomeBackIds, setWelcomeBackIds] = useState<string[] | null>(null);
@@ -2350,6 +2369,7 @@ function AppInner() {
                 {phoneFirstSession && !startingSession && startFailed !== null && startFailedNotice}
                 <div className={phoneFirstSession ? (startingSession ? 'hidden' : 'contents') : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
                   <ScreenMark name="welcome/new-session" />
+                  {sharedNote}
                   <NewSessionFields
                     form={welcomeForm}
                     onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
@@ -2403,6 +2423,7 @@ function AppInner() {
               ) : (
                 /* Collapsed state: two side-by-side buttons */
                 <>
+                  {sharedNote}
                   {/* `panel-glass` and `text-base` are deliberate overrides: wallpaper themes re-tier the glass, and the text is larger than any
                       Button size. */}
                   <Button

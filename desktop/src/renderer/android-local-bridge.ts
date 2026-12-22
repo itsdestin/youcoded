@@ -73,12 +73,16 @@ const hostReceiver = {
     try { payload = json ? JSON.parse(json) : undefined; } catch { return; }
     // Only a nudge: the page asks for the session id (takePendingSession), so an early tap is kept.
     if (type === 'system:open-session') { window.dispatchEvent(new CustomEvent(OPEN_SESSION_NUDGE)); return; }
+    if (type === 'system:share') { window.dispatchEvent(new CustomEvent(SHARE_NUDGE)); return; }
     hostEventSink?.(type, payload);
   },
 };
 
 /** Fired when a "needs you" alert was tapped. */
 export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';
+
+/** Fired when another app shared something in (hooks/use-shared-into-app.ts takes it). */
+export const SHARE_NUDGE = 'youcoded:android-shared';
 
 /** The tapped alert's session (once), or null. */
 export async function takePendingSession(): Promise<string | null> {
