@@ -12,6 +12,7 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
+import { onConnectionModeChange } from '../platform';
 import SessionPreviewPane from './SessionPreviewPane';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
@@ -358,14 +359,17 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // The resume controls belong to the row the action card is about to show, so
   // they are derived here rather than on the click — otherwise the card spent
   // the read showing the OLD conversation's name over the NEW one's model.
+  // The row can also change under an open card, when a newer list replaces the kept one.
+  const optionsRowId = shownId ?? expandedId;
+  const optionsRowModel = sessions.find((r) => r.sessionId === optionsRowId)?.lastUsedModel?.modelId;
   useEffect(() => {
-    if (!shownId) return;
-    const s = sessionsRef.current.find((r) => r.sessionId === shownId);
+    if (!optionsRowId) return;
+    const s = sessionsRef.current.find((r) => r.sessionId === optionsRowId);
     if (!s) return;
     resumeOptions.resetFor(s);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resetFor is
-    // redefined every render; the row id is what actually changes here.
-  }, [shownId, defaultSkipPermissions]);
+    // redefined every render; the row and its model are what change here.
+  }, [optionsRowId, optionsRowModel, defaultSkipPermissions]);
 
   const narrowViewport = useNarrowViewport();
   // Two reasons the browser stays single-column, and they are different:
@@ -443,9 +447,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return () => clearTimeout(t);
   }, [loading, loadGen]);
 
-  // The last list stays on screen while a newer one loads (`freshList`). Changes made meanwhile are replayed onto the
-  // answer, which was read before them.
-  const freshList = useRef<Promise<PastSession[] | null> | null>(null);
+  // The last list stays on screen while a newer one loads. Changes made meanwhile are replayed onto the answer, which
+  // was read before them.
+  const loadSeq = useRef(0); // only the newest load may answer
   const editsWhileLoading = useRef<Array<(list: PastSession[]) => PastSession[]> | null>(null);
   const editSessions = useCallback((edit: (list: PastSession[]) => PastSession[]) => {
     editsWhileLoading.current?.push(edit);
@@ -453,34 +457,45 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   }, []);
 
   const loadSessions = useCallback(() => {
+    const seq = ++loadSeq.current;
     setLoadGen((g) => g + 1);
     setLoading(true);
     setLoadError(null);
     editsWhileLoading.current ??= [];
-    const load: Promise<PastSession[] | null> = window.claude.session.browse()
+    window.claude.session.browse()
       .then((list: PastSession[]) => {
+        if (seq !== loadSeq.current) return;
         const next = (editsWhileLoading.current ?? []).reduce((l, edit) => edit(l), list);
         setSessions(next); setLoadError(null); setLoadedOnce(true);
-        return next;
       })
       .catch((err: any) => {
+        if (seq !== loadSeq.current) return;
         setSessions([]);
         // The real message when there is one; never a guess about the cause.
         setLoadError(err?.message ? String(err.message) : '');
-        return null;
       })
       .finally(() => {
+        if (seq !== loadSeq.current) return;
         setLoading(false);
-        if (freshList.current === load) { freshList.current = null; editsWhileLoading.current = null; }
+        editsWhileLoading.current = null;
       });
-    freshList.current = load;
   }, []);
+
+  // A list kept from another computer must not be shown for this one.
+  useEffect(() => onConnectionModeChange(() => {
+    loadSeq.current++;
+    editsWhileLoading.current = null;
+    setSessions([]);
+    setLoading(false);
+    if (open) loadSessions();
+  }), [open, loadSessions]);
 
   useEffect(() => {
     if (open) {
       setSearch('');
       setExpandedId(null);
-      resumeOptions.resetFor(null);
+      // WHY not null: the preview keeps its conversation across a close, and its card must keep that chat's model.
+      resumeOptions.resetFor(sessionsRef.current.find((r) => r.sessionId === shownId) ?? null);
       setOrganizeId(null);
       // Reset the sticky-visible set each open — previously kept rows drop out.
       setStickyComplete(new Set());
@@ -993,13 +1008,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const handleConfirmResume = async (s: PastSession) => {
     // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
     // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.
-    const resumeIfStillListed: ResumeHandler = async (...args) => {
-      // WHY: this row may be from the last visit. A chat opened since then must not get a second writer.
-      const pending = freshList.current;
-      if (pending && !(await pending)?.some((r) => r.sessionId === s.sessionId && !r.missingProject && !r.notSyncedYet)) return false;
-      return onResume(...args);
-    };
-    if (await resumeOptions.resume(s, resumeIfStillListed)) {
+    // A row from the last visit may have been opened since: the host hands back that open chat rather than starting a
+    // second writer (resume-admission.ts).
+    if (await resumeOptions.resume(s, onResume)) {
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId));
       else {
         setSessions((prev) => prev.filter((r) => r.sessionId !== s.sessionId)); // open now: not on the next visit's list

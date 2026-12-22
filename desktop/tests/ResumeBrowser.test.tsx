@@ -26,6 +26,7 @@ import { previewPage } from './helpers/preview-page';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { setConnectionMode } from '../src/renderer/platform';
 
 beforeAll(() => {
   if (typeof window.ResizeObserver === 'undefined') {
@@ -786,6 +787,20 @@ describe('preview panel', () => {
   const open = () => render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} defaultModel="sonnet" />);
 
   describe('Resume browser — the preview panel', () => {
+    it('keeps the previewed chat on its own model after closing and reopening', async () => {
+      setViewport(false);
+      mockClaude([row({ lastUsedModel: { modelId: 'claude-opus-5', providerType: 'claude-code', providerLabel: 'Claude Code' } })]);
+      const onResume = vi.fn().mockResolvedValue(true);
+      const view = (isOpen: boolean) => <ResumeBrowser open={isOpen} onClose={() => {}} onResume={onResume} defaultModel="sonnet" />;
+      const { rerender } = render(view(true));
+      fireEvent.click(await screen.findByText('Permission ask timeout'));
+      await screen.findByText(/why did the ask time out/);
+      await act(async () => { rerender(view(false)); });
+      await act(async () => { rerender(view(true)); });
+      await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Resume session' })); });
+      expect(onResume.mock.calls[0][3]).toBe('opus[1m]');
+    });
+
     it('fills the panel with the conversation instead of expanding the card', async () => {
       setViewport(false);
       mockClaude([row()]);
@@ -1137,20 +1152,29 @@ describe('reopening Resume', () => {
     expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
   });
 
-  it('does not resume a row from the old list that has been opened since', async () => {
-    const { onResume, answer } = await reopen();
+  it('resumes at once from the shown list, without waiting for the new one', async () => {
+    const { onResume } = await reopen();
     await pressResume('Alpha');
-    expect(onResume).not.toHaveBeenCalled();
-    await answer([row('b', 'Beta')]);
-    expect(onResume).not.toHaveBeenCalled();
-    expect(screen.queryByText('Alpha')).not.toBeInTheDocument();
+    expect(onResume).toHaveBeenCalledTimes(1);
   });
 
-  it('resumes once the new list confirms the row', async () => {
+  it('drops the kept list when the screen connects to a different computer', async () => {
+    const { answer } = await reopen();
+    (window as any).claude.session.browse = vi.fn(async () => [row('z', 'Zed')]);
+    await act(async () => { setConnectionMode('remote'); });
+    // The read begun before the switch answers last and is ignored.
+    await answer([row('a', 'Alpha')]);
+    expect(screen.getByText('Zed')).toBeInTheDocument();
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument();
+    await act(async () => { setConnectionMode('local'); });
+  });
+
+  it('moves an open card to the model the new list names', async () => {
     const { onResume, answer } = await reopen();
-    await pressResume('Alpha');
-    await answer([row('a', 'Alpha'), row('b', 'Beta')]);
-    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByText('Alpha'));
+    await answer([{ ...row('a', 'Alpha'), lastUsedModel: { modelId: 'claude-opus-5', providerType: 'claude-code', providerLabel: 'Claude Code' } }]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); });
+    expect(onResume.mock.calls[0][3]).toBe('opus[1m]');
   });
 
   it('keeps a change that arrived while the new list was loading', async () => {
