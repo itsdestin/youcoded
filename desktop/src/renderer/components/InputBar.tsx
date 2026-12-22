@@ -30,6 +30,7 @@ import { nativeStartupBlocked } from '../../shared/native-startup';
 import { useComposerVoice } from './composer/use-composer-voice';
 import { useComposerRecording } from '../recording/useComposerRecording';
 import { RecordingStrip } from '../recording/RecordingStrip';
+import type { DrawerKey } from '../state/drawer-filter-store';
 import { usePopupOpen } from '../hooks/use-esc-close';
 import BrailleBurst from './BrailleBurst';
 import FlowingKeywordsText from './FlowingKeywords';
@@ -108,6 +109,8 @@ interface Props {
   onOpenDrawer?: (searchMode: boolean) => void;
   onCloseDrawer?: () => void;
   onDrawerSearch?: (query: string) => void;
+  /** Keys for the open "/" list; true = it took the key, so the box does nothing with it. */
+  onDrawerKey?: (key: DrawerKey) => boolean;
   onResumeCommand?: () => void;
   // /cost and /usage — App provides the snapshot factory since stats live in statusData.
   getUsageSnapshot?: (sessionId: string) => UsageSnapshot | null;
@@ -165,7 +168,7 @@ function fileNameFromPath(p: string): string {
 
 const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
 
-const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
+const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onDrawerKey, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
   const sendBlocked = externalSendBlocked || nativeStartupBlocked(startup);
   const draftAuthority = useRef(createQueueDraft(sessionId));
@@ -1266,6 +1269,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   }
                 }
               }
+              // While the "/" list has something to pick, arrows move through it and Enter or Tab take it. Not in the
+              // terminal view, where "/…" is being typed at Claude Code itself.
+              if (!minimal && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === 'Tab') && text.startsWith('/')
+                && !e.shiftKey && !e.nativeEvent.isComposing && onDrawerKey?.(e.key)) { e.preventDefault(); return; }
               // Hold Space anywhere in the box = walkie-talkie.
               if (e.key === ' ' && !minimal && onSpaceKeyDown(e)) return;
               onOtherKeyDown(e);

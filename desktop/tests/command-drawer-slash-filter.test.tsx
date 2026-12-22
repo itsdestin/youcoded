@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { readSource } from './helpers/guard-scope';
 import type { SkillEntry } from '../src/shared/types';
 
+const picked = vi.fn();
 const skills: SkillEntry[] = ['alpha', 'abacus', 'beta'].map((id) => ({
   id, displayName: id, description: `${id} description`, category: 'work',
   prompt: '', source: 'self', type: 'prompt', visibility: 'private',
@@ -48,7 +49,7 @@ function Shell() {
       <Sentinel />
       <div data-testid="drawer"><CommandDrawer
         open={open} searchMode={searchMode} filterStore={store}
-        onSelect={() => {}} onSelectCommand={() => {}}
+        onSelect={(s) => picked(s.id)} onSelectCommand={() => {}}
         onClose={() => { setOpen(false); store.set(undefined); }}
         onOpenManager={() => {}} onOpenMarketplace={() => {}}
       /></div>
@@ -57,6 +58,7 @@ function Shell() {
         onOpenDrawer={(sm) => { setSearchMode(sm); setOpen(true); if (!sm) store.set(undefined); }}
         onCloseDrawer={() => { setOpen(false); store.set(undefined); }}
         onDrawerSearch={store.set}
+        onDrawerKey={store.key}
       />
     </ChatProvider>
   );
@@ -84,6 +86,43 @@ describe('slash search filters the command drawer', () => {
     expect(shellRenders).toBe(rendersAfterOpen);
   });
 
+  it('arrows move through the matches, and Enter or Tab takes the marked one', () => {
+    picked.mockClear();
+    render(<Shell />);
+    const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    const drawer = within(screen.getByTestId('drawer'));
+    const marked = () => drawer.queryAllByRole('button').filter((b) => b.getAttribute('aria-current')).map((b) => b.querySelector('span')!.textContent);
+    typeInto(box, '/');
+    typeInto(box, '/a');
+    expect(marked()).toEqual(['alpha']);
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    expect(marked()).toEqual(['abacus']);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(picked).toHaveBeenLastCalledWith('abacus');
+    typeInto(box, '/al');
+    fireEvent.keyDown(box, { key: 'Tab' });
+    expect(picked).toHaveBeenLastCalledWith('alpha');
+  });
+
+  it('leaves Enter to send when no name matches, or the name is typed in full', () => {
+    picked.mockClear();
+    render(<Shell />);
+    const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    const drawer = within(screen.getByTestId('drawer'));
+    typeInto(box, '/');
+    // "description" matches every skill's description and no name.
+    typeInto(box, '/description');
+    expect(drawer.getAllByRole('button').some((b) => b.getAttribute('aria-current'))).toBe(false);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(picked).not.toHaveBeenCalled();
+    expect(box.value).toBe('');
+    typeInto(box, '/');
+    typeInto(box, '/beta');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(picked).not.toHaveBeenCalled();
+    expect(box.value).toBe('');
+  });
+
   it('App wires the drawer filter through the store, not App state', () => {
     // WHY a source check: the real App shell cannot mount in a unit test, and the
     // regression this guards is someone moving the filter back into App's useState.
@@ -91,6 +130,7 @@ describe('slash search filters the command drawer', () => {
     expect(app).toMatch(/useState\(createDrawerFilterStore\)/);
     expect(app).toMatch(/filterStore=\{drawerFilterStore\}/);
     expect(app).toMatch(/onDrawerSearch=\{setDrawerFilter\}/);
+    expect(app).toMatch(/onDrawerKey=\{drawerFilterStore\.key\}/);
     expect(app).not.toMatch(/\[drawerFilter, setDrawerFilter\]\s*=\s*useState/);
   });
 });

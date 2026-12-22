@@ -9,7 +9,7 @@ import { useScrollFade } from '../hooks/useScrollFade';
 import { useDrawerResize } from '../hooks/useDrawerResize';
 import { useEscClose } from '../hooks/use-esc-close';
 import { CARD_LEVEL_1, EmptyState, ErrorState, FilterChip, SectionLabel } from './ui';
-import { useDrawerFilter, type DrawerFilterStore } from '../state/drawer-filter-store';
+import { useDrawerFilter, type DrawerFilterStore, type DrawerKey } from '../state/drawer-filter-store';
 import { ScreenMark } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
@@ -38,6 +38,21 @@ interface Props {
   // Jumps to the marketplace with a specific plugin's detail overlay
   // already open. Wired from the plugin-name badge on each SkillCard.
   onOpenMarketplaceDetail?: (pluginId: string) => void;
+}
+
+const NO_MATCH = 3;
+/** How well what was typed after "/" matches one of an entry's names: 0 the whole name, 1 its start, 2 inside it. */
+function nameRank(query: string, names: string[]): number {
+  const q = query.toLowerCase();
+  return Math.min(NO_MATCH, ...names.map((raw) => {
+    const n = raw.toLowerCase().replace(/^\//, '');
+    return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : NO_MATCH;
+  }));
+}
+/** A skill's shown name, its "/" name (after "plugin:"), and the command its prompt starts with. */
+function skillNames(s: SkillEntry): string[] {
+  const slash = s.prompt?.startsWith('/') ? [s.prompt.split(/\s/)[0]] : [];
+  return [s.displayName, s.id.slice(s.id.lastIndexOf(':') + 1), ...slash];
 }
 
 const categoryChips = ['personal', 'work', 'development', 'admin', 'other'] as const;
@@ -133,6 +148,44 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [drawerCommands, effectiveQuery, isSearching, provider]);
 
+  // Arrows, Enter and Tab typed in the message box work this list (InputBar hands them over through filterStore).
+  // Nothing is marked, and Enter sends, unless a NAME matches; typing arguments (a space) is not choosing either.
+  const [moved, setMoved] = useState<{ query: string; index: number } | null>(null);
+  const choosing = searchMode && isSearching && !/\s/.test(effectiveQuery);
+  const pickable = choosing ? [
+    ...searchFiltered.filter((s) => !skillUnavailableReason(s, provider)).map((s) => ({ id: s.id, pick: () => onSelect(s), rank: nameRank(effectiveQuery, skillNames(s)) })),
+    ...commandSearchFiltered.filter((c) => c.clickable).map((c) => ({ id: `cmd:${c.name}`, pick: () => onSelectCommand(c), rank: nameRank(effectiveQuery, [c.name]) })),
+  ] : [];
+  // A name typed in full is sent as typed, even one this list cannot pick (so Enter never swaps it for a look-alike).
+  const typedInFull = choosing && [...searchFiltered.map((s) => nameRank(effectiveQuery, skillNames(s))),
+    ...commandSearchFiltered.map((c) => nameRank(effectiveQuery, [c.name]))].includes(0);
+  const bestRank = Math.min(...pickable.map((p) => p.rank), NO_MATCH);
+  const chosen = moved && moved.query === effectiveQuery ? moved.index
+    : bestRank === NO_MATCH ? -1 : pickable.findIndex((p) => p.rank === bestRank);
+  const highlightedId = pickable[chosen]?.id;
+
+  const onKeyRef = useRef<(k: DrawerKey) => boolean>(() => false);
+  onKeyRef.current = (k) => {
+    const n = pickable.length;
+    if (n === 0) return false;
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      const index = k === 'ArrowDown' ? (chosen + 1) % n : chosen <= 0 ? n - 1 : chosen - 1;
+      setMoved({ query: effectiveQuery, index });
+      return true;
+    }
+    if (chosen < 0 || (k === 'Enter' && typedInFull && moved?.query !== effectiveQuery)) return false;
+    pickable[chosen].pick();
+    return true;
+  };
+  useEffect(() => {
+    if (!open || !searchMode || !filterStore) return;
+    return filterStore.onKey((k) => onKeyRef.current(k));
+  }, [open, searchMode, filterStore]);
+  useEffect(() => { if (!open) setMoved(null); }, [open]);
+  useEffect(() => {
+    if (highlightedId) scrollRef.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlightedId, scrollRef]);
+
   // Browse mode: apply category chip filter, then split into favorites / others.
   const categoryFiltered = useMemo(() => {
     if (!categoryFilter) return drawerSkills;
@@ -170,9 +223,10 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           type="button"
           onClick={clickable ? () => onSelectCommand(entry) : undefined}
           disabled={!clickable}
+          aria-current={highlightedId === `cmd:${entry.name}` || undefined}
           // Command cards share the grid with SkillCard, so keep the same surface (CARD_LEVEL_1) or the grid splits
           // into two card species.
-          className={`${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          className={`${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${highlightedId === `cmd:${entry.name}` ? 'ring-2 ring-accent ' : ''}${
             clickable
               ? 'card-interactive cursor-pointer'
               : 'opacity-50 cursor-not-allowed'
@@ -217,6 +271,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
         favorite={{ filled: isFav, onToggle: () => { void setFavorite(favId, !isFav).catch((e) => announceFailed('change your favorites', e)); } }}
         pluginBadge={pluginBadge}
         unavailable={skillUnavailableReason(skill, provider)}
+        highlighted={highlightedId === skill.id}
       />
     );
   };
@@ -345,7 +400,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           // WHY: the drawer's bottom `hiddenPx` is below the screen (it slides rather than resizing), so the list is
           // padded by that much to end on screen, and its fade ends at the screen's edge. While a drag reveals more,
           // the fade's strip is dropped so the cards coming into view are not hidden under it until the finger lifts.
-          style={{ paddingBottom: resize.hiddenPx, ['--scroll-mask-under' as string]: `${resize.dragging ? 0 : resize.hiddenPx}px` }}
+          style={{ paddingBottom: resize.hiddenPx, scrollPaddingBottom: resize.hiddenPx, ['--scroll-mask-under' as string]: `${resize.dragging ? 0 : resize.hiddenPx}px` }}
         >
           <div className="pb-4">
           {isSearching ? (
