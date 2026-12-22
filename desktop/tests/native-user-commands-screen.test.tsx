@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The screen half of native-user-commands.test.ts: what a pick or a typed line sends, and what a refusal says.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import React from 'react';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import InputBar from '../src/renderer/components/InputBar';
 import { ChatProvider } from '../src/renderer/state/chat-context';
