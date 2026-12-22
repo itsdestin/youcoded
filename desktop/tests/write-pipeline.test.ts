@@ -1,11 +1,5 @@
-// Pins the generic backup -> atomic-replace -> verify -> automatic-rollback
-// pipeline T13 (docs/archive/specs/2026-09-26-doc-comments-build-design.md
-// §4.3, mirroring §3.3 steps 1/6) factored out for xlsx-comments.ts's own
-// write path (`desktop/src/main/doc-comments/write-pipeline.ts`) — the same
-// contract docx-comments.ts's own `writeDocxMutation` pins inline in
-// docx-comments.test.ts, tested here once at the shared-module level since
-// EVERY xlsx write op (add/reply/resolve/reopen/move) delegates its
-// backup/atomic-write/verify/rollback behaviour to this one function.
+// The shared backup → atomic replace → verify → rollback pipeline (doc-comments/
+// write-pipeline.ts) behind every xlsx comment write.
 import { describe, it, expect, vi } from 'vitest';
 import { readFile, writeFile, mkdtemp, rm, stat, chmod, symlink, lstat } from 'fs/promises';
 import { promises as fsp } from 'fs';
@@ -36,12 +30,8 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-// T11 review (F1/F5, applied here at the shared-module level): the backup no
-// longer lives next to the target file (a sibling `.bak-<timestamp>`, which a
-// project's own git repo or cloud-sync folder would pick up) — it's one
-// ROLLING file at a stable, hashed path under `~/.claude/youcoded-doc-
-// backups/` (`backupPathFor`), kept after a successful write rather than
-// deleted. These tests were rewritten against that location and lifecycle.
+// The backup is one rolling file at a hashed path under ~/.claude/youcoded-doc-backups/
+// (backupPathFor), never beside the target, and is kept after success.
 describe('write-pipeline — verify-after-write with automatic rollback', () => {
   it('a failed verification restores the original bytes exactly, and keeps the backup copy', async () => {
     await withScratchFile('original bytes', async (target) => {
@@ -55,8 +45,8 @@ describe('write-pipeline — verify-after-write with automatic rollback', () => 
       );
       expect(result).toEqual({ ok: false, error: 'verify-failed' });
       expect(await readFile(target)).toEqual(before); // restored byte-for-byte
-      // 2026-09-28: restored by writing the original back beside the target
-      // (a rename from ~/.claude cannot cross drives), so the backup stays.
+      // Restore writes beside the target (a rename from ~/.claude cannot cross drives), so the
+      // backup stays.
       expect(await readFile(backupPath)).toEqual(before);
     });
   });
@@ -119,11 +109,7 @@ describe('write-pipeline — verify-after-write with automatic rollback', () => 
     });
   });
 
-  // F1 (T11 review — blocker): `verify` now also receives the file's ORIGINAL
-  // bytes, so a format-specific check can scope itself to what THIS operation
-  // changed instead of judging the whole file (docx-comments.ts's own
-  // `verifyOoxmlWiring` uses this to ignore a dangling relationship the file
-  // already had before the write).
+  // `verify` gets the ORIGINAL bytes so it can ignore problems that predate the write.
   it('passes the ORIGINAL (pre-write) bytes as verify\'s third argument', async () => {
     await withScratchFile('original bytes', async (target) => {
       const originalOnDisk = await readFile(target);
@@ -157,10 +143,7 @@ describe('write-pipeline — verify-after-write with automatic rollback', () => 
     });
   });
 
-  // F1 (T17 implementation review, major/durability): the tmp file's bytes
-  // are fsynced to disk BEFORE the rename that makes them visible as the
-  // real target — a bare rename says nothing about whether the OS has
-  // actually flushed the bytes the new name points at.
+  // The tmp file is fsynced before the rename.
   describe('F1 — fsync before rename', () => {
     it('opens the tmp file for fsync before renaming it onto the target', async () => {
       await withScratchFile('original bytes', async (target) => {
@@ -191,10 +174,7 @@ describe('write-pipeline — verify-after-write with automatic rollback', () => 
         const before = await readFile(target);
         const backupPath = backupPathFor(target, '.xlsx.bak');
         const originalOpen = fsp.open.bind(fsp);
-        // Inject the fault on the FIRST fs.open call only — the tmp file's
-        // fsync handle — by wrapping the real handle and making its own
-        // `sync()` reject, proving the write path actually calls `sync()`
-        // (not merely `open()`) before it can proceed to rename.
+        // Make the first handle's sync() reject: proves sync(), not just open(), precedes the rename.
         const openSpy = vi.spyOn(fsp, 'open').mockImplementationOnce(async (...args: Parameters<typeof fsp.open>) => {
           const handle = await originalOpen(...args);
           handle.sync = async () => {
@@ -220,12 +200,8 @@ describe('write-pipeline — verify-after-write with automatic rollback', () => 
   });
 });
 
-// T11 follow-up (design §3.3's new step 0, design review round 3 F4): refuse
-// 'file-open-elsewhere' when a real Word/Excel `~$<name>` owner file or a
-// LibreOffice `.~lock.<name>#` lock file sits beside the target — BEFORE
-// step 1 (backup) ever runs. Implemented once, here, so every caller (the
-// renderer's direct IPC mutation, a native tool, and the MCP pending-mutation
-// queue's applier) gets the identical refusal automatically.
+// Step 0: refuse 'file-open-elsewhere' when a Word/Excel `~$<name>` or LibreOffice
+// `.~lock.<name>#` file exists, before any backup, for every caller.
 describe('write-pipeline — step 0: refuses a file open elsewhere before backup', () => {
   it('refuses \'file-open-elsewhere\' when a Word/Excel owner file (~$<name>) sits beside the target, before touching the backup or the target', async () => {
     await withScratchFile('original bytes', async (target) => {

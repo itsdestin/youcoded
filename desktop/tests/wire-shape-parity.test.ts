@@ -1,11 +1,6 @@
-// The desktop wire and the phone wire carry the SAME payload object for a channel (one-core R2).
-//
-// WHY: until R2 preload.ts passed positional arguments (ipcRenderer.invoke(ch, a, b)) while
-// remote-shim.ts sent one object ({ a, b }); the two could never share a handler, and two
-// same-typed positionals could be swapped without the compiler noticing. Preload now sends the
-// object the shim sends. This reads both files as code (not text) and compares, per channel, the
-// object KEYS each side writes, so a key renamed on one side fails here instead of shipping as a
-// handler that quietly reads `undefined`.
+// The desktop wire and the phone wire carry the SAME payload object per channel. Reads
+// preload and the shim as code and compares the object KEYS, so a key renamed on one side
+// fails here instead of a handler reading `undefined`.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,14 +12,8 @@ import { bridgeSource } from './helpers/bridge-source';
 const root = path.join(__dirname, '..');
 const byValue = new Map<string, string>(Object.entries(IPC).map(([k, v]) => [k, v as string]));
 
-// WHY (2026-09-29 one-core R2 review): channels registered through the submodule constant maps
-// (GIT_IPC, PROJECT_IPC, CHATSEARCH_IPC) and file-local string
-// constants (voice-handlers.ts's AUDIO_CHANNEL) used to be recognised on the handler side only, and
-// an unrecognised channel was skipped SILENTLY, so the riskiest shapes could lose their guard with
-// no red. ONE resolver now serves preload, shim and handlers, and a handler that takes an object
-// but whose channel cannot be resolved fails the run (see `unresolved` below). The maps stay the
-// single source of names (they live beside their handlers); nothing is duplicated into the contract.
-/** Constant objects such as GIT_IPC that hold channel names outside the shared contract. */
+// ONE resolver serves preload, shim and handlers (submodule maps and file-local constants
+// too); an object-taking handler whose channel cannot be resolved fails, never skips.
 function localChannelConstants(): Map<string, string> {
   const out = new Map<string, string>();
   const dirs = ['git', 'project', 'chatsearch-index'];
@@ -120,15 +109,9 @@ describe('preload and remote-shim send the same object keys for a channel', () =
 // The other half of the same drift: preload sends { sessionId, text } but the handler destructures
 // { sessionId, message } and gets `message === undefined` with no error anywhere.
 
-// WHY (2026-09-30 one-core R3-7): a family moved into the channel table has no `ipcMain.handle` call left to scan,
-// so the table's own entries are scanned too: `defineChannel({ name: IPC.X, handler: ({ a, b }, ctx) => ... })`
-// reads its keys from the FIRST parameter (an ipcMain handler's first is the event). Without this the scan shrinks to
-// nothing as the last family moves, and the check that a handler reads the keys preload sends would silently stop
-// covering the very channels the table now serves.
-/** Keys a handler reads that the PHONE DOOR sets itself (an entry's `remotePayload`), so preload never sends them.
- *  WHY per channel (2026-10-01 one-core R3-8, R3-7 review): the exemption used to cover these two names for EVERY
- *  channel, so a handler on any other channel that misspelled into `maxBytes` would have passed. Now only the three
- *  entries whose remotePayload sets the key are exempt, and only for that key. */
+// Channel-table entries are scanned too (keys from the handler's FIRST parameter).
+// DOOR_SET_KEYS: keys the phone door sets itself (`remotePayload`), exempt only for the
+// named channel.
 const DOOR_SET_KEYS = new Map<string, Set<string>>([
   ['artifacts:resolve-path', new Set(['trackedOnly'])],
   ['artifacts:get', new Set(['maxBytes'])],
@@ -225,23 +208,14 @@ describe('the desktop handler reads the keys preload sends', () => {
       const missing = [...hk].filter((k) => !sent.has(k));
       if (missing.length) wrong.push(`${ch}: handler reads {${missing.join(',')}} but preload sends {${[...sent].join(',')}}`);
     }
-    // WHY a ratio, not a floor (2026-09-30 one-core R3-6, R3-5 review): each family moved into the channel table
-    // leaves this scan (its handlers are typed against ChannelTypes by the compiler instead), so any fixed floor
-    // had to be lowered by hand every run. What must hold at ANY size is that the scan finds handlers at all
-    // and that nearly every one it finds is a channel preload also sends; a parse that stopped matching either
-    // side drops that share to 0 and fails. (Handlers preload never sends are desktop-internal: window,
-    // dialog and the like, a small minority.)
-    // WHY the table scan carries the floor (2026-09-30 one-core R3-7, R3-6 review): `handlers.size > 0` held only while
-    // some ipcMain handler still took an object; once every family is in the table that scan finds nothing and the
-    // check failed for the wrong reason. The table only ever GROWS, so a floor on ITS entries never needs lowering,
-    // and a parse that stopped matching them (the real failure) still drops it to 0 and fails.
+    // A ratio, since families keep moving out of this scan. The floor is on the table scan,
+    // which only grows.
     expect(table.keys.size, 'the scan found no channel-table handlers that read keys').toBeGreaterThan(100);
     expect(compared / handlers.size).toBeGreaterThanOrEqual(0.8);
     // Not vacuous for the riskiest shapes: each constant-map family (and the voice audio channel,
     // named by a file-local constant) must actually be reaching the comparison.
     const seen = [...handlers.keys()].filter((k) => preload.has(k));
-    // WHY (2026-09-30 one-core R3-7): artifacts, git and project are table entries now (scanned through their entries); the
-    // chatsearch handlers read `p?.key` rather than destructuring, so they have no keys to compare.
+    // artifacts/git/project are table entries; chatsearch handlers read `p?.key`, so no keys.
     for (const prefix of ['artifacts:', 'git:', 'project:', 'voice:audio']) {
       expect(seen.some((k) => k.startsWith(prefix)), `no ${prefix} channel was compared`).toBe(true);
     }

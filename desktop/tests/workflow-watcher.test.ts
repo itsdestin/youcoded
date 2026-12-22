@@ -1,6 +1,6 @@
-// Following a running Claude Code workflow from its own record (main/workflow-watcher.ts). File shapes copied from
-// Claude Code 2.1.340 (rig: test-conpty fake API, 2026-12-09): journal.jsonl lines, agent-<id>.jsonl, and the summary
-// written once the run ends (a stopped run leaves its unfinished helpers with no journal line).
+// Following a running Claude Code workflow from its own record (main/workflow-watcher.ts).
+// File shapes copied from Claude Code 2.1.340: a stopped run leaves unfinished helpers with
+// no journal line.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -133,8 +133,7 @@ describe("reading Claude Code's words", () => {
     ].join('\n');
     expect(latestActionOf(tail)).toEqual({ text: 'All done here.' });
   });
-  // Seen on Claude Code 2.1.340 (2026-12-09): a workflow helper ends with a SubagentHandback call carrying its
-  // answer. The card showed the bare tool name "SubagentHandback" under every finished helper.
+  // A workflow helper ends with a SubagentHandback call carrying its answer (Claude Code 2.1.340).
   it("shows the answer a helper hands back, never the hand-back's name", () => {
     const tail = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message: '\nfinished\n\nNote: extra detail.' } }] } });
     expect(latestActionOf(tail)).toEqual({ text: 'finished' });

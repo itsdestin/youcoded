@@ -86,7 +86,7 @@ describe('useRecorder', () => {
     expect(onAttach).not.toHaveBeenCalled(); expect(onProblem).toHaveBeenCalledWith('save', 'This chat is not open on this computer.');
   });
 
-  // Review 2026-12-13, MUST 1: voice typing and a recording must never hold the microphone together.
+  // Voice typing and a recording must never hold the microphone together.
   it('does not start while voice typing is listening', async () => {
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps(), blocked: true }));
     await act(async () => { await result.current.start(); });
