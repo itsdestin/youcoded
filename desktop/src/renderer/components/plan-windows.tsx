@@ -4,9 +4,9 @@ import React from 'react';
 import { ProgressBar } from './ui';
 
 /** `utilization` null = limit without a number: "Unknown" and no bar (empty would read unused). */
-export interface PlanWindow { utilization: number | null; resets_at: string }
+interface PlanWindow { utilization: number | null; resets_at: string }
 /** A window of another length. */
-export interface OtherPlanWindow extends PlanWindow { minutes: number }
+interface OtherPlanWindow extends PlanWindow { minutes: number }
 export interface PlanUsage {
   five_hour?: PlanWindow | null;
   seven_day?: PlanWindow | null;

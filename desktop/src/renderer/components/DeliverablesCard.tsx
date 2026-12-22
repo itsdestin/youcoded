@@ -35,7 +35,7 @@ export function isSentLinksTool(tool: ToolCallState | undefined): tool is ToolCa
 
 /** The `files` argument, tolerant of the model sending a single string. Tool
  *  inputs are untyped JSON — never trust the shape (see utils/tool-input). */
-export function sentFilePaths(input: Record<string, unknown>): string[] {
+function sentFilePaths(input: Record<string, unknown>): string[] {
   const raw = input.files;
   if (Array.isArray(raw)) return raw.filter((f): f is string => typeof f === 'string' && f.length > 0);
   const single = asString(raw) || asString(input.file) || asString(input.file_path);
@@ -112,7 +112,7 @@ function standInRecord(absPath: string): ArtifactRecord {
   };
 }
 
-export interface SentFileTileProps {
+interface SentFileTileProps {
   path: string;
   sessionId: string;
   status: ToolCallState['status'];
@@ -128,7 +128,7 @@ export interface SentFileTileProps {
   compact?: boolean;
 }
 
-export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-well', compact = false }: SentFileTileProps) {
+function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-well', compact = false }: SentFileTileProps) {
   const open = useOpenFilepath(sessionId);
   // Narrow selectors: redraw only for this session's cwd or file list.
   const cwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
@@ -212,7 +212,7 @@ function LinkGlyph({ className = 'w-3.5 h-3.5' }: { className?: string }) {
 }
 
 /** A tile for a URL: the whole tile opens it in the system browser, only on a user click. */
-export function SentLinkTile({ link, status, error, narrow, compact = false }: {
+function SentLinkTile({ link, status, error, narrow, compact = false }: {
   link: SentLink;
   status: ToolCallState['status'];
   error?: string;

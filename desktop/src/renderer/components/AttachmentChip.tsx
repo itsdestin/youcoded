@@ -62,7 +62,7 @@ function useFileHead(path: string, enabled: boolean): HeadState {
 
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
-function fileNameOf(path: string): string {
+export function fileNameOf(path: string): string {
   return path.replace(/\\/g, '/').split('/').pop() || path;
 }
 

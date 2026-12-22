@@ -93,8 +93,8 @@ export function markAcknowledged(kind: WarningKind): void {
 // "Small" = at most 40B parameters, read from the model id or label; the file size is the
 // fallback for a local model whose name has no count.
 
-export const SMALL_MODEL_MAX_PARAMS_B = 40;
-export const SMALL_MODEL_MAX_LOCAL_BYTES = 30e9;
+const SMALL_MODEL_MAX_PARAMS_B = 40;
+const SMALL_MODEL_MAX_LOCAL_BYTES = 30e9;
 
 // Matches "9b", "32b", not "a3b" or "llama3b". In a MoE name ("30b-a3b") the FIRST count is
 // the total, which is what decides, so the first match is taken.

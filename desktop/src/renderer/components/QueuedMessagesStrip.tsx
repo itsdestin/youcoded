@@ -3,6 +3,7 @@ import { Button } from './ui';
 import { workbenchQueuePreview } from '../workbench-mode';
 import { EditPencilButton } from './EditPencilButton';
 import { Chip } from './ui/Chip';
+import { fileNameOf } from './AttachmentChip';
 import { FileKindIcon } from './project-view/icons';
 import { fileKind } from '../../shared/artifacts/categorization';
 
@@ -61,11 +62,6 @@ interface QueuedMessage {
   attachments?: string[];
   /** The host's sentence about why this message waits or was not sent. */
   notice?: string;
-}
-
-/** Just the file name, either slash style. */
-function fileNameOf(path: string): string {
-  return path.replace(/\\/g, '/').split('/').pop() || path;
 }
 
 /** How many name chips one waiting message shows before the rest fold into "+N more". */

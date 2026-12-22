@@ -104,7 +104,7 @@ export function persistRuntimeDefault(runtime: Runtime): void {
 }
 
 // Memory-fit verdict for a local model: 'too-large' blocks create, 'tight' warns.
-export interface MemVerdict { verdict: 'ok' | 'tight' | 'too-large'; headline: string; detail: string }
+interface MemVerdict { verdict: 'ok' | 'tight' | 'too-large'; headline: string; detail: string }
 
 export interface NativeBinding {
   nativeSupported: boolean;

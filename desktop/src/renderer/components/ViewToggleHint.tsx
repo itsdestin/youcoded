@@ -9,7 +9,7 @@ import { CloseButton } from './ui';
  * view. Anchors to whatever carries `data-view-toggle`, so it follows the toggle across widths and platforms.
  */
 
-export const VIEW_TOGGLE_ANCHOR_ATTR = 'data-view-toggle';
+const VIEW_TOGGLE_ANCHOR_ATTR = 'data-view-toggle';
 
 const GAP_PX = 8;      // toggle to bubble
 const MARGIN_PX = 8;   // minimum from the window edges

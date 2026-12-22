@@ -1,7 +1,7 @@
 import { Button, ProgressBar, AnchorTip, Pill } from './ui';
 import type { PillTone } from './ui/Pill';
 import type { QuantOption, FitEstimate, DownloadProgress } from '../../shared/model-manager-types';
-import { formatGb, formatGbNumber } from '../../shared/format-bytes';
+import { formatGb } from '../../shared/format-bytes';
 import { quantOptionKey } from '../../shared/model-manager-types';
 import { resolveModelBrand } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
@@ -12,10 +12,6 @@ export type QuantWithFit = QuantOption & { fit: FitEstimate };
 // 1000-based so the number matches Hugging Face's.
 export function gb(bytes: number): string {
   return formatGb(bytes);
-}
-
-export function gbNum(bytes: number): string {
-  return formatGbNumber(bytes);
 }
 
 // Status colour goes in the pill tint, not the words.

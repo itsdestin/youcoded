@@ -50,8 +50,6 @@ type Progress =
 
 // Same 1000-based units as Hugging Face and the file manager.
 const mb = (n: number) => formatMbWhole(n);
-const gb = (n: number) => formatGb(n);
-
 // Plain names for the engine builds.
 const BACKEND_WORDS: Record<string, string> = {
   vulkan: 'Vulkan',
@@ -192,7 +190,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
     // deviceName: a name is the chip, null = none found, undefined = not asked yet (so say nothing).
     if (status.deviceName !== undefined) facts.push(status.deviceName ?? 'Processor only');
     if (typeof status.loadedModelsBytes === 'number') {
-      facts.push(status.loadedModelsBytes > 0 ? `${gb(status.loadedModelsBytes)} loaded` : 'nothing loaded');
+      facts.push(status.loadedModelsBytes > 0 ? `${formatGb(status.loadedModelsBytes)} loaded` : 'nothing loaded');
     }
     // Show whichever rate was measured: a fully cached prompt has no reading speed.
     if (status.lastReply) {

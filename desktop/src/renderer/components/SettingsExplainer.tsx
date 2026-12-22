@@ -5,7 +5,7 @@ import { CARD_LEVEL_1, SectionLabel, Tooltip } from './ui';
  */
 
 
-export interface ExplainerBullet {
+interface ExplainerBullet {
   term?: string;
   text: string;
 }

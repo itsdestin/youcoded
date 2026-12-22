@@ -489,7 +489,7 @@ function shortDate(iso: string | undefined): string | null {
 }
 
 /** Words for what OpenRouter last answered about the saved key: a saved key is not a working one. */
-function openRouterKeyWords(health: ProviderHealth | undefined, canSignIn = false): {
+function openRouterKeyWords(health: ProviderHealth | undefined): {
   status: string | null; detail: { text: string; tone?: 'muted' | 'bad' } | null; broken: boolean; unchecked?: boolean;
 } {
   if (!health) return { status: 'Checking…', detail: null, broken: false };
@@ -504,8 +504,6 @@ function openRouterKeyWords(health: ProviderHealth | undefined, canSignIn = fals
       unchecked: true,
     };
   }
-  // The notice's buttons are the fix, so no fix sentence.
-  void canSignIn;
   switch (health.reason) {
     case 'openrouter-key-expired': {
       const day = shortDate(health.expiresAt);
@@ -630,7 +628,7 @@ export function OpenRouterBlock() {
   };
 
   const connected = openrouter?.hasKey === true;
-  const words = openRouterKeyWords(openrouter?.health, signInSupported);
+  const words = openRouterKeyWords(openrouter?.health);
   const waiting = signIn.state === 'waiting';
 
 
@@ -900,7 +898,7 @@ const SEARCH_BACKEND_META: Record<SearchBackendId, { hint: string; url: string }
   exa: { hint: 'Neural search for AI — a key upgrades the keyless free tier.', url: 'https://exa.ai' },
 };
 
-export const WEB_SEARCH_INFO = {
+const WEB_SEARCH_INFO = {
   label: 'About web search',
   body: (
     <>
