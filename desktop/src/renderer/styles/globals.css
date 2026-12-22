@@ -397,7 +397,7 @@
 }
 
 /* Dynamic viewport height. Do NOT shrink the root by --vvp-offset (layout cascade on every sample); bottom elements
-   compensate instead (PITFALLS → Keyboard Animation). */
+   compensate instead. */
 html, body, #root {
   height: 100dvh;
   overflow: hidden;

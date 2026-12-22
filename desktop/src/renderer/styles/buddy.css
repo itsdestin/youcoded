@@ -43,8 +43,6 @@ html[data-mode="buddy-chat"] .buddy-chat-panel {
     /* Solid: the desktop does not show through the chat. */
     var(--panel) !important;
   /* The theme's popup corner, as every popup. */
-  /* WHY the theme's popup corner, not a fixed 18px (guide principle 2: corners come from the
-     theme's shape setting): the same var(--radius-xl) .layer-surface gives every popup. */
   border-radius: var(--radius-xl);
   border: 1px solid color-mix(in srgb, var(--edge) 60%, transparent);
   box-shadow:

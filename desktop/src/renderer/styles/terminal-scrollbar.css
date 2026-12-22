@@ -1,5 +1,5 @@
 /* One terminal scroll bar: ours (globals.css). */
-/* xterm 6 draws its own grey scroll bar, which the rules above do not reach: hide it. */
+/* xterm 6 draws its own grey scroll bar, which globals.css's ::-webkit-scrollbar rules do not reach: hide it. */
 .terminal-overlay-scroll .xterm .xterm-scrollable-element > .scrollbar {
   display: none !important;
 }
