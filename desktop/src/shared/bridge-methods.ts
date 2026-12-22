@@ -354,7 +354,7 @@ export function bridgeMethods(wire: BridgeWire) {
     claudeCode: {
       status: (opts?: { refresh?: boolean }): Promise<ClaudeAccountStatus> => call('claude-code:status', opts),
       // Installs on the computer, for a phone too. A refusal answers {ok:false}, which REJECT_ON_NOT_OK rejects.
-      install: (): Promise<{ success: boolean; error?: string }> => call('claude-code:install'),
+      install: (): Promise<{ success: boolean; error?: string; offline?: boolean }> => call('claude-code:install'),
     },
     network: {
       check: (): Promise<{ online: boolean }> => call('network:check'),
