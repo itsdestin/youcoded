@@ -196,3 +196,33 @@ describe('the channel', () => {
     expect(await run('desktop')).toEqual({ ok: false, error: "There's nothing in this chat to save yet." });
   });
 });
+
+describe('a history that is only partly readable is never saved as whole', () => {
+  const never = { nativeHistory: async () => null, page: async () => ({ events: [], cursor: null, hasMore: false, unresolved: true }) };
+
+  it('refuses when a past chat page could not be read, not just when the reader says no', async () => {
+    let n = 0;
+    const got = await readWholeChat({
+      ...never,
+      past: async () => (n++ === 0
+        ? { ok: true, events: [{ type: 'assistant-text', sessionId: 's', uuid: 'a', timestamp: at(1), data: { text: 'newest' } }], cursor: { path: 'p', offset: 100, sizeAtRead: 200 }, hasMore: true }
+        : { ok: true, events: [], cursor: null, hasMore: false, unresolved: true }),
+    } as ChatExportSources, { sessionId: 's', title: 't', provider: 'claude' });
+    expect(got).toBeNull();
+  });
+
+  // One turn larger than a page's byte limit: the line lying across the page's edge used to be read by neither page.
+  it('keeps every reply of one very large turn', async () => {
+    const lines: unknown[] = [{ type: 'user', uuid: 'u', promptId: 'p', isMeta: false, timestamp: iso(0), message: { role: 'user', content: 'go' } }];
+    const want: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      want.push(`step ${i}`);
+      lines.push({ type: 'assistant', uuid: `a${i}`, timestamp: iso(i), message: { role: 'assistant', content: [{ type: 'text', text: `step ${i} ${'x'.repeat(400_000)}` }] } });
+    }
+    const file = path.join(dir, 'huge.jsonl');
+    fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    const events = await readWholeChat(pagerFor(file, 'claude'), { sessionId: 's', title: 't' });
+    const got = events!.filter((e) => e.type === 'assistant-text').map((e) => (e.data as { text: string }).text.split(' x')[0]);
+    expect(got).toEqual(want);
+  });
+});

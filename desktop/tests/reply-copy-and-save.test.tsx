@@ -144,4 +144,22 @@ describe('Save as document', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toEqual([{ type: 'android:save-text-file', payload: { name: 'My chat.md', text: '# My chat' } }]));
   });
+
+  // The person may take their time choosing a folder: that is not the phone failing to answer.
+  it('a save box left open for minutes is not reported as a failure', async () => {
+    let answer: (() => void) | undefined;
+    (window as any).YouCodedHost = {
+      invoke: (id: string) => { answer = () => (window as any).__youcodedHost.reply(id, JSON.stringify({ saved: true })); },
+    };
+    const { setAndroidHostEventSink, saveTextOnPhone } = await import('../src/renderer/android-local-bridge');
+    setAndroidHostEventSink(() => {});
+    vi.useFakeTimers();
+    try {
+      const saved = saveTextOnPhone('My chat.md', '# My chat');
+      const settled = saved.then(() => 'saved', (e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      answer!();
+      await expect(settled).resolves.toBe('saved');
+    } finally { vi.useRealTimers(); }
+  });
 });

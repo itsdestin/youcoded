@@ -33,12 +33,12 @@ export function hasAndroidHost(): boolean {
 }
 
 /** Rejects in a browser or if unanswered. */
-export function invokeAndroidHost(type: string, payload?: unknown): Promise<any> {
+export function invokeAndroidHost(type: string, payload?: unknown, timeoutMs = HOST_TIMEOUT_MS): Promise<any> {
   const host = hostObject();
   if (!host) return Promise.reject(new Error('This is only available in the Android app.'));
   const id = `host-${Date.now()}-${++hostCounter}`;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, HOST_TIMEOUT_MS);
+    const timer = setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, timeoutMs);
     hostPending.set(id, { resolve, reject, timer });
     try {
       // Android exposes this object to EVERY frame (previews, Pages), so calls carry this run's
@@ -82,7 +82,8 @@ export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';
 
 /** The phone's own "save as" box for a text the page built; false when the person cancels. */
 export async function saveTextOnPhone(name: string, text: string): Promise<boolean> {
-  const r = await invokeAndroidHost('android:save-text-file', { name, text });
+  // Choosing a folder takes as long as the person likes; an hour only stops a lost reply waiting for ever.
+  const r = await invokeAndroidHost('android:save-text-file', { name, text }, 60 * 60_000);
   return r?.saved === true;
 }
 

@@ -27,8 +27,9 @@ async function readAllPages(read: (cursor: PageCursor | null) => Promise<Page | 
     const page: Page | null = await read(cursor);
     if (!page) return null;
     pages.push(page.events);
-    // A cursor that does not move back would loop for ever.
-    if (!page.hasMore || !page.cursor || (cursor && page.cursor.offset >= cursor.offset)) break;
+    if (!page.hasMore) break;
+    // More to read but no way back to it: a cut-off history, not a whole one.
+    if (!page.cursor || (cursor && page.cursor.offset >= cursor.offset)) return null;
     cursor = page.cursor;
     // One page parses at a time; let the app answer clicks and streams in between.
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -54,7 +55,8 @@ export async function readWholeChat(sources: ChatExportSources, req: ChatExportR
   for (const provider of lanes) {
     const found = await readAllPages(async (cursor) => {
       const page = await sources.past({ provider, id: sessionId, ...(cursor ? { before: cursor.offset } : {}), ...(projectSlug ? { projectSlug } : {}) });
-      return page.ok ? page : null;
+      // `unresolved`: the file would not open just now, which this reader reports as an empty last page.
+      return page.ok && !(page as { unresolved?: boolean }).unresolved ? page : null;
     });
     if (found) return found;
   }
