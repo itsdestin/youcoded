@@ -17,6 +17,9 @@ import { analyseLine, initialReplyState, replyEndStep } from './classify';
 import { defaultChainSeeds, hex } from './chain';
 import { initAdapterState, poll, isRewritten, type AdapterOptions, type PollBatch, type PollResult } from './adapter';
 
+// WHY a named budget and not the 30 s default: honest work, a long chain of real disk operations with nothing to wait on (4 s and 10 s with the
+// computer at load 60), but past its old limit inside the full run (2026-12-22), which piles many test workers on top of that. Only a hang should reach it.
+const LONG_SWEEP_BUDGET_MS = 300_000;
 let t: Awaited<ReturnType<typeof tmpRoot>>;
 beforeEach(async () => { t = await tmpRoot('hardening-'); });
 afterEach(async () => { await t.cleanup(); });
@@ -278,7 +281,7 @@ describe('H3: body bytes are checked against the chain', () => {
     expect(fs.readdirSync(path.join(vdir(t.dir), 'replaced-index')).length).toBe(1); // found and repaired
     expect((await s.verify(V(1))).ok).toBe(true);
     await s.close();
-  });
+  }, LONG_SWEEP_BUDGET_MS);
 
   it('scrubStep walks the version with a persisted high-water mark and finds old body damage', async () => {
     const L = rows(400); await build(t.dir, L);
@@ -646,7 +649,7 @@ describe('durability of acknowledged results under power loss (new directories, 
         await s2.close();
       } finally { await r.cleanup(); }
     }
-  }, 120_000);
+  }, LONG_SWEEP_BUDGET_MS);
 });
 
 describe('misc', () => {
