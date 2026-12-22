@@ -51,6 +51,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/workflow', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, newIn: 'after' as const },
   { ...chat('chat#wf-approve', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc' }, newIn: 'after' as const }, // opens by itself (C-7): a click would fold it
   { ...chat('chat#wf-run-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', platform: 'android' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'], newIn: 'after' as const },
+  // The manager as an ordinary chat (manager-chat design round; drawn, nothing behind it works yet).
+  { ...chat('chat#manager', 'view'), session: 'wb-1', params: { seed: 'bubbles-manager-cc' }, newIn: 'after' as const },
   { ...chat('chat#session-messages-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-session-messages-cc' }, open: ['Sent 3 messages to other sessions'], newIn: 'after' as const },
   { ...chat('chat#held-message-titled-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-titled-cc' }, newIn: 'after' as const },
   { ...chat('chat#trust-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-trust-cc', platform: 'android' } },

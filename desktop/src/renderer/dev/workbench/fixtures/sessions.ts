@@ -20,7 +20,8 @@ export function sessions(): SessionInfo[] {
     {
       id: 'wb-1',
       // The page's-assistant mockup (pages-finish step 3) plays a Money conversation here; its name should match it.
-      name: typeof location !== 'undefined' && new URLSearchParams(location.search).get('seed') === 'bubbles-page-money-cc' ? 'October spending' : 'fix chat scroll stick',
+      name: typeof location !== 'undefined' && new URLSearchParams(location.search).get('seed') === 'bubbles-page-money-cc' ? 'October spending'
+        : typeof location !== 'undefined' && new URLSearchParams(location.search).get('seed') === 'bubbles-manager-cc' ? 'Manager' : 'fix chat scroll stick',
       cwd: '/home/destin/youcoded-dev/youcoded',
       permissionMode: 'normal',
       skipPermissions: false,

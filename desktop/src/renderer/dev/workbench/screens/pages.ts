@@ -183,6 +183,9 @@ const PAGES_LIST: readonly ScreenEntry[] = [
   { ...pg('pages/focus/page-kit-pieces#phone-controls', 'view', 'kit', 'narrow'), params: { pagesKit: 'controls' }, viewport: PHONE },
   { ...pg('pages/focus/page-kit-pieces#phone-layout', 'view', 'kit', 'narrow'), params: { pagesKit: 'layout' }, viewport: PHONE },
   // Finance dashboard mockup (design stage, 2026-10-05).
+  // Drawn options for the manager and inbox design round (fixtures/manager-inbox-page.ts): nothing behind them works yet.
+  ...(['light', 'question', 'brief'] as const).map((v) => ({ ...pg(`pages/page/page-inbox#${v}`, 'view', 'manager'), params: { managerInbox: v }, newIn: 'after' as const })),
+  { ...pg('pages/page/page-inbox#with-manager', 'view', 'manager', 'page-chat'), params: { managerInbox: 'beside', pageChat: 'open', seed: 'bubbles-manager-cc' }, newIn: 'after' as const },
   pg('pages/page/page-money', 'view', 'money'),
   // The page's assistant beside Money, floating over the page, open and hidden (pages-finish step 3, round 3),
   // holding a conversation about the page (fixtures/bubbles/page-money-cc.jsonl). Hidden, on a computer, is
