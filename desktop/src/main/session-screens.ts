@@ -41,6 +41,7 @@ export interface SessionScreensDeps {
   onAttention?(sessionId: string, state: 'ok' | 'stuck'): void;
   /** Told when a pop-up starts or stops holding the session's keyboard (the session manager gates its own automated writes on it). */
   onInputBlocked?(sessionId: string, blocked: boolean): void;
+  /** A message could be typed now, or the screen changed and it might: the receiver checks queueInputSafe itself. */
   onQueueInputReady?(sessionId: string): void;
   now?: () => number;
   /** Timers are injectable so a test does not wait seconds. */
@@ -204,7 +205,8 @@ export class SessionScreens {
       if (s.pending > 0) return;
       if (s.tickWhenReady) { s.tickWhenReady = false; this.tick(sessionId); }
       for (const notify of [...(this.queueWaiters.get(sessionId) ?? [])]) notify();
-      if (this.queueInputSafe(sessionId)) this.deps.onQueueInputReady?.(sessionId);
+      // No safety check here: the receiver makes it, and only when a message could move (reading the screen per chunk is not free).
+      this.deps.onQueueInputReady?.(sessionId);
     });
     this.scheduleScan(sessionId, s);
   }

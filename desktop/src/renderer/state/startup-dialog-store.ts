@@ -54,6 +54,12 @@ export function composerDisabled(s: { moved: boolean; started: boolean; terminal
   return s.moved || (!s.started && !s.terminalTouch);
 }
 
+/** What the switched-off box says instead of its usual hint. */
+export function composerDisabledReason(s: { moved: boolean; started: boolean; promptWaiting: boolean }): string {
+  if (s.moved) return 'This chat moved to another device';
+  return !s.started && !s.promptWaiting ? 'Starting…' : 'Waiting for approval...';
+}
+
 /** Listed sessions that have STARTED: a window connecting during startup dialogs must keep
  *  that chat gated. */
 export function startedIds(list: ReadonlyArray<{ id: string; awaitingStart?: boolean }>): string[] {
