@@ -394,6 +394,9 @@ export class RemoteServer {
         cb(false, 403, 'Forbidden origin');
       },
     });
+    // benign: ws re-emits the HTTP server's listen error here; with no listener it is thrown uncaught, before
+    // start()'s own handler runs.
+    this.wss.on('error', () => {});
     this.wss.on('connection', (ws, req) => this.handleConnection(ws, req));
 
     // Dev mode: proxy WebSocket upgrades (non-/ws) to Vite for HMR. Never in local mode, where every path is ours.
