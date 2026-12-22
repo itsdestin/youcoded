@@ -55,6 +55,7 @@ import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
 import { useBuddyShow } from './hooks/useBuddyShow';
+import { useKeptPane } from './components/use-kept-pane';
 import { ScreenMark, useScreenOpen } from './shoot-mode';
 import StartupNotices from './components/StartupNotices';
 import { DevWindowLabel } from './components/DevWindowLabel';
@@ -1997,6 +1998,16 @@ function AppInner() {
     />
   );
 
+  // The game pane, placed by ChatView or (terminal view) TerminalRightSlot, never both, and moved between them without a
+  // remount, so a game survives a chat or view switch. On a phone it is its own full screen.
+  const gamesFull = phoneLayout;
+  const gameElement = gameState.panelOpen ? (
+    <ErrorBoundary name="Game">
+      <GamePanel load connection={gameConnection} chessConnection={chessConnection} incognito={lobby.incognito} onToggleIncognito={lobby.toggleIncognito} />
+    </ErrorBoundary>
+  ) : null;
+  const gamePaneKept = useKeptPane(gamesFull ? null : gameElement);
+  const activeGamePane = gamePaneKept.slot;
   // Still loading first-run check
   if (isFirstRun === null) {
     // Change 24: bg-canvas, not a stock near-black. This paints before the app
@@ -2014,15 +2025,6 @@ function AppInner() {
     );
   }
 
-  // The game pane, placed by ChatView or (terminal view) TerminalRightSlot, never both; the connection lives here, so moving it
-  // is only a remount. On a phone it is its own full screen.
-  const gamesFull = phoneLayout;
-  const gameElement = gameState.panelOpen ? (
-    <ErrorBoundary name="Game">
-      <GamePanel load connection={gameConnection} chessConnection={chessConnection} incognito={lobby.incognito} onToggleIncognito={lobby.toggleIncognito} />
-    </ErrorBoundary>
-  ) : null;
-  const activeGamePane = gamesFull ? null : gameElement;
   // Browser panel when open, else the games pane — one element, placed by ChatView or TerminalRightSlot.
   const sidePaneOpen = browserPaneOpen || gameState.panelOpen;
   const activeSidePane = browserPaneOpen && sessionId ? (
@@ -2043,6 +2045,7 @@ function AppInner() {
           yet, so a remote browser gets "X isn't available via remote access
           yet" instead of a silently empty panel. No-op on desktop. */}
       <RemoteUnsupportedNotice />
+      {gamePaneKept.portal}
       {/* Mount-only: app-wide right-click menu for chat content + the composer
           (copy/paste, Ask about this, file-pill actions). Opens only over
           surfaces it owns; leaves the terminal and other chrome untouched. */}
