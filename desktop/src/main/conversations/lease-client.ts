@@ -47,14 +47,14 @@ export interface LeaseClient {
 
 interface LeaseFileContent { deviceId: string; device: string; expiresAt: number }
 
-/** Parse a lease file, or null when it is missing/malformed/not a lease. */
-function tryParseLease(file: string): LeaseFileContent | null {
+/** A lease file's content, or null when it is malformed or not a lease. */
+function parseLease(text: string): LeaseFileContent | null {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const parsed = JSON.parse(text);
     if (parsed && typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)) {
       return { deviceId: String(parsed.deviceId ?? ''), device: String(parsed.device ?? ''), expiresAt: parsed.expiresAt };
     }
-  } catch { /* missing / malformed */ }
+  } catch { /* benign: a malformed file means no lease */ }
   return null;
 }
 
@@ -68,7 +68,8 @@ export function sweepExpiredLeases(dir: string): number {
   for (const e of entries) {
     if (!e.isFile() || !e.name.endsWith('.json')) continue;
     const file = path.join(dir, e.name);
-    const lease = tryParseLease(file);
+    let lease: LeaseFileContent | null = null;
+    try { lease = parseLease(fs.readFileSync(file, 'utf8')); } catch { /* benign: unreadable is swept like a malformed one */ }
     if (lease && lease.expiresAt > Date.now()) continue; // still live
     try { fs.rmSync(file, { force: true }); removed++; } catch { /* best-effort */ }
   }
@@ -162,13 +163,8 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
   async function readLeaseFile(sessionId: string): Promise<LeaseFileContent | null> {
     const file = leaseFile(sessionId);
     if (!file) return null;
-    try {
-      const parsed = JSON.parse(await fs.promises.readFile(file, 'utf8'));
-      if (parsed && typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)) {
-        return { deviceId: String(parsed.deviceId ?? ''), device: String(parsed.device ?? ''), expiresAt: parsed.expiresAt };
-      }
-      return null;
-    } catch { return null; } // missing / malformed -> treat as no lease
+    try { return parseLease(await fs.promises.readFile(file, 'utf8')); }
+    catch { return null; } // missing -> no lease
   }
 
   // ---- renew timer ----

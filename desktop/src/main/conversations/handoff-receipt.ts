@@ -15,7 +15,7 @@ export interface HandoffReceipt extends TransferContext {
 }
 
 // WHY: these fields later select a synced file, so require bounded, portable path segments.
-const safeId = (value: unknown): value is string =>
+export const safeId = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 100 &&
   /^[A-Za-z0-9._-]+$/.test(value) && validateSyncName(value) === null;
 const uuid = (value: unknown): value is string =>

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import { isConflictCopyName, extractConflictBase } from './store-core';
+import { isConflictCopyName, extractConflictBase, isSafeSegment } from './store-core';
 import {
   NamingRecord, emptyNamingRecord, parseNamingRecord, mergeNamingRecords,
 } from './naming-core';
@@ -55,11 +55,6 @@ export interface NamingStore {
   root: string;
 }
 
-// Same allowlist as conversation-store: these become path segments behind IPC.
-const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
-const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-const isSafeSegment = (s: string) =>
-  SAFE_SEGMENT_RE.test(s) && s !== '.' && s !== '..' && !WINDOWS_RESERVED.test(s);
 
 export function createNamingStore(namesRoot: string): NamingStore {
   const rootResolved = path.resolve(namesRoot);

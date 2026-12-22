@@ -1,6 +1,14 @@
 // Pure record logic for the Conversation Store (no fs/path/os); IO is conversation-store.ts.
 import type { SessionProvider, PortableModelRef } from '../../shared/types';
 import { isPlaceholderModelId } from '../../shared/model-ids';
+
+// SECURITY: provider and record ids become path segments and are reachable from IPC/remote, so
+// allowlist the charset (no separators or NUL) and reject '.' and '..'.
+// Windows maps names like 'con.json' to devices. Keep in sync with sync-spaces/guards.ts.
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+export const isSafeSegment = (s: string) =>
+  SAFE_SEGMENT_RE.test(s) && s !== '.' && s !== '..' && !WINDOWS_RESERVED.test(s);
 // Re-exported for this module's importers; it lives in shared/ because PastSession needs it.
 export type { PortableModelRef };
 

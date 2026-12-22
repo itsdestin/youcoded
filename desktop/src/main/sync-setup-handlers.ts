@@ -84,19 +84,9 @@ export async function checkSyncPrereqs(backend: 'drive' | 'github' | 'icloud'): 
 
     // Check if a Google Drive remote exists in rclone config
     if (result.rcloneInstalled) {
-      const listResult = await safeExec('rclone', ['listremotes']);
-      if (listResult.code === 0) {
-        // Parse remote names and check their types
-        const remotes = listResult.stdout.split('\n').map(r => r.trim().replace(/:$/, '')).filter(Boolean);
-        for (const remote of remotes) {
-          const typeResult = await safeExec('rclone', ['config', 'show', remote]);
-          if (typeResult.code === 0 && typeResult.stdout.includes('type = drive')) {
-            result.gdriveConfigured = true;
-            result.gdriveRemoteName = remote;
-            break;
-          }
-        }
-      }
+      const remote = await checkGdriveRemote();
+      result.gdriveConfigured = remote.configured;
+      result.gdriveRemoteName = remote.remoteName;
     }
   }
 
@@ -188,7 +178,7 @@ export async function installRclone(): Promise<{ success: boolean; error?: strin
 }
 
 /**
- * Whether any rclone "drive" remote exists. Lighter than checkSyncPrereqs.
+ * Whether any rclone "drive" remote exists.
  */
 export async function checkGdriveRemote(): Promise<{
   configured: boolean;

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 import {
+  isSafeSegment,
   ConversationRecord,
   RECORD_SCHEMA_VERSION,
   parseRecord,
@@ -57,13 +58,6 @@ function originalConflictName(name: string): string {
   return h < 0 ? name : name.slice(0, h + 5);
 }
 
-// SECURITY: `provider` and `id` become path segments and are reachable from IPC/remote, so allowlist
-// the charset (no separators or NUL) and reject '.' and '..'.
-const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
-// Windows maps these names to devices ('con.json'). Keep in sync with sync-spaces/guards.ts.
-const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-const isSafeSegment = (s: string) =>
-  SAFE_SEGMENT_RE.test(s) && s !== '.' && s !== '..' && !WINDOWS_RESERVED.test(s);
 
 export function createConversationStore(conversationsRoot: string): ConversationStore {
   const rootResolved = path.resolve(conversationsRoot);

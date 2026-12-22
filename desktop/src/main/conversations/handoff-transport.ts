@@ -1,11 +1,9 @@
 import type { SessionInfo } from '../../shared/types';
 import type { CreateSessionOpts } from '../session-manager';
 import type { createHandoffAttempts } from './handoff-attempt';
-import { validateSyncName } from '../sync-spaces/guards';
+import { safeId } from './handoff-receipt';
 
 type Controller = ReturnType<typeof createHandoffAttempts<SessionInfo, CreateSessionOpts>>;
-const safeId = (v: unknown): v is string =>
-  typeof v === 'string' && v.length > 0 && v.length <= 100 && /^[A-Za-z0-9._-]+$/.test(v) && validateSyncName(v) === null;
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** WHY: both transports pass untrusted payloads through this one boundary. */

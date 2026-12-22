@@ -11,18 +11,10 @@ import { readFolders } from '../saved-folders';
 import { getManagedRoots } from '../sync-spaces/service';
 import { getConversationStore } from './service';
 import { log } from '../logger';
+import { mapLimit } from '../map-limit';
 import { perfMark } from '../perf-marks';
 import { createScanCache } from '../scan-cache';
 import { readState, writeState, defaultStateFile } from './slug-repair-state';
-
-/** `fn` over `items`, at most `limit` at once; results in the items' order. */
-async function mapInOrder<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i]); } };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
-}
 
 export function uuidSet(filePath: string): Set<string> {
   const out = new Set<string>();
@@ -288,7 +280,7 @@ export async function repairRecordsAndSpace(
   // foreign-cwd transcript would get its record's originalPath overwritten with this device's.
   // Reads run 8 at a time but are applied in order: later set() wins, (a) before (b).
   const readCwd = opts.firstCwdOf ?? ((f: string) => firstCwd(f, platform));
-  const firstCwds = (files: string[]) => mapInOrder(files, 8, readCwd);
+  const firstCwds = (files: string[]) => mapLimit(files, 8, readCwd);
   for (const P of knownFolders) {
     const correctDir = path.join(projectsDir, ccProjectSlug(P));
     const files = topLevelJsonl(correctDir);

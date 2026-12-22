@@ -210,7 +210,6 @@
     "importHandoffTranscript": 3
   },
   "main/conversations/lease-client.ts": {
-    "tryParseLease": 1,
     "sweepExpiredLeases": 1,
     "enqueueFileOp": 1,
     "acquire": 1,
