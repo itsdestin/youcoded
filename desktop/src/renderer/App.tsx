@@ -786,16 +786,6 @@ function AppInner() {
   // re-subscribing on every reducer tick.
   const artifactStateRef = useRef(artifactState);
   useEffect(() => { artifactStateRef.current = artifactState; }, [artifactState]);
-  // Latest-value ref so turn-complete handlers see
-  // up-to-date compactionPending state without re-subscribing on every reducer tick.
-  // Tranche 1: fed by a store subscription instead of a [chatStateMap] effect,
-  // so AppInner no longer re-renders per dispatch just to keep this ref current.
-  // The ~12 chatStateMapRef.current reads all over this file are unchanged.
-  const chatStateMapRef = useRef(chatStore.getState());
-  useEffect(() => {
-    chatStateMapRef.current = chatStore.getState();
-    return chatStore.subscribeAll(() => { chatStateMapRef.current = chatStore.getState(); });
-  }, [chatStore]);
 
   // A card deep in the chat asks for its session's terminal view (utils/open-terminal-view.ts — why an event).
   useEffect(() => {
@@ -808,7 +798,7 @@ function AppInner() {
   }, [showTerminalView]);
 
   // Refused sends and their toast (pending cards, then the live screen).
-  const { showBlockedSend, notifyIfPtyBlocked } = useBlockedSend({ chatState: chatStateMapRef,
+  const { showBlockedSend, notifyIfPtyBlocked } = useBlockedSend({
     openTerminal: showTerminalView });
     // WHY no floating notice for a chat not on screen (Destin, wording pass): held back waits in the strip of ITS chat.
 
@@ -824,7 +814,7 @@ function AppInner() {
   const guardedPtySend = useCallback((sid: string, text: string, notice?: 'model-switch'): boolean => {
     // Honest guard (M1): refuse before sending, so callers' `if (!guardedPtySend)`
     // bails actually fire for native/destroyed sessions and skip optimistic writes.
-    if (!canPtySend(registry.find(sid), chatStateMapRef.current.get(sid))) return false;
+    if (!canPtySend(registry.find(sid), chatStore.getState().get(sid))) return false;
     if (notifyIfPtyBlocked(sid)) return false;
     sendClaudeCommand(sid, text, notice);
     return true;
@@ -854,8 +844,8 @@ function AppInner() {
         void runNativeSlashAction(route.action, {
           sessionId: sid,
           dispatch,
-          compactionOperationId: chatStateMapRef.current.get(sid)?.compactionPending?.id, // WHY: capture before awaiting IPC.
-          getSession: (id: string) => chatStateMapRef.current.get(id),
+          compactionOperationId: chatStore.getState().get(sid)?.compactionPending?.id, // WHY: capture before awaiting IPC.
+          getSession: (id: string) => chatStore.getState().get(id),
         });
         return true;
       case 'pty':
@@ -880,7 +870,7 @@ function AppInner() {
   // Cancel / Edit / Send now on a queued message (state/conversation-queue-actions.ts).
   const [queueActions] = useState(() => createConversationQueueActions({
     provider: sid => registry.find(sid)?.provider,
-    composer: () => inputBarRef.current, session: sid => chatStateMapRef.current.get(sid), dispatch, toast: setToast,
+    composer: () => inputBarRef.current, session: sid => chatStore.getState().get(sid), dispatch, toast: setToast,
   }));
 
   // Ends a compaction spinner this screen raised itself (hooks/useCompactionWatchdog.ts); the computer ends the ones it raised.
@@ -1351,7 +1341,7 @@ function AppInner() {
     const transcriptRouteDeps = {
       batcher: transcriptBatcher,
       // Did THIS window just run /compact? (A native automatic compaction needs no flag.)
-      compactionPending: (sid: string) => !!chatStateMapRef.current.get(sid)?.compactionPending,
+      compactionPending: (sid: string) => !!chatStore.getState().get(sid)?.compactionPending,
       // Claude Code's statusline reading: the marker's "after" figure when the event has none.
       fallbackContextTokens: (sid: string) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
     };
@@ -2233,7 +2223,7 @@ function AppInner() {
         const family = side.config?.family.name;
         const snapshot = buildUsageSnapshot({
           sessionId: sid, now: Date.now(), stats: null, contextPercent: agyContextLeft(side),
-          usage: agyGroupFor(statusData.agyUsage, family), subscriptionPlan: 'antigravity', isNative: false, session: chatStateMapRef.current.get(sid),
+          usage: agyGroupFor(statusData.agyUsage, family), subscriptionPlan: 'antigravity', isNative: false, session: chatStore.getState().get(sid),
         });
         void window.claude.providers?.refreshAgyUsage?.().then((newer) => {
           const group = agyGroupFor(newer, family);
@@ -2252,7 +2242,7 @@ function AppInner() {
         usage: (onChatGpt ? statusData.chatgptUsage : statusData.usage) as SubscriptionUsage | null,
         subscriptionPlan: onChatGpt ? 'chatgpt' : 'claude',
         isNative: info?.provider === 'native',
-        session: chatStateMapRef.current.get(sid),
+        session: chatStore.getState().get(sid),
       });
     },
     [statusData],
@@ -2266,7 +2256,7 @@ function AppInner() {
   }, []);
 
   const slashCallbacks = useMemo<DispatcherCallbacks>(() => ({
-    onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
+    onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStore.getState().get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
   // One way to run a slash command from outside the message box (drawer, skill, Settings). True = consumed here.
   const runSlash = (sid: string, raw: string): boolean => runSlashResult(sid, dispatchSlashCommand({
@@ -3114,12 +3104,7 @@ function AppInner() {
   // sessions bypass the Claude Code alias matcher entirely.
   const isPendingTab = String(sessionId).startsWith('pending-handoff:');
   const modelChip = useMemo(() => modelChipFor(currentSession, currentModel), [currentSession, currentModel]);
-  // Native StatusBar chips (Plan C Task 12): the active native session's
-  // most-recent completed-turn usage. MERGE RECONCILIATION — this was originally
-  // a useMemo over `chatStateMap`, but AppInner perf tranche 1 replaced that
-  // reactive value with `chatStateMapRef` (a ref fed by a store subscription), so
-  // the memo no longer compiles and a ref would never re-render the chips. It is
-  // re-expressed here as a cached store selector, mirroring useActiveSessionModel.
+  // Each reading of the chat is its own store selector, so a reply redraws App only when a chip's value moves.
   const nativeStatusUsage = useNativeSessionUsage(isNativeSession ? sessionId : null);
   // Set by a /compact or /clear, which rewrite history without running a turn —
   // so the usage above stays at its PRE-rewrite reading until the next message.
@@ -3233,7 +3218,7 @@ function AppInner() {
     // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
     // would go to it, and the optimistic chip would show a mode never applied.
     // Hook-reported cards keep today's behaviour, so only the screen verdict.
-    const block = sendBlock(chatStateMapRef.current.get(sessionId), sessionId);
+    const block = sendBlock(chatStore.getState().get(sessionId), sessionId);
     if (block?.kind === 'screen') { showBlockedSend(sessionId, block); return; }
     const canAuto = currentModel === 'opus[1m]';
     const cycle: PermissionMode[] = [
@@ -3474,7 +3459,7 @@ function AppInner() {
     for (const tabId of waitingTabs.split('\n')) {
       const s = sessions.find((x) => x.id === tabId);
       if (!s || tabId === sessionId || !initializedSessions.has(tabId)) continue;
-      sendWaitingOffScreen({ tabId, provider: s.provider, session: chatStateMapRef.current.get(tabId), dispatch, toast: (m) => setToast(m), giveBack: (m) => returnWords(tabId, m) });
+      sendWaitingOffScreen({ tabId, provider: s.provider, session: chatStore.getState().get(tabId), dispatch, toast: (m) => setToast(m), giveBack: (m) => returnWords(tabId, m) });
     }
   }, [waitingTabs, sessions, sessionId, initializedSessions, dispatch, returnWords]);
   // A notice belongs to the screen it was raised on: closing the list takes it away (the next open starts clean).
@@ -3605,10 +3590,10 @@ function AppInner() {
   // WHY this block (2026-09-16 audit W21): HeaderBar and StatusBar are memo'd,
   // which only helps if what they are handed is stable — so their handlers are
   // callbacks here and the bar's statusData is a memoised projection
-  // (hooks/useStatusBarProps.ts). onDispatch reads chatStateMapRef at call
+  // (hooks/useStatusBarProps.ts). onDispatch reads the chat store at call
   // time; chat state is never one of its dependencies.
   const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, currentSession?.provider === 'antigravity');
-  const handleStatusDispatch = useStatusBarDispatch({ sessionId, view: currentViewMode, provider: currentSession?.provider, dispatch, chatStateMapRef, runSlashResult, callbacks: slashCallbacks });
+  const handleStatusDispatch = useStatusBarDispatch({ sessionId, view: currentViewMode, provider: currentSession?.provider, dispatch, runSlashResult, callbacks: slashCallbacks });
   // Open settings panel with sync popup auto-opened
   const handleOpenSync = useCallback(() => { setSyncAutoOpen(true); setSettingsOpen(true); }, []);
   // Send first, guarded — a refused send must not leave a stale pending "/sync"

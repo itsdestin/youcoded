@@ -238,14 +238,28 @@ export function useChatState(sessionId: string, options?: UseChatStateOptions): 
 // identity the reducer preserves across text deltas (toolCalls only changes on
 // a tool event), so useSyncExternalStore skips the render unless the value
 // itself moved. Same idiom as useStreamingGate / useSessionAttention.
-export function useSessionToolCalls(sessionId: string): Map<string, ToolCallState> {
-  const store = useStore();
+/** One value of one chat, redrawing only when that value changes. `select` must be stable (declare it outside the
+ *  component) and hand back a primitive or something the store owns: a fresh object each call would loop React.
+ *  `fallback` answers for no chat, or one the store does not hold. Outside a chat tree it is always `fallback`. */
+export function useSessionSelector<T>(sessionId: string | null, select: (s: SessionChatState) => T, fallback: T): T {
+  const store = useContext(ChatStoreContext);
   const subscribe = useCallback(
-    (cb: () => void) => store.subscribeSession(sessionId, cb),
+    (cb: () => void) => (store && sessionId ? store.subscribeSession(sessionId, cb) : () => {}),
     [store, sessionId],
   );
-  const getSnapshot = useCallback(() => store.getSession(sessionId).toolCalls, [store, sessionId]);
+  const getSnapshot = useCallback(() => {
+    const s = sessionId ? store?.getState().get(sessionId) : undefined;
+    return s ? select(s) : fallback;
+  }, [store, sessionId, select, fallback]);
   return useSyncExternalStore(subscribe, getSnapshot);
+}
+
+const toolCallsOf = (s: SessionChatState) => s.toolCalls;
+const isThinkingOf = (s: SessionChatState) => s.isThinking;
+const isEmptyOf = (s: SessionChatState) => s.timeline.length === 0;
+
+export function useSessionToolCalls(sessionId: string): Map<string, ToolCallState> {
+  return useSessionSelector(sessionId, toolCallsOf, EMPTY_SESSION_STATE.toolCalls);
 }
 
 // The tool calls from before the session's last /clear (task-state.ts toolIdsBeforeLastClear), for
@@ -276,25 +290,13 @@ export function useSessionPreClearToolIds(sessionId: string): ReadonlySet<string
 }
 
 export function useSessionIsThinking(sessionId: string): boolean {
-  const store = useStore();
-  const subscribe = useCallback(
-    (cb: () => void) => store.subscribeSession(sessionId, cb),
-    [store, sessionId],
-  );
-  const getSnapshot = useCallback(() => store.getSession(sessionId).isThinking, [store, sessionId]);
-  return useSyncExternalStore(subscribe, getSnapshot);
+  return useSessionSelector(sessionId, isThinkingOf, false);
 }
 
 /** Whether a session has nothing in its timeline yet. A boolean, so its reader re-renders only when that flips, never per word
  *  (the phone's connection strip, components/ConnectionStrip.tsx, reads it from the always-mounted input bar). */
 export function useSessionIsEmpty(sessionId: string): boolean {
-  const store = useStore();
-  const subscribe = useCallback(
-    (cb: () => void) => store.subscribeSession(sessionId, cb),
-    [store, sessionId],
-  );
-  const getSnapshot = useCallback(() => store.getSession(sessionId).timeline.length === 0, [store, sessionId]);
-  return useSyncExternalStore(subscribe, getSnapshot);
+  return useSessionSelector(sessionId, isEmptyOf, true);
 }
 
 export function useChatDispatch(): Dispatch<ChatAction> {

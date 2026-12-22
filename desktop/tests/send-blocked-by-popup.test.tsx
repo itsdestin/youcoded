@@ -139,8 +139,7 @@ describe('held back, shown in the strip', () => {
   const setup = () => {
     (window as any).claude = { capabilities: { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true } };
     (window as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-    const chatState = { current: new Map() };
-    const hook = renderHook(() => useBlockedSend({ openTerminal: vi.fn(), chatState }),
+    const hook = renderHook(() => useBlockedSend({ openTerminal: vi.fn() }),
       { wrapper: ({ children }) => <ChatProvider>{children}</ChatProvider> });
     return { ...hook, announced };
   };
