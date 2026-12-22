@@ -1485,6 +1485,24 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   50% { opacity: 1; }
 }
 
+/* BrailleSpinner: a strip of 30 lines (the ten frames, three times) steps up one line every 80ms, so a frame is a
+   transform, which costs the page nothing. Colours come in four bands of the strip, one change about every 600ms. */
+.braille-spinner { display: inline-block; position: relative; clip-path: inset(0); }
+/* In flow, unseen: gives the box its line and the text baseline it sits on. */
+.braille-spinner::after { content: '⠋'; visibility: hidden; }
+.braille-spinner__strip { position: absolute; inset: 0 0 auto 0; font-weight: inherit; animation: braille-roll 2.4s steps(30) infinite; }
+.braille-spinner[data-still] .braille-spinner__strip { animation: none; }
+.braille-spinner__strip > i { display: block; font-style: normal; white-space: pre; }
+.braille-spinner__strip > i:nth-child(1)::before { content: "⠋\A⠙\A⠹\A⠸\A⠼\A⠴\A⠦\A⠧"; }
+.braille-spinner__strip > i:nth-child(2)::before { content: "⠇\A⠏\A⠋\A⠙\A⠹\A⠸\A⠼"; }
+.braille-spinner__strip > i:nth-child(3)::before { content: "⠴\A⠦\A⠧\A⠇\A⠏\A⠋\A⠙\A⠹"; }
+.braille-spinner__strip > i:nth-child(4)::before { content: "⠸\A⠼\A⠴\A⠦\A⠧\A⠇\A⠏"; }
+.braille-spinner--themed { width: 1em; color: var(--fg-dim, #B0B0B0); }
+.braille-spinner--cycle .braille-spinner__strip > i:nth-child(2) { color: var(--fg-2, #D0D0D0); }
+.braille-spinner--cycle .braille-spinner__strip > i:nth-child(3) { color: var(--accent, #85C1E9); }
+.braille-spinner--cycle .braille-spinner__strip > i:nth-child(4) { color: var(--fg-muted, #A8D8A8); }
+@keyframes braille-roll { to { transform: translateY(-100%); } }
+
 /* Touch: hover-revealed stays visible. */
 @media (pointer: coarse) {
   .group:hover .hover-reveal,
