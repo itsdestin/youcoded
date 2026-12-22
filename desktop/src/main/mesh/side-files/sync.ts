@@ -188,7 +188,7 @@ export class SideFiles {
   }
 
   // ---------------------------------------------------------------- one chat from one device
-  #inTurn<T>(run: () => Promise<T>): Promise<T> { const p = this.#turn.then(run); this.#turn = p.catch(() => undefined); return p; }
+  #inTurn<T>(run: () => Promise<T>): Promise<T> { const p = this.#turn.then(run); this.#turn = p.catch(() => undefined /* benign: the caller of this turn gets the failure; this copy only keeps it from blocking the next */); return p; }
 
   async #pull(chat: string, from: string, p: Pull, seenChat?: SideChat): Promise<SideResult> {
     const old = await this.#note(chat);
