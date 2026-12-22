@@ -8,22 +8,57 @@ import fs from 'fs';
 import path from 'path';
 import { isAppPersonalPath } from '../../sync-spaces/personal-folders';
 import { CarrierGit } from './git-run';
+import { neverSyncRule } from './inbound';
 import type { OlderHistory } from './github-history';
 
 // a fixed identity, and each commit keeps the older one's date: the new id is then a pure function of the older history
 const AUTHOR = { GIT_AUTHOR_NAME: 'YouCoded Mesh', GIT_AUTHOR_EMAIL: 'mesh@youcoded.invalid', GIT_COMMITTER_NAME: 'YouCoded Mesh', GIT_COMMITTER_EMAIL: 'mesh@youcoded.invalid' };
 
-/** The entries of one raw tree object that are the person's: `<mode> <name>\0<20 bytes of id>` repeated. */
-function ownEntries(tree: Buffer): string {
-  const lines: string[] = [];
+interface Entry { mode: string; name: string; oid: string }
+/** The entries of one raw tree object: `<mode> <name>\0<20 bytes of id>` repeated. */
+function entries(tree: Buffer): Entry[] {
+  const found: Entry[] = [];
   for (let i = 0; i < tree.length;) {
     const space = tree.indexOf(0x20, i); const nul = tree.indexOf(0, space);
     const mode = tree.toString('latin1', i, space).padStart(6, '0'); const name = tree.toString('utf8', space + 1, nul);
     const oid = tree.toString('hex', nul + 1, nul + 21); i = nul + 21;
-    if (isAppPersonalPath(name) || (mode !== '040000' && !mode.startsWith('100'))) continue;
-    lines.push(`${mode} ${mode === '040000' ? 'tree' : 'blob'} ${oid}\t${name}\0`);
+    found.push({ mode, name, oid });
   }
-  return lines.join('');
+  return found;
+}
+
+/**
+ * Every root tree of the older history -> the same tree without what never travels: what the app keeps there, and at ANY depth links, nested repositories and files that count as secrets (the older sync had
+ * uploaded some that the Mesh never sends, `.npmrc` say; they would otherwise ride along inside the history).
+ * A folder left with nothing is left out too. Level by level (one call to read and one to write each level), deepest written first.
+ */
+async function ownTrees(tmp: CarrierGit, roots: string[]): Promise<Map<string, string>> {
+  // key: `<folder path>\0<tree id>` (the rules depend on the path, so one tree at two paths is filtered twice)
+  const levels: Array<Array<{ at: string; oid: string; list: Entry[] }>> = [];
+  let wanted = roots.map((oid) => ({ at: '', oid }));
+  while (wanted.length) {
+    const raw = bodies((await tmp.bytes(['cat-file', '--batch'], { input: wanted.map((w) => w.oid).join('\n') + '\n' })).out);
+    const level = wanted.map((w, i) => ({ ...w, list: entries(raw[i]).filter((e) => (e.mode === '040000' || (e.mode.startsWith('100') && !neverSyncRule(w.at + e.name))) && !isAppPersonalPath(w.at + e.name)) }));
+    levels.push(level);
+    const below = new Map<string, { at: string; oid: string }>();
+    for (const t of level) for (const e of t.list) if (e.mode === '040000') below.set(`${t.at}${e.name}/\0${e.oid}`, { at: `${t.at}${e.name}/`, oid: e.oid });
+    wanted = [...below.values()];
+  }
+  const made = new Map<string, string | null>();
+  let top = new Map<string, string>();
+  for (let depth = levels.length - 1; depth >= 0; depth--) {
+    const listings = levels[depth].map((t) => t.list.flatMap((e) => {
+      const oid = e.mode === '040000' ? made.get(`${t.at}${e.name}/\0${e.oid}`) : e.oid;
+      return oid ? [`${e.mode} ${e.mode === '040000' ? 'tree' : 'blob'} ${oid}\t${e.name}\0`] : [];
+    }).join(''));
+    // one call writes every distinct filtered tree (a NUL after each entry, an empty entry between trees)
+    const distinct = [...new Set(listings)];
+    const written = (await tmp.run(['mktree', '-z', '--batch'], { input: distinct.map((l) => `${l}\0`).join('') })).out.split('\n').filter(Boolean);
+    const idOf = new Map(distinct.map((l, i) => [l, written[i]] as const));
+    levels[depth].forEach((t, i) => made.set(`${t.at}\0${t.oid}`, listings[i] === '' && depth > 0 ? null : idOf.get(listings[i])!));
+    if (depth === 0) top = new Map(levels[0].map((t, i) => [t.oid, idOf.get(listings[i])!] as const));
+  }
+  return top;
 }
 
 /** `cat-file --batch` output -> object bodies in the order asked. */
@@ -55,12 +90,7 @@ export async function rewriteOlderPersonalHistory(old: OlderHistory, into: Carri
     const rows = (await tmp.run(['log', '--topo-order', '--reverse', '--format=%H %T %ct %P', old.head, old.fromGitHub, '--'])).out
       .split('\n').filter(Boolean).map((l) => { const [commit, tree, at, ...parents] = l.trim().split(' '); return { commit, tree, at, parents }; });
     const trees = [...new Set(rows.map((r) => r.tree))];
-    const listings = bodies((await tmp.bytes(['cat-file', '--batch'], { input: trees.join('\n') + '\n' })).out).map(ownEntries);
-    // one call writes every distinct filtered tree (a NUL after each entry, an empty entry between trees)
-    const distinct = [...new Set(listings)];
-    const made = (await tmp.run(['mktree', '-z', '--batch'], { input: distinct.map((l) => `${l}\0`).join('') })).out.split('\n').filter(Boolean);
-    const oidOf = new Map(distinct.map((l, i) => [l, made[i]] as const));
-    const treeOf = new Map(trees.map((t, i) => [t, oidOf.get(listings[i])!] as const));
+    const treeOf = await ownTrees(tmp, trees);
     const emptyTree = (await tmp.run(['rev-parse', `${base}^{tree}`])).out.trim();
     const mapped = new Map<string, string>(); const treeAt = new Map<string, string>([[base, emptyTree]]);
     for (const r of rows) {

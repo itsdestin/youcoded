@@ -337,13 +337,13 @@ describe('inbound files are checked before anything is written (G-1 to G-14)', (
     await expect(v.project.pump()).rejects.toThrow(/not a plain folder|link/);
     expect(fs.readdirSync(path.join(path.dirname(v.root), 'outside'))).toEqual([]); void w;
   }, 120_000);
-  it('this device\'s own symlink is reported and nothing is sent (the others would refuse it)', async () => {
+  it('this device\'s own symlink stays behind and the rest is sent (the others would refuse an update that holds one)', async () => {
     const w = await pair();
     fs.symlinkSync('a.txt', path.join(w.devs.get('A')!.root, 'ln'));
     w.write('A', 'extra.txt', 'x\n');
-    const r = await w.devs.get('A')!.project.pump();
-    expect(r.sent).toBe(0);
-    expect(w.devs.get('A')!.events.some((e) => e.type === 'unsafe-outgoing')).toBe(true);
+    expect(await w.quiesce()).not.toBeNull();
+    expect(w.read('B', 'extra.txt')).toBe('x\n'); expect(fs.existsSync(path.join(w.devs.get('B')!.root, 'ln'))).toBe(false);
+    expect((await w.devs.get('A')!.project.status()).leftOut).toEqual([{ path: 'ln', why: 'link' }]);
   }, 120_000);
 });
 

@@ -131,10 +131,10 @@ describe('the private ignore line is never written through a link', () => {
 });
 
 describe('the look at a folder agrees with the real first snapshot about a repository inside the project', () => {
-  it('a folder that is a git repository of its own inside the project is reported as unsafe up front (a link-like entry), like the snapshot would refuse it', async () => {
-    const root = fs.realpathSync(tmp('sv-')); fs.writeFileSync(path.join(root, 'a.txt'), 'a\n');
+  it('a folder that is a git repository of its own inside the project does not stand in the way: the look leaves it out, like the snapshot', async () => {
+    const root = fs.realpathSync(tmp('sv-')); fs.writeFileSync(path.join(root, 'a.txt'), 'a\n'); fs.symlinkSync('a.txt', path.join(root, 'ln'));
     const nested = path.join(root, 'vendor', 'lib'); fs.mkdirSync(nested, { recursive: true }); execFileSync('git', ['init', '-q', nested]); fs.writeFileSync(path.join(nested, 'x.txt'), 'x\n');
     const look = await surveyFolder(root, { workDir: fs.realpathSync(tmp('sv-work-')) });
-    expect(look.cut).toBe(false); expect(look.issues.map((i) => i.code)).toContain('link');
+    expect(look.cut).toBe(false); expect(look.issues).toEqual([]); expect(look.files).toBe(1);
   });
 });

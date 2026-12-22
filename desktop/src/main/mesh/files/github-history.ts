@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { inspectSyncRepo } from '../../sync-spaces/repo-trust';
 import { CarrierGit } from './git-run';
+import { newestSetAside } from './mesh-roots';
 
 /** A project id that says "this came from a GitHub-synced folder": only such a project starts from an older history. */
 export const GITHUB_PROJECT_PREFIX = 'github-';
@@ -47,20 +48,23 @@ export function githubProjectId(old: Pick<OlderHistory, 'url' | 'start'>): strin
 }
 
 /**
- * Remove a set-aside older history ONLY when every commit it can still reach (all refs and reflogs) is in the current history, and the current history
+ * The NEWEST set-aside history is always kept: going back to the older sync needs it (mesh-roots takeBackFromMesh), and that can happen as long as the older sync exists.
+ * Remove an earlier set-aside history ONLY when every commit it can still reach (all refs and reflogs) is in the current history, and the current history
  * is complete. Then it holds nothing the project does not; any doubt (unreadable, untrusted, one commit missing) keeps it.
  * `justSetAside` is the one set aside by this very start: it stays until a later start has found the new history sound.
  */
 export async function removeCoveredOldHistories(root: string, histDir: string, justSetAside?: string): Promise<number> {
   const dir = path.join(root, '.youcoded');
   const olds = (await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no hidden folder */)).filter((n) => /^sync\.old-\d+\.git$/.test(n) && n !== justSetAside);
-  if (olds.length === 0) return 0;
+  const needed = await newestSetAside(root);
+  if (olds.every((n) => n === needed)) return 0;
   const current = new CarrierGit({ gitDir: histDir, cwd: root });
   const complete = await current.run(['rev-list', '--objects', '--quiet', 'refs/heads/main'], { ok: true });
   if (complete.code !== 0) return 0;
   const held = new Set((await current.run(['rev-list', 'refs/heads/main'])).out.split('\n').filter(Boolean));
   let removed = 0;
   for (const name of olds) {
+    if (name === needed) continue;
     const gitDir = path.join(dir, name);
     if (await inspectSyncRepo(gitDir, root)) continue;
     const listed = await new CarrierGit({ gitDir, cwd: root }).run(['rev-list', '--all', '--reflog'], { ok: true });

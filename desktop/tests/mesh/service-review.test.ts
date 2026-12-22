@@ -271,7 +271,9 @@ describe('a set secret is taken only from a verified generation statement', () =
     const setId = Buffer.from(kB.setId as Buffer);
     const evil = randomBytes(32);
     const bundleFor = (removed: Buffer[], label?: number): { stmt: Buffer; sealed: Map<string, Buffer> } => {
-      const st = signStatement(kB.identity, { set: setId, removed, members: [kB.identity.deviceId, kC.identity.deviceId, deviceIdFor(kC.identity.signKey)], secret: evil });
+      // WHY each member ONCE: this list named C twice (deviceIdFor(C's key) IS C's id), so all three frames were refused as badly formed, the
+      // second never "waited", and the count below passed only if a poll caught it at 2 on its way to 3.
+      const st = signStatement(kB.identity, { set: setId, removed, members: [kB.identity.deviceId, kC.identity.deviceId], secret: evil });
       const stmt = encodeStatement(label === undefined ? st : { ...st, label });
       return { stmt, sealed: new Map([[idOf(C), sealSecretTo(kC.identity.agreeKey, setId, st.label, evil, kB.identity.deviceId, kC.identity.deviceId)]]) };
     };
@@ -283,6 +285,7 @@ describe('a set secret is taken only from a verified generation statement', () =
     // 3. a statement for "no removals" (generation 1) by anyone but the set's creator: refused
     await attackerFrame(C, B, GROUP_ROSTER, KIND_REMOVAL, removalBody({ entries: [], ...bundleFor([]) }));
     await until(() => (C.status().rejections.counts['bad-statement'] ?? 0) === 2, 'forged generation 1 refused');
+    expect(C.status().waitingFrames).toBe(1); // statement 2 is held back, not refused and not taken
     await A.sendNote('A to C');
     await C.sendNote('C to A');
     await until(() => C.inbox.some((i) => i.text === 'A to C') && A.inbox.some((i) => i.text === 'C to A'), 'both directions still work');

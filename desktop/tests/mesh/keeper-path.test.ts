@@ -94,6 +94,7 @@ describe('offers waiting their turn', () => {
     for (let i = 0; i < 500; i++) w.deliver(w.passes[0]);
     release();
     await vi.waitFor(() => expect(judged).toBeGreaterThanOrEqual(MAX_QUEUED_OFFERS), { interval: 5 });
+    // settle: what follows is that NOTHING more gets judged, and a dropped offer sends no signal to wait for
     await new Promise((r) => setTimeout(r, 100));
     expect(judged).toBe(MAX_QUEUED_OFFERS);
     // and the queue is free again afterwards

@@ -18,6 +18,7 @@ import { sealEnv } from './envelope';
 
 // WHY 300_000 (measured 2026-11-25): the two loops below take about 2 s and 5 s alone, but over 30 s when the machine runs at load 50
 // on 32 threads (the verify run that failed). Same size as the store's other disk-heavy tests (restructure.test.ts); only a hang reaches it.
+// Also used by the two other disk sweeps in this file that passed their 30 s default inside the full run on 2026-12-22.
 const LOADED_MACHINE_TIMEOUT_MS = 300_000;
 let t: Awaited<ReturnType<typeof tmpRoot>>;
 beforeEach(async () => { t = await tmpRoot('faults-'); });
@@ -93,7 +94,7 @@ describe('side files: any one fault leaves every acknowledged line served', () =
       fs.writeFileSync(ix, original); flipAt(ix, pos);
       const s = await expectWhole(t.dir, L); await s.close();
     }
-  });
+  }, LOADED_MACHINE_TIMEOUT_MS);
   it('meta.json and its copy both damaged: the version reports corrupt and nothing is touched', async () => {
     await build(t.dir, L);
     const before = fs.readFileSync(body0());
@@ -351,7 +352,7 @@ describe('reads on a full disk never fail', () => {
       const holders = [path.join(vdir(root), 'body-0000000000000000.bin'), ...(fs.existsSync(path.join(root, 'aside')) ? fs.readdirSync(path.join(root, 'aside')).map((d) => path.join(root, 'aside', d, 'body-0000000000000000.bin')) : [])];
       expect(holders.some((f) => fs.existsSync(f) && fs.readFileSync(f).includes(L[11])), `bytes kept after allocation ${n}`).toBe(true);
     }
-  });
+  }, LOADED_MACHINE_TIMEOUT_MS);
   it('a quarantine whose note was not written yet (killed right after the aside folder was made) is still reported damaged when read on a full disk, and finished when space returns', async () => {
     const L = rows(20); await build(t.dir, L);
     fs.unlinkSync(path.join(vdir(), 'index.bin')); fs.unlinkSync(path.join(vdir(), 'checkpoint.bin'));   // a version nothing can vouch for: quarantine
