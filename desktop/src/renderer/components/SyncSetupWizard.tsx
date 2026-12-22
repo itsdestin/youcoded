@@ -476,6 +476,7 @@ function PrereqCheckStep({
   const [checking, setChecking] = useState(true);
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [installDetails, setInstallDetails] = useState<string | undefined>();
   const claude = (window as any).claude;
   const bodyRef = useScrollFade<HTMLDivElement>();
 
@@ -504,15 +505,17 @@ function PrereqCheckStep({
   const handleInstall = async () => {
     setInstalling(true);
     setInstallError(null);
+    setInstallDetails(undefined);
     try {
       const result = await claude.sync.setup.installRclone();
       if (result.success) {
         await runCheck();
       } else {
         setInstallError(result.error || 'Installation failed');
+        setInstallDetails(result.details);
       }
-    } catch (e: any) {
-      setInstallError(e.message || 'Installation failed');
+    } catch (e: unknown) {
+      setInstallError(plainMessage(e, 'Installation failed'));
     }
     setInstalling(false);
   };
@@ -569,7 +572,7 @@ function PrereqCheckStep({
         )}
 
         {installError && (
-          <ErrorState mode="recoverable" message={installError} onRetry={() => void handleInstall()}
+          <ErrorState mode="recoverable" message={installError} details={installDetails} onRetry={() => void handleInstall()}
             moreActions={[{ label: 'Install manually', onClick: () => claude.openExternal('https://rclone.org/install/') }]} />
         )}
         </div>

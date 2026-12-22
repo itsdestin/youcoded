@@ -150,46 +150,31 @@ export async function checkSyncPrereqs(backend: 'drive' | 'github' | 'icloud'): 
 /**
  * Install rclone. Refused on a phone.
  */
-export async function installRclone(): Promise<{ success: boolean; error?: string }> {
+export async function installRclone(): Promise<{ success: boolean; error?: string; details?: string }> {
   // Google Drive backup does not exist on a phone; refuse before anything runs.
   if (isRunningOnPhone()) return { success: false, error: "Google Drive backup isn't available on this phone." };
-  let cmd: string;
-  let args: string[];
+  const installer = await import('./prerequisite-installer');
+
+  // Not the distro script (needs sudo, and there is no terminal for its password) or Homebrew (a stock Mac has none).
+  if (process.platform !== 'win32') return installer.installRcloneUserLocal();
 
   // winget can be absent (Server/LTSC/policy): probe first for a clear message.
-  if (process.platform === 'win32') {
-    const { detectWinget } = await import('./prerequisite-installer');
-    const wingetCheck = await detectWinget();
-    if (!wingetCheck.installed) {
-      return { success: false, error: wingetCheck.error };
-    }
+  const wingetCheck = await installer.detectWinget();
+  if (!wingetCheck.installed) {
+    return { success: false, error: wingetCheck.error };
   }
-
-  switch (process.platform) {
-    case 'win32':
-      cmd = 'winget';
-      args = ['install', '--id', 'Rclone.Rclone', '--accept-source-agreements', '--accept-package-agreements'];
-      break;
-    case 'darwin':
-      cmd = 'brew';
-      args = ['install', 'rclone'];
-      break;
-    default: {
-      // Linux: use the official install script
-      cmd = 'bash';
-      args = ['-c', 'curl -fsSL https://rclone.org/install.sh | sudo bash'];
-      break;
-    }
-  }
-
-  const result = await safeExec(cmd, args, { timeout: INSTALL_TIMEOUT });
-  if (result.code !== 0) {
-    return { success: false, error: result.stderr || 'Installation failed' };
-  }
-
-  // Verify it's now available
-  const found = await findBinary('rclone');
-  return found ? { success: true } : { success: false, error: 'Installed but not found in PATH — try restarting the app' };
+  const result = await safeExec(
+    'winget',
+    ['install', '--id', 'Rclone.Rclone', '--accept-source-agreements', '--accept-package-agreements'],
+    { timeout: INSTALL_TIMEOUT },
+  );
+  // winget changes PATH in the registry; this process still has the old one. Looked for even after a failure:
+  // "already installed" is reported as one.
+  installer.refreshPath();
+  if (await findBinary('rclone')) return { success: true };
+  return result.code !== 0
+    ? { success: false, error: "Couldn't install the Google Drive tool.", details: result.stderr || result.stdout }
+    : { success: false, error: 'Installed but not found in PATH — try restarting the app' };
 }
 
 /** A Drive connection that can upload. A sign-in given up part-way leaves the section with no credentials. */
