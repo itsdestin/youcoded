@@ -1997,12 +1997,6 @@ export class HarnessSession extends EventEmitter {
     };
   }
 
-  /** Run one tool call through the EXACT permission sequence (spec §2.1/§2.4):
-   *  validate → doom-loop → guards → decide → (ask) → execute. Permission
-   *  callbacks throw a tagged failure for the driver to finalize the group;
-   *  ordinary tool failures are RESULTS the model can repair from, except a
-   *  user cancel which returns the 'interrupted' sentinel, and a dismissed
-   *  question which returns EndTurnResult — both let the loop unwind. */
   private isApprovedSite(site: string | undefined): boolean {
     return site !== undefined && (this.approvedSites.has(site) || (this.opts.parentApprovedSites?.().has(site) ?? false));
   }
@@ -2022,6 +2016,12 @@ export class HarnessSession extends EventEmitter {
     }
   }
 
+  /** Run one tool call through the EXACT permission sequence (spec §2.1/§2.4):
+   *  validate → doom-loop → guards → decide → (ask) → execute. Permission
+   *  callbacks throw a tagged failure for the driver to finalize the group;
+   *  ordinary tool failures are RESULTS the model can repair from, except a
+   *  user cancel which returns the 'interrupted' sentinel, and a dismissed
+   *  question which returns EndTurnResult — both let the loop unwind. */
   private async runOneTool(call: ToolCall, recentCalls: string[]): Promise<ToolResultPayload | 'interrupted' | EndTurnResult> {
     const tool = this.toolByName.get(call.toolName);
     if (!tool) return { text: `Unknown tool ${call.toolName}. Available: ${[...this.toolByName.keys()].join(', ')}.`, isError: true };
