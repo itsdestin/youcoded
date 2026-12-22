@@ -87,7 +87,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
     let cancelled = false;
     (async () => {
       try {
-        const past = await (window as any).claude.session.browse();
+        const past = await window.claude.session.browse();
         if (cancelled) return;
         setRows(Array.isArray(past) ? past : []);
       } catch {

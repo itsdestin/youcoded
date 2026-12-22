@@ -8,6 +8,7 @@ import {
   normalizeCapabilities, normalizeProtocolVersion,
 } from '../src/shared/capabilities';
 import { readSource } from './helpers/guard-scope';
+import { bootPreload } from './helpers/preload-vm';
 
 const root = path.resolve(__dirname, '..');
 
@@ -57,13 +58,11 @@ describe('a computer older than the session record', () => {
 });
 
 describe('every copy of the values agrees', () => {
-  it('the preload\'s generated copy is the shared one, with the native kill switch as its one runtime part', () => {
-    const preload = readSource(path.join(root, 'src', 'main', 'preload.ts'));
-    expect(preload).toContain(`const PROTOCOL_VERSION = ${PROTOCOL_VERSION};`);
-    for (const [k, v] of Object.entries(DESKTOP_WINDOW_CAPABILITIES)) {
-      expect(preload, `preload copy of ${k}`).toContain(`  ${k}: ${typeof v === 'string' ? `'${v}'` : v},`);
-    }
-    expect(preload).toContain("nativeSessions: process.env.YOUCODED_NATIVE !== '0'");
+  it('a window reads the shared object, with the two kill switches as its only runtime part', () => {
+    const { claude } = bootPreload();
+    expect(claude.protocolVersion).toBe(PROTOCOL_VERSION);
+    expect(claude.capabilities).toEqual(DESKTOP_WINDOW_CAPABILITIES);
   });
+
   // Android clean rebuild (2026-10-14): the phone's backend reports desktop's own values; no Kotlin copy to compare.
 });

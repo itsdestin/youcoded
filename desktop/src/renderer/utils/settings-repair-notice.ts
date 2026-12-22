@@ -21,6 +21,6 @@ export function announceSettingsRepaired(backupPath: string, durationMs = 30_000
   const canShow = !isAndroid() && !isRemoteMode();
   announce(SETTINGS_REPAIR_MESSAGE, { durationMs, untilClosed: true, action: canShow ? {
     label: SHOW_BUTTON,
-    onClick: () => { void (window as any).claude?.shell?.showItemInFolder?.(backupPath); },
+    onClick: () => { void window.claude?.shell?.showItemInFolder?.(backupPath); },
   } : undefined }); // WHY untilClosed (K-7): a file changed behind the person's back; it stays until closed
 }

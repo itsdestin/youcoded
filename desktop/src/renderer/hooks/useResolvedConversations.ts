@@ -32,7 +32,7 @@ export function useResolvedConversations(ids: string[]): ResolvedState {
     setState({ results: [], loading: true, unavailable: false });
     (async () => {
       try {
-        const res = await (window.claude as any).chatsearch.resolve(key.split(' '));
+        const res = await window.claude.chatsearch.resolve(key.split(' '));
         if (cancelled) return;
         setState(res?.ok ? { results: res.results, loading: false, unavailable: false } : { results: [], loading: false, unavailable: true });
       } catch {

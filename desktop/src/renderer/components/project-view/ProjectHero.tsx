@@ -225,7 +225,7 @@ export function ProjectHero({
       // Plain local folder: saved-folders record only — nothing to sync it to.
       // `d` is always a string (descDraft.trim()) — the local-folder handler's
       // trim() has no null guard, so this must never pass null/undefined.
-      await reportOutcome('save the description', (window.claude as any).folders.setDescription(project.path, d), true);
+      await reportOutcome('save the description', window.claude.folders.setDescription(project.path, d), true);
     }
     onRenamed();
   };
@@ -390,7 +390,7 @@ export function ProjectHero({
           <Tooltip text={canOpenInOs ? 'Open in File Explorer' : project.path}>
             <button
               type="button"
-              onClick={canOpenInOs ? () => void Promise.resolve((window.claude as any).shell.openPath(project.path)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the folder', err); }, (e) => announceFailed('open the folder', e)) : undefined}
+              onClick={canOpenInOs ? () => void Promise.resolve(window.claude.shell.openPath(project.path)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the folder', err); }, (e) => announceFailed('open the folder', e)) : undefined}
               disabled={!canOpenInOs}
               className="inline-flex items-center gap-1 min-w-0 text-fg-muted hover:text-fg-2 transition-colors disabled:cursor-default"
             >

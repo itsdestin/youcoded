@@ -481,8 +481,7 @@ export type PageSocketEvent =
   | { socket: string; kind: 'video-answer'; answer: string }
   | { socket: string; kind: 'video-candidate'; candidate: string }
   | { socket: string; kind: 'video-stopped'; why: string };
-/** The channels, written out here because preload cannot import this file
- *  (pinned equal by tests/ipc-channels.test.ts). */
+/** The page socket and video channels (pinned equal to the contract's by tests/ipc-channels.test.ts). */
 export const PAGE_SOCKET_CHANNELS = {
   open: 'pages:socket-open', send: 'pages:socket-send', close: 'pages:socket-close',
   ping: 'pages:socket-ping', event: 'pages:socket-event',

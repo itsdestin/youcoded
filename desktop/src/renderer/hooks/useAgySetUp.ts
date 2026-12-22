@@ -16,7 +16,7 @@ export function useAgySetUp({ fresh = true }: { fresh?: boolean } = {}): boolean
   const [setUp, setSetUp] = useState(false);
   useEffect(() => {
     let live = true;
-    const status = (window as any).claude?.antigravity?.status;
+    const status = window.claude?.antigravity?.status;
     if (typeof status !== 'function') return;
     const read = (refresh: boolean) => Promise.resolve()
       .then(() => status(refresh ? { refresh: true } : undefined))

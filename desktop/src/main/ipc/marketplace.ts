@@ -1,5 +1,5 @@
 // marketplace.ts — the marketplace's packages, file viewer and its signed-in
-// write endpoints (install report, ratings, votes, comments, reports), one body for both doors.
+// write endpoints (install report, votes, comments, item reports), one body for both doors.
 //
 // WHY (2026-09-30 one-core R3-3): the first five were hand-written in ipc-handlers.ts and the last
 // eight in marketplace-api-handlers.ts; a phone had no case for any of them and was told "not
@@ -8,9 +8,9 @@
 // owner), and packages/config/cache describe what is installed on this computer. Widening any of
 // them is the owner's decision, not something a move grants.
 // R6-1 (2026-10-01; Destin, 2026-09-30, answers 1-3): he decided. A phone may now SEE what is installed (get-packages, which
-// is what the "update available" badge compares against) and may rate, vote (plugins and themes) and comment AS THE OWNER
+// is what the "update available" badge compares against) and may vote (plugins and themes) and comment AS THE OWNER
 // (his YouCoded sign-in is spent from the computer, which is what he approved). R6-3 (2026-10-01; Destin's answers
-// that day): install report and report-a-review are open too. Still refused to a phone: the file viewer.
+// that day): the install report is open too. Still refused to a phone: the file viewer.
 // The token, the API client and the skill source come from the account family's bindAccountDeps
 // (built by registerMarketplaceApiHandlers), the provider from bindSkillsDeps.
 import { IPC, type MarketplaceThumbs } from '../../shared/backend-contract';
@@ -54,8 +54,6 @@ export const marketplaceChannels: MainChannelDef[] = [
       void reconcileInstalls(store, installedSkillSource);
     }),
   }),
-  defineChannel({ name: IPC.MARKETPLACE_RATE, kind: 'handle', handler: (input) => wrap(() => getAccountDeps().client.postRating(input)) }),
-  defineChannel({ name: IPC.MARKETPLACE_RATE_DELETE, kind: 'handle', handler: ({ pluginId }) => wrap(() => getAccountDeps().client.deleteRating(pluginId)) }),
   defineChannel({ name: IPC.MARKETPLACE_THUMB, kind: 'handle', handler: (input) => wrap(async () => thumbs(await getAccountDeps().client.setThumb(input))) }),
   // The totals come back WITH the vote: returning only `vote` once produced a lit thumb beside "No votes yet".
   defineChannel({ name: IPC.MARKETPLACE_THUMB_GET, kind: 'handle', handler: ({ plugin_id }) => wrap(async () => thumbs(await getAccountDeps().client.getThumb(plugin_id))) }),
@@ -64,9 +62,6 @@ export const marketplaceChannels: MainChannelDef[] = [
     handler: (input) => wrap(async () => { const r = await getAccountDeps().client.postComment(input); return { id: r.id, hidden: r.hidden }; }),
   }),
   defineChannel({ name: IPC.MARKETPLACE_THEME_LIKE, kind: 'handle', handler: ({ themeId }) => wrap(() => getAccountDeps().client.toggleThemeLike(themeId)) }),
-  // WHY open to a phone (2026-10-01 one-core R6-3; Destin, 2026-10-01: the Report button): the same owner-signed write as rate and comment.
-  defineChannel({ name: IPC.MARKETPLACE_REPORT, kind: 'handle', handler: (input) => wrap(() => getAccountDeps().client.postReport(input)) }),
-  // WHY open to a phone like the review Report above: the same owner-signed write, for the item itself (deck
-  // iphone-app-store Q-5 "with-report").
+  // Open to a phone: the same owner-signed write as a comment.
   defineChannel({ name: IPC.MARKETPLACE_REPORT_ITEM, kind: 'handle', handler: (input) => wrap(() => getAccountDeps().client.postItemReport(input)) }),
 ];

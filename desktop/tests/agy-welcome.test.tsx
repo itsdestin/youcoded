@@ -23,7 +23,7 @@ const online = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('../src/main/network-check', () => ({ checkInternet: online }));
 vi.mock('../src/main/prerequisite-installer', () => ({
   detectNode: vi.fn(), detectGit: vi.fn(), detectClaude: vi.fn(), detectAuth: vi.fn(), installNode: vi.fn(), installGit: vi.fn(), installClaude: vi.fn(),
-  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), submitApiKey: vi.fn(), checkDiskSpace: vi.fn(),
+  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), checkDiskSpace: vi.fn(),
 }));
 
 import { FirstRunManager, setupIsUsable, type AntigravitySignInAuth } from '../src/main/first-run';
@@ -192,7 +192,10 @@ describe('the welcome screen', () => {
     await plans();
     await screen.findByText('Install Antigravity');
     antigravity.status.mockResolvedValue({ state: 'signed-out' });
-    act(() => { window.dispatchEvent(new Event('focus')); });
+    // WHY repeated until heard: the button is drawn a moment before the screen starts listening for the window coming back, and on a busy machine
+    // a single early signal was lost (2026-12-21). It listens only while Antigravity is missing, so the repeats stop by themselves.
+    const before = antigravity.status.mock.calls.length;
+    await waitFor(() => { act(() => { window.dispatchEvent(new Event('focus')); }); expect(antigravity.status.mock.calls.length).toBeGreaterThan(before); });
     expect(await screen.findByText('Log in with Google Antigravity')).toBeTruthy();
   });
   it('is not offered where the app cannot run it', async () => {

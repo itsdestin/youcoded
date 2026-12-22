@@ -14,6 +14,7 @@ import {
 } from '../src/renderer/remote-shim';
 import { REMOTE_UNSUPPORTED_EVENT } from '../src/renderer/remote-unsupported';
 import { TABLE_ERROR_FLAG } from '../src/shared/backend-contract';
+import { bridgeSource } from './helpers/bridge-source';
 
 // WHY each section starts with isolateGlobals(): every section below was its own file, so each
 // began with a clean global object and a fresh module graph. The sections install fakes on
@@ -48,7 +49,7 @@ describe('remote-shim — rejecting failures', () => {
   // every other source-scanning test in this suite does.
   const read = (rel: string) =>
     fs.readFileSync(path.join(__dirname, rel), 'utf8').replace(/\r\n/g, '\n');
-  const shim = read('../src/renderer/remote-shim.ts');
+  const shim = bridgeSource('shim');
   const server = read('../src/main/remote-server.ts');
 
   /** Every channel remote-server can answer `{ ok:false, error }` to: a `case`

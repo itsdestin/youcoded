@@ -99,7 +99,7 @@ export async function createWithAgyNotice(args: SessionCreateArgs, stillWanted: 
  * question is asked here. Accepted = remembered by the computer, so the first chat does not ask again. 'declined' = Cancel; nothing ran.
  */
 export async function installWithAgyNotice(running?: () => void): Promise<AgyInstallResult | 'declined'> {
-  const api = (window as any).claude?.antigravity as { install?: (o?: { noticeAccepted?: boolean }) => Promise<AgyInstallResult> } | undefined;
+  const api = window.claude?.antigravity as { install?: (o?: { noticeAccepted?: boolean }) => Promise<AgyInstallResult> } | undefined;
   if (!api?.install) return { success: false };
   for (;;) {
     if (state.needed && !await ask()) return 'declined';

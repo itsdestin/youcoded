@@ -60,7 +60,7 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
   }, [onScreen]);
   // A read that lands after the next one began is dropped in favour of the newer one.
   useEffect(() => {
-    const read = (window as any).claude?.firstRun?.localDownload;
+    const read = window.claude?.firstRun?.localDownload;
     // WHY a missing channel renders nothing: until the backend exists, no install
     // has a setup download to report, and a strip must never claim one.
     if (typeof read !== 'function') { setPolling(false); return; }
@@ -94,7 +94,7 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
   }, [sessionId, readKey, wake]);
 
   const resume = useCallback(() => {
-    void (window as any).claude?.firstRun?.resumeLocalDownload?.();
+    void window.claude?.firstRun?.resumeLocalDownload?.();
   }, []);
 
   if (!status || status.state === 'done') return null;

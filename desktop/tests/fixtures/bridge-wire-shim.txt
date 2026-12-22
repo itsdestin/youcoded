@@ -1,0 +1,1144 @@
+account.deleteAccount | account:delete "<undefined>" wait 30000 | = | = | reject unsupported
+account.exportData | account:export "<undefined>" wait 30000 | = | = | reject unsupported
+account.poll#0 | account:poll {} wait 30000 | = | = | reject unsupported
+account.poll#1 | account:poll {"deviceCode":"s0"} wait 30000 | = | = | reject unsupported
+account.poll#2 | account:poll {"deviceCode":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+account.refresh | account:refresh "<undefined>" wait 30000 | = | = | reject unsupported
+account.setHandle#0 | account:set-handle {} wait 30000 | = | = | reject unsupported
+account.setHandle#1 | account:set-handle {"handle":"s0"} wait 30000 | = | = | reject unsupported
+account.setHandle#2 | account:set-handle {"handle":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+account.signOut | account:sign-out "<undefined>" wait 30000 | = | = | reject unsupported
+account.signOutAll | account:sign-out-all "<undefined>" wait 30000 | = | = | reject unsupported
+account.signedIn | account:signed-in "<undefined>" wait 30000 | = | = | reject unsupported
+account.start | account:start "<undefined>" wait 30000 | = | = | reject unsupported
+account.updateProfile#0 | account:update-profile {} wait 30000 | = | = | reject unsupported
+account.updateProfile#1 | account:update-profile {"displayName":"s0"} wait 30000 | = | = | reject unsupported
+account.updateProfile#2 | account:update-profile {"displayName":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+account.user | account:user "<undefined>" wait 30000 | = | = | reject unsupported
+analytics.getOptIn | analytics:get-opt-in "<undefined>" wait 30000 | = | = | reject unsupported
+analytics.setOptIn#0 | analytics:set-opt-in {} wait 30000 | = | = | reject unsupported
+analytics.setOptIn#1 | analytics:set-opt-in {"enabled":"s0"} wait 30000 | = | = | reject unsupported
+analytics.setOptIn#2 | analytics:set-opt-in {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+android.getAbout |  | {"version":"","build":""} | {"version":"","build":""} | {"version":"","build":""}
+android.getPairedDevices |  | [] | [] | []
+android.openTailscale |  | {"opened":false} | {"opened":false} | {"opened":false}
+android.removePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
+android.savePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
+android.scanQr |  | null | null | null
+android.tailscaleStatus |  | {"on":null} | {"on":null} | {"on":null}
+antigravity.cancelSignIn | antigravity:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+antigravity.install#0 | antigravity:install "<undefined>" wait 30000 | = | = | reject unsupported
+antigravity.install#1 | antigravity:install "s0" wait 30000 | = | = | reject unsupported
+antigravity.install#2 | antigravity:install {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+antigravity.installPlugin | antigravity:plugin-install "<undefined>" wait 30000 | = | = | reject unsupported
+antigravity.pluginStatus | antigravity:plugin-status "<undefined>" wait 30000 | = | = | reject unsupported
+antigravity.removePlugin | antigravity:plugin-remove "<undefined>" wait 30000 | = | = | reject unsupported
+antigravity.signIn | antigravity:sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+antigravity.signOut | antigravity:sign-out "<undefined>" wait 30000 | = | = | reject unsupported
+antigravity.status#0 | antigravity:status "<undefined>" wait 30000 | = | = | reject unsupported
+antigravity.status#1 | antigravity:status "s0" wait 30000 | = | = | reject unsupported
+antigravity.status#2 | antigravity:status {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+app.restart | app:restart "<undefined>" wait 30000 | = | = | reject unsupported
+appearance.broadcast#0 | appearance:broadcast "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
+appearance.broadcast#1 | appearance:broadcast "s0" | "<undefined>" | "<undefined>" | "<undefined>"
+appearance.broadcast#2 | appearance:broadcast {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | "<undefined>" | "<undefined>" | "<undefined>"
+appearance.favoriteTheme#0 | appearance:favorite-theme {} wait 30000 | = | = | reject unsupported
+appearance.favoriteTheme#1 | appearance:favorite-theme {"slug":"s0","favorited":"s1"} wait 30000 | = | = | reject unsupported
+appearance.favoriteTheme#2 | appearance:favorite-theme {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"favorited":{"raw":true}} wait 30000 | = | = | reject unsupported
+appearance.get | appearance:get "<undefined>" wait 30000 | = | = | reject unsupported
+appearance.getFavoriteThemes | appearance:get-favorite-themes {} wait 30000 | = | reject boom | reject unsupported
+appearance.onSync |  | fn | fn | fn
+appearance.set#0 | appearance:set "<undefined>" wait 30000 | = | = | reject unsupported
+appearance.set#1 | appearance:set "s0" wait 30000 | = | = | reject unsupported
+appearance.set#2 | appearance:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+arcade.leaderboard#0 | arcade:leaderboard {} wait 30000 | = | = | reject unsupported
+arcade.leaderboard#1 | arcade:leaderboard {"game":"s0"} wait 30000 | = | = | reject unsupported
+arcade.leaderboard#2 | arcade:leaderboard {"game":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+arcade.records#0 | arcade:records {} wait 30000 | = | = | reject unsupported
+arcade.records#1 | arcade:records {"game":"s0"} wait 30000 | = | = | reject unsupported
+arcade.records#2 | arcade:records {"game":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+arcade.roomTicket#0 | arcade:room-ticket {} wait 30000 | = | = | reject unsupported
+arcade.roomTicket#1 | arcade:room-ticket {"game":"s0","room":"s1"} wait 30000 | = | = | reject unsupported
+arcade.roomTicket#2 | arcade:room-ticket {"game":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"room":{"raw":true}} wait 30000 | = | = | reject unsupported
+arcade.status | arcade:status "<undefined>" wait 30000 | = | = | reject unsupported
+arcade.submitScore#0 | arcade:submit-score {} wait 30000 | = | = | reject unsupported
+arcade.submitScore#1 | arcade:submit-score {"game":"s0","score":"s1"} wait 30000 | = | = | reject unsupported
+arcade.submitScore#2 | arcade:submit-score {"game":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"score":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.appendVersion#0 | artifacts:append-version {} wait 30000 | = | = | reject unsupported
+artifacts.appendVersion#1 | artifacts:append-version {"projectRoot":"s0","sessionId":"s1","args":"s2"} wait 30000 | = | = | reject unsupported
+artifacts.appendVersion#2 | artifacts:append-version {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"sessionId":{"raw":true},"args":3} wait 30000 | = | = | reject unsupported
+artifacts.checkExistence#0 | artifacts:check-existence {} wait 30000 | = | = | reject unsupported
+artifacts.checkExistence#1 | artifacts:check-existence {"projectRoot":"s0","artifactIds":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.checkExistence#2 | artifacts:check-existence {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactIds":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.deleteProject#0 | artifacts:delete-project {} wait 30000 | = | = | reject unsupported
+artifacts.deleteProject#1 | artifacts:delete-project {"projectId":"s0","deleteSidecar":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.deleteProject#2 | artifacts:delete-project {"projectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"deleteSidecar":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.download#0 | artifacts:download {} wait 30000 | = | = | reject unsupported
+artifacts.download#1 | artifacts:download {"0":"s","1":"1","absolutePath":"s0"} wait 30000 | = | = | reject unsupported
+artifacts.download#2 | artifacts:download {"absolutePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"raw":true} wait 30000 | = | = | reject unsupported
+artifacts.exclude#0 | artifacts:exclude {} wait 30000 | = | = | reject unsupported
+artifacts.exclude#1 | artifacts:exclude {"projectRoot":"s0","canonicalPath":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.exclude#2 | artifacts:exclude {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"canonicalPath":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.get#0 | artifacts:get {} wait 30000 | = | = | reject unsupported
+artifacts.get#1 | artifacts:get {"projectRoot":"s0","artifactId":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.get#2 | artifacts:get {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.importFile#0 | artifacts:import-file {} wait 30000 | = | = | reject unsupported
+artifacts.importFile#1 | artifacts:import-file {"projectRoot":"s0","sourcePath":"s1","destDir":"s2","opts":"s3"} wait 30000 | = | = | reject unsupported
+artifacts.importFile#2 | artifacts:import-file {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"sourcePath":{"raw":true},"destDir":3,"opts":true} wait 30000 | = | = | reject unsupported
+artifacts.includeExternal#0 | artifacts:include-external {} wait 30000 | = | = | reject unsupported
+artifacts.includeExternal#1 | artifacts:include-external {"projectRoot":"s0","absolutePath":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.includeExternal#2 | artifacts:include-external {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"absolutePath":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.listAllFiles#0 | artifacts:list-all-files {} wait 30000 | = | = | reject unsupported
+artifacts.listAllFiles#1 | artifacts:list-all-files {"projectId":"s0","opts":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.listAllFiles#2 | artifacts:list-all-files {"projectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"opts":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.listFolder#0 | artifacts:list-folder {} wait 30000 | = | = | reject unsupported
+artifacts.listFolder#1 | artifacts:list-folder {"projectId":"s0","relDir":"s1","opts":"s2"} wait 30000 | = | = | reject unsupported
+artifacts.listFolder#2 | artifacts:list-folder {"projectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relDir":{"raw":true},"opts":3} wait 30000 | = | = | reject unsupported
+artifacts.listProject#0 | artifacts:list-project {} wait 30000 | = | = | reject unsupported
+artifacts.listProject#1 | artifacts:list-project {"projectId":"s0","opts":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.listProject#2 | artifacts:list-project {"projectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"opts":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.listProjectsIndex#0 | artifacts:list-projects-index {} wait 30000 | = | = | reject unsupported
+artifacts.listProjectsIndex#1 | artifacts:list-projects-index "s0" wait 30000 | = | = | reject unsupported
+artifacts.listProjectsIndex#2 | artifacts:list-projects-index {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+artifacts.listSession#0 | artifacts:list-session {} wait 30000 | = | = | reject unsupported
+artifacts.listSession#1 | artifacts:list-session {"sessionId":"s0","projectRoot":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.listSession#2 | artifacts:list-session {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectRoot":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.onChanged |  | fn | fn | fn
+artifacts.readBinary#0 | artifacts:read-binary {} wait 30000 | = | = | reject unsupported
+artifacts.readBinary#1 | artifacts:read-binary {"absolutePath":"s0"} wait 30000 | = | = | reject unsupported
+artifacts.readBinary#2 | artifacts:read-binary {"absolutePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+artifacts.removeRecord#0 | artifacts:remove-record {} wait 30000 | = | = | reject unsupported
+artifacts.removeRecord#1 | artifacts:remove-record {"projectRoot":"s0","artifactId":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.removeRecord#2 | artifacts:remove-record {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.rename#0 | artifacts:rename {} wait 30000 | = | = | reject unsupported
+artifacts.rename#1 | artifacts:rename {"projectRoot":"s0","artifactId":"s1","newName":"s2"} wait 30000 | = | = | reject unsupported
+artifacts.rename#2 | artifacts:rename {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"newName":3} wait 30000 | = | = | reject unsupported
+artifacts.resolvePath#0 | artifacts:resolve-path {} wait 30000 | = | = | reject unsupported
+artifacts.resolvePath#1 | artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} wait 30000 | = | = | reject unsupported
+artifacts.resolvePath#2 | artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} wait 30000 | = | = | reject unsupported
+artifacts.save#0 | artifacts:save {} wait 30000 | = | = | reject unsupported
+artifacts.save#1 | artifacts:save {"projectRoot":"s0","projectId":"s1","projectName":"s2","artifactId":"s3"} wait 30000 | = | = | reject unsupported
+artifacts.save#2 | artifacts:save {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectId":{"raw":true},"projectName":3,"artifactId":true} wait 30000 | = | = | reject unsupported
+artifacts.searchContent#0 | artifacts:search-content {} wait 30000 | = | = | reject unsupported
+artifacts.searchContent#1 | artifacts:search-content {"projectRoot":"s0","query":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.searchContent#2 | artifacts:search-content {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"query":{"raw":true}} wait 30000 | = | = | reject unsupported
+artifacts.unwatchProject#0 | artifacts:unwatch-project {} wait 30000 | = | = | reject unsupported
+artifacts.unwatchProject#1 | artifacts:unwatch-project {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
+artifacts.unwatchProject#2 | artifacts:unwatch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+artifacts.watchProject#0 | artifacts:watch-project {} wait 30000 | = | = | reject unsupported
+artifacts.watchProject#1 | artifacts:watch-project {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
+artifacts.watchProject#2 | artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+attention.getSummary |  | {"anyNeedsAttention":false,"perSession":{}} | {"anyNeedsAttention":false,"perSession":{}} | {"anyNeedsAttention":false,"perSession":{}}
+attention.presence#0 | attention:presence "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
+attention.presence#1 | attention:presence "s0" | "<undefined>" | "<undefined>" | "<undefined>"
+attention.presence#2 | attention:presence {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | "<undefined>" | "<undefined>" | "<undefined>"
+attention.report |  | "<undefined>" | "<undefined>" | "<undefined>"
+browser.ackFrame |  | "<undefined>" | "<undefined>" | "<undefined>"
+browser.answer#0 | browser:answer {} wait 30000 | = | = | reject unsupported
+browser.answer#1 | browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2"} wait 30000 | = | = | reject unsupported
+browser.answer#2 | browser:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"promptId":{"raw":true},"answer":3} wait 30000 | = | = | reject unsupported
+browser.cancelDownload | browser:cancel-download "<undefined>" wait 30000 | = | = | reject unsupported
+browser.checkMyChrome | browser:check-my-chrome "<undefined>" wait 30000 | = | = | reject unsupported
+browser.clearSignins | browser:clear-signins "<undefined>" wait 30000 | = | = | reject unsupported
+browser.closeSession#0 | browser:close-session {} wait 30000 | = | = | reject unsupported
+browser.closeSession#1 | browser:close-session {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+browser.closeSession#2 | browser:close-session {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+browser.download | browser:download "<undefined>" wait 30000 | = | = | reject unsupported
+browser.info | browser:info "<undefined>" wait 30000 | = | = | reject unsupported
+browser.input |  | "<undefined>" | "<undefined>" | "<undefined>"
+browser.onFrame |  | fn | fn | fn
+browser.onInfoChanged |  | fn | fn | fn
+browser.onState |  | fn | fn | fn
+browser.open#0 | browser:open "<undefined>" wait 30000 | = | = | reject unsupported
+browser.open#1 | browser:open "s0" wait 30000 | = | = | reject unsupported
+browser.open#2 | browser:open {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+browser.openWindowForHandoff#0 | browser:open-window-for-handoff {} wait 30000 | = | = | reject unsupported
+browser.openWindowForHandoff#1 | browser:open-window-for-handoff {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+browser.openWindowForHandoff#2 | browser:open-window-for-handoff {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+browser.removeSite#0 | browser:remove-site {} wait 30000 | = | = | reject unsupported
+browser.removeSite#1 | browser:remove-site {"host":"s0","form":"s1"} wait 30000 | = | = | reject unsupported
+browser.removeSite#2 | browser:remove-site {"host":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"form":{"raw":true}} wait 30000 | = | = | reject unsupported
+browser.selection#0 | browser:selection {} wait 30000 | = | = | reject unsupported
+browser.selection#1 | browser:selection {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+browser.selection#2 | browser:selection {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+browser.setShowWindow#0 | browser:set-show-window {} wait 30000 | = | = | reject unsupported
+browser.setShowWindow#1 | browser:set-show-window {"show":"s0"} wait 30000 | = | = | reject unsupported
+browser.setShowWindow#2 | browser:set-show-window {"show":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+browser.state#0 | browser:state {} wait 30000 | = | = | reject unsupported
+browser.state#1 | browser:state {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+browser.state#2 | browser:state {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+browser.stop | browser:stop "<undefined>" wait 30000 | = | = | reject unsupported
+browser.unwatch#0 | browser:unwatch {} wait 30000 | = | = | reject unsupported
+browser.unwatch#1 | browser:unwatch {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+browser.unwatch#2 | browser:unwatch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+browser.updateSettings#0 | browser:update-settings "<undefined>" wait 30000 | = | = | reject unsupported
+browser.updateSettings#1 | browser:update-settings "s0" wait 30000 | = | = | reject unsupported
+browser.updateSettings#2 | browser:update-settings {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+browser.viewSize |  | "<undefined>" | "<undefined>" | "<undefined>"
+browser.watch#0 | browser:watch {} wait 30000 | = | = | reject unsupported
+browser.watch#1 | browser:watch {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+browser.watch#2 | browser:watch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+buddy.dismiss |  | throw Error | throw Error | throw Error
+buddy.dragEnded |  | "<undefined>" | "<undefined>" | "<undefined>"
+buddy.getStatus |  | throw Error | throw Error | throw Error
+buddy.getViewedSession |  | throw Error | throw Error | throw Error
+buddy.helperStatus |  | {"needed":false,"supported":false,"installed":false} | {"needed":false,"supported":false,"installed":false} | {"needed":false,"supported":false,"installed":false}
+buddy.hide |  | throw Error | throw Error | throw Error
+buddy.installHelper |  | throw Error | throw Error | throw Error
+buddy.mascotHit |  | "<undefined>" | "<undefined>" | "<undefined>"
+buddy.moveMascot |  | "<undefined>" | "<undefined>" | "<undefined>"
+buddy.onAttentionSummary |  | fn | fn | fn
+buddy.onBarState |  | fn | fn | fn
+buddy.onChatSize |  | fn | fn | fn
+buddy.onChatState |  | fn | fn | fn
+buddy.onFocusSession |  | fn | fn | fn
+buddy.onMascotState |  | fn | fn | fn
+buddy.onSeenInBuddy |  | fn | fn | fn
+buddy.onStatusChanged |  | fn | fn | fn
+buddy.openMain |  | throw Error | throw Error | throw Error
+buddy.removeHelper |  | throw Error | throw Error | throw Error
+buddy.setSession |  | throw Error | throw Error | throw Error
+buddy.show |  | throw Error | throw Error | throw Error
+buddy.toggleChat |  | throw Error | throw Error | throw Error
+buddy.toggleChatSize |  | throw Error | throw Error | throw Error
+chatgpt.cancelSignIn | chatgpt:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+chatgpt.signIn | chatgpt:sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+chatgpt.signOut | chatgpt:sign-out "<undefined>" wait 30000 | = | = | reject unsupported
+chatgpt.status | chatgpt:status "<undefined>" wait 30000 | = | = | reject unsupported
+chatsearch.read#0 | chatsearch:read "<undefined>" wait 30000 | = | = | reject unsupported
+chatsearch.read#1 | chatsearch:read "s0" wait 30000 | = | = | reject unsupported
+chatsearch.read#2 | chatsearch:read {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+chatsearch.resolve#0 | chatsearch:resolve {} wait 30000 | = | = | reject unsupported
+chatsearch.resolve#1 | chatsearch:resolve {"shortIds":"s0"} wait 30000 | = | = | reject unsupported
+chatsearch.resolve#2 | chatsearch:resolve {"shortIds":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+claudeCode.cancelSignIn | claude-code:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+claudeCode.install | claude-code:install "<undefined>" wait 30000 | = | reject boom | reject unsupported
+claudeCode.signIn | claude-code:sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+claudeCode.status#0 | claude-code:status "<undefined>" wait 30000 | = | = | reject unsupported
+claudeCode.status#1 | claude-code:status "s0" wait 30000 | = | = | reject unsupported
+claudeCode.status#2 | claude-code:status {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+commands.list | commands:list "<undefined>" wait 30000 | = | reject boom | reject unsupported
+defaults.get | defaults:get "<undefined>" wait 30000 | = | = | reject unsupported
+defaults.set#0 | defaults:set "<undefined>" wait 30000 | = | = | reject unsupported
+defaults.set#1 | defaults:set "s0" wait 30000 | = | = | reject unsupported
+defaults.set#2 | defaults:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+detach.claimPending |  | [] | [] | []
+detach.detachStart |  | "<undefined>" | "<undefined>" | "<undefined>"
+detach.dragAdopt |  | "<undefined>" | "<undefined>" | "<undefined>"
+detach.dragDropped |  | "<undefined>" | "<undefined>" | "<undefined>"
+detach.dragEnded |  | "<undefined>" | "<undefined>" | "<undefined>"
+detach.dragStarted |  | "<undefined>" | "<undefined>" | "<undefined>"
+detach.dropResolve |  | {"targetWindowId":null} | {"targetWindowId":null} | {"targetWindowId":null}
+detach.focusAndSwitch |  | "<undefined>" | "<undefined>" | "<undefined>"
+detach.getDirectory |  | {"leaderWindowId":-1,"windows":[]} | {"leaderWindowId":-1,"windows":[]} | {"leaderWindowId":-1,"windows":[]}
+detach.onCrossWindowCursor |  | fn | fn | fn
+detach.onDirectoryUpdated |  | fn | fn | fn
+detach.onLeaderChanged |  | fn | fn | fn
+detach.onOwnershipAcquired |  | fn | fn | fn
+detach.onOwnershipLost |  | fn | fn | fn
+detach.openDetached |  | "<undefined>" | "<undefined>" | "<undefined>"
+detach.requestTranscriptPage#0 |  | throw TypeError | throw TypeError | throw TypeError
+detach.requestTranscriptPage#1 | transcript:page {"beforeCursor":null} wait 30000 | = | = | reject unsupported
+detach.requestTranscriptPage#2 | transcript:page {"sessionId":"s","beforeCursor":null,"toEnd":true} wait 30000 | = | = | reject unsupported
+dev.clearSetupStatus | dev:setup-clear "<undefined>" wait 30000 | = | = | reject unsupported
+dev.diagnostics | dev:diagnostics "<undefined>" wait 30000 | = | = | reject unsupported
+dev.logTail#0 | dev:log-tail "<undefined>" wait 30000 | = | = | reject unsupported
+dev.logTail#1 | dev:log-tail "s0" wait 30000 | = | = | reject unsupported
+dev.logTail#2 | dev:log-tail {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+dev.openSessionIn#0 | dev:open-session-in "<undefined>" wait 30000 | = | = | reject unsupported
+dev.openSessionIn#1 | dev:open-session-in "s0" wait 30000 | = | = | reject unsupported
+dev.openSessionIn#2 | dev:open-session-in {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+dev.setupStatus | dev:setup-status "<undefined>" wait 30000 | = | = | reject unsupported
+dev.setupWorkspace | dev:setup-workspace "<undefined>" wait 30000 | = | = | reject unsupported
+dev.submitIssue#0 | dev:submit-issue "<undefined>" wait 30000 | = | = | reject unsupported
+dev.submitIssue#1 | dev:submit-issue "s0" wait 30000 | = | = | reject unsupported
+dev.submitIssue#2 | dev:submit-issue {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+dev.summarizeIssue#0 | dev:summarize-issue "<undefined>" wait 30000 | = | = | reject unsupported
+dev.summarizeIssue#1 | dev:summarize-issue "s0" wait 30000 | = | = | reject unsupported
+dev.summarizeIssue#2 | dev:summarize-issue {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+dialog.openFile | dialog:open-file "<undefined>" wait 30000 | = | = | []
+dialog.openFolder | dialog:open-folder "<undefined>" wait 30000 | = | = | null
+dialog.openSound | dialog:open-sound "<undefined>" wait 30000 | = | = | null
+dialog.saveClipboardImage#0 |  | "<undefined>" | "<undefined>" | "<undefined>"
+dialog.saveClipboardImage#12 |  | reject Cannot read properties of undefined (reading 'split') | reject Cannot read properties of undefined (reading 'split') | reject Cannot read properties of undefined (reading 'split')
+docComments.add#0 | docComments:add {} wait 30000 | = | = | reject unsupported
+docComments.add#1 | docComments:add {"path":"s0","selector":"s1","text":"s2","author":"s3"} wait 30000 | = | = | reject unsupported
+docComments.add#2 | docComments:add {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"selector":{"raw":true},"text":3,"author":true} wait 30000 | = | = | reject unsupported
+docComments.delete#0 | docComments:delete {} wait 30000 | = | = | reject unsupported
+docComments.delete#1 | docComments:delete {"path":"s0","id":"s1","projectRoot":"s2"} wait 30000 | = | = | reject unsupported
+docComments.delete#2 | docComments:delete {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":{"raw":true},"projectRoot":3} wait 30000 | = | = | reject unsupported
+docComments.deleteReply#0 | docComments:delete-reply {} wait 30000 | = | = | reject unsupported
+docComments.deleteReply#1 | docComments:delete-reply {"path":"s0","id":"s1","replyId":"s2","projectRoot":"s3"} wait 30000 | = | = | reject unsupported
+docComments.deleteReply#2 | docComments:delete-reply {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":{"raw":true},"replyId":3,"projectRoot":true} wait 30000 | = | = | reject unsupported
+docComments.edit#0 | docComments:edit {} wait 30000 | = | = | reject unsupported
+docComments.edit#1 | docComments:edit {"path":"s0","id":"s1","text":"s2","projectRoot":"s3"} wait 30000 | = | = | reject unsupported
+docComments.edit#2 | docComments:edit {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":{"raw":true},"text":3,"projectRoot":true} wait 30000 | = | = | reject unsupported
+docComments.editReply#0 | docComments:edit-reply {} wait 30000 | = | = | reject unsupported
+docComments.editReply#1 | docComments:edit-reply {"path":"s0","id":"s1","replyId":"s2","text":"s3"} wait 30000 | = | = | reject unsupported
+docComments.editReply#2 | docComments:edit-reply {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":{"raw":true},"replyId":3,"text":true} wait 30000 | = | = | reject unsupported
+docComments.list#0 | docComments:list {} wait 30000 | = | = | reject unsupported
+docComments.list#1 | docComments:list {"path":"s0","projectRoot":"s1"} wait 30000 | = | = | reject unsupported
+docComments.list#2 | docComments:list {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectRoot":{"raw":true}} wait 30000 | = | = | reject unsupported
+docComments.move#0 | docComments:move {} wait 30000 | = | = | reject unsupported
+docComments.move#1 | docComments:move {"path":"s0","id":"s1","newSelector":"s2","projectRoot":"s3"} wait 30000 | = | = | reject unsupported
+docComments.move#2 | docComments:move {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":{"raw":true},"newSelector":3,"projectRoot":true} wait 30000 | = | = | reject unsupported
+docComments.onChanged |  | fn | fn | fn
+docComments.reopen#0 | docComments:reopen {} wait 30000 | = | = | reject unsupported
+docComments.reopen#1 | docComments:reopen {"path":"s0","id":"s1","by":"s2","projectRoot":"s3"} wait 30000 | = | = | reject unsupported
+docComments.reopen#2 | docComments:reopen {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":{"raw":true},"by":3,"projectRoot":true} wait 30000 | = | = | reject unsupported
+docComments.reply#0 | docComments:reply {} wait 30000 | = | = | reject unsupported
+docComments.reply#1 | docComments:reply {"path":"s0","id":"s1","text":"s2","author":"s3"} wait 30000 | = | = | reject unsupported
+docComments.reply#2 | docComments:reply {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":{"raw":true},"text":3,"author":true} wait 30000 | = | = | reject unsupported
+docComments.resolve#0 | docComments:resolve {} wait 30000 | = | = | reject unsupported
+docComments.resolve#1 | docComments:resolve {"path":"s0","id":"s1","by":"s2","projectRoot":"s3"} wait 30000 | = | = | reject unsupported
+docComments.resolve#2 | docComments:resolve {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"id":{"raw":true},"by":3,"projectRoot":true} wait 30000 | = | = | reject unsupported
+docComments.unwatch#0 | docComments:unwatch {} wait 30000 | = | reject boom | reject unsupported
+docComments.unwatch#1 | docComments:unwatch {"path":"s0","projectRoot":"s1"} wait 30000 | = | reject boom | reject unsupported
+docComments.unwatch#2 | docComments:unwatch {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectRoot":{"raw":true}} wait 30000 | = | reject boom | reject unsupported
+docComments.watch#0 | docComments:watch {} wait 30000 | = | reject boom | reject unsupported
+docComments.watch#1 | docComments:watch {"path":"s0","projectRoot":"s1"} wait 30000 | = | reject boom | reject unsupported
+docComments.watch#2 | docComments:watch {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectRoot":{"raw":true}} wait 30000 | = | reject boom | reject unsupported
+engine.install | engine:install "<undefined>" wait 30000 | = | = | reject unsupported
+engine.models | engine:models "<undefined>" wait 30000 | = | = | reject unsupported
+engine.onInstallProgress |  | fn | fn | fn
+engine.onStatusChanged |  | fn | fn | fn
+engine.prereqs#0 | engine:prereqs {} wait 30000 | = | reject boom | reject unsupported
+engine.prereqs#1 | engine:prereqs {"backend":"s0"} wait 30000 | = | reject boom | reject unsupported
+engine.prereqs#2 | engine:prereqs {"backend":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+engine.restart | engine:restart "<undefined>" wait 30000 | = | = | reject unsupported
+engine.runInTerminal#0 | engine:run-in-terminal {} wait 30000 | = | reject boom | reject unsupported
+engine.runInTerminal#1 | engine:run-in-terminal {"command":"s0"} wait 30000 | = | reject boom | reject unsupported
+engine.runInTerminal#2 | engine:run-in-terminal {"command":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+engine.setConfig#0 | engine:set-config "<undefined>" wait 30000 | = | reject boom | reject unsupported
+engine.setConfig#1 | engine:set-config "s0" wait 30000 | = | reject boom | reject unsupported
+engine.setConfig#2 | engine:set-config {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | reject boom | reject unsupported
+engine.setContext#0 | engine:set-context {} wait 30000 | = | = | reject unsupported
+engine.setContext#1 | engine:set-context {"contextSize":"s0"} wait 30000 | = | = | reject unsupported
+engine.setContext#2 | engine:set-context {"contextSize":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+engine.status | engine:status "<undefined>" wait 30000 | = | = | reject unsupported
+firstRun.cancelAuth |  | "<undefined>" | "<undefined>" | "<undefined>"
+firstRun.connectLocalApp |  | {"ok":false,"message":"Setup runs on the computer itself."} | {"ok":false,"message":"Setup runs on the computer itself."} | {"ok":false,"message":"Setup runs on the computer itself."}
+firstRun.getState |  | {"currentStep":"COMPLETE"} | {"currentStep":"COMPLETE"} | {"currentStep":"COMPLETE"}
+firstRun.localDownload |  | null | null | null
+firstRun.localSetup |  | null | null | null
+firstRun.onStateChanged |  | fn | fn | fn
+firstRun.resumeLocalDownload |  | "<undefined>" | "<undefined>" | "<undefined>"
+firstRun.retry |  | "<undefined>" | "<undefined>" | "<undefined>"
+firstRun.skip |  | "<undefined>" | "<undefined>" | "<undefined>"
+firstRun.startAuth |  | "<undefined>" | "<undefined>" | "<undefined>"
+firstRun.submitApiKey |  | "<undefined>" | "<undefined>" | "<undefined>"
+folders.add#0 | folders:add {} wait 30000 | = | = | reject unsupported
+folders.add#1 | folders:add {"folderPath":"s0","nickname":"s1"} wait 30000 | = | = | reject unsupported
+folders.add#2 | folders:add {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"nickname":{"raw":true}} wait 30000 | = | = | reject unsupported
+folders.list | folders:list "<undefined>" wait 30000 | = | = | reject unsupported
+folders.remove#0 | folders:remove {} wait 30000 | = | = | reject unsupported
+folders.remove#1 | folders:remove {"folderPath":"s0"} wait 30000 | = | = | reject unsupported
+folders.remove#2 | folders:remove {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+folders.rename#0 | folders:rename {} wait 30000 | = | = | reject unsupported
+folders.rename#1 | folders:rename {"folderPath":"s0","nickname":"s1"} wait 30000 | = | = | reject unsupported
+folders.rename#2 | folders:rename {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"nickname":{"raw":true}} wait 30000 | = | = | reject unsupported
+folders.setDescription#0 | folders:set-description {} wait 30000 | = | = | reject unsupported
+folders.setDescription#1 | folders:set-description {"folderPath":"s0","description":"s1"} wait 30000 | = | = | reject unsupported
+folders.setDescription#2 | folders:set-description {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} wait 30000 | = | = | reject unsupported
+fs.readHead#0 | fs:read-head {} wait 30000 | = | = | reject unsupported
+fs.readHead#1 | fs:read-head {"filePath":"s0","maxBytes":"s1"} wait 30000 | = | = | reject unsupported
+fs.readHead#2 | fs:read-head {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"maxBytes":{"raw":true}} wait 30000 | = | = | reject unsupported
+getFavorites | favorites:get "<undefined>" wait 30000 | = | = | reject unsupported
+getIncognito | game:getIncognito "<undefined>" wait 30000 | = | = | reject unsupported
+getPlatform | platform:get "<undefined>" wait 30000 | "linux" | "linux" | reject unsupported
+git.commit#0 | git:commit {} wait 30000 | = | = | reject unsupported
+git.commit#1 | git:commit {"projectRoot":"s0","message":"s1","relPath":"s2"} wait 30000 | = | = | reject unsupported
+git.commit#2 | git:commit {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"message":{"raw":true},"relPath":3} wait 30000 | = | = | reject unsupported
+git.commitFileDiff#0 | git:commit-file-diff {} wait 30000 | = | = | reject unsupported
+git.commitFileDiff#1 | git:commit-file-diff {"projectRoot":"s0","sha":"s1","relPath":"s2","prevPath":"s3"} wait 30000 | = | = | reject unsupported
+git.commitFileDiff#2 | git:commit-file-diff {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"sha":{"raw":true},"relPath":3,"prevPath":true} wait 30000 | = | = | reject unsupported
+git.discard#0 | git:discard {} wait 30000 | = | = | reject unsupported
+git.discard#1 | git:discard {"projectRoot":"s0","relPath":"s1"} wait 30000 | = | = | reject unsupported
+git.discard#2 | git:discard {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relPath":{"raw":true}} wait 30000 | = | = | reject unsupported
+git.fileReview#0 | git:file-review {} wait 30000 | = | = | reject unsupported
+git.fileReview#1 | git:file-review {"0":"s","1":"2","projectRoot":"s0","relPath":"s1"} wait 30000 | = | = | reject unsupported
+git.fileReview#2 | git:file-review {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relPath":{"raw":true}} wait 30000 | = | = | reject unsupported
+git.fileStatus#0 | git:file-status {} wait 30000 | = | = | reject unsupported
+git.fileStatus#1 | git:file-status {"projectRoot":"s0","relPath":"s1"} wait 30000 | = | = | reject unsupported
+git.fileStatus#2 | git:file-status {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relPath":{"raw":true}} wait 30000 | = | = | reject unsupported
+git.onChanged |  | fn | fn | fn
+git.stage#0 | git:stage {} wait 30000 | = | = | reject unsupported
+git.stage#1 | git:stage {"projectRoot":"s0","relPath":"s1"} wait 30000 | = | = | reject unsupported
+git.stage#2 | git:stage {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relPath":{"raw":true}} wait 30000 | = | = | reject unsupported
+git.unstage#0 | git:unstage {} wait 30000 | = | = | reject unsupported
+git.unstage#1 | git:unstage {"projectRoot":"s0","relPath":"s1"} wait 30000 | = | = | reject unsupported
+git.unstage#2 | git:unstage {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"relPath":{"raw":true}} wait 30000 | = | = | reject unsupported
+git.unwatch#0 | git:unwatch {} wait 30000 | = | = | reject unsupported
+git.unwatch#1 | git:unwatch {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
+git.unwatch#2 | git:unwatch {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+git.watch#0 | git:watch {} wait 30000 | = | = | reject unsupported
+git.watch#1 | git:watch {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
+git.watch#2 | git:watch {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+github.connectCancel | github:connect-cancel "<undefined>" wait 30000 | = | = | reject unsupported
+github.connectStart | github:connect-start "<undefined>" wait 30000 | = | = | reject unsupported
+github.disconnect | github:disconnect "<undefined>" wait 30000 | = | = | reject unsupported
+github.installGh | github:install-gh "<undefined>" wait 30000 | = | = | reject unsupported
+github.onConnectDone |  | fn | fn | fn
+github.status | github:status "<undefined>" wait 30000 | = | = | reject unsupported
+integrations.configure#0 | integrations:configure {} wait 30000 | = | = | reject unsupported
+integrations.configure#1 | integrations:configure {"slug":"s0","settings":"s1"} wait 30000 | = | = | reject unsupported
+integrations.configure#2 | integrations:configure {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"settings":{"raw":true}} wait 30000 | = | = | reject unsupported
+integrations.connect#0 | integrations:connect {} wait 30000 | = | = | reject unsupported
+integrations.connect#1 | integrations:connect {"slug":"s0"} wait 30000 | = | = | reject unsupported
+integrations.connect#2 | integrations:connect {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+integrations.install#0 | integrations:install {} wait 30000 | = | = | reject unsupported
+integrations.install#1 | integrations:install {"slug":"s0"} wait 30000 | = | = | reject unsupported
+integrations.install#2 | integrations:install {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+integrations.list | integrations:list "<undefined>" wait 30000 | = | = | reject unsupported
+integrations.status#0 | integrations:status {} wait 30000 | = | = | reject unsupported
+integrations.status#1 | integrations:status {"slug":"s0"} wait 30000 | = | = | reject unsupported
+integrations.status#2 | integrations:status {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+integrations.uninstall#0 | integrations:uninstall {} wait 30000 | = | = | reject unsupported
+integrations.uninstall#1 | integrations:uninstall {"slug":"s0"} wait 30000 | = | = | reject unsupported
+integrations.uninstall#2 | integrations:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+marketplace.getPackages | marketplace:get-packages "<undefined>" wait 30000 | = | = | reject unsupported
+marketplace.readComponent#0 | marketplace:read-component "<undefined>" wait 30000 | = | = | reject unsupported
+marketplace.readComponent#1 | marketplace:read-component "s0" wait 30000 | = | = | reject unsupported
+marketplace.readComponent#2 | marketplace:read-component {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+marketplaceApi.comment#0 | marketplace:comment "<undefined>" wait 30000 | = | = | reject unsupported
+marketplaceApi.comment#1 | marketplace:comment "s0" wait 30000 | = | = | reject unsupported
+marketplaceApi.comment#2 | marketplace:comment {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+marketplaceApi.install#0 | marketplace:install {} wait 300000 | = | = | reject unsupported
+marketplaceApi.install#1 | marketplace:install {"pluginId":"s0"} wait 300000 | = | = | reject unsupported
+marketplaceApi.install#2 | marketplace:install {"pluginId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+marketplaceApi.likeTheme#0 | marketplace:theme:like {} wait 30000 | = | = | reject unsupported
+marketplaceApi.likeTheme#1 | marketplace:theme:like {"themeId":"s0"} wait 30000 | = | = | reject unsupported
+marketplaceApi.likeTheme#2 | marketplace:theme:like {"themeId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+marketplaceApi.myThumb#0 | marketplace:thumb:get {} wait 30000 | = | = | reject unsupported
+marketplaceApi.myThumb#1 | marketplace:thumb:get {"plugin_id":"s0"} wait 30000 | = | = | reject unsupported
+marketplaceApi.myThumb#2 | marketplace:thumb:get {"plugin_id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+marketplaceApi.reportItem#0 | marketplace:report-item "<undefined>" wait 30000 | = | = | reject unsupported
+marketplaceApi.reportItem#1 | marketplace:report-item "s0" wait 30000 | = | = | reject unsupported
+marketplaceApi.reportItem#2 | marketplace:report-item {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+marketplaceApi.thumb#0 | marketplace:thumb "<undefined>" wait 30000 | = | = | reject unsupported
+marketplaceApi.thumb#1 | marketplace:thumb "s0" wait 30000 | = | = | reject unsupported
+marketplaceApi.thumb#2 | marketplace:thumb {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+media.answer#0 | media:answer "<undefined>" wait 30000 | = | = | reject unsupported
+media.answer#1 | media:answer "s0" wait 30000 | = | = | reject unsupported
+media.answer#2 | media:answer {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+media.clearUnconfirmed#0 | media:clear-unconfirmed {} wait 30000 | = | = | reject unsupported
+media.clearUnconfirmed#1 | media:clear-unconfirmed {"sessionId":"s0","chargeId":"s1"} wait 30000 | = | = | reject unsupported
+media.clearUnconfirmed#2 | media:clear-unconfirmed {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"chargeId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.deleteRecording#0 | recording:delete {} wait 30000 | = | = | reject unsupported
+media.deleteRecording#1 | recording:delete {"sessionId":"s0","path":"s1"} wait 30000 | = | = | reject unsupported
+media.deleteRecording#2 | recording:delete {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.info#0 | media:info {} wait 30000 | = | = | reject unsupported
+media.info#1 | media:info {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.info#2 | media:info {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.openFile#0 | media:open-file {} wait 30000 | = | = | reject unsupported
+media.openFile#1 | media:open-file {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.openFile#2 | media:open-file {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.prefsGet | media:prefs-get "<undefined>" wait 30000 | = | = | reject unsupported
+media.prefsSet#0 | media:prefs-set {} wait 30000 | = | = | reject unsupported
+media.prefsSet#1 | media:prefs-set {"readAloud":"s0"} wait 30000 | = | = | reject unsupported
+media.prefsSet#2 | media:prefs-set {"readAloud":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+media.read#0 | media:read {} wait 30000 | = | = | reject unsupported
+media.read#1 | media:read {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.read#2 | media:read {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.revealFile#0 | media:reveal-file {} wait 30000 | = | = | reject unsupported
+media.revealFile#1 | media:reveal-file {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.revealFile#2 | media:reveal-file {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.saveAs#0 | media:save-as {} wait 30000 | = | = | reject unsupported
+media.saveAs#1 | media:save-as {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.saveAs#2 | media:save-as {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.saveRecording |  | reject FileReader is not defined | reject FileReader is not defined | reject FileReader is not defined
+media.stopVideo#0 | media:stop-video {} wait 30000 | = | = | reject unsupported
+media.stopVideo#1 | media:stop-video {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.stopVideo#2 | media:stop-video {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+model.getPreference | model:get-preference "<undefined>" wait 30000 | = | = | reject unsupported
+model.readLastModel#0 | model:read-last {} wait 30000 | = | = | reject unsupported
+model.readLastModel#1 | model:read-last {"transcriptPath":"s0"} wait 30000 | = | = | reject unsupported
+model.readLastModel#2 | model:read-last {"transcriptPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+model.setPreference#0 | model:set-preference {} wait 30000 | = | = | reject unsupported
+model.setPreference#1 | model:set-preference {"model":"s0"} wait 30000 | = | = | reject unsupported
+model.setPreference#2 | model:set-preference {"model":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.addFolder#0 | models:add-folder {} wait 30000 | = | reject boom | reject unsupported
+models.addFolder#1 | models:add-folder {"path":"s0"} wait 30000 | = | reject boom | reject unsupported
+models.addFolder#2 | models:add-folder {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+models.addVision#0 | models:add-vision {} wait 30000 | = | reject boom | reject unsupported
+models.addVision#1 | models:add-vision {"modelId":"s0"} wait 30000 | = | reject boom | reject unsupported
+models.addVision#2 | models:add-vision {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+models.curated | models:curated "<undefined>" wait 30000 | = | = | reject unsupported
+models.delete#0 | models:delete {} wait 30000 | = | = | reject unsupported
+models.delete#1 | models:delete {"id":"s0","shownFiles":"s1"} wait 30000 | = | = | reject unsupported
+models.delete#2 | models:delete {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"shownFiles":{"raw":true}} wait 30000 | = | = | reject unsupported
+models.detectEndpoints | endpoints:detect "<undefined>" wait 30000 | = | = | reject unsupported
+models.download#0 | models:download {} wait 30000 | = | = | reject unsupported
+models.download#1 | models:download {"repo":"s0","quant":"s1"} wait 30000 | = | = | reject unsupported
+models.download#2 | models:download {"repo":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"quant":{"raw":true}} wait 30000 | = | = | reject unsupported
+models.downloadCancel#0 | models:download-cancel {} wait 30000 | = | = | reject unsupported
+models.downloadCancel#1 | models:download-cancel {"downloadId":"s0"} wait 30000 | = | = | reject unsupported
+models.downloadCancel#2 | models:download-cancel {"downloadId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.folders#0 | models:folders {} wait 30000 | = | = | reject unsupported
+models.folders#1 | models:folders {"probe":"s0"} wait 30000 | = | = | reject unsupported
+models.folders#2 | models:folders {"probe":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.installed | models:installed "<undefined>" wait 30000 | = | = | reject unsupported
+models.load#0 | models:load {} wait 30000 | = | = | reject unsupported
+models.load#1 | models:load {"modelId":"s0","sessionId":"s1"} wait 30000 | = | = | reject unsupported
+models.load#2 | models:load {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"sessionId":{"raw":true}} wait 30000 | = | = | reject unsupported
+models.memoryCheck#0 | models:memory-check {} wait 30000 | = | = | reject unsupported
+models.memoryCheck#1 | models:memory-check {"modelId":"s0"} wait 30000 | = | = | reject unsupported
+models.memoryCheck#2 | models:memory-check {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.onDownloadProgress |  | fn | fn | fn
+models.quants#0 | models:quants {} wait 30000 | = | = | reject unsupported
+models.quants#1 | models:quants {"repo":"s0"} wait 30000 | = | = | reject unsupported
+models.quants#2 | models:quants {"repo":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.removeFolder#0 | models:remove-folder {} wait 30000 | = | reject boom | reject unsupported
+models.removeFolder#1 | models:remove-folder {"path":"s0"} wait 30000 | = | reject boom | reject unsupported
+models.removeFolder#2 | models:remove-folder {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+models.resume#0 | models:resume {} wait 30000 | = | = | reject unsupported
+models.resume#1 | models:resume {"modelId":"s0"} wait 30000 | = | = | reject unsupported
+models.resume#2 | models:resume {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.search#0 | models:search {} wait 30000 | = | = | reject unsupported
+models.search#1 | models:search {"query":"s0"} wait 30000 | = | = | reject unsupported
+models.search#2 | models:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.setBackend#0 | engine:set-backend {} wait 30000 | = | = | reject unsupported
+models.setBackend#1 | engine:set-backend {"backend":"s0"} wait 30000 | = | = | reject unsupported
+models.setBackend#2 | engine:set-backend {"backend":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.setDownloadFolder#0 | models:set-download-folder {} wait 30000 | = | reject boom | reject unsupported
+models.setDownloadFolder#1 | models:set-download-folder {"path":"s0"} wait 30000 | = | reject boom | reject unsupported
+models.setDownloadFolder#2 | models:set-download-folder {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+models.setSettings#0 | models:set-settings {} wait 30000 | = | reject boom | reject unsupported
+models.setSettings#1 | models:set-settings {"modelId":"s0","patch":"s1"} wait 30000 | = | reject boom | reject unsupported
+models.setSettings#2 | models:set-settings {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"patch":{"raw":true}} wait 30000 | = | reject boom | reject unsupported
+models.settings#0 | models:settings {} wait 30000 | = | reject boom | reject unsupported
+models.settings#1 | models:settings {"modelId":"s0"} wait 30000 | = | reject boom | reject unsupported
+models.settings#2 | models:settings {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+modes.get | modes:get "<undefined>" wait 30000 | = | = | reject unsupported
+modes.set#0 | modes:set "<undefined>" wait 30000 | = | = | reject unsupported
+modes.set#1 | modes:set "s0" wait 30000 | = | = | reject unsupported
+modes.set#2 | modes:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+native.clear#0 | native:clear {} wait 30000 | = | = | reject unsupported
+native.clear#1 | native:clear {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+native.clear#2 | native:clear {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+native.compact#0 | native:compact {} wait 900000 | = | = | reject unsupported
+native.compact#1 | native:compact {"sessionId":"s0","focus":"s1"} wait 900000 | = | = | reject unsupported
+native.compact#2 | native:compact {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"focus":{"raw":true}} wait 900000 | = | = | reject unsupported
+native.continueTurn#0 | native:continue-turn {} | true | true | true
+native.continueTurn#1 | native:continue-turn {"sessionId":"s0"} | true | true | true
+native.continueTurn#2 | native:continue-turn {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | true | true | true
+native.getContextPreferences | native:get-context-preferences "<undefined>" wait 30000 | = | reject boom | reject unsupported
+native.getPermissionMode#0 | native:get-permission-mode {} wait 30000 | = | = | reject unsupported
+native.getPermissionMode#1 | native:get-permission-mode {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+native.getPermissionMode#2 | native:get-permission-mode {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+native.getStepGuard | native:get-step-guard "<undefined>" wait 30000 | = | reject boom | reject unsupported
+native.interrupt#0 | native:interrupt {} | true | true | true
+native.interrupt#1 | native:interrupt {"sessionId":"s0"} | true | true | true
+native.interrupt#2 | native:interrupt {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | true | true | true
+native.invokeSkill#0 | native:invoke-skill {} wait 30000 | = | = | reject unsupported
+native.invokeSkill#1 | native:invoke-skill {"sessionId":"s0","skill":"s1","args":"s2"} wait 30000 | = | = | reject unsupported
+native.invokeSkill#2 | native:invoke-skill {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"skill":{"raw":true},"args":3} wait 30000 | = | = | reject unsupported
+native.killShell#0 | native:kill-shell {} wait 30000 | = | = | reject unsupported
+native.killShell#1 | native:kill-shell {"sessionId":"s0","shellId":"s1"} wait 30000 | = | = | reject unsupported
+native.killShell#2 | native:kill-shell {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"shellId":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.onModelState |  | fn | fn | fn
+native.onPermissionMode |  | fn | fn | fn
+native.onSessionContext |  | fn | fn | fn
+native.queueRemove#0 | native:queue-remove {} wait 30000 | = | = | reject unsupported
+native.queueRemove#1 | native:queue-remove {"sessionId":"s0","queueId":"s1"} wait 30000 | = | = | reject unsupported
+native.queueRemove#2 | native:queue-remove {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"queueId":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.queueSendNow#0 | native:queue-send-now {} wait 30000 | = | = | reject unsupported
+native.queueSendNow#1 | native:queue-send-now {"sessionId":"s0","queueId":"s1"} wait 30000 | = | = | reject unsupported
+native.queueSendNow#2 | native:queue-send-now {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"queueId":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.retry#0 | native:retry {} | true | true | true
+native.retry#1 | native:retry {"sessionId":"s0"} | true | true | true
+native.retry#2 | native:retry {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | true | true | true
+native.send#0 | native:send {} wait 30000 | = | = | reject unsupported
+native.send#1 | native:send {"sessionId":"s0","text":"s1","attachments":"s2","sendId":"s3"} wait 30000 | = | = | reject unsupported
+native.send#2 | native:send {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"text":{"raw":true},"attachments":3,"sendId":true} wait 30000 | = | = | reject unsupported
+native.sessionContextText#0 | native:session-context-text {} wait 30000 | = | = | reject unsupported
+native.sessionContextText#1 | native:session-context-text {"sessionId":"s0","kind":"s1","id":"s2"} wait 30000 | = | = | reject unsupported
+native.sessionContextText#2 | native:session-context-text {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"kind":{"raw":true},"id":3} wait 30000 | = | = | reject unsupported
+native.sessionsList | native:sessions-list "<undefined>" wait 30000 | = | = | reject unsupported
+native.setBinding#0 | native:set-binding {} wait 30000 | = | = | reject unsupported
+native.setBinding#1 | native:set-binding {"sessionId":"s0","binding":"s1"} wait 30000 | = | = | reject unsupported
+native.setBinding#2 | native:set-binding {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.setContextPreferences#0 | native:set-context-preferences {} wait 30000 | = | reject boom | reject unsupported
+native.setContextPreferences#1 | native:set-context-preferences {"patch":"s0"} wait 30000 | = | reject boom | reject unsupported
+native.setContextPreferences#2 | native:set-context-preferences {"patch":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+native.setContextSize#0 | native:set-context-size {} wait 30000 | = | = | reject unsupported
+native.setContextSize#1 | native:set-context-size {"sessionId":"s0","mode":"s1","summarize":"s2"} wait 30000 | = | = | reject unsupported
+native.setContextSize#2 | native:set-context-size {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true},"summarize":3} wait 30000 | = | = | reject unsupported
+native.setEffort#0 | native:set-effort {} wait 30000 | = | = | reject unsupported
+native.setEffort#1 | native:set-effort {"sessionId":"s0","effort":"s1"} wait 30000 | = | = | reject unsupported
+native.setEffort#2 | native:set-effort {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"effort":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.setPermissionMode#0 | native:set-permission-mode {} wait 30000 | = | = | reject unsupported
+native.setPermissionMode#1 | native:set-permission-mode {"sessionId":"s0","mode":"s1"} wait 30000 | = | = | reject unsupported
+native.setPermissionMode#2 | native:set-permission-mode {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.setStepGuard#0 | native:set-step-guard {} wait 30000 | = | reject boom | reject unsupported
+native.setStepGuard#1 | native:set-step-guard {"value":"s0"} wait 30000 | = | reject boom | reject unsupported
+native.setStepGuard#2 | native:set-step-guard {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+native.startupAction#0 | native:startup-action {} wait 30000 | = | = | reject unsupported
+native.startupAction#1 | native:startup-action {"sessionId":"s0","attemptId":"s1","action":"s2"} wait 30000 | = | = | reject unsupported
+native.startupAction#2 | native:startup-action {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"attemptId":{"raw":true},"action":3} wait 30000 | = | = | reject unsupported
+native.submitAdminPassword#0 | native:submit-admin-password {} wait 30000 | = | = | reject unsupported
+native.submitAdminPassword#1 | native:submit-admin-password {"requestId":"s0","password":"s1"} wait 30000 | = | = | reject unsupported
+native.submitAdminPassword#2 | native:submit-admin-password {"requestId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"password":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.switchModel#0 | native:switch-model {} wait 30000 | = | = | reject unsupported
+native.switchModel#1 | native:switch-model {"sessionId":"s0","binding":"s1","summarize":"s2"} wait 30000 | = | = | reject unsupported
+native.switchModel#2 | native:switch-model {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true},"summarize":3} wait 30000 | = | = | reject unsupported
+network.check | network:check "<undefined>" wait 30000 | = | = | reject unsupported
+off |  | "<undefined>" | "<undefined>" | "<undefined>"
+office.close#0 | office:close {} wait 30000 | = | = | reject unsupported
+office.close#1 | office:close {"token":"s0"} wait 30000 | = | = | reject unsupported
+office.close#2 | office:close {"token":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+office.create#0 | office:create {} wait 30000 | = | = | reject unsupported
+office.create#1 | office:create {"kind":"s0","projectRoot":"s1"} wait 30000 | = | = | reject unsupported
+office.create#2 | office:create {"kind":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectRoot":{"raw":true}} wait 30000 | = | = | reject unsupported
+office.duplicate#0 | office:duplicate {} wait 30000 | = | = | reject unsupported
+office.duplicate#1 | office:duplicate {"path":"s0"} wait 30000 | = | = | reject unsupported
+office.duplicate#2 | office:duplicate {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+office.forgetRecent#0 | office:forget-recent {} wait 30000 | = | = | reject unsupported
+office.forgetRecent#1 | office:forget-recent {"path":"s0"} wait 30000 | = | = | reject unsupported
+office.forgetRecent#2 | office:forget-recent {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+office.invoke#0 | office:invoke {} wait 30000 | = | = | reject unsupported
+office.invoke#1 | office:invoke {"token":"s0","cmd":"s1","args":"s2"} wait 30000 | = | = | reject unsupported
+office.invoke#2 | office:invoke {"token":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cmd":{"raw":true},"args":3} wait 30000 | = | = | reject unsupported
+office.onChanged |  | fn | fn | fn
+office.open#0 | office:open {} wait 30000 | = | = | reject unsupported
+office.open#1 | office:open {"path":"s0"} wait 30000 | = | = | reject unsupported
+office.open#2 | office:open {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+office.pick | office:pick "<undefined>" wait 30000 | = | = | reject unsupported
+office.rename#0 | office:rename {} wait 30000 | = | = | reject unsupported
+office.rename#1 | office:rename {"path":"s0","newName":"s1"} wait 30000 | = | = | reject unsupported
+office.rename#2 | office:rename {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"newName":{"raw":true}} wait 30000 | = | = | reject unsupported
+office.restore#0 | office:restore {} wait 30000 | = | = | reject unsupported
+office.restore#1 | office:restore {"path":"s0","versionId":"s1"} wait 30000 | = | = | reject unsupported
+office.restore#2 | office:restore {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"versionId":{"raw":true}} wait 30000 | = | = | reject unsupported
+office.saveCopy#0 | office:save-copy {} wait 30000 | = | = | reject unsupported
+office.saveCopy#1 | office:save-copy {"token":"s0","mode":"s1","data":"s2"} wait 30000 | = | = | reject unsupported
+office.saveCopy#2 | office:save-copy {"token":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true},"data":3} wait 30000 | = | = | reject unsupported
+office.status#0 | office:status {} wait 30000 | = | = | reject unsupported
+office.status#1 | office:status {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
+office.status#2 | office:status {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+office.versions#0 | office:versions {} wait 30000 | = | = | reject unsupported
+office.versions#1 | office:versions {"path":"s0"} wait 30000 | = | = | reject unsupported
+office.versions#2 | office:versions {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+on.agySideUpdate |  | fn | fn | fn
+on.attentionChime |  | fn | fn | fn
+on.hookEvent |  | fn | fn | fn
+on.hookReplayComplete |  | fn | fn | fn
+on.ptyOutput |  | fn | fn | fn
+on.ptyOutputForSession |  | fn | fn | fn
+on.ptyResetForSession |  | fn | fn | fn
+on.remoteConversationStatus |  | fn | fn | fn
+on.sessionCreated |  | fn | fn | fn
+on.sessionDestroyed |  | fn | fn | fn
+on.sessionLive |  | fn | fn | fn
+on.sessionMetaChanged |  | fn | fn | fn
+on.sessionMoved |  | fn | fn | fn
+on.sessionPermissionMode |  | fn | fn | fn
+on.sessionRenamed |  | fn | fn | fn
+on.sessionSummary |  | fn | fn | fn
+on.shellEvent |  | fn | fn | fn
+on.specialistEvent |  | fn | fn | fn
+on.statusData |  | fn | fn | fn
+on.tagsChanged |  | fn | fn | fn
+on.transcriptEvent |  | fn | fn | fn
+on.uiAction |  | fn | fn | fn
+openrouter.cancelSignIn | openrouter:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+openrouter.signIn | openrouter:sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+openrouter.status | openrouter:sign-in-status "<undefined>" wait 30000 | = | = | reject unsupported
+pages.approve#0 | pages:approve {} wait 30000 | = | = | reject unsupported
+pages.approve#1 | pages:approve {"id":"s0","keys":"s1","addresses":"s2"} wait 30000 | = | = | reject unsupported
+pages.approve#2 | pages:approve {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"keys":{"raw":true},"addresses":3} wait 30000 | = | = | reject unsupported
+pages.deleteSavedKey#0 | pages:delete-saved-key {} wait 30000 | = | = | reject unsupported
+pages.deleteSavedKey#1 | pages:delete-saved-key {"service":"s0","address":"s1"} wait 30000 | = | = | reject unsupported
+pages.deleteSavedKey#2 | pages:delete-saved-key {"service":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"address":{"raw":true}} wait 30000 | = | = | reject unsupported
+pages.fetch#0 | pages:fetch {} wait 30000 | = | = | reject unsupported
+pages.fetch#1 | pages:fetch {"id":"s0","request":"s1"} wait 30000 | = | = | reject unsupported
+pages.fetch#2 | pages:fetch {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"request":{"raw":true}} wait 30000 | = | = | reject unsupported
+pages.get#0 | pages:get {} wait 30000 | = | = | reject unsupported
+pages.get#1 | pages:get {"id":"s0"} wait 30000 | = | = | reject unsupported
+pages.get#2 | pages:get {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+pages.list | pages:list "<undefined>" wait 30000 | = | = | reject unsupported
+pages.onChanged |  | fn | fn | fn
+pages.onSocketEvent |  | fn | fn | fn
+pages.plaid#0 | pages:plaid {} wait 30000 | = | = | reject unsupported
+pages.plaid#1 | pages:plaid {"id":"s0","request":"s1"} wait 30000 | = | = | reject unsupported
+pages.plaid#2 | pages:plaid {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"request":{"raw":true}} wait 30000 | = | = | reject unsupported
+pages.refresh#0 | pages:refresh {} wait 30000 | = | = | reject unsupported
+pages.refresh#1 | pages:refresh {"id":"s0"} wait 30000 | = | = | reject unsupported
+pages.refresh#2 | pages:refresh {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+pages.removeConnection#0 | pages:remove-connection {} wait 30000 | = | = | reject unsupported
+pages.removeConnection#1 | pages:remove-connection {"id":"s0","connectionId":"s1"} wait 30000 | = | = | reject unsupported
+pages.removeConnection#2 | pages:remove-connection {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"connectionId":{"raw":true}} wait 30000 | = | = | reject unsupported
+pages.runProgram#0 | pages:run-program {} wait 30000 | = | = | reject unsupported
+pages.runProgram#1 | pages:run-program {"id":"s0","file":"s1","input":"s2"} wait 30000 | = | = | reject unsupported
+pages.runProgram#2 | pages:run-program {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"file":{"raw":true},"input":3} wait 30000 | = | = | reject unsupported
+pages.savedKeys | pages:saved-keys "<undefined>" wait 30000 | = | = | reject unsupported
+pages.setData#0 | pages:set-data {} wait 600000 | = | = | reject unsupported
+pages.setData#1 | pages:set-data {"id":"s0","data":"s1","edit":"s2"} wait 600000 | = | = | reject unsupported
+pages.setData#2 | pages:set-data {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"data":{"raw":true},"edit":3} wait 600000 | = | = | reject unsupported
+pages.setPinned#0 | pages:set-pinned {} wait 30000 | = | = | reject unsupported
+pages.setPinned#1 | pages:set-pinned {"id":"s0","pinned":"s1"} wait 30000 | = | = | reject unsupported
+pages.setPinned#2 | pages:set-pinned {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"pinned":{"raw":true}} wait 30000 | = | = | reject unsupported
+pages.socketClose#0 |  | throw TypeError | throw TypeError | throw TypeError
+pages.socketClose#1 | pages:socket-close "s0" wait 30000 | = | = | reject unsupported
+pages.socketClose#2 | pages:socket-close {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+pages.socketOpen#0 | pages:socket-open "<undefined>" wait 30000 | = | = | reject unsupported
+pages.socketOpen#1 | pages:socket-open "s0" wait 30000 | = | = | reject unsupported
+pages.socketOpen#2 | pages:socket-open {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+pages.socketPing#0 | pages:socket-ping "<undefined>" wait 30000 | = | = | reject unsupported
+pages.socketPing#1 | pages:socket-ping "s0" wait 30000 | = | = | reject unsupported
+pages.socketPing#2 | pages:socket-ping {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+pages.socketSend#0 | pages:socket-send "<undefined>" wait 30000 | = | = | reject unsupported
+pages.socketSend#1 | pages:socket-send "s0" wait 30000 | = | = | reject unsupported
+pages.socketSend#2 | pages:socket-send {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+pages.stopPrograms#0 | pages:stop-programs {} wait 30000 | = | = | reject unsupported
+pages.stopPrograms#1 | pages:stop-programs {"id":"s0"} wait 30000 | = | = | reject unsupported
+pages.stopPrograms#2 | pages:stop-programs {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+pages.videoPing#0 | pages:video-ping "<undefined>" wait 30000 | = | = | reject unsupported
+pages.videoPing#1 | pages:video-ping "s0" wait 30000 | = | = | reject unsupported
+pages.videoPing#2 | pages:video-ping {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+pages.videoStart#0 | pages:video-start "<undefined>" wait 30000 | = | = | reject unsupported
+pages.videoStart#1 | pages:video-start "s0" wait 30000 | = | = | reject unsupported
+pages.videoStart#2 | pages:video-start {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+pages.videoStop#0 |  | throw TypeError | throw TypeError | throw TypeError
+pages.videoStop#1 | pages:video-stop "s0" wait 30000 | = | = | reject unsupported
+pages.videoStop#2 | pages:video-stop {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+performance.drawing |  | {"withoutGpu":false,"claimed":false} | {"withoutGpu":false,"claimed":false} | {"withoutGpu":false,"claimed":false}
+performance.get | performance:get-config "<undefined>" wait 30000 | = | = | reject unsupported
+performance.onDrawingChanged |  | fn | fn | fn
+performance.set#0 | performance:set-config {} wait 30000 | = | = | reject unsupported
+performance.set#1 | performance:set-config {"preferPowerSaving":"s0"} wait 30000 | = | = | reject unsupported
+performance.set#2 | performance:set-config {"preferPowerSaving":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+permissions.list | permissions:list "<undefined>" wait 30000 | = | = | reject unsupported
+permissions.remove#0 | permissions:remove {} wait 30000 | = | = | reject unsupported
+permissions.remove#1 | permissions:remove {"slug":"s0","rule":"s1"} wait 30000 | = | = | reject unsupported
+permissions.remove#2 | permissions:remove {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"rule":{"raw":true}} wait 30000 | = | = | reject unsupported
+permissions.removeProject#0 | permissions:remove-project {} wait 30000 | = | = | reject unsupported
+permissions.removeProject#1 | permissions:remove-project {"slug":"s0"} wait 30000 | = | = | reject unsupported
+permissions.removeProject#2 | permissions:remove-project {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+project.listContext#0 | project:list-context {} wait 30000 | = | = | reject unsupported
+project.listContext#1 | project:list-context {"projectPath":"s0"} wait 30000 | = | = | reject unsupported
+project.listContext#2 | project:list-context {"projectPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+project.listConversations#0 | project:list-conversations {} wait 30000 | = | = | reject unsupported
+project.listConversations#1 | project:list-conversations {"projectPath":"s0"} wait 30000 | = | = | reject unsupported
+project.listConversations#2 | project:list-conversations {"projectPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+project.readContextFile#0 | project:read-context-file {} wait 30000 | = | = | reject unsupported
+project.readContextFile#1 | project:read-context-file {"projectPath":"s0","absolutePath":"s1"} wait 30000 | = | = | reject unsupported
+project.readContextFile#2 | project:read-context-file {"projectPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"absolutePath":{"raw":true}} wait 30000 | = | = | reject unsupported
+project.repoInfo#0 | project:repo-info {} wait 30000 | = | = | reject unsupported
+project.repoInfo#1 | project:repo-info {"projectPath":"s0"} wait 30000 | = | = | reject unsupported
+project.repoInfo#2 | project:repo-info {"projectPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+project.writeContextFile#0 | project:write-context-file {} wait 30000 | = | = | reject unsupported
+project.writeContextFile#1 | project:write-context-file {"projectPath":"s0","absolutePath":"s1","content":"s2"} wait 30000 | = | = | reject unsupported
+project.writeContextFile#2 | project:write-context-file {"projectPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"absolutePath":{"raw":true},"content":3} wait 30000 | = | = | reject unsupported
+providers.agySkillsStatus | provider:agy-skills-status "<undefined>" wait 30000 | = | = | reject unsupported
+providers.catalog#0 | provider:catalog "<undefined>" wait 30000 | = | = | reject unsupported
+providers.catalog#1 | provider:catalog "s0" wait 30000 | = | = | reject unsupported
+providers.catalog#2 | provider:catalog {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+providers.list | provider:list "<undefined>" wait 30000 | = | = | reject unsupported
+providers.refreshAgyUsage | provider:agy-refresh-usage "<undefined>" wait 120000 | = | = | reject unsupported
+providers.refreshCatalog | provider:refresh-catalog "<undefined>" wait 30000 | = | reject boom | reject unsupported
+providers.remove#0 | provider:remove {} wait 30000 | = | = | reject unsupported
+providers.remove#1 | provider:remove {"id":"s0"} wait 30000 | = | = | reject unsupported
+providers.remove#2 | provider:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+providers.services | provider:services "<undefined>" wait 30000 | = | = | reject unsupported
+providers.setKey#0 | provider:set-key {} wait 30000 | = | = | reject unsupported
+providers.setKey#1 | provider:set-key {"id":"s0","key":"s1"} wait 30000 | = | = | reject unsupported
+providers.setKey#2 | provider:set-key {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"key":{"raw":true}} wait 30000 | = | = | reject unsupported
+providers.test#0 | provider:test {} wait 30000 | = | = | reject unsupported
+providers.test#1 | provider:test {"id":"s0","key":"s1"} wait 30000 | = | = | reject unsupported
+providers.test#2 | provider:test {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"key":{"raw":true}} wait 30000 | = | = | reject unsupported
+providers.upsert#0 | provider:upsert "<undefined>" wait 30000 | = | = | reject unsupported
+providers.upsert#1 | provider:upsert "s0" wait 30000 | = | = | reject unsupported
+providers.upsert#2 | provider:upsert {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+remote.broadcastAction#0 | ui:action "<undefined>" | true | true | true
+remote.broadcastAction#1 | ui:action "s0" | true | true | true
+remote.broadcastAction#2 | ui:action {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | true | true | true
+remote.detectTailscale | remote:detect-tailscale "<undefined>" wait 30000 | = | = | reject unsupported
+remote.devices.list | remote:devices:list "<undefined>" wait 30000 | [] | [] | reject unsupported
+remote.devices.rename#0 | remote:devices:rename {} wait 30000 | = | reject boom | reject unsupported
+remote.devices.rename#1 | remote:devices:rename {"deviceId":"s0","name":"s1"} wait 30000 | = | reject boom | reject unsupported
+remote.devices.rename#2 | remote:devices:rename {"deviceId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} wait 30000 | = | reject boom | reject unsupported
+remote.devices.unpair#0 | remote:devices:unpair {} wait 30000 | = | reject boom | reject unsupported
+remote.devices.unpair#1 | remote:devices:unpair {"deviceId":"s0"} wait 30000 | = | reject boom | reject unsupported
+remote.devices.unpair#2 | remote:devices:unpair {"deviceId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+remote.focus |  | null | null | null
+remote.getClientCount | remote:get-client-count "<undefined>" wait 30000 | = | = | reject unsupported
+remote.getConfig | remote:get-config "<undefined>" wait 30000 | = | = | reject unsupported
+remote.getStatus | remote:status "<undefined>" wait 30000 | = | = | reject unsupported
+remote.onStatus |  | fn | fn | fn
+remote.rehydrate |  | {"ok":true} | {"ok":true} | {"ok":true}
+remote.reportFill |  | "<undefined>" | "<undefined>" | "<undefined>"
+remote.setConfig#0 | remote:set-config "<undefined>" wait 30000 | = | reject boom | reject unsupported
+remote.setConfig#1 | remote:set-config "s0" wait 30000 | = | reject boom | reject unsupported
+remote.setConfig#2 | remote:set-config {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | reject boom | reject unsupported
+remote.setPassword#0 | remote:set-password "<undefined>" wait 30000 | = | reject boom | reject unsupported
+remote.setPassword#1 | remote:set-password "s0" wait 30000 | = | reject boom | reject unsupported
+remote.setPassword#2 | remote:set-password {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | reject boom | reject unsupported
+search.list | search:list "<undefined>" wait 30000 | = | = | reject unsupported
+search.removeKey#0 | search:remove-key {} wait 30000 | = | = | reject unsupported
+search.removeKey#1 | search:remove-key {"backend":"s0"} wait 30000 | = | = | reject unsupported
+search.removeKey#2 | search:remove-key {"backend":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+search.setKey#0 | search:set-key {} wait 30000 | = | = | reject unsupported
+search.setKey#1 | search:set-key {"backend":"s0","key":"s1"} wait 30000 | = | = | reject unsupported
+search.setKey#2 | search:set-key {"backend":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"key":{"raw":true}} wait 30000 | = | = | reject unsupported
+search.test#0 | search:test {} wait 30000 | = | = | reject unsupported
+search.test#1 | search:test {"backend":"s0","key":"s1"} wait 30000 | = | = | reject unsupported
+search.test#2 | search:test {"backend":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"key":{"raw":true}} wait 30000 | = | = | reject unsupported
+session.ackOutput |  | "<undefined>" | "<undefined>" | "<undefined>"
+session.browse#01 | session:browse "<undefined>" wait 30000 | = | = | reject unsupported
+session.browse#2 | session:browse {"includeOpen":true} wait 30000 | = | = | reject unsupported
+session.canSend |  | true | true | true
+session.control#0 |  | throw TypeError | throw TypeError | throw TypeError
+session.control#1 | session:claude-control {"sessionId":"s0","request":"s1"} wait 30000 | = | = | reject unsupported
+session.control#2 | session:claude-control {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"request":{"raw":true}} wait 30000 | = | = | reject unsupported
+session.create#0 | session:create "<undefined>" wait 30000 | = | reject boom | reject unsupported
+session.create#1 | session:create "s0" wait 30000 | = | reject boom | reject unsupported
+session.create#2 | session:create {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | reject boom | reject unsupported
+session.destroy#0 | session:destroy {} wait 30000 | = | = | reject unsupported
+session.destroy#1 | session:destroy {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+session.destroy#2 | session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.forgetReopen#0 | session:forget-reopen {} wait 30000 | = | = | reject unsupported
+session.forgetReopen#1 | session:forget-reopen {"ids":"s0"} wait 30000 | = | = | reject unsupported
+session.forgetReopen#2 | session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.getMeta#0 | session:get-meta {} wait 30000 | = | = | reject unsupported
+session.getMeta#1 | session:get-meta {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+session.getMeta#2 | session:get-meta {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.handoff.begin#0 | handoff:begin {} wait 30000 | = | reject boom | reject unsupported
+session.handoff.begin#1 | handoff:begin {"conversationId":"s0","provider":"s1","create":"s2"} wait 30000 | = | reject boom | reject unsupported
+session.handoff.begin#2 | handoff:begin {"conversationId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"provider":{"raw":true},"create":3} wait 30000 | = | reject boom | reject unsupported
+session.handoff.cancel#0 | handoff:cancel {} wait 30000 | = | reject boom | reject unsupported
+session.handoff.cancel#1 | handoff:cancel {"id":"s0"} wait 30000 | = | reject boom | reject unsupported
+session.handoff.cancel#2 | handoff:cancel {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+session.handoff.force#0 | handoff:force {} wait 30000 | = | reject boom | reject unsupported
+session.handoff.force#1 | handoff:force {"id":"s0","consent":"s1","expectedHolderId":"s2"} wait 30000 | = | reject boom | reject unsupported
+session.handoff.force#2 | handoff:force {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"consent":{"raw":true},"expectedHolderId":3} wait 30000 | = | reject boom | reject unsupported
+session.handoff.retry#0 | handoff:retry {} wait 30000 | = | reject boom | reject unsupported
+session.handoff.retry#1 | handoff:retry {"id":"s0"} wait 30000 | = | reject boom | reject unsupported
+session.handoff.retry#2 | handoff:retry {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+session.handoff.savedCopy#0 | handoff:saved-copy {} wait 30000 | = | reject boom | reject unsupported
+session.handoff.savedCopy#1 | handoff:saved-copy {"id":"s0","consent":"s1"} wait 30000 | = | reject boom | reject unsupported
+session.handoff.savedCopy#2 | handoff:saved-copy {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"consent":{"raw":true}} wait 30000 | = | reject boom | reject unsupported
+session.handoff.status#0 | handoff:status {} wait 30000 | = | reject boom | reject unsupported
+session.handoff.status#1 | handoff:status {"id":"s0"} wait 30000 | = | reject boom | reject unsupported
+session.handoff.status#2 | handoff:status {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+session.handoff.wait#0 | handoff:wait {} wait 30000 | = | reject boom | reject unsupported
+session.handoff.wait#1 | handoff:wait {"id":"s0"} wait 30000 | = | reject boom | reject unsupported
+session.handoff.wait#2 | handoff:wait {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+session.list#0 | session:list "<undefined>" wait 30000 | "<undefined>" | = | reject unsupported
+session.list#12 | session:list "<undefined>" wait 30000 | = | = | reject unsupported
+session.menuLock#0 | session:menu-lock {} wait 30000 | = | = | reject unsupported
+session.menuLock#1 | session:menu-lock {"sessionId":"s0","holder":"s1","action":"s2"} wait 30000 | = | = | reject unsupported
+session.menuLock#2 | session:menu-lock {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"holder":{"raw":true},"action":3} wait 30000 | = | = | reject unsupported
+session.noteSelected |  | "<undefined>" | "<undefined>" | "<undefined>"
+session.onRefill |  | fn | fn | fn
+session.open#0 |  | throw TypeError | throw TypeError | throw TypeError
+session.open#1 | session:open {"ptyOnly":true,"pty":{}} ; session:open {"pty":{}} wait 30000,30000 | = | = | reject unsupported
+session.open#2 | session:open {"sessionId":"s","ptyOnly":true,"pty":{}} ; session:open {"sessionId":"s","pty":{}} wait 30000,30000 | = | = | reject unsupported
+session.peerTitles | session:peer-titles "<undefined>" wait 30000 | = | = | reject unsupported
+session.play#01 |  | "<undefined>" | "<undefined>" | "<undefined>"
+session.play#2 |  | throw TypeError | throw TypeError | throw TypeError
+session.queue.action#0 |  | throw TypeError | throw TypeError | throw TypeError
+session.queue.action#1 | session:queue-action {"sessionId":"s0","action":"s1"} wait 60000 | = | = | reject unsupported
+session.queue.action#2 | session:queue-action {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} wait 60000 | = | = | reject unsupported
+session.reopenList | session:reopen-list "<undefined>" wait 30000 | = | = | reject unsupported
+session.requestRepaint |  | "<undefined>" | "<undefined>" | "<undefined>"
+session.resize#0 | session:resize {} | true | true | true
+session.resize#1 | session:resize {"sessionId":"s0","cols":"s1","rows":"s2"} | true | true | true
+session.resize#2 | session:resize {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cols":{"raw":true},"rows":3} | true | true | true
+session.respondToPermission#0 | permission:respond {} wait 30000 | = | = | reject unsupported
+session.respondToPermission#1 | permission:respond {"requestId":"s0","decision":"s1"} wait 30000 | = | = | reject unsupported
+session.respondToPermission#2 | permission:respond {"requestId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"decision":{"raw":true}} wait 30000 | = | = | reject unsupported
+session.sendInput#0 | session:input {} | true | true | true
+session.sendInput#1 | session:input {"sessionId":"s0","text":"s1","notice":"s2","sendId":"s3"} | true | true | true
+session.sendInput#2 | session:input {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"text":{"raw":true},"notice":3,"sendId":true} | true | true | true
+session.sendOutcomes#02 |  | reject ids is not iterable | reject ids is not iterable | reject ids is not iterable
+session.sendOutcomes#1 | session:send-outcomes {"sessionId":"s0","ids":["s","1"]} wait 30000 | {"epoch":null,"outcomes":{}} | {"epoch":null,"outcomes":{}} | reject unsupported
+session.setFlag#0 | session:set-flag {} wait 30000 | = | = | reject unsupported
+session.setFlag#1 | session:set-flag {"sessionId":"s0","flag":"s1","value":"s2"} wait 30000 | = | = | reject unsupported
+session.setFlag#2 | session:set-flag {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"flag":{"raw":true},"value":3} wait 30000 | = | = | reject unsupported
+session.setNote#0 | session:set-note {} wait 30000 | = | = | reject unsupported
+session.setNote#1 | session:set-note {"sessionId":"s0","note":"s1"} wait 30000 | = | = | reject unsupported
+session.setNote#2 | session:set-note {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"note":{"raw":true}} wait 30000 | = | = | reject unsupported
+session.setTag#0 | session:set-tag {} wait 30000 | = | = | reject unsupported
+session.setTag#1 | session:set-tag {"sessionId":"s0","tagId":"s1","value":"s2"} wait 30000 | = | = | reject unsupported
+session.setTag#2 | session:set-tag {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"tagId":{"raw":true},"value":3} wait 30000 | = | = | reject unsupported
+session.signalReady#0 | session:terminal-ready {} | true | true | true
+session.signalReady#1 | session:terminal-ready {"sessionId":"s0"} | true | true | true
+session.signalReady#2 | session:terminal-ready {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | true | true | true
+session.stopWorkflow#0 | session:workflow-stop {} wait 30000 | = | = | reject unsupported
+session.stopWorkflow#1 | session:workflow-stop {"sessionId":"s0","name":"s1"} wait 30000 | = | = | reject unsupported
+session.stopWorkflow#2 | session:workflow-stop {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} wait 30000 | = | = | reject unsupported
+session.switch#0 | session:switch {} wait 30000 | = | = | reject unsupported
+session.switch#1 | session:switch {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+session.switch#2 | session:switch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.unwatch#0 | session:unwatch {} wait 30000 | = | = | reject unsupported
+session.unwatch#1 | session:unwatch {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+session.unwatch#2 | session:unwatch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sessionNaming.get | session-naming:get "<undefined>" wait 30000 | = | = | reject unsupported
+sessionNaming.rename#0 | session-naming:rename {} wait 30000 | "<undefined>" | reject boom | reject unsupported
+sessionNaming.rename#1 | session-naming:rename {"sessionId":"s0","title":"s1"} wait 30000 | "<undefined>" | reject boom | reject unsupported
+sessionNaming.rename#2 | session-naming:rename {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"title":{"raw":true}} wait 30000 | "<undefined>" | reject boom | reject unsupported
+sessionNaming.set#0 | session-naming:set {} wait 30000 | "<undefined>" | reject boom | reject unsupported
+sessionNaming.set#1 | session-naming:set {"value":"s0"} wait 30000 | "<undefined>" | reject boom | reject unsupported
+sessionNaming.set#2 | session-naming:set {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | "<undefined>" | reject boom | reject unsupported
+sessionNaming.title#0 | session-naming:title {} wait 30000 | = | = | reject unsupported
+sessionNaming.title#1 | session-naming:title {"sessionId":"s0","fallback":"s1"} wait 30000 | = | = | reject unsupported
+sessionNaming.title#2 | session-naming:title {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"fallback":{"raw":true}} wait 30000 | = | = | reject unsupported
+setFavorites#0 | favorites:set "<undefined>" wait 30000 | = | = | reject unsupported
+setFavorites#1 | favorites:set "s0" wait 30000 | = | = | reject unsupported
+setFavorites#2 | favorites:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+setIncognito#0 | game:setIncognito "<undefined>" wait 30000 | = | = | reject unsupported
+setIncognito#1 | game:setIncognito "s0" wait 30000 | = | = | reject unsupported
+setIncognito#2 | game:setIncognito {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+settings.get#0 | settings:get {} wait 30000 | = | = | reject unsupported
+settings.get#1 | settings:get {"field":"s0"} wait 30000 | = | = | reject unsupported
+settings.get#2 | settings:get {"field":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+settings.set#0 | settings:set {} wait 30000 | = | = | reject unsupported
+settings.set#1 | settings:set {"field":"s0","value":"s1"} wait 30000 | = | = | reject unsupported
+settings.set#2 | settings:set {"field":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"value":{"raw":true}} wait 30000 | = | = | reject unsupported
+settings.takeRepairNotice | settings:repair-notice "<undefined>" wait 30000 | = | = | null
+shell.openChangelog |  | reject window.open is not a function | reject window.open is not a function | reject window.open is not a function
+shell.openExternal |  | reject window.open is not a function | reject window.open is not a function | reject window.open is not a function
+shell.openPath |  | "" | "" | ""
+shell.pictureAction |  | {"ok":false,"reason":"not-on-this-device"} | {"ok":false,"reason":"not-on-this-device"} | {"ok":false,"reason":"not-on-this-device"}
+shell.showItemInFolder |  | "<undefined>" | "<undefined>" | "<undefined>"
+skills.getChips | skills:get-chips "<undefined>" wait 30000 | = | = | reject unsupported
+skills.getCuratedDefaults | skills:get-curated-defaults "<undefined>" wait 30000 | = | = | reject unsupported
+skills.getFavorites | skills:get-favorites "<undefined>" wait 30000 | = | = | reject unsupported
+skills.getFeatured | skills:get-featured "<undefined>" wait 30000 | = | = | reject unsupported
+skills.install#0 | skills:install {} wait 300000 | = | = | reject unsupported
+skills.install#1 | skills:install {"id":"s0"} wait 300000 | = | = | reject unsupported
+skills.install#2 | skills:install {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+skills.list | skills:list "<undefined>" wait 30000 | = | = | reject unsupported
+skills.listMarketplace#0 | skills:list-marketplace "<undefined>" wait 30000 | = | = | reject unsupported
+skills.listMarketplace#1 | skills:list-marketplace "s0" wait 30000 | = | = | reject unsupported
+skills.listMarketplace#2 | skills:list-marketplace {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+skills.publish#0 | skills:publish {} wait 30000 | = | = | reject unsupported
+skills.publish#1 | skills:publish {"id":"s0"} wait 30000 | = | = | reject unsupported
+skills.publish#2 | skills:publish {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+skills.search#0 | skills:search {} wait 30000 | = | = | reject unsupported
+skills.search#1 | skills:search {"query":"s0"} wait 30000 | = | = | reject unsupported
+skills.search#2 | skills:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+skills.setChips#0 | skills:set-chips {} wait 30000 | = | = | reject unsupported
+skills.setChips#1 | skills:set-chips {"chips":"s0"} wait 30000 | = | = | reject unsupported
+skills.setChips#2 | skills:set-chips {"chips":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+skills.setFavorite#0 | skills:set-favorite {} wait 30000 | = | = | reject unsupported
+skills.setFavorite#1 | skills:set-favorite {"id":"s0","favorited":"s1"} wait 30000 | = | = | reject unsupported
+skills.setFavorite#2 | skills:set-favorite {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"favorited":{"raw":true}} wait 30000 | = | = | reject unsupported
+skills.uninstall#0 | skills:uninstall {} wait 30000 | = | = | reject unsupported
+skills.uninstall#1 | skills:uninstall {"id":"s0"} wait 30000 | = | = | reject unsupported
+skills.uninstall#2 | skills:uninstall {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+skills.update#0 | skills:update {} wait 300000 | = | = | reject unsupported
+skills.update#1 | skills:update {"id":"s0"} wait 300000 | = | = | reject unsupported
+skills.update#2 | skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+social.acceptRequest#0 | social:accept-request {} wait 30000 | = | = | reject unsupported
+social.acceptRequest#1 | social:accept-request {"id":"s0"} wait 30000 | = | = | reject unsupported
+social.acceptRequest#2 | social:accept-request {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+social.block#0 | social:block {} wait 30000 | = | = | reject unsupported
+social.block#1 | social:block {"userId":"s0"} wait 30000 | = | = | reject unsupported
+social.block#2 | social:block {"userId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+social.cancelRequest#0 | social:cancel-request {} wait 30000 | = | = | reject unsupported
+social.cancelRequest#1 | social:cancel-request {"id":"s0"} wait 30000 | = | = | reject unsupported
+social.cancelRequest#2 | social:cancel-request {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+social.declineRequest#0 | social:decline-request {} wait 30000 | = | = | reject unsupported
+social.declineRequest#1 | social:decline-request {"id":"s0"} wait 30000 | = | = | reject unsupported
+social.declineRequest#2 | social:decline-request {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+social.listBlocks | social:list-blocks "<undefined>" wait 30000 | = | = | reject unsupported
+social.listFriends | social:list-friends "<undefined>" wait 30000 | = | = | reject unsupported
+social.listRequests | social:list-requests "<undefined>" wait 30000 | = | = | reject unsupported
+social.lookupHandle#0 | social:lookup-handle {} wait 30000 | = | = | reject unsupported
+social.lookupHandle#1 | social:lookup-handle {"handle":"s0"} wait 30000 | = | = | reject unsupported
+social.lookupHandle#2 | social:lookup-handle {"handle":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+social.onPresenceEvent |  | fn | fn | fn
+social.presenceConnect#0 | social:presence-connect {} wait 30000 | = | = | reject unsupported
+social.presenceConnect#1 | social:presence-connect "s0" wait 30000 | = | = | reject unsupported
+social.presenceConnect#2 | social:presence-connect {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+social.presenceDisconnect | social:presence-disconnect "<undefined>" wait 30000 | = | = | reject unsupported
+social.presenceSend#0 | social:presence-send {} wait 30000 | = | = | reject unsupported
+social.presenceSend#1 | social:presence-send {"message":"s0"} wait 30000 | = | = | reject unsupported
+social.presenceSend#2 | social:presence-send {"message":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+social.sendRequest#0 | social:send-request {} wait 30000 | = | = | reject unsupported
+social.sendRequest#1 | social:send-request {"handle":"s0"} wait 30000 | = | = | reject unsupported
+social.sendRequest#2 | social:send-request {"handle":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+social.unblock#0 | social:unblock {} wait 30000 | = | = | reject unsupported
+social.unblock#1 | social:unblock {"userId":"s0"} wait 30000 | = | = | reject unsupported
+social.unblock#2 | social:unblock {"userId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+social.unfriend#0 | social:unfriend {} wait 30000 | = | = | reject unsupported
+social.unfriend#1 | social:unfriend {"userId":"s0"} wait 30000 | = | = | reject unsupported
+social.unfriend#2 | social:unfriend {"userId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+specialists.getDelegatedModels | specialists:delegated-get "<undefined>" wait 30000 | = | = | reject unsupported
+specialists.interrupt#0 | specialists:interrupt {} wait 30000 | = | = | reject unsupported
+specialists.interrupt#1 | specialists:interrupt {"sessionId":"s0","childId":"s1"} wait 30000 | = | = | reject unsupported
+specialists.interrupt#2 | specialists:interrupt {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"childId":{"raw":true}} wait 30000 | = | = | reject unsupported
+specialists.list#0 | specialists:list {} wait 30000 | = | = | reject unsupported
+specialists.list#1 | specialists:list "s0" wait 30000 | = | = | reject unsupported
+specialists.list#2 | specialists:list {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+specialists.setDelegatedModel#0 | specialists:delegated-set {} wait 30000 | = | = | reject unsupported
+specialists.setDelegatedModel#1 | specialists:delegated-set {"tier":"s0","binding":"s1"} wait 30000 | = | = | reject unsupported
+specialists.setDelegatedModel#2 | specialists:delegated-set {"tier":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true}} wait 30000 | = | = | reject unsupported
+specialists.steer#0 | specialists:steer {} wait 30000 | = | = | reject unsupported
+specialists.steer#1 | specialists:steer {"sessionId":"s0","childId":"s1","text":"s2"} wait 30000 | = | = | reject unsupported
+specialists.steer#2 | specialists:steer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"childId":{"raw":true},"text":3} wait 30000 | = | = | reject unsupported
+sync.addBackend#0 | sync:add-backend "<undefined>" wait 30000 | = | = | reject unsupported
+sync.addBackend#1 | sync:add-backend "s0" wait 30000 | = | = | reject unsupported
+sync.addBackend#2 | sync:add-backend {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+sync.dismissWarning#0 | sync:dismiss-warning {} wait 30000 | = | = | reject unsupported
+sync.dismissWarning#1 | sync:dismiss-warning {"warning":"s0"} wait 30000 | = | = | reject unsupported
+sync.dismissWarning#2 | sync:dismiss-warning {"warning":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sync.force | sync:force "<undefined>" wait 600000 | = | = | reject unsupported
+sync.getConfig | sync:get-config "<undefined>" wait 30000 | = | = | reject unsupported
+sync.getLog#0 | sync:get-log {} wait 30000 | = | = | reject unsupported
+sync.getLog#1 | sync:get-log {"lines":"s0"} wait 30000 | = | = | reject unsupported
+sync.getLog#2 | sync:get-log {"lines":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sync.getStatus | sync:get-status "<undefined>" wait 30000 | = | = | reject unsupported
+sync.openFolder#0 | sync:open-folder {} wait 30000 | = | = | reject unsupported
+sync.openFolder#1 | sync:open-folder {"id":"s0"} wait 30000 | = | = | reject unsupported
+sync.openFolder#2 | sync:open-folder {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sync.pushBackend#0 | sync:push-backend {} wait 600000 | = | = | reject unsupported
+sync.pushBackend#1 | sync:push-backend {"id":"s0"} wait 600000 | = | = | reject unsupported
+sync.pushBackend#2 | sync:push-backend {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 600000 | = | = | reject unsupported
+sync.removeBackend#0 | sync:remove-backend {} wait 30000 | = | = | reject unsupported
+sync.removeBackend#1 | sync:remove-backend {"id":"s0"} wait 30000 | = | = | reject unsupported
+sync.removeBackend#2 | sync:remove-backend {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sync.setConfig#0 | sync:set-config {} wait 30000 | = | = | reject unsupported
+sync.setConfig#1 | sync:set-config {"updates":"s0"} wait 30000 | = | = | reject unsupported
+sync.setConfig#2 | sync:set-config {"updates":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sync.setup.authGdrive#0 | sync:setup:auth-gdrive "<undefined>" wait 240000 | = | = | reject unsupported
+sync.setup.authGdrive#1 | sync:setup:auth-gdrive {"existingRemote":"s0"} wait 240000 | = | = | reject unsupported
+sync.setup.authGdrive#2 | sync:setup:auth-gdrive {"existingRemote":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 240000 | = | = | reject unsupported
+sync.setup.authGithub | sync:setup:auth-github "<undefined>" wait 240000 | = | = | reject unsupported
+sync.setup.checkGdrive | sync:setup:check-gdrive "<undefined>" wait 30000 | = | = | reject unsupported
+sync.setup.checkPrereqs#0 | sync:setup:check-prereqs {} wait 30000 | = | = | reject unsupported
+sync.setup.checkPrereqs#1 | sync:setup:check-prereqs {"backend":"s0"} wait 30000 | = | = | reject unsupported
+sync.setup.checkPrereqs#2 | sync:setup:check-prereqs {"backend":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sync.setup.createRepo#0 | sync:setup:create-repo {} wait 30000 | = | = | reject unsupported
+sync.setup.createRepo#1 | sync:setup:create-repo {"repoName":"s0"} wait 30000 | = | = | reject unsupported
+sync.setup.createRepo#2 | sync:setup:create-repo {"repoName":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+sync.setup.installRclone | sync:setup:install-rclone "<undefined>" wait 30000 | = | = | reject unsupported
+sync.startFresh | sync:start-fresh "<undefined>" wait 30000 | = | = | reject unsupported
+sync.updateBackend#0 | sync:update-backend {} wait 30000 | = | = | reject unsupported
+sync.updateBackend#1 | sync:update-backend {"id":"s0","updates":"s1"} wait 30000 | = | = | reject unsupported
+sync.updateBackend#2 | sync:update-backend {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"updates":{"raw":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.createProject#0 | syncspaces:create-project {} wait 30000 | = | = | reject unsupported
+syncSpaces.createProject#1 | syncspaces:create-project {"name":"s0"} wait 30000 | = | = | reject unsupported
+syncSpaces.createProject#2 | syncspaces:create-project {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.enable#0 | syncspaces:enable {} wait 30000 | = | = | reject unsupported
+syncSpaces.enable#1 | syncspaces:enable {"enabled":"s0"} wait 30000 | = | = | reject unsupported
+syncSpaces.enable#2 | syncspaces:enable {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.importProject#0 | syncspaces:import-project {} wait 30000 | = | = | reject unsupported
+syncSpaces.importProject#1 | syncspaces:import-project {"sourcePath":"s0","name":"s1"} wait 30000 | = | = | reject unsupported
+syncSpaces.importProject#2 | syncspaces:import-project {"sourcePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseForce#0 | syncspaces:lease-force {} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseForce#1 | syncspaces:lease-force {"claudeSessionId":"s0"} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseForce#2 | syncspaces:lease-force {"claudeSessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseQuery#0 | syncspaces:lease-query {} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseQuery#1 | syncspaces:lease-query {"claudeSessionId":"s0"} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseQuery#2 | syncspaces:lease-query {"claudeSessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseTakeover#0 | syncspaces:lease-takeover {} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseTakeover#1 | syncspaces:lease-takeover {"claudeSessionId":"s0"} wait 30000 | = | = | reject unsupported
+syncSpaces.leaseTakeover#2 | syncspaces:lease-takeover {"claudeSessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.listDevices | syncspaces:list-devices "<undefined>" wait 30000 | = | = | reject unsupported
+syncSpaces.onEvent |  | fn | fn | fn
+syncSpaces.removeDevice#0 | syncspaces:remove-device {} wait 30000 | = | = | reject unsupported
+syncSpaces.removeDevice#1 | syncspaces:remove-device {"id":"s0"} wait 30000 | = | = | reject unsupported
+syncSpaces.removeDevice#2 | syncspaces:remove-device {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.removeProject#0 | syncspaces:remove-project {} wait 30000 | = | = | reject unsupported
+syncSpaces.removeProject#1 | syncspaces:remove-project {"name":"s0"} wait 30000 | = | = | reject unsupported
+syncSpaces.removeProject#2 | syncspaces:remove-project {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.renameDevice#0 | syncspaces:rename-device {} wait 30000 | = | = | reject unsupported
+syncSpaces.renameDevice#1 | syncspaces:rename-device {"id":"s0","name":"s1"} wait 30000 | = | = | reject unsupported
+syncSpaces.renameDevice#2 | syncspaces:rename-device {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.renameProject#0 | syncspaces:rename-project {} wait 30000 | = | = | reject unsupported
+syncSpaces.renameProject#1 | syncspaces:rename-project {"name":"s0","displayName":"s1"} wait 30000 | = | = | reject unsupported
+syncSpaces.renameProject#2 | syncspaces:rename-project {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"displayName":{"raw":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.setProjectDescription#0 | syncspaces:set-project-description {} wait 30000 | = | = | reject unsupported
+syncSpaces.setProjectDescription#1 | syncspaces:set-project-description {"name":"s0","description":"s1"} wait 30000 | = | = | reject unsupported
+syncSpaces.setProjectDescription#2 | syncspaces:set-project-description {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.status | syncspaces:status "<undefined>" wait 30000 | = | = | reject unsupported
+syncSpaces.stopProject#0 | syncspaces:stop-project {} wait 30000 | = | = | reject unsupported
+syncSpaces.stopProject#1 | syncspaces:stop-project {"name":"s0"} wait 30000 | = | = | reject unsupported
+syncSpaces.stopProject#2 | syncspaces:stop-project {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+syncSpaces.syncNow#0 | syncspaces:sync-now {} wait 1800000 | = | = | reject unsupported
+syncSpaces.syncNow#1 | syncspaces:sync-now {"spaceId":"s0"} wait 1800000 | = | = | reject unsupported
+syncSpaces.syncNow#2 | syncspaces:sync-now {"spaceId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 1800000 | = | = | reject unsupported
+system.notifyStackState |  | "<undefined>" | "<undefined>" | "<undefined>"
+system.onBack |  | fn | fn | fn
+tags.create#0 | tags:create {} wait 30000 | = | = | reject unsupported
+tags.create#1 | tags:create {"label":"s0","color":"s1"} wait 30000 | = | = | reject unsupported
+tags.create#2 | tags:create {"label":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"color":{"raw":true}} wait 30000 | = | = | reject unsupported
+tags.delete#0 | tags:delete {} wait 30000 | = | = | reject unsupported
+tags.delete#1 | tags:delete {"id":"s0"} wait 30000 | = | = | reject unsupported
+tags.delete#2 | tags:delete {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+tags.list | tags:list "<undefined>" wait 30000 | = | = | reject unsupported
+tags.update#0 | tags:update {} wait 30000 | = | = | reject unsupported
+tags.update#1 | tags:update {"id":"s0","patch":"s1"} wait 30000 | = | = | reject unsupported
+tags.update#2 | tags:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"patch":{"raw":true}} wait 30000 | = | = | reject unsupported
+theme.list | theme:list "<undefined>" wait 30000 | = | [] | []
+theme.marketplace.detail#0 | theme-marketplace:detail {} wait 30000 | = | = | reject unsupported
+theme.marketplace.detail#1 | theme-marketplace:detail {"slug":"s0"} wait 30000 | = | = | reject unsupported
+theme.marketplace.detail#2 | theme-marketplace:detail {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+theme.marketplace.generatePreview#0 | theme-marketplace:generate-preview {} wait 30000 | = | = | reject unsupported
+theme.marketplace.generatePreview#1 | theme-marketplace:generate-preview {"slug":"s0"} wait 30000 | = | = | reject unsupported
+theme.marketplace.generatePreview#2 | theme-marketplace:generate-preview {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+theme.marketplace.install#0 | theme-marketplace:install {} wait 300000 | = | = | reject unsupported
+theme.marketplace.install#1 | theme-marketplace:install {"slug":"s0"} wait 300000 | = | = | reject unsupported
+theme.marketplace.install#2 | theme-marketplace:install {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+theme.marketplace.list#0 | theme-marketplace:list "<undefined>" wait 30000 | = | = | reject unsupported
+theme.marketplace.list#1 | theme-marketplace:list "s0" wait 30000 | = | = | reject unsupported
+theme.marketplace.list#2 | theme-marketplace:list {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+theme.marketplace.publish#0 | theme-marketplace:publish {} wait 30000 | = | = | reject unsupported
+theme.marketplace.publish#1 | theme-marketplace:publish {"slug":"s0"} wait 30000 | = | = | reject unsupported
+theme.marketplace.publish#2 | theme-marketplace:publish {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+theme.marketplace.refreshRegistry | theme-marketplace:refresh-registry "<undefined>" wait 30000 | = | = | null
+theme.marketplace.resolvePublishState#0 | theme-marketplace:resolve-publish-state {} wait 30000 | = | = | {"kind":"unknown","reason":"remote-unsupported: theme-marketplace:resolve-publish-state"}
+theme.marketplace.resolvePublishState#1 | theme-marketplace:resolve-publish-state {"slug":"s0"} wait 30000 | = | = | {"kind":"unknown","reason":"remote-unsupported: theme-marketplace:resolve-publish-state"}
+theme.marketplace.resolvePublishState#2 | theme-marketplace:resolve-publish-state {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | {"kind":"unknown","reason":"remote-unsupported: theme-marketplace:resolve-publish-state"}
+theme.marketplace.uninstall#0 | theme-marketplace:uninstall {} wait 30000 | = | = | reject unsupported
+theme.marketplace.uninstall#1 | theme-marketplace:uninstall {"slug":"s0"} wait 30000 | = | = | reject unsupported
+theme.marketplace.uninstall#2 | theme-marketplace:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+theme.marketplace.update#0 | theme-marketplace:update {} wait 300000 | = | = | reject unsupported
+theme.marketplace.update#1 | theme-marketplace:update {"slug":"s0"} wait 300000 | = | = | reject unsupported
+theme.marketplace.update#2 | theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+theme.onReload |  | fn | fn | fn
+theme.readFile#0 | theme:read-file {} wait 30000 | = | = | null
+theme.readFile#1 | theme:read-file {"slug":"s0"} wait 30000 | = | = | null
+theme.readFile#2 | theme:read-file {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | null
+theme.writeFile#0 | theme:write-file {} wait 30000 | = | = | "<undefined>"
+theme.writeFile#1 | theme:write-file {"slug":"s0","content":"s1"} wait 30000 | = | = | "<undefined>"
+theme.writeFile#2 | theme:write-file {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"content":{"raw":true}} wait 30000 | = | = | "<undefined>"
+tts.ack |  | "<undefined>" | "<undefined>" | "<undefined>"
+tts.download#0 | tts:download {} wait 30000 | = | = | reject unsupported
+tts.download#1 | tts:download {"lang":"s0"} wait 30000 | = | = | reject unsupported
+tts.download#2 | tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+tts.onEvent |  | fn | fn | fn
+tts.speak#0 | tts:speak "<undefined>" wait 30000 | = | = | reject unsupported
+tts.speak#1 | tts:speak "s0" wait 30000 | = | = | reject unsupported
+tts.speak#2 | tts:speak {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+tts.status | tts:status "<undefined>" wait 30000 | = | = | reject unsupported
+tts.stop#0 | tts:stop {} wait 30000 | {"ok":true} | {"ok":true} | {"ok":true}
+tts.stop#1 | tts:stop {"readId":"s0"} wait 30000 | {"ok":true} | {"ok":true} | {"ok":true}
+tts.stop#2 | tts:stop {"readId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | {"ok":true} | {"ok":true} | {"ok":true}
+update.cancel |  | {"success":false} | {"success":false} | {"success":false}
+update.changelog#0 | update:changelog "<undefined>" wait 30000 | = | = | reject unsupported
+update.changelog#1 | update:changelog "s0" wait 30000 | = | = | reject unsupported
+update.changelog#2 | update:changelog {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+update.download |  | reject remote-unsupported | reject remote-unsupported | reject remote-unsupported
+update.getAutoInstall | update:get-auto-install "<undefined>" wait 30000 | = | = | reject unsupported
+update.getBetaChannel | update:get-beta-channel "<undefined>" wait 30000 | = | = | reject unsupported
+update.getCachedDownload |  | null | null | null
+update.launch |  | {"success":false,"error":"remote-unsupported"} | {"success":false,"error":"remote-unsupported"} | {"success":false,"error":"remote-unsupported"}
+update.onInstallProgress |  | fn | fn | fn
+update.onProgress |  | fn | fn | fn
+update.restartToUpdate |  | {"restarting":false} | {"restarting":false} | {"restarting":false}
+update.setAutoInstall#0 | update:set-auto-install {} wait 30000 | = | = | reject unsupported
+update.setAutoInstall#1 | update:set-auto-install {"enabled":"s0"} wait 30000 | = | = | reject unsupported
+update.setAutoInstall#2 | update:set-auto-install {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+update.setBetaChannel#0 | update:set-beta-channel {} wait 30000 | = | = | reject unsupported
+update.setBetaChannel#1 | update:set-beta-channel {"enabled":"s0"} wait 30000 | = | = | reject unsupported
+update.setBetaChannel#2 | update:set-beta-channel {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+voiceVocabulary.get |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
+voiceVocabulary.save |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
+zoom.get |  | 100 | 100 | 100
+zoom.reset |  | throw ReferenceError | throw ReferenceError | throw ReferenceError
+zoom.zoomIn |  | throw ReferenceError | throw ReferenceError | throw ReferenceError
+zoom.zoomOut |  | throw ReferenceError | throw ReferenceError | throw ReferenceError

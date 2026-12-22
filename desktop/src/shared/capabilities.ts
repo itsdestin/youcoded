@@ -7,9 +7,7 @@
 // can do, once, in the handshake (`auth:ok`), and the desktop window reads the same object locally from its preload.
 // A screen asks `capabilities.openInOs`, never "am I Android".
 //
-// Keep this file DATA ONLY (no imports, literal values): scripts/generate-preload-channels.mjs copies
-// PROTOCOL_VERSION and DESKTOP_WINDOW_CAPABILITIES into preload.ts, because Electron's sandboxed preload cannot import
-// another module.
+// Keep this file DATA ONLY (no imports): it is bundled into the sandboxed preload.
 
 /** The version of the handshake and message shapes between a screen and its host. Bump it when a message changes in a
  *  way an older screen or host would misread; a screen never refuses a host over it (it falls back to
@@ -55,6 +53,11 @@ export interface Capabilities {
    *  computer's own window — the browser runs there, and its live picture and controls are not sent to phones in this
    *  release (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §3). */
   assistantBrowser: boolean;
+  /** This screen belongs to the backend it talks to (the computer's own window, or the Android app on its own phone backend), so it may open the files
+   *  made media lives in and change the Read-aloud voice setting. A paired phone or remote browser is a visitor: it sees the media but its
+   *  Open button, voice card and recordings are not offered (card 267 task 11, design §11). Separate from openInOs: the Android app can open a
+   *  made file in the phone's viewer but cannot show a folder, because the Files app cannot see the app's private storage. */
+  mediaOwner: boolean;
   /** This device can start other programs: Claude Code sessions, the terminal, git, shell commands, local models.
    *  False ONLY on the iPhone app's own backend (2026-11-25, card #89): iOS forbids an app from starting any program,
    *  so the assistant there is the app's own engine with its file tools, and anything that is "run a program" is not
@@ -99,6 +102,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
+  mediaOwner: true,
   programs: true,
   claudeCode: true,
   cloudSync: true,
@@ -129,6 +133,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   // lines itself. A host WITH a record says true explicitly in its handshake (remote-server.ts), never by this default (review fix, R5-4a F3).
   sessionRecord: false,
   assistantBrowser: false,
+  mediaOwner: false,
   // TRUE on purpose (see the key's comment): an older host is never an iPhone.
   programs: true,
   claudeCode: true,
@@ -156,6 +161,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: false,
+  mediaOwner: true,
   programs: true,
   claudeCode: true,
   cloudSync: true,
@@ -187,6 +193,8 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   // See the key's comment: git and rclone cannot start on an iPhone.
   cloudSync: false,
   pages: false,
+  // WHY false: media making and Read-aloud voice files are not offered on the iPhone backend (no utility-process sherpa there).
+  mediaOwner: false,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

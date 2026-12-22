@@ -22,7 +22,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
 
   // Generate preview on mount
   useEffect(() => {
-    const claude = (window as any).claude;
+    const claude = window.claude;
     if (!claude?.theme?.marketplace?.generatePreview) {
       setPreviewLoading(false);
       return;
@@ -44,7 +44,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
   // Null means "still resolving" (shows a neutral placeholder).
   useEffect(() => {
     let cancelled = false;
-    const claude = (window as any).claude;
+    const claude = window.claude;
     claude?.theme?.marketplace?.resolvePublishState?.(themeSlug)
       .then((state: PublishState | null) => {
         if (!cancelled && state) setPublishState(state);
@@ -61,7 +61,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
     setPublishing(true);
     setPublishError(null);
     try {
-      const claude = (window as any).claude;
+      const claude = window.claude;
       const result = await claude?.theme?.marketplace?.publish(themeSlug);
       if (result?.prUrl && result?.prNumber) {
         // Optimistic flip — don't wait for re-resolve
@@ -186,7 +186,7 @@ function renderPublishButton(args: {
   }
 
   const openExternal = (url: string) => {
-    (window as any).claude?.shell?.openExternal?.(url);
+    window.claude?.shell?.openExternal?.(url);
   };
 
   if (state.kind === 'in-review') {

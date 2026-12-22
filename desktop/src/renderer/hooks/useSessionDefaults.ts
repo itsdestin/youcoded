@@ -37,7 +37,7 @@ export function useSessionDefaults(settingsOpen: boolean): SessionDefaults {
   const shownJson = useRef(JSON.stringify(INITIAL));
   // A failed read keeps what is shown: an unknown answer is not "no defaults".
   const load = useCallback(() => {
-    (window as any).claude?.defaults?.get?.().then((defs: any) => {
+    window.claude?.defaults?.get?.().then((defs: any) => {
       // Only a real change is stored. WHY: this runs on every window focus, and a fresh
       // object with the same values would redraw the whole app on each switch back to it.
       // The file is a few small JSON fields, so comparing their JSON is exact and cheap.

@@ -11,7 +11,7 @@ export function useZoomControls() {
 
   // Fetch actual zoom level on mount — Electron may have persisted a non-100% zoom
   useEffect(() => {
-    (window as any).claude?.zoom?.get?.().then((p: number) => {
+    window.claude?.zoom?.get?.().then((p: number) => {
       if (p && p !== 100) setZoomPercent(p);
     }).catch(() => {});
   }, []);
@@ -25,17 +25,17 @@ export function useZoomControls() {
   }, []);
 
   const handleZoomIn = useCallback(async () => {
-    const percent = await (window as any).claude.zoom.zoomIn();
+    const percent = await window.claude.zoom.zoomIn();
     showZoom(percent);
   }, [showZoom]);
 
   const handleZoomOut = useCallback(async () => {
-    const percent = await (window as any).claude.zoom.zoomOut();
+    const percent = await window.claude.zoom.zoomOut();
     showZoom(percent);
   }, [showZoom]);
 
   const handleZoomReset = useCallback(async () => {
-    const percent = await (window as any).claude.zoom.reset();
+    const percent = await window.claude.zoom.reset();
     showZoom(percent);
   }, [showZoom]);
 

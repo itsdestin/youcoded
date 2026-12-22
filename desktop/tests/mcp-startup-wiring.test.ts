@@ -145,8 +145,6 @@ function makeMockSkillProvider() {
     createPromptSkill: vi.fn(),
     deletePromptSkill: vi.fn(),
     publish: vi.fn(),
-    generateShareLink: vi.fn(),
-    importFromLink: vi.fn(),
     getCuratedDefaults: vi.fn(() => []),
   };
 }

@@ -44,7 +44,7 @@ function SandboxNotice({ onDismiss }: { onDismiss: () => void }) {
 }
 import { ContextMenu } from '../context-menu/ContextMenu';
 
-function bridge() { return (window as any).claude.browser; }
+function bridge() { return window.claude.browser; }
 
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return ''; }

@@ -73,7 +73,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
 
   const load = useCallback(async () => {
     try {
-      const list = await (window as any).claude.folders.list();
+      const list = await window.claude.folders.list();
       if (!Array.isArray(list)) throw new Error('folders.list did not answer a list');
       setFolders(list);
       setLoadFailed(false);
@@ -398,9 +398,9 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
               <button
                 onClick={async () => {
                   try {
-                    const folder = await (window as any).claude.dialog.openFolder();
+                    const folder = await window.claude.dialog.openFolder();
                     if (folder) {
-                      await (window as any).claude.folders.add(folder);
+                      await window.claude.folders.add(folder);
                       await load();
                       onChange(folder);
                       setOpen(false);

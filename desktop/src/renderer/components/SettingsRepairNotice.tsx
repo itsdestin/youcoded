@@ -11,7 +11,7 @@ declare const __SHOOT__: boolean;
 export default function SettingsRepairNotice() {
   useEffect(() => {
     if (typeof __SHOOT__ !== 'undefined' && __SHOOT__) return;
-    const ask = (window as any).claude?.settings?.takeRepairNotice;
+    const ask = window.claude?.settings?.takeRepairNotice;
     if (typeof ask !== 'function') return;
     // A failed ask (an older host, a phone) is simply no notice; it must never raise an error of its own.
     Promise.resolve(ask()).then((n: { backupPath?: string } | null) => {

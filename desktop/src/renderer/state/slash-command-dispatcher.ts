@@ -270,7 +270,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       }
 
       // Persist fast/effort local state (fire-and-forget) so chips update.
-      const modesApi = (window as any).claude?.modes;
+      const modesApi = window.claude?.modes;
       if (cmd === '/fast' && modesApi) {
         // WHY the group (R-1 review 2026-11-18): the old /^on|true|1$/i read as "starts with on, contains true, or
         // ends with 1", so "/fast only" or "/fast version-1" turned Fast mode on. Only an exact on / true / 1 does.

@@ -26,7 +26,7 @@ import { useSkills } from './skill-context';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 
 // window.claude is typed for skills but not for theme.marketplace — cast via any
-const claude = () => (window as any).claude;
+const claude = () => window.claude;
 /** Marks a failed read of the installed-packages map, so it is told apart from a real empty one. */
 const PACKAGES_UNREAD = Symbol('packages-unread');
 
@@ -277,7 +277,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     setError(null);
     try {
       // Phase 3a: include packages map so update detection works on first load
-      const marketplaceApi = (window as any).claude.marketplace;
+      const marketplaceApi = window.claude.marketplace;
       // Marketplace redesign Phase 1: featured is additive and non-blocking;
       // fall back to empty hero/rails if the endpoint isn't available (older
       // app versions) or the network call fails.
@@ -573,7 +573,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     try {
       result = type === 'theme'
         ? await claude().theme.marketplace.update(id)
-        : await (window as any).claude.skills.update(id);
+        : await window.claude.skills.update(id);
       // Both update channels answer { ok: false, error }. Rejecting carries the same
       // reason to UpdateButton, which shows a rejection's message beside the button.
       const failure = answeredFailure(result);
@@ -670,14 +670,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // on `appearance:sync`. Refetch the list to stay in sync — the payload is
   // just a signal, not the updated data.
   useEffect(() => {
-    const onSync = (window as any).claude?.appearance?.onSync;
+    const onSync = window.claude?.appearance?.onSync;
     if (typeof onSync !== 'function') return;
     const unsub = onSync(async (prefs: any) => {
       // Before the first demand there is no copy to keep in sync — the first
       // fetch reads the current list anyway.
       if (prefs?.themeFavoritesChanged && demanded.current) {
         try {
-          const favs = await (window as any).claude.appearance.getFavoriteThemes();
+          const favs = await window.claude.appearance.getFavoriteThemes();
           setThemeFavoritesState(favs || []);
         } catch { /* best-effort refresh */ }
       }
@@ -691,7 +691,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // list may have changed — refetch so the Library reflects new/deleted/
   // edited user themes immediately rather than at next mount.
   useEffect(() => {
-    const onReload = (window as any).claude?.theme?.onReload;
+    const onReload = window.claude?.theme?.onReload;
     if (typeof onReload !== 'function') return;
     const unsub = onReload(() => {
       // Same gate: nothing to refresh until a consumer has asked once.

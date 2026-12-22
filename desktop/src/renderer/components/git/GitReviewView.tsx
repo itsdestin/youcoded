@@ -28,7 +28,7 @@ export interface GitReviewViewProps {
 }
 
 function gitApi(): any {
-  return (window as any).claude?.git;
+  return window.claude?.git;
 }
 
 /** A failure said the approved way: one plain sentence naming what failed, Try again

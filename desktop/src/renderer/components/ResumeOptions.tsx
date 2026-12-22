@@ -120,7 +120,7 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
 }) {
   // Launch in new window — hidden on remote/Android (single-window).
   // WHY nativeWindows too (2026-11-01 phone test): the remote shim defines openDetached as a no-op, so the phone showed the switch.
-  const detachAvailable = allowNewWindow && getCapabilities().nativeWindows && typeof (window as any).claude?.detach?.openDetached === 'function';
+  const detachAvailable = allowNewWindow && getCapabilities().nativeWindows && typeof window.claude?.detach?.openDetached === 'function';
   const dangerous = isClaudeCode(s.provider) && options.dangerous; // WHY isClaudeCode: Skip permissions is a Claude Code switch
   // A native row stays disabled until a model binding exists (manual pick or a
   // prefill auto-select) — never resume with no binding to launch.

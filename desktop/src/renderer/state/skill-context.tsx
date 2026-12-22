@@ -29,7 +29,6 @@ interface SkillActions {
   retryLoad: () => void;
   setFavorite: (id: string, favorited: boolean) => Promise<void>;
   setChips: (chips: ChipConfig[]) => Promise<void>;
-  getShareLink: (id: string) => Promise<string>;
   publish: (id: string) => Promise<{ prUrl: string }>;
 }
 
@@ -157,16 +156,15 @@ export function SkillProvider({ children }: { children: ReactNode }) {
   );
 
   // Stable references for pass-through IPC methods (no state dependencies)
-  const getShareLink = useCallback((id: string) => window.claude.skills.getShareLink(id), []);
   const publish = useCallback((id: string) => window.claude.skills.publish(id), []);
 
   const value = useMemo<SkillContextValue>(() => ({
     installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, refreshCommands: loadCommands,
     refreshInstalled, retryLoad, setFavorite: setFavoriteAction, setChips: setChipsAction,
-    getShareLink, publish,
+    publish,
   }), [installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, loadCommands,
        refreshInstalled, retryLoad, setFavoriteAction, setChipsAction,
-       getShareLink, publish]);
+       publish]);
 
   return <SkillContext.Provider value={value}>{children}</SkillContext.Provider>;
 }

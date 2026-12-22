@@ -18,7 +18,7 @@ import type { SessionInfo } from '../../shared/types';
 import { chooseTearOffModel, dragCarriesSession, readSessionDrag, localSessionDrag } from '../session-drag-model';
 
 export function SessionDropZone({ sessions }: { sessions: SessionInfo[] }) {
-  const enabled = chooseTearOffModel((window as any).claude?.platformFacts) === 'html-drag';
+  const enabled = chooseTearOffModel(window.claude?.platformFacts) === 'html-drag';
   // A session drag is somewhere over this window: mount the (transparent) zone
   // so it can receive its own dragover. Set from a document-level dragenter,
   // because the zone cannot receive anything before it exists.
@@ -66,7 +66,7 @@ export function SessionDropZone({ sessions }: { sessions: SessionInfo[] }) {
     e.stopPropagation();
     setHot(false);
     setArmed(false);
-    const det = (window as any).claude?.detach;
+    const det = window.claude?.detach;
     if (sessions.some((s) => s.id === sessionId)) {
       // Our own pill: a new window. The compositor places it (there are no
       // coordinates to ask for on Wayland).

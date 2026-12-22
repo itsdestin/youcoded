@@ -22,7 +22,7 @@ import { agyUsageEpoch, getAgyUsageHeld, noteAgyReading, subscribeAgyUsageHeld }
 const api = (): {
   status: (opts?: { refresh?: boolean }) => Promise<AgyAccountStatus>;
   signOut: () => Promise<boolean>;
-} | undefined => (window as any).claude?.antigravity;
+} | undefined => window.claude?.antigravity;
 
 /** The plugin's button first, then the card's own (Sign out last, as on Claude Code's card). Null when there is neither. */
 function withPlugin(pluginButton: React.ReactNode, own: React.ReactNode): React.ReactNode {

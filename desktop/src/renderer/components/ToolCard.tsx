@@ -591,7 +591,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   requestId: string;
   /** A non-tool ask (the browser's) that must look and behave exactly like a tool ask (Destin, 2026-11-02): same
    *  colours, keys and click-only rule, with its own question, note and place to send the answer. */
-  custom?: { question: string; note?: React.ReactNode; answer: (decision: object) => Promise<unknown> };
+  custom?: { question: string; note?: React.ReactNode; body?: React.ReactNode; money?: { approve: string; decline: string; chat?: string; approveVariant?: 'primary'; approveDisabled?: boolean; lead?: React.ReactNode }; answer: (decision: object) => Promise<unknown> };
   /** Specialists 1c: render the generic row WITHOUT its own band (border/bg/
    *  padding) so a host can lay it out inline — the specialists popup puts the
    *  buttons on the same line as the request. Confirm and safety-stop paths
@@ -737,14 +737,17 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
 
   // Set when an answer got NO reply (the call rejected); cleared on the next try.
   const [unconfirmed, setUnconfirmed] = useState(false);
+  // WHY a refusal is kept apart: when the host REFUSED an answer (and said why), "couldn't confirm it reached" would be false and unhelpful; the reason is shown instead.
+  const [refusal, setRefusal] = useState<string | null>(null);
   const handleRespond = useCallback(async (decision: object) => {
     // A phone draws the answer at once and the helper sees it through; this component never waits (it is gone the moment the card is answered).
     if (onAnswerNow?.(decision)) return;
     setResponding(true);
     setUnconfirmed(false);
+    setRefusal(null);
     try {
       // A non-tool ask is answered through its own channel, not the session's permission socket.
-      const delivered = await (custom ? custom.answer(decision) : (window as any).claude.session.respondToPermission(requestId, decision));
+      const delivered = await (custom ? custom.answer(decision) : window.claude.session.respondToPermission(requestId, decision));
       if (delivered === false) {
         // The host confirmed the request is already closed — that one IS expired.
         console.warn('Permission response not delivered — socket already closed');
@@ -762,12 +765,16 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
       // onFailed marks the card failed as "expired" and broadcasts that to every
       // device, asserting the answer was lost when it may have arrived. The card
       // stays answerable instead, and says what is actually known.
-      setUnconfirmed(true);
+      const why = (err as { refusal?: unknown } | null)?.refusal;
+      if (typeof why === 'string' && why) setRefusal(why); else setUnconfirmed(true);
     }
   }, [requestId, onResponded, onFailed, onAnswerNow, custom]);
   // Same sentence in every button layout below (and in the question card and the
   // buddy's compact strip): the answer's fate is unknown, so it says only that.
-  const unconfirmedNote = unconfirmed || answerUnconfirmed ? (
+  const unconfirmedNote = refusal ? (
+    // MOCKUP wording: the reason is main's own short sentence.
+    <p role="alert" className="text-3xs text-fg-muted leading-relaxed">That answer wasn&apos;t accepted: {refusal}. Pick again and send it again.</p>
+  ) : unconfirmed || answerUnconfirmed ? (
     <p role="alert" className="text-3xs text-fg-muted leading-relaxed">
       YouCoded couldn&apos;t confirm your answer reached the session. If this is still waiting for you, answer again.
     </p>
@@ -963,6 +970,44 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           >
             Always allow
           </button>
+        </div>
+        {unconfirmedNote}
+      </div>
+    );
+  }
+
+  // Card #267: an ask that spends money. Same frame, question and note as the generic ask below; only the buttons differ
+  // (flush right; the generic ask's own button pills).
+  // Absent `custom.money`, nothing here runs and every other ask is unchanged.
+  if (custom?.money) {
+    const m = custom.money;
+    return (
+      <div className={bare ? 'space-y-2' : 'px-3 py-2 border-t border-edge bg-inset/30 space-y-2'}>
+        <p className="text-xs font-medium text-fg-2 break-words">{custom.question}</p>
+        {custom.body}
+        {custom.note && <p className="text-3xs text-fg-muted leading-relaxed">{custom.note}</p>}
+        {/* Same row, order and left edge as the generic ask (Yes first, then the chat-wide choice, then No). */}
+        <div className={`flex flex-wrap items-center gap-2 ${m.approveVariant === 'primary' ? 'justify-end' : ''}`}>
+          {m.approveVariant === 'primary' ? (
+            // A step that is not an approval (Connect a provider). WHY the outlined button first and the filled one LAST, flush right: that is
+            // the approved picture (design3-media-approval-b-header-chatgpt-only / -no-provider) and the guide's rule that the primary sits at the right end.
+            <>
+              <Button variant="secondary" size="sm" disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'deny' } })}>{m.decline}</Button>
+              <Button variant="primary" size="sm" disabled={responding || m.approveDisabled} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}>{m.approve}</Button>
+            </>
+          ) : (
+            // Destin (2026-11-18): "just use normal approval card styling" - the very pills the generic ask uses
+            // (green yes, blue chat-wide choice, red no), in its order, with this ask's words.
+            <>
+              <button disabled={responding || m.approveDisabled} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}
+                className={`px-3 ${pad} text-xs font-medium rounded-lg bg-green-400/60 hover:bg-green-400/80 text-green-100 transition-colors disabled:opacity-50`}>{m.approve}</button>
+              {m.chat && <button disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'allow' }, allowForChat: true })}
+                className={`px-3 ${pad} text-xs font-medium rounded-lg whitespace-nowrap ${BROAD_ALLOW_COLORS} transition-colors disabled:opacity-50`}>{m.chat}</button>}
+              <button disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'deny' } })}
+                className={`px-3 ${pad} text-xs font-medium rounded-lg bg-red-400/60 hover:bg-red-400/80 text-red-100 transition-colors disabled:opacity-50`}>{m.decline}</button>
+            </>
+          )}
+          {m.lead}
         </div>
         {unconfirmedNote}
       </div>
@@ -1199,7 +1244,7 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
     }
     const hasNotes = Object.keys(notesObj).length > 0;
     try {
-      const delivered = await (window as any).claude.session.respondToPermission(requestId, {
+      const delivered = await window.claude.session.respondToPermission(requestId, {
         decision: {
           behavior: 'allow',
           updatedInput: {
@@ -1232,7 +1277,7 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
     setResponding(true);
     setUnconfirmed(false);
     try {
-      const delivered = await (window as any).claude.session.respondToPermission(requestId, {
+      const delivered = await window.claude.session.respondToPermission(requestId, {
         decision: { behavior: 'deny' },
       });
       if (delivered === false) {
@@ -1484,7 +1529,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // A message to another of your sessions: your title for it and what became of it (deck cc-workflows-messaging A-7, A-8).
   // Subscribes to nothing on any other card.
   const peer = usePeerMessage(sessionId, tool);
-  const display = ask ? { label: ask.label, detail: ask.detail ?? '' }
+  const display: { label: string; detail: React.ReactNode } = ask ? { label: ask.label, detail: ask.detail ?? '' }
     // WHY the plain wording: a server can give its tool the name of one of the app's own, whose wording would then say something else
     // ("Sent a link", before anything was approved). YouCoded's own comment and Pages tools are known by their exact server names
     // (app-tool-words.ts matches only ours), so their ask reads in plain words, still in the "-ing" form: nothing has happened yet.
@@ -1650,7 +1695,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             if (!sessionId) return;
             const action = { type: 'PERMISSION_CARD_RESOLVED' as const, sessionId, toolUseId: tool.toolUseId };
             dispatch(action);
-            (window as any).claude?.remote?.broadcastAction?.(action);
+            window.claude?.remote?.broadcastAction?.(action);
           };
           return isPlanApproval && sessionId
             ? <PlanApprovalCard sessionId={sessionId} onAnswered={settle} />
@@ -1660,14 +1705,14 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
           if (sessionId && tool.requestId) {
             const action = { type: 'PERMISSION_RESPONDED' as const, sessionId, requestId: tool.requestId };
             dispatch(action);
-            (window as any).claude?.remote?.broadcastAction(action);
+            window.claude?.remote?.broadcastAction(action);
           }
         };
         // One-core R6-2: a phone answers at once (state/phone-actions.ts); the computer's own window and a helper's ask keep the old path.
         const answerNow = (decision: object): boolean => !!sessionId && !!tool.requestId && !tool.specialist && answerPermission({
           sessionId, requestId: tool.requestId, decision, dispatch,
           tools: () => chatStore.getSession(sessionId).toolCalls,
-          broadcast: (a) => (window as any).claude?.remote?.broadcastAction?.(a),
+          broadcast: (a) => window.claude?.remote?.broadcastAction?.(a),
         });
         const onFailedCb = () => {
           if (sessionId && tool.requestId) {
@@ -1679,7 +1724,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
               requestId: tool.requestId, reason: 'delivery-failed' as const,
             };
             dispatch(action);
-            (window as any).claude?.remote?.broadcastAction(action);
+            window.claude?.remote?.broadcastAction(action);
           }
         };
         return isAskUser ? (
@@ -1708,16 +1753,16 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
               // a late one changes nothing). Never a deny here: a deny that beat
               // the keystroke would reject the plan the user just approved.
               if (tool.requestId) {
-                (window as any).claude.session.respondToPermission(tool.requestId, {}).catch(() => {});
+                window.claude.session.respondToPermission(tool.requestId, {}).catch(() => {});
               }
             }}
           />
         ) : (
           <PermissionButtons
             requestId={tool.requestId}
-            custom={ask && { question: ask.question, note: ask.note, answer: ask.answer }}
+            custom={ask && { question: ask.question, note: ask.note, body: ask.body, money: ask.money, answer: ask.answer }}
             // A helper's request is click-only — see PermissionButtons.noKeyboard.
-            noKeyboard={!!tool.specialist || !!ask?.noKeyboard}
+            noKeyboard={!!tool.specialist || !!ask?.noKeyboard || !!ask?.money}
             suggestions={tool.permissionSuggestions}
             denyListed={tool.denyListed}
             toolName={tool.toolName}

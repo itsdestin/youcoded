@@ -6,6 +6,15 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // Card #267: the picked read-aloud design (the outline), drawn in the real chat, photographed part-way through a reading (readAloudDemo).
+  { ...chat('chat#read-aloud', 'view'), session: 'wb-1', params: { readAloudDemo: '1' }, newIn: 'after' as const },
+  // The other Read aloud states, each against the workbench's fake voice (tts-mock.ts): the first-time card, its download, the phone's own voice, no voice.
+  { ...chat('chat#read-aloud-first-time', 'view'), session: 'wb-1', params: { readAloudDemo: 'offer' }, newIn: 'after' as const },
+  // 2026-12-22: a message in a language whose voice is not on the computer yet.
+  { ...chat('chat#read-aloud-language', 'view'), session: 'wb-1', params: { readAloudDemo: 'language-offer' }, newIn: 'after' as const },
+  { ...chat('chat#read-aloud-downloading', 'view'), session: 'wb-1', params: { readAloudDemo: 'downloading' }, newIn: 'after' as const },
+  { ...chat('chat#read-aloud-no-voice', 'view'), session: 'wb-1', params: { readAloudDemo: 'none' }, sameAs: { name: 'dev/toast#none', why: 'with no voice anywhere the chip shows only the shared notice box, drawn off-screen at the corner' }, newIn: 'after' as const },
+  { ...chat('chat#read-aloud-phone', 'view'), session: 'wb-1', params: { readAloudDemo: '1' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
   // Lighter-effects deck (2026-12-12): the "Reduce visual effects" window, and the chat with Reduced effects
   // on (fully solid panels and bubbles), to set beside the plain chat.
   { ...chat('chat/lighter-offer', 'dialog'), session: 'wb-1', params: { lighterOffer: '1' }, newIn: 'after' as const },
@@ -68,6 +77,32 @@ export const CHAT: readonly ScreenEntry[] = [
   ...(['cc', 'native'] as const).flatMap(rt => (['before-', ''] as const).map(when => ({
     ...chat(`chat#model-switch-${when}${rt}`, 'view'), session: rt === 'cc' ? 'wb-1' : 'wb-2', params: { seed: `bubbles-model-switch-${when}${rt}` },
   }))),
+  // Card #267 task 6: the media money card from the `media-ask` fact (seed-chat.ts ?mediaAsk=), light and phone width, and a finished picture,
+  // its right-click menu, the "not on this computer" box, and each way making can fail. Approved pictures: media-creation deck, WB-screens.
+  ...(['approve', 'edit', 'edit-outside', 'chatgpt-only', 'no-provider', 'limit'] as const).map((k) => ({ ...chat(`chat#media-ask-${k}`, 'view'), session: 'wb-1', params: { mediaAsk: k }, newIn: 'after' as const })),
+  { ...chat('chat#media-ask-approve-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve', platform: 'android' }, newIn: 'after' as const },
+  ...(['picture', 'not-here', 'refused', 'credit', 'not-set-up', 'busy', 'unknown', 'maybe-charged', 'stopped'] as const).map((k) => ({ ...chat(`chat#media-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-${k}` }, newIn: 'after' as const })),
+  { ...chat('chat#media-picture-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-picture', platform: 'android' }, newIn: 'after' as const },
+  // Card #267 task 7: a video being made (with and without progress), the finished small card, and the two ways it can end without a video. Approved picture:
+  // design4-media-video-card-making-then-small.
+  ...(['making', 'making-quiet', 'done', 'failed', 'unconfirmed'] as const).map((k) => ({ ...chat(`chat#media-video-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-video-${k}` }, newIn: 'after' as const })),
+  ...(['making', 'done'] as const).map((k) => ({ ...chat(`chat#media-video-${k}-phone`, 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: `bubbles-media-video-${k}`, platform: 'android' }, newIn: 'after' as const })),
+  // Card #267 task 8: the sound box (approved pictures design3-media-sound-card-a-two-lines, design5-media-phone-adjusted): paused, playing 12 s in (a stand-in player,
+  // ?soundDemo=playing, frozen at 12 s once Play is pressed), a price that is only about, a file that is not here, the ways making a sound can fail, and the phone.
+  ...(['here', 'about', 'not-here', 'unknown', 'unsaved', 'maybe-charged'] as const).map((k) => ({ ...chat(`chat#media-sound-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-sound-${k}` }, newIn: 'after' as const })),
+  ...(['approve-sound', 'approve-sound-openrouter', 'no-provider-sound'] as const).map((k) => ({ ...chat(`chat#media-ask-${k}`, 'view'), session: 'wb-1', params: { mediaAsk: k }, newIn: 'after' as const })),
+  { ...chat('chat#media-ask-approve-sound-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve-sound', platform: 'android' }, newIn: 'after' as const },
+  { ...chat('chat#media-sound-playing', 'view'), session: 'wb-2', params: { seed: 'bubbles-media-sound-here', soundDemo: 'playing' }, open: ['Play'], newIn: 'after' as const },
+  { ...chat('chat#media-sound-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android' }, newIn: 'after' as const },
+  { ...chat('chat#media-sound-phone-playing', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android', soundDemo: 'playing' }, open: ['Play'], newIn: 'after' as const },
+  { ...chat('chat#media-sound-phone-too-large', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-too-large', platform: 'android' }, newIn: 'after' as const },
+  // Card #267 task 11 (design §11, the phone table): the pictures above ending `-phone` are the ANDROID APP on its own phone backend, which now shows Open (the
+  // phone's own viewer) and no View in folder (the Files app cannot see the app's private folder). These three are a phone PAIRED to a computer: the files are on the
+  // computer, so neither button is offered (no dead button).
+  ...([['picture', 'bubbles-media-picture'], ['sound', 'bubbles-media-sound-here'], ['video-done', 'bubbles-media-video-done']] as const).map(([k, seed]) => ({
+    ...chat(`chat#media-${k}-phone-paired`, 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed, platform: 'android', connection: 'remote' }, newIn: 'after' as const,
+  })),
+  { ...chat('chat/menu/made-picture', 'menu'), session: 'wb-2', params: { seed: 'bubbles-media-picture' }, newIn: 'after' as const },
   // Card #236 (sign-in expiry + no internet, 2026-11-18): Claude Code's "Login expired" reply, the sign-in from the card, and the
   // ChatGPT / OpenRouter / no-internet cards. The "before" of each is the same conversation on master.
   { ...chat('chat#signin-expired-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired' } },
@@ -246,6 +281,11 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/chip-choice', 'view'),
   // Card #143 a: right-click on a picture in a chat.
   { ...chat('chat/menu/image', 'menu'), session: 'wb-2', params: { seed: 'bubbles-picture' } },
+  // Card #267 task 10: the mic's menu (Speech to text / Attach a recording), a recording in progress (the workbench's fake microphone), the recording as sent, and on a phone.
+  { ...chat('chat/voice/menu', 'dialog'), newIn: 'after' as const },
+  { ...chat('chat/voice/recording', 'view'), newIn: 'after' as const },
+  { ...chat('chat#recording-sent', 'view'), session: 'wb-2', params: { seed: 'bubbles-recording-sent' }, newIn: 'after' as const },
+  { ...chat('chat#recording-sent-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-recording-sent', platform: 'android' }, newIn: 'after' as const },
   chat('chat/voice/vocabulary', 'dialog'),
   { ...chat('chat/voice/vocabulary#empty', 'dialog'), params: { vocabulary: 'empty' } },
   { ...chat('chat/voice/vocabulary#stress', 'dialog', 'stress'), scenario: 'stress', params: { vocabulary: 'stress' } },

@@ -92,7 +92,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
           <ErrorState
             message={describeBytesError(code, noun)}
             onRetry={reload}
-            moreActions={canOpenInOs ? [{ label: 'Open in default app', onClick: () => (window.claude as any).shell?.openPath?.(absolutePath) }] : undefined}
+            moreActions={canOpenInOs ? [{ label: 'Open in default app', onClick: () => window.claude.shell?.openPath?.(absolutePath) }] : undefined}
           />
         </div>
       );
@@ -102,7 +102,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
         <div className="flex flex-col items-center gap-3">
           <span>{describeBytesError(code, noun)}</span>
           {canOpenInOs && (
-            <Button size="sm" onClick={() => (window.claude as any).shell?.openPath?.(absolutePath)}>
+            <Button size="sm" onClick={() => window.claude.shell?.openPath?.(absolutePath)}>
               Open in default app
             </Button>
           )}

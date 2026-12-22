@@ -76,8 +76,6 @@ export const skillsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SKILLS_GET_CHIPS, kind: 'handle', handler: () => skillsDeps().skillProvider.getChips() }),
   defineChannel({ name: IPC.SKILLS_SET_CHIPS, kind: 'handle', handler: ({ chips }) => skillsDeps().skillProvider.setChips(chips) }),
   defineChannel({ name: IPC.SKILLS_PUBLISH, kind: 'handle', handler: ({ id }) => skillsDeps().skillProvider.publish(id) }),
-  defineChannel({ name: IPC.SKILLS_GET_SHARE_LINK, kind: 'handle', handler: ({ id }) => skillsDeps().skillProvider.generateShareLink(id) }),
-  defineChannel({ name: IPC.SKILLS_IMPORT_FROM_LINK, kind: 'handle', handler: ({ encoded }) => skillsDeps().skillProvider.importFromLink(encoded) }),
   defineChannel({ name: IPC.SKILLS_GET_CURATED_DEFAULTS, kind: 'handle', handler: () => skillsDeps().skillProvider.getCuratedDefaults() }),
   // The marketplace's hero and rails: refused on a phone before, still refused.
   defineChannel({ name: IPC.SKILLS_GET_FEATURED, kind: 'handle', handler: () => skillsDeps().skillProvider.getFeatured() }),

@@ -52,7 +52,8 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe('authGdrive', () => {
+// WHY not on Windows (2026-12-21): the stand-in is a shell script, and Windows starts only a real `rclone.exe`. Nothing here differs by system.
+describe.skipIf(process.platform === 'win32')('authGdrive', () => {
   it('without an existing connection named, a second sign-in still makes a second connection (the "add another account" path)', async () => {
     const r = await authGdrive();
     expect(r).toMatchObject({ success: true, remoteName: 'gdrive' }); // the first drive remote it finds, as before

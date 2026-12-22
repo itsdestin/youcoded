@@ -1,20 +1,6 @@
-// first-run.ts — the setup wizard's channels and the band above the message box, for the computer's
-// own windows.
-//
-// WHY (2026-09-30 one-core R3-3): these ten handlers were spread over four hand-written places:
-// registerFirstRunIpc and the late sign-in copy of it in main.ts (two near-identical sets, one of
-// which logged failures and one of which swallowed them), registerFirstRunLocalIpc (called from
-// both), and the band's two handlers in ipc-handlers.ts. A phone had no case for any of them and
-// was told "not available over remote access" (the shim answers `firstRun` itself, without asking
-// the computer). Kept exactly: every entry is `desktopOnly`. First-run is the computer's own setup.
-// Two behaviour notes, neither visible on screen:
-//   - Failures in the late sign-in copy are now logged like the first copy's (they were swallowed).
-//   - Before its manager exists (a launch that is not a first run and has not needed the late
-//     sign-in yet) retry/start-auth/etc. now do nothing, where they used to throw "no handler".
-// The wizard itself (FirstRunManager) is created in main.ts, after the window, so main.ts hands it
-// over through bindFirstRunManager; everything registerIpcHandlers builds arrives through
-// bindFirstRunNative. The `first-run:state` PUSH (state changes) keeps living in main.ts: a push has
-// no receiver here and shares the channel name with the request below.
+// Setup and message-box band channels, all `desktopOnly`: first-run is this computer's own setup.
+// main.ts creates the wizard and binds it (bindFirstRunManager); registerIpcHandlers binds the rest
+// (bindFirstRunNative). The `first-run:state` push lives in main.ts: it shares a request's name.
 import type { FirstRunManager, FirstRunNativeDeps, OpenRouterSignInAuth } from '../first-run';
 import type { ChatGptAuth } from '../providers/chatgpt-auth';
 import type { ProviderRegistry } from '../providers/provider-registry';
@@ -41,7 +27,7 @@ interface ManagerBinding {
   getManager: () => FirstRunManager | null;
   /** What first-run:state answers (main.ts owns the late "is auth still usable?" check). */
   getState: () => unknown;
-  /** Null = the ChatGPT sign-in arm is off (the late copy's kill-switch gate). */
+  /** Null = the ChatGPT sign-in arm is off (the late sign-in's kill-switch gate). */
   chatgptAuth: ChatGptAuth | null;
 }
 
@@ -53,13 +39,11 @@ const setupLive = new Map<string, { latest: DownloadProgress; first: { at: numbe
 /** Called once by registerIpcHandlers with what it builds (providers, engine, models, deps). */
 export function bindFirstRunNative(next: NativeBinding): void {
   native = next;
-  // The band above the message box reads this AFTER setup, when main.ts wires no wizard at all, so the
-  // listener lives with the channel, registered on every launch.
+  // The band reads this after setup, so the listener is registered on every launch.
   next.modelManager.on('download-progress', (p: DownloadProgress) => {
     const key = `${p.repo}::${p.quant}`;
     const prev = setupLive.get(key);
-    // The rate is measured from the first event of THIS attempt, so a resume does not inherit the
-    // previous attempt's clock.
+    // The rate is measured from this attempt's first event, so a resume starts a fresh clock.
     const first = prev && prev.latest.downloadId === p.downloadId ? prev.first : { at: Date.now(), bytes: p.receivedBytes };
     setupLive.set(key, { latest: p, first });
   });
@@ -93,11 +77,8 @@ export const firstRunChannels: MainChannelDef[] = [
           // claude auth login opens the browser itself — don't double-open
           await m.handleOAuthLogin();
         } else if (mode === 'chatgpt' && wizard?.chatgptAuth) {
-          // Opens the browser through ChatGptAuth and waits for the callback. handleChatGptLogin
-          // catches signIn()'s own throws (port 1455 held, no keychain) into lastError itself — the
-          // catch below is only the last resort. WHY gated on chatgptAuth (null when the kill switch
-          // is on): an ungated arm would still open a browser tab and bind port 1455 with the
-          // feature turned off (review T4 F3).
+          // handleChatGptLogin reports signIn()'s own throws in lastError. WHY gated on chatgptAuth
+          // (null when the kill switch is on): else a tab still opens and port 1455 is bound with it off.
           await m.handleChatGptLogin(wizard.chatgptAuth);
         } else if (mode === 'openrouter') {
           // Opens the browser and waits; handleOpenRouterLogin writes its own lastError.
@@ -113,17 +94,13 @@ export const firstRunChannels: MainChannelDef[] = [
     name: IPC.FIRST_RUN_SUBMIT_API_KEY, kind: 'handle', desktopOnly: true,
     handler: async ({ key, service }) => {
       const m = manager();
-      if (!m) return;
-      // With a service (F-2) the key runs on YouCoded's own assistant; without one it is the old
-      // Claude Code key path.
-      try {
-        if (service) await m.handleNativeApiKey(key, service, nativeDeps().nativeDeps);
-        else await m.handleApiKeySubmit(key);
-      } catch (e) { log('ERROR', 'FirstRun', 'API key submit failed', { error: String(e) }); }
+      // The key screen always names a service; a request without one is ignored.
+      if (!m || !service) return;
+      try { await m.handleNativeApiKey(key, service, nativeDeps().nativeDeps); } catch (e) { log('ERROR', 'FirstRun', 'API key submit failed', { error: String(e) }); }
     },
   }),
   defineChannel({
-    // The sign-in wait screen's Cancel (2026-10-03). Replaced the Developer Mode entry: setup has no such step now.
+    // The sign-in wait screen's Cancel.
     name: IPC.FIRST_RUN_CANCEL_AUTH, kind: 'handle', desktopOnly: true,
     handler: async () => {
       try { await manager()?.cancelAuth(); }
@@ -161,11 +138,8 @@ export const firstRunChannels: MainChannelDef[] = [
       return m.handleConnectLocalApp(baseUrl, name, nativeDeps().nativeDeps);
     },
   }),
-  // The band above the message box for the download setup finished on. Registered on EVERY launch — it
-  // is read after setup — and it answers null unless that first download is still unfinished AND
-  // nothing else can answer yet (round 3 review B-5/B-6). The decision is computeSetupDownloadStatus.
-  // WHY no argument (2026-09-30 one-core R3-3): the preload used to send a sessionId that this never
-  // read; the band describes the computer's one setup download, not a chat, so it was dropped.
+  // The band for the download setup finished on. Null unless that download is unfinished and
+  // nothing else can answer yet (computeSetupDownloadStatus).
   defineChannel({
     name: IPC.FIRST_RUN_LOCAL_DOWNLOAD, kind: 'handle', desktopOnly: true,
     handler: async () => {

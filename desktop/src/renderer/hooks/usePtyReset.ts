@@ -15,7 +15,7 @@ export function usePtyReset(sessionId: string | null, onReset: () => void): void
 
   useEffect(() => {
     if (!sessionId) return;
-    const subscribe = (window.claude as any)?.on?.ptyResetForSession as
+    const subscribe = window.claude?.on?.ptyResetForSession as
       | ((sid: string, cb: () => void) => () => void)
       | undefined;
     if (typeof subscribe !== 'function') return;

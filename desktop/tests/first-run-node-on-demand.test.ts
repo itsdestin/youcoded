@@ -26,7 +26,7 @@ vi.mock('../src/main/network-check', () => ({ checkInternet: vi.fn(async () => t
 vi.mock('../src/main/prerequisite-installer', () => ({
   detectNode: vi.fn(), detectGit: vi.fn(), detectClaude: vi.fn(), detectAuth: vi.fn(),
   installNode: vi.fn(), installGit: vi.fn(), installClaude: vi.fn(), ensureNode: vi.fn(),
-  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), submitApiKey: vi.fn(),
+  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(),
   checkDiskSpace: vi.fn(),
 }));
 

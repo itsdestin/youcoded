@@ -16,6 +16,7 @@ import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
 import FolderSwitcher from '../FolderSwitcher';
+import ReadAloudVoice from './ReadAloudVoice';
 import SessionNaming from './SessionNaming';
 import SavedContextSettings from './SavedContextSettings';
 import { ErrorState, FieldError, FieldRow, SettingRow, Toggle, TypeableSelect } from '../ui';
@@ -324,6 +325,7 @@ function GeneralPage(ctx: PageContext) {
         {window.claude.native.supported === true && <SavedContextSettings />}
         {/* WHY: naming belongs with conversation defaults, not provider setup. */}
         <SessionNaming />
+        <ReadAloudVoice />
         {window.claude.native.supported === true && <StepGuardRow />}
         <SettingRow
           variant="item"
@@ -364,7 +366,7 @@ function GeneralPage(ctx: PageContext) {
       {/* Round 1, P-10 note: web search lives here. Round 2, R2-1: as one card
           holding the Tavily and Exa rows, not a bare heading over loose cards.
           Only where the native runtime is (the search keys are its). */}
-      {(window as any).claude?.native?.supported === true && <SearchProvidersBlock />}
+      {window.claude?.native?.supported === true && <SearchProvidersBlock />}
     </div>
   );
 }

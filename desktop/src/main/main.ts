@@ -118,6 +118,7 @@ import { reconcileInstalls } from './install-reconcile';
 import { startSocial, destroySocialHandlers } from './social-handlers';
 import { initArcadeOps } from './arcade-handlers';
 import { startVoice, shutdownVoiceHandlers } from './voice/voice-handlers';
+import { shutdownTts, scheduleKokoroCleanup } from './voice/tts-handlers';
 import { BuddyWindowManager } from './buddy-window-manager';
 import { createBuddyTray } from './buddy-tray';
 import { BAR_SIZE, MASCOT_SIZE, CHAT_SIZE } from './buddy-bar-geometry';
@@ -979,7 +980,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   // the app.whenReady() block. createAppWindow is synchronous and returns before
   // its loadURL/loadFile promise can settle, so this listener is still attached
   // in the same tick as the load call and cannot miss the event.
-  mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); /* WHY: background update downloads wait 60 s after this so they never compete with startup (#183 T2) */ });
+  mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); /* WHY: background update downloads wait 60 s after this so they never compete with startup (#183 T2) */ scheduleKokoroCleanup(); /* WHY here: housekeeping goes after the window is up (performance rules 1 and 14) */ });
   // Installer launch check only (scripts/smoke-test.js): report whether the
   // main window actually rendered. Registered here for the same reason as the
   // perf mark above — the main window, not a detached or buddy window.
@@ -2038,6 +2039,7 @@ async function runShutdown(): Promise<void> {
   // A second before-quit listener would run on only two of the three routes and
   // leave a 1.14 GB speech process behind on the third.
   try { shutdownVoiceHandlers(); } catch {}
+  try { shutdownTts(); } catch {} // benign: quitting; the read-aloud voice process (card 267 task 9) also ends with the app
   const sessionsStopped = shutdownStep('sessions', () => sessionManager.destroyAll());
   const hooksStopped = shutdownStep('hooks', () => hookRelay.stop());
   const remoteStopped = shutdownStep('remote', () => remoteServer.stop());

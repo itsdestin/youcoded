@@ -44,7 +44,7 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
     Promise.resolve((window as any).claude?.firstRun?.localSetup?.())
       .then((i: LocalSetupInfo | null | undefined) => { if (alive && i?.suggested) setInfo(i); })
       .catch(() => { /* build stage: an ErrorState with Retry belongs here */ });
-    const off = (window as any).claude?.models?.onDownloadProgress?.((p: DownloadProgress) => {
+    const off = window.claude?.models?.onDownloadProgress?.((p: DownloadProgress) => {
       setDownloads((prev) => ({ ...prev, [p.downloadId]: p }));
     });
     return () => { alive = false; if (typeof off === 'function') off(); };

@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { join } from 'node:path';
 import { readStripped, assertPatternMatches } from './helpers/guard-scope';
+import { bridgeSource } from './helpers/bridge-source';
 
 const src = (...p: string[]) => readStripped(join(__dirname, '..', 'src', ...p));
 
@@ -13,7 +14,7 @@ describe('session:selected, renderer → main', () => {
   it('both IPC maps name the channel', () => {
     const constant = /SESSION_SELECTED:\s*'session:selected'/;
     assertPatternMatches(constant, "SESSION_SELECTED: 'session:selected',", 'the IPC map entry');
-    expect(src('main', 'preload.ts')).toMatch(constant);
+    expect(bridgeSource('preload')).toMatch(constant);
     expect(src('shared', 'backend-contract.ts')).toMatch(constant);
   });
 
@@ -26,7 +27,7 @@ describe('session:selected, renderer → main', () => {
   it('preload sends it to main', () => {
     const send = /noteSelected:\s*\([^)]*\)\s*=>\s*ipcRenderer\.send\(IPC\.SESSION_SELECTED/;
     assertPatternMatches(send, 'noteSelected: (sessionId: string | null) =>\n      ipcRenderer.send(IPC.SESSION_SELECTED, sessionId)', 'the preload send');
-    expect(src('main', 'preload.ts')).toMatch(send);
+    expect(bridgeSource('preload')).toMatch(send);
   });
 
   it('main caches it per window', () => {
@@ -40,6 +41,6 @@ describe('session:selected, renderer → main', () => {
   it('the remote shim has the member and sends nothing — a phone has no desktop window to report', () => {
     const noop = /noteSelected:\s*\([^)]*\)\s*=>\s*\{\s*\}/;
     assertPatternMatches(noop, 'noteSelected: (_sessionId: string | null) => {}', 'an empty arrow');
-    expect(src('renderer', 'remote-shim.ts')).toMatch(noop);
+    expect(bridgeSource('shim')).toMatch(noop);
   });
 });

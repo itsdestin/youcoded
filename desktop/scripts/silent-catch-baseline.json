@@ -109,12 +109,6 @@
     "screenshot": 1,
     "installNavigationGuard": 3
   },
-  "main/assistant-browser/claude-code-browser-mcp.ts": {
-    "start": 1,
-    "onConnection": 1,
-    "stop": 1,
-    "deployBrowserRelay": 2
-  },
   "main/atomic-write.ts": {
     "atomicWrite": 1
   },
@@ -340,8 +334,6 @@
     "rotate": 1
   },
   "main/engine/engine-manager.ts": {
-    "routerErrorText": 1,
-    "mergeIdlePendingSettings": 1,
     "notePresetInForce": 1,
     "installAndVerify": 1,
     "refreshModels": 2,

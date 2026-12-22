@@ -108,7 +108,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       ...(before === undefined ? {} : { before }),
       ...(projectSlug ? { projectSlug } : {}),
     };
-    const res = await (window.claude as any).chatsearch.read(req);
+    const res = await window.claude.chatsearch.read(req);
     // WHY: never invent a cause for a failure nobody diagnosed. `res.error` is
     // the real reason when chatsearch:read supplied one — surfaced verbatim.
     // When it did not, `new Error(undefined)` has an EMPTY message, which the

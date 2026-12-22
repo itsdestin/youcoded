@@ -136,7 +136,8 @@ export function mayTouchAgySettings(command: string, cwd: string, strict: boolea
   if (/[?*+@!]\(/.test(plain) || /dotglob|extglob|GLOBIGNORE/.test(command)) return true; // wider wildcards than the ones read below
   if (strict && (/[(^]/.test(plain) || /%\w+%|~\d/.test(command))) return true; // code in brackets, and Windows' short names
 
-  const { tokens } = tokenize(command, !windows);
+  // On Windows a wildcard inside quotes counts too (shell-words.ts openQuotedPaths): that reading holds every word of the plain one.
+  const { tokens } = tokenize(command, !windows, windows ? 'powershell' : 'plain');
   const words = tokens.filter((t): t is Word => t.op === undefined);
   const folders = [cwd]; // where a path in the command may start from
   for (const [i, word] of words.entries()) {

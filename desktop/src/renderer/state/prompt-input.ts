@@ -58,7 +58,7 @@ async function acquireMenuLock(
 }
 
 export async function sendPromptInput(sessionId: string, button: PromptButton): Promise<PromptAnswerResult> {
-  const session = (window as any).claude?.session;
+  const session = window.claude?.session;
   if (!session?.sendInput) return { ok: false, reason: 'menu-gone', typed: false };
   if (button.pick) {
     // One device at a time (review F4): the lock lives on the HOST, so the

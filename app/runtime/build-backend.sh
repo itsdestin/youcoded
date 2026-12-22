@@ -24,7 +24,7 @@ say "compiling the backend"
 # dist/renderer, and tsc's output there would ride along into the app.
 TSC="$OUT/tsc"
 rm -rf "$TSC"
-(cd "$DESKTOP" && node scripts/generate-preload-channels.mjs >/dev/null && npx tsc -p . --outDir "$TSC" >/dev/null)
+(cd "$DESKTOP" && npx tsc -p . --outDir "$TSC" >/dev/null)
 cp "$DESKTOP/src/main/pty-worker.js" "$TSC/main/pty-worker.js"
 
 rm -rf "$STAGE"; mkdir -p "$STAGE/dist/renderer/data" "$STAGE/scripts"

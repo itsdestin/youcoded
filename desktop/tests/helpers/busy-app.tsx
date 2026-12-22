@@ -94,6 +94,11 @@ export interface BusyApp {
   stripLayoutReads(): { getComputedStyle: number; getBoundingClientRect: number };
   /** Advances the fake clock `ms`, letting frames, timers, promises and effects run. */
   wait(ms?: number): Promise<void>;
+  /** Pushes what the computer pushes: calls every `on.<key>` listener the app holds. */
+  emit(key: string, ...payload: unknown[]): Promise<void>;
+  /** A page reload: the app is torn down and mounted again over the same backend
+   *  and the same browser storage. */
+  reload(): Promise<void>;
 }
 
 // ── storage ─────────────────────────────────────────────────────────────────
@@ -363,7 +368,11 @@ const CWD = '/home/destin/busy-app';
  *  so a member write silently lands on the Proxy's own throwaway target and
  *  the `get` trap goes on answering from its closed-over impl forever. */
 export async function mountBusyApp(
-  { sessions, beforeMount }: { sessions: number; beforeMount?: (claude: any) => void },
+  { sessions, beforeMount, firstScreenOnly }: {
+    sessions: number; beforeMount?: (claude: any) => void;
+    /** Hand back right after the first render: for a screen with no chats to open (first-run setup). */
+    firstScreenOnly?: boolean;
+  },
 ): Promise<BusyApp> {
   installStorage();
   installBrowserStubs();
@@ -395,10 +404,11 @@ export async function mountBusyApp(
   // The real mount point: several menus portal to #root (not body) so they
   // inherit the theme — the session strip's All Sessions menu among them.
   document.getElementById('root')?.remove();
-  const root = document.createElement('div');
+  let root = document.createElement('div');
   root.id = 'root';
   document.body.appendChild(root);
-  await act(async () => { render(<App />, { container: root }); });
+  let view!: ReturnType<typeof render>;
+  await act(async () => { view = render(<App />, { container: root }); });
   await wait(500);
 
   // A Claude Code session is "Initializing…" until its first hook event.
@@ -406,10 +416,10 @@ export async function mountBusyApp(
     fire('hookEvent', () => true, { type: 'SessionStart', sessionId: id, payload: {} });
   });
   const sessionIds = ['busy-1'];
-  await ready('busy-1');
+  if (!firstScreenOnly) await ready('busy-1');
   await wait(500);
   const listenersAfterOpening = [listenersByType()];
-  for (let i = 2; i <= sessions; i++) {
+  for (let i = 2; i <= sessions && !firstScreenOnly; i++) {
     const provider = i % 2 === 0 ? 'native' : 'claude';
     const created: any = await drive((window.claude as any).session.create({
       name: `session ${i}`, cwd: CWD, provider, harnessId: provider === 'native' ? 'coder' : undefined,
@@ -437,6 +447,24 @@ export async function mountBusyApp(
     listenersAfterOpening,
     bridgeCalls,
     wait,
+
+    async emit(key, ...payload) {
+      await act(async () => { fire(key, () => true, ...payload); });
+      await wait(500);
+    },
+
+    async reload() {
+      await act(async () => { view.unmount(); });
+      registry.clear();
+      lastVisible.clear();
+      // A new mount node: React refuses a second root on the old one.
+      root.remove();
+      root = document.createElement('div');
+      root.id = 'root';
+      document.body.appendChild(root);
+      await act(async () => { view = render(<App />, { container: root }); });
+      await wait(1000);
+    },
 
     async beginReply(id) {
       const n = ++seq;
@@ -531,6 +559,7 @@ export async function mountBusyApp(
     },
   };
 
+  if (firstScreenOnly) return app;
   await app.switchTo(sessionIds[0]);
   await wait(3000);
   await app.resetCounts();

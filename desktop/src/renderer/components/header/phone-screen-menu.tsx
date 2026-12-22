@@ -485,7 +485,7 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
   const registry = useTagRegistry();
   useEffect(() => {
     let live = true;
-    void (window as any).claude.session.browse().then((all: PastRow[]) => {
+    void window.claude.session.browse().then((all: PastRow[]) => {
       if (!live) return;
       setRows(all.filter((r) => !openIds.has(r.sessionId)).sort((a, b) => b.lastModified - a.lastModified));
     }).catch(() => { if (live) setRows([]); });

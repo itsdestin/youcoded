@@ -30,6 +30,8 @@ import { useNativeStartup } from '../hooks/use-native-startup';
 import { getNativeStartup } from '../state/native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { useVoiceInput } from '../hooks/useVoiceInput';
+import { useComposerRecording } from '../recording/useComposerRecording';
+import { RecordingStrip } from '../recording/RecordingStrip';
 import { usePopupOpen } from '../hooks/use-esc-close';
 import BrailleBurst from './BrailleBurst';
 import FlowingKeywordsText from './FlowingKeywords';
@@ -264,6 +266,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     spaceHoldTimer.current = null;
     return true;
   }, []);
+  // Recordings (card 267 task 10): the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
+  const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
+  const recording = rec.phase !== 'idle';
   const voiceCanStart = voice.supported && voice.readiness?.state === 'ready' && voice.phase === 'idle';
   // Round-2 alternatives for WHERE the listening feedback lives (see VoiceStyle).
   const voiceStyle = useContext(VoiceStyleContext);
@@ -644,12 +649,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     });
   }, []);
 
-  // External attach-file entry point. Used by the buddy floater's
-  // desktop-capture action — main writes the screenshot to a temp PNG and
-  // pushes the path via BUDDY_ATTACH_FILE; BuddyChat re-dispatches as this
-  // window CustomEvent so InputBar picks it up without prop threading.
-  // The same addFiles path handles it (identical to clipboard-image paste),
-  // so no special-casing for capture vs paste.
+  // The buddy's screenshot arrives as a window event (BuddyChat), so it attaches like a pasted image.
   useEffect(() => {
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ filePath?: string }>).detail;
@@ -820,7 +820,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   const removeAttachment = useCallback((path: string) => {
     setAttachments((prev) => prev.filter((a) => a.path !== path));
-  }, []);
+    discardRecording(path); // a recording taken out before it was sent has no other use: its file goes too
+  }, [discardRecording]);
 
 
   // Returns true when the message was consumed (input can clear), false when
@@ -1087,7 +1088,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // anyway" override, which re-enters here past the gate (see sendMessage).
     // WHY guard here, not only on the button: Enter, form submit, global keys,
     // and the pending-prompt retry all reach this path. No override grants freshness.
-    if (sendBlocked || !sendMessage(currentText, attachments, force)) return;
+    if (sendBlocked || !sendMessage(withWrittenCopies(currentText, attachments), attachments, force)) return;
     // The message has gone, so the dictation behind it goes too. Without this,
     // sending mid-sentence sent the unsettled GREY words along with it AND left
     // them in the box, and the next thing the engine said re-typed the whole
@@ -1105,7 +1106,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     onCloseDrawer?.();
     // Reset height after clearing
     if (inputRef.current) inputRef.current.style.height = 'auto';
-  }, [text, attachments, sendMessage, sendBlocked, onCloseDrawer, sessionId]);
+  }, [text, attachments, sendMessage, sendBlocked, onCloseDrawer, sessionId, withWrittenCopies]);
 
   // Keep sendRef pointing at the latest send so the global keydown handler
   // (which can't depend on send without thrashing the listener) stays current
@@ -1268,6 +1269,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           <VoiceListeningStrip level={voice.level} seconds={voice.seconds} micSilent={voice.micSilent} onStop={() => { void voice.stop(); }} />
         </div>
       )}
+      {recording && <RecordingStrip rec={rec} />}
       <div className="px-2 sm:px-3 pb-1 sm:pb-1.5">
         <form ref={formRef} onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2 bg-inset rounded-xl px-2 sm:px-3 py-2">
           <BrailleBurst
@@ -1554,7 +1556,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               seconds={voice.seconds}
               error={voice.error}
               notice={voice.notice}
-              disabled={disabled}
+              disabled={disabled || recording}
+              onAttachRecording={rec.available ? () => { void rec.start(); } : undefined}
               onStart={startVoice}
               onStop={() => { void voice.stop(); }}
               onDownload={() => { void voice.download(); }}

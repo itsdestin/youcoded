@@ -38,7 +38,7 @@ export function useArtifactBytes(absolutePath: string): ArtifactBytesResult {
   useEffect(() => {
     let cancelled = false;
     setState({ bytes: null, loading: true, error: null });
-    const readBinary = (window.claude as any)?.artifacts?.readBinary;
+    const readBinary = window.claude?.artifacts?.readBinary;
     if (typeof readBinary !== 'function') {
       setState({ bytes: null, loading: false, error: 'unavailable' });
       return;

@@ -13,7 +13,7 @@ const phoneOpen = (d: (typeof CHANNEL_TABLE)[number]) => !d.desktopOnly && d.rem
 const OPENED_IN_R6_1 = [
   'theme-marketplace:list', 'theme-marketplace:detail',                       // 1 browse the theme marketplace
   'skills:get-featured', 'marketplace:get-packages',                           // 2 featured and update-available skills
-  'marketplace:rate', 'marketplace:rate:delete', 'marketplace:thumb', 'marketplace:thumb:get', 'marketplace:comment', 'marketplace:theme:like', // 3 rate, vote, comment
+  'marketplace:thumb', 'marketplace:thumb:get', 'marketplace:comment', 'marketplace:theme:like', // 3 vote, comment
   'session:set-flag',                                                          // 4 session flags
   'native:clear', 'native:invoke-skill',                                       // 8 clear a session, run a skill command
 ];
@@ -24,7 +24,7 @@ const OPENED_IN_R6_3 = [
   'skills:update',                                                              // the Update button
   'theme-marketplace:install', 'theme-marketplace:uninstall', 'theme-marketplace:update', // theme install, remove, update
   'theme-marketplace:publish', 'theme-marketplace:resolve-publish-state',      // theme publish (and the state read its sheet needs)
-  'marketplace:install', 'marketplace:report', 'marketplace:report-item',                                  // install count, Report button
+  'marketplace:install', 'marketplace:report-item',                                                        // install count, Report button
 ];
 
 describe('the complete list of what a phone may call', () => {

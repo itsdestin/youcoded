@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { bridgeSource } from './helpers/bridge-source';
 
 /**
  * Three-surface parity for `transcript:page` (perf cycle 2).
@@ -23,11 +24,11 @@ describe('transcript:page channel parity (desktop + remote; Android is a later c
 
   it('declared in shared/backend-contract.ts and preload.ts with the same value', () => {
     expect(read('src/shared/backend-contract.ts')).toContain(`TRANSCRIPT_PAGE: '${CHANNEL}'`);
-    expect(read('src/main/preload.ts')).toContain(`TRANSCRIPT_PAGE: '${CHANNEL}'`);
+    expect(bridgeSource('preload')).toContain(`TRANSCRIPT_PAGE: '${CHANNEL}'`);
   });
 
   it('exposed on preload as requestTranscriptPage', () => {
-    expect(read('src/main/preload.ts')).toMatch(/requestTranscriptPage:\s*\(/);
+    expect(bridgeSource('preload')).toMatch(/requestTranscriptPage:\s*\(/);
   });
 
   // WHY (2026-09-30 one-core R3-4): one table entry serves both doors (main/ipc/session.ts).
@@ -37,7 +38,7 @@ describe('transcript:page channel parity (desktop + remote; Android is a later c
   });
 
   it('sent by remote-shim.ts as a real call, not a no-op stub', () => {
-    const shim = read('src/renderer/remote-shim.ts');
+    const shim = bridgeSource('shim');
     expect(shim).toContain(CHANNEL);
     // requestTranscriptReplay shipped as `() => {}` and silently did nothing on
     // the phone for months. Never again on this channel.
