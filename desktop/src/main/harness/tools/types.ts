@@ -117,6 +117,11 @@ export interface ToolServices {
       reservation: SpecialistReservation;
     }): Promise<SpecialistResumeOutcome>;
   };
+  /** Outside agents (tools/linked-agent.ts): the ones switched on, and a hand-off to one. Root chats only. */
+  linkedAgents?: {
+    enabled(): Array<{ id: string; name: string }>;
+    run(req: { sessionId: string; agentId: string; prompt: string; cwd: string; toolCallId: string; signal: AbortSignal }): Promise<{ text: string; isError?: boolean }>;
+  };
   /** The catalog fetch injected by ipc-handlers.ts; NativeSessionHost.toolWiring()
    *  merges it into `services.models`, which is what tools read. */
   modelCatalog?(): Promise<CatalogModel[] | null>;
@@ -245,6 +250,9 @@ export interface NativeTool<A = any> {
    *  askUser() — guards/decide are skipped (asking permission to ask a question
    *  is absurd) and execute() never runs. */
   interactive?: boolean;
+  /** Every call asks the person, whatever the mode or a saved rule says (a deny still denies), and no "Always allow"
+   *  is ever kept. */
+  alwaysAsk?: boolean;
   /** Set on tools whose output comes from outside the machine (web, MCP): a non-error
    *  result is wrapped in <untrusted-content source="…">, since WebFetch/WebSearch
    *  need no permission and a page saying "run this" must read as data. */

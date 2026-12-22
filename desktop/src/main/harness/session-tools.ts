@@ -7,6 +7,7 @@ import type { NativeTool } from './tools/types';
 import { syncBrowserTools } from './tools/browser';
 import { syncMediaTools } from './tools/media';
 import { syncNotifyTool } from './tools/notify-user';
+import { syncLinkedAgentTool } from './tools/linked-agent';
 import { createSkillTool } from './tools/skill';
 import { createTaskTool } from './tools/task';
 import { ModelSearchTool } from './tools/model-search';
@@ -109,6 +110,7 @@ export class SessionTools {
     syncBrowserTools(this.byName, !!this.opts.toolServices?.browser && fullSession);
     syncNotifyTool(this.byName, !this.opts.isSpecialistChild && this.profile().runsHere === false);
     syncMediaTools(this.byName, !!this.opts.toolServices?.media && fullSession);
+    syncLinkedAgentTool(this.byName, this.opts.isSpecialistChild ? [] : this.opts.toolServices?.linkedAgents?.enabled() ?? []);
     this.syncMcpTools();
     // Small models get shorter wording.
     const simplified = this.profile().maxToolPresentation === 'simplified';

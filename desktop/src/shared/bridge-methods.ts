@@ -388,6 +388,12 @@ export function bridgeMethods(wire: BridgeWire) {
       steer: (sessionId: string, childId: string, text: string) => call('specialists:steer', { sessionId, childId, text }),
       interrupt: (sessionId: string, childId: string) => call('specialists:interrupt', { sessionId, childId }),
     },
+    linkedAgents: {
+      list: () => call('linked-agents:list'),
+      setEnabled: (id: string, enabled: boolean) => call('linked-agents:set-enabled', { id, enabled }),
+      add: (name: string, command: string) => call('linked-agents:add', { name, command }),
+      remove: (id: string) => call('linked-agents:remove', { id }),
+    },
     engine: {
       status: (): Promise<unknown> => call('engine:status'),
       install: (): Promise<unknown> => call('engine:install'),

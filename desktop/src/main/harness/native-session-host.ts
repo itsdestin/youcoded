@@ -46,6 +46,8 @@ import { childAskRouter } from './specialists/child-ask-router';
 import { assignSpecialistName } from './specialists/names';
 import { HOSTED_MAX_CONCURRENT_SPECIALISTS, SPECIALIST_SPAWN_BUDGET_PER_SESSION } from './specialists/limits';
 import { DelegationLedger, type DelegationRecord } from './specialists/delegation-ledger';
+import { LinkedAgents } from '../acp/linked-agents';
+import { LinkedRuns } from '../acp/linked-run';
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore } from './permission-mode-store';
@@ -263,6 +265,10 @@ export class NativeSessionHost extends EventEmitter {
   // The user's budget and frontier helper models.
   private delegatedModels?: DelegatedModels;
 
+  /** Outside agents (main/acp). Undefined without a NativeHome: nothing can be switched on. */
+  readonly linkedAgents?: LinkedAgents;
+  private readonly linkedRuns: LinkedRuns;
+
   /** A local engine's ceiling comes from its real slot count. No live parent falls back to the conservative hosted
    *  number. */
   private maxSpecialistsFor(parentId: string): number {
@@ -419,6 +425,14 @@ export class NativeSessionHost extends EventEmitter {
       : undefined;
     this.nativeHome = nativeHome;
     this.delegatedModels = nativeHome ? new DelegatedModels(nativeHome) : undefined;
+    this.linkedAgents = nativeHome ? new LinkedAgents(nativeHome) : undefined;
+    this.linkedRuns = new LinkedRuns({
+      ask: (req) => this.broker.ask(req),
+      cancelAsks: (raisedBy) => this.broker.cancelSession(raisedBy),
+      emit: (event) => this.emit('transcript-event', event),
+      permissionMode: (sessionId) => this.modeFor.get(sessionId) ?? 'ask',
+      resolve: (command) => this.linkedAgents?.resolve(command) ?? Promise.resolve(null),
+    });
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
     this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup);
     this.continuation = continuation;
@@ -769,6 +783,7 @@ export class NativeSessionHost extends EventEmitter {
           resumeSpecialist: (parentId: string, resumeOpts: Parameters<NativeSessionHost['resumeSpecialist']>[1]) =>
             this.resumeSpecialist(parentId, resumeOpts),
         },
+        ...(this.linkedAgents ? { linkedAgents: this.linkedAgentService(this.linkedAgents) } : {}),
         // A null catalog means "cannot confirm this id", never a guess.
         ...(this.delegatedModels
           ? { models: { designated: this.delegatedModels, catalog: this.toolServices?.modelCatalog ?? (async () => null) } }
@@ -781,6 +796,17 @@ export class NativeSessionHost extends EventEmitter {
         const promptParts = assembleSystemPromptParts({ presetBody: preset.body, cwd, appVersion: this.appVersion, promptVariant: profile.promptVariant, hasTools: profile.supportsTools, instructionBudgetTokens: profile.injectionBudgetTokens, supportsParallelToolCalls: profile.supportsParallelToolCalls, audience: 'user', canNotify: profile.runsHere === false, presetName: preset.manifest.name, gitSnapshot, projectInstructionFiles, media: !!this.toolServices?.media && profile.maxToolPresentation !== 'simplified' });
         return { promptParts, systemPrompt: promptParts.map((p) => p.text).join('\n\n') };
       })(),
+    };
+  }
+
+  private linkedAgentService(agents: LinkedAgents): NonNullable<ToolServices['linkedAgents']> {
+    return {
+      enabled: () => agents.enabledNow(),
+      run: async ({ agentId, ...req }) => {
+        const agent = agents.specFor(agentId);
+        if (!agent) return { text: `“${agentId}” is not switched on. The user turns outside agents on in Settings → Assistant → Specialists.`, isError: true };
+        return this.linkedRuns.run({ ...req, agent });
+      },
     };
   }
 
@@ -991,6 +1017,7 @@ export class NativeSessionHost extends EventEmitter {
     this.seedMode(opts.sessionId, preset.defaultMode);
     // The roster must be loaded before toolWiring reads it, or the first turn ships an empty one.
     await timeSessionSetup('native-specialists', () => this.specialistCatalog.ensureFresh(opts.cwd));
+    await this.linkedAgents?.load();
     this.assertStartup(start);
     const [gitSnapshot, triggers, projectInstructionFiles, skillCatalog] = await Promise.all([gitSnapshotAsync(opts.cwd), buildTriggerIndex(opts.cwd), timeSessionSetup('native-instructions', () => prepareProjectInstructions(opts.cwd, profile.injectionBudgetTokens)), this.prepareSkillCatalog(opts.cwd)]);
     this.assertStartup(start);
@@ -1249,6 +1276,7 @@ export class NativeSessionHost extends EventEmitter {
     this.seedMode(sessionId, this.modeStore?.get(sessionId) ?? preset.defaultMode);
     // As in create().
     await timeSessionSetup('native-specialists', () => this.specialistCatalog.ensureFresh(cwd));
+    await this.linkedAgents?.load();
     this.assertStartup(start);
     const [gitSnapshot, triggers, projectInstructionFiles, skillCatalog] = await Promise.all([gitSnapshotAsync(cwd), buildTriggerIndex(cwd), timeSessionSetup('native-instructions', () => prepareProjectInstructions(cwd, profile.injectionBudgetTokens)), this.prepareSkillCatalog(cwd)]);
     this.assertStartup(start);
@@ -1858,6 +1886,8 @@ export class NativeSessionHost extends EventEmitter {
     await this.destroyChildrenOf(sessionId);
     if (entry?.handoffChildDrains?.size) await Promise.all([...entry.handoffChildDrains]);
     this.deliveries.forgetReports(sessionId);
+    // An outside agent's process never outlives its chat.
+    await this.linkedRuns.stop(sessionId);
     // Before the not-live return: an orphan kept by an earlier takeover has no live entry but must still be killed.
     if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
@@ -1909,6 +1939,7 @@ export class NativeSessionHost extends EventEmitter {
   private async destroyAllInner(): Promise<void> {
     // Also covers asks whose chat is no longer live.
     this.broker.cancelAll();
+    await this.linkedRuns.stop();
     for (const id of [...this.live.keys()]) {
       // keepShells: the sweep below kills every registry. One chat's failed write must not stop the quit.
       try { await this.destroy(id, { keepShells: true }); }

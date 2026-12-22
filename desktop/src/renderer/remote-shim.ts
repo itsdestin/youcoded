@@ -2290,6 +2290,7 @@ export function installShim(): void {
     arcade: shared.arcade,
     permissions: shared.permissions,
     // Object payloads; preload is positional.
+    linkedAgents: shared.linkedAgents,
     specialists: {
       ...shared.specialists,
       list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => invoke('specialists:list', opts ?? {}),

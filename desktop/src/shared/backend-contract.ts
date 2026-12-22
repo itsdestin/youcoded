@@ -25,6 +25,7 @@ import type { SyncChannelTypes } from './sync-channel-types';
 import type { SessionChannelTypes } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
+import type { LinkedAgentsChannelTypes, LinkedAgentsBridge } from './linked-agents';
 import type { ModelsChannelTypes } from './models-channel-types';
 import type { FilesChannelTypes } from './files-channel-types';
 import type { AppChannelTypes } from './app-channel-types';
@@ -548,6 +549,11 @@ export const IPC = {
   SPECIALISTS_STEER: 'specialists:steer',
   SPECIALISTS_INTERRUPT: 'specialists:interrupt',
   SPECIALISTS_EVENT: 'specialists:event',
+  // Outside agents (Settings → Specialists → Other agents). The computer's own window only.
+  LINKED_AGENTS_LIST: 'linked-agents:list',
+  LINKED_AGENTS_SET_ENABLED: 'linked-agents:set-enabled',
+  LINKED_AGENTS_ADD: 'linked-agents:add',
+  LINKED_AGENTS_REMOVE: 'linked-agents:remove',
   // Local llama.cpp engine
   ENGINE_STATUS: 'engine:status',
   ENGINE_INSTALL: 'engine:install',
@@ -821,7 +827,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
 
 /** Every table channel's request and response, read by both the table entry and window.claude, so no side can disagree.
  *  `request` is the ONE object sent (void = none). */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1373,6 +1379,8 @@ interface ClaudeApi {
     steer: (sessionId: string, childId: string, text: string) => Promise<{ ok: true } | { ok: false; error: string }>;
     interrupt: (sessionId: string, childId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
+  // Outside agents a chat can hand work to (shared/linked-agents.ts).
+  linkedAgents: LinkedAgentsBridge;
   // Local llama.cpp engine. install() streams via onInstallProgress; onStatusChanged pushes state changes.
   engine: {
     status: () => Promise<any>;
