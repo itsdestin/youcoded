@@ -350,15 +350,6 @@ describe('sync-spaces service transition serialization', () => {
     expect(resolved).toBe(true);
   });
 
-  // WHY: the handoff releases a conversation on this answer; a cycle that only waited sent nothing.
-  it('syncSpacesSyncNowAwaited answers false when the sync only waited', async () => {
-    const svc = await enabledMultiSpaceService();
-    h.engines[0].syncSpace = vi.fn(async () => false) as any;
-    expect(await svc.syncSpacesSyncNowAwaited('project:beta', 10_000)).toBe(false);
-    h.engines[0].syncSpace = vi.fn(async () => true) as any;
-    expect(await svc.syncSpacesSyncNowAwaited('project:beta', 10_000)).toBe(true);
-  });
-
   it('syncSpacesSyncNowAwaited resolves after the timeout even if the sync never settles', async () => {
     const svc = await enabledMultiSpaceService();
     const engine = h.engines[0];

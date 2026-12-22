@@ -468,20 +468,6 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.stop();
   });
 
-  // WHY: any 'synced' clears an earlier error in the panel, so a cycle that only waited must send none.
-  it("a cycle waiting on an interrupted merge emits no 'synced'", async () => {
-    const t = fakeTransport();
-    (t.pull as any).mockImplementation(async () => ({ updated: false, conflictCopies: [], contacted: false, waiting: true }));
-    (t.push as any).mockImplementation(async () => ({ pushed: false, oversize: [], contacted: false, waiting: true }));
-    const events: SpaceSyncEvent[] = [];
-    const engine = new SpaceSyncEngine(t, { debounceMs: 50, pollMs: 0, onEvent: e => events.push(e) });
-    const space: SyncSpace = { id: 'personal', kind: 'personal', root: tmp };
-    await engine.addSpace(space);
-    expect(await engine.syncSpace(space)).toBe(false);
-    expect(events.filter(e => e.type === 'synced' || e.type === 'error')).toEqual([]);
-    await engine.stop();
-  });
-
   // ---- Honest-state-machine pins (2026-07-22) ----------------------------
   // A space with no remote must NEVER emit 'synced': pull/push silently no-op
   // without one, and that phantom success superseded the real provisioning

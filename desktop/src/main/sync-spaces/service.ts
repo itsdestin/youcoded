@@ -745,14 +745,12 @@ export async function syncSpacesSyncNow(spaceId?: string) {
   // The outcome itself still arrives as a synced/error event.
   const eng = engine;
   const r = roots;
-  let waiting = false;
   if (eng && r) {
-    const done = await Promise.allSettled(r.spaces()
+    await Promise.allSettled(r.spaces()
       .filter((s) => !spaceId || s.id === spaceId)
       .map((s) => eng.syncSpace(s)));
-    waiting = done.some((d) => d.status === 'fulfilled' && d.value === false);
   }
-  return waiting ? { ok: true, waiting } : { ok: true };
+  return { ok: true };
 }
 
 // Bounded variant of syncSpacesSyncNow for the takeover handoff barrier
@@ -760,12 +758,11 @@ export async function syncSpacesSyncNow(spaceId?: string) {
 // pre-materialize pull must not return before the final turn reached the space,
 // but a handoff must never hard-block on a slow network either — on timeout we
 // resolve anyway and the push keeps running in the background.
-// Resolves false only when the sync is known to have sent nothing (waiting on an interrupted merge).
-export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: number): Promise<boolean> {
-  if (!roots?.spaces().some((s) => s.id === spaceId)) return true; // no arg would mean "sync everything"
-  return Promise.race([
-    syncSpacesSyncNow(spaceId).then((r) => !('waiting' in r)),
-    new Promise<boolean>((resolve) => setTimeout(resolve, timeoutMs, true)),
+export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: number): Promise<void> {
+  if (!roots?.spaces().some((s) => s.id === spaceId)) return; // no arg would mean "sync everything"
+  await Promise.race([
+    syncSpacesSyncNow(spaceId),
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
   ]);
 }
 

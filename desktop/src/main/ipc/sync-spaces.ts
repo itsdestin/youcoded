@@ -11,7 +11,6 @@
 //   - the self-marking and the "cannot remove this device" guard both use machineId (sync-spaces.md).
 // The session manager and the lease wiring are built in registerIpcHandlers, so they arrive through
 // bindSyncSpacesDeps; a phone and the computer share the same two objects.
-import { SYNC_WAITING_MESSAGE } from '../../shared/sync-waiting';
 import { IPC } from '../../shared/backend-contract';
 import {
   syncSpacesStatus, syncSpacesEnable, syncSpacesSyncNow, syncSpacesCreateProject, syncSpacesImportProject,
@@ -45,11 +44,7 @@ export const syncSpacesChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SYNC_SPACES_ENABLE, kind: 'handle', handler: (p) => syncSpacesEnable(!!p?.enabled) }),
   // spaceId (optional) narrows the sync to one space for the Project View "Sync now" button;
   // SyncPanel calls with no arg = sync everything.
-  defineChannel({ name: IPC.SYNC_SPACES_SYNC_NOW, kind: 'handle', handler: async (p) => {
-    const done = await syncSpacesSyncNow(p?.spaceId ? String(p.spaceId) : undefined);
-    if ('waiting' in done) throw new Error(SYNC_WAITING_MESSAGE); // nothing was sent: do not report success
-    return done;
-  } }),
+  defineChannel({ name: IPC.SYNC_SPACES_SYNC_NOW, kind: 'handle', handler: (p) => syncSpacesSyncNow(p?.spaceId ? String(p.spaceId) : undefined) }),
   defineChannel({ name: IPC.SYNC_SPACES_CREATE_PROJECT, kind: 'handle', handler: (p) => syncSpacesCreateProject(String(p?.name ?? '')) }),
   defineChannel({
     name: IPC.SYNC_SPACES_IMPORT_PROJECT, kind: 'handle',

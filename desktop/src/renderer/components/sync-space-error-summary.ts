@@ -16,8 +16,6 @@
 //
 // Pure + string-only so it's trivially unit-tested (mirrors sync-error-classifier.ts).
 
-import { SYNC_WAITING_MESSAGE } from '../../shared/sync-waiting';
-
 export interface SpaceSyncErrorSummary {
   /** True when the failure is a stale/held git lock from an interrupted write —
    *  the self-healing case (reapStaleLocks clears it within a few minutes). */
@@ -42,9 +40,7 @@ export function summarizeSpaceSyncError(raw: string | null | undefined, errorCod
   // instead of flattening "reconnect your GitHub account" into the generic
   // "unexpected problem" line. Gated on the machine-readable code, never on
   // matching the prose itself.
-  if (raw?.includes(SYNC_WAITING_MESSAGE)) return { interrupted: false, summary: SYNC_WAITING_MESSAGE };
-  // 'merge-blocked' names the file to move: without it the person has nothing to act on.
-  if ((errorCode === 'github-auth' || errorCode === 'merge-blocked') && raw) {
+  if (errorCode === 'github-auth' && raw) {
     return { interrupted: false, summary: raw };
   }
   // Corruption-family codes (two-tier repair, 2026-07-30 spec). Matched on the

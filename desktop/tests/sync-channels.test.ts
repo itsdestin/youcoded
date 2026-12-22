@@ -9,10 +9,8 @@ import os from 'os';
 import path from 'path';
 
 const rootHolder = vi.hoisted(() => ({ personalRoot: null as string | null }));
-const syncNow = vi.hoisted(() => vi.fn(async (): Promise<{ ok: boolean; waiting?: boolean }> => ({ ok: true })));
 vi.mock('../src/main/sync-spaces/service', async (importOriginal) => ({
   ...(await importOriginal<any>()),
-  syncSpacesSyncNow: syncNow,
   getManagedRoots: () => (rootHolder.personalRoot ? { personalRoot: rootHolder.personalRoot } : null),
 }));
 const shellFns = vi.hoisted(() => ({ openExternal: vi.fn(), openPath: vi.fn() }));
@@ -119,15 +117,6 @@ describe('sync spaces: leases and devices behave the same for a phone', () => {
     expect(await asPhone(IPC.SYNC_SPACES_LIST_DEVICES)).toEqual([]);
     expect(await asPhone(IPC.SYNC_SPACES_RENAME_DEVICE, { id: 'other', name: 'x' })).toEqual({ ok: false });
     setRoot(real); // afterEach removes it
-  });
-});
-
-// WHY: a cycle that only waited sent nothing, so "Sync now" must not come back as done.
-describe('syncspaces:sync-now', () => {
-  it('rejects with the plain sentence while an update is still being finished, and answers ok otherwise', async () => {
-    syncNow.mockResolvedValueOnce({ ok: true, waiting: true });
-    await expect(asDesktop(IPC.SYNC_SPACES_SYNC_NOW)).rejects.toThrow('Sync is finishing an interrupted update. Try again in a few minutes.');
-    expect(await asDesktop(IPC.SYNC_SPACES_SYNC_NOW)).toEqual({ ok: true });
   });
 });
 

@@ -47,26 +47,22 @@ async function makeHarness(): Promise<TransportHarness> {
 describeTransportContract('GitTransport', makeHarness);
 
 describe('GitTransport specifics', () => {
-  // WHY: a merge left half done (a failed abort, or a crash) has conflict markers in the files; committing it sends them to every device.
-  it('a half-finished merge is undone, never committed or sent', async () => {
+  // A link with nothing behind it at the copy's name is taken: writing there would follow it out of the folder.
+  it.runIf(process.platform !== 'win32')('a conflict copy is never written through a broken link', async () => {
     const h = await makeHarness();
     try {
       const a = await h.makeDeviceSpace(); const b = await h.makeDeviceSpace();
-      const gitB = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { env: { ...process.env, GIT_DIR: path.join(b.root, '.youcoded', 'sync.git'), GIT_WORK_TREE: b.root }, stdio: 'pipe' });
       const file = (s: SyncSpace) => path.join(s.root, 'plan.md');
       fs.writeFileSync(file(a), 'base\n'); await h.transport.push(a, 'base'); await h.transport.pull(b);
       fs.writeFileSync(file(a), 'from A\n'); await h.transport.push(a, 'A');
-      fs.writeFileSync(file(b), 'from B\n'); gitB('commit', '-am', 'B'); gitB('fetch', 'origin');
-      expect(() => gitB('merge', 'origin/main')).toThrow();
-      // While it is recent it may be another copy of the app still working on it: left alone.
-      expect((await h.transport.push(b, 'sync')).pushed).toBe(false);
-      expect(fs.readFileSync(file(b), 'utf8')).toContain('<<<<<<<');
-      const old = new Date(Date.now() - 60 * 60_000);
-      fs.utimesSync(path.join(b.root, '.youcoded', 'sync.git', 'MERGE_HEAD'), old, old);
-      await h.transport.pull(b);
-      expect(fs.readFileSync(file(b), 'utf8')).toBe('from A\n');
-      await h.transport.push(b, 'sync'); await h.transport.pull(a);
-      expect(fs.readFileSync(file(a), 'utf8')).toBe('from A\n');
+      fs.writeFileSync(file(b), 'from B\n');
+      const outside = path.join(path.dirname(b.root), 'outside.md');
+      const name = `plan (from TestDevice, ${new Date().toISOString().slice(0, 10)}).md`;
+      fs.symlinkSync(outside, path.join(b.root, name));
+      const { conflictCopies } = await h.transport.pull(b);
+      expect(fs.existsSync(outside)).toBe(false);
+      expect(conflictCopies).toHaveLength(1);
+      expect(fs.readFileSync(path.join(b.root, conflictCopies[0]), 'utf8')).toBe('from B\n');
     } finally { await h.cleanup(); }
   });
 

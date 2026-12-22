@@ -165,7 +165,7 @@ const DEFAULT_GC_INTERVAL = 50;    // run a local git gc every 50th successful s
 const SIZE_WALK_MAX_ENTRIES = 200_000;
 const SIZE_WALK_MAX_DEPTH = 100;
 
-interface ExecResult { killed?: boolean; code: number; stdout: string; stderr: string; tokenUsed: boolean; }
+interface ExecResult { code: number; stdout: string; stderr: string; tokenUsed: boolean; }
 // Local files saved across a pull (holdUnmanaged), copied under `dir` at their
 // relative path — never held in memory. saved false = a held-back local
 // deletion of a never-sync file.
@@ -222,12 +222,6 @@ const NON_FAST_FORWARD = /\[rejected\].*\((fetch first|non-fast-forward)\)|remot
 // matches only itself; pathFromExcludeLine reverses it.
 const excludeLineFor = (rel: string) => '/' + rel.replace(/[\\*?[\]!#]/g, '\\$&').replace(/ $/, '\\ ');
 const pathFromExcludeLine = (line: string) => line.slice(1).replace(/\\(.)/g, '$1');
-
-const LEFTOVER_MERGE_MS = 5 * 60_000;
-const SNAPSHOT_REFS = 'refs/youcoded/leftover';
-const SNAPSHOT_KEEP_MS = 30 * 24 * 60 * 60_000;
-// Holds the other side's commit while `git merge` may be writing files: a kill then leaves nothing else to find it by.
-const MERGE_MARKER = 'youcoded-merging';
 
 export class GitTransport implements SyncTransport {
   private deviceName: string;
@@ -351,12 +345,12 @@ export class GitTransport implements SyncTransport {
     walkRefs(path.join(gd, 'refs'), 0);
   }
 
-  private async git(space: SyncSpace, args: string[], extraEnv?: NodeJS.ProcessEnv): Promise<ExecResult> {
+  private async git(space: SyncSpace, args: string[]): Promise<ExecResult> {
     // GIT_LITERAL_PATHSPECS: every path we pass is a real file name, never a
     // pattern. Without it a file named ":x" or "f[1].md" is read as pathspec
     // magic — the size-cap reset then missed ":big" and it was pushed
     // (2026-09-16 review F3).
-    const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1', ...extraEnv };
+    const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1' };
     // App token first, system helper otherwise (credentialedGitInvocation is a
     // no-op passthrough on null). getToken is cached upstream, so this does
     // not re-read disk / re-exec gh per git call.
@@ -372,7 +366,7 @@ export class GitTransport implements SyncTransport {
         { cwd: space.root, env: inv.env, timeout: GIT_TIMEOUT, maxBuffer: 64 * 1024 * 1024 });
       return { code: 0, stdout, stderr, tokenUsed: token != null };
     } catch (e: any) {
-      return { code: typeof e.code === 'number' ? e.code : 1, killed: !!(e.killed || e.signal), stdout: e.stdout || '', stderr: e.stderr || String(e), tokenUsed: token != null };
+      return { code: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout || '', stderr: e.stderr || String(e), tokenUsed: token != null };
     }
   }
 
@@ -531,164 +525,9 @@ export class GitTransport implements SyncTransport {
     else await this.git(space, ['remote', 'add', 'origin', url]);
   }
 
-  private mergeMarker(space: SyncSpace): string {
-    return path.join(this.gitDir(space), MERGE_MARKER);
-  }
-
-  private async abortMerge(space: SyncSpace): Promise<void> {
-    const r = await this.git(space, ['merge', '--abort']);
-    // Not thrown, the merge failure is the error to report; clearLeftoverMerge keeps the half merge from being committed.
-    const stillMerging = r.code !== 0 && await fs.promises.access(path.join(this.gitDir(space), 'MERGE_HEAD')).then(() => true, () => false);
-    if (stillMerging) this.log(`sync-spaces: ${space.id}: could not undo a failed merge: ${r.stderr.trim()}`);
-    else await fs.promises.rm(this.mergeMarker(space), { force: true });
-  }
-
-  /** A merge left half done (failed abort, crash) has conflict markers in the files, and `add -A` would commit and
-   *  send them. Undone once too old to be another copy of the app still resolving it; false means wait. */
-  private async clearLeftoverMerge(space: SyncSpace): Promise<boolean> {
-    const at = async (name: string) => (await fs.promises.stat(path.join(this.gitDir(space), name)).catch(() => null))?.mtimeMs; // benign: absent
-    let since = await at('MERGE_HEAD') ?? await at(MERGE_MARKER);
-    if (since === undefined) {
-      // An older version of the app left no marker: a crash then shows only as conflicts in the index.
-      const unmerged = await this.git(space, ['ls-files', '-u', '-z']);
-      this.assertLocalOk(space, 'ls-files', unmerged);
-      if (!unmerged.stdout) return true;
-      since = await at('index') ?? 0;
-    }
-    const age = Date.now() - since;
-    // A time in the future is a clock set back, not a fresh merge; the slack covers coarse file times.
-    if (age > -2000 && age < LEFTOVER_MERGE_MS) return false;
-    await this.undoLeftoverMerge(space);
-    return true;
-  }
-
-  /** WHY not `merge --abort`: days may have passed, and it throws away what was typed into a conflicted file. A
-   *  snapshot of the whole folder is kept first, then what a person typed into a file the merge touched is kept as a
-   *  "(from …)" copy, then git puts those files back. WHY not `reset --hard`: it also reverts every unrelated edit.
-   *  Safe to rerun: MERGE_HEAD goes last. */
-  private async undoLeftoverMerge(space: SyncSpace): Promise<void> {
-    const run = async (args: string[], env?: NodeJS.ProcessEnv) => {
-      const r = await this.git(space, args, env);
-      this.assertLocalOk(space, args[0], r);
-      return r.stdout;
-    };
-    const index = path.join(this.gitDir(space), 'index');
-    const temp = { GIT_INDEX_FILE: `${index}.youcoded-snapshot` };
-    await fs.promises.copyFile(index, temp.GIT_INDEX_FILE);
-    try {
-      await run(['add', '-A'], temp);
-      const snapshot = (await run(['write-tree'], temp)).trim();
-      await this.keepSnapshot(space, snapshot, run);
-
-      const tree = async (ref: string) => {
-        const r = await this.git(space, ['ls-tree', '-r', '-z', ref]);
-        // A side that cannot be read (no AUTO_MERGE, empty MERGE_HEAD) is compared as empty.
-        return new Map((r.code === 0 ? r.stdout : '').split('\0').filter(Boolean).map((e) => {
-          const tab = e.indexOf('\t');
-          const [mode, , sha] = e.slice(0, tab).split(' ');
-          return [e.slice(tab + 1), { mode, sha }] as const;
-        }));
-      };
-      const [head, mine, merged] = [await tree('HEAD'), await tree(snapshot), await tree('AUTO_MERGE')];
-      const marked = (await fs.promises.readFile(this.mergeMarker(space), 'utf8').catch(() => '')).trim(); // benign: no marker
-      let theirs = new Map<string, { mode: string; sha: string }>();
-      for (const ref of ['MERGE_HEAD', marked, 'origin/main']) if (ref && !theirs.size) theirs = await tree(ref);
-      const staged = (await run(['ls-files', '-s', '-z'])).split('\0').filter(Boolean).map((e) => {
-        const [meta, rel] = [e.slice(0, e.indexOf('\t')).split(' '), e.slice(e.indexOf('\t') + 1)];
-        return { sha: meta[1], stage: meta[2], rel };
-      });
-      const names = ['diff', '--name-only', '-z', '--no-renames'];
-      let listed = await run([...names, '--cached', 'HEAD']);
-      if (marked && (await tree(marked)).size) {
-        // A killed merge leaves the index as it was: what it may have written is what the other side changed.
-        const since = await this.git(space, [...names, `HEAD...${marked}`]);
-        listed += since.code === 0 ? since.stdout : await run([...names, 'HEAD', marked]); // no shared history
-      }
-      const touched = new Set(listed.split('\0').filter(Boolean));
-      // Secrets and this computer's own files stay exactly as they are on disk.
-      const leave = (rel: string) => isNeverSyncPath(rel) || (space.kind === 'personal' && isPersonalKeptHere(rel));
-      const lstat = (rel: string) => fs.promises.lstat(path.join(space.root, rel)).catch(() => null); // benign: not there
-      const blocked = (rel: string) => Object.assign(
-        new Error(`Sync could not finish an interrupted update for ${space.id}: move "${rel}" somewhere else, then try again`),
-        { syncErrorCode: 'merge-blocked' }); // the panel shows this one's own words
-
-      const undo = new Set<string>();
-      const folderInHead = (p: string) => [...head.keys()].some((k) => k.startsWith(`${p}/`));
-      // Stages 1-3 only: a `git add`ed edit (stage 0) is still something a person typed.
-      const clashed = (rel: string) => [merged.get(rel)?.sha, ...staged.filter((e) => e.rel === rel && e.stage !== '0').map((e) => e.sha)];
-      const keep = async (rel: string) => {
-        const file = mine.get(rel);
-        if (!file?.mode.startsWith('100')) return; // a link or a nested project has no text of its own
-        if ([head.get(rel)?.sha, theirs.get(rel)?.sha, ...clashed(rel)].includes(file.sha)) return;
-        const now = new Date();
-        let copy = conflictCopyName(rel, this.deviceName, now);
-        for (let i = 2; await lstat(copy); i++) {
-          // An earlier try that stopped part way may have written this one already.
-          if ((await this.git(space, ['hash-object', '--', copy])).stdout.trim() === file.sha) return;
-          copy = conflictCopyName(rel, `${this.deviceName} ${i}`, now);
-        }
-        // git writes it from the snapshot: any size, byte for byte.
-        await run(['update-index', '--add', '--cacheinfo', `${file.mode},${file.sha},${copy}`], temp);
-        await run(['checkout-index', '--', copy], temp);
-      };
-      for (const rel of touched) {
-        const sides = [head.get(rel), theirs.get(rel), mine.get(rel)];
-        if (leave(rel) || sides.some((s) => s?.mode === '160000')) continue; // nested projects are never written to
-        // A file only the interrupted sync created (its conflict copies) stays.
-        if (!head.has(rel) && !theirs.has(rel) && !clashed(rel).includes(mine.get(rel)?.sha)) continue;
-        // Something typed where a folder has to be. Parents first: a link must be seen before anything under it.
-        let inTheWay = false;
-        const parts = rel.split('/');
-        for (let i = 1; i < parts.length && !inTheWay; i++) {
-          const parent = parts.slice(0, i).join('/');
-          const stat = await lstat(parent);
-          if (!stat || stat.isDirectory()) continue;
-          inTheWay = true;
-          if (!folderInHead(parent)) continue; // this device never had that folder
-          if (leave(parent) || !mine.has(parent)) throw blocked(parent); // not in the snapshot: it could not be got back
-          await keep(parent);
-          undo.add(parent); // the folder comes back with it
-        }
-        if (!inTheWay) {
-          const stat = await lstat(rel);
-          // A folder, or a file the snapshot does not hold, would be erased with no way back.
-          if (stat?.isDirectory() ? !folderInHead(rel) && (await fs.promises.readdir(path.join(space.root, rel))).length > 0 : !!stat && !mine.has(rel)) throw blocked(rel);
-          await keep(rel);
-        }
-        undo.add(rel);
-      }
-      const some = async (args: string[], paths: string[]) => {
-        for (let i = 0; i < paths.length; i += 100) await run([...args, '--', ...paths.slice(i, i + 100)]);
-      };
-      const back = [...undo].filter((p) => head.has(p) || folderInHead(p));
-      const gone = [...undo].filter((p) => !back.includes(p));
-      // WHY not one `restore`: it refuses a clashed path this device never had (both sides renamed one file).
-      await some(['reset', '-q', 'HEAD'], gone);
-      await some(['restore', '--source=HEAD', '--staged', '--worktree'], back);
-      // `clean` never reaches through a link, and only removes what the reset just untracked.
-      await some(['clean', '-f', '-x', '-q'], gone);
-      await run(['reset', '-q', 'HEAD']);
-      await fs.promises.rm(this.mergeMarker(space), { force: true });
-    } finally {
-      await fs.promises.rm(temp.GIT_INDEX_FILE, { force: true });
-    }
-  }
-
-  /** Every byte of the folder as it was, under a ref that is never pushed (only `main` is). The last five are kept. */
-  private async keepSnapshot(space: SyncSpace, tree: string, run: (args: string[]) => Promise<string>): Promise<void> {
-    const refs = (await run(['for-each-ref', '--sort=-refname', '--format=%(refname) %(tree)', SNAPSHOT_REFS])).split('\n').filter(Boolean);
-    if (refs[0]?.endsWith(` ${tree}`)) return; // a retry with nothing changed must not push older ones out
-    const commit = (await run(['commit-tree', tree, '-m', 'before undoing an interrupted merge'])).trim();
-    await run(['update-ref', `${SNAPSHOT_REFS}/${Date.now()}`, commit]);
-    const names = refs.map((r) => r.split(' ')[0]);
-    const old = names.filter((name, i) => i >= 4 || Date.now() - Number(name.slice(SNAPSHOT_REFS.length + 1)) > SNAPSHOT_KEEP_MS);
-    for (const name of old) await run(['update-ref', '-d', name]);
-  }
-
   /** Stage everything, unstage+exclude oversize files, commit, push. */
   async push(space: SyncSpace, message: string): Promise<PushResult> {
     this.reapStaleLocks(space); // heal an orphaned lock from a crashed prior write
-    if (!(await this.clearLeftoverMerge(space))) return { pushed: false, contacted: false, waiting: true, oversize: [] };
     const add = await this.stageAll(space);
     this.assertLocalOk(space, 'add', add, isLockContended);
     // Deliberately NO early return here on a lock-contended `add` (contrast
@@ -938,7 +777,6 @@ export class GitTransport implements SyncTransport {
    *  visible conflict copy. Both devices converge to identical trees. */
   async pull(space: SyncSpace): Promise<PullResult> {
     this.reapStaleLocks(space); // heal an orphaned lock from a crashed prior write
-    if (!(await this.clearLeftoverMerge(space))) return { updated: false, conflictCopies: [], contacted: false, waiting: true };
     // Snapshot local changes first so merge never runs on a dirty tree.
     const add = await this.stageAll(space);
     this.assertLocalOk(space, 'add', add, isLockContended);
@@ -1055,17 +893,8 @@ export class GitTransport implements SyncTransport {
     // histories"), leaving both devices silently stuck forever. Conflicting files
     // still route through the convergent conflict-copy resolution below;
     // non-overlapping files simply union.
-    const marker = this.mergeMarker(space);
-    const tip = await this.git(space, ['rev-parse', 'origin/main']);
-    this.assertLocalOk(space, 'rev-parse', tip);
-    await fs.promises.writeFile(marker, tip.stdout);
     const merge = await this.git(space, ['merge', '--no-edit', '--allow-unrelated-histories', 'origin/main']);
-    // git was stopped part way (time limit, out of memory): the marker stays, the next cycle puts the files back.
-    if (merge.killed) throw new Error(`Sync merge could not complete for ${space.id}: git was stopped`);
-    if (merge.code === 0) {
-      await fs.promises.rm(marker, { force: true });
-      return { updated: true, conflictCopies: [], contacted };
-    }
+    if (merge.code === 0) return { updated: true, conflictCopies: [], contacted };
 
     // Conflicts: resolve each convergently.
     const copies: string[] = [];
@@ -1081,11 +910,6 @@ export class GitTransport implements SyncTransport {
         this.assertLocalOk(space, 'ls-files', staged);
         const sides = new Set(staged.stdout.split('\0').filter(Boolean).map((e) => e.split(/\s+/)[2]));
         if (sides.size === 0) throw new Error(`no conflict stages listed for ${rel}`);
-        // A nested project's pointer has no bytes to copy: this device keeps its own.
-        if (/(^|\0)160000 /.test(staged.stdout)) {
-          this.assertLocalOk(space, 'reset', await this.git(space, ['reset', '-q', 'HEAD', '--', rel]));
-          continue;
-        }
         if (space.kind === 'personal' && isPersonalKeptHere(rel)) {
           // WHY: a computer on an older build changed a file this one already took out of the sync copy. It stays out: the repo keeps the
           // removal, and this computer's own bytes (held across the pull, holdUnmanaged) go back at their own name, never as a "(from …)" copy.
@@ -1111,25 +935,15 @@ export class GitTransport implements SyncTransport {
         // read as raw bytes via showStage so binary and >1MB files survive the
         // copy intact (utf8 strings would corrupt bytes; Node's 1MB default
         // buffer would reject big files).
-        const base = await this.gitRenamedFrom(space, rel);
-        // The side kept under a "(from …)" name: ours always, theirs only when git had to rename it out of the way.
-        const stage = sides.has('2') ? 2 : base && sides.has('3') ? 3 : null;
-        if (stage) {
-          const copyRel = this.freeCopyName(space, base ?? rel, stage === 3 ? await this.theirDevice(space, base!) : undefined);
-          const link = new RegExp(`(?:^|\\0)120000 (\\S+) ${stage}\\t`).exec(staged.stdout)?.[1];
-          if (link) {
-            // A link stays a link: git writes it from its record.
-            this.assertLocalOk(space, 'update-index', await this.git(space, ['update-index', '--add', '--cacheinfo', `120000,${link},${copyRel}`]));
-            this.assertLocalOk(space, 'checkout-index', await this.git(space, ['checkout-index', '--', copyRel]));
-          } else {
-            const bytes = await this.showStage(space, stage, rel);
-            await fs.promises.mkdir(path.dirname(path.join(space.root, copyRel)), { recursive: true });
-            await fs.promises.writeFile(path.join(space.root, copyRel), bytes);
-            this.assertLocalOk(space, 'add', await this.git(space, ['add', '--', copyRel]));
-          }
+        if (sides.has('2')) {
+          const ours = await this.showStage(space, 2, rel);
+          const copyRel = this.freeCopyName(space, rel);
+          await fs.promises.mkdir(path.dirname(path.join(space.root, copyRel)), { recursive: true });
+          await fs.promises.writeFile(path.join(space.root, copyRel), ours);
+          this.assertLocalOk(space, 'add', await this.git(space, ['add', '--', copyRel]));
           copies.push(copyRel);
         }
-        if (sides.has('3') && stage !== 3) {
+        if (sides.has('3')) {
           // git writes theirs itself, so the canonical stays byte-faithful.
           this.assertLocalOk(space, 'checkout', await this.git(space, ['checkout', '--theirs', '--', rel]));
           this.assertLocalOk(space, 'add', await this.git(space, ['add', '--', rel]));
@@ -1143,7 +957,7 @@ export class GitTransport implements SyncTransport {
       // Abort restores the pre-merge tree; the next sync retries from clean.
       // Copies written so far are removed too — the retry writes them again,
       // and leaving them would pile up duplicates.
-      await this.abortMerge(space);
+      await this.git(space, ['merge', '--abort']);
       for (const c of copies) await fs.promises.rm(path.join(space.root, c), { force: true });
       throw e;
     }
@@ -1159,16 +973,10 @@ export class GitTransport implements SyncTransport {
       // the abort itself is never blocked by one. (Historically a lock-caused
       // commit failure made this abort a silent no-op — it needs index.lock too —
       // leaving the repo mid-merge; the pre-merge reap removes that hazard.)
-      await this.abortMerge(space);
+      await this.git(space, ['merge', '--abort']);
       throw new Error(`Sync merge could not complete for ${space.id}: ${commit.stderr.trim() || 'git commit failed'}`);
     }
-    await fs.promises.rm(marker, { force: true });
-    for (const { rel, bytes } of keepLocal) {
-      const full = path.join(space.root, rel);
-      if (!(await this.inRealFolders(space, rel))) continue;
-      if (await this.isLink(full)) await fs.promises.rm(full);
-      await fs.promises.writeFile(full, bytes);
-    }
+    for (const { rel, bytes } of keepLocal) await fs.promises.writeFile(path.join(space.root, rel), bytes);
     return { updated: true, conflictCopies: copies, contacted };
   }
 
@@ -1184,8 +992,6 @@ export class GitTransport implements SyncTransport {
     const copies: string[] = [];
     for (const rel of diff.stdout.split('\0').filter(Boolean)) {
       if (isNeverSyncPath(rel)) continue;
-      // A link here or above is this device's own change: it syncs as a link.
-      if (!(await this.inRealFolders(space, rel)) || await this.isLink(path.join(space.root, rel))) continue;
       let bytes: Buffer | null = null;
       try { bytes = await fs.promises.readFile(path.join(space.root, rel)); } catch { /* missing — restored below */ }
       if (bytes) {
@@ -1228,22 +1034,6 @@ export class GitTransport implements SyncTransport {
     return add;
   }
 
-  /** True when every folder above `rel` is a real folder. Anything else (a link, a file) means the path does not
-   *  name a file of this space, so it is neither read nor written. */
-  private async inRealFolders(space: SyncSpace, rel: string): Promise<boolean> {
-    const parts = rel.split('/');
-    for (let i = 1; i < parts.length; i++) {
-      const stat = await fs.promises.lstat(path.join(space.root, ...parts.slice(0, i))).catch(() => null); // benign: not there
-      if (!stat) return true;
-      if (!stat.isDirectory()) return false;
-    }
-    return true;
-  }
-
-  private async isLink(full: string): Promise<boolean> {
-    return !!(await fs.promises.lstat(full).catch(() => null))?.isSymbolicLink(); // benign: not there
-  }
-
   /** Save every local file the incoming remote could replace without git
    *  treating it as a local change: untracked files (ignored ones — stageAll
    *  staged the rest) and held-back never-sync edits (pull resets those to
@@ -1268,7 +1058,6 @@ export class GitTransport implements SyncTransport {
       const heldBack = tracked.has(rel) && edited.has(rel) && isNeverSyncPath(rel);
       if (tracked.has(rel) && !heldBack) continue;
       const full = path.join(space.root, rel);
-      if (!(await this.inRealFolders(space, rel))) continue;
       let saved = false;
       try {
         if (!(await fs.promises.lstat(full)).isFile()) continue; // a folder or link: git refuses, nothing replaced
@@ -1276,7 +1065,7 @@ export class GitTransport implements SyncTransport {
         await fs.promises.copyFile(full, path.join(dir, rel));
         saved = true;
       } catch (e: any) {
-        if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') throw e; // could not save it: do not let the remote land
+        if (e?.code !== 'ENOENT') throw e; // could not save it: do not let the remote land
         if (!heldBack) continue; // absent — nothing to keep
         // A held-back local DELETION: remember it so the file stays deleted.
       }
@@ -1297,21 +1086,16 @@ export class GitTransport implements SyncTransport {
       const full = path.join(space.root, rel);
       try {
         const bytes = saved ? await fs.promises.readFile(path.join(held.dir, rel)) : null;
-        if (!(await this.inRealFolders(space, rel))) throw new Error('a folder above it is now a link or a file');
-        const link = await this.isLink(full);
         let now: Buffer | null = null;
-        if (!link) try { now = await fs.promises.readFile(full); } catch { /* absent */ }
+        try { now = await fs.promises.readFile(full); } catch { /* absent */ }
         if (bytes === null) { if (now !== null) await fs.promises.rm(full); continue; }
         if (now !== null && now.equals(bytes)) continue;
         let target = full;
         // WHY kept-here files too: they no longer sync, so the remote's bytes are not "theirs" to keep; this computer's stay at their name.
-        const own = isNeverSyncPath(rel) || (space.kind === 'personal' && isPersonalKeptHere(rel));
-        if ((now !== null || link) && !own) {
+        if (now !== null && !isNeverSyncPath(rel) && !(space.kind === 'personal' && isPersonalKeptHere(rel))) {
           const copyRel = this.freeCopyName(space, rel);
           copies.push(copyRel);
           target = path.join(space.root, copyRel);
-        } else if (link) {
-          await fs.promises.rm(full); // the link itself, so the write below stays in this folder
         }
         await fs.promises.mkdir(path.dirname(target), { recursive: true });
         await fs.promises.writeFile(target, bytes);
@@ -1324,34 +1108,13 @@ export class GitTransport implements SyncTransport {
     return copies;
   }
 
-  /** The real name behind "<name>~HEAD" / "<name>~origin_main", which git makes when a folder or link takes a
-   *  name. Null when either side has a file of exactly this name: that is a person's own, and is never cut. */
-  private async gitRenamedFrom(space: SyncSpace, rel: string): Promise<string | null> {
-    const base = rel.replace(/~(HEAD|origin_main)(_\d+)?$/, '');
-    if (base === rel) return null;
-    const inASide = async (name: string) => {
-      for (const ref of ['HEAD', 'origin/main']) {
-        const r = await this.git(space, ['ls-tree', '-z', ref, '--', name]);
-        this.assertLocalOk(space, 'ls-tree', r);
-        if (r.stdout) return true;
-      }
-      return false;
-    };
-    return !(await inASide(rel)) && (await inASide(base)) ? base : null;
-  }
-
-  /** The device that last changed `rel` on the other side (each device commits under its own name). */
-  private async theirDevice(space: SyncSpace, rel: string): Promise<string> {
-    const r = await this.git(space, ['log', '-1', '--format=%an', 'origin/main', '--', rel]);
-    this.assertLocalOk(space, 'log', r);
-    return /\((.+)\)$/.exec(r.stdout.trim())?.[1] ?? this.deviceName;
-  }
-
-  private freeCopyName(space: SyncSpace, rel: string, from = this.deviceName): string {
-    let candidate = conflictCopyName(rel, from, new Date());
+  private freeCopyName(space: SyncSpace, rel: string): string {
+    let candidate = conflictCopyName(rel, this.deviceName, new Date());
     let i = 2;
-    while (fs.existsSync(path.join(space.root, candidate))) {
-      candidate = conflictCopyName(rel, `${from} ${i++}`, new Date());
+    // lstat: a link with nothing behind it is taken, or the copy would be written through it.
+    const taken = (name: string) => { try { return !!fs.lstatSync(path.join(space.root, name)); } catch { return false; } };
+    while (taken(candidate)) {
+      candidate = conflictCopyName(rel, `${this.deviceName} ${i++}`, new Date());
     }
     return candidate;
   }

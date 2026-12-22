@@ -897,10 +897,7 @@ export async function flushSessionToSpace(claudeSessionId: string): Promise<void
   // fire-and-forget here (resolves before git runs) — the awaitable variant is what
   // makes the barrier real. Bounded by HANDOFF_SYNC_TIMEOUT_MS so a slow network
   // can't wedge the handoff.
-  let sent = true;
-  try { sent = await syncSpacesSyncNowAwaited('personal', HANDOFF_SYNC_TIMEOUT_MS) !== false; } catch { /* the poll covers a miss */ }
-  // WHY thrown: the holder then keeps the conversation, and the other computer is told the move was not confirmed.
-  if (!sent) throw new Error('sync is still finishing an interrupted update');
+  try { await syncSpacesSyncNowAwaited('personal', HANDOFF_SYNC_TIMEOUT_MS); } catch { /* the poll covers a miss */ }
 }
 
 // WHY one chain for every reconciler-driven mirror (2026-09-10): the reconciler
