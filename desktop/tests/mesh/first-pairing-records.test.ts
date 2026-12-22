@@ -52,3 +52,16 @@ describe.each([['each a set of one already (the app\'s default)', true], ['neith
     await until(() => fs.existsSync(path.join(b.personal, 'file-A.txt')) && fs.existsSync(path.join(a.personal, 'file-B.txt')), 'own files in Personal cross', 90_000);
   }, 240_000);
 });
+
+// The bridge gives up on a folder (quietly, until the next start) when project files are not running at the moment it is told a set began. It was told
+// before they were started, so whether Pages and the person's own files crossed after a first pairing depended on which side won a race.
+it('when told a new device set has started, project files are already running', async () => {
+  W = await new JoinWorld().init();
+  const a = await W.boot('A', { files: { env: { YOUCODED_MESH_FILES: '1' } } });
+  const folder = path.join(W.devs.get('A')!.dir, 'Personal', 'Pages');
+  const shared: Array<Promise<boolean>> = [];
+  stops.push(a.onLogStart(() => { shared.push(a.syncPersonalPages(folder)); }));
+  await a.createSet();
+  await until(() => shared.length > 0, 'told that the set started', 60_000);
+  expect(await shared[0]).toBe(true);
+}, 120_000);
