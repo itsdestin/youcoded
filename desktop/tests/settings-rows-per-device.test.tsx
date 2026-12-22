@@ -1,0 +1,114 @@
+// @vitest-environment jsdom
+// The Settings list each kind of screen gets: which rows, in what order, with what second line.
+import React from 'react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';
+import SettingsPanel from '../src/renderer/components/SettingsPanel';
+import { AccountProvider } from '../src/renderer/state/account-context';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import {
+  DESKTOP_WINDOW_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES, IOS_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES,
+  type Capabilities,
+} from '../src/shared/capabilities';
+
+// The phone's tab bar is its own screen part and needs the whole app around it.
+vi.mock('../src/renderer/components/header/phone-place-nav', () => ({ PhonePlaceFoot: () => null }));
+
+interface Device { platform: 'electron' | 'android' | 'browser'; capabilities: Capabilities; window?: boolean; touch?: boolean }
+
+const quiet = (): any => new Proxy(() => Promise.resolve(undefined), { get: (_t, k) => (k === 'then' ? undefined : quiet()), apply: () => Promise.resolve(undefined) });
+
+function claude(d: Device) {
+  const base: Record<string, any> = {
+    capabilities: d.capabilities,
+    native: { supported: false },
+    social: { onPresenceEvent: () => () => {} },
+    account: { signedIn: async () => false, user: async () => null },
+    defaults: { get: async () => ({ skipPermissions: false, model: 'sonnet', projectFolder: '' }) },
+    android: { getAbout: async () => ({ version: '9.9.9', build: '7' }), getPairedDevices: async () => ({ devices: [] }) },
+    remote: {
+      getConfig: async () => ({ enabled: false, port: 9900, hasPassword: false, clientCount: 0, keepAwakeHours: 0 }),
+      devices: { list: async () => [] }, getStatus: async () => null, detectTailscale: async () => ({ installed: false }),
+    },
+    on: new Proxy({}, { get: () => () => () => {} }),
+    off: () => {},
+    syncSpaces: { onEvent: () => () => {} },
+    performance: { get: async () => ({ preferPowerSaving: false, appliedAtLaunch: false, multiGpuDetected: true, gpuList: ['a', 'b'] }) },
+    buddy: { getStatus: async () => ({ dismissed: false }), onStatusChanged: () => () => {} },
+    ...(d.window ? { window: {} } : {}),
+  };
+  return new Proxy(base, { get: (o, k) => (k in o ? o[k as string] : k === 'window' ? undefined : quiet()) });
+}
+
+beforeEach(() => {
+  Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); delete (window as any).claude; delete (window as any).__PLATFORM__; });
+
+async function open(d: Device) {
+  (window as any).__PLATFORM__ = d.platform;
+  (window as any).matchMedia = (q: string) => ({ matches: !!d.touch && q.includes('pointer: coarse'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  (window as any).claude = claude(d);
+  const r = render(
+    <AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} onShowMeAround={() => {}} /></AccountProvider>,
+  );
+  await act(async () => { await new Promise((res) => setTimeout(res, 20)); });
+  return r;
+}
+
+/** Row titles in order: the first line of every row button under the drawer's scroll body. */
+function rowTitles(container: HTMLElement): string[] {
+  const body = container.querySelector('.settings-drawer-scroll')!;
+  const names = ['Sign in', 'Assistant settings', 'Appearance', 'Buddy floater', 'Sound', 'Performance', 'Backup & sync', 'Remote access', 'Connect to Desktop', 'Help & feedback', 'Keyboard shortcuts', 'Donate', 'About'];
+  const found: { name: string; el: Element }[] = [];
+  for (const name of names) {
+    const el = Array.from(body.querySelectorAll('*')).find((e) => e.children.length === 0 && e.textContent?.trim().startsWith(name));
+    if (el) found.push({ name, el });
+  }
+  found.sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  return found.map((f) => f.name);
+}
+const text = (container: HTMLElement) => container.querySelector('.settings-drawer-scroll')!.textContent!;
+
+const TOP = ['Sign in', 'Assistant settings', 'Appearance'];
+const END = ['Donate', 'About'];
+
+const CASES: [string, Device, string[]][] = [
+  ['the computer', { platform: 'electron', capabilities: DESKTOP_WINDOW_CAPABILITIES, window: true },
+    [...TOP, 'Buddy floater', 'Sound', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', 'Keyboard shortcuts', ...END]],
+  ['an Android phone', { platform: 'android', capabilities: ANDROID_LOCAL_CAPABILITIES, touch: true },
+    [...TOP, 'Performance', 'Backup & sync', 'Connect to Desktop', 'Help & feedback', ...END]],
+  ['an iPhone', { platform: 'android', capabilities: IOS_LOCAL_CAPABILITIES, touch: true },
+    [...TOP, 'Performance', 'Connect to Desktop', 'Help & feedback', ...END]],
+  ['an Android phone paired to a computer', { platform: 'android', capabilities: REMOTE_SCREEN_CAPABILITIES, touch: true },
+    [...TOP, 'Performance', 'Backup & sync', 'Connect to Desktop', 'Help & feedback', ...END]],
+  ['a phone browser', { platform: 'browser', capabilities: REMOTE_SCREEN_CAPABILITIES, touch: true },
+    [...TOP, 'Sound', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', ...END]],
+  ['a computer browser', { platform: 'browser', capabilities: REMOTE_SCREEN_CAPABILITIES },
+    [...TOP, 'Sound', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', 'Keyboard shortcuts', ...END]],
+];
+
+describe.each(CASES)('Settings on %s', (_name, device, rows) => {
+  it('lists its rows in order, with its own help line and version', async () => {
+    const { container } = await open(device);
+    expect(rowTitles(container)).toEqual(rows);
+    const phone = device.platform === 'android';
+    expect(text(container)).toContain(phone ? 'Feedback, contributing' : 'Tour, tips, feedback, contributing');
+    expect(text(container)).toContain('Support YouCoded development');
+    if (phone) expect(text(container)).toContain('9.9.9');
+  });
+
+  it('opens Help and About', async () => {
+    await open(device);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Help & feedback/ })); });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    // The tour is offered on a computer and in a browser, not in the phone app.
+    expect(!!screen.queryByText(/Show me around/)).toBe(device.platform !== 'android');
+    cleanup();
+    await open(device);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^About/ })); });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+});
