@@ -1,10 +1,5 @@
-// Plan 2b Task 8 — pins the holder-side takeover sequence (createHolderTakeover).
-// When another device requests a session THIS device holds, the holder must:
-//   interrupt (ESC to PTY) -> flush local->space -> pushMoved -> destroy -> release
-// The ORDER is load-bearing: MIRROR-BEFORE-RELEASE (the requester pulls on seeing
-// the release, so the final turn must already be in the space) and
-// STOP-BEFORE-RELEASE (no writer survives handoff). All
-// collaborators are injected fakes — this tests ONLY the sequence, not the IO.
+// The holder side of a takeover: interrupt -> flush local->space -> pushMoved -> destroy -> release. The ORDER matters:
+// the requester pulls on seeing the release, so the final turn must be in the space, and no writer may survive it.
 import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { createHolderTakeover } from '../src/main/conversations/takeover';
@@ -56,11 +51,7 @@ function makeDeps(opts?: { liveDesktopIds?: string[]; flushRejects?: boolean; pr
     sessionManager: {
       // A desktop id is "live" only if it's in the live set.
       getSession: (id: string) => (live.has(id) ? { id } : undefined),
-      // Provider-aware, mirroring production: a native session has NO PTY, so an ESC
-      // byte write is a no-op there (returns false, records nothing). This is what
-      // forces step 3 to BRANCH — the old unconditional ESC path certified a no-op
-      // for native holders (2026-07-18 #177 trap). CC/undefined holders record the
-      // ESC interrupt as before.
+            // As in production: a native session has no PTY, so an ESC write does nothing and the handler must branch.
       sendInput: vi.fn((id: string, text: string) => {
         if (providers.get(id) === 'native') return false;
         order.push(`interrupt:${id}:${JSON.stringify(text)}`);
@@ -76,19 +67,9 @@ function makeDeps(opts?: { liveDesktopIds?: string[]; flushRejects?: boolean; pr
       if (opts?.flushRejects) throw new Error('flush blew up');
     }),
     pushMoved: vi.fn((did: string, device?: string) => { order.push(`push:${did}:${device ?? ''}`); }),
-    // Native teardown. In production this is nativeHost.destroy — idempotent and a
-    // no-op for non-native ids. It MUST be in the fake bundle: every step in the
-    // handler is individually try/caught, so an absent dep throws into a
-    // best-effort catch and the suite goes green on a teardown that never ran
-    // (the same "the suite certifies the bug" trap that hid the missing native
-    // interrupt — 2026-07-18 review).
+        // Must be in the fake bundle: each step is individually try/caught, so a missing dep passes silently.
     destroyNative: vi.fn(async (did: string) => { order.push(`destroyNative:${did}`); }),
-    // Welcome back (design 2026-09-24 §2): a takeover means the conversation
-    // moved to another device, so it must stop being "open here" — every test
-    // that destroys a live holder below checks this ran; the review 1 D1
-    // pairing test ("leaves open while a crash-exit id stays") is completed by
-    // ipc-handlers.test.ts, which pins the OTHER half (an ordinary
-    // destroySession call, outside a takeover, must NOT untrack).
+        // A taken-over conversation stops being "open here"; ipc-handlers.test.ts pins that an ordinary destroy does NOT untrack.
     untrackWelcomeBack: vi.fn((did: string) => { order.push(`untrackWelcomeBack:${did}`); }),
   };
   return deps;
@@ -205,9 +186,7 @@ describe('createHolderTakeover', () => {
     expect(deps.pushMoved).toHaveBeenCalledWith('desktop-1', 'Laptop-B');
   });
 
-  // Design 2026-09-24 §2 (review 1 D1): a takeover-destroyed id must leave
-  // `open` — this pins that half; ipc-handlers.test.ts pins the other half (an
-  // ordinary destroySession/session-exit, with NO takeover, must NOT untrack).
+    // A takeover-destroyed id must leave `open`.
   it('does not touch Welcome back when there is no live holder to take over', async () => {
     const deps = makeDeps({ liveDesktopIds: [] });
     const handler = createHolderTakeover(deps as any);
@@ -215,11 +194,7 @@ describe('createHolderTakeover', () => {
     expect(deps.untrackWelcomeBack).not.toHaveBeenCalled();
   });
 
-  // Task 9: a NATIVE holder has no PTY, so the ESC byte is a no-op. Step 3 must
-  // BRANCH — quiesce the HarnessSession instead. Without the branch, the old code
-  // called sendInput('\x1b') (which the provider-aware fake refuses for native,
-  // recording nothing), so nothing quiesced the turn before the flush — the exact
-  // #177 no-op the fake now exposes. This test FAILS against the pre-branch code.
+    // A NATIVE holder has no PTY: the handler must quiesce the HarnessSession instead of sending ESC.
   it('quiesces a NATIVE holder (no ESC byte) before the flush, then moves + tears it down', async () => {
     const deps = makeDeps({ liveDesktopIds: ['native-1'], providers: { 'native-1': 'native' } });
     deps.sessionIdMap.set('native-1', 'claude-nat');
@@ -339,10 +314,7 @@ describe('createHolderTakeover', () => {
     expect(deps.order).toEqual(['interrupt:d1:"\\u001b"', 'flush:c1', 'push:d1', 'destroyNative:d1', 'destroy:d1', 'untrackWelcomeBack:d1', 'release:c1']);
   });
 
-  // 2026-07-18 (investigation Break 4). destroySession alone tears down the PTY
-  // half only. For a NATIVE session that left the in-process HarnessSession alive
-  // with its transcript-event listener still attached — an un-aborted stream, a
-  // leaked model ref-count, and a second writer on the transcript JSONL.
+    // destroySession tears down only the PTY half; a native HarnessSession must be destroyed too, or it stays a second writer.
   it('awaits the native teardown before destroySession, for every live holder', async () => {
     const deps = makeDeps({ liveDesktopIds: ['d1', 'd2'] });
     // A create+resume pair maps TWO desktop ids to one claude id — both must be
@@ -391,10 +363,7 @@ describe('createHolderTakeover', () => {
   });
 
   it('interrupts + destroys EVERY live holder when two desktop ids map to one claude id', async () => {
-    // A create+resume pair can leave TWO live desktop ids on one claude id. The old
-    // pick-first behavior interrupted only the first and left the other running as a
-    // silent second writer. Now both must be interrupted, moved, and destroyed; the
-    // claude-id-keyed flush + release run once.
+        // Two live desktop ids can share one claude id: both must be stopped; flush and release run once.
     const deps = makeDeps({ liveDesktopIds: ['d1', 'd2'] });
     deps.sessionIdMap.set('d1', 'c1');
     deps.sessionIdMap.set('d2', 'c1');
@@ -417,11 +386,7 @@ describe('createHolderTakeover', () => {
     expect(deps.order.indexOf('interrupt:d2:"\\u001b"')).toBeLessThan(iFlush);
   });
 
-  // Task 9 — the REAL native holder path end-to-end: a live NativeSessionHost over
-  // a real on-disk store, a genuinely mid-stream turn with a SECOND message queued
-  // behind it, and quiesceNative wired to host.quiesce. Pins the invariant the fake
-  // tests can only approximate: appends STOP before the flush is invoked, the
-  // queued message NEVER runs, and nothing appends after the handoff.
+    // The real native path over a real store: appends stop before the flush, the queued message never runs.
   it('real native holder: appends stop before flush, the queued turn never runs, nothing appends after', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-holder-'));
     const store = new SessionStore(new NativeHome(root));
@@ -448,10 +413,7 @@ describe('createHolderTakeover', () => {
     deps.sessionIdMap.set(nativeId, nativeId); // native identity mapping (production)
     (deps.quiesceNative as any) = (id: string) => host.quiesce(id);
     (deps.destroyNative as any) = (id: string) => host.destroy(id);
-    // Capture the on-disk transcript AT FLUSH TIME — this is the load-bearing check:
-    // quiesce must have fully settled the interrupted turn (user-interrupt on disk)
-    // BEFORE the flush runs, so the space receives the final bytes. Without quiesce
-    // the turn is still mid-stream here and user-interrupt is absent → this fails.
+        // Read the transcript AT FLUSH TIME: quiesce must have settled the interrupted turn before the flush.
     (deps.flushSessionToSpace as any) = vi.fn(async () => {
       typesAtFlush = store.readEvents(nativeId, root).map((e) => e.type);
     });
@@ -479,9 +441,7 @@ describe('createHolderTakeover', () => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   });
 
-  // Review F3: quiesce() used to lift its send refusal when it returned, but the
-  // handoff still has the flush and the lease release to go — a message sent
-  // then ran a whole turn on this device. The refusal now lasts until destroy.
+    // The send refusal lasts until destroy: flush and release still follow quiesce.
   it('real native holder: a send during the flush is refused and runs no turn', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-holder-'));
     const store = new SessionStore(new NativeHome(root));
@@ -508,12 +468,7 @@ describe('createHolderTakeover', () => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   });
 
-  // Review N12: once the lease is released another device holds the
-  // conversation, so no refusal may be lifted after a release.
-  // WHY rewritten (combined branch): master's handoff now destroys BEFORE it
-  // releases and keeps the lease when a destroy fails, so the N12 case (destroy
-  // fails after the release) can no longer arise. A failed destroy leaves the
-  // session this device's: the lease is kept and its sends come back.
+    // A failed destroy leaves the session this device's: lease kept, sends come back.
   it('a quiesced holder that fails to destroy keeps the lease and gets its sends back', async () => {
     const deps = makeDeps({ liveDesktopIds: ['nat-stuck'], providers: { 'nat-stuck': 'native' } });
     deps.sessionIdMap.set('nat-stuck', 'claude-stuck');
@@ -556,10 +511,7 @@ describe('createHolderTakeover', () => {
     expect((deps as any).endQuiesceNative).toHaveBeenCalledWith('nat-early');
   });
 
-  // WHY (combined branch): bugfix-native's refusal lift was written for the old
-  // flow; master's pinned-snapshot handoff path quiesces too and retains the
-  // lease when a native destroy fails. That session is still this device's, so
-  // it must get its sends back there as well — and a completed handoff lifts none.
+    // The pinned-snapshot path quiesces too and must give sends back on a failed destroy.
   it('pinned-snapshot path: a native writer the handoff could not destroy gets its sends back, lease kept', async () => {
     const d = makeDeps({ liveDesktopIds: ['nat'], providers: { nat: 'native' } }); d.sessionIdMap.set('nat', 'c1');
     const endQuiesceNative = vi.fn();
@@ -591,9 +543,7 @@ describe('createHolderTakeover', () => {
     expect(endQuiesceNative).not.toHaveBeenCalled();
   });
 
-  // Design 2026-09-24 §2 — the OTHER destroySession call site (captureWriter's
-  // pinned-snapshot path, distinct from the plain quiesce/interrupt path tested
-  // above) must also untrack, not just the more common branch.
+    // The pinned-snapshot path is a second destroy site and must untrack as well.
   it('pinned-snapshot path: untracks Welcome back once the native writer is torn down', async () => {
     const d = makeDeps({ liveDesktopIds: ['nat'], providers: { nat: 'native' } }); d.sessionIdMap.set('nat', 'c1');
     await createHolderTakeover({ ...d, senderDeviceId: 'sender',
@@ -604,17 +554,8 @@ describe('createHolderTakeover', () => {
     expect(d.untrackWelcomeBack).toHaveBeenCalledWith('nat');
   });
 
-  // F1 (code review 2026-09-24): the pinned-snapshot path's 'claude' branch
-  // (stopSessionForHandoff, the `else` beside the native destroy above) fell
-  // through with NO untrackWelcomeBack call at all — only the native sibling
-  // had one. A Claude Code session handed off through this verified-receipt
-  // path stayed marked "open" on this device forever and got wrongly
-  // re-offered by the next Welcome back screen. Proven stopped AND merely
-  // attempted-but-unproven ('unknown') both must untrack: like the native
-  // branch's destroySession() call above, calling stopSessionForHandoff is
-  // this device's own act of giving up the writer — independent of whether
-  // the stop is later provable (which only gates `proven`/publish, not
-  // whether this device still holds the conversation).
+    // Both outcomes (proven stopped or 'unknown') must untrack: stopping the writer is this device giving it up, or
+    // Welcome back re-offers the session.
   it("pinned-snapshot path: untracks Welcome back for a Claude Code writer once stop is proven", async () => {
     const d = makeDeps({ liveDesktopIds: ['cc'], providers: { cc: 'claude' } }); d.sessionIdMap.set('cc', 'c1');
     await createHolderTakeover({ ...d, senderDeviceId: 'sender',

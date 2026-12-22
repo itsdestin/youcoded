@@ -1,8 +1,6 @@
-// Three faults found on a 32k-window local model (2026-11-08, Qwen3.5-9B):
-//  1. a tool result was not sized to the room left in the window,
-//  2. the compaction check accepted a junk "summary" (bare tool-call markup),
-//  3. the pre-check's "cannot fit" error and the engine's refusal reached the user as different errors.
-// Investigation: workspace docs/archive/investigations/2026-11-08-local-model-speed-and-context-faults.md
+// Small-window (32k) faults: tool results not sized to the room left, a junk
+// "summary" (bare tool-call markup) accepted, and two different errors for
+// "cannot fit".
 import { describe, it, expect } from 'vitest';
 import { MockLanguageModelV4 } from 'ai/test';
 import { makeSession, scriptModel, fakeTool } from './helpers/harness-fakes';
@@ -93,9 +91,7 @@ describe('junk summaries are refused', () => {
     return { calls, events, session, before, result };
   }
 
-  // WHY this changed (final review F1, 2026-11-12): this is the fault as it was logged — the ENGINE
-  // refused the chat as too long while our own estimate said it fit, and the model then answered the
-  // summary with tool-call markup twice. Keeping history left that chat a dead end.
+    // The engine refused the chat although the estimate said it fit: it must not dead-end.
   it('the engine refused the chat and the model answers junk twice: one retry, then the app-written note', async () => {
     const r = await run([{ text: MARKUP }, { text: MARKUP }]);
     expect(r.calls).toHaveLength(2);
@@ -115,8 +111,7 @@ describe('junk summaries are refused', () => {
     expect(r.result).toBe(true);
     expect(r.calls).toHaveLength(1);
   });
-  // Review deck 2 Q-3 (Destin, 2026-11-12): a chat always continues. `full` cannot be sent in an 8k
-  // window at all, so a model that answers nonsense twice no longer leaves it stuck.
+    // A chat always continues, even when it cannot be sent and the model answers junk.
   const full = [{ role: 'user', content: 'old goal: check the big file' },
     { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'big', toolName: 'Read', input: {} }] },
     { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'big', toolName: 'Read', output: { type: 'text', value: 'y'.repeat(40_000) } }] },

@@ -1,7 +1,5 @@
-// Switch marks, renderer half: the state machine inside the sandboxed preload (start -> first frame -> settled / interrupted /
-// streaming / cap / hidden / closed), driven with a virtual clock, fake timers, a fake requestAnimationFrame, a fake
-// MutationObserver and fake PerformanceObservers. Same approach as hitch-preload.test.ts: the REAL preload source is transpiled and run
-// in a vm, so what is tested is the code that ships.
+// Switch marks, renderer half: the REAL sandboxed-preload source, transpiled and run in a vm with a virtual clock and
+// fake frame/observer APIs.
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { preloadJs } from './helpers/preload-vm';

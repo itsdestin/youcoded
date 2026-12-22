@@ -1,23 +1,11 @@
-// Pins the ai@7 behaviors the Phase 2 turn driver depends on:
-//  1. tools WITHOUT execute => fullStream emits a 'tool-call' part and the
-//     step finishes with finishReason 'tool-calls' (the SDK does NOT loop).
-//  2. the 'tool-call' part carries { toolCallId, toolName, input } where input
-//     is the PARSED object (streamText parses the raw JSON-string args for us).
-//  3. an assistant message with tool-call parts + a tool message with
-//     tool-result parts round-trip through streamText messages.
-// If an SDK bump breaks THIS test, fix the driver before anything else.
-//
-// Verified against ai@7.0.22 (see docs/provider-dependencies.md coupling row).
-// Field-name notes discovered empirically for this spike:
-//  - RAW provider chunk (LanguageModelV4ToolCall) carries `input` as a
-//    STRINGIFIED JSON string; streamText transforms it into a parsed object on
-//    the fullStream `tool-call` part (StaticToolCall.input = InferToolInput).
-//  - RAW `finish` chunk's finishReason is the V4 OBJECT shape { unified, raw }
-//    (a plain 'tool-calls' string does NOT type-check against the mock); the
-//    streamText result flattens it back to the 'tool-calls' string.
-//  - RAW `finish` usage is the nested V4 shape ({ inputTokens: { total }, ... }).
-//  - The tool-result HISTORY message field is `output` (ToolResultPart.output:
-//    ToolResultOutput), carrying { type: 'text', value } — NOT `result`.
+// Pins the ai@7 behaviors the turn driver depends on (see
+// docs/provider-dependencies.md). If an SDK bump breaks this, fix the driver first:
+//  1. tools WITHOUT execute: a 'tool-call' part, then finishReason 'tool-calls'
+//     (the SDK does not loop).
+//  2. 'tool-call' carries a PARSED `input` (the raw provider chunk carries a
+//     JSON string; raw finishReason is { unified, raw }, raw usage is nested).
+//  3. tool-call / tool-result messages round-trip; the result field is `output`,
+//     not `result`.
 import { describe, it, expect } from 'vitest';
 import { streamText, tool, zodSchema } from 'ai';
 // MockLanguageModelV4 + simulateReadableStream confirmed present in ai@7.0.22
@@ -26,10 +14,8 @@ import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { z } from 'zod';
 import { makeSession, scriptModel, fakeTool } from './helpers/harness-fakes';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
-// WHY: these tests feed the mock model RAW provider stream parts on purpose, with
-// deliberately minimal shapes (usage carries only `total`, finishReason may be
-// partial). The strict LanguageModelV4StreamPart type demands every usage field,
-// so the literal is cast once here rather than padding every fixture.
+// Fixtures are minimal raw provider stream parts, cast once here because the
+// strict type demands every usage field.
 const asParts = (chunks: unknown[]): LanguageModelV4StreamPart[] => chunks as unknown as LanguageModelV4StreamPart[];
 
 // RAW LanguageModelV4ToolCall chunk: `input` is a stringified JSON string.
@@ -74,11 +60,8 @@ describe('ai@7 tool-call stream contract (provider-dependencies row)', () => {
   });
 
   it('accepts assistant tool-call + tool-result messages in history', async () => {
-    // The teeth: the `result.text` assertion LOOKS tautological, but streamText
-    // runs standardizePrompt over `messages` at call time — a wrong field name
-    // (e.g. `result` instead of `output`, or a bad part shape) throws
-    // AI_InvalidPromptError before the mock stream is ever read. This test fails
-    // if the v7 tool-result message shape drifts. Do not weaken or delete it.
+        // Not tautological: streamText validates `messages` up front, so a wrong field
+        // name throws before the mock stream is read. Do not weaken.
     const messages = [
       { role: 'user' as const, content: 'read it' },
       { role: 'assistant' as const, content: [
@@ -110,24 +93,12 @@ describe('ai@7 tool-call stream contract (provider-dependencies row)', () => {
   });
 });
 
-// Task 12, item 1 — JSON-string arg recovery (weak-model hardening, spec §3).
-// The contract test above proves streamText parses a RAW provider tool-call's
-// stringified `input` into an object for us. But a weak local model sometimes
-// puts the WHOLE args object as a STRING value one level further in — e.g. the
-// model's real intent is `{ prompt: "do X" }`, but what it actually emits as
-// the provider-level input is the STRING '{"prompt":"do X"}', which streamText
-// faithfully parses into that same string (not an object). The validation seam
-// (harness-session.ts's runOneTool, `rg -n 'safeParse'`) gets one extra chance:
-// if raw input is a string that itself JSON.parses to an object, re-validate
-// THAT object before giving up. One attempt only — never a general coercion
-// layer (YAGNI).
+// A weak model may send the whole args object as a JSON STRING. The validation
+// seam parses it and re-validates once; never a general coercion layer.
 describe('JSON-string tool-arg recovery', () => {
   it('recovers when a weak model double-encodes its args as a JSON string', async () => {
     const echo = fakeTool('Echo', { schema: z.object({ prompt: z.string() }) });
-    // toolCallChunk() JSON.stringifies whatever `input` we hand it — passing an
-    // ALREADY-stringified object here reproduces the double-encoding: streamText's
-    // own parse (pinned above) unwraps ONE layer and hands runOneTool the STRING
-    // '{"prompt":"do the actual thing now"}', not the object.
+        // Passing an already-stringified object reproduces the double encoding.
     const model = scriptModel([
       { toolCalls: [{ name: 'Echo', input: JSON.stringify({ prompt: 'do the actual thing now' }) }] },
       { text: 'done' },

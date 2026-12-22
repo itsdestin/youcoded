@@ -1,7 +1,6 @@
-// A fake `agy plugin ...` for the skills-sync tests. Mirrors the measured behaviour of agy 1.5.30: `import claude` reads
-// <HOME>/.claude/settings.json + installed_plugins.json and only sees plugins with .claude-plugin/plugin.json; a plain
-// import skips what is already imported, --force re-copies; `import <dir>` needs .claude-plugin/plugin.json; `uninstall`
-// removes from the manifest. Every call is appended to <HOME>/calls.log. A file <HOME>/hang makes it never answer.
+// A fake `agy plugin ...` for skills-sync tests, mirroring agy 1.5.30: `import claude` reads .claude/settings.json and
+// installed_plugins.json, only plugins with .claude-plugin/plugin.json; plain import skips existing, --force re-copies.
+// Calls are appended to <HOME>/calls.log; a file <HOME>/hang makes it never answer.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -27,7 +26,7 @@ function main() {
     const have = m.imports.find((e) => e.name === j.name);
     if (have && !force) { console.log(`  [skip]  ${j.name} (already imported, use --force to re-import)`); return; }
     m.imports = m.imports.filter((e) => e.name !== j.name);
-    // importedAt as real agy writes it (recorded 2026-12-19): ISO time to the second.
+        // importedAt as real agy writes it: ISO time to the second.
     m.imports.push({ name: j.name, source: 'claude-code', importedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), components: ['skills'] });
     fs.mkdirSync(path.join(cfg, 'plugins', j.name), { recursive: true });
     fs.writeFileSync(path.join(cfg, 'plugins', j.name, 'copied-from'), dir);

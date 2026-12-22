@@ -1,29 +1,8 @@
 // @vitest-environment jsdom
 //
-// A permission ask for the NEXT tool call must never split the bubble of the
-// sentence currently streaming. Found 2026-09-28: the UI Workbench's
-// `permission-approve.json` journey intermittently rendered one reply
-// ("Draft is in Reports/Q3-draft.md for your review. Now the invites.") as
-// TWO chat bubbles, split mid-sentence at a different word each time —
-// Destin confirmed the same split in the real app, not just the workbench.
-//
-// Root cause: App.tsx dispatches hook-derived actions (PermissionRequest, …)
-// straight to the chat store, but TRANSCRIPT_ASSISTANT_TEXT deltas wait for
-// the transcript batcher's next animation frame (state/transcript-batch.ts).
-// PERMISSION_REQUEST's "hook arrived before the matching tool_use" branch
-// (chat-reducer.ts) creates a synthetic placeholder tool and unconditionally
-// appends a tool-group segment onto the CURRENT assistant turn. If that runs
-// while the tail of an in-progress same-partId text stream is still queued
-// in the batcher (not yet applied), the tool-group lands ahead of those
-// queued deltas. When they flush, the turn's last segment is that tool-group
-// rather than the matching text segment, so they open a SECOND text segment
-// instead of merging into the first — one sentence, two bubbles
-// (AssistantTurnBubble.tsx `splitIntoBubbles`: a second stretch of speech
-// always gets its own bubble).
-//
-// This drives the REAL App.tsx + REAL chat reducer + REAL transcript batcher
-// (tests/helpers/busy-app.tsx) under a hand-stepped fake clock, so the race
-// is reproduced by construction rather than by wall-clock luck.
+// A permission ask for the NEXT tool call must never split the bubble of the sentence still streaming: hook events
+// dispatch at once, while text deltas wait for the batcher's frame, so a placeholder tool group could land ahead of
+// them. REAL App, reducer and batcher under a hand-stepped clock, so the race happens by construction.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
@@ -77,10 +56,7 @@ describe('a permission ask arriving mid-stream', () => {
     // flushed: it sits in the transcript batcher's queue, exactly as a real
     // delta would while waiting for the next animation frame.
     reply.pushWord('tail');
-    // The ask for an unrelated, not-yet-seen tool call arrives now — hook
-    // events dispatch immediately, so without the fix this lands its
-    // synthetic tool-group segment on the turn AHEAD of the still-queued
-    // delta above.
+        // The ask lands ahead of the queued delta unless the batch is flushed first.
     app.permissionRequest(id, 'req-1', 'mcp__google_calendar__create_event', { title: 'Team sync' });
     // Now let the queued delta's frame fire.
     await app.wait(FRAME_MS);

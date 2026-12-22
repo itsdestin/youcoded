@@ -1,13 +1,10 @@
-// Replay a recording of real Antigravity (tests/fixtures/agy/*.jsonl, agy 1.5.32) through the REAL client, host and translator.
+// Replay a recording of real Antigravity (tests/fixtures/agy/*.jsonl) through the REAL client, host and translator.
 //
 //   const run = await replayAgy('code');
-//   run.events / run.asks / run.side     what the chat, the permission card and the status surfaces were given, in order
+//   run.events / run.asks / run.side     what the chat, permission card and status surfaces were given, in order
 //   run.cards() / run.text()             the same, folded the way a reader thinks about them
 //
-// The recording is the script: every message the recorder sent is sent again by the host's own methods, each permission ask gets the
-// answer it got then (or `answer` decides), and agy's side comes from the file. Nothing here sleeps; the result is complete on return.
-//
-// LIMIT: a recording cannot react. Answer an ask differently from the recorder and agy's next lines are still the recorded ones. The
+// LIMIT: a recording cannot react. Answer an ask differently and agy's next lines are still the recorded ones. The
 // `ask-all` question was REFUSED (-32601); `ask-accept`, `ask-many` and `ask-decline` hold what agy says after a real answer.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,20 +22,14 @@ const FIXTURES = fileURLToPath(new URL('../fixtures/agy/', import.meta.url));
 /** Recordings of the ACP conversation (what `replayAgy` takes). */
 export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'sub-ask', 'sub-deny', 'many-tools', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring',
   'mode-auto', 'mode-auto-mcp', 'mode-accept-edits', 'mode-midturn', 'mode-plan-reply', 'v160-outside', 'v160-sub-timeout', 'v160-ask', 'v160-modes', 'v160-auto-midturn'] as const;
-/** `v160-*` (agy 1.6.0, 2026-12-17, scripts/diag/agy-e2e scenarios outside/slowSub/questions/modes). WHY kept beside the 1.5.32 ones: what
- * 1.6.0 changed. `outside`: it now asks before reading a file outside the project (request_permission read_file), an outside write in
- * Accept edits carries _meta.antigravity.autoReview.trigger {type:"default_grant"}, and write_file has Append. `sub-timeout`: nobody answers
- * a sub-agent's card, and after 60 s agy fails the step itself ("permission check failed … timed out") and ends the turn. `ask` and `modes`:
- * questions and the four modes on 1.6.0. `auto-midturn` (scenario autoMidTurn, 2026-12-18): a chat in Default switched to Auto
- * while its first card waits; agy confirms Auto, yet every later command of THAT turn still asks; the next message asks nothing. */
-/** `mode-*` (1.5.32, 2026-12-16): what each mode asks about, a mode changed during a turn, and a plan answered with "Go ahead".
- * `daemon` (1.5.32): a command that outlives its turn and is stopped later, a server tool loaded up front, its resources, manage_task.
- * `cancel`: Stop while a background command and an ordinary one run. `sub-deny`: "No" to one of two sub-agents. `many-tools`: one edit_file
- * call holding several edits, manage_subagents, schedule, generate_image, manage_task status (both taken from the app: scripts/diag/agy-e2e). */
+/** `v160-*` are agy 1.6.0 (scripts/diag/agy-e2e), kept beside 1.5.32 for what differs: 1.6.0 asks before reading outside the project,
+ * fails a sub-agent's unanswered card itself after 60 s, and in `auto-midturn` keeps asking for the rest of the turn after Auto is chosen. */
+/** `mode-*`: what each mode asks, a mid-turn mode change, a plan answered "Go ahead". `daemon`: a command outliving its turn, server tools.
+ * `cancel`: Stop with commands running. `sub-deny`: "No" to one of two sub-agents. `many-tools`: multi-edit and the less common tools. */
 export type AgyRecording = (typeof AGY_RECORDINGS)[number];
 /**
- * Recordings of what Antigravity handed a hook script. `hook-sub` was taken during the SAME run as the `h-sub` conversation, and
- * `hook-sub-ask` during the same run as `sub-ask`, on one clock: its `at` counts from the same moment as that conversation's `t`.
+ * Recordings of what Antigravity handed a hook script. `hook-sub` and `hook-sub-ask` come from the same runs, on one clock, as the
+ * `h-sub` and `sub-ask` conversations.
  */
 export const AGY_HOOK_RECORDINGS = ['hook-sub', 'hook-cmp', 'hook-sub-ask'] as const;
 export type AgyHookRecording = (typeof AGY_HOOK_RECORDINGS)[number];

@@ -1,10 +1,7 @@
-// HarnessSession Phase 2 — the multi-step agentic turn driver (Plan A, Task 9).
-// These tests DEFINE the contract for the tool loop: emitted transcript-event
-// ORDER, history grouping, the exact permission sequencing (validate → doom →
-// guards → decide → ask → execute), budgets (max_steps), doom-loop detection,
-// step-level retry, and interrupt semantics. The v0 emit surface is FROZEN —
-// this suite only ever asserts existing TranscriptEventType values; max_steps
-// and doom_loop surface as permission ASKS (askUser), never as new events.
+// The multi-step agentic turn driver: transcript-event order, history grouping,
+// permission sequencing (validate → doom → guards → decide → ask → execute),
+// step budgets, doom-loop detection, step retry and interrupt. max_steps and
+// doom_loop surface as permission asks, never as new event types.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { z } from 'zod';
 import * as fs from 'fs';
@@ -28,16 +25,9 @@ import { PermissionBroker, type AskRequest, type AskDecision } from '../src/main
 // (Task 10) drives the same mock model so its deep-equal contract exercises the
 // exact grouping this suite pins.
 import { textChunks, toolCallChunk, toolInputChunks, finishChunk, stream, scriptedModel, reasoningChunks } from './helpers/scripted-model';
-// Direct MockLanguageModelV4 construction — only the postSteer tests below need
-// a per-call SIDE EFFECT (posting a steer from inside doStream) that the
-// scripted-model helpers don't support; everything else in this suite goes
-// through scriptedModel/scriptModel.
+// Used directly only where a test needs a side effect from inside doStream.
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
-// Session-construction scaffolding (HARNESS/makeOpts/fakeTool) lives in a shared
-// helper so the profile-driven driver test (Task 5) reuses the exact same setup.
-// makeSession/scriptModel/drainTurn (2026-08-11 review fixes) reused from the
-// compaction suite's own scaffolding rather than hand-rolling a second way to
-// force the summarize branch.
+// Session-construction scaffolding shared with the other driver suites.
 import { HARNESS, makeOpts, fakeTool, makeSession, scriptModel, drainTurn, FAKE_SESSION_CWD } from './helpers/harness-fakes';
 import { CLOUD_DEFAULT, resolveProfile, IMAGE_LIMITS_OPENAI } from '../src/main/harness/capability-profile';
 import { looseData } from '../src/shared/transcript-event-types';
@@ -100,7 +90,7 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('a custom endpoint’s context-too-long error is recovered with one summary and a retry', async () => {
-    // The shape @ai-sdk/openai-compatible throws for an OpenAI-style 400 (captured 2026-10-21).
+        // The shape @ai-sdk/openai-compatible throws for an OpenAI-style 400.
     const overflow = Object.assign(new Error('Bad Request'), { statusCode: 400, url: 'https://x.example.com/v1/chat/completions',
       responseBody: JSON.stringify({ error: { message: 'too long', type: 'invalid_request_error', code: 'context_length_exceeded' } }) });
     const scripts = [
@@ -140,8 +130,7 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('cuts a giant tool result to the room left, identically in the transcript, the saved history and the next request', async () => {
-    // Replaces the older rule "never cut, fail explicitly": on a small window that failure was the
-    // user-visible bug (2026-11-08). The cut result still says how to read the rest.
+        // On a small window an over-large result is cut, not failed; the cut text says how to read the rest.
     const read = fakeTool('Read', { onExecute: () => ({ text: 'x'.repeat(30_000) }) });
     const seen: any[] = [];
     const model = scriptedModel([
@@ -633,11 +622,8 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('parallel calls in ONE step: ALL tool-use events precede ALL tool-result events; history is assistant[text,c1,c2] + tool[r1,r2]', async () => {
-    // Task 10 seam fix: a multi-call step must emit use(c1),use(c2) FIRST, then
-    // result(c1),result(c2) — NOT interleaved use→result→use→result. This is
-    // what lets rebuildHistory (pure event-adjacency) reconstruct the SAME
-    // step-grouped history the driver pushes (one assistant message with both
-    // tool-calls, one tool message with both results).
+        // All tool-use events come before all results: rebuildHistory groups steps
+        // by event adjacency.
     const read = fakeTool('Read');
     const model = scriptedModel([
       stream(
@@ -781,10 +767,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(events.some((e) => e.type === 'turn-complete')).toBe(true);       // loop continued to completion
   });
 
-  // Specialists (plan 1a, Task 5): a deny MAY carry its own model-facing reason.
-  // When it does, that reason replaces the generic copy in the tool result —
-  // otherwise a child refused a tool ("not available to this specialist") would
-  // read a generic "blocked by a permission rule" and simply retry the same call.
+    // A deny's own reason replaces the generic copy, or a specialist retries the same call.
   it('decide() deny WITH a message surfaces that message verbatim instead of the generic copy', async () => {
     const write = fakeTool('Write');
     const seen: any[] = [];
@@ -1041,12 +1024,8 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('unknown parameter → corrective result naming the valid parameters; the corrected call runs; no doom-loop misfire', async () => {
-    // Ledger D-2: a strict schema turns a Claude-Code-shaped `Grep {"-i": true}`
-    // into an error the model can act on. The corrected call has DIFFERENT
-    // arguments, so it must not count toward the doom-loop window — and an
-    // invalid call never enters that window at all (it returns before the
-    // signature is recorded), so even two identical wrong tries + one right
-    // one must never trip the ask.
+        // A schema-rejected call never enters the doom-loop window, so wrong tries
+        // followed by the corrected call must not trip the ask.
     const grep = fakeTool('Grep', { schema: z.object({ pattern: z.string(), ignore_case: z.boolean().optional() }).strict() });
     const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
     const wrong = () => stream(toolCallChunk('c', 'Grep', { pattern: 'x', '-i': true }), finishChunk('tool-calls'));
@@ -1305,7 +1284,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(JSON.stringify(session.acceptedHistory())).not.toContain('ABANDONED_ATTEMPT');
   });
 
-  // Card #333 round 3: the local engine's verdict on a failed LOAD decides whether the step is asked again.
+    // The local engine's verdict on a failed LOAD decides whether the step is asked again.
   const loadFailure = (kind: string, code: string) => Object.assign(new Error('load failed'), {
     statusCode: 500,
     responseBody: JSON.stringify({ error: { code: 500, message: "engine's words", type: 'model_load_failed', metadata: { loadFailure: { kind, code } } } }),
@@ -1371,13 +1350,9 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect((write as any).calls).toHaveLength(1);        // ask allowed → executed
   });
 
-  // 2026-08-16 stuck-session investigation. A local model Globbed "ROADMAP.md"
-  // (Glob returns workspace-RELATIVE paths) and then invented an absolute path
-  // from the project's name — "/youcoded-dev/ROADMAP.md" — which is outside the
-  // workspace and exists nowhere. That forced an external_directory ask about a
-  // fictional location, and the turn hung on it. The model is told the truth
-  // and retries instead; only a path we can CONFIRM inside the workspace
-  // short-circuits the ask.
+    // Small models invent absolute paths from the project name ("/myproj/X.md").
+    // Asking about a fictional path hangs the turn, so the model is corrected
+    // instead — only when the file is confirmed inside the workspace.
   describe('an invented outside path that is really a workspace file', () => {
     let root: string;
     beforeEach(() => {
@@ -1422,10 +1397,8 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(askUser.mock.calls[0][0]).toMatchObject({ external: true });
     });
 
-    // 2026-09-05: a REAL file outside the workspace is READ with no card at all
-    // (READ_ONLY_PATH_TOOLS). The property this case has always existed to pin —
-    // that the invented-path divert is not a jail hole — is now carried by Edit,
-    // which is the half of the pair that can still change something.
+        // A real outside file reads with no card; Edit on it proves the invented-path
+        // divert is not a jail hole.
     it('a REAL file outside the workspace is read with no ask, and the same file still asks for Edit', async () => {
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'genuinely-outside-'));
       const target = path.join(outside, 'ROADMAP.md');
@@ -1459,10 +1432,7 @@ describe('HarnessSession — multi-step turn driver', () => {
       }
     });
 
-    // The "no guessing" property: when nothing in the workspace matches, the
-    // harness must NOT invent a replacement path. Read now proves that by
-    // EXECUTING the call the model actually made (no ask, no divert message);
-    // Edit proves the ask still fires for the same unmatched outside path.
+        // No workspace match: no replacement path is invented.
     it('an outside path with NO workspace match is not diverted — no guessing', async () => {
       const read = fakeTool('Read', { permissionSubject: (a: any) => a.file_path });
       const askRead = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
@@ -1491,10 +1461,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-  // 2026-09-05, Destin: "permissions boundaries should only really be for
-  // actions that change things (write, edit, bash, etc)." Reads outside the
-  // workspace no longer raise a card in ANY mode — Ask First included. Every
-  // other harness draws the line here too (Codex/Hermes fence writes only).
+    // Permission boundaries are for changes only: reads outside the workspace
+    // never ask, in any mode.
   describe('reads outside the workspace never ask (READ_ONLY_PATH_TOOLS)', () => {
     const OUTSIDE = 'C:/other/nothing-like-it-here.md';   // outside makeOpts' cwd, no workspace twin
     const readCases = [
@@ -1562,10 +1530,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-  // A URL is not a path. Before 2026-09-05 WebFetch's subject was canonicalized
-  // against the cwd, so a page whose last segment looked like a secret file was
-  // refused as "a credential or secret file" — a wrong, alarming error for an
-  // ordinary web request (docs/error-message-standards.md).
+    // A URL is not a path: it must not be path-guarded as a credential file.
   it('WebFetch: a URL that ends in a credential-looking name is not path-guarded', async () => {
     const fetchTool = fakeTool('WebFetch', {
       schema: z.object({ url: z.string() }),
@@ -1584,13 +1549,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(askUser).not.toHaveBeenCalled();
   });
 
-  // Task 10 (plan 1b): the parent has to be able to Read the spill file its
-  // own truncated specialist report was written to, without the guard
-  // treating that path like any other file outside the workspace — otherwise
-  // the footer's "Read it if you need the rest" advice hits the exact same
-  // ask/block wall the Bash spill-file fix (guards.ts) already closed for
-  // Bash's own output. internalReadRoots is how NativeSessionHost wires that
-  // exemption in per-session, scoped to this one session's own artifact dir.
+    // internalReadRoots lets a parent Read its own session's spill file (a
+    // truncated specialist report) without an outside-workspace ask.
   it('tool-layer guard: internalReadRoots lets the parent Read its own spill path without an ask', async () => {
     const spillDir = 'C:/spill/session-1';
     const read = fakeTool('Read', { permissionSubject: (a: any) => a.file_path });
@@ -1609,11 +1569,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(decide).toHaveBeenCalledWith('Read', `${spillDir}/child-1.report.md`, expect.anything()); // reaches decide() normally
   });
 
-  // Driven by EDIT, deliberately. Since 2026-09-05 no read outside the workspace
-  // forces an ask (READ_ONLY_PATH_TOOLS), so a Read here would pass whether the
-  // exemption were correctly scoped or wide open — it would pin nothing. Edit is
-  // the tool for which "is this path inside the exempted root?" still has a
-  // visible consequence, so it is the one that can still catch a widening.
+    // Driven by Edit: outside reads never ask, so only a write can show the
+    // exemption widening.
   it('tool-layer guard: internalReadRoots does not widen to a sibling directory — a write there still asks', async () => {
     const spillDir = 'C:/spill/session-1';
     const edit = fakeTool('Edit', { permissionSubject: (a: any) => a.file_path });
@@ -1631,32 +1588,10 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(askUser).toHaveBeenCalledTimes(1);   // sibling directory outside the exempted root still forces an ask
   });
 
-  // Task 6 review fix 4: Task's permission subject became a CHARTER-SCOPED
-  // consent key (`${charter}:${work_dir}`, tools/task.ts) rather than a bare
-  // path — so 'Task' had to join NON_PATH_SUBJECT_TOOLS (Bash/Skill's set)
-  // alongside that change, or checkPathGuard would try to canonicalize the
-  // charter prefix AS a path. Pinned indirectly (the set itself isn't
-  // exported): a subject shaped like a charter-scoped key that ALSO happens to
-  // look like a path outside cwd would force the 'external directory' ask
-  // above if Task were still running through the path guard — this proves it
-  // isn't, mirroring the sibling test one case up.
-  // Task 4 (plan 1c): syncTaskTool now rebuilds 'Task' from the roster
-  // UNCONDITIONALLY every turn (no has()-guard), so a fake tool injected
-  // under the name 'Task' via opts.tools no longer survives past the first
-  // buildAiTools() call — the REAL createTaskTool() output takes its place,
-  // same as production. This test now drives THAT real tool (profile.canDelegate
-  // defaults to true — CLOUD_DEFAULT) with an absolute work_dir chosen to
-  // reproduce the exact subject the old fake hardcoded ('read-write:/etc/x' —
-  // 'worker' is read-write). NOTE: this comment used to continue "and '/etc/x'
-  // is already absolute, so resolveP returns it unchanged regardless of cwd",
-  // which is a POSIX-only claim stated as a universal one — on Windows
-  // path.resolve('/etc/x') attaches the current drive and yields 'D:/etc/x', so
-  // the hardcoded expectation below was red on that CI leg. It is now computed
-  // the same way the tool computes it — resolved against FAKE_SESSION_CWD
-  // ('C:/x'), which is the session's cwd and therefore the base resolveP uses.
-  // Resolving against process.cwd() instead was still wrong on Windows: it
-  // picked up the RUNNER's drive ('D:/etc/x') while the session produced
-  // 'C:/etc/x'.
+    // Task's permission subject is a `charter:work_dir` consent key, not a path, so
+    // it must skip the path guard. The real Task tool replaces any fake every turn.
+    // The expected subject is resolved against the session cwd because Windows
+    // attaches a drive letter to '/etc/x'.
   it('tool-layer guard: Task is exempt (NON_PATH_SUBJECT_TOOLS) — its subject is a consent key, not a path', async () => {
     const decide = vi.fn(async () => ALLOW);
     const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
@@ -1674,10 +1609,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(askUser).not.toHaveBeenCalled();
   });
 
-  // Phase 3 of the permissions-management plan (spec 2026-08-11, finding 3).
-  // An external-directory path forces the ask AND skips decide() on every future
-  // call, so a rule remembered here could never be consulted — storing one tells
-  // the user "you won't be asked again" and then asks them every single time.
+    // An external-directory ask skips decide() forever, so a remembered rule could
+    // never be consulted: do not offer to store one.
   describe('"Always allow" on an external-directory ask', () => {
     // permissionSubject returns the raw path so checkPathGuard sees it; cwd is
     // C:/x (makeOpts), so C:/other/... is external and C:/x/... is not.
@@ -1789,8 +1722,7 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(ran).toBe(1);
     });
 
-    // Security hardening 2026-10-30: the files that decide what the assistant may do next always
-    // ask — even when a saved grant (Full auto / Auto-edit style "allow everything") says yes.
+        // The files that decide what the assistant may do next always ask, even under a saved allow-everything grant.
     it.each([
       'echo \'{"rules":[]}\' > ~/.youcoded/permissions.json',
       'sed -i s/ask/allow/ $HOME/.youcoded/permission-modes.json',
@@ -1860,12 +1792,9 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-  // Admin-password design (docs/archive/specs/2026-09-26-admin-password-technical-design.md
-  // §4): a Bash command that visibly runs `sudo` always asks — even under a
-  // saved "Always allow" or Full auto — because saying yes opens a password
-  // prompt inside the app. `doas`/`su`/`pkexec`/`run0` are refused outright:
-  // no card at all, because pkexec/run0 would raise the DESKTOP's own polkit
-  // dialog outside the app.
+    // A visible `sudo` always asks, even under a saved allow, because yes opens a
+    // password prompt in the app. doas/su/pkexec/run0 are refused outright:
+    // pkexec/run0 would raise the desktop's own dialog outside the app.
   describe('the admin floor', () => {
     const bashTool = () => fakeTool('Bash', {
       schema: z.object({ command: z.string() }),
@@ -2118,13 +2047,8 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(ran).toBe(1);
     });
 
-    // Code review F1: where the password card is genuinely unavailable
-    // (macOS, Windows, or a Linux self-test failure) `adminPasswordService`
-    // is never wired at all — `undefined`, not a service that always
-    // refuses. Passwordless (NOPASSWD) sudo must keep working after
-    // approval exactly as it did before this feature existed: the approval
-    // band still fires (floorStop:'admin' is unconditional), the up-front
-    // password step is simply skipped, and the command still spawns.
+        // Where the password card is unavailable (macOS, Windows, failed self-test)
+        // the service is `undefined`; passwordless sudo must still work after approval.
     it('passwordless sudo still runs after approval when adminPasswordService is unset entirely (F1)', async () => {
       const bash = bashTool();
       const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow', always: true }));
@@ -2136,10 +2060,7 @@ describe('HarnessSession — multi-step turn driver', () => {
       await session.send('go');
       expect(askUser).toHaveBeenCalledTimes(1); // the approval band still shows
       expect((bash as any).calls.length).toBe(1); // and the command still runs
-      // WHY here too (contract R21, graded fail): the row promises both halves —
-      // it still runs AND the assistant is told why a password-needing sudo
-      // won't work. With no service wired the availability flag stays at its
-      // default (off), so the real Bash tool's description must say so.
+            // The row also promises the assistant is told password sudo won't work.
       resetAdminCapabilityForTests();
       settleAdminCapability('no-password-only');
       expect(BashTool.description).toContain('`sudo` only works here when the command needs no password (NOPASSWD)');
@@ -2162,10 +2083,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-  // M5 2c: the RENDERER never names a pattern — it sends a width selector and the
-  // session re-derives from the tool call it already holds. A renderer that could
-  // name its own pattern could grant itself anything, because remembered rules are
-  // the final precedence layer, above the destructive deny-list.
+    // The renderer sends only a width selector; the session derives the pattern.
+    // A renderer naming its own pattern could grant itself anything.
   describe('"Always allow" derives the rule it stores', () => {
     const bashTool = () => fakeTool('Bash', {
       schema: z.object({ command: z.string() }),
@@ -2226,19 +2145,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-  // Fix (Critical 1, final review): a Task task_id call (steer/resume/interrupt
-  // an EXISTING specialist) omits work_dir entirely, so permissionSubject
-  // returns undefined for it — the SAME shape as a genuinely subject-less tool
-  // (TodoWrite). Before this fix rememberedRuleFor treated undefined subject as
-  // "tool has no meaningful subject, so remember tool-wide" for EVERY tool,
-  // which was safe when Task always had a `${charter}:${work_dir}` subject
-  // (work_dir was required) but became a hole once task_id calls made work_dir
-  // optional: an "Always allow" on a task_id management call would persist a
-  // pattern-less `{tool:'Task', action:'allow'}` rule that then silently
-  // pre-approves EVERY future Task call, including a brand-new read-write spawn
-  // at any directory. Task must never mint a tool-wide rule — mirrors the
-  // existing "no grant possible" precedent for a Bash command with no safe
-  // width (rulesFor('git push', ...) above).
+    // A Task call with `task_id` (steer/resume/interrupt) has no subject. It must
+    // never mint a tool-wide rule: that would pre-approve every future spawn.
   it('never remembers a tool-wide rule for a Task call with no subject (task_id management)', async () => {
     const task = fakeTool('Task', { permissionSubject: () => undefined, schema: z.object({ task_id: z.string() }) });
     const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow', always: true }));
@@ -2469,12 +2377,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
 
     it('POLICY deny (no `dismissed`) → corrective text and the loop CONTINUES', async () => {
-      // The discrimination test for the whole feature. Two askUser
-      // implementations have no human behind them — childAskPolicy() and the
-      // harness evaluator's fixture jail — and for both, deny means "you may not
-      // ask, carry on and finish". The evaluator's wrap-up turn REQUIRES this:
-      // it denies AskUserQuestion so the model answers instead, and ending the
-      // turn there loses the review outright.
+            // For askUsers with no human (childAskPolicy, the harness evaluator), deny
+            // means "carry on and finish"; ending the turn would lose the answer.
       const ask = fakeInteractive();
       const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'deny' }));
       const seen: any[] = [];
@@ -2516,10 +2420,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
 
     it('multi-call step, interactive cancel on the FIRST call → BOTH calls back-filled canceled + user-interrupt', async () => {
-      // A step with two tool-calls; the first is AskUserQuestion and its ask is
-      // canceled. The unwind must back-fill canceled results for the AskUserQuestion
-      // AND the still-un-executed second call (the "this call AND every remaining
-      // call in the step" invariant), else the second tool-call dangles → 400.
+            // Canceling the first call must back-fill both, or the second dangles (400).
       const ask = fakeInteractive();
       const read = fakeTool('Read');
       const askUser = async (): Promise<AskDecision> => ({ behavior: 'canceled' });
@@ -2627,10 +2528,7 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('throttles argument-progress emits to one per TOOL_PREPARING_EMIT_MS per call', async () => {
-    // 40 deltas arrive back-to-back within one tick. Unthrottled that is 41
-    // events; throttled it is the unconditional start plus at most a couple of
-    // window crossings. Asserting "far fewer than the delta count" pins the
-    // throttle without pinning wall-clock timing, which is flaky in CI.
+        // Assert "far fewer events than deltas", not wall-clock timing.
     const read = fakeTool('Read');
     const deltas = Array.from({ length: 40 }, (_, i) => `chunk${i}`);
     const model = scriptedModel([
@@ -2672,19 +2570,14 @@ describe('HarnessSession — multi-step turn driver', () => {
 });
 
 // ---------------------------------------------------------------------------
-// tok/s measures GENERATION, not the turn's wall-clock. Found by the 2026-07-28
-// audit: `startedAt` is stamped at the top of the turn and the denominator was
-// (now - startedAt), so prefill, tool execution and permission waits all diluted
-// it. A turn that generated 300 tokens in 10s of decoding but spent 30s in a
-// Bash call reported ~7 tok/s instead of ~30.
+// tok/s measures generation time, not the turn's wall-clock (prefill, tools and
+// permission waits are excluded).
 // ---------------------------------------------------------------------------
 describe('turn-complete tokensPerSecond', () => {
   const TOOL_MS = 600;
   it('excludes time spent OUTSIDE the stream (tool execution)', async () => {
     const slowTool = fakeTool('Read', {
-      // WHY 600 ms, not 120 (2026-10-09): at load average ~45 the two streams alone took over
-      // 120 ms, so the generation rate fell under a 120 ms wall-clock bound and the test failed in a
-      // full run (it passed alone). A longer tool keeps the same proof with room for a busy machine.
+            // Long tool, so a loaded machine's stream time stays well under it.
       onExecute: async () => { await new Promise((r) => setTimeout(r, TOOL_MS)); return { text: 'done' }; },
     });
     const model = scriptedModel([
@@ -2696,10 +2589,7 @@ describe('turn-complete tokensPerSecond', () => {
     await session.send('go');
 
     const usage = events.find((e) => e.type === 'turn-complete')!.data.usage as any;
-    // 200 output tokens. The tool alone burned TOOL_MS of wall-clock; if that were
-    // in the denominator the rate would be dragged toward ~333 tok/s or below.
-    // Generation time is a small fraction of the turn, so the rate must be HIGHER
-    // than the wall-clock rate would give.
+        // Had the tool's time been in the denominator, the rate could not exceed this.
     expect(usage.tokensPerSecond).toBeGreaterThan(0);
     const wallClockRate = 200 / (TOOL_MS / 1000);   // an upper bound on what wall-clock could yield
     expect(usage.tokensPerSecond).toBeGreaterThan(wallClockRate);
@@ -2717,12 +2607,9 @@ describe('turn-complete tokensPerSecond', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Image tool-results (2026-08-11 spec, Task 5): the driver turns a tool's
-// promised image PATHS (ToolResultPayload.images, Task 4) into a canonical
-// content-type tool-result output, charging a per-turn budget and deduping
-// repeat fetches of an unchanged file — every skip gets a NAMED note in the
-// same text the model and transcript both see, so promise and delivery can
-// never disagree.
+// Image tool-results: image paths become content-type outputs, under a per-turn
+// budget and unchanged-file dedupe. Every skip is named in the text both the
+// model and transcript see.
 // ---------------------------------------------------------------------------
 describe('image tool-results', () => {
   // Real files on disk: deliverToolImages calls fs.statSync/readFileSync
@@ -2734,10 +2621,7 @@ describe('image tool-results', () => {
     return p;
   }
 
-  // Fix 7 (2026-08-11 review): every it() below made its own mkdtempSync and
-  // never removed it, leaking into os.tmpdir() on every run (one leaves nine
-  // files). Track every dir created via mkTmpDir() and sweep them after each
-  // test, whether it passed or threw.
+    // Tracked so every temp dir is swept, pass or fail.
   const tmpDirs: string[] = [];
   function mkTmpDir(): string {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-img-'));
@@ -2856,10 +2740,7 @@ describe('image tool-results', () => {
     const lastOutput = toolMsg.content[toolMsg.content.length - 1].output;   // the (N+1)th call's result — the one over budget
     expect(lastOutput.type).toBe('text');   // budget skip → no image attached, stays text-only
     expect(lastOutput.value).toContain('images-per-turn budget');
-    // Fix 6 (2026-08-11 review): the assertion above alone would also pass an
-    // implementation that skipped EVERY image (not just the over-budget one) —
-    // it never checks the calls that were WITHIN budget. Pin that the first
-    // MAX_IMAGES_PER_TURN calls really did deliver content.
+        // Also check in-budget calls delivered, or skipping every image would pass.
     const firstOutputs = toolMsg.content.slice(0, MAX_IMAGES_PER_TURN).map((c: any) => c.output);
     expect(firstOutputs.every((o: any) => o.type === 'content')).toBe(true);
   });
@@ -2868,10 +2749,7 @@ describe('image tool-results', () => {
     const dir = mkTmpDir();
     const goneP = path.join(dir, 'gone.png');
     fs.writeFileSync(goneP, Buffer.from([1, 2, 3]));
-    // Simulate the tool having stat'd the file before promising it, but the
-    // file vanishing before the DRIVER delivers it: delete it inside execute()
-    // itself, right before returning the promise — the driver's own
-    // fs.statSync (deliverToolImages) then finds nothing.
+        // The file vanishes after the tool promised it, before delivery.
     const read = fakeTool('Read', {
       onExecute: () => { fs.unlinkSync(goneP); return { text: 'Read image', images: [goneP] }; },
     });
@@ -2890,14 +2768,8 @@ describe('image tool-results', () => {
     expect(output.value).toContain('no longer readable');
   });
 
-  // Fix 4 (2026-08-11 review): readImageFromDisk returns null for THREE
-  // distinct reasons (undeliverable format, oversized, or a read that threw)
-  // that the driver previously collapsed into one guessed "vanished or
-  // exceeds the per-image size limit" note — an unverified-cause message this
-  // repo's error standard forbids, and this branch had no test coverage at
-  // all. Each case below calls deliverToolImages directly (same private-method
-  // pattern the byte-budget test already uses) so it can construct the exact
-  // filesystem shape that isolates one cause from the other two.
+    // Each null cause (format, size, read error) gets its own note, never a guess
+    // (docs/error-message-standards.md).
   describe('readImageFromDisk-null skip reasons are named, not guessed (Fix 4)', () => {
     it('an undeliverable format (e.g. .bmp) is named as unsupported', () => {
       const dir = mkTmpDir();
@@ -2914,11 +2786,7 @@ describe('image tool-results', () => {
     it('a file over MAX_ATTACHMENT_BYTES is named with the size limit', () => {
       const dir = mkTmpDir();
       const imgPath = path.join(dir, 'big.png');
-      // A sparse file: truncateSync reports the target size in stat() without
-      // actually writing MAX_ATTACHMENT_BYTES of real data to disk (avoids the
-      // exact ">20 MB of fixture data" cost the byte-budget test above already
-      // steers around). readImageFromDisk's own stat check rejects it before
-      // ever calling readFileSync, so the hole is never read either.
+            // Sparse file: stat() reports the size without writing the data.
       fs.closeSync(fs.openSync(imgPath, 'w'));
       fs.truncateSync(imgPath, MAX_ATTACHMENT_BYTES + 1);
       const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
@@ -2929,11 +2797,7 @@ describe('image tool-results', () => {
 
     it('a read that throws behind a successful stat is named as unreadable, not guessed as vanished', () => {
       const dir = mkTmpDir();
-      // A directory named like an image: fs.statSync succeeds (real mtime,
-      // small reported size) so it clears both of deliverToolImages' own
-      // checks and readImageFromDisk's format/size checks, but
-      // fs.readFileSync(directory) throws EISDIR — the one genuine "could not
-      // be read" case, isolated from the format and size branches above.
+            // A directory named like an image passes the stat checks but fails to read.
       const dirLikeImage = path.join(dir, 'x.png');
       fs.mkdirSync(dirLikeImage);
       const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
@@ -2943,13 +2807,8 @@ describe('image tool-results', () => {
     });
   });
 
-  // The count budget (tested above) and the byte budget are two DISTINCT `if`
-  // branches in deliverToolImages — a passing count-budget test gives zero
-  // coverage of the byte one. Driving it through a full turn would mean
-  // writing >20 MB of fixture images to disk per run; instead this calls the
-  // private method directly (same pattern this file already uses for
-  // `(session as any).history`) with the budget pre-loaded to just under the
-  // cap, so one small image is enough to tip it over.
+    // The byte budget is a separate branch; the budget is pre-loaded so no large
+    // fixtures are needed.
   it('the per-turn image byte budget skips with a named note, independent of the count budget', () => {
     const dir = mkTmpDir();
     const imgPath = tmpImage(dir, 'x.png');
@@ -2961,12 +2820,7 @@ describe('image tool-results', () => {
     expect(result.text).toContain('MB-per-turn image budget');
   });
 
-  // Fix 5 (2026-08-11 review): the test above pre-loads budget.bytes and only
-  // ever asserts the GUARD fires — it gives zero coverage of the accumulation
-  // itself (`budget.bytes += img.data.length`). Deleting that line leaves
-  // every other test in this file passing, because the count-budget test only
-  // pins budget.count. Assert the accumulation directly, starting from an
-  // empty budget.
+    // Pins the accumulation itself; the guard test above pre-loads budget.bytes.
   it('a delivered image adds its real byte length to the shared budget', () => {
     const dir = mkTmpDir();
     const imgPath = tmpImage(dir, 'x.png');
@@ -2980,12 +2834,8 @@ describe('image tool-results', () => {
   });
 });
 
-// Fixes 1 (CRITICAL) and 2 (2026-08-11 review): shownImages must not outlive
-// the history it vouches for. /clear (Fix 1) and compaction's summarize step
-// (Fix 2, both the automatic maybeCompact and the manual compactNow) each
-// discard part or all of model history — an un-cleared cache then answers
-// "already visible earlier in this conversation" for an image that is no
-// longer there, which is both a permanent non-delivery AND a false claim.
+// The shown-image cache must reset when history is discarded (/clear,
+// compaction), or it claims a gone image is still visible.
 describe('shown-image cache resets on history-discarding events', () => {
   function tmpImage(dir: string, name: string): string {
     const p = path.join(dir, name);
@@ -3039,10 +2889,7 @@ describe('shown-image cache resets on history-discarding events', () => {
       contextLength: 32_768, seedBulkHistoryTokens: 25_000, onEvent: (e) => events.push(e),
       model: scriptModel([{ text: FAKE_SUMMARY }, { text: 'here is the answer' }]),
     });
-    // Seed the cache as if an image had been delivered earlier in the
-    // (about to be summarized) history — deliverToolImages itself is not
-    // exercised here; this isolates the cache-reset behavior maybeCompact
-    // owns from the delivery path already covered above.
+        // Seed the cache directly: only the reset on compaction is under test.
     (session as any).shownImages.set('/fake/already-shown.png', 111);
     await drainTurn(session, 'continue');
     expect(events.filter((e) => e.type === 'compact-summary')).toHaveLength(1);   // sanity: summarize actually fired
@@ -3073,10 +2920,7 @@ describe('HarnessSession — postSteer', () => {
   it('postSteer lands as a user-role message before the NEXT model step, never mid-step', async () => {
     const seen: any[] = [];
     let session!: HarnessSession;
-    // Hook mid-STEP-1 tool execution — the earliest a caller could plausibly
-    // course-correct a running child. postSteer must report success (a turn
-    // IS in flight) but must not be visible in step 1's request, since that
-    // request was already sent before the tool ran.
+        // Posted mid-step-1: accepted, but step 1's request has already been sent.
     const read = fakeTool('Read', {
       onExecute: async () => {
         expect(session.postSteer('focus on X')).toBe(true);
@@ -3120,10 +2964,7 @@ describe('HarnessSession — postSteer', () => {
     const seen: any[] = [];
     let session!: HarnessSession;
     let call = 0;
-    // Custom model (not scriptedModel): the side effect must fire from INSIDE
-    // doStream for the second, LAST step (a plain-text end) — after that
-    // iteration's steer-drain check has already run and with no further
-    // iteration for a freshly-posted steer to land in.
+        // The steer posts from inside the LAST step's doStream, after its drain check.
     const model = new MockLanguageModelV4({
       doStream: async (req: any) => {
         seen.push(req.prompt);
@@ -3150,11 +2991,7 @@ describe('HarnessSession — postSteer', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 14 — ModelSearch attaches/detaches under the IDENTICAL gate as Task
-// (syncTaskTool in harness-session.ts runs both add-or-withhold decisions
-// together): profile.canDelegate AND !isSpecialistChild. It never attaches
-// alone — a session that cannot delegate has nothing for it to name a model
-// FOR. Mirrors skill-tool-gating.test.ts's Task ON/OFF pattern.
+// ModelSearch attaches under the same gate as Task, never alone.
 // ---------------------------------------------------------------------------
 describe('ModelSearch attachment mirrors Task\'s gate', () => {
   const toolNames = (s: HarnessSession) => Object.keys((s as any).buildAiTools());
@@ -3209,11 +3046,9 @@ describe('ModelSearch attachment mirrors Task\'s gate', () => {
   });
 });
 
-// Empty-step recovery (spec: docs/archive/specs/2026-08-21-empty-final-step-
-// turn-recovery-design.md, §6). A step with no text and no tool calls that
-// claims an orderly finish gets ONE silent re-run; a second consecutive empty
-// step ends the turn honestly as 'empty_response'. History must never gain an
-// empty assistant message, and usage must bill every attempt.
+// Empty-step recovery: an empty step with an orderly finish gets ONE silent
+// re-run; a second ends the turn as 'empty_response'. History never gains an
+// empty assistant message, and every attempt is billed.
 describe('HarnessSession — empty final step recovery', () => {
   it('case 1: empty final step after a tool result → ONE silent re-run → real content → end_turn', async () => {
     const read = fakeTool('Read');
@@ -3331,8 +3166,7 @@ describe('HarnessSession — empty final step recovery', () => {
     expect(events.some((e) => e.type === 'assistant-thinking' && e.data.text === 'pondering')).toBe(true);
     const done = events.find((e) => e.type === 'turn-complete')!;
     expect(done.data.stopReason).toBe('end_turn');
-    // History: user + the "you thought but did not answer" reminder (2026-12-18, Hermes) + the ONE real
-    // assistant answer. The reasoning-only attempt itself pushed nothing (the push gates on text/toolCalls only).
+        // The reasoning-only attempt pushed nothing; the second user message is the reminder.
     const history = (session as any).history as any[];
     expect(history.map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
     expect(JSON.stringify(history[1])).toContain('You thought about this but did not write a reply');
@@ -3351,8 +3185,7 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 
   it('case 6: empty step with finishReason length → ONE no-thinking retry (not the plain empty retry), then ends thinking_exhausted', async () => {
-    // 2026-12-18: 'length' with nothing written is a thinking-only cut-off. It gets exactly one
-    // retry with thinking off, and a second one ends the turn with the plain thinking message.
+        // 'length' with nothing written is a thinking-only cut-off: one retry with thinking off.
     const seen: any[] = [];
     const model = scriptedModel([stream(finishChunk('length'))], seen);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
@@ -3385,11 +3218,8 @@ describe('HarnessSession — empty final step recovery', () => {
     expect(types(events)).not.toContain('turn-complete');       // never 'empty_response'
   });
 
-  // Spec case 8 — a specialist child gets the SAME bounded retry. The child
-  // never-park rule (harness-stall-watchdog.test.ts) is about the watchdog
-  // leaving send() unsettled; a synchronous capped re-run settles normally.
-  // `await child.send()` completing IS the settle assertion — a regression to an
-  // unbounded loop trips this file's test timeout instead of hanging a parent.
+    // A specialist child gets the same bounded retry; an unbounded loop would hit
+    // the test timeout.
   it('case 8a: specialist child — empty then content settles send() with end_turn', async () => {
     const seen: any[] = [];
     const model = scriptedModel([
@@ -3420,11 +3250,8 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 
   it('whitespace-only step: classified empty AND kept out of history', async () => {
-    // The history push and the retry gate MUST share one emptiness predicate.
-    // If the push used truthiness ('\n\n' is truthy) while the retry used
-    // trim(), the whitespace step would be pushed to history AND retried — the
-    // re-run's request would end in a dangling whitespace assistant message,
-    // which Anthropic-shaped endpoints reject with a 400.
+        // Push and retry gate must share one emptiness test, or a whitespace step is
+        // both kept and retried, and a trailing whitespace message is a 400.
     const seen: any[] = [];
     const model = scriptedModel([
       stream(...textChunks('a', '\n  \n'), finishChunk('stop')),   // whitespace-only step
@@ -3443,16 +3270,9 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 
   it("finishReason 'tool-calls' with ZERO parsed calls: orderly → retried, preparing card withdrawn", async () => {
-    // A stream that announces tool use but whose every call was dropped as
-    // malformed/truncated leaves toolCalls empty with finishReason
-    // 'tool-calls' — the likeliest empty-step shape on small local models.
-    // Excluding it from ORDERLY_EMPTY_FINISHES ended the turn with the raw
-    // passthrough stopReason 'tool-calls' (meaningless to the user) instead of
-    // the retry ladder. And because this shape almost always put a "Preparing…"
-    // card on screen (tool-input-start with no completed tool-call), the retry
-    // must WITHDRAW that card before re-running — the step re-runs inside the
-    // same turn, so endTurn's reaping never fires and the orphan would spin
-    // beside the retry's own cards (same rule as the manual/stall retry paths).
+        // Every announced call dropped: finishReason 'tool-calls' with no calls, common
+        // on small local models. It counts as empty, and the "Preparing…" card must
+        // be withdrawn before the in-turn re-run.
     const seen: any[] = [];
     const model = scriptedModel([
       stream(...toolInputChunks('c1', 'Read', '{"file_pa'), finishChunk('tool-calls')),
@@ -3470,12 +3290,8 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 
   it('ROADMAP L241: an orphan preparing card is withdrawn on a step that ALSO ran a real tool', async () => {
-    // The mixed step: one call the model completed (c1, executes normally) and
-    // one it announced and then dropped (c2, tool-input-start with no
-    // completed tool-call). Before this fix the withdrawal only ran on the
-    // empty-step RETRY path, and endTurn's reaping only fires at turn end — so
-    // c2's "Preparing…" card spun beside c1's real card for the rest of the
-    // turn.
+        // One call completes, one is announced then dropped: its card must be withdrawn
+        // without waiting for turn end.
     const read = fakeTool('Read', { schema: z.object({ file_path: z.string() }).strict(), onExecute: () => ({ text: 'contents' }) });
     const model = scriptedModel([
       stream(
@@ -3561,14 +3377,9 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 });
 
-// The session id must reach the model factory as `cacheKey` on EVERY path that
-// builds a model. It becomes the ChatGPT endpoint's prompt_cache_key: the
-// endpoint remembers the shared opening of a conversation under that key and
-// bills the remembered part at a discount. Drop the key and nothing breaks
-// loudly — every step of every ChatGPT session re-pays for the whole
-// conversation so far against the user's plan allowance, and each turn is
-// slower. Nothing else in the suite passes through these two lines, so before
-// this test they could both be deleted with the suite still green.
+// The session id must reach the model factory as `cacheKey` on every path: it is
+// the ChatGPT prompt_cache_key, and losing it silently re-bills the whole
+// conversation each step.
 describe('HarnessSession — the model factory always gets the session id as cacheKey', () => {
   function recordingFactory(sink: Array<{ cacheKey?: string }>, model: any) {
     return async (_binding: any, o?: { cacheKey?: string }) => { sink.push({ ...o }); return model as any; };
@@ -4052,9 +3863,8 @@ describe('HarnessSession keeps over-limit pictures out of model memory and recov
 
 describe('HarnessSession answers a tool call whose pre-execution checks throw', () => {
   it('records the error as that call\'s result, keeps pairing, and the turn completes', async () => {
-    // A guard that throws (2026-10-20: an uncompilable regex in the secret-path
-    // check) used to escape the turn with the call unanswered, and every later
-    // request was refused with "Tool result is missing for tool call …".
+        // A throwing guard must still answer the call, or every later request fails
+        // with "Tool result is missing".
     const brittle = fakeTool('Read', { permissionSubject: () => { throw new Error('Range out of order in character class'); } });
     const session = new HarnessSession(makeOpts({ tools: [brittle], decide: async () => ALLOW }),
       async () => scriptModel([{ toolCalls: [{ name: 'Read', input: { file_path: '/tmp/x' } }] }, { text: 'carrying on' }]) as any);

@@ -1,16 +1,5 @@
-// Loads the REAL pty-worker.js against a fake node-pty and a fake process, so
-// a test exercises the shipped submit/chunking logic byte for byte without
-// spawning anything real. Extracted from pty-worker-writes.test.ts (T7, doc
-// comments build) so compose-ref.test.ts's PTY round-trip test can reuse it
-// instead of re-deriving the same loader — test-suite-hygiene.md: "Shared
-// setup lives in tests/helpers/".
-//
-// HOW: pty-worker.js is a plain CommonJS script with no exports — it just
-// registers process listeners. Rather than importing it (which attaches
-// listeners to the real process, and whose `require('node-pty')` escapes
-// vi.mock and spawns a REAL shell), the real file is read and evaluated with a
-// fake `require` and a fake `process`. Nothing is spawned, nothing global is
-// touched, and the code under test is the shipped file byte for byte.
+// Runs the shipped pty-worker.js byte for byte against a fake node-pty and process. The file is read and evaluated
+// with a fake `require`: importing it would attach to the real process and spawn a REAL shell (its require escapes vi.mock).
 import { vi, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';

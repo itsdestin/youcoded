@@ -28,11 +28,8 @@ describe('buildAiTools raw schema passthrough', () => {
     const session = makeSession({});
     const built = (session as any).buildAiTools();
     expect(built['Read']).toBeDefined();
-    // Fix: verify that zodSchema() (not jsonSchema) was used by inspecting the
-    // schema's JSON structure. jsonSchema() on a zod object produces Zod-internals
-    // garbage with a "def" key; zodSchema() produces a proper JSON Schema with
-    // "properties" and "required". This catches the wrong-converter regression that
-    // substring matching would miss.
+        // jsonSchema() on a zod object yields zod internals (a "def" key) that a
+        // substring match would miss; check the real JSON Schema shape.
     const schema = built['Read'].inputSchema.jsonSchema;
     expect(schema.required).toContain('file_path');
     expect(schema.properties.file_path.type).toBe('string');
