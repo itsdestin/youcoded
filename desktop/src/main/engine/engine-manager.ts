@@ -26,6 +26,11 @@ import {
 } from './model-presets';
 import type { BinaryCheckOptions, BinaryCheckResult } from './model-presets';
 import { LoadTimes } from './load-times';
+import { SettingsApply } from './settings-apply';
+import {
+  backendDeviceRefusal, isDeviceClassLoadError, smallestCompleteModel, routerErrorText, describeDuration,
+  keptCurrentEngine, BACKEND_WORD, LOAD_PROBE_TIMEOUT_MS, type LoadProbeFailure,
+} from './backend-switch-rules';
 import { SlotPins, slotField } from './slot-pins';
 import { contextLengthFor } from '../models/fit-estimator';
 import { readManifest, removeManifest, markManifestComplete, isManifestComplete } from '../models/download-manifest';
@@ -139,82 +144,6 @@ function deviceNameOf(inst: InstalledEngine | null): string | null | undefined {
   return Array.isArray(inst?.devices) ? gpuDeviceName(inst.devices) : undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Switching to a GPU build: what has to be TRUE before the switch is kept
-// (design §A4). The whole point of this block is that a user who presses
-// "Switch to ROCm" and lands on a build their machine cannot run must end up
-// exactly where they started, told the truth about why. Every sentence below
-// either quotes the engine's own words or states something we measured — never
-// a guessed cause.
-// ---------------------------------------------------------------------------
-
-/** The device id each GPU build must actually report before we keep it. These
- *  are PREFIXES of the engine's own printed device id (`CUDA0`, `ROCm0`), not
- *  our EngineBackend names — engine-acquisition records `device.backend`
- *  verbatim from `llama-server --list-devices`.
- *
- *  Absent for vulkan / cpu / metal on purpose: the Vulkan install's fall back
- *  to the processor is by design (install() relies on it), so those builds are
- *  never refused for running on the CPU. */
-const REQUIRED_DEVICE_PREFIX: Partial<Record<EngineBackend, string>> = { cuda: 'CUDA', rocm: 'ROCm' };
-
-/** How each build is named to the user. The card and these sentences must say
- *  the same word for the same thing. */
-const BACKEND_WORD: Partial<Record<EngineBackend, string>> = { cuda: 'CUDA', rocm: 'ROCm' };
-
-/** The refusal a user reads when a GPU build is downloaded, found unusable and
- *  thrown away again. `detail` is the engine's own words — quoted where the
- *  engine produced a sentence, plain where it produced a list. */
-function keptCurrentEngine(word: string, detail: string): string {
-  return `Kept the current engine: the ${word} build found no graphics chip it can use — ${detail}. Nothing was changed.`;
-}
-
-/** Does the freshly installed build actually see a chip it can use?
- *
- *  Reads `devicesError` FIRST, and that ordering is the point (T2 handoff): a
- *  binary that would not START (a missing `libamdhip64.so.7`, a linker error)
- *  and a machine that genuinely has no matching graphics chip both leave the
- *  marker's device list empty, and they are completely different answers for
- *  the user. Flattening them into one sentence would tell someone whose ROCm
- *  libraries are simply missing that their graphics card is unsupported.
- *
- *  Returns null when the install may be kept — including for every non-GPU
- *  backend, which has nothing to prove here. */
-export function backendDeviceRefusal(
-  backend: EngineBackend,
-  devices: EngineDevice[] | undefined,
-  devicesError: string | undefined,
-): string | null {
-  const prefix = REQUIRED_DEVICE_PREFIX[backend];
-  if (!prefix) return null;
-  const word = BACKEND_WORD[backend] ?? backend;
-  // The binary could not be asked at all. Quote it verbatim; the reason is in
-  // its own text (a missing library, a timeout) and we do not paraphrase it.
-  if (devicesError) {
-    return `Kept the current engine: the ${word} build could not be asked which graphics chip it would use — "${devicesError}". Nothing was changed.`;
-  }
-  // No list AND no error: acquisition writes one or the other on every path, so
-  // this is a marker we cannot read rather than a machine with no chip. Say the
-  // absence, do not turn it into a claim about the hardware.
-  if (devices === undefined) {
-    return `Kept the current engine: the ${word} build could not be asked which graphics chip it would use — it recorded no device list. Nothing was changed.`;
-  }
-  if (devices.some((d) => typeof d?.backend === 'string' && d.backend.startsWith(prefix))) return null;
-  // It answered, and what it answered has no matching device in it. The engine's
-  // own words here are the device names it printed, so those are what we show.
-  const listed = devices
-    .map((d) => (typeof d?.name === 'string' ? d.name.trim() : ''))
-    .filter(Boolean)
-    .join(', ');
-  return keptCurrentEngine(word, listed ? `it reported: ${listed}` : 'it reported no devices at all');
-}
-
-/** How long a 1-token load of the SMALLEST model on disk may take before we
- *  stop waiting. Generous — a cold read off a slow disk is minutes — but
- *  bounded, because without it a wedged build leaves the Switch button
- *  disabled with the download bar already gone and nothing else on screen.
- *  Overridable for tests only (`loadProbeTimeoutMs`); production never sets it. */
-const LOAD_PROBE_TIMEOUT_MS = 10 * 60_000;
 // deleteModel: how long to wait for the engine to release a model (its process
 // exited in ~150 ms when measured), and how hard a remove retries a busy file.
 const RELEASE_WAIT_MS = 10_000;
@@ -224,98 +153,6 @@ const FOLDER_READ_MAX_AGE_MS = 3_000;
 const DELETE_RETRIES = 8;
 const DELETE_RETRY_MS = 250;
 
-/** A duration in the units a reader would use for it. The verification load's
- *  cap is ten minutes in production and milliseconds under test, and neither
- *  reads correctly in the other's units. */
-function describeDuration(ms: number): string {
-  if (ms >= 60_000) return `${Math.round(ms / 60_000)} minutes`;
-  if (ms >= 1_000) return `${Math.round(ms / 1_000)} seconds`;
-  return `${ms} ms`;
-}
-
-/** What a failed verification load tells us. The distinction is the whole
- *  point: an engine that ANSWERS with an error is describing the model or the
- *  build, while an engine that cannot be reached at all is describing itself. */
-interface LoadProbeFailure {
-  kind: 'answered' | 'unreachable';
-  message: string;
-}
-
-/** Wording that means "not enough memory", in the shapes llama.cpp, HIP and
- *  CUDA all use. Checked BEFORE anything else, because `ggml_cuda_error()`
- *  prints `CUDA error: <msg>` for EVERY checked failure it handles — out of
- *  memory included. Without this, a user whose model simply does not fit would
- *  have a perfectly good CUDA build deleted and be told it "found no graphics
- *  chip it can use", which is a cause we never established. */
-const ALLOCATION_WORDING = ['out of memory', 'failed to allocate', 'cannot allocate', 'insufficient memory'];
-
-/** The load failed because the BUILD cannot run on this chip, rather than
- *  because the model file is bad (design §A4).
- *
- *  Two shapes. The needles are the messages a wrong-architecture GPU build
- *  produces when it has no compiled kernel for the installed chip. The prefix
- *  regex catches the whole family in one go: ggml stamps every checked GPU
- *  failure with its backend's name, and THAT NAME IS NOT ALWAYS "CUDA" — the
- *  in-repo proof is T2's own device ids, where the HIP build reports `ROCm0`
- *  and not `CUDA0`; both come from the same upstream rename. Listing only
- *  CUDA's spelling would let `ROCm error: hipErrorNoDevice` through as a model
- *  problem, keep the switch, and blame the user's file — on exactly the
- *  backend this machine uses.
- *
- *  Anything else — a corrupt GGUF, an architecture the engine cannot read, a
- *  model too big for the memory — is a MODEL problem, and discarding a working
- *  engine over one broken file is the wrong trade. Matched case-insensitively
- *  because these strings reach us through several layers of error wrapping. */
-const DEVICE_CLASS_LOAD_ERRORS = ['no kernel image', 'invalid device function', 'hiperror'];
-const DEVICE_CLASS_ERROR_PREFIX = /(cuda|rocm|hip) error: /i;
-
-export function isDeviceClassLoadError(text: string): boolean {
-  const lower = text.toLowerCase();
-  // Memory is not a verdict on the hardware, whichever vendor prefix it wears.
-  if (ALLOCATION_WORDING.some((needle) => lower.includes(needle))) return false;
-  if (DEVICE_CLASS_LOAD_ERRORS.some((needle) => lower.includes(needle))) return true;
-  return DEVICE_CLASS_ERROR_PREFIX.test(text);
-}
-
-/** The cheapest complete model to prove the switch with — a 1-token load has to
- *  read the whole file into the graphics chip, so the smallest one costs the
- *  user the least waiting. Null when the cache holds nothing complete. */
-export function smallestCompleteModel(models: EngineModel[]): EngineModel | null {
-  let best: EngineModel | null = null;
-  for (const m of models) {
-    if (typeof m.sizeBytes !== 'number') continue;
-    if (best === null || m.sizeBytes < (best.sizeBytes as number)) best = m;
-  }
-  return best;
-}
-
-/** The router's own message out of a failed completion. llama-server answers a
- *  load failure with `{"error":{"message":"…"}}`; a proxy or a crash can answer
- *  with anything at all, so the raw body is the last resort and the HTTP status
- *  is the one after that. Never invents a cause — if the server said nothing we
- *  say only what we know, which is the status code. */
-export function routerErrorText(status: number, body: string): string {
-  try {
-    const parsed = JSON.parse(body) as { error?: { message?: unknown }; message?: unknown };
-    const msg = typeof parsed?.error?.message === 'string' ? parsed.error.message
-      : typeof parsed?.message === 'string' ? parsed.message
-      : null;
-    if (msg && msg.trim()) return msg.trim();
-  } catch { /* not JSON — fall through to the raw body */ }
-  const raw = body.trim();
-  // A whole HTML error page in a FieldError is unreadable; one line of it is
-  // still the server's own words.
-  if (raw) return raw.split(/\r?\n/)[0].slice(0, 300);
-  return `the engine answered HTTP ${status} with no message`;
-}
-// How often a queued settings change asks "is a reply still streaming?", and how
-// long it waits before applying anyway. Ten minutes is the design's bound (§C2):
-// long enough that no real reply is cut short, short enough that a stream which
-// never releases its hold (a wedged model, a client that walked away) cannot
-// leave a saved setting unapplied for the rest of the session.
-const CONFIG_APPLY_POLL_MS = 1_000;
-const CONFIG_APPLY_MAX_WAIT_MS = 10 * 60_000;
-
 /** Background attempts at one pin whose build would not start, before giving up on it. */
 const AUTO_BOOT_TRIES = 2;
 
@@ -324,32 +161,7 @@ export class EngineManager extends EventEmitter {
   private supervisor: EngineSupervisor | null = null;
   private supervisorBinary: string | null = null;
   private installing = false;
-  // Saved settings changes not yet in force (see requestApply). Two flags, not
-  // a job queue, so any number of changes made during one wait cost one action.
-  private needsReload = false;
-  private needsRestart = false;
-  private applyDeadline = 0;                      // when the OLDEST pending change lands regardless
-  private applyWaiter: Promise<void> | null = null;
-  private configApplyError: string | null = null;
-  // The same idea, one level down: per-MODEL settings changes that are saved but
-  // not yet in force. A Set, not a queue, for the reason the two flags above are
-  // flags — any number of saves to one model during one wait costs one apply.
-  // model id -> the moment that model's change lands whether or not it is quiet.
-  // PER ID, not one shared deadline: a shared one let a change saved nine
-  // minutes into another model's wedged stream be swept in sixty seconds later
-  // with NO idle check — cutting that model's reply after a fraction of a bound
-  // that is supposed to be ten minutes. "The oldest change owns the deadline" is
-  // about repeated saves to ONE model, and the map's first-write-wins does that.
-  private pendingModelApplies = new Map<string, number>();
-  private modelApplyWaiter: Promise<void> | null = null;
-  // WHY a one-way flag: stopAll() is app-quit teardown. A waiter that was
-  // polling for a quiet engine kept running past it, and after its deadline
-  // re-created ~/.youcoded/engine/ and could respawn llama-server — in tests,
-  // into a temp root being removed (ENOTEMPTY, CI 2026-09-07/09-16).
-  private stopped = false;
-  // Wakes every waiter mid-poll, so stopAll() returns at once instead of after
-  // up to one poll interval (1 s in production) of quit delay.
-  private readonly pollWakers = new Set<() => void>();
+  private readonly settingsApply: SettingsApply;
   /** The supervisor state we last acted on, so "the engine just came up" can be
    *  told from "the engine is still up" (see notePresetInForce). */
   private lastSupervisorState: string | null = null;
@@ -394,6 +206,17 @@ export class EngineManager extends EventEmitter {
   ) {
     super();
     this.folderIndex = opts.folderIndex ?? new ModelFolderIndex();
+    this.settingsApply = new SettingsApply({
+      busy: () => this.supervisor?.busy() ?? false,
+      // Per model: busy() is engine-wide, and a chat tab holds its model open without any request.
+      inFlightFor: (id) => this.supervisor?.inFlightFor(id) ?? 0,
+      writePresets: () => this.writeModelPresets(),
+      reload: () => this.applyReload(),
+      restart: () => this.applySpeed(),
+      applyModels: (ids) => this.applyModelSettings(ids),
+      markApplied: async (id) => { await updateModelSettings(this.home, id, { pendingApply: false }); },
+      changed: () => { this.emit('status-changed'); },
+    }, { pollMs: opts.configApplyPollMs, maxWaitMs: opts.configApplyMaxWaitMs });
     this.loadTimes = new LoadTimes(path.join(path.dirname(presetFilePath(home.root)), 'load-times.json'));
     // The third argument matters: acquisition fills in the device list of an
     // engine installed before that list existed, in the background, because
@@ -764,7 +587,7 @@ export class EngineManager extends EventEmitter {
       speed: cfg.speed,
       // While true the card shows "Applies after the current reply" — the value
       // is saved, the engine has not picked it up yet.
-      configApplyPending: this.applyWaiter !== null,
+      configApplyPending: this.settingsApply.pending,
       // WHY the card cannot say "applies after the current reply" off
       // `configApplyPending` alone: that flag is true from the moment a change
       // is QUEUED, and on an idle machine the queue drains in a poll interval
@@ -772,8 +595,8 @@ export class EngineManager extends EventEmitter {
       // then be wrong more often than right, so the wait is reported for what
       // it is — the engine is genuinely busy — and the card words the two
       // cases differently.
-      configApplyWaitingForReply: this.applyWaiter !== null && (this.supervisor?.busy() ?? false),
-      configApplyError: this.configApplyError,
+      configApplyWaitingForReply: this.settingsApply.pending && (this.supervisor?.busy() ?? false),
+      configApplyError: this.settingsApply.error,
       // Only a RUNNING engine can answer this. `presetActive` is false while the
       // supervisor is stopped or starting, so reporting it unconditionally would
       // tell every user with a stopped engine that their per-model settings are
@@ -814,8 +637,8 @@ export class EngineManager extends EventEmitter {
     // file's [*] section, and `GET /models?reload=1` makes the router re-read it
     // (verified against the pinned binary, design §C2). A speed switch is a
     // command-line flag, so that one does need a fresh spawn.
-    if (wantsContext) this.requestApply('reload');
-    if (wantsSpeed) this.requestApply('restart');
+    if (wantsContext) this.settingsApply.request('reload');
+    if (wantsSpeed) this.settingsApply.request('restart');
   }
 
   /** Plan C (Amendment I): the context-length knob. Kept as a thin alias so the
@@ -851,7 +674,7 @@ export class EngineManager extends EventEmitter {
     // refreshModels(), and the reply the user is reading dies mid-sentence with
     // nothing connecting it to the setting they changed. `needsReload` is
     // exactly "an engine-wide value is saved but not yet applied".
-    const holdGlobal = this.needsReload;
+    const holdGlobal = this.settingsApply.needsReload;
     let existing = '';
     if (waiting.length > 0 || holdGlobal) {
       try { existing = fs.readFileSync(filePath, 'utf8'); } catch { existing = ''; } // no file yet = no section
@@ -925,81 +748,6 @@ export class EngineManager extends EventEmitter {
       }
     }
     this.emit('status-changed');
-  }
-
-  /** Note that the engine needs a reload (a new context length) or a fresh spawn
-   *  (a speed switch), and make sure exactly ONE waiter is watching for the
-   *  moment it is safe to do it.
-   *
-   *  WHY the wait exists: EngineSupervisor.stop() has no in-flight guard, so
-   *  restarting the engine the instant a switch is flipped SIGTERMs
-   *  llama-server mid-answer and the streaming reply dies — the opposite of
-   *  what the signed contract promises ("a model in use reloads on its next
-   *  message").
-   *
-   *  WHY FLAGS RATHER THAN A QUEUE OF JOBS: every restart is a full model
-   *  reload the user sits through. One job per call meant flipping a switch off
-   *  and on again while a reply streamed cost TWO restarts for a net-zero
-   *  change, and changing the context length and a switch together cost a
-   *  restart plus a reload the restart then made pointless. Two flags collapse
-   *  any number of changes made during one wait into one action.
-   *
-   *  WHY THE DEADLINE IS SET HERE, not where the waiting happens: it belongs to
-   *  the CHANGE. Timed from the start of each job instead, the second change
-   *  behind a stream that never ends would wait ten minutes AFTER the first one
-   *  already waited ten — the design says ten minutes regardless. */
-  private requestApply(kind: 'reload' | 'restart'): void {
-    if (this.stopped) return;
-    if (kind === 'reload') this.needsReload = true; else this.needsRestart = true;
-    this.configApplyError = null;
-    // An existing waiter keeps ITS deadline: that one is the oldest pending
-    // change, and it is the one the bound is owed to.
-    if (!this.applyWaiter) this.startApplyWaiter();
-    this.emit('status-changed');    // the "Applies after the current reply" footer
-  }
-
-  private startApplyWaiter(): void {
-    this.applyDeadline = Date.now() + (this.opts.configApplyMaxWaitMs ?? CONFIG_APPLY_MAX_WAIT_MS);
-    this.applyWaiter = this.drainApplies()
-      .finally(() => {
-        this.applyWaiter = null;
-        // WHY: a change saved while the previous apply was running (a restart
-        // can take 10+ s) set a flag, but no new waiter started because this one
-        // was still alive. Without this re-check the flag stays set with nobody
-        // watching it and the change never lands.
-        if (!this.stopped && (this.needsReload || this.needsRestart)) this.startApplyWaiter();
-        this.emit('status-changed');
-      });
-  }
-
-  /** Wait for the engine to be free, then apply everything asked for since the
-   *  wait began, in one pass. */
-  private async drainApplies(): Promise<void> {
-    const pollMs = this.opts.configApplyPollMs ?? CONFIG_APPLY_POLL_MS;
-    while (!this.stopped && this.supervisor?.busy() && Date.now() < this.applyDeadline) {
-      await this.pollDelay(pollMs);
-    }
-    // Quitting: abandon, don't apply. The change is already saved in config and
-    // the next launch's engine reads it on its way up.
-    if (this.stopped) { this.needsReload = false; this.needsRestart = false; return; }
-    // Taken together, and cleared BEFORE the work: a change made while the
-    // engine is being restarted is a new change and gets its own waiter.
-    const reload = this.needsReload;
-    const restart = this.needsRestart;
-    this.needsReload = false;
-    this.needsRestart = false;
-    try {
-      if (reload) this.writeModelPresets();
-      // A fresh process reads config.json AND the preset file on its way up, so
-      // when both are pending the restart applies both — reloading a router
-      // that is about to be torn down buys nothing and costs a reconciliation.
-      if (restart) await this.applySpeed();
-      else if (reload) await this.applyReload();
-    } catch (err: any) {
-      // The channel answered long ago, so there is nothing left to fail — the
-      // real message goes on the status instead, never a guessed cause.
-      this.configApplyError = err?.message ? String(err.message) : String(err);
-    }
   }
 
   // ---- per-model settings (design §C1 / §C2) ------------------------------
@@ -1105,95 +853,8 @@ export class EngineManager extends EventEmitter {
     if (changesEngine) clean.pendingApply = true;
     const saved = await updateModelSettings(this.home, modelId, clean);
     this.emit('status-changed');    // the saved value is visible at once
-    if (changesEngine) this.noteModelApply(modelId);
+    if (changesEngine) this.settingsApply.noteModel(modelId);
     return saved;
-  }
-
-  /** How many requests naming this model are in flight right now.
-   *
-   *  THIS is the signal a per-model apply waits on, and neither of the two
-   *  counts that already existed can stand in for it: `supervisor.busy()` is
-   *  engine-wide (a reply to a DIFFERENT model would hold this one's settings
-   *  hostage), and the session ref-count never drops while a chat tab is open on
-   *  the model — so an apply keyed on that would wait for a moment that never
-   *  comes (design §C2). No engine running means nothing is in flight. */
-  private inFlightForModel(modelId: string): number {
-    return this.supervisor?.inFlightFor(modelId) ?? 0;
-  }
-
-  /** Note that one model's saved settings are not in force yet, and make sure a
-   *  waiter is watching for the moment that model goes quiet.
-   *
-   *  The deadline belongs to the OLDEST pending change (the same rule
-   *  `requestApply` follows): timed from each save instead, a second save behind
-   *  a reply that never ends would wait out the bound AFTER the first one
-   *  already had, and the design says ten minutes regardless. */
-  private noteModelApply(modelId: string): void {
-    // First write wins: a second save to the SAME model joins the deadline the
-    // first one bought. Resetting it here would mean a user who keeps adjusting
-    // one model during a wedged reply never reaches the bound at all.
-    if (!this.pendingModelApplies.has(modelId)) {
-      this.pendingModelApplies.set(
-        modelId, Date.now() + (this.opts.configApplyMaxWaitMs ?? CONFIG_APPLY_MAX_WAIT_MS),
-      );
-    }
-    this.startModelApplyWaiter();
-    this.emit('status-changed');
-  }
-
-  /** Exactly one waiter, ever. The restart at the end is for the seam between
-   *  the drain loop's last check and this callback: a save that landed in there
-   *  would otherwise sit pending with nobody watching for it. */
-  private startModelApplyWaiter(): void {
-    if (this.stopped) return;
-    if (this.modelApplyWaiter || this.pendingModelApplies.size === 0) return;
-    this.modelApplyWaiter = this.drainModelApplies().finally(() => {
-      this.modelApplyWaiter = null;
-      this.emit('status-changed');
-      this.startModelApplyWaiter();
-    });
-  }
-
-  /** Wait for each pending model to go quiet, applying the ones that are ready
-   *  as they become ready. Bounded: once the oldest change's deadline passes,
-   *  everything still pending lands regardless — a wedged stream that never
-   *  releases its hold cannot park a saved setting for the rest of the session. */
-  private async drainModelApplies(): Promise<void> {
-    const pollMs = this.opts.configApplyPollMs ?? CONFIG_APPLY_POLL_MS;
-    while (!this.stopped && this.pendingModelApplies.size > 0) {
-      const now = Date.now();
-      const ready = [...this.pendingModelApplies]
-        .filter(([id, deadline]) => now >= deadline || this.inFlightForModel(id) === 0)
-        .map(([id]) => id);
-      if (ready.length === 0) {
-        await this.pollDelay(pollMs);
-        continue;
-      }
-      // Taken out of the set BEFORE the work, with no await in between: a save
-      // made while these are being applied is a NEW change and gets its own
-      // deadline, rather than riding this one's expiry with no wait at all.
-      for (const id of ready) this.pendingModelApplies.delete(id);
-      try {
-        await this.applyModelSettings(ready);
-      } catch (err: any) {
-        // The save answered long ago, so there is nothing left to fail — the
-        // real message goes on the status, never a guessed cause.
-        this.configApplyError = err?.message ? String(err.message) : String(err);
-      }
-    }
-    // Quitting: the flags stay `pendingApply: true` in config, which is what the
-    // next launch's notePresetInForce clears once its engine has read them.
-    if (this.stopped) this.pendingModelApplies.clear();
-  }
-
-  /** One poll interval for the apply waiters — cut short by stopAll(). */
-  private pollDelay(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const wake = () => { clearTimeout(t); this.pollWakers.delete(wake); resolve(); };
-      const t = setTimeout(wake, ms);
-      t.unref?.();
-      this.pollWakers.add(wake);
-    });
   }
 
   /** Put these models' saved settings into force: clear their pending flags so
@@ -1223,23 +884,6 @@ export class EngineManager extends EventEmitter {
     this.emit('status-changed');
   }
 
-  /** Pending changes for models that are idle RIGHT NOW, cleared and returned so
-   *  the caller can fold them into a reload it was making anyway. A model that is
-   *  busy is left pending — its section is held back by writeModelPresets, so the
-   *  reload does not touch it (design §C2, "only for idle models"). */
-  private async mergeIdlePendingSettings(): Promise<string[]> {
-    const done: string[] = [];
-    for (const id of [...this.pendingModelApplies.keys()]) {
-      if (this.inFlightForModel(id) !== 0) continue;
-      try {
-        await updateModelSettings(this.home, id, { pendingApply: false });
-        this.pendingModelApplies.delete(id);
-        done.push(id);
-      } catch { /* left pending — the waiter above tries again */ }
-    }
-    return done;
-  }
-
   /** A fresh engine writes models.ini from config on its way up and reads it
    *  there, so once it is running with that file in force, every saved change IS
    *  applied and nothing is pending any more.
@@ -1265,7 +909,7 @@ export class EngineManager extends EventEmitter {
       waiting = Object.keys(models).filter((id) => models[id].pendingApply === true);
     } catch { return; }   // unreadable config — the next spawn asks again
     if (waiting.length === 0) return;
-    for (const id of waiting) this.pendingModelApplies.delete(id);
+    for (const id of waiting) this.settingsApply.forgetModel(id);
     for (const id of waiting) {
       try { await updateModelSettings(this.home, id, { pendingApply: false }); } catch { /* next spawn */ }
     }
@@ -1824,7 +1468,7 @@ export class EngineManager extends EventEmitter {
     // that can land for free should. A model that is BUSY keeps its old section
     // (writeModelPresets holds it back) — this reload must not unload a model
     // mid-reply, which is the entire reason the pending flag exists (design §C2).
-    const merged = await this.mergeIdlePendingSettings();
+    const merged = await this.settingsApply.takeIdleModels();
     // A finished download may be a model with MTP heads: learn that before the
     // section is written, or it would get MTP only at the next engine start.
     await this.refreshMtpModels().catch(() => {});
@@ -2552,7 +2196,7 @@ export class EngineManager extends EventEmitter {
     // re-download and meanwhile name a model that no longer exists. The queued
     // apply goes too: without this, the refreshModels() below would clear the
     // pending flag on the model we just removed and WRITE THE ENTRY BACK.
-    this.pendingModelApplies.delete(id);
+    this.settingsApply.forgetModel(id);
     try { await removeModelSettings(this.home, id); } catch { /* best-effort — the files are already gone */ }
     // Tell the router the file is gone, or it keeps advertising a model that
     // 400s on use — the delete-side twin of the post-download refresh.
@@ -2602,7 +2246,7 @@ export class EngineManager extends EventEmitter {
       await fs.promises.rm(abs, { force: true, maxRetries: DELETE_RETRIES, retryDelay: DELETE_RETRY_MS });
     }
     if (path.resolve(now.model.dir) !== root) await fs.promises.rmdir(now.model.dir).catch(() => {}); // only if empty // benign: rmdir only succeeds on an empty folder; a non-empty one is left
-    this.pendingModelApplies.delete(model.id);
+    this.settingsApply.forgetModel(model.id);
     await this.refreshFolders(5000).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     // The settings go with the model - unless another folder still holds a copy under the same id.
     if (!this.findExternal(model.id) && !(await this.ownFolderHolds(cacheDir, model.id))) {
@@ -2625,15 +2269,9 @@ export class EngineManager extends EventEmitter {
     }
   }
 
-  /** App-quit teardown — registered next to nativeHost.destroyAll(). Resolves
-   *  only after every pending apply has been abandoned, so nothing writes or
-   *  spawns after it (see `stopped`). */
+  /** App-quit teardown: nothing writes or spawns once this resolves. */
   async stopAll(): Promise<void> {
-    this.stopped = true;
-    for (const wake of [...this.pollWakers]) wake();
-    // Awaiting the waiters is what makes "nothing after stopAll" true rather
-    // than likely: one mid-apply finishes that apply, then sees the flag.
-    await Promise.all([this.applyWaiter, this.modelApplyWaiter].filter(Boolean));
+    await this.settingsApply.stop();
     if (this.supervisor) await this.supervisor.stop();
   }
 }

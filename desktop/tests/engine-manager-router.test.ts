@@ -1652,7 +1652,7 @@ describe('engine:set-config', () => {
       await reply.finish();
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
       await settled();
-      expect(m.needsReload).toBe(false);
+      expect(m.settingsApply.needsReload).toBe(false);
       expect(fs.readFileSync(presetPath(), 'utf8')).toBe('[*]\nctx-size = 8192\nsleep-idle-seconds = 900\n');
     });
 

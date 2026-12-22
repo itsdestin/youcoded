@@ -9,9 +9,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { NativeHome } from '../src/main/native-home';
 import {
-  EngineManager, selectInstallAsset, backendDeviceRefusal, isDeviceClassLoadError,
-  smallestCompleteModel, routerErrorText, resolveEffectiveContext,
+  EngineManager, selectInstallAsset, resolveEffectiveContext,
 } from '../src/main/engine/engine-manager';
+import { backendDeviceRefusal, isDeviceClassLoadError, smallestCompleteModel, routerErrorText } from '../src/main/engine/backend-switch-rules';
 import { EngineAcquisition, EngineInstallDeferred } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import { updateEngineConfig, readEngineConfig, updateModelSettings } from '../src/main/engine/engine-config';
@@ -865,7 +865,7 @@ describe('EngineManager — on a temp home', () => {
       const mgr = new EngineManager(home, userData, 9999);
       const sup: any = { status: () => 'running', presetInForce: () => true, presetProblem: () => null, loadedModelsBytes: () => undefined, busy: () => false };
       (mgr as any).supervisor = sup;
-      (mgr as any).applyWaiter = Promise.resolve();
+      (mgr as any).settingsApply.waiter = Promise.resolve();
       expect(mgr.status().configApplyPending).toBe(true);
       expect(mgr.status().configApplyWaitingForReply).toBe(false);
       sup.busy = () => true;
