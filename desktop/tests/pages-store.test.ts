@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PagesStore, isUnderPagesDir, slugFromId } from '../src/main/pages/pages-store';
 import { MAX_PAGE_DATA_BYTES, MAX_PINNED_PAGES, OFFICE_PAGE_ID } from '../src/shared/pages-types';
+import { AUTOMATIONS_PAGE_ID } from '../src/shared/automation-types';
 
 let root: string;
 let personal: string;
@@ -267,5 +268,28 @@ describe('the built-in Office page', () => {
   it('cannot be pinned where the add-on is missing', async () => {
     await withOffice(false).setPinned(OFFICE_PAGE_ID, true);
     expect((await withOffice(true).list()).find((p) => p.id === OFFICE_PAGE_ID)!.pinned).toBe(false);
+  });
+});
+
+// WHY: the Automations screen is reached only through this list. Only the workbench fake listed it, so in the
+// real app an automation made in chat had no screen to answer, pause or delete it.
+describe('the built-in Automations page', () => {
+  const withAutomations = () => new PagesStore({
+    personalRoot: () => personal,
+    listProjects: async () => [],
+    deviceId: () => 'dev-1',
+    localFallbackDir: () => path.join(root, 'local'),
+    automationsListed: true,
+  });
+
+  it('is listed, unpinned, wherever automations run', async () => {
+    expect((await withAutomations().list()).find((p) => p.id === AUTOMATIONS_PAGE_ID)).toMatchObject({ name: 'Automations', home: { kind: 'builtin' }, pinned: false });
+    expect((await store.list()).map((p) => p.id)).not.toContain(AUTOMATIONS_PAGE_ID);
+  });
+
+  it('pins and unpins like any page, though it has no folder', async () => {
+    const s = withAutomations();
+    expect((await s.setPinned(AUTOMATIONS_PAGE_ID, true)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(true);
+    expect((await s.setPinned(AUTOMATIONS_PAGE_ID, false)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(false);
   });
 });
