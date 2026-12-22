@@ -33,14 +33,15 @@ describe('what is in the table and who may call it', () => {
   it('every native, permission(s), specialists, model and handoff request name in the contract has an entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !NOT_ENTRIES.has(v));
-    // 26 native + permission:respond + 3 permissions + 5 specialists + 3 model + 7 handoff; a new one must be decided here.
-    expect(names.length).toBe(45);
+    // 26 native + permission:respond + 3 permissions + 8 specialists + 3 model + 7 handoff; a new one must be decided here.
+    expect(names.length).toBe(48);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
   it('a phone may use every native channel, /clear and /skill-name included, and the old refusal is gone', async () => {
     const refused = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && (d.desktopOnly || d.remoteAllowed === false)).map((d) => d.name).sort();
-    expect(refused).toEqual([]);
+    // The specialist editor writes files that decide what a helper may do: the computer's own window only.
+    expect(refused).toEqual(['specialists:delete', 'specialists:read', 'specialists:save']);
     // The old refusal is gone: the phone's door now reaches the assistant host for both.
     const clear = vi.fn(() => ({ ok: true }));
     const invokeSkill = vi.fn(async () => ({ ok: true }));
