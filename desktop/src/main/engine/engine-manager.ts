@@ -1273,6 +1273,8 @@ export class EngineManager extends EventEmitter {
       const res = await this.supervisor!.authedFetch(propsUrl, { method: 'GET' });
       const props: any = await res.json();
       // The context field has drifted across llama.cpp builds: read both.
+      // Pass n_ctx through, never divide by slots: with no `--parallel`, b10665 shares the whole -c between all
+      // slots (measured: 16384 with 4). Only an explicit `--parallel N` would report -c / N.
       const loadedRaw = props?.default_generation_settings?.n_ctx ?? props?.n_ctx ?? null;
       // b10665 calls the slot count `total_slots`; `n_slots` covers older builds.
       const totalSlots = resolveSlotCount(props?.total_slots ?? props?.n_slots);
