@@ -36,15 +36,8 @@ describe('plainMessage', () => {
   });
 });
 
-// The reason this helper is a module and not a function inside one component:
-// three call sites shipped without it while it lived in EngineCard.tsx.
-//
-// WHY the check is PROPERTY-shaped and not idiom-shaped: the first version
-// matched the single string `e instanceof Error ? e.message`, so
-// `e?.message ?? 'Could not save.'` — the same bug, one spelling away — was
-// green, and so was renaming the variable to `err`. What actually has to be
-// true is that NO caught error's message reaches the screen unstripped, in any
-// spelling, so the rule is about `.message` inside a catch block.
+// The rule is property-shaped, not one idiom: no `.message` of a caught error reaches the screen unstripped, in any
+// spelling or variable name.
 describe('no bridge failure reaches the screen wearing its wrapper', () => {
   const files = [
     'src/renderer/components/EngineCard.tsx',
@@ -56,13 +49,8 @@ describe('no bridge failure reaches the screen wearing its wrapper', () => {
     'src/renderer/components/ProvidersSection.tsx',
   ];
 
-  /** Every `catch (…) { … }` body in a file, by brace matching.
-   *
-   *  Braces inside string and template literals are SKIPPED. WHY: a `}` in a
-   *  string truncates the scanner's idea of where the block ends, so every line
-   *  after it becomes invisible to the rule — a hole that reads as a pass. (An
-   *  unmatched OPENING brace is harmless the other way: it over-extends the
-   *  block, so the rule sees more code, not less.) */
+    /** Every `catch (…) { … }` body, by brace matching. Braces in string and template literals are skipped: a `}` in a
+     *  string would truncate the block and hide the rest, which reads as a pass. */
   function catchBodies(src: string): Array<{ line: number; binding: string; body: string }> {
     const out: Array<{ line: number; binding: string; body: string }> = [];
     const re = /\bcatch\s*(\([^)]*\))?\s*\{/g;

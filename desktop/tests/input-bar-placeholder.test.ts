@@ -1,7 +1,5 @@
-// The empty message box's hint stays on one line and ends in "…" (styles/input-bar.css): when the stop button
-// appears beside the box, a wrapping hint made the empty box a line taller (measured in Chrome: 19px one line, 39px
-// wrapped). WHY a source-text guard: a stylesheet rule — CSS is not an ast-grep language in this rule set, and jsdom
-// does no layout to measure it.
+// The empty message box's hint stays on one line with "…" (styles/input-bar.css): wrapping beside the stop button made
+// the box a line taller. A source-text guard because jsdom does no layout.
 import { describe, it, expect } from 'vitest';
 import path from 'path';
 import { readSource } from './helpers/guard-scope';

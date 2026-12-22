@@ -2,36 +2,9 @@ import {
   describe, it, expect, vi,
 } from 'vitest';
 
-// ---------------------------------------------------------------------------
-// INVARIANT UNDER TEST
-//
-// `session:create` must call `windowRegistry.assignSession(...)` BEFORE the
-// SESSION_CREATED event is forwarded to a renderer.
-//
-// Why it matters: `sendForSession` (ipc-handlers.ts) routes a session-scoped
-// event to the window that OWNS the session. If no owner is registered yet it
-// takes its ownerless fallback and sends to the primary `mainWindow` — window
-// 1. So if SESSION_CREATED goes out before `assignSession`, a session created
-// (or resumed) from a SECOND main window is delivered to window 1: the user
-// clicks "new chat" / "resume" in window 2 and the conversation pops open in
-// window 1 instead.
-//
-// The forward is already deferred via `process.nextTick` for exactly this
-// reason — the comment above the `sessionManager.on('session-created', ...)`
-// listener says so. But `nextTick` only buys ordering against work that runs
-// to completion synchronously. On the `provider: 'native'` path the handler
-// hits several `await`s (notably `nativeHost.resume(...)`) before it reaches
-// `assignSession` at the very end of the handler. The moment the handler
-// suspends at its first `await`, Node drains the nextTick queue — and nextTick
-// outranks the promise microtask queue — so the forward wins the race and the
-// ownerless fallback fires.
-//
-// Claude Code sessions are unaffected: that branch runs straight through to
-// `assignSession` with no intervening await.
-//
-// This test records the real relative order of the two observable effects and
-// asserts assign-then-send. It reproduces the bug on today's code.
-// ---------------------------------------------------------------------------
+// `session:create` must call windowRegistry.assignSession() BEFORE SESSION_CREATED is forwarded: an ownerless event
+// falls back to window 1, so a chat started in window 2 opens in window 1. The forward is deferred by nextTick, which
+// outranks the promise queue, so any `await` before assignSession (the native path) lets the forward win.
 
 // Shared recording buffers. Declared through vi.hoisted so the hoisted
 // vi.mock('electron') factory below can close over them.
@@ -78,12 +51,8 @@ vi.mock('electron', () => {
   };
 });
 
-// WHY: this fixture stubs the native host and tests event ownership, not provider
-// storage. createRuntime otherwise starts an unawaited init on EVERY registration,
-// allowing real providers.json writes in the shared HOME to outlive the test
-// (Linux CI reported an unhandled temp-rename ENOENT from this fixture). Keep that
-// unrelated startup I/O out of the fixture; provider-registry.test.ts tests the real
-// initializer, including write failures, without changing production error handling.
+// Stubbed: createRuntime starts an unawaited provider init on every registration, whose writes to the shared HOME can
+// outlive the test (seen as an unhandled ENOENT in Linux CI).
 vi.mock('../src/main/providers/provider-registry', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/providers/provider-registry')>();
   return {
@@ -102,10 +71,8 @@ vi.mock('../src/main/session-discovery', async () => {
   return { sessionDiscovery: { claudeContext: vi.fn(async (cwd: string, model: string | null) => buildClaudeCodeContext(cwd, model)) } };
 });
 
-// NativeSessionHost is constructed inside registerIpcHandlers. Stub it so the
-// native branch is deterministic — and crucially so `resume()` is a REAL async
-// suspension point (`async () => true`), which is what lets the nextTick queue
-// drain mid-handler. A stub that never suspends would not reproduce the bug.
+// resume() must be a REAL async suspension point, or the nextTick queue never drains mid-handler and the bug cannot
+// reproduce.
 vi.mock('../src/main/harness/native-session-host', () => {
   class NativeSessionHostStub {
     constructor(..._args: any[]) { void _args; /* ctor deps unused by this test */ }
@@ -181,13 +148,8 @@ import { registerWithRuntime } from './helpers/register-ipc';
 import { IPC } from '../src/shared/types';
 import { NativeHome } from '../src/main/native-home';
 
-/**
- * Build the mock world and run one `session:create` call.
- *
- * `senderWindowId` is deliberately NOT 1 — the primary mainWindow stands in for
- * window 1, so a send that lands there is exactly the misrouting this test is
- * about.
- */
+/** Builds the mock world and runs one `session:create`. `senderWindowId` is deliberately not 1 (window 1 = the primary,
+ * where misrouted sends land). */
 async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any[] = [], managerExtras: Record<string, unknown> = {}) {
   rec.order.length = 0;
   rec.sends.length = 0;
@@ -202,11 +164,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     id: 'native-session-under-test',
     name: 'Resuming…',
     cwd: '/tmp',
-    // Mirror the caller's provider so the control case really walks the
-    // claude-code branch rather than the native one.
-    // 'claude' is the real SessionProvider member — NOT 'claude-code', which is
-    // what this line said until 2026-09-10. Nothing read it, so the typo was
-    // harmless until a test needed the Claude Code branch to actually run.
+        // 'claude', not 'claude-code', is the real SessionProvider member.
     provider: (opts?.provider ?? 'native') as 'native' | 'claude',
     status: 'active' as const,
     createdAt: Date.now(),
@@ -257,7 +215,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     releaseSession: vi.fn(),
     getOwner: vi.fn((sessionId: string) => owners.get(sessionId)),
     getSubscribers: vi.fn(() => [] as number[]),
-    // The real registry's answer for this fake: the owner, else the primary-window fallback (one-core R5-1).
+        // The real registry's answer: the owner, else the primary-window fallback.
     resolveAudience: vi.fn((sessionId: string) => {
       const owner = owners.get(sessionId);
       const windowIds = owner != null ? [owner] : [];
@@ -291,21 +249,8 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     (c: any) => c[0] === IPC.SESSION_CREATE,
   )[1];
 
-  // Dispatch the handler from a MACROTASK, not with a bare `await`.
-  //
-  // This is load-bearing, not ceremony. Electron invokes an `ipcMain.handle`
-  // callback from the native event loop, so when the handler suspends at its
-  // first `await` the JS stack unwinds all the way out and Node drains the
-  // process.nextTick queue before the promise microtask queue — which is
-  // exactly the window the bug lives in.
-  //
-  // Calling `await handler(...)` directly from an async test does NOT model
-  // that: the test function is itself running as a microtask continuation, so
-  // the microtask queue keeps draining (resuming the handler) before nextTick
-  // ever gets a turn. Under that calling convention the bug is invisible and
-  // the assertion below passes for the wrong reason. Verified empirically:
-  // the same handler shape logs [assign, tick] under a direct await and
-  // [tick, assign] under setImmediate dispatch.
+    // Dispatch from a MACROTASK, as Electron does. A bare `await handler()` runs on the microtask queue, which drains
+    // before nextTick: the bug is invisible and this passes for the wrong reason.
   let result: any;
   await new Promise<void>((resolve, reject) => {
     setImmediate(() => {
@@ -417,16 +362,8 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
   });
 });
 
-// ---------------------------------------------------------------------------
-// A CLAUDE CODE chat still gets its "what the assistant was given" record.
-//
-// Contract R23 says EVERY chat carries the line above the conversation. The
-// native runtime pushes its own record from the harness host; a Claude Code
-// chat has no host here, so this branch of session:create is the only thing
-// that sends one. Nothing else in the suite walks it, and its absence is
-// SILENT — the strip simply never appears, which is indistinguishable from
-// "this chat was given nothing".
-// ---------------------------------------------------------------------------
+// Every chat carries the "what the assistant was given" record. For Claude Code only this branch of session:create
+// sends it, and its absence is silent.
 describe('session:create — a Claude Code chat is described too', () => {
   it('announces ownership before a delayed context discovery finishes', async () => {
     const { sessionDiscovery } = await import('../src/main/session-discovery');
@@ -467,10 +404,8 @@ describe('session:create — a Claude Code chat is described too', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Resuming a conversation that is already open does not open it twice.
+// Resuming a conversation that is already open does not open it twice (answers `reused: true`).
 // ---------------------------------------------------------------------------
-// Combined branch: main now answers through master's resume admission
-// (`reused: true`) instead of chatfiles' `alreadyOpen`; same guarantee.
 describe('session:create — a conversation already open is not resumed a second time', () => {
   it('answers with the open session instead of creating a second one', async () => {
     const open = {

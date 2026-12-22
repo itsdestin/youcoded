@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// Card #134 round 4: in "+ Add file" a file whose import call REJECTS becomes its own line in the result dialog, and the other
-// files in the batch still show their outcome (before, one rejection aborted the whole batch and said nothing).
-// The real ProjectView is rendered (same harness as project-lists-load-failure.test.tsx).
+// In "+ Add file", a rejected import call gets its own result line and the rest of the batch still reports.
 import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';

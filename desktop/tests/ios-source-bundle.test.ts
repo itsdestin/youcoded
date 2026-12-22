@@ -1,6 +1,5 @@
-// The iPhone source bundle (ios/source-bundle/): the pure parts, on fixtures taken from the real Alpine 3.24.4 image and
-// unkernel 0.3.0-261211-8c60aa6. WHY: the GPL source offer depends on these reading the right packages and licences; a
-// parser that quietly skipped BusyBox would leave a bundle that looks complete and is not (legal review 2026-12-21, item 1).
+// The pure parts of ios/source-bundle/, on fixtures from the real Alpine image. The GPL source offer depends on them: a
+// parser that skipped a package leaves a bundle that looks complete.
 import { describe, expect, it } from 'vitest';
 import {
   commitOfGitArchive, copyleftFamilies, diffPackageSets, expandPins, groupOrigins, MAX_ASSET_BYTES, oversizedAssets,

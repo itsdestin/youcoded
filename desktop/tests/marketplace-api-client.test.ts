@@ -59,9 +59,7 @@ describe("MarketplaceApiClient", () => {
     expect(out.status).toBe("pending");
   });
 
-  // Accounts Phase 1: profile/handle/account/logout endpoints on the Worker.
-  // Each verifies the HTTP method, path, JSON body (where applicable), and Bearer auth.
-  // Nested so it shares the outer describe's fetchMock/beforeEach setup.
+    // Profile/handle/account/logout endpoints; nested to share the outer fetchMock setup.
   describe("account endpoints", () => {
     it("updateProfile PATCHes /auth/profile with auth", async () => {
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ display_name: "New Name" })));
@@ -156,12 +154,7 @@ describe("MarketplaceApiClient", () => {
   });
 });
 
-// The Worker moved from its workers.dev address to a custom domain on 2026-09-03 so
-// Cloudflare's cache and rate limiter apply. Every desktop caller (renderer client,
-// analytics, presence + sync-hub sockets) hard-codes the host, and ipc-channels.test.ts
-// only checks that Kotlin matches THIS constant — so this is the one place the actual
-// value is pinned. A drift back to the old host would silently still work (it keeps
-// answering) while bypassing the cache, which is why it gets a test and not a comment.
+// Pins the Worker's custom domain: the workers.dev address still answers, so a drift would silently bypass the cache.
 describe("marketplace Worker host", () => {
   it("MARKETPLACE_API_HOST points at the custom domain, not the workers.dev address", () => {
     expect(MARKETPLACE_API_HOST).toBe("https://api.youcoded.ai");

@@ -1,30 +1,11 @@
 /**
- * ONE guard for every blocking call in the Electron main process.
- *
- * The main process runs every window's IPC, every PTY relay and every timer on
- * ONE thread. A blocking call there — `fs.readFileSync`, `fs.existsSync`,
- * `execSync`, any `*Sync` from 'fs' or 'child_process' — freezes every window
- * until it returns. Past incidents: a 6-minute freeze on a sync lease write
- * (2026-09-08), whole-.git walks on the sync poll, Resume-list opens that
- * head-read every transcript.
- *
- * HOW IT WORKS — a ratchet:
- *   1. Every blocking call in src/main/** (tests excluded) must be named in
- *      tests/main-blocking-calls.allowlist.json — keyed by file, the enclosing
- *      function and the call, with a count. A NEW call fails.
- *   2. An allowlist entry that no longer matches (the call was removed or made
- *      async) fails too, as "stale" — delete it. So the list can only shrink.
- *   3. PROTECTED below names hot paths that were already made async. A
- *      blocking call there fails even if someone allowlists it, and each named
- *      function must still exist, as the same kind of thing (a rename would
- *      otherwise quietly un-guard it). Banned calls are matched on the AST.
- *
- * WHY one class-wide test (2026-09-23, Destin: "a small number of generally
- * applicable rules instead of many narrow ones"): this replaces fourteen
- * per-file ast-grep rules (no-sync-fs-*, *-stays-async, read-tool-no-blocking-read,
- * native-session-list-uses-async-form …), each guarding one function and
- * blind to everything else — and all blind to `import { readFileSync }`.
- * Every protection those rules gave is carried in PROTECTED below.
+ * ONE guard for every blocking call in the Electron main process: one thread serves every window's IPC, PTY relay and
+ * timer, so a `*Sync` call from fs or child_process freezes all windows. A ratchet:
+ *   1. Every blocking call in src/main/** must be in tests/main-blocking-calls.allowlist.json (file, function, call,
+ *      count). A NEW call fails.
+ *   2. A stale entry fails too, so the list only shrinks.
+ *   3. PROTECTED names hot paths already made async: a blocking call there fails even if allowlisted, and each named
+ *      function must still exist as the same kind of thing (a rename would un-guard it). Matched on the AST.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
@@ -35,7 +16,7 @@ import { scanMain, scanSource, keyOf, type AllowEntry, type ScannedFile } from '
 const MAIN_DIR = join(__dirname, '..', 'src', 'main');
 const ALLOWLIST_PATH = join(__dirname, 'main-blocking-calls.allowlist.json');
 
-/** The allowlist's groups. An entry's group is its review status. */
+/** The allowlist's groups: an entry's review status. */
 const GROUPS = ['startup-or-shutdown-only', 'user-rare', 'unreviewed-hot-path-candidate'] as const;
 
 const HOW_TO_FIX = [
@@ -55,14 +36,9 @@ const HOW_TO_FIX = [
 ].join('\n');
 
 // ---------------------------------------------------------------------------
-// PROTECTED — hot paths already made async. Carried over, one row per retired
-// ast-grep rule, so nothing those rules banned can come back via the allowlist.
+// PROTECTED — hot paths already made async, which the allowlist cannot bring back.
 // ---------------------------------------------------------------------------
-/** What a protected name must still BE, not just that something by that name
- *  exists. WHY (review 2026-09-23): the retired rules each required one shape —
- *  `walk` an arrow function held in a const, session-browser's names function
- *  declarations — so turning one into a different kind of thing is drift the
- *  guard must notice, the way the old rule would have. */
+/** What a protected name must still BE: turning it into another kind of thing is drift. */
 type ScopeKind = 'function' | 'method' | 'class' | 'const-arrow';
 
 interface Protection {
@@ -79,11 +55,8 @@ interface Protection {
   mustExist?: string[];
   /** The kind every name above must be. Required for each name (checked). */
   kinds?: Record<string, ScopeKind>;
-  /** Calls banned outright (blocking or not) — a sync twin of an async API.
-   *  Matched on the AST, never on source text, so spacing, line breaks and
-   *  comments inside the call cannot hide it: `callee` is tested against the
-   *  dotted callee path (`fs.statSync`, `this.nativeHost.list`); `args`, when
-   *  given, must equal the printed arguments exactly (`[]` = no arguments). */
+    /** Calls banned outright (a sync twin of an async API), matched on the AST: `callee` against the dotted path
+     *  (`fs.statSync`); `args`, when given, must equal the printed arguments (`[]` = none). */
   bannedCalls?: { scope?: string; callee: RegExp; args?: string[]; what: string }[];
   /** Identifiers / strings banned inside a scope. */
   bannedNames?: { scope: string; re: RegExp; what: string }[];
@@ -144,7 +117,7 @@ const PROTECTED: Protection[] = [
       restore: 'method', restoreNow: 'method', readBoundedJsonAsync: 'method', rawTranscript: 'function',
       restoreImage: 'function', restorePart: 'function', restoreContent: 'function' },
     why: 'publish() runs at EVERY turn boundary (DigestTable reads its attachments); restore() on every Resume of a native chat (2026-09-24 B8)' },
-  // 2026-09-24 blocking-calls B8 — the native harness's per-turn / per-tool reads.
+    // The native harness's per-turn / per-tool reads.
   { was: '(none — 2026-09-24 blocking-calls B8)', file: 'harness/pdf-text.ts', noBlocking: ['extract'],
     kinds: { extract: 'function' },
     why: 'every Read of a .pdf read the whole file synchronously' },
@@ -173,8 +146,7 @@ const PROTECTED: Protection[] = [
     kinds: { walk: 'const-arrow' },
     requiredAwait: { text: 'fs.promises.stat(root)', what: 'the async root probe `await fs.promises.stat(root)`' },
     why: "the Glob tool's directory walk ran sync and froze every window, several times per turn" },
-  // WHY whole-file: every method of the naming store sits on the per-reply
-  // auto-naming check or a rename click (2026-09-24 triage batch B3).
+    // Whole-file: every naming-store method sits on the per-reply auto-naming check or a rename click.
   { was: 'none (new 2026-09-24, main-blocking triage B3)', file: 'conversations/naming-store.ts', noBlocking: ['*'],
     mustExist: ['conflictCopiesIn'], kinds: { conflictCopiesIn: 'function' },
     why: 'get() runs on every completed reply and once listed the whole naming folder synchronously' },
@@ -253,10 +225,7 @@ function isKind(n: ts.Node, kind: ScopeKind): boolean {
   }
 }
 
-/** The callee as a dotted path built from the AST (`fs.statSync`,
- *  `this.nativeHost.list`), so no spacing or comment can change it. Wrappers
- *  that do not change what is called (`( … )`, `x!`, `x as T`) are looked
- *  through; any other segment reads `(…)`. */
+/** The callee as a dotted path from the AST, looking through `( … )`, `x!` and `x as T`; other segments read `(…)`. */
 function calleePath(e: ts.Expression): string {
   if (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) return calleePath(e.expression);
   if (ts.isIdentifier(e) || ts.isPrivateIdentifier(e)) return e.text;
@@ -396,8 +365,7 @@ describe('main-process blocking calls (one allowlist, ratcheted)', () => {
     });
 
   it('a banned call is found however it is spaced, wrapped or commented, and a lookalike is not', () => {
-    // Self-test for bannedCalls: they used to be matched as whitespace-collapsed
-    // text, so `fs.statSync( abs )` slipped past a ban on `fs.statSync(abs)`.
+        // Self-test: spacing and comments must not get a banned call past the check.
     const src = [
       'fs.statSync( abs );', 'fs.statSync(/* target */ abs);', 'fs\n  .statSync(\n    abs,\n  );',
       'this.nativeHost . list( );', "deps.nativeHost['list']();", '(nativeHost as any).list();',

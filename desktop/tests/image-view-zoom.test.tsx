@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// ImageView reads its own bytes, so this must stub BOTH the IPC read and
-// URL.createObjectURL (jsdom ships neither). No existing test gets ImageView
-// past the byte read — ActiveArtifactView.test.tsx asserts the
-// 'unavailable' error state instead.
+// ImageView reads its own bytes, so stub BOTH the IPC read and URL.createObjectURL (jsdom has neither).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { ImageView } from '../src/renderer/components/artifact-views/ImageView';
@@ -59,10 +56,8 @@ describe('ImageView zoom', () => {
   });
 
   it('asks any-hover, not the primary-pointer query', async () => {
-    // `(hover: hover)` asks about the PRIMARY pointer. On a touchscreen laptop
-    // that can be the finger, which would hide the magnifier on a machine with a
-    // trackpad right there. The question that matters is whether ANY device can
-    // hover — a phone still answers no.
+        // `(hover: hover)` asks about the PRIMARY pointer, possibly a finger on a touch laptop; the question is whether
+        // ANY device can hover.
     render(<ImageView {...props} />);
     await waitFor(() => screen.getByRole('button', { name: /zoom in/i }));
     expect(asked.some((q) => q.includes('any-hover'))).toBe(true);

@@ -10,11 +10,7 @@ import { IMAGE_LIMITS_OPENAI } from '../src/main/harness/capability-profile';
 import { pngHeader, jpegHeader, gifHeader, webpVp8Header, webpVp8lHeader, webpVp8xHeader } from './helpers/image-fixtures';
 
 describe('image-support', () => {
-  // Fix 5 (2026-08-11 review): the two mkdtempSync calls below never cleaned
-  // up, leaking a dir into os.tmpdir() on every run — same defect
-  // harness-session-loop.test.ts fixed for its own mkTmpDir helper. Track
-  // every dir created via mkTmpDir() and sweep it after each test, whether it
-  // passed or threw.
+    // Tracked so every temp dir is swept, pass or fail.
   const tmpDirs: string[] = [];
   function mkTmpDir(prefix: string): string {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

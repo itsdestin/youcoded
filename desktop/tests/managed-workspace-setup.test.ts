@@ -1,13 +1,5 @@
-// The managed development workspace, in the main process.
-//
-// WHY this file exists: the grader found that `setupManagedWorkspace` and
-// `freeWorkspacePath` had NO test at all, so contract rows R9 ("setup leaves an
-// existing development folder untouched") and R10 ("you can start working even when
-// its backup has not connected") rested entirely on reading the code. R9 is a
-// promise about the user's own disk — the most expensive kind to get wrong.
-//
-// These run against a real temporary HOME so the filesystem behaviour is the thing
-// under test, not a mock of it. `git` and `bash` are stubbed at the module boundary.
+// The managed development workspace in main. "Setup leaves an existing folder untouched" is a promise about the user's
+// disk, so these run against a real temp HOME; `git` and `bash` are stubbed.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
@@ -62,9 +54,7 @@ beforeEach(async () => {
   realHome = process.env.HOME;
   realUserProfile = process.env.USERPROFILE;
   process.env.HOME = home;
-  // WHY USERPROFILE too: on Windows os.homedir() reads USERPROFILE, not HOME, so the
-  // product resolved the suite-wide sandbox while the test compared against `home` —
-  // the one Windows CI failure left after the 2026-09-16 sweep.
+    // USERPROFILE too: Windows os.homedir() ignores HOME.
   process.env.USERPROFILE = home;
   vi.resetModules();
   const mod = await import('../src/main/dev-tools');
@@ -120,8 +110,7 @@ describe('setting up a managed development workspace', () => {
   });
 
   it('leaves nothing behind when it fails, so trying again starts cleanly', async () => {
-    // The screen says exactly that. A half-finished clone used to stay on disk and
-    // the next attempt walked past it to a new name.
+        // A half-finished clone must not stay for the next attempt to walk past.
     failOn = 'setup.sh';
     const r = await setupManagedWorkspace(() => {});
     expect(r.ok).toBe(false);
@@ -166,9 +155,7 @@ describe('reusing the copy already on this computer', () => {
     return dir;
   };
 
-  // Final review F36: setup.sh clones the app's repository first, so a copy killed partway
-  // through setup.sh passed the old check and a session worked inside a workspace with
-  // repositories missing.
+    // setup.sh clones the app repo first, so a copy killed partway must not pass as complete.
   it('skips a copy whose setup stopped before every repository was cloned', async () => {
     const partial = finished('youcoded-workspace', ['wecoded-marketplace']);
     const good = finished('youcoded-workspace-2');

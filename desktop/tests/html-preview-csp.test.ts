@@ -55,8 +55,7 @@ describe('withPolicyMeta', () => {
 });
 
 describe('withPolicyMeta on hostile input (CodeQL #59)', () => {
-  // What the old regex answered for each page (computed once from it, 2026-12-10). The regex itself is not kept
-  // here: it is the backtracking pattern CodeQL #59 flagged, and a copy in a test is flagged too.
+    // The old regex's answers, recorded as values: a copy of the backtracking pattern here would be flagged by CodeQL.
   it('agrees with the old regex on representative pages', () => {
     const cases: Array<[string, number]> = [
       ["<!DOCTYPE html><html></html>", 15],
