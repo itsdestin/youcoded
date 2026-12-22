@@ -41,6 +41,9 @@ class Log {
   tips(): ParsedEntry[] { const cited = new Set(this.all.flatMap((p) => p.seenHex)); return this.all.filter((p) => !cited.has(p.idHex)); }
 }
 
+// WHY a named budget and not the 30 s default: honest work, a long chain of real disk operations with nothing to wait on (2 s; two real stores per line type with the
+// computer at load 60), but past its old limit inside the full run (2026-12-22), which piles many test workers on top of that. Only a hang should reach it.
+const PER_LINE_BUDGET_MS = 180_000;
 let t: Awaited<ReturnType<typeof tmpRoot>>;
 beforeEach(async () => { t = await tmpRoot('combine-safety-'); });
 afterEach(async () => { await t.cleanup(); });
@@ -164,7 +167,7 @@ describe('what a second device really appends (design 5.3 / T21 finding 6A): the
       if (s.versions !== 1) falseSplit.push(name);
     }
     expect(falseSplit).toEqual([]);   // a trailing line on one device is a PREFIX: one chat, the longer copy stands
-  });
+  }, PER_LINE_BUDGET_MS);
   it('the SAME position, different content: each device appends a different counted line at the end (a real divergence: two versions, not hidden)', async () => {
     const s = await scenario([...base, L.customTitle('Name A')], [...base, L.customTitle('Name B')]);
     expect(s.versions).toBe(2); expect(s.hidden).toEqual([]);
