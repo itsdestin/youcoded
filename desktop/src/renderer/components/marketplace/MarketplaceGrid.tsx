@@ -6,12 +6,11 @@ import { useNarrowViewport } from "../../hooks/use-narrow-viewport";
 
 interface Props {
   children: React.ReactNode;
-  dense?: boolean;
   // Its own item, never via `children`, or the compact clone would stamp `compact` on it.
   sentinel?: React.ReactNode;
 }
 
-export default function MarketplaceGrid({ children, dense, sentinel }: Props) {
+export default function MarketplaceGrid({ children, sentinel }: Props) {
   const compact = useNarrowViewport();
 
   const childrenWithCompact = compact
@@ -21,8 +20,6 @@ export default function MarketplaceGrid({ children, dense, sentinel }: Props) {
       })
     : children;
 
-  // `dense` is a no-op kept for callers.
-  void dense;
   if (compact) {
     return (
       <div className="flex flex-col gap-2">

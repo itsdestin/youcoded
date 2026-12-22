@@ -7,7 +7,7 @@ import { useAccount } from "../../state/account-context";
 import { FieldError, Menu, MenuItem, MenuNote } from "../ui";
 import { Tooltip } from '../ui';
 
-function GitHubMark({ size = 16 }: { size?: number }) {
+export function GitHubMark({ size = 16 }: { size?: number }) {
   return (
     <svg
       width={size}

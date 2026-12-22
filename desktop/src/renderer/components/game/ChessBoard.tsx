@@ -236,7 +236,6 @@ export default function ChessBoard({ connection, treatment = 'outline' }: Props)
           <PromotionPicker
             onPick={(p) => send(promoting.from, promoting.to, p)}
             onCancel={() => setPromoting(null)}
-            treatment={treatment}
           />
         )}
       </div>
@@ -284,12 +283,8 @@ const END_TEXT: Record<string, string> = {
   'fifty-move': 'Draw — fifty moves without a capture',
 };
 
-/** A blocking choice: under-promotion is a real move. */
-function PromotionPicker({
-  onPick, onCancel, treatment,
-}: { onPick: (p: PromotionPiece) => void; onCancel: () => void; treatment: PieceTreatment }) {
-  // Always the solid set: your pieces are solid in every treatment.
-  const glyphs = treatment === 'disc' ? SOLID : SOLID;
+/** A blocking choice: under-promotion is a real move. Solid glyphs, as your pieces are in every treatment. */
+function PromotionPicker({ onPick, onCancel }: { onPick: (p: PromotionPiece) => void; onCancel: () => void }) {
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-canvas/70 rounded-md">
       <div className="flex flex-col items-center gap-2 px-4 py-3 rounded-lg bg-panel border border-edge shadow-lg">
@@ -303,7 +298,7 @@ function PromotionPicker({
               onClick={() => onPick(p)}
               className="w-10 h-10 flex items-center justify-center rounded-md bg-inset hover:bg-accent/20 border border-edge-dim text-fg text-xl leading-none transition-colors"
             >
-              {glyphs[p]}
+              {SOLID[p]}
             </button>
           ))}
         </div>

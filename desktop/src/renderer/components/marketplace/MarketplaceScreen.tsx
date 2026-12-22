@@ -519,7 +519,6 @@ export default function MarketplaceScreen({
               <h3 className="text-base font-medium text-fg px-1">Explore everything</h3>
               {registryState ?? (
                 <MarketplaceGrid
-                  dense
                   sentinel={explore.hasMore && (
                     <div ref={explore.sentinelRef} className="col-span-full h-px" aria-hidden />
                   )}
@@ -553,7 +552,6 @@ export default function MarketplaceScreen({
                   {filtered.length} result{filtered.length === 1 ? "" : "s"}
                 </h3>
                 <MarketplaceGrid
-                  dense
                   sentinel={searchReveal.hasMore && (
                     <div ref={searchReveal.sentinelRef} className="col-span-full h-px" aria-hidden />
                   )}
