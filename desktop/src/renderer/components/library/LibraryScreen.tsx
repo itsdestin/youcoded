@@ -76,6 +76,7 @@ export default function LibraryScreen({
   const themeFavSet = useMemo(() => new Set(mp.themeFavorites), [mp.themeFavorites]);
 
   const lists = useLists();
+  const [removing, setRemoving] = useState<string | null>(null);
 
   // Count items that have updates available (skills + themes combined).
   const updateCount = useMemo(
@@ -303,8 +304,21 @@ export default function LibraryScreen({
             : mp.skillEntries.filter((s) => s.id === key)));
           return (
             <Section key={name} title={name} empty="Nothing in this list yet."
-              header={<Button variant="secondary" size="sm" onClick={() => { void setList(name, null); }}>Remove list</Button>}>
+              header={(
+                <Button variant="secondary" size="sm"
+                  // Twice: a list is hand-made and there is no undo.
+                  onClick={() => { if (removing === name) { setRemoving(null); void setList(name, null); } else setRemoving(name); }}>
+                  {removing === name ? 'Really remove?' : 'Remove list'}
+                </Button>
+              )}>
               {items.length > 0 && <MarketplaceGrid>{items.map(renderListCard)}</MarketplaceGrid>}
+              {/* Entries the store no longer shows stay removable rather than vanishing. */}
+              {ids.length > items.length && (
+                <p className="text-xs text-fg-dim px-1">
+                  {ids.length - items.length} no longer shown in the marketplace.{' '}
+                  <button type="button" className="underline hover:text-fg" onClick={() => { void setList(name, ids.filter((key) => items.some((i) => ('slug' in i && !('id' in i) ? `theme:${i.slug}` : (i as SkillEntry).id) === key))); }}>Remove</button>
+                </p>
+              )}
             </Section>
           );
         })}

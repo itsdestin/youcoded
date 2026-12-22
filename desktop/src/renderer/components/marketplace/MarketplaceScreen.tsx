@@ -262,7 +262,7 @@ export default function MarketplaceScreen({
 
   // Below the quality bar stays findable: searching and "Show everything" reach the whole store.
   const [everything, setEverything] = useState(false);
-  const facts = useCallback((item: Listed): Rankable & Topics => {
+  const factsOf = useCallback((item: Listed): Rankable & Topics => {
     if (item.kind === "theme") {
       const t = item.entry;
       const likes = stats.themes[t.slug];
@@ -278,15 +278,25 @@ export default function MarketplaceScreen({
       ...topicsOf(e),
     };
   }, [stats.plugins, stats.themes, pickSlugs]);
+  // Sorting asks for the same row's facts many times over ~4800 rows: work each out once.
+  const facts = useMemo(() => {
+    const cache = new WeakMap<object, Rankable & Topics>();
+    return (item: Listed): Rankable & Topics => {
+      let hit = cache.get(item.entry);
+      if (!hit) cache.set(item.entry, hit = factsOf(item));
+      return hit;
+    };
+  }, [factsOf]);
   const showcased = useCallback((s: SkillEntry) => isInstalled(s) || isShowcased(s, isInstallableSource(s), pickSlugs.has(s.id)), [installedIds, pickSlugs]);
 
   const filtered = useMemo(() => {
-    if (mode !== "search") return { list: [] as Listed[], hidden: 0 };
+    if (mode !== "search") return { list: [] as Listed[], hidden: 0, otherAudience: 0 };
     const q = filter.query.trim().toLowerCase();
     const picksOnly = filter.view === "picks";
     // Typed words search the whole store; only the dropdowns narrow it.
     const narrowed = !q && !picksOnly;
     let hidden = 0;
+    let otherAudience = 0;
 
     const skillPass = (s: SkillEntry): boolean => {
       // A type tab or typed search shows bundle members too; chips alone keep the grouped view.
@@ -303,7 +313,10 @@ export default function MarketplaceScreen({
       if (q) {
         const hay = `${s.displayName} ${s.description} ${s.tagline || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
-      } else if (filter.audience !== "all" && topics.coding !== (filter.audience === "coding")) return false;
+      } else if (filter.audience !== "all" && filter.job !== "Coding tools" && topics.coding !== (filter.audience === "coding")) {
+        if (filter.audience === "everyday") otherAudience += 1;
+        return false;
+      }
       if (narrowed && !showcased(s)) { hidden += 1; if (!everything) return false; }
       return true;
     };
@@ -332,7 +345,7 @@ export default function MarketplaceScreen({
     ];
     const compare = compareBy(filter.sort);
     combined.sort((a, b) => compare(facts(a), facts(b)));
-    return { list: combined, hidden };
+    return { list: combined, hidden, otherAudience };
   }, [mode, filter, mp.skillEntries, mp.themeEntries, pickSlugs, facts, showcased, everything]);
 
   const open = (t: DetailTarget) => setDetail(t);
@@ -552,6 +565,7 @@ export default function MarketplaceScreen({
                 its paint containment clips card glows. */}
             <section className="flex flex-col gap-2">
               <h3 className="text-base font-medium text-fg px-1">Explore</h3>
+              {everything && <ShowEverything hidden={browse.hidden} everything onChange={setEverything} />}
               {registryState ?? (
                 <MarketplaceGrid
                   sentinel={explore.hasMore && (
@@ -570,11 +584,18 @@ export default function MarketplaceScreen({
                   ))}
                 </MarketplaceGrid>
               )}
-              {!explore.hasMore && <ShowEverything hidden={browse.hidden} everything={everything} onChange={setEverything} />}
+              {!everything && !explore.hasMore && <ShowEverything hidden={browse.hidden} everything={false} onChange={setEverything} />}
             </section>
           </>
         ) : (
           <section>
+            {filtered.otherAudience > 0 && (
+              <div className="flex justify-center pb-2">
+                <Button variant="secondary" size="sm" onClick={() => setFilter({ ...filter, audience: "all" })}>
+                  Include coding ({filtered.otherAudience} more)
+                </Button>
+              </div>
+            )}
             {/* While nothing has loaded, show the registry state, not "no match". */}
             {registryState ?? (filtered.list.length === 0 ? (
               <>
@@ -590,6 +611,7 @@ export default function MarketplaceScreen({
                 <h3 className="text-sm text-fg-dim px-1 mb-2">
                   {filtered.list.length} result{filtered.list.length === 1 ? "" : "s"}
                 </h3>
+                {everything && <ShowEverything hidden={filtered.hidden} everything onChange={setEverything} />}
                 <MarketplaceGrid
                   sentinel={searchReveal.hasMore && (
                     <div ref={searchReveal.sentinelRef} className="col-span-full h-px" aria-hidden />
@@ -606,7 +628,7 @@ export default function MarketplaceScreen({
                     />
                   ))}
                 </MarketplaceGrid>
-                {!searchReveal.hasMore && <ShowEverything hidden={filtered.hidden} everything={everything} onChange={setEverything} />}
+                {!everything && !searchReveal.hasMore && <ShowEverything hidden={filtered.hidden} everything={everything} onChange={setEverything} />}
               </>
             ))}
           </section>

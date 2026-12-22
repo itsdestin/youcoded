@@ -12,7 +12,8 @@ export default function ListButton({ itemKey }: { itemKey: string }) {
   const create = () => {
     const clean = name.trim();
     if (!clean) return;
-    void setList(clean, [...(lists[clean] ?? []), itemKey]);
+    // hasOwn: a list called "constructor" is a name, not the object's own machinery.
+    void setList(clean, [...(Object.hasOwn(lists, clean) ? lists[clean] : []), itemKey]);
     setName('');
   };
 
