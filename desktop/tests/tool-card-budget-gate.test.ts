@@ -9,7 +9,7 @@
 // render as "[object Object]" in chat (the exact failure class the harness
 // review battery caught for a provider 402) — nor crash the renderer.
 import { describe, it, expect } from 'vitest';
-import { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 
 const tool = (toolName: string, input: Record<string, unknown>) =>
   ({ toolName, input } as any);

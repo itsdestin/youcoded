@@ -88,6 +88,18 @@ describe('an answer with no reply', () => {
     });
   });
 
+  describe('approval card — a refused answer', () => {
+    it('shows the host\'s reason and stays answerable', async () => {
+      respond.mockRejectedValue(Object.assign(new Error('no'), { refusal: 'that scope is not offered' }));
+      renderCard(bashAsk());
+      fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+
+      expect(await screen.findByText(/that scope is not offered/)).toBeInTheDocument();
+      expect(expiredWasBroadcast()).toBe(false);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Yes' })).toBeEnabled());
+    });
+  });
+
   describe('question card — same rule', () => {
     it('a Submit that got no reply is not marked expired, and says it could not be confirmed', async () => {
       respond.mockRejectedValue(TIMEOUT);
@@ -97,6 +109,22 @@ describe('an answer with no reply', () => {
 
       expect(await screen.findByText(/couldn.t confirm/i)).toBeInTheDocument();
       expect(expiredWasBroadcast()).toBe(false);
+    });
+    it('a Dismiss that got no reply says it could not be confirmed', async () => {
+      respond.mockRejectedValue(TIMEOUT);
+      renderCard(questionAsk());
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+      expect(await screen.findByText(/couldn.t confirm/i)).toBeInTheDocument();
+      expect(expiredWasBroadcast()).toBe(false);
+    });
+    it('a Submit the host says is already closed still expires', async () => {
+      respond.mockResolvedValue(false);
+      renderCard(questionAsk());
+      fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+
+      await waitFor(() => expect(expiredWasBroadcast()).toBe(true));
     });
     it('a second Submit clears the "couldn\'t confirm" line while it is in flight (code review F8)', async () => {
       respond.mockRejectedValueOnce(TIMEOUT).mockReturnValueOnce(new Promise(() => {}));

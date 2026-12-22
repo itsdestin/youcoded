@@ -24,13 +24,13 @@ vi.mock('../src/renderer/components/MarkdownContent', () => ({
 // Wraps the real friendlyToolDisplay in a spy so tests can count how many
 // times a ROW actually re-rendered (SubagentToolRow calls it once per render)
 // — proves the Task 10 memo skips an untouched sibling on an expand click.
-vi.mock('../src/renderer/components/ToolCard', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/renderer/components/ToolCard')>();
+vi.mock('../src/renderer/components/tool-card/tool-display', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/renderer/components/tool-card/tool-display')>();
   return { ...actual, friendlyToolDisplay: vi.fn(actual.friendlyToolDisplay) };
 });
 
 import { SubagentTimeline } from '../src/renderer/components/tool-views/SubagentTimeline';
-import { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import type { SubagentSegment } from '../src/shared/types';
 
 beforeEach(() => {

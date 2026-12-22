@@ -5,7 +5,7 @@ import { SpecialistAskBlock } from './specialists/SpecialistAskBlock';
 import { SpecialistActions } from './specialists/SpecialistActions';
 import { RunStatusLine } from './specialists/RunStatusLine';
 import { AgentSections } from './tool-views/ToolBody';
-import { friendlyToolDisplay } from './ToolCard';
+import { friendlyToolDisplay } from './tool-card/tool-display';
 import { Callout, CARD_LEVEL_1, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon, EndedIcon, SubagentsIcon } from './Icons';

@@ -3,7 +3,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import React from 'react';
-import ToolCard, { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import ToolCard from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState, ShellRunView } from '../src/shared/types';
 

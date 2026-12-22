@@ -18,7 +18,8 @@ vi.mock('../src/renderer/components/MarkdownContent', () => ({
 }));
 
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
-import ToolCard, { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import ToolCard from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { CLAUDE_CODE_LINK_TOOL } from '../src/shared/send-user-link';
 
 (window as any).matchMedia = (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} });

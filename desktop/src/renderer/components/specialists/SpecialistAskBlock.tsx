@@ -1,6 +1,6 @@
 import type React from 'react';
 import type { SubagentSegment } from '../../../shared/types';
-import { PermissionButtons } from '../ToolCard';
+import { PermissionButtons } from '../tool-card/PermissionButtons';
 import { AdminPasswordPrompt } from '../permissions/AdminPasswordPrompt';
 import { useChatDispatch } from '../../state/chat-context';
 import { useArtifactSelectorOptional } from '../../state/ArtifactContext';
