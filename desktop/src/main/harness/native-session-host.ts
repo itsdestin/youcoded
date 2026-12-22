@@ -1473,7 +1473,9 @@ export class NativeSessionHost extends EventEmitter {
       this.emit('compaction', { sessionId, phase: 'start', ...operation });
       const result = await entry.session.compactNow(focus, targetContextLength);
       if (result.ok) this.history.publish(sessionId, entry, 'compaction');
-      else this.emit('compaction', { sessionId, id: operation.id, phase: 'end', outcome: result.reason === 'interrupted' ? 'cancelled' : 'failed' });
+      // Only a summary that was tried and failed leaves the "may have failed" line; a Stop or a refusal just
+      // takes the spinner away.
+      else this.emit('compaction', { sessionId, id: operation.id, phase: 'end', outcome: result.reason === 'summary-failed' || result.reason === 'cannot-fit' ? 'failed' : 'cancelled' });
       return result;
     } catch (err) {
       this.emit('compaction', { sessionId, id: operation.id, phase: 'end', outcome: 'failed' });
