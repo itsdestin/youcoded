@@ -1,8 +1,12 @@
 // A seeded random simulator of one chat moving between 2 to 4 devices: REAL MeshServices on a virtual clock (service-world.ts), a stand-in for the app and Claude Code on each device, random steps, and the promises
 // checked after the network is quiet. A sequence is a seed: the steps are made from it up front (a step that cannot be done where it lands does nothing), so a failing one can be shortened by dropping steps.
 //
+// WHAT IT IS ALLOWED TO KNOW, so that it can judge a rebuilt move too: what a person can see and do (the chat list's rows, their copies, who runs the chat, move / Continue here / open / close) and what the app is told
+// to do (start and end a session). Everything read from the engine goes through `view`. The few places tied to today's design say TIED TO TODAY.
+//
 // PROMISES: every message the person sent and every finished reply is in the main chat or in a labelled second version; what was once in the main chat stays there; where nothing was ever cut off, everything is in the
-// main chat; no line twice and none out of order in any copy; never two devices running the chat once all are online; and once all is quiet the chat can still be moved and written to.
+// main chat; no line twice and none out of order in any copy; never two devices running the chat once all are online; once all is quiet the chat can still be moved and written to; and answers are honest: "moved" means
+// it runs there, a refusal means nothing started there.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,11 +24,14 @@ const SESSION = 'a41c7d02-93be-4f15-8c6a-0d2e5b7f9a13';
 const CHAT = `claude-code:${SESSION}`;
 const NAMES = ['A', 'B', 'C', 'D'];
 
-type Fault = 'seal' | 'refuse' | 'start';
+// 'refuse': the new device cannot take it. 'start': it fails to start there. 'old-drops' / 'new-drops': that device loses the network at the moment its session is ended / started. 'old-wont-end': ending the old
+// session fails once. 'seal': TIED TO TODAY (the old device cannot write its seal); does nothing where there is no seal.
+const FAULTS = ['seal', 'refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end'] as const;
+type Fault = typeof FAULTS[number];
 export type Step =
   | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'close' | 'open' | 'offline' | 'online' | 'restart'; d: number; settle: boolean }
   | { k: 'move'; by: number; to: number; fault: Fault | null; settle: boolean }
-  // 'bare': a move whose answer named no copy, so the taker goes by the log's seal alone. Not drawn at random (no weight); written into a sequence by hand.
+  // 'bare': TIED TO TODAY. A move whose answer named no copy, so the taker goes by the log's seal alone. Not drawn at random (no weight); written into a sequence by hand.
   | { k: 'continue' | 'remove' | 'bare'; d: number; settle: boolean }
   | { k: 'wait'; d: number; settle: boolean };
 export interface Sequence { seed: number; devices: number; steps: Step[] }
@@ -43,7 +50,7 @@ export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
     const settle = r() < 0.6;
     // half the steps are aimed at whichever device has the chat open then (-1): that is where the trouble is
     const d = r() < 0.5 ? -1 : n(devices);
-    if (k === 'move') out.push({ k, by: d, to: n(devices), fault: r() < faults ? (['seal', 'refuse', 'start'] as const)[n(3)] : null, settle });
+    if (k === 'move') out.push({ k, by: d, to: n(devices), fault: r() < faults ? FAULTS[n(FAULTS.length)] : null, settle });
     else out.push({ k, d, settle } as Step);
   }
   return { seed, devices, steps: out };
@@ -81,8 +88,16 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const here = (): App | undefined => app[who.getStore() ?? ''];
   const idOf = (d: string): string => dev[d].svc.status().deviceId;
   const online = (d: string): boolean => dev[d].carrier.online;
-  const rowOf = async (d: string) => (await dev[d].svc.chats()).find((r) => r.chatId === CHAT);
   const textOf = async (d: string, version: string, lines: number): Promise<string> => Buffer.concat(await dev[d].svc.chatLines(version, 0, lines)).toString('utf8');
+
+  /** THE ONE PLACE the chat's state is read from the engine: what that device's chat list shows. */
+  const view = async (d: string): Promise<{ rows: number; host: string | null; copies: Array<{ main: boolean; id: string; marks: string[] }> }> => {
+    const rows = (await dev[d].svc.chats()).filter((r) => r.chatId === CHAT); const r = rows[0];
+    const copies = await Promise.all((r?.versions ?? []).map(async (v) => ({ main: v.version === r.mainVersion, id: v.version.slice(0, 6), marks: marksOf(await textOf(d, v.version, v.lines)) })));
+    return { rows: rows.length, host: r?.hostDeviceName ?? null, copies };
+  };
+  const hostOf = async (d: string): Promise<string | null> => (await view(d)).host;
+  const mainOf = async (d: string): Promise<string> => (await view(d)).copies.find((c) => c.main)?.marks.join('') ?? '';
 
   const chatFiles = (d: string): string[] => fs.readdirSync(dev[d].claudeDir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dev[d].claudeDir, f));
   /** What the app does on "resume": a fresh file under a fresh id that starts as a copy of the resumed one, and says which file the session writes. */
@@ -96,13 +111,19 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     as(d, () => notifyTranscriptStart({ desktopId: `app-${d}`, claudeId: sid, file: fresh, startedOn: from }));
     await as(d, () => dev[d].svc.chatFeedPoke());
   };
+  const drop = (d: string): void => { app[d].fault = null; dev[d].carrier.setOnline(false); cut = true; };
   const end = (): void => { const a = here(); if (a) Object.assign(a, { open: false, replying: false }); };
   bindMoveHost({
     hasSession: () => !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => false, providerOf: () => null,
     canStart: async () => (here()?.fault === 'refuse' ? 'project-missing' : null),
-    endSession: async () => { end(); return { windowId: 1 }; },
+    endSession: async () => {
+      const d = who.getStore()!;
+      if (app[d]?.fault === 'old-wont-end') { app[d].fault = null; throw new Error('the session would not end'); }
+      end(); if (app[d]?.fault === 'old-drops') drop(d); return { windowId: 1 };
+    },
     startSession: async (a) => {
       const d = who.getStore()!; if (app[d].fault === 'start') return false;
+      if (app[d].fault === 'new-drops') drop(d);
       const f = chatFiles(d).find((x) => path.basename(x) === `${a.sessionId}.jsonl`); if (!f) return false;
       await resume(d, f); return true;
     },
@@ -133,6 +154,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     try { await W.until(() => done, what, 900_000, 500); } catch { throw new Broken('hung', `${what} never answered`); }
     return out as T | Error;
   };
+  /** What the app asks before it sends: is this chat held there (being moved away)? A held message is refused and stays in the box, so it was never sent. */
+  const held = (d: string): boolean => !!dev[d].svc.sendHeld?.(CHAT);
   const append = async (d: string, lines: Buffer[]): Promise<void> => { fs.appendFileSync(app[d].file!, Buffer.concat(lines)); await as(d, () => dev[d].svc.chatFeedPoke()); };
   const sidOf = (d: string): string => path.basename(app[d].file!, '.jsonl');
   const prompt = (d: string, id: string): Buffer => cc.user(`${id} please`, { sessionId: sidOf(d), cwd: os.tmpdir() });
@@ -143,25 +166,24 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const settle = async (): Promise<boolean> => {
     if (live().some((d) => !online(d))) { wasOff = true; await W.elapse(3_000, 500); return false; }
     await W.elapse(wasOff ? 30_000 : 12_000, 6_000); wasOff = false;
-    try { await W.inSync(300_000); } catch { throw new Broken('never-in-sync', 'all online and quiet, but the copies never agree'); }
+    // wait until every device shows the same main chat (if they never do, `check` says so by name)
+    await W.until(async () => new Set(await Promise.all(live().map(mainOf))).size <= 1, 'the devices agree', 300_000, 2_000).catch(() => undefined);
     await W.elapse(5_000, 5_000);
     return true;
   };
   const check = async (quietNow: boolean): Promise<void> => {
     const mains: string[] = [];
     for (const d of live()) {
-      const rows = (await dev[d].svc.chats()).filter((r) => r.chatId === CHAT);
-      if (!quietNow && rows.length === 0) continue;
-      if (rows.length !== 1) throw new Broken('rows', `${d} lists the chat ${rows.length} times`);
-      const r = rows[0];
-      const copies = await Promise.all(r.versions.map(async (v) => ({ main: v.version === r.mainVersion, marks: marksOf(await textOf(d, v.version, v.lines)) })));
+      const { rows, host, copies } = await view(d);
+      if (!quietNow && rows === 0) continue;
+      if (rows !== 1) throw new Broken('rows', `${d} lists the chat ${rows} times`);
       for (const c of copies) c.marks.forEach((m, i) => {
         if (i && order(c.marks[i - 1]) >= order(m)) throw new Broken(c.marks.indexOf(m) !== i ? 'doubled' : 'out-of-order', `${d} ${c.main ? 'main' : 'second'} copy: ${c.marks.join('')}`);
       });
       if (!quietNow) continue;
       const main = new Set(copies.find((c) => c.main)?.marks ?? []); const all = new Set(copies.flatMap((c) => c.marks));
       mains.push([...main].join(''));
-      if (r.hostDeviceName) hadIt.add(r.hostDeviceName);
+      if (host) hadIt.add(host);
       const shown = `${d} main=${[...main].join('')} others=${copies.filter((c) => !c.main).map((c) => c.marks.join('')).join('|')}`;
       for (const m of written) if (!exempt.has(m.id) && !all.has(m.id)) throw new Broken(m.id[1] === 'p' ? 'message-lost' : 'reply-lost', `${m.id} (written on ${m.on}) is on no screen of ${shown}`);
       // (a reply with no "turn took" line after it cannot be told from one still being written: once a device is cut off it may move to the second version, never out of sight)
@@ -176,9 +198,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   };
 
   const show = async (): Promise<void> => {
-    for (const d of live()) { const r = await rowOf(d); trace?.(`    ${d}${online(d) ? '' : ' (off)'}${app[d].open ? ' (open)' : ''}: host=${r?.hostDeviceName ?? '-'} ${(await Promise.all((r?.versions ?? []).map(async (v) => `${v.version === r!.mainVersion ? 'main' : 'other'}<${v.version.slice(0, 6)}>:${marksOf(await textOf(d, v.version, v.lines)).join('')}`))).join(' ')}`); }
+    for (const d of live()) { const v = await view(d); trace?.(`    ${d}${online(d) ? '' : ' (off)'}${app[d].open ? ' (open)' : ''}: host=${v.host ?? '-'} ${v.copies.map((c) => `${c.main ? 'main' : 'other'}<${c.id}>:${c.marks.join('')}`).join(' ')}`); }
   };
   const note = (d: string, kind: 'p' | 'r', num: number): string => { const id = `«${kind}${num}»`; written.push({ id, on: d }); return id; };
+  /** What the last move or "Continue here" told the person, checked once the world is quiet. */
+  let told: { what: string; on: string; ok: boolean; wasOpen: boolean } | null = null;
+  const honest = (): void => {
+    if (!told || live().some((d) => !online(d)) || removed.has(told.on)) return;
+    const runs = app[told.on].open;
+    if (told.ok && !runs) throw new Broken('dishonest', `${told.what} said it worked, but ${told.on} does not run the chat`);
+    if (!told.ok && runs && !told.wasOpen) throw new Broken('dishonest', `${told.what} was refused, but ${told.on} runs the chat`);
+  };
   const step = async (s: Step): Promise<void> => {
     const at = (i: number): string => (i < 0 ? live().find((x) => app[x].open) ?? live()[0] : live()[i % live().length]);
     if (s.k === 'move') {
@@ -186,10 +216,13 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (by === to) return;
       const holder = live().find((x) => app[x].open);
       let restore: (() => void) | null = null;
-      if (s.fault === 'seal' && holder) { const sp = vi.spyOn(dev[holder].svc, 'sealHead').mockRejectedValue(new Error('the disk said no')); restore = () => sp.mockRestore(); }
-      else if (s.fault) app[to].fault = s.fault;
+      if (s.fault === 'seal' && holder && typeof dev[holder].svc.sealHead === 'function') { const sp = vi.spyOn(dev[holder].svc, 'sealHead').mockRejectedValue(new Error('the disk said no')); restore = () => sp.mockRestore(); }
+      else if (s.fault && s.fault !== 'seal') { const on = s.fault.startsWith('old-') ? holder : to; if (on) app[on].fault = s.fault; }
+      const wasOpen = app[to].open;
       const r = await drive(by, `move to ${to}`, () => dev[by].svc.moveChatTo(idOf(to), CHAT));
-      restore?.(); app[to].fault = null;
+      restore?.(); for (const x of live()) app[x].fault = null;
+      // (a network lost in the middle of a move can leave the asker without an answer to give: only a move with everyone on is held to what it said)
+      told = { what: `the move to ${to} asked on ${by}`, on: to, ok: !(r instanceof Error) && (r as { ok?: boolean }).ok === true, wasOpen };
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)}`);
       return;
     }
@@ -198,7 +231,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const writer = app[d]?.open ? d : live().find((x) => app[x].open);
     switch (s.k) {
       case 'say': case 'unanswered': case 'stopped': case 'begin': case 'tool': {
-        if (!writer || app[writer].replying) return;
+        if (!writer || app[writer].replying || held(writer)) return;
         const num = ++n; const p = note(writer, 'p', num);
         if (s.k === 'say') { const r = note(writer, 'r', num); if (num % 3 === 0) unclosed.add(r); return append(writer, [prompt(writer, p), answer(writer, r, 'end_turn'), ...(num % 3 === 0 ? [] : [cc.turnDuration()])]); }
         if (s.k === 'unanswered') return append(writer, [prompt(writer, p)]);
@@ -219,23 +252,24 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       }
       case 'close': if (app[d].open) { Object.assign(app[d], { open: false, replying: false }); await as(d, () => dev[d].svc.chatFeedPoke()); } return;
       case 'open': {
-        const r = await rowOf(d);
-        if (app[d].open || !r || r.hostDeviceName !== d) return;
+        if (app[d].open || (await hostOf(d)) !== d) return;
+        // TIED TO TODAY (placedSessionOf: the file the mesh says it follows).
         // the two ways the real app does it: the Resume list (the file the mesh says it follows, else the chat's own), or the mesh starting it (another device opening it)
-        const listed = chatFiles(d).find((f) => path.basename(f) === `${dev[d].svc.placedSessionOf(CHAT) ?? SESSION}.jsonl`);
+        const listed = chatFiles(d).find((f) => path.basename(f) === `${dev[d].svc.placedSessionOf?.(CHAT) ?? SESSION}.jsonl`);
         if (s.settle && listed) return resume(d, listed);
         await drive(d, `open on ${d}`, () => dev[d].svc.startChatHere(CHAT)); return;
       }
       case 'bare': {
-        const h = (await rowOf(d))?.hostDeviceName;
-        if (!h || h === d || !online(d)) return;
+        const h = await hostOf(d);
+        if (!h || h === d || !online(d) || typeof dev[d].svc.takeOver !== 'function') return;
         const r = await drive(d, `bare take-over on ${d}`, () => dev[d].svc.takeOver(CHAT, { reason: 'chip', knowing: true }));
         trace?.(`    -> ${r instanceof Error ? r.message : 'taken'}`);
         return;
       }
       case 'continue': {
         // (the screens offer it only for a chat on another device, or on none)
-        if ((await rowOf(d))?.hostDeviceName === d) return step({ k: 'open', d: s.d, settle: s.settle });
+        if ((await hostOf(d)) === d) return step({ k: 'open', d: s.d, settle: s.settle });
+        const wasOpen = app[d].open;
         const r = await drive(d, `Continue here on ${d}`, async () => {
           const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT });
           // the window then resumes the chat where the answer says
@@ -243,6 +277,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
           return res;
         });
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
+        told = { what: `Continue here on ${d}`, on: d, ok: !(r instanceof Error) && (r as { ok?: boolean }).ok === true, wasOpen };
         return;
       }
       case 'offline': if (online(d) && live().filter(online).length > 1) { dev[d].carrier.setOnline(false); cut = true; } return;
@@ -276,15 +311,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     app.A = { open: true, replying: false, file: path.join(dir, `${SESSION}.jsonl`), fault: null };
     fs.writeFileSync(app.A.file!, Buffer.alloc(0));
     n = 1; await append('A', [prompt('A', note('A', 'p', 1)), answer('A', note('A', 'r', 1), 'end_turn'), cc.turnDuration()]);
-    await W.until(async () => { for (const d of names) if ((await rowOf(d))?.lines !== 3) return false; return true; }, 'everyone holds the chat', 60_000, 250);
+    await W.until(async () => { for (const d of names) if ((await mainOf(d)) !== '«p1»«r1»') return false; return true; }, 'everyone holds the chat', 60_000, 250);
     await settle();
 
     for (const [i, s] of seq.steps.entries()) {
       trace?.(`${i + 1}. ${describeStep(s)}`);
+      told = null;
       await step(s);
       const quietNow = s.settle && await settle();
       if (!quietNow) await W.quiet();
       await check(quietNow);
+      if (quietNow) honest();
       if (trace) await show();
     }
 
@@ -306,6 +343,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (!(r as { ok?: boolean }).ok) throw new Broken('refused-for-ever', `all online and quiet, but the move from ${host} to ${to} answers ${JSON.stringify(r)}`);
       await settle(); trace?.(`--- moved ${host} to ${to}`); await show();
       if (!app[to].open || app[host].open) throw new Broken('refused-for-ever', `the move to ${to} said ok, but it runs on ${live().filter((d) => app[d].open).join(',') || 'nobody'}`);
+      if (held(to)) throw new Broken('refused-for-ever', `all online and quiet, but ${to}, which runs the chat, still refuses messages`);
       await step({ k: 'say', d: live().indexOf(to), settle: true });
       await settle(); trace?.(`--- said on ${to}`); await show(); await check(true);
     }

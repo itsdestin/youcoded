@@ -1,4 +1,4 @@
-// Random sequences of moves, drop-offs, closes and restarts over 2 to 4 devices (random-moves-sim.ts). A short fixed set of seeds in the normal run; many with
+// Random sequences of moves (some failing part way), drop-offs, closes and restarts over 2 to 4 devices (random-moves-sim.ts). A short fixed set of seeds in the normal run; many with
 //   MESH_SIM_FROM=1000 MESH_SIM_COUNT=500 nice -n 15 npx vitest run tests/mesh/random-moves.test.ts      (from desktop/)
 // MESH_SIM_FOCUS=say,move,offline,online narrows the steps to look hard at one area.
 // A failure prints its seed and the shortest list of steps that still fails. MESH_SIM_SEED=123 replays one and prints what every device shows after each step.
