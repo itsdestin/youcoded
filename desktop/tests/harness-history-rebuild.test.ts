@@ -213,9 +213,9 @@ describe('portable compaction restore', () => {
       transformation: { kind: 'summary', summaryEventUuid: 'sum' } });
     // The valid incoming cut is usable, but no NEW cut may pretend that the
     // synthetic result was persisted. Both potential suffixes fail closed.
-    expect(session.firstEventForCut(0)).toBeNull();
-    expect(session.firstEventForCut(1)).toBeNull();
-    expect(session.firstEventForCut(2)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(0)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(1)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(2)).toBeNull();
     expect(events).toEqual(before);
   });
 
@@ -347,7 +347,7 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
     ]);
     const resumed = new HarnessSession(makeOpts({}), async () => model as any);
     resumed.seedHistory(rebuilt.messages, { eventUuids: persisted.map(e => e.uuid), messageOrigins: rebuilt.origins });
-    expect(resumed.firstEventForCut(3)).toBe(byType('assistant-text')[1]);
+    expect((resumed as any).modelHistory.firstEventForCut(3)).toBe(byType('assistant-text')[1]);
 
     // Sanity: the live history really is the multi-step tool shape we expect.
     expect(live).toEqual([

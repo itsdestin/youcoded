@@ -21,36 +21,26 @@ export function attentionDotColor(state: AttentionState): 'red' | 'amber' | null
   return RED_ATTENTION.has(state) ? 'red' : 'amber';
 }
 
+/** What only the computer knows about a conversation that is not asking anything: still busy, or finished and unseen. */
+function quietColor(summary: SessionSummary | undefined): 'green' | 'blue' | null {
+  return summary?.working || summary?.holding ? 'green' : summary?.ready ? 'blue' : null;
+}
+
 /**
  * One session's dot, drawn from the computer's per-session summary instead of from that session's own events (one-core R5-3).
  *
  * WHY: a phone no longer receives the events of conversations it is not watching, so it cannot derive their dots from a chat it does
  * not hold. The summary carries exactly the inputs the derivation in `useSessionAttention` reads (an ask waiting, the attention state,
  * a turn in flight, any history), and this applies the SAME priority: red (needs a decision) -> amber (may be wrong) -> green
- * (working) -> blue (unseen activity) -> gray. Only blue is not in the summary: it depends on what THIS screen has looked at, so the
- * caller says `unseen`. tests/session-summary-dots.test.tsx drives every state through the real chat reducer and through this and
+ * (working, or still running something in the background) -> blue (a finished reply nobody has seen) -> gray. Blue is the computer's
+ * own answer (`ready`, main/reply-attention.ts), the same on every screen (card #232). tests/session-summary-dots.test.tsx drives every state through the real chat reducer and through this and
  * requires the same colour.
  */
-export function statusFromSummary(summary: SessionSummary, unseen: boolean): SessionStatusColor {
+export function statusFromSummary(summary: SessionSummary): SessionStatusColor {
   if (summary.awaitingCount > 0) return 'red';
   const attention = attentionDotColor(summary.attention as AttentionState);
   if (attention) return attention;
-  if (summary.working) return 'green';
-  if (summary.hasHistory && unseen) return 'blue';
-  return 'gray';
-}
-
-/**
- * A conversation that starts working is no longer "viewed" (so finishing it while the person is elsewhere turns its dot blue). The
- * computer does this from each chat's `isThinking`; a phone does it from the summaries, because it does not hold the chats of
- * conversations it is not watching (one-core R5-3). Returns `prev` itself when nothing changes, so the caller's setState is a no-op.
- */
-export function viewedAfterSummaries(prev: ReadonlySet<string>, summaries: Record<string, SessionSummary>): ReadonlySet<string> {
-  let next: Set<string> | null = null;
-  for (const [id, summary] of Object.entries(summaries)) {
-    if (summary.working && prev.has(id)) { next ??= new Set(prev); next.delete(id); }
-  }
-  return next ?? prev;
+  return quietColor(summary) ?? 'gray';
 }
 
 /**
@@ -77,16 +67,14 @@ export function mergeSummaryStatuses(args: {
   base: Map<string, SessionStatusColor>;
   sessionIds: readonly string[];
   summaries: Record<string, SessionSummary> | null;
-  viewedSessions: ReadonlySet<string>;
-  activeSessionId: string | null;
 }): Map<string, SessionStatusColor> {
-  const { base, sessionIds, summaries, viewedSessions, activeSessionId } = args;
+  const { base, sessionIds, summaries } = args;
   if (!summaries) return base;
   const m = new Map(base);
   for (const id of sessionIds) {
     const summary = summaries[id];
     if (!summary) continue;
-    m.set(id, statusFromSummary(summary, !viewedSessions.has(id) && id !== activeSessionId));
+    m.set(id, statusFromSummary(summary));
   }
   return m;
 }
@@ -97,8 +85,8 @@ export function mergeSummaryStatuses(args: {
  * unit-testable without mounting App (same reason attentionDotColor is pure).
  *
  * Precedence, and why each rung is where it is:
- *   1. A session this window OWNS keeps its local colour, always. Blue depends
- *      on what *you* have looked at, and only this window knows that.
+ *   1. A session this window OWNS keeps its local colour, always: it alone
+ *      receives that conversation's events.
  *   2. attentionSummary — main's merge of every window's own derived colour,
  *      pushed ~100ms after any change. The only feed that can say "green".
  *      Overwrites, because `base` may already hold a staler red/amber for the
@@ -143,9 +131,8 @@ interface SessionMemo {
   activeTurnToolIds: SessionChatState['activeTurnToolIds'];
   attentionState: AttentionState;
   isThinking: boolean;
-  hasTimeline: boolean;
-  /** Not viewed and not active — the only way the arguments reach the colour. */
-  unseen: boolean;
+  /** The computer's word on it (quietColor) — the only way the arguments reach the colour. */
+  quiet: 'green' | 'blue' | null;
   /** Derived by the peer-session branch, whose rules differ (no green/blue). */
   peer: boolean;
   info: SessionAttentionInfo;
@@ -161,21 +148,20 @@ interface SessionMemo {
  * objects when a notification does not touch them (react-renderer.md), so
  * identity on the fields the colour is built from is proof enough.
  */
-function memoHolds(m: SessionMemo | undefined, c: SessionChatState, unseen: boolean, peer: boolean): m is SessionMemo {
+function memoHolds(m: SessionMemo | undefined, c: SessionChatState, quiet: SessionMemo['quiet'], peer: boolean): m is SessionMemo {
   return !!m
     && m.peer === peer
     && m.toolCalls === c.toolCalls
     && m.activeTurnToolIds === c.activeTurnToolIds
     && m.attentionState === c.attentionState
     && m.isThinking === c.isThinking
-    && m.hasTimeline === (c.timeline.length > 0)
-    && m.unseen === unseen;
+    && m.quiet === quiet;
 }
 
-function memoOf(c: SessionChatState, unseen: boolean, peer: boolean, info: SessionAttentionInfo): SessionMemo {
+function memoOf(c: SessionChatState, quiet: SessionMemo['quiet'], peer: boolean, info: SessionAttentionInfo): SessionMemo {
   return {
     toolCalls: c.toolCalls, activeTurnToolIds: c.activeTurnToolIds, attentionState: c.attentionState,
-    isThinking: c.isThinking, hasTimeline: c.timeline.length > 0, unseen, peer, info,
+    isThinking: c.isThinking, quiet, peer, info,
   };
 }
 
@@ -193,8 +179,8 @@ function memoOf(c: SessionChatState, unseen: boolean, peer: boolean, info: Sessi
 // default and the switcher already knows every session.
 export function useSessionAttention(
   sessions: Array<{ id: string }>,
-  viewedSessions: Set<string>,
-  activeSessionId: string | null,
+  /** The computer's per-session summaries (useSessionSummaries); null before the first one. */
+  summaries: Record<string, SessionSummary> | null,
 ): Map<string, SessionAttentionInfo> {
   const store = useChatStore();
   const cacheRef = useRef<Map<string, SessionAttentionInfo>>(new Map());
@@ -203,11 +189,11 @@ export function useSessionAttention(
   const memoRef = useRef(new Map<string, SessionMemo>());
   // Render-phase arg mirror (R8 pattern) so getSnapshot — called by React on
   // subscription ticks AND on ordinary re-renders — always sees current args.
-  const argsRef = useRef({ sessions, viewedSessions, activeSessionId });
-  argsRef.current = { sessions, viewedSessions, activeSessionId };
+  const argsRef = useRef({ sessions, summaries });
+  argsRef.current = { sessions, summaries };
 
   const getSnapshot = useCallback((): Map<string, SessionAttentionInfo> => {
-    const { sessions, viewedSessions, activeSessionId } = argsRef.current;
+    const { sessions, summaries } = argsRef.current;
     const state = store.getState();
     const next = new Map<string, SessionAttentionInfo>();
     const prevMemo = memoRef.current;
@@ -215,13 +201,13 @@ export function useSessionAttention(
 
     for (const s of sessions) {
       const chatState = state.get(s.id);
+      const quiet = quietColor(summaries?.[s.id]);
       if (!chatState) {
-        next.set(s.id, { status: 'gray', attentionState: 'ok', awaitingApproval: false });
+        next.set(s.id, { status: quiet ?? 'gray', attentionState: 'ok', awaitingApproval: false });
         continue;
       }
-      const unseen = !viewedSessions.has(s.id) && s.id !== activeSessionId;
       const memo = prevMemo.get(s.id);
-      if (memoHolds(memo, chatState, unseen, false)) {
+      if (memoHolds(memo, chatState, quiet, false)) {
         next.set(s.id, memo.info);
         nextMemo.set(s.id, memo);
         continue;
@@ -242,17 +228,18 @@ export function useSessionAttention(
       if (!hasAwaiting) hasAwaiting = hasHelperAsk(chatState.toolCalls);
       // Priority: red (permission prompt OR a state that needs a decision) →
       // amber ("something may be wrong, I don't know") → green (working) →
-      // blue (unseen activity) → gray (idle).
+      // blue (a finished reply nobody has seen) → gray (idle).
       const attentionColor = attentionDotColor(chatState.attentionState);
       const status: SessionStatusColor = hasAwaiting ? 'red'
         : attentionColor ?? (
-          (chatState.isThinking || hasRunning) ? 'green'
-          : (chatState.timeline.length > 0 && !viewedSessions.has(s.id) && s.id !== activeSessionId) ? 'blue'
-          : 'gray'
+          // WHY both (card #232): this window sees a turn start and end first; the computer alone knows that a helper still runs or
+          // that nobody has read the answer. Its "working" also covers the moment between the two, so a finished reply goes from
+          // green to blue with no grey in between.
+          (chatState.isThinking || hasRunning) ? 'green' : quiet ?? 'gray'
         );
       const info = { status, attentionState: chatState.attentionState, awaitingApproval: hasAwaiting };
       next.set(s.id, info);
-      nextMemo.set(s.id, memoOf(chatState, unseen, false, info));
+      nextMemo.set(s.id, memoOf(chatState, quiet, false, info));
     }
     // Sessions present in chat state but not in the sessions list — this is
     // now also how a PEER WINDOW's session gets a color: App's statusData
@@ -270,10 +257,10 @@ export function useSessionAttention(
     // idle — only the red/amber "needs attention" states are accurate.
     for (const [sid, chatState] of state) {
       if (next.has(sid)) continue;
-      // `unseen` is not an input here (peer sessions never go blue), so the
-      // memo is stored with a fixed false.
+      // The computer's word is not an input here (a peer's colour comes from its
+      // owner, mergePeerSessionStatuses), so the memo is stored with a fixed null.
       const memo = prevMemo.get(sid);
-      if (memoHolds(memo, chatState, false, true)) {
+      if (memoHolds(memo, chatState, null, true)) {
         next.set(sid, memo.info);
         nextMemo.set(sid, memo);
         continue;
@@ -287,7 +274,7 @@ export function useSessionAttention(
       const status: SessionStatusColor = awaitingApproval ? 'red' : attentionDotColor(chatState.attentionState) ?? 'gray';
       const info = { status, attentionState: chatState.attentionState, awaitingApproval };
       next.set(sid, info);
-      nextMemo.set(sid, memoOf(chatState, false, true, info));
+      nextMemo.set(sid, memoOf(chatState, null, true, info));
     }
     memoRef.current = nextMemo;
 
@@ -309,4 +296,12 @@ export function useSessionAttention(
 
   const subscribe = useCallback((cb: () => void) => store.subscribeAll(cb), [store]);
   return useSyncExternalStore(subscribe, getSnapshot);
+}
+
+/** The previous map when it says the same thing: a push about one conversation must not redraw the header for all of them. */
+export function useStableStatuses(next: Map<string, SessionStatusColor>): Map<string, SessionStatusColor> {
+  const last = useRef(next);
+  const prev = last.current;
+  if (prev !== next && (prev.size !== next.size || [...next].some(([id, color]) => prev.get(id) !== color))) last.current = next;
+  return last.current;
 }

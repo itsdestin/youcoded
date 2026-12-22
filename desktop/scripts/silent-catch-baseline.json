@@ -446,7 +446,6 @@
   },
   "main/harness/harness-session.ts": {
     "describeProviderError": 1,
-    "generateSummary": 2,
     "runStreamOnce": 10,
     "withRetry": 1
   },
@@ -1045,14 +1044,11 @@
     "pushDrive": 1,
     "pushiCloud": 2,
     "push": 1,
-    "runHealthCheck": 2,
+    "runHealthCheck": 1,
     "writeBackupMeta": 1
   },
   "main/sync-setup-handlers.ts": {
     "checkSyncPrereqs": 1
-  },
-  "main/sync-spaces/daily-backup.ts": {
-    "runIfDue": 2
   },
   "main/sync-spaces/device-registry.ts": {
     "readDevices": 1

@@ -64,6 +64,15 @@ function subscribe(cb: () => void): () => void {
 }
 
 const subscribeNever = () => () => {};
+
+/** Text made from the shared clock, e.g. "10m". The caller re-renders only when the TEXT changes, not once a second. */
+export function useClockText(active: boolean, textAt: (now: number) => string): string {
+  const onScreen = useOnScreen();
+  const counting = active && onScreen;
+  if (counting && timerId === null && !document.hidden) now = Date.now();
+  const read = () => textAt(now);
+  return useSyncExternalStore(counting ? subscribe : subscribeNever, read, read);
+}
 const getNow = () => now;
 
 /**

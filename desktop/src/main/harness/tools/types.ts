@@ -107,7 +107,7 @@ export interface ToolServices {
   images?: ImagePreparerLike;
   /** The Browser (assistant-browser/): runs a Browser tool in the worker for
    *  this conversation. Present only on desktop; its presence is what attaches
-   *  the Browser tools (harness-session.ts syncBrowserTools). */
+   *  the Browser tools (session-tools.ts build()). */
   browser?: {
     callTool(sessionId: string, tool: string, args: unknown, opts: { signal?: AbortSignal; vision: boolean }): Promise<{ text: string; isError?: boolean; imagePath?: string }>;
   };
@@ -117,7 +117,7 @@ export interface ToolServices {
    *  can only reach them through these injected callbacks — same pattern as
    *  `search` above. Absent on a session where the Task tool cannot possibly
    *  be attached (e.g. a specialist child); present whenever profile.canDelegate
-   *  gates the tool on (harness-session.ts's syncTaskTool). */
+   *  gates the tool on (session-tools.ts's syncTaskTool). */
   specialists?: {
     /** Task 1 — reserve one of this parent's concurrent-specialist
      *  slots (the parent's resolved CapabilityProfile.maxConcurrentSpecialists

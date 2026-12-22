@@ -17,13 +17,13 @@ describe('HarnessSession.fitForWindow', () => {
 
   it('a chat well inside the new window fits', () => {
     const s = makeSession({ contextLength: 200_000 });
-    (s as any).history = long(2);
+    (s as any).modelHistory.messages = long(2);
     expect(s.fitForWindow(128_000)).toBe('fits');
   });
 
   it('a chat past the new window\'s trigger needs a summary first', () => {
     const s = makeSession({ contextLength: 200_000 });
-    (s as any).history = long(40);   // ~40k tokens
+    (s as any).modelHistory.messages = long(40);   // ~40k tokens
     expect(s.fitForWindow(32_768)).toBe('needs-summary');
   });
 
@@ -34,7 +34,7 @@ describe('HarnessSession.fitForWindow', () => {
 
   it('an unknown window never blocks (it would otherwise be guessed as 32k)', () => {
     const s = makeSession({ contextLength: 200_000 });
-    (s as any).history = long(40);
+    (s as any).modelHistory.messages = long(40);
     expect(s.fitForWindow(null)).toBe('fits');
   });
 

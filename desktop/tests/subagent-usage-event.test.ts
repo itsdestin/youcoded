@@ -24,6 +24,20 @@ import { resolveSpecialist } from '../src/main/harness/specialists/registry';
 import * as logger from '../src/main/logger';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 
+// Lets one test act the instant a helper's run resolves, before its spend is priced.
+const afterRun = vi.hoisted(() => ({ hook: null as null | ((childId: string) => void) }));
+vi.mock('../src/main/harness/specialists/child-run', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/main/harness/specialists/child-run')>();
+  return {
+    ...real,
+    runSpecialistTurns: async (...args: Parameters<typeof real.runSpecialistTurns>) => {
+      const result = await real.runSpecialistTurns(...args);
+      afterRun.hook?.(args[1]);
+      return result;
+    },
+  };
+});
+
 const SID = 'p1';
 const start = (): ChatState => chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: SID });
 
@@ -206,7 +220,7 @@ describe('subagent-usage — the producer half', () => {
   ];
 
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-subusage-')); });
-  afterEach(async () => { await host?.destroyAll(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
+  afterEach(async () => { afterRun.hook = null; await host?.destroyAll(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
 
   async function runOne(childModelId: string, providerType: string | null = null) {
     boot(RUN, providerType);
@@ -483,17 +497,14 @@ describe('subagent-usage — the producer half', () => {
     const logSpy = vi.spyOn(logger, 'log');
     boot(RUN);
     await host.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
-    // The post-return hook the comment above describes: wrap runSpecialist so
+    // The post-return hook the comment above describes: wrap the run so
     // the child's live entry disappears the instant the run RESOLVES — after
     // throwIfEnded's last check, before the spend is priced. That is the exact
     // window destroy() opens by tearing children down ahead of the parent.
-    const runSpecialist = (host as any).delegations.runSpecialist.bind((host as any).delegations);
     let childId = '';
-    (host as any).delegations.runSpecialist = async (cid: string, prompt: string) => {
-      const result = await runSpecialist(cid, prompt);
+    afterRun.hook = (cid) => {
       childId = cid;
       (host as any).live.delete(cid);   // the child goes; the parent stays live
-      return result;
     };
     const seen: any[] = [];
     host.on('transcript-event', (e) => seen.push(e));
@@ -535,14 +546,11 @@ describe('subagent-usage — the producer half', () => {
     // The same post-return hook the test above uses, dropping BOTH entries: the
     // window opens after throwIfEnded's last check and before the spend is
     // priced, which is the only place this arm can be observed.
-    const runSpecialist = (host as any).delegations.runSpecialist.bind((host as any).delegations);
     let childId = '';
-    (host as any).delegations.runSpecialist = async (cid: string, prompt: string) => {
-      const result = await runSpecialist(cid, prompt);
+    afterRun.hook = (cid) => {
       childId = cid;
       (host as any).live.delete(cid);        // the child goes...
       (host as any).live.delete('root-1');   // ...and so does the parent
-      return result;
     };
     const seen: any[] = [];
     host.on('transcript-event', (e) => seen.push(e));

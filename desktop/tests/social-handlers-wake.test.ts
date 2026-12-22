@@ -35,7 +35,7 @@ vi.mock('../src/main/presence-socket', async (orig) => ({
   createPresenceSocket: () => h.sock,
 }));
 
-import { startSocial, destroySocialHandlers, getSocialOps } from '../src/main/social-handlers';
+import { startSocial, destroySocialHandlers, getSocialOps, setAppInputListener } from '../src/main/social-handlers';
 
 const MIN = 60_000;
 
@@ -72,5 +72,19 @@ describe('presence suspend latch — social-handlers wiring', () => {
     (h.wc as EventEmitter).emit('input-event', {}, { type: 'mouseDown' });
     vi.advanceTimersByTime(15_000);
     expect(h.sock.setSuspended).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('somebody using a window', () => {
+  afterEach(() => { setAppInputListener(null); destroySocialHandlers(); });
+
+  it('is heard from launch, signed in to friends or not, and a resting mouse is not somebody', () => {
+    const heard = vi.fn();
+    startSocial({ getToken: () => null } as never); // nobody signed in, presence never connected
+    setAppInputListener(heard);
+    (h.wc as EventEmitter).emit('input-event', {}, { type: 'mouseMove' });
+    expect(heard).not.toHaveBeenCalled();
+    (h.wc as EventEmitter).emit('input-event', {}, { type: 'keyDown' });
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 });

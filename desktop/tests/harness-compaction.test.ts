@@ -125,7 +125,7 @@ describe('driver compaction', () => {
     if (mode === 'exact') session.seedHistory(history, {
       eventUuids: ['old', 'ack', 'recent'], messageOrigins: [['old'], ['ack'], ['recent']], restoreMode: 'exact',
     });
-    else (session as any).history = history;
+    else (session as any).modelHistory.rewrite(history);
     await session.send('continue');
     expect(prompts).toHaveLength(1);
     expect(JSON.stringify(prompts[0])).toContain('x'.repeat(24_000));
@@ -227,7 +227,7 @@ describe('driver compaction', () => {
     ] as any;
     (session as any).abort = new AbortController();
     try {
-      await (session as any).generateSummary(model, span, {});
+      await (session as any).summary.generate(model, span, {});
       expect(calls).toHaveLength(1);
       const plan = planContextBudget({ contextLength: 8192,
         fixedCost: requestFixedTokens((session as any).systemText, {}),
@@ -253,7 +253,7 @@ describe('driver compaction', () => {
       // Force the consumer (not SDK setup) to throw during a text chunk.
       // This pinpoints the finally path after the watchdog has been armed.
       let watchdog: (() => void) | null = null;
-      Object.defineProperty(session, 'rearmSummaryWatchdog', {
+      Object.defineProperty((session as any).summary, 'rearmWatchdog', {
         configurable: true,
         set(fn: (() => void) | null) { watchdog = fn ? () => { throw new Error('stream consumer broke'); } : null; },
         get() { return watchdog; },
@@ -261,18 +261,18 @@ describe('driver compaction', () => {
       const span = [{ role: 'user', content: 'goal' }] as any;
       const first = new AbortController();
       (session as any).abort = first;
-      const failed = (session as any).generateSummary(model, span, {});
+      const failed = (session as any).summary.generate(model, span, {});
       const rejection = expect(failed).rejects.toThrow();
       await vi.advanceTimersByTimeAsync(0);
       await rejection;
       expect(vi.getTimerCount()).toBe(0);
-      expect((session as any).rearmSummaryWatchdog).toBeNull();
-      delete (session as any).rearmSummaryWatchdog;
+      expect((session as any).summary.rearmWatchdog).toBeNull();
+      delete (session as any).summary.rearmWatchdog;
       const next = new AbortController();
       (session as any).abort = next;
       await vi.advanceTimersByTimeAsync(5 * 60_000 + 1);
       expect(next.signal.aborted).toBe(false);
-      const succeeded = expect((session as any).generateSummary(model, span, {})).resolves.toMatchObject({ text: 'summary' });
+      const succeeded = expect((session as any).summary.generate(model, span, {})).resolves.toMatchObject({ text: 'summary' });
       await vi.advanceTimersByTimeAsync(0);
       await succeeded;
       expect(next.signal.aborted).toBe(false);
@@ -544,8 +544,7 @@ describe('shown-image cache reset on summary', () => {
 describe('retainedTurnStart — where the chat stops dimming', () => {
   function withHistory(history: any[], origins: Array<string[] | null>) {
     const session = makeSession({ contextLength: 4096, model: scriptModel([{ text: SHORT_FAKE_SUMMARY }]) });
-    (session as any).history = history;
-    (session as any).historyOrigins = origins;
+    (session as any).modelHistory.load(history, origins);
     return session;
   }
   const user = (content: string) => ({ role: 'user', content });
@@ -553,29 +552,29 @@ describe('retainedTurnStart — where the chat stops dimming', () => {
 
   it('a tail that starts at a user message names that message', () => {
     const s = withHistory([user('A'), assistant('a'), user('B'), assistant('b')], [['uA'], ['aa'], ['uB'], ['ab']]);
-    expect(s.retainedTurnStart(2)).toBe('uB');
+    expect((s as any).modelHistory.retainedTurnStart(2)).toBe('uB');
   });
 
   it('a tail that starts inside a turn names the turn opener (keeps the whole turn bright)', () => {
     const s = withHistory([user('A'), assistant('a1'), assistant('a2')], [['uA'], ['a1'], ['a2']]);
-    expect(s.retainedTurnStart(2)).toBe('uA');
+    expect((s as any).modelHistory.retainedTurnStart(2)).toBe('uA');
   });
 
   it('looks past an event-less injected rule to the real opener', () => {
     const s = withHistory([user('A'), markAppGenerated(user('<project-rule/>') as any), assistant('a')],
       [['uA'], null, ['aa']]);
-    expect(s.retainedTurnStart(2)).toBe('uA');
+    expect((s as any).modelHistory.retainedTurnStart(2)).toBe('uA');
   });
 
   it('stops at a previous summary: unknown, not a guess', () => {
     const s = withHistory([markAppGenerated(user('[Earlier conversation summary]\nold') as any), assistant('a1'), assistant('a2')],
       [['sum'], ['a1'], ['a2']]);
-    expect(s.retainedTurnStart(2)).toBeNull();
+    expect((s as any).modelHistory.retainedTurnStart(2)).toBeNull();
   });
 
   it('a misaligned origin map yields null', () => {
     const s = withHistory([user('A'), assistant('a')], [['uA']]);
-    expect(s.retainedTurnStart(1)).toBeNull();
+    expect((s as any).modelHistory.retainedTurnStart(1)).toBeNull();
   });
 });
 

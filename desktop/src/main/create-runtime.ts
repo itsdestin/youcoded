@@ -67,6 +67,8 @@ import { SessionRecords } from './session-record';
 import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
+import { ReplyAttention, type ScreenDoor } from './reply-attention';
+import { createDebouncedJsonWriter } from './debounced-json-writer';
 import { AgyManager } from './agy/manager';
 import { AgySkillsSync } from './agy/skills-sync';
 import { AgyUsageReader } from './agy/usage';
@@ -114,11 +116,20 @@ export type RemoteNativeRuntime = Pick<NativeRuntime,
   // WHY records and fills (one-core R5-2): the phone door fills a screen from the record (session:open) and holds a
   // screen's pushes while it is being filled, the same as the computer's door.
   | 'records' | 'fills'
+  // WHY replyAttention (card #232): a phone reports what it shows through the same door a window does.
+  | 'replyAttention'
   // WHY imagePreparer: native:send runs for both doors, and a phone's picture attachment needs the
   // same shrink-before-send as the computer's.
   | 'imagePreparer'>;
 
 type TitleAppliedListener = (desktopId: string, title: string) => void;
+
+/** The parts of "is anybody looking?" only the window layer knows. */
+interface ReplyScreens {
+  showing(door: ScreenDoor, id: number): boolean;
+  buddySession(): string | null;
+  chime(): void;
+}
 
 export interface NativeRuntime {
   nativeHome: NativeHome;
@@ -157,6 +168,10 @@ export interface NativeRuntime {
   sessionState: SessionState;
   /** The computer's record of each session: epoch, numbered event ring, open asks, live facts (session-record.ts). */
   records: SessionRecords;
+  /** Which finished replies nobody has seen yet, and when to chime (reply-attention.ts). */
+  replyAttention: ReplyAttention;
+  /** What it must ask the window layer. Quiet answers until ipc-handlers.ts / main.ts fill them in. */
+  replyScreens: ReplyScreens;
   /** Pushes held for a screen that is being filled with a session (audience-fill.ts). */
   fills: AudienceFills;
   /** A door subscribes to hear an automatic title land (window push + phone push). */
@@ -706,6 +721,26 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // that owns them (never copied); every other fact is folded from the events publish carries.
   const records = new SessionRecords();
   const fills = new AudienceFills();
+  // WHY in this app's own data folder and not ~/.claude (card #232): a development copy and the installed app run side by side with
+  // the same ~/.claude, and one would erase the other's unread marks.
+  const unseenFile = path.join(userDataDir, 'unseen-replies.json');
+  const unseenWriter = createDebouncedJsonWriter({ file: unseenFile, getValue: () => replyAttention.snapshot(), delayMs: 250 });
+  const replyScreens: ReplyScreens = { showing: () => false, buddySession: () => null, chime: () => {} };
+  const replyAttention: ReplyAttention = new ReplyAttention({
+    conversationOf: (sessionId) => sessionState.sessionIdMap.get(sessionId) ?? sessionId,
+    reevaluate: (sessionId) => records.reevaluate(sessionId),
+    sessionIds: () => records.sessionIds(),
+    screenShowing: (door, id) => replyScreens.showing(door, id),
+    buddySession: () => replyScreens.buddySession(),
+    chime: () => replyScreens.chime(),
+    load: async () => {
+      const saved = JSON.parse(await fs.promises.readFile(unseenFile, 'utf8')) as { unseen?: Record<string, number> } | null;
+      return saved?.unseen && typeof saved.unseen === 'object' ? saved.unseen : {};
+    },
+    // Nothing is written until the saved file has been read, or an early reply would replace everything in it.
+    save: () => { if (replyAttention.snapshot()) unseenWriter.schedule(); },
+  });
+  records.setReplyJudge(replyAttention);
   // WHY isNative, not isNativeSessionId (hitch audit 2026-11-27): this source is read on EVERY event of EVERY
   // session (note → summaryKeyOf) and for every session on each summary tick. isNativeSessionId falls back to a
   // synchronous scan of the whole native sessions folder for any id that is not live — i.e. every Claude Code
@@ -749,7 +784,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
     searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
     sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
-    stampProviderTypes, sessionState, records, fills,
+    stampProviderTypes, sessionState, records, fills, replyAttention, replyScreens,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
       openRouterSignIn.dispose();
@@ -765,9 +800,12 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       // Awaited by the caller: never leave an orphaned llama-server on quit.
       const engineStopped = engineManager.stopAll().catch(() => {});
       sessionState.dispose();
+      replyAttention.stop();
+      records.setReplyJudge(null); // closing the app is not a reply finishing
+      const unseenSaved = unseenWriter.flush();
       records.clear();
       fills.clear();
-      return Promise.all([nativeStopped, agyStopped, engineStopped]).then(() => {});
+      return Promise.all([nativeStopped, agyStopped, engineStopped, unseenSaved]).then(() => {});
     },
   };
 }

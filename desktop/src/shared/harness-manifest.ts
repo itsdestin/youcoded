@@ -22,7 +22,7 @@ export interface HarnessManifest {
   defaultBinding?: ModelBinding;
   /** Per-preset skill allowlist. `undefined` = every installed skill is offered;
    *  an array restricts the Skill tool's catalog to those ids. Consumed by
-   *  harness-session.buildAiTools (M3 item 1). Declared since Phase 2 with no
+   *  SessionTools.build() (M3 item 1). Declared since Phase 2 with no
    *  consumer until then. */
   skills?: string[];
   /** RESERVED — still no consumer. The MCP pass (M3 item 4, its own plan) lands
@@ -57,14 +57,14 @@ export const NATIVE_TOOL_NAMES = [
  *  see the tool on its schema, same reasoning as Skill above.
  *
  *  `ModelSearch` (Task 14) rides the identical gate as `Task` and only ever
- *  exists alongside it (harness-session.ts's syncTaskTool attaches/detaches
+ *  exists alongside it (session-tools.ts's syncTaskTool attaches/detaches
  *  both together) — it exists to name a specific model for a Task
  *  delegation, so a session that cannot delegate has nothing for it to do. */
 export const CONDITIONAL_TOOL_NAMES = [
   'Skill', 'Task', 'ModelSearch',
   // The Browser (2026-10-13): attached only when the desktop host injects the
   // browser service, for root sessions, on profiles that aren't a small
-  // model's simplified presentation (harness-session.ts syncBrowserTools).
+  // model's simplified presentation (session-tools.ts build()).
   'BrowserNavigate', 'BrowserHistory', 'BrowserZoom', 'BrowserSnapshot', 'BrowserAct', 'BrowserScreenshot', 'BrowserTabs', 'BrowserWait', 'BrowserAskUser',
 ] as const;
 

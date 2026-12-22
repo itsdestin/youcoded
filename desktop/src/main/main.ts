@@ -69,7 +69,7 @@ import { relaunchApp } from './linux-relaunch';
 import { createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
 import { isAppPageUrl } from './app-navigation';
-import { FirstRunManager, markSetupCompleted, setupIsUsable, type FirstRunNativeDeps } from './first-run';
+import { FirstRunManager, healBackupConfig, markSetupCompleted, setupIsUsable, type FirstRunNativeDeps } from './first-run';
 import { bindFirstRunManager } from './ipc/first-run';
 // Sign in with ChatGPT (backend design 2026-09-05 §1): the account object is
 // built HERE, inside createWindow, and handed to the IPC layer and both
@@ -566,20 +566,17 @@ function recomputeAndBroadcastAttention(): void {
   }
   // Dock/peek activity signal: attention pops a peeking buddy out.
   buddyManagerRef?.setAttentionNeeded(anyNeedsAttention);
-  // A reply that finishes while the buddy chat is showing it was seen as it arrived.
-  tellOwnerSeenInBuddy(summary);
+  tellOwnerSeenInBuddy();
 }
 
 /**
- * The buddy chat is open on a session whose dot is blue: tell the window that owns it the reply has been seen, so it
- * clears the blue the way switching to the session there does. WHY here: the owner window derives the colour every
- * screen shows (it alone knows what it has looked at), and nothing told it about the buddy (Destin, 2026-10-30:
- * "clicking into a session never clears blue status dots in the buddy"). Only on blue, so this costs a lookup per
- * summary and sends nothing once the dot is clear.
+ * The buddy chat is open on a session: tell the window that owns it, so a failure's red dot clears there the way opening the chat
+ * clears it (Destin, 2026-10-30: "clicking into a session never clears blue status dots in the buddy"). Blue is not this message's
+ * business any more: reply-attention.ts asks which conversation the buddy shows and clears it for every screen (card #232).
  */
-function tellOwnerSeenInBuddy(summary: AttentionSummary): void {
+function tellOwnerSeenInBuddy(): void {
   const sid = buddyManagerRef?.watchedSession();
-  if (!sid || summary.perSession[sid]?.status !== 'blue') return;
+  if (!sid) return;
   for (const [wcId, byWin] of attentionReports) {
     if (!byWin.has(sid)) continue;
     const wc = webContents.fromId(wcId);
@@ -1138,7 +1135,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
             // brand-new machine — re-running the Node/Git/Claude installers and,
             // with the Skip link gone, stranding them on a "Try again" screen.
             // With the flag set, the next launch comes back through THIS check.
-            markSetupCompleted();
+            await markSetupCompleted();
             lateFirstRunManager = new FirstRunManager();
             lateFirstRunManager.forceStep('AUTHENTICATE');
             wireSetupDownloadHandoff(() => lateFirstRunManager, ipcWiring.firstRunDeps);
@@ -1427,6 +1424,7 @@ void app.whenReady().then(async () => {
   let firstRunManager: FirstRunManager | undefined;
   let isFirstRun = false;
   try {
+    await healBackupConfig(); // a damaged settings file with a saved copy must not read as a fresh install
     isFirstRun = FirstRunManager.isFirstRun();
     if (isFirstRun) firstRunManager = new FirstRunManager();
   } catch (e) {
@@ -1762,7 +1760,7 @@ void app.whenReady().then(async () => {
         },
         registry: windowRegistry,
         mainWindow: () => mainWindow,
-        onWatchedSessionChanged: () => tellOwnerSeenInBuddy(buildAttentionSummary()),
+        onWatchedSessionChanged: () => { tellOwnerSeenInBuddy(); nativeRuntime?.replyAttention.buddyChanged(); },
         // Status pushes go to every window (main app Settings panels + buddy
         // surfaces) so the "Hidden until restart" row state renders live.
         onStatusChanged: (status) => {
@@ -1794,6 +1792,7 @@ void app.whenReady().then(async () => {
       });
   // Publish to module scope so createAppWindow's 'closed' handler can see it.
   buddyManagerRef = buddyManager;
+  if (nativeRuntime) nativeRuntime.replyScreens.buddySession = () => buddyManager.watchedSession();
 
   // If the helper stops being live while the buddy is up — the user switches the
   // KWin script off in KDE's System Settings, or KWin is briefly unreachable —

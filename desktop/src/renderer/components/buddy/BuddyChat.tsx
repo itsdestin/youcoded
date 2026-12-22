@@ -12,6 +12,8 @@ import { AgyNoticeDeclined, createWithAgyNotice, type StartAnswer } from '../../
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { BuddyWelcome } from './BuddyWelcome';
 import { useBuddyFeed } from './useBuddyFeed';
+import { useMessageTimes, useSessionSummaries } from '../../hooks/useSessionSummaries';
+import { usePresenceReport } from '../../hooks/usePresenceReport';
 import { useStaleSends } from '../../hooks/useStaleSends';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
 import { useBlockedSend } from '../../hooks/useBlockedSend';
@@ -34,7 +36,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   // 'summary' — one row for a reply's steps and files — was chosen (buddy-rebuild-review2#D-1, review4#A-2).
   const compactSurface = useMemo<CompactSurface>(() => ({ tools }), [tools]);
   const [viewedSession, setViewedSession] = useState<string | null>(null);
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [listed, setSessions] = useState<SessionInfo[]>([]);
+  // The idle pill's times come from the computer's summaries, as in the main window.
+  const sessions = useMessageTimes(listed, useSessionSummaries());
+  // Typing or scrolling here means somebody is at the computer. WHY no conversation: main already knows which one the buddy shows and
+  // whether it is open (card #232).
+  usePresenceReport(null);
   // WHY: an empty list before the first load and an empty list after the last session closed look the same, so
   // track whether the directory has answered at least once.
   const [directoryLoaded, setDirectoryLoaded] = useState(false);
