@@ -10,6 +10,11 @@ function setRootVar(name: string, value: string): void {
   style.setProperty(name, value);
 }
 
+// Inside a `hidden` column (Marketplace, Library) every rect reads 0. Writing that restyled the whole
+// page twice per visit, so the last real value stays. A zero-size node that is laid out (terminal
+// view) still has a client rect and still publishes 0px.
+const isLaidOut = (node: Element): boolean => node.getClientRects().length > 0;
+
 export function useChromeMeasurements(
   headerRef: RefObject<HTMLDivElement | null>,
   bottomBarRef: RefObject<HTMLDivElement | null>,
@@ -28,7 +33,7 @@ export function useChromeMeasurements(
     bottomOwner.current = null;
     if (!bottom) return;
     const update = () => {
-      if (bottomOwner.current?.node !== bottom) return;
+      if (bottomOwner.current?.node !== bottom || !isLaidOut(bottom)) return;
       setRootVar('--bottom-chrome-height', `${Math.ceil(bottom.getBoundingClientRect().height)}px`);
     };
     const observer = new ResizeObserver(update);
@@ -48,7 +53,7 @@ export function useChromeMeasurements(
     topOwner.current = null;
     if (!headerBar) return;
     const update = () => {
-      if (topOwner.current?.node !== headerBar) return;
+      if (topOwner.current?.node !== headerBar || !isLaidOut(headerBar)) return;
       const rect = headerBar.getBoundingClientRect();
       setRootVar('--top-chrome-height', `${Math.ceil(rect.height)}px`);
       setRootVar('--top-chrome-bottom', `${Math.ceil(rect.bottom)}px`);
@@ -64,7 +69,7 @@ export function useChromeMeasurements(
     // watches.
     const observer = new MutationObserver(() => {
       const owner = topOwner.current;
-      if (!owner?.node.isConnected) return;
+      if (!owner?.node.isConnected || !isLaidOut(owner.node)) return;
       const rect = owner.node.getBoundingClientRect();
       setRootVar('--top-chrome-height', `${Math.ceil(rect.height)}px`);
       setRootVar('--top-chrome-bottom', `${Math.ceil(rect.bottom)}px`);
