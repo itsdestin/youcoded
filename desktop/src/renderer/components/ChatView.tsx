@@ -25,7 +25,7 @@ import { useObservedRef } from '../hooks/use-observed-ref';
 import { useReturnWarm } from '../hooks/use-return-warm';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import { planFirstDraw, timelineEntryKey } from '../state/first-draw-plan';
-import { markNotifySeen, setLatestNotify, useNotifyOnScreen, useNotifySeen } from '../state/notify-seen';
+import { markNotifySeen, setChatShown, setLatestNotify, useNotifyOnScreen, useNotifySeen } from '../state/notify-seen';
 import { messageTimeMarks } from '../state/message-time-marks';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { prefersTouchInput } from '../utils/touch-input';
@@ -759,6 +759,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     setLatestNotify(sessionId, notifyId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once, at the moment it arrives
   }, [sessionId, notifyId]);
+  useEffect(() => { setChatShown(sessionId, visible); return () => setChatShown(sessionId, false); }, [sessionId, visible]);
   useEffect(() => { watchedRef.current = visible && state.timeline.length > 0; });
   // Render-phase mirror so the click handler stays one stable function.
   const notifyJumpRef = useRef({ notifyId, presentation, toolGroups: state.toolGroups, revealAndPin: folding.revealAndPin });

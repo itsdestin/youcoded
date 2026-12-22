@@ -3795,6 +3795,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     'wb-4': light({ mayNeedYou: true }),
     'wb-5': light({ ready: true, note: 'Tests passing' }),
   };
+  // The practice chats with a notification in them (`?seed=bubbles-notify…`, seed-chat.ts): still unseen, so the reply is outlined.
+  const seedName = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('seed');
+  if (seedName?.startsWith('bubbles-notify')) PRACTICE_LIGHTS['wb-2'] = light({ newNotify: seedName.endsWith('-jump') ? 'n2' : 'n1' });
   const summarySubs = new Set<() => void>();
   const on: Ns<'on'> & {
     sessionMetaChanged: (fn: (id: string, meta: any) => void) => () => void;

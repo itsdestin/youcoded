@@ -542,6 +542,28 @@ describe('the assistant notifies', () => {
     expect(r.records.summary('a')!.alerts).toBe(1);
   });
 
+  it('the reply keeps its outline until it is seen on any screen, through the end of the work and a restart', async () => {
+    const r = await ready();
+    const id = (label: string) => `n${JSON.stringify({ label })}`;
+    r.start('a'); notify(r, 'a', { label: 'Draft ready' });
+    expect(r.records.summary('a')!.newNotify).toBe(id('Draft ready'));
+    tool(r, 'a'); r.end('a');
+    expect(r.records.summary('a')).toMatchObject({ ready: true, newNotify: id('Draft ready') });
+    const again = await ready({ saved: JSON.parse(JSON.stringify(r.replies.snapshot()!.unseen)) });
+    again.records.begin('a');
+    expect(again.records.summary('a')).toMatchObject({ ready: true, newNotify: id('Draft ready') });
+    r.replies.report('remote', -1, { sessionId: 'a', front: true, input: true }); // read on the phone
+    expect(r.records.summary('a')!.newNotify).toBeUndefined();
+  });
+
+  it('a question keeps its outline until it is answered, as its red light does', async () => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { label: 'Pick a day', needs_answer: true }); r.end('a'); r.watch('a');
+    expect(r.records.summary('a')!.newNotify).toBeDefined();
+    r.start('a');
+    expect(r.records.summary('a')!.newNotify).toBeUndefined();
+  });
+
   it('its words survive a restart', async () => {
     const first = await ready();
     first.start('a'); notify(first, 'a', { label: 'Draft ready' });

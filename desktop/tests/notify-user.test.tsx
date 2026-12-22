@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { render, fireEvent, act } from '@testing-library/react';
 import { NotifyCard, useNotifyShell } from '../src/renderer/components/NotifyCard';
 import { StatusPill } from '../src/renderer/components/SessionStrip';
-import { resetNotifyStoresForTest, setLatestNotify } from '../src/renderer/state/notify-seen';
+import { noteInputHere, resetNotifyStoresForTest, setChatShown, setLatestNotify, takeNewNotifies } from '../src/renderer/state/notify-seen';
 import { notifyFieldsOf, isNotifyUserToolName, NOTIFY_INSTRUCTION } from '../src/shared/notify-user';
 import { syncNotifyTool, NotifyUserTool } from '../src/main/harness/tools/notify-user';
 import { resolveProfile } from '../src/main/harness/capability-profile';
@@ -23,7 +23,7 @@ function Reply({ tool }: { tool: any }) {
 const call = (input: Record<string, unknown>): ToolCallState => ({ toolUseId: 'n1', toolName: 'NotifyUser', input, status: 'complete' }) as ToolCallState;
 const show = (input: Record<string, unknown>) => {
   const tool = call(input);
-  act(() => setLatestNotify('s', 'n1'));
+  act(() => { setLatestNotify('s', 'n1'); takeNewNotifies({ s: { newNotify: 'n1' } }); });
   return render(<Reply tool={tool} />).container.querySelector('.reply')!;
 };
 
@@ -83,6 +83,30 @@ describe('in the chat', () => {
     expect(reply.getAttribute('data-notify')).toBe('seen');
     resetNotifyStoresForTest();
     expect(show({ label: 'x', needs_answer: true }).getAttribute('data-tone')).toBe('red');
+  });
+  const seenSomewhere = () => act(() => takeNewNotifies({ s: {} }));
+  it('loses its outline when it was seen on another screen', () => {
+    const reply = show({ label: 'Draft ready' });
+    seenSomewhere();
+    expect(reply.getAttribute('data-notify')).toBe('seen');
+  });
+  it('loses it on a screen left open on that chat with nobody at it', () => {
+    setChatShown('s', true);
+    const reply = show({ label: 'Draft ready' });
+    seenSomewhere();
+    expect(reply.getAttribute('data-notify')).toBe('seen');
+  });
+  it('keeps it on the screen where the person just opened the chat, until they tap it', () => {
+    setChatShown('s', true); noteInputHere();
+    const reply = show({ label: 'Draft ready' });
+    seenSomewhere(); seenSomewhere();
+    expect(reply.getAttribute('data-notify')).toBe('new');
+    fireEvent.click(reply);
+    expect(reply.getAttribute('data-notify')).toBe('seen');
+  });
+  it('has none on a screen that never heard it was new', () => {
+    act(() => { setLatestNotify('s', 'n1'); seenSomewhere(); });
+    expect(render(<Reply tool={call({ label: 'Draft ready' })} />).container.querySelector('.reply')!.getAttribute('data-notify')).toBe('seen');
   });
   it('is the latest until the person speaks; a helper\'s call never is', () => {
     let state: ChatState = new Map();

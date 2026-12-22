@@ -59,7 +59,7 @@ if (typeof (globalThis as any).IntersectionObserver === 'undefined') {
 }
 
 import ChatView from '../src/renderer/components/ChatView';
-import { resetNotifyStoresForTest } from '../src/renderer/state/notify-seen';
+import { resetNotifyStoresForTest, takeNewNotifies } from '../src/renderer/state/notify-seen';
 import { ContentFindBar } from '../src/renderer/components/ContentFindBar';
 
 // The chat's Ctrl+F find bar gets its own ROW above the messages, like a
@@ -338,7 +338,7 @@ describe('a notification that arrives in the chat', () => {
     // WHY a storage of its own: "seen" is remembered there, and whether the test page has one at all depends on the Node version.
     const kept = new Map<string, string>();
     vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } });
-    resetNotifyStoresForTest(); focused = true; vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
+    resetNotifyStoresForTest(); takeNewNotifies({ s1: { newNotify: 'n1' } }); focused = true; vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
   });
   afterEach(() => { mocks.state = quiet; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
   // "Jump to notification" is offered only for one that is new to the person.

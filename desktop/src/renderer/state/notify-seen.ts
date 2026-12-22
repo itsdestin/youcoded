@@ -1,9 +1,13 @@
 // Two tiny per-screen stores for the in-chat notification card (NotifyCard):
 //
-//   - SEEN: which notifications the person has clicked. A card glows until then.
-//     Remembered in localStorage so a reload does not relight every old card; it
-//     is per screen by design (a phone and the computer each track their own
-//     clicks) and losing it only means an old card glows again.
+//   - NEW: which notifications glow here. The computer says which one nobody has
+//     seen (`newNotify` in session:summary, the same answer as the light in the
+//     list), so seen on any screen is seen on all (Destin, 2026-12-21, deck D-3
+//     `device`: "it should work like the lights in the list"). The one difference:
+//     the screen you are looking at keeps the outline until you rest on, tap or
+//     answer it, or opening the chat would remove it before you found it.
+//   - SEEN: which ones were clicked here, remembered in localStorage so a reload
+//     does not relight a question that still waits for its answer.
 //   - ON SCREEN: which cards are currently visible in their chat. ChatView reads
 //     it to decide whether "Jump to notification" is needed.
 //
@@ -34,6 +38,38 @@ function seenSet(): Set<string> {
   return seen;
 }
 
+const glowing = new Set<string>();
+/** Each session's `newNotify` in the last summary: only its going away is news. */
+let said = new Map<string, string>();
+/** The chats drawn in front on this screen (ChatView). */
+const shown = new Set<string>();
+let inputAt = -Infinity;
+/** As long as the computer counts somebody as reading (main/reply-attention.ts IDLE_AFTER_MS). */
+const READING_MS = 180_000;
+
+/** The person used this screen (usePresenceReport). */
+export function noteInputHere(): void { inputAt = Date.now(); }
+export function setChatShown(sessionId: string, on: boolean): void { if (on) shown.add(sessionId); else shown.delete(sessionId); }
+
+/** Was it THIS screen that the computer just heard was reading the chat? */
+const readHere = (sessionId: string) => shown.has(sessionId) && document.visibilityState === 'visible' && Date.now() - inputAt < READING_MS;
+
+/** Every summary the computer sends goes through here (useSessionSummaries). */
+export function takeNewNotifies(summaries: Record<string, { newNotify?: string }>): void {
+  let changed = false;
+  const next = new Map<string, string>();
+  for (const [sessionId, s] of Object.entries(summaries)) {
+    if (!s.newNotify) continue;
+    next.set(sessionId, s.newNotify);
+    if (said.get(sessionId) !== s.newNotify && !glowing.has(s.newNotify)) { glowing.add(s.newNotify); changed = true; }
+  }
+  for (const [sessionId, id] of said) {
+    if (next.get(sessionId) !== id && !readHere(sessionId) && glowing.delete(id)) changed = true;
+  }
+  said = next;
+  if (changed) for (const l of seenListeners) l();
+}
+
 export function markNotifySeen(toolUseId: string): void {
   const set = seenSet();
   if (set.has(toolUseId)) return;
@@ -50,7 +86,7 @@ function subscribeSeen(cb: () => void): () => void {
 }
 
 export function useNotifySeen(toolUseId: string | null | undefined): boolean {
-  return useSyncExternalStore(subscribeSeen, () => (toolUseId ? seenSet().has(toolUseId) : true));
+  return useSyncExternalStore(subscribeSeen, () => (toolUseId ? seenSet().has(toolUseId) || !glowing.has(toolUseId) : true));
 }
 
 const onScreen = new Set<string>();
@@ -98,5 +134,5 @@ export function useNotifyActive(sessionId: string, toolUseIds: readonly string[]
 
 /** Tests only: forget everything this module holds in memory. */
 export function resetNotifyStoresForTest(): void {
-  seen = null; seenOrder = null; onScreen.clear(); latest.clear();
+  seen = null; seenOrder = null; onScreen.clear(); latest.clear(); glowing.clear(); said = new Map(); shown.clear(); inputAt = -Infinity;
 }
