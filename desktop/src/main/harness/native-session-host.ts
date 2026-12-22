@@ -145,7 +145,8 @@ export function mergeChildEvents(
   const merged = [...parentEvents];
   for (const { record, events } of children) {
     const idx = merged.findIndex((e) => e.type === 'tool-use' && e.data.toolUseId === record.parentToolCallId);
-    if (idx === -1) continue; // defensive skip — see the function's own WHY above
+    if (idx === -1) continue; // no card to attach to
+    // Spliced per read, never written back to the parent's file, so a second replay cannot duplicate.
     const stamped = events
       .filter(isSubagentDisplayEvent)
       .map((e) => ({ ...stampSubagent(e, record.parentToolCallId, record.childId), sessionId: parentId }));
@@ -1057,6 +1058,7 @@ export class NativeSessionHost extends EventEmitter {
       }
     }
     if (portable) {
+      // 'reconstructed', not 'exact': a rebuild from a persisted cut must keep emergency fitting on.
       session.seedHistory(portable.messages, {
         restoreMode: 'reconstructed', eventUuids: portable.eventUuids, messageOrigins: portable.origins,
         transformation: { kind: 'summary', summaryEventUuid: portable.eventUuids[0] },
@@ -1358,7 +1360,7 @@ export class NativeSessionHost extends EventEmitter {
         // A helper keeps the chat's thinking level.
         reasoning: this.reasoningWiring(parentId),
         commitCompaction: proposal => this.commitCompaction(childId, session, proposal),
-// No step limit from the root chat: a helper is bounded by its tools, its parent and the hire budget.
+        // No step limit from the root chat: a helper is bounded by its tools, its parent and the hire budget.
         harness: preset.manifest,
         // Task is never in a definition, so helpers cannot hire.
         tools: deviceTools().filter((t) => allowed.has(t.name)),
@@ -1467,7 +1469,8 @@ export class NativeSessionHost extends EventEmitter {
     // A chat keeps its own saved size; one without takes today's default once. Waits for saves still in flight, so a
     // quick reopen does not read the old value.
     if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
-    // Likewise the thinking level.
+    // Likewise the thinking level. Waited here, not in destroy(): a save stuck on another process's lock must not
+    // use up the app's quit time.
     if (this.effortWrites.size) await Promise.all([...this.effortWrites]);
     this.assertStartup(start);
     const savedMode = this.contextSizes?.get(sessionId) ?? null;
@@ -1545,7 +1548,7 @@ export class NativeSessionHost extends EventEmitter {
       // The head stays unready until the IPC reply has had a macrotask to flush.
       const queued = { id: queueId, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ready: false, at: Date.now() };
       entry.queue.push(queued);
-      this.announceQueue(sessionId); // every screen shows it, not only the one that sent it (R5-4a)
+      this.announceQueue(sessionId); // every screen shows it, not only the sender's
       setImmediate(() => {
         queued.ready = true;
         // The turn may have settled meanwhile.
@@ -1617,8 +1620,8 @@ export class NativeSessionHost extends EventEmitter {
     this.startTurns(sessionId, entry, IDLE_PASS);
   }
 
-  /** The only way a turn starts. Deferred one macrotask so the IPC reply beats the turn's first event; otherwise the
-   *  screen can duplicate the bubble. */
+  /** The only way a turn starts. `inFlight` is claimed at once, so a send in the same tick queues. Dispatch waits one
+   *  macrotask so the IPC reply beats the turn's first event (else a duplicate bubble); a Stop in that gap is lost. */
   private startTurns(sessionId: string, entry: LiveEntry, first: SendUnit | (() => Promise<void>)): void {
     entry.inFlight = true;
     entry.running = new Promise<void>((resolve) => {
@@ -1626,7 +1629,7 @@ export class NativeSessionHost extends EventEmitter {
     });
   }
 
-  /** Runs turns serially. `first` is a message, or a function for turns that start otherwise (/skill-name). */
+  /** Runs turns serially: HarnessSession.send throws if re-entered. `first` is a message, or a function for turns that start otherwise (/skill-name). */
   private async runTurns(sessionId: string, entry: LiveEntry, first: SendUnit | (() => Promise<void>)): Promise<void> {
     try {
       if (!this.entryReady(entry)) return;
@@ -1662,7 +1665,7 @@ export class NativeSessionHost extends EventEmitter {
           }
           // An unready head blocks; its readiness restarts the pass.
           next = entry.quiescing || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
-          if (next !== undefined) this.announceQueue(sessionId); // it is being sent now, no longer waiting (R5-4a)
+          if (next !== undefined) this.announceQueue(sessionId); // it is being sent now, no longer waiting
         }
         // Stop parks reports, never submitted messages.
         const drainedVersion = entry.deliveryVersion;
@@ -1834,8 +1837,6 @@ export class NativeSessionHost extends EventEmitter {
     if (entry) entry.quiescing = false;
   }
 
-  /** The model picker's switch. If the chat does not fit, answers 'needs-summary'; with `summarize` it summarizes on
-   *  the current model and switches only if that commits. A failure changes nothing. */
   /** Keeps a chat's size in memory and saves it when it differs from `saved` (disk's value). */
   private rememberContextMode(sessionId: string, mode: ContextMode | undefined, saved: ContextMode | null): void {
     if (!mode) return;
@@ -1965,6 +1966,8 @@ export class NativeSessionHost extends EventEmitter {
     return summarized ? { status: 'changed', summarized: true } : { status: 'changed' };
   }
 
+  /** The model picker's switch. If the chat does not fit, answers 'needs-summary'; with `summarize` it summarizes on
+   *  the current model and switches only if that commits. A failure changes nothing. */
   async switchModel(sessionId: string, binding: ModelBinding, summarize = false): Promise<NativeSwitchResult> {
     const entry = this.live.get(sessionId);
     if (!entry) return { status: 'failed', reason: 'not-live' };
@@ -2157,6 +2160,7 @@ export class NativeSessionHost extends EventEmitter {
     await this.destroyChildrenOf(sessionId);
     if (entry?.handoffChildDrains?.size) await Promise.all([...entry.handoffChildDrains]);
     this.deliveries.forgetReports(sessionId);
+    // Before the not-live return: an orphan kept by an earlier takeover has no live entry but must still be killed.
     if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
     if (entry.parentSessionId) this.childrenOf.get(entry.parentSessionId)?.delete(sessionId);
@@ -2189,7 +2193,7 @@ export class NativeSessionHost extends EventEmitter {
     this.specialistSlots.delete(sessionId);
     this.activeWriterChild.delete(sessionId);
     this.specialistSpawnCounts.delete(sessionId);
-    this.releaseModel(sessionId, modelId); // last session gone → unload it (#1)
+    this.releaseModel(sessionId, modelId); // last session gone → unload it
     // Last: releases this generation's MCP lease.
     try { await entry.toolStartup?.dispose(); }
     finally { if (disposeFailed) throw disposeError; } // WHY: caller still learns the flush failed

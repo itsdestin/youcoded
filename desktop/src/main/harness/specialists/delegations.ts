@@ -540,8 +540,8 @@ export class Delegations {
     return lines.length > 0 ? lines.join('\n') : null;
   }
 
-  /** The run records of a live chat's helpers, replayed to a reloaded screen: a card's status is its record. Newest
-   *  first kept. */
+  /** The run records of a live chat's helpers, replayed to a reloaded screen: a card's status is its record. Capped
+   *  to the newest. */
   specialistRunsFor(sessionId: string): SpecialistRunView[] {
     const entry = this.host.get(sessionId);
     if (!entry || !this.host.ledger) return [];

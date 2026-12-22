@@ -304,7 +304,8 @@ export class ParentDeliveries {
       } catch (err) {
         log('WARN', 'NativeSessionHost', 'failed to compute concurrentReporters for this delivery pass — defaulting to 1 (a report may be formatted as if it were the only one landing)', { sessionId, error: String((err as any)?.message ?? err) });
       }
-      // One loop for both lanes, ledger first; `break` rather than return.
+      // One loop for both lanes, ledger first. Reports only ever append at the history's tail, never inside a stream or
+      // a tool call/result group: role alternation and the local prompt cache depend on it.
       while (this.pendingDeliveryParents.has(sessionId)) {
         if (this.host.get(sessionId) !== entry || !this.host.entryReady(entry) || entry.quiescing || entry.holdDeliveries) break;
         const claimVersion = entry.deliveryVersion;
