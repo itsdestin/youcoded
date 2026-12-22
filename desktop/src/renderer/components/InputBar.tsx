@@ -44,7 +44,7 @@ import { isAgyUsageCard, isAppCommandInAgyChat } from '../state/agy-slash-comman
 import type { UsageSnapshot } from '../state/chat-types';
 import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
 import { buildOutgoingMessage } from './outgoing-message';
-import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT } from '../state/submit-outgoing';
+import { sendToClaudeCode, sendToNative, retainFailedOutgoing, typeIntoTerminal, canDrawSendNow, RESTORE_UNSENT_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
 import { AGY_COMMAND_EVENT } from '../state/agy-side-feed';
 import { clearRecoveryDraft } from '../state/draft-recovery';
@@ -942,30 +942,35 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Held-back notices stay.
   useEffect(() => () => { if (sessionId) chatNoticeUserActed(sessionId); }, [sessionId]);
 
+  // The phone's terminal view: the line goes straight into the terminal, with no bubble.
+  const sendFromTerminalView = () => {
+    // Ask canSend first: over remote access session:input is refused while the connection is down, and clearing the box
+    // then loses the words (R2).
+    if (window.claude.session.canSend?.() === false) {
+      onToast?.(NOT_CONNECTED_DRAFT_KEPT);
+      return;
+    }
+    const line = expandDraftTokens(inputRef.current?.value ?? text);
+    const paths = attachments.map((a) => a.path);
+    // pty-worker auto-splits text+\r with a 600ms gap so Ink sees Enter as a distinct keystroke after the paste commits.
+    if (paths.length) typeIntoTerminal(sessionId, paths, line);
+    else window.claude.session.sendInput(sessionId, line + '\r');
+    clearRecoveryDraft(`composer:${sessionId}`);
+    setText('');
+    setAttachments([]);
+    if (inputRef.current) {
+      inputRef.current.value = '';
+      inputRef.current.style.height = 'auto';
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (sendBlocked) return;
     // Cleared here too: the terminal-touch branch below never reaches send().
     if (sessionId) clearChatNotice(sessionId);
-    if (minimal && sessionId) {
-      const val = inputRef.current?.value ?? text;
-      // pty-worker auto-splits text+\r with a 600ms gap so Enter isn't
-      // swallowed by Ink's paste buffer. No renderer-side setTimeout needed.
-      // A false return means the connection is down: keep the draft (R2).
-      if (window.claude.session.canSend?.() === false) {
-        onToast?.(NOT_CONNECTED_DRAFT_KEPT);
-        return;
-      }
-      window.claude.session.sendInput(sessionId, val + '\r');
-      clearRecoveryDraft(`composer:${sessionId}`);
-      setText('');
-      if (inputRef.current) {
-        inputRef.current.value = '';
-        inputRef.current.style.height = 'auto';
-      }
-    } else {
-      send();
-    }
+    if (minimal && sessionId) sendFromTerminalView();
+    else send();
   };
 
   const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text);
@@ -1249,27 +1254,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                 // WHY the touch-terminal Enter path bypasses send(): keep the
                 // same freshness fence even when the user changes view.
                 if (sendBlocked) return;
-                if (minimal && sessionId) {
-                  // Ask canSend first: over remote access session:input is refused while the connection is down, and
-                  // clearing the box then loses the words.
-                  if (window.claude.session.canSend?.() === false) {
-                    onToast?.(NOT_CONNECTED_DRAFT_KEPT);
-                    return;
-                  }
-                  // Terminal mode: send text + Enter directly to PTY.
-                  // pty-worker auto-splits text+\r with a 600ms gap so Ink
-                  // sees Enter as a distinct keystroke after paste commits.
-                  const val = inputRef.current?.value ?? text;
-                  window.claude.session.sendInput(sessionId, val + '\r');
-                  clearRecoveryDraft(`composer:${sessionId}`);
-                  setText('');
-                  if (inputRef.current) {
-                    inputRef.current.value = '';
-                    inputRef.current.style.height = 'auto';
-                  }
-                } else {
-                  send();
-                }
+                if (minimal && sessionId) sendFromTerminalView();
+                else send();
               }
             }}
             onKeyUp={onSpaceKeyUp}

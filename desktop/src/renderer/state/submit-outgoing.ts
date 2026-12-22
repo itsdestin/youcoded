@@ -174,6 +174,15 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
+/** Claude Code's terminal route: each file path on its own, FILE_GAP_MS apart, then the text and Enter. */
+export function typeIntoTerminal(sessionId: string, paths: readonly string[], text: string, sendId?: string): void {
+  paths.forEach((p, idx) => {
+    setTimeout(() => { window.claude.session.sendInput(sessionId, p + ' '); }, idx * FILE_GAP_MS);
+  });
+  // The pty worker splits text + \r with a gap so Enter is not swallowed by Ink's paste buffer. An attachments-only send is just "\r".
+  setTimeout(() => { window.claude.session.sendInput(sessionId, text + '\r', undefined, sendId); }, paths.length * FILE_GAP_MS);
+}
+
 function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
   // WHY: plugin prompts do not expand @file mentions. Keep every @-bearing message on the CLI composer
   // path before dispatch rather than guessing its evolving mention grammar (emails safely take that path too).
@@ -194,11 +203,7 @@ function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
     if (optimisticScreen()) setTimeout(() => window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT)), CC_SEND_CHECK_MS);
     return sendId;
   }
-  o.paths.forEach((p, idx) => {
-    setTimeout(() => { window.claude.session.sendInput(o.sessionId, p + ' '); }, idx * FILE_GAP_MS);
-  });
-  // The pty worker splits text + \r with a gap so Enter is not swallowed by Ink's paste buffer. An attachments-only send is just "\r".
-  setTimeout(() => { window.claude.session.sendInput(o.sessionId, o.ptyText + '\r', undefined, sendId); }, o.paths.length * FILE_GAP_MS);
+  typeIntoTerminal(o.sessionId, o.paths, o.ptyText, sendId);
   // The bubble is already up; a phone also checks once, a few seconds on, that the computer's terminal took the write. A bubble the echo
   // has confirmed by then costs nothing (nothing is asked); one it has not gets the computer's answer on it ("This didn't send" + Send again). Nothing is resent.
   if (optimisticScreen()) setTimeout(() => window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT)), o.paths.length * FILE_GAP_MS + CC_SEND_CHECK_MS);
