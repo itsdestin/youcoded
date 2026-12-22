@@ -34,6 +34,7 @@ describe('the buddy screenshot button', () => {
     const view = render(<ChatProvider><SkillProvider><BuddyChat /></SkillProvider></ChatProvider>);
     await vi.waitFor(() => expect(screen.getByRole('textbox')).toBeTruthy());
 
+    await act(async () => {}); // let the chat box's own listeners attach before the picture arrives
     expect(attach).toBeTypeOf('function');
     await act(async () => { attach!('/tmp/youcoded-buddy-capture-1.png'); });
     expect(await screen.findByRole('button', { name: 'Remove youcoded-buddy-capture-1.png' })).toBeTruthy();
