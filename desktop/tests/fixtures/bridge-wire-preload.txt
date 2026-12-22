@@ -988,13 +988,17 @@ shell.pictureAction#2 | invoke shell:picture-action {"action":{"sessionId":"s","
 shell.showItemInFolder#0 | invoke shell:show-item-in-folder {"filePath":"<undefined>"} | = | = | =
 shell.showItemInFolder#1 | invoke shell:show-item-in-folder {"filePath":"s0"} | = | = | =
 shell.showItemInFolder#2 | invoke shell:show-item-in-folder {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+skills.createOwn#0 | invoke skills:create-own {"id":"<undefined>","name":"<undefined>"} | = | = | =
+skills.createOwn#1 | invoke skills:create-own {"id":"s0","name":"s1"} | = | = | =
+skills.createOwn#2 | invoke skills:create-own {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} | = | = | =
 skills.getChips | invoke skills:get-chips  | = | = | =
 skills.getCuratedDefaults | invoke skills:get-curated-defaults  | = | = | =
 skills.getFavorites | invoke skills:get-favorites  | = | = | =
 skills.getFeatured | invoke skills:get-featured  | = | = | =
-skills.install#0 | invoke skills:install {"id":"<undefined>"} | = | = | =
-skills.install#1 | invoke skills:install {"id":"s0"} | = | = | =
-skills.install#2 | invoke skills:install {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+skills.getLists | invoke skills:get-lists  | = | = | =
+skills.install#0 | invoke skills:install {"id":"<undefined>","part":"<undefined>"} | = | = | =
+skills.install#1 | invoke skills:install {"id":"s0","part":"s1"} | = | = | =
+skills.install#2 | invoke skills:install {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"part":{"raw":true}} | = | = | =
 skills.list | invoke skills:list  | = | = | =
 skills.listMarketplace#0 | invoke skills:list-marketplace  | = | = | =
 skills.listMarketplace#1 | invoke skills:list-marketplace "s0" | = | = | =
@@ -1011,6 +1015,9 @@ skills.setChips#2 | invoke skills:set-chips {"chips":{"sessionId":"s","id":"i","
 skills.setFavorite#0 | invoke skills:set-favorite {"id":"<undefined>","favorited":"<undefined>"} | = | = | =
 skills.setFavorite#1 | invoke skills:set-favorite {"id":"s0","favorited":"s1"} | = | = | =
 skills.setFavorite#2 | invoke skills:set-favorite {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"favorited":{"raw":true}} | = | = | =
+skills.setList#0 | invoke skills:set-list {"name":"<undefined>","ids":"<undefined>"} | = | = | =
+skills.setList#1 | invoke skills:set-list {"name":"s0","ids":"s1"} | = | = | =
+skills.setList#2 | invoke skills:set-list {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"ids":{"raw":true}} | = | = | =
 skills.uninstall#0 | invoke skills:uninstall {"id":"<undefined>"} | = | = | =
 skills.uninstall#1 | invoke skills:uninstall {"id":"s0"} | = | = | =
 skills.uninstall#2 | invoke skills:uninstall {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

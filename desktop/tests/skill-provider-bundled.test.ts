@@ -55,7 +55,7 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
   it('upgrades when the cache copy is newer and records the plugin.json version', async () => {
     const r = await p.reconcileBundledPlugins();
     expect(r.find((x) => x.id === 'youcoded-chatsearch')).toMatchObject({ action: 'upgraded', from: '0.1.0', to: '0.2.0' });
-    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('youcoded-chatsearch', 'youcoded-chatsearch', 'youcoded', undefined, undefined, undefined);
+    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('youcoded-chatsearch', 'youcoded-chatsearch', 'youcoded', undefined, undefined);
     expect(versions['youcoded-chatsearch']).toBe('0.2.0');
   });
   it('leaves an equal version alone', async () => {
@@ -334,7 +334,7 @@ describe('LocalSkillProvider.update', () => {
     inst.installPlugin.mockResolvedValue({ status: 'already_installed', via: 'YouCoded' });
     inst.upgradePluginFromLocal.mockResolvedValue({ status: 'installed' });
     const r = await p.update('local-plugin');
-    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('local-plugin', 'local-plugin', 'youcoded', undefined, undefined); // 4th: the catalog's scanned commit (none for our own repo)
+    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('local-plugin', 'local-plugin', 'youcoded', undefined, undefined, undefined); // 4th: the catalog's scanned commit (none for our own repo)
     expect(r).toMatchObject({ ok: true, newVersion: '2.0.0' });
     expect(versions['local-plugin']).toBe('2.0.0');
   });
