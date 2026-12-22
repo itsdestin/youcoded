@@ -361,6 +361,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
   useEffect(() => () => { selectionGeneration.current++; }, []);
+  // Installed themes whose file could not be read or checked: still installed, so not a reason to change the choice.
+  const unreadable = useRef(new Set<string>());
   // While a reconnect refresh runs, nothing it does is saved as the user's choice.
   const reconnectRefreshing = useRef(false);
 
@@ -375,7 +377,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!userThemesLoaded) return;
     // allThemesInternal, or a _preview activation would count as uninstalled.
-    if (!allThemesInternal.find(t => t.slug === activeSlug)) {
+    // A broken file draws the built-in look (activeThemeRaw) without overwriting the choice.
+    if (!allThemesInternal.find(t => t.slug === activeSlug) && !unreadable.current.has(activeSlug)) {
       // An existing install falls back to Midnight.
       setActiveSlug(installDefault);
       try { localStorage.setItem(STORAGE_KEY, installDefault); } catch {}
@@ -405,6 +408,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         }
       }
       if (!alive.current) return;
+      unreadable.current = new Set(failed);
       // On a reconnect refresh, a theme whose read failed keeps its old definition (and a builder
       // preview stays), or the uninstall fallback would fire.
       if (opts?.keepOnFailure) {
