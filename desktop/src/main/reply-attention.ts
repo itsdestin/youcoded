@@ -60,6 +60,8 @@ export interface ReplyAttentionDeps {
   chime(): void;
   /** A reply or the assistant's own notification landed, looked at or not: computer alerts decide for themselves. */
   ended?(sessionId: string, kind: 'reply' | 'note' | 'question'): void;
+  /** A computer window, or the buddy, now shows another chat. */
+  moved?(): void;
   /** Reads the saved record, by conversation id. */
   load(): Promise<SavedUnseen>;
   /** Something changed: save soon. */
@@ -185,6 +187,7 @@ export class ReplyAttention {
     this.screens.set(key, { door, id, sessionId: said.sessionId, front: said.front, inputAt: said.input ? now : prev?.inputAt ?? -Infinity });
     if (said.input && door === 'desktop') this.computerInputAt = now;
     this.markWatched();
+    if (door === 'desktop' && prev?.sessionId !== said.sessionId) this.deps.moved?.();
   }
 
   /** Somebody used one of this computer's windows, seen by main rather than reported by the page. */
@@ -196,7 +199,7 @@ export class ReplyAttention {
   }
 
   /** The buddy opened, closed or changed conversation. */
-  buddyChanged(): void { this.markWatched(); }
+  buddyChanged(): void { this.markWatched(); this.deps.moved?.(); }
   /** The phone app went on or off screen. */
   setAppForeground(on: boolean): void { this.appForeground = on; this.markWatched(); }
 

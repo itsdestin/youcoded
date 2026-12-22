@@ -17,6 +17,7 @@ export function useAlertSettings() {
 
   const reload = useCallback(() => {
     if (!available) return;
+    setTest({ phase: 'idle' }); // a reopened popup does not repeat an old test's answer
     window.claude.alerts.get().then(
       (next) => { setSettings(next); setProblem(null); },
       () => setProblem('load'),

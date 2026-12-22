@@ -230,6 +230,22 @@ describe('what reply-attention passes on', () => {
     ra.stop();
   });
 
+  it('says when a computer window or the buddy moves to another chat, so its alert can come down', () => {
+    const moved = vi.fn();
+    const ra = new ReplyAttention({
+      conversationOf: (id) => id, reevaluate: () => {}, sessionIds: () => [], screenShowing: () => true,
+      buddySession: () => null, chime: () => {}, load: async () => ({}), save: () => {}, moved,
+    });
+    ra.report('desktop', 1, { sessionId: 'a', front: true, input: false });
+    moved.mockClear();
+    ra.report('desktop', 1, { sessionId: 'a', front: true, input: true }); // the same chat again
+    ra.report('remote', -1, { sessionId: 'b', front: true, input: true }); // a phone moving is not this computer
+    expect(moved).not.toHaveBeenCalled();
+    ra.report('desktop', 1, { sessionId: 'b', front: true, input: false });
+    ra.buddyChanged();
+    expect(moved).toHaveBeenCalledTimes(2);
+  });
+
   it('nothing for a failure or a silent mark; a question is told apart from a note', () => {
     const { ra, ended } = judge();
     ra.settle('a', facts({ readable: false, failed: true }));

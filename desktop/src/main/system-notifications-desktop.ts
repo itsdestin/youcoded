@@ -75,7 +75,9 @@ export function startDesktopAlerts(deps: DesktopAlertsDeps): void {
   deps.runtime.records.addSummaryListener((id) => alerts.summaryChanged(id));
   deps.runtime.replyScreens.ended = (id, kind) => alerts.chatEvent(id, kind);
   deps.sessionManager.on('session-exit', (id) => alerts.forget(id));
-  // Coming back to a chat takes its alert down. After a tick: the window must have reported what it shows.
+  // Looking at a chat takes its alert down: by switching to it inside YouCoded, or by coming back to the app.
+  deps.runtime.replyScreens.moved = () => alerts.recheck();
+  // After a tick: a window coming to the front may not have reported what it shows yet.
   const looked = () => { setTimeout(() => alerts.recheck(), 250).unref?.(); };
   app.on('browser-window-focus', looked);
   bindAlerts(alerts);
