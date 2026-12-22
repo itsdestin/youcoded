@@ -581,19 +581,32 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
   // lives here, in the panel — not in any shared store (performance rule 5).
   const [draft, setDraft] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
+  // An address that failed stays in the box, to be fixed rather than typed again.
+  const [failedAddress, setFailedAddress] = useState<string | null>(null);
+  // A page that loads afterwards (a click, the assistant, another chat shown) makes the line old news.
+  // chrome-error:// is Chrome's page for the failure itself.
+  const loadedUrl = /^https?:/i.test(active?.url ?? '') ? active!.url : null;
+  useEffect(() => {
+    if (!loadedUrl) return;
+    setOpenError(null);
+    setFailedAddress(null);
+  }, [loadedUrl, sessionId]);
   const addressBox = useRef<HTMLInputElement>(null);
   // What Try again repeats after a start failure: the last thing asked for that would open a page.
   const lastAsked = useRef<{ sessionId: string; req: { address: string } | { tab: 'new' } } | null>(null);
   const go = useCallback(async (req: { address: string } | { nav: 'back' | 'forward' | 'reload' | 'stop' } | { tab: 'new' | 'select' | 'close'; index?: number } | { zoom: number | 'auto' }) => {
     setOpenError(null);
+    if (!('zoom' in req)) setFailedAddress(null);
     if ('address' in req) lastAsked.current = { sessionId, req };
     else if ('tab' in req && req.tab === 'new') lastAsked.current = { sessionId, req: { tab: 'new' } };
     try {
       const r = await bridge().open({ sessionId, ...req });
-      if (!r?.ok) setOpenError(r?.error ?? "That page couldn't be opened.");
+      if (r?.ok) return;
+      setOpenError(r?.error ?? "That page couldn't be opened.");
     } catch (err) {
       setOpenError(plainMessage(err, "That page couldn't be opened."));
     }
+    if ('address' in req) setFailedAddress(req.address);
   }, [sessionId]);
   // Asking again is what starts the browser (no stop(): it would close other chats' pages if one has started it
   // since). A browser that died with pages open keeps their addresses in its state: those come back.
@@ -771,7 +784,7 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
           aria-label="Address or search"
           placeholder="Type an address or search"
           spellCheck={false}
-          value={draft ?? (blank ? '' : active?.url ?? '')}
+          value={draft ?? failedAddress ?? (blank ? '' : active?.url ?? '')}
           onFocus={(e) => { setDraft(e.currentTarget.value); e.currentTarget.select(); }}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => setDraft(null)}

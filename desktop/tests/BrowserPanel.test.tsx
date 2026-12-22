@@ -211,6 +211,26 @@ describe('Browser panel', () => {
     expect(b.bridge.open).toHaveBeenLastCalledWith({ sessionId: 's1', dialog: { id: 4, ok: false } });
   });
 
+  it('keeps an address that failed, and clears the line when a page next loads', async () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState());
+    render(<BrowserPanel sessionId="s1" />);
+    const box = screen.getByRole('textbox', { name: 'Address or search' });
+    b.bridge.open.mockResolvedValueOnce({ ok: false, error: 'That address wasn\'t found. Check the spelling.' });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'libary.example.org' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+    expect(box).toHaveValue('libary.example.org');
+    const tab = browserState().tabs[0];
+    // Chrome's own error page is not a load.
+    act(() => setBrowserState(browserState({ tabs: [{ ...tab, url: 'chrome-error://chromewebdata/' }] })));
+    expect(screen.getByText('That address wasn\'t found. Check the spelling.')).toBeInTheDocument();
+    expect(box).toHaveValue('libary.example.org');
+    act(() => setBrowserState(browserState({ tabs: [{ ...tab, url: 'https://elsewhere.example/' }] })));
+    expect(screen.queryByText('That address wasn\'t found. Check the spelling.')).toBeNull();
+    expect(box).toHaveValue('https://elsewhere.example/');
+  });
+
   it('says what the browser is doing, in plain words', () => {
     expect(browserStatusWord(null)).toBe('Idle');
     expect(browserStatusWord(browserState({ busy: true }))).toBe('Working');

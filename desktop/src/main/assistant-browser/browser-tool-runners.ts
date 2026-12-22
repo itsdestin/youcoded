@@ -796,8 +796,23 @@ export async function openForPerson(env: RunnerEnv, sessionId: string, typed: st
     await env.service.personOpen(sessionId, url);
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof BrowserUnavailableError ? err.message : `Couldn't open that page: ${firstLine(err)}` };
+    const error = personLoadError(err);
+    if (error === null) return { ok: true };
+    env.service.personLoadFailed(sessionId);
+    return { ok: false, error };
   }
+}
+
+/** What to tell the person about a page of theirs that didn't load; null when nothing went wrong: they pressed
+ *  Stop or went elsewhere, or it is slow and the tab is still spinning. */
+export function personLoadError(err: unknown): string | null {
+  if (err instanceof BrowserUnavailableError) return err.message;
+  const m = firstLine(err);
+  if (/ERR_ABORTED|interrupted by another navigation|Timeout \d+ms exceeded/i.test(m)) return null;
+  if (/ERR_NAME_NOT_RESOLVED/.test(m)) return 'That address wasn\'t found. Check the spelling.';
+  if (/ERR_INTERNET_DISCONNECTED/.test(m)) return 'This computer isn\'t connected to the internet.';
+  if (/ERR_CONNECTION_REFUSED/.test(m)) return 'The site refused the connection.';
+  return 'That page couldn\'t be opened.';
 }
 
 // ── entry point ──────────────────────────────────────────────────────────────

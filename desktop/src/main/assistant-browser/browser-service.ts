@@ -828,6 +828,13 @@ export class BrowserService extends EventEmitter {
     await page.goto(url, { waitUntil: 'commit', timeout: 20_000 });
   }
 
+  /** The person's page didn't load: nothing else will end the tab's spinner. */
+  personLoadFailed(sessionId: string): void {
+    const page = this.sessions.get(sessionId)?.active;
+    if (page) setNav(page, { loading: false });
+    this.emitState(sessionId);
+  }
+
   async personNav(sessionId: string, nav: 'back' | 'forward' | 'reload' | 'stop'): Promise<void> {
     const page = await this.activePage(sessionId, false);
     if (!page) return;

@@ -7,7 +7,7 @@ import { BrowserService, firstLine } from './browser-service';
 import { BrowserSettings } from './browser-settings';
 import { BrowserInstaller, playwrightCliPath } from './browser-installer';
 import { discoverBrowsers, defaultDiscoveryEnv, pickBrowser, type FoundBrowser } from './browser-discovery';
-import { BrowserPolicy, installNavigationGuard, navigationVerdict, openForPerson, runBrowserTool, type RunnerEnv } from './browser-tool-runners';
+import { BrowserPolicy, installNavigationGuard, navigationVerdict, openForPerson, personLoadError, runBrowserTool, type RunnerEnv } from './browser-tool-runners';
 import { findMyChrome } from './browser-my-chrome';
 import type { BrowserCommand, MainToWorker, WorkerToMain } from './browser-protocol';
 import type { BrowserInfo } from '../../shared/browser-types';
@@ -156,7 +156,12 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
           try { await service.personTab(c.sessionId, c.tab, c.index); return { ok: true }; } catch (err) { return { ok: false, error: `That didn't work: ${firstLine(err)}` }; }
         }
         if (c.nav) {
-          try { await service.personNav(c.sessionId, c.nav); return { ok: true }; } catch (err) { return { ok: false, error: `That didn't work: ${firstLine(err)}` }; }
+          try { await service.personNav(c.sessionId, c.nav); return { ok: true }; } catch (err) {
+            const error = personLoadError(err);
+            if (error === null) return { ok: true };
+            service.personLoadFailed(c.sessionId);
+            return { ok: false, error };
+          }
         }
         return openForPerson(env, c.sessionId, c.address ?? '');
       }

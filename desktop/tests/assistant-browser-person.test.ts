@@ -7,6 +7,7 @@ import * as path from 'path';
 import { chromium } from 'playwright-core';
 import { BrowserService, type BrowserServiceOptions } from '../src/main/assistant-browser/browser-service';
 import { createBrowserHost } from '../src/main/assistant-browser/browser-host';
+import { BrowserPolicy, openForPerson, type RunnerEnv } from '../src/main/assistant-browser/browser-tool-runners';
 import type { MainToWorker, WorkerToMain } from '../src/main/assistant-browser/browser-protocol';
 
 const roots: string[] = [];
@@ -206,5 +207,39 @@ describe('a website asking "are you sure?"', () => {
     expect(d.accept).not.toHaveBeenCalled();
     expect(d.dismiss).not.toHaveBeenCalled();
     expect(service.state('s').dialog).toBeNull();
+  });
+});
+
+describe('an address the person typed that did not load', () => {
+  async function open(error: string) {
+    const made = setup();
+    made.page.goto.mockRejectedValue(new Error(`page.goto: ${error}\nCall log:\n  - navigating`));
+    const env = { service: made.service, policy: new BrowserPolicy() } as unknown as RunnerEnv;
+    const result = await openForPerson(env, 's', 'https://shop.example/x');
+    return { ...made, result, loading: made.service.state('s').tabs[0].loading };
+  }
+
+  it.each([
+    ['net::ERR_NAME_NOT_RESOLVED at https://shop.example/x', 'That address wasn\'t found. Check the spelling.'],
+    ['net::ERR_INTERNET_DISCONNECTED', 'This computer isn\'t connected to the internet.'],
+    ['net::ERR_CONNECTION_REFUSED', 'The site refused the connection.'],
+    ['net::ERR_SOMETHING_NEW', 'That page couldn\'t be opened.'],
+  ])('%s is said in plain words and the tab stops spinning', async (error, words) => {
+    const { result, loading } = await open(error);
+    expect(result).toEqual({ ok: false, error: words });
+    expect(loading).toBe(false);
+  });
+
+  it.each([
+    'net::ERR_ABORTED at https://shop.example/x',
+    'Navigation to "https://shop.example/x" is interrupted by another navigation to "https://shop.example/y"',
+  ])('stopping it or typing another is not an error: %s', async (error) => {
+    expect((await open(error)).result).toEqual({ ok: true });
+  });
+
+  it('a slow page is still loading, not an error', async () => {
+    const { result, loading } = await open('Timeout 20000ms exceeded.');
+    expect(result).toEqual({ ok: true });
+    expect(loading).toBe(true);
   });
 });
