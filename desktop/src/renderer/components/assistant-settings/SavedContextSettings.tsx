@@ -6,9 +6,8 @@ import { plainMessage } from '../../utils/ipc-error';
 
 type Patch = Partial<ContextPreferences>;
 const providers = ['openrouter', 'chatgpt'] as const;
-// WHY module-scoped: a closed panel can still be saving accepted clicks. A new
-// mount must wait for that whole queue before reading, otherwise it paints a
-// stale choice forever with no way to select that already-highlighted value.
+// Module-scoped: a new mount must wait for a closed panel's saves before reading, or it paints
+// a stale choice.
 let outstandingSaves: Promise<void> = Promise.resolve();
 
 export default function SavedContextSettings() {
@@ -40,10 +39,8 @@ export default function SavedContextSettings() {
     const current = lifetime.current;
     writing.current = true;
     try {
-      // WHY a single serialized writer plus per-provider patches: a late reply
-      // cannot erase a newer click, nor overwrite another window's sibling setting.
-      // Already accepted clicks still save when the panel closes. The lifetime
-      // fences React updates, not this queue; closing must not lose a second toggle.
+      // One serialized writer with per-provider patches, so a late reply cannot erase a newer click.
+      // Closing the panel does not drop queued saves.
       while (Object.keys(pending.current).length) {
         const patch = pending.current;
         pending.current = {};
@@ -57,8 +54,7 @@ export default function SavedContextSettings() {
             if (!Object.keys(failed.current).length) setError(null);
           }
         } catch (err: unknown) {
-          // WHY keep unsaved intent separately: later input for the other provider
-          // may succeed, but that must not hide this failure or lose its Retry.
+          // Kept separately: a later success for the other provider must not hide this failure.
           for (const provider of providers) {
             if (provider in patch && !(provider in pending.current)) failed.current[provider] = patch[provider];
           }
@@ -71,8 +67,7 @@ export default function SavedContextSettings() {
   }
 
   function savePending() {
-    // drain handles save failures and retains Retry intent. Include any previous
-    // mount's queue; a no-op drain during an in-flight write must not erase it.
+    // Include a previous mount's queue.
     outstandingSaves = Promise.all([outstandingSaves, drain()]).then(() => undefined);
   }
 

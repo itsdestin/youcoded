@@ -2,24 +2,16 @@ import { FoldRow } from '../ui/FoldRow';
 import { SectionLabel } from '../ui';
 import { READONLY_COMMAND_GROUPS } from '../../../shared/safe-readonly-commands';
 
-// "Commands that never ask" (Destin's decision 2026-10-31): the built-in list of
-// look-only commands the assistant runs without a card in Ask first and Auto edit.
-//
-// WHY it is shown at all: a person who watches the assistant run `git status` with no
-// question deserves to find out why, and to read exactly what is on the list. The
-// list is NOT a control (nothing here can be turned on or off), matching the modes
-// card above it, so it is a closed fold — reference on demand, not a wall of text.
-// Siblings: the "Permission modes" card and the (i) explainer's "Things it always
-// asks about", which this section reads like. The list comes from the same module the
-// engine decides with, so this page cannot promise something the engine does not do.
-/** `agySetUp`: Antigravity is set up here, so its chats exist and the last sentence is about something the reader has. */
+// The built-in look-only commands that run without a card in Ask first and Auto edit. Not a
+// control; a closed fold. The list is the one the engine decides with. `agySetUp` adds the
+// Antigravity sentence.
 export function NeverAskCommands({ agySetUp = false }: { agySetUp?: boolean } = {}) {
   return (
     <div>
       <SectionLabel className="mb-2">Commands that never ask</SectionLabel>
       <FoldRow
         title="Look-only commands"
-        // WHY the last sentence: YouCoded does not apply this list to Antigravity chats; Antigravity itself decides, and asked for `git status -b`.
+        // Antigravity decides for itself; this list does not apply there.
         description={`Used in Ask first and Auto edit. Checking things never interrupts you.${agySetUp ? " Antigravity chats ask by Antigravity's own rules." : ''}`}
       >
         <div className="space-y-2.5">
