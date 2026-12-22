@@ -12,8 +12,9 @@ import react from '@vitejs/plugin-react';
 // realpath: on Windows os.tmpdir() can be an 8.3 short name, which never equals a path the app resolved.
 const TMP_REAL = (() => { try { return fs.realpathSync.native(os.tmpdir()); } catch { return os.tmpdir(); } })();
 const TEST_HOME = path.join(TMP_REAL, `youcoded-vitest-home-${process.pid}`);
-// Two letters: macOS allows 104 bytes for a socket path and Windows 260 for a file, and its own temp folder uses much of both.
-const TEST_TMP = path.join(TMP_REAL, `yt${process.pid}`);
+// Short on purpose: a socket path may be 104 bytes on macOS and a file path 260 on Windows, and macOS's own
+// temp folder already takes 57.
+const TEST_TMP = path.join(process.platform === 'darwin' ? '/private/tmp' : TMP_REAL, `yt${process.pid}`);
 process.env.YOUCODED_TEST_HOME = TEST_HOME;
 process.env.YOUCODED_TEST_TMP = TEST_TMP;
 

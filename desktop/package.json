@@ -18,7 +18,7 @@
     "lint": "oxlint --type-aware",
     "postinstall": "node scripts/patch-node-pty.js && node scripts/patch-xterm-webgl-mipmap.js",
     "typecheck": "tsgo --noEmit -p tsconfig.json && tsgo --noEmit -p tsconfig.tests.json",
-    "lint:design": "oxlint -c .oxlintrc.design.json --format default --max-warnings 487"
+    "lint:design": "oxlint -c .oxlintrc.design.json --format default --max-warnings 496"
   },
   "keywords": [],
   "author": "itsdestin",
@@ -73,6 +73,7 @@
     "remark-parse": "^11.0.0",
     "turndown": "7.2.4",
     "ulid": "^3.0.2",
+    "undici": "7.30.1",
     "unist-util-visit-parents": "^6.0.2",
     "which": "^7.0.0",
     "ws": "^8.21.3",

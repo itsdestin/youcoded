@@ -17,6 +17,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // The Reduce visual effects window, and a Reduced-effects chat beside the plain one.
   { ...chat('chat/lighter-offer', 'dialog'), session: 'wb-1', params: { lighterOffer: '1' } },
   { ...chat('chat#reduced-effects', 'view'), session: 'wb-1', params: { reduced: '1' } },
+  // Pages-finish step 4 (design stage): the check an automation asked for in chat shows before it turns on.
+  { ...chat('chat/automation-check', 'automations'), session: 'wb-1' },
   ...['idle-before', 'idle-after', 'uncertain-before', 'uncertain-after', 'waiting-after'].map(q => ({
     ...chat(`chat#queue-${q}`, 'view'), session: 'wb-1', params: { queuePreview: q },
     ...(q === 'idle-after' ? { sameAs: { name: 'chat', why: 'Immediate delivery intentionally has no extra chrome.' } } : {}),
