@@ -34,6 +34,19 @@ describe('AttentionBanner — provider-config Open settings jump', () => {
     expect(onOpenProviderSettings).toHaveBeenCalledTimes(1);
   });
 
+  it('asks for the Local models page when the message names it, and the default page otherwise', () => {
+    for (const [message, page] of [
+      ['The local engine keeps crashing — open Assistant settings → Local models and press "Restart engine".', 'local'],
+      [CONFIG_ERROR, undefined],
+    ]) {
+      const onOpen = vi.fn();
+      const { container } = render(<AttentionBanner state="error" errorMessage={message!} onOpenProviderSettings={onOpen} />);
+      fireEvent.click(openSettingsButton(container)!);
+      expect(onOpen).toHaveBeenCalledWith(page);
+      cleanup();
+    }
+  });
+
   it('does NOT show the button for a generic runtime error', () => {
     const { container } = render(
       <AttentionBanner state="error" errorMessage={RUNTIME_ERROR} onOpenProviderSettings={vi.fn()} />

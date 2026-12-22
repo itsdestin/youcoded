@@ -36,7 +36,8 @@ interface Props {
   /** Opens Settings → Model Providers. When the provider error is a
    *  configuration problem (missing/disabled key), the bubble shows an
    *  "Open settings" button that calls this so the user can fix it in one hop. */
-  onOpenProviderSettings?: () => void;
+  /** 'local' when the message names the Local models page; otherwise Cloud providers. */
+  onOpenProviderSettings?: (page?: 'local') => void;
   /** When the turn parked, on this client's clock. Drives the count-up. */
   stalledSince?: number | null;
   /** Stalled card only: end the turn, keeping everything written so far.
@@ -258,7 +259,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
           // message text. Plain-words label (no glyph) per standing preference.
           <Button
             size="sm"
-            onClick={onOpenProviderSettings}
+            onClick={() => onOpenProviderSettings?.(errorMessage?.includes('Assistant settings → Local models') ? 'local' : undefined)}
             className="ml-auto shrink-0"
           >
             Open settings

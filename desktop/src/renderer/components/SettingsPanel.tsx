@@ -26,7 +26,7 @@ interface Props {
   onOpenClaudePreferences?: () => void;
   syncAutoOpen?: boolean;
   onSyncAutoOpenHandled?: () => void;
-  providersAutoOpen?: boolean;
+  providersAutoOpen?: boolean | 'local';
   onProvidersAutoOpenHandled?: () => void;
   specialistsAutoOpen?: boolean;
   onSpecialistsAutoOpenHandled?: () => void;

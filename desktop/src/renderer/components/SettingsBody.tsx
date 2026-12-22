@@ -42,7 +42,7 @@ export interface SettingsBodyProps {
   onOpenClaudePreferences?: () => void;
   syncAutoOpen?: boolean;
   onSyncAutoOpenHandled?: () => void;
-  providersAutoOpen?: boolean;
+  providersAutoOpen?: boolean | 'local';
   onProvidersAutoOpenHandled?: () => void;
   specialistsAutoOpen?: boolean;
   onSpecialistsAutoOpenHandled?: () => void;
@@ -96,8 +96,8 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
           onDefaultsChange={handleDefaultsChange}
           cwd={activeSessionCwd}
           onOpenClaudePreferences={phoneApp ? undefined : onOpenClaudePreferences}
-          autoOpen={providersAutoOpen || specialistsAutoOpen}
-          autoOpenPage={specialistsAutoOpen ? 'specialists' : 'cloud'}
+          autoOpen={!!providersAutoOpen || specialistsAutoOpen}
+          autoOpenPage={specialistsAutoOpen ? 'specialists' : providersAutoOpen === 'local' ? 'local' : 'cloud'}
           onAutoOpenHandled={specialistsAutoOpen ? onSpecialistsAutoOpenHandled : onProvidersAutoOpenHandled}
         />
 

@@ -85,7 +85,7 @@ interface Props {
   /** Opens Settings → Model Providers. Threaded to the AttentionBanner so a
    *  provider-config error bubble (missing/disabled key) can jump the user
    *  straight to the fix. App owns Settings open-state, so it passes this down. */
-  onOpenProviderSettings?: () => void;
+  onOpenProviderSettings?: (page?: 'local') => void;
   /** Plan-limit card's Switch providers button: opens the model picker. Shown only for a plan-limit error. */
   onSwitchProviders?: () => void;
   /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */

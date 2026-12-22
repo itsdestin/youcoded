@@ -6,8 +6,8 @@ import { SPECIALIST_SETTINGS_EVENT } from '../components/SpecialistModelUnavaila
 export function useAppPlaces() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncAutoOpen, setSyncAutoOpen] = useState(false);
-  // Set by a provider error's "Open settings" jump.
-  const [providersAutoOpen, setProvidersAutoOpen] = useState(false);
+  // Set by a provider error's "Open settings" jump; 'local' opens Local models instead of Cloud providers.
+  const [providersAutoOpen, setProvidersAutoOpen] = useState<boolean | 'local'>(false);
   const [specialistsAutoOpen, setSpecialistsAutoOpen] = useState(false);
 
   // "Manage models…" deep in the model picker asks by window event.
