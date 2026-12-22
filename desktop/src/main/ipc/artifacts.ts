@@ -370,14 +370,20 @@ export const artifactsChannels: MainChannelDef[] = [
 
       if (artifact) {
         invalidateSidecarIdCache(projectRoot);
-        await appendVersion(projectRoot, projectId, projectName, {
-          path: artifact.path,
-          kind: artifact.kind,
-          absolutePath: artifact.absolutePath,
-          sessionId,
-          type: 'edit',
-          author: 'user',
-        });
+        // The file is already written: a history that cannot be updated must not report the save as
+        // failed, or the next Save is refused as a conflict with the user's own text.
+        try {
+          await appendVersion(projectRoot, projectId, projectName, {
+            path: artifact.path,
+            kind: artifact.kind,
+            absolutePath: artifact.absolutePath,
+            sessionId,
+            type: 'edit',
+            author: 'user',
+          });
+        } catch (e) {
+          console.warn('[artifacts] saved, but the file history could not be updated:', e);
+        }
       } else {
         // No sidecar write for discovered files: editing must not create a .youcoded/ folder.
         invalidateDiscoveryCache(projectRoot);

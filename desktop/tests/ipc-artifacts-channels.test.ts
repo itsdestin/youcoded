@@ -423,6 +423,15 @@ describe('save', () => {
     expect(fs.statSync(f).mode & 0o777).toBe(0o600);
   });
 
+  it('reports a written file as saved even when its history cannot be updated', async () => {
+    fs.writeFileSync(path.join(root, 'a.md'), 'old');
+    m.readSidecarShared.mockResolvedValue({ artifacts: [{ id: 'rec1', kind: 'internal', path: 'a.md', absolutePath: null }] });
+    m.appendVersion.mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await save({ artifactId: 'rec1', content: 'v2' })).toMatchObject({ ok: true, mtimeMs: expect.any(Number) });
+    expect(fs.readFileSync(path.join(root, 'a.md'), 'utf8')).toBe('v2');
+  });
+
   it('returns the authorizer refusal untouched and writes nothing', async () => {
     fs.writeFileSync(path.join(root, 'doc.md'), 'old');
     m.authorizeArtifactWrite.mockResolvedValueOnce({ ok: false, error: 'conflict' });
