@@ -84,6 +84,7 @@ function Connections() {
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => {
+      if (document.hidden) return;
       api().signInStatus().then(async (s) => {
         if (s.state === 'waiting' || !alive.current) return;
         setWaiting(null);
@@ -259,14 +260,17 @@ function ConnectionCard({ connection: c, onThisComputer, check, toolsOpen, waiti
 
         {toolsOpen && result?.state === 'connected' && (
           result.tools.length === 0 ? <p className="text-2xs text-fg-muted">Connected, but it offers no tools.</p> : (
-            <ul className={`${CARD_LEVEL_2} rounded-lg px-2.5 py-2 space-y-1.5 max-h-40 overflow-y-auto`} aria-label={`Tools from ${c.label}`}>
-              {result.tools.map((t) => (
-                <li key={t.name} className="text-2xs">
-                  <span className="text-fg break-all">{t.name}</span>
-                  {t.description && <span className="block text-fg-muted line-clamp-2">{t.description}</span>}
-                </li>
-              ))}
-            </ul>
+            // Fill on the wrapper, fade on the scroller, so the fade does not wash out the frame.
+            <div className={`${CARD_LEVEL_2} rounded-lg px-2.5 py-2`}>
+              <ul className="space-y-1.5 max-h-40 overflow-y-auto scroll-mask" aria-label={`Tools from ${c.label}`}>
+                {result.tools.map((t) => (
+                  <li key={t.name} className="text-2xs">
+                    <span className="text-fg break-all">{t.name}</span>
+                    {t.description && <span className="block text-fg-muted line-clamp-2">{t.description}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )
         )}
 
