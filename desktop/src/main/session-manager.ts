@@ -14,6 +14,7 @@ import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/s
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { ownScopePrefix } from './own-scope';
 import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
@@ -531,6 +532,7 @@ export class SessionManager extends EventEmitter {
           cwd: resolvedCwd, ...spawnSize,
           // Shells get neither hook identity nor a mod-control secret.
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
+          scope: ownScopePrefix(),
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
         // From here a live terminal can start even before 'spawned' returns.

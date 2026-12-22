@@ -404,8 +404,8 @@ process.on('message', (msg) => {
         try { process.send({ type: 'exit', exitCode: 1 }); } catch { /* parent gone */ }
         break;
       }
-      const shell = resolveCommand(msg.command);
-      const args = msg.args || [];
+      let shell = resolveCommand(msg.command);
+      let args = msg.args || [];
       // Also removed here because a box (iPhone) worker is a thread no starter cleaned. Must match
       // inherited-session-env.ts (pinned by pty-worker-writes.test.ts); this script cannot import it.
       const INHERITED_SESSION = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT'];
@@ -419,6 +419,11 @@ process.on('message', (msg) => {
         for (const key of ['YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN']) {
           if (typeof msg.controlEnv[key] === 'string') childEnv[key] = msg.controlEnv[key];
         }
+      }
+      // Linux: the program runs in its own systemd scope (own-scope.ts); same pid, so signals reach it.
+      if (msg.scope && childEnv.XDG_RUNTIME_DIR && path.isAbsolute(shell)) {
+        args = [...msg.scope.slice(1), shell, ...args];
+        shell = msg.scope[0];
       }
       ptyProcess = pty.spawn(shell, args, {
         name: 'xterm-256color',
