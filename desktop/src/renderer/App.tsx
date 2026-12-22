@@ -24,6 +24,7 @@ import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
+import type { PageSummary } from '../shared/pages-types';
 import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
@@ -180,6 +181,7 @@ import { BuddyBarApp } from './components/buddy/BuddyBarApp';
 
 // ESC-passthrough: provider owns capture-phase ESC routing for overlays.
 // Mounted at app root so every overlay component is a descendant.
+import { useDrawnSlot } from './components/pages/sharing/share-drawing-tray';
 import { EscCloseProvider, useEscClose } from './hooks/use-esc-close';
 // Pure guard for the chat-focused ESC -> PTY forwarding listener below.
 
@@ -211,6 +213,7 @@ function realModelAlias(model: ModelAlias | 'unknown'): ModelAlias {
 const SettingsPanel = deferredScreen(() => import('./components/SettingsPanel').then((m) => m.default));
 const ResumeBrowser = deferredScreen(() => import('./components/ResumeBrowser').then((m) => m.default));
 const ProjectView = deferredScreen(() => import('./components/project-view/ProjectView').then((m) => m.ProjectView));
+const AutomationCheckDialog = deferredScreen(() => import('./components/automations/AutomationCheckDialog').then((m) => m.AutomationCheckDialog));
 const PagesView = deferredScreen(() => import('./components/pages/PagesView').then((m) => m.PagesView));
 const PageHost = deferredScreen(() => import('./components/pages/PageHost').then((m) => m.PageHost));
 const GamePanel = deferredScreen(() => import('./components/game/GamePanel').then((m) => m.default));
@@ -538,6 +541,11 @@ function AppInner() {
   }, [artifactState.projectViewOpen, artifactState.pageViewOpen]);
   // Pages' Create / Edit: the new-chat dialog waiting for a folder and model. Null while closed.
   const [pageCreate, setPageCreate, offerPageSession] = usePageCreate();
+  // Edit in chat for a page, from Page settings in the library or on an open page: the page opens with its own
+  // assistant open (the page's chat replaces the old "new conversation to edit it" dialog).
+  const editPage = useCallback((page: PageSummary) => {
+    dispatchArtifact({ type: 'PAGE_OPENED', pageId: page.id, chat: true });
+  }, [dispatchArtifact]);
   // "Ask Your Assistant" on a Projects file comment: the same dialog, in that project, with the request in the message box.
   useEffect(() => {
     const onAsk = (e: Event) => {
@@ -630,10 +638,12 @@ function AppInner() {
   // The buddy chat is showing one of this window's sessions: its red failure dot was looked at too. (Blue is the computer's to clear.)
   useEffect(() => window.claude?.buddy?.onSeenInBuddy?.((sid: string) => markFailureSeen(sid)), []);
 
-  // Buddy "open main app" → its viewed session.
+  // Buddy "open main app" and a clicked computer alert → that session.
+  const uncoverChatRef = useRef<() => void>(() => {});
   useEffect(() => {
     const off = window.claude?.buddy?.onFocusSession?.((sid: string) => {
       if (registry.has(sid)) {
+        uncoverChatRef.current(); // Settings or Marketplace over the chat would leave the person looking at the wrong thing
         // WHY: reused-writer create replies send this same focus request as the buddy.
         if (recoveryBatchRef.current || pendingRef.current?.active) { selectCreatedSession(sid); return; }
         noteSwitchIntent('other'); // switch marks: the buddy window asked for this one
@@ -679,14 +689,15 @@ function AppInner() {
         registry.dispatch({ type: 'add', listed: false, arriving: [arrival] });
       } else {
         // A chat nobody started here takes the screen by itself. A replayed announcement, or one that may not take the screen, changes nothing.
-        if (!asked && !mine && mayTakeScreen() && !batchHoldsScreen && !registry.has(info.id)) screenMoved(info.id);
+        if (!asked && !mine && !info.pageId && mayTakeScreen() && !batchHoldsScreen && !registry.has(info.id)) screenMoved(info.id);
         // WHY first: a resume's first page needs a chat state to land in. A replay changes nothing.
         dispatch({ type: 'SESSION_INIT', sessionId: info.id });
         const known = registry.has(info.id);
         registry.dispatch({ type: 'add', rename: true, arriving: [arrival] });
         // Only a genuinely new chat takes focus, and on a remote client not before its place is decided: the restore
         // sends every chat as session:created ahead of the hydrate.
-        if (!known && shown) selectCreatedSession(info.id, recoveryBatchRef.current);
+        // WHY not a page's chat: it opened in the page's own chat panel, so it is listed, never switched to.
+        if (!known && shown && !info.pageId) selectCreatedSession(info.id, recoveryBatchRef.current);
       }
       // A shell session is made by Settings' "Run in terminal" button, which sits
       // on top of the app — without closing Settings the user would never see the
@@ -1679,6 +1690,14 @@ function AppInner() {
   }, [currentViewMode]);
   // Which chat's messages are on screen, so a red failure elsewhere gets its dot. WHY the cover test: a full-screen panel or
   // terminal view hides the strip, so the chat under it is not seen.
+  uncoverChatRef.current = () => {
+    setSettingsOpen(false);
+    setActiveView('chat');
+    dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' });
+    dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' });
+    // Unsaved project edits still ask first.
+    if (artifactState.projectViewOpen) guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }));
+  };
   const chatCovered = activeView === 'marketplace' || activeView === 'library' || settingsOpen
     || artifactState.projectViewOpen || artifactState.pageViewOpen || artifactState.pagesViewOpen;
   useEffect(() => { setNoticeViewer('main', noticeViewerFor({ viewMode: currentViewMode, sessionId, covered: chatCovered })); }, [currentViewMode, sessionId, chatCovered]);
@@ -1725,7 +1744,6 @@ function AppInner() {
   const headerSessions = useMemo(() => (pastTab ? [...timedSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : timedSessions), [timedSessions, pastTab]);
   // The rows of chats open in other windows show their idle time too.
   const timedDirectory = useDirectoryTimes(windowDirectory, sessionSummaries);
-  const canBypass = currentSession?.skipPermissions ?? false;
   // Native sessions: permission modes are a harness policy, not a PTY shift+tab cycle, so hide the badge and cycle.
   const isNativeSession = currentSession?.provider === 'native';
   // Which provider the model is billed to, and what the plan-limit card offers.
@@ -1763,8 +1781,8 @@ function AppInner() {
   // chat shows "ask", its real starting mode, only until the async read answers.
   const currentNativeMode: NativePermissionMode | 'unknown' = sessionId ? (nativePermissionModes.get(sessionId) ?? 'ask') : 'ask';
 
-  const { gateSkip, skipWarning, gateFullAuto, fullAutoWarning, gateAgyAuto, agyAutoWarning, cycleNativePermission, cyclePermission } =
-    usePermissionCycling({ sessionId, registry, currentModel, canBypass, currentPermissionMode, currentNativeMode, showBlockedSend, cycleNativeNow, cycleClaudeNow });
+  const { gateSkip, skipWarning, gateFullAuto, fullAutoWarning, gateAgyAuto, agyAutoWarning, cycleNativePermission, cyclePermission, pageChatPermission } =
+    usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow });
 
   // No "trust gate passed = started" shortcut: it would switch the startup safety net off for every later dialog. The cover
   // steps aside for any waiting prompt; the first real hook event marks the start.
@@ -1962,14 +1980,15 @@ function AppInner() {
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
-    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
+    // Messages still waiting are lost by closing, so then the prompt shows anyway.
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chatStore.getState().get(id)?.queuedMessages.length) {
       lastClosedRef.current = { id, name };
       closeNow(id, name);
     } else {
       setClosePromptName(name);
       setClosePromptFor(id);
     }
-  }, [removeSessionLocally, closeNow]);
+  }, [removeSessionLocally, closeNow, chatStore]);
   const handleReorderSessions = useCallback((fromIndex: number, toIndex: number) => {
     registry.dispatch({ type: 'reorder', from: fromIndex, to: toIndex });
   }, [registry]);
@@ -2461,16 +2480,14 @@ function AppInner() {
         settingsDangerBadge={settingsDangerBadge}
       />
       {/* Pages: the library and, above it, an open page. Both draw nothing while closed. */}
+      {/* Automations (pages-finish step 4, design stage): the check a chat-made automation shows before it turns on. */}
+      <AutomationCheckDialog crashName="Automations" load={screensReady} />
       <PagesView
         crashName="Pages" wanted={artifactState.pagesViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' })}
         load={screensReady || artifactState.pagesViewOpen}
         // Make a page / Edit open the new-chat dialog with the request waiting, unsent.
         onMakePage={() => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' })}
-        onEditPage={(page) => setPageCreate({
-          title: `Edit ${page.name}`,
-          initialInput: `/page-builder edit "${page.name}" `,
-          cwd: page.home.kind === 'project' ? page.home.path : undefined,
-        })}
+        onEditPage={editPage}
       />
       <PageHost
         crashName="This page" wanted={artifactState.pageViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' })}
@@ -2482,6 +2499,11 @@ function AppInner() {
         onCreatePage={() => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' })}
         // A page's button opens the same dialog with its message waiting; nothing is sent until Start. Refused while it is open.
         onStartSession={offerPageSession}
+        // Page settings' Edit in chat, opened from an open page's top bar.
+        onEditPage={editPage}
+        // The page's assistant (pages-finish step 3) names its chat from this list and notices when its tab closes.
+        sessions={sessions}
+        chatPermission={pageChatPermission}
       />
       <PageCreateDialog
         request={pageCreate}
@@ -2588,6 +2610,7 @@ function AppInner() {
       <CloseChatPrompt
         chatId={closePromptFor}
         name={sessions.find((s) => s.id === closePromptFor)?.name ?? closePromptName /* WHY live first: the prompt renames now; a peer window's chat keeps its captured name */}
+        waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
         onDismiss={() => { setClosePromptFor(null); setClosePromptName(undefined); }}
         onClose={(id) => {
           // WHY the captured name first, unlike the title shown: a chat in another window is in no list here.
@@ -2770,6 +2793,9 @@ export async function bootBuddyOnLaunch(): Promise<void> {
   } catch { /* a throwing bridge is not a refusal — leave the preference alone */ }
 }
 
+// Holds popups a pages-sharing drawing puts in the 'app' slot; null unless the photo-only build filled it.
+function DrawnAppSlot(): React.ReactElement { return <>{useDrawnSlot('app')}</>; }
+
 export default function App() {
   // Perf lab: React has mounted the app shell (first commit).
   useEffect(() => { performance.mark('yc:app-mounted'); }, []);
@@ -2797,6 +2823,8 @@ export default function App() {
       <ThemeProvider>
         <ThemeBg />
         <ThemeEffects />
+        {/* WHY: popups drawn for the pages-sharing designs (photo-only build) must live inside the close-key stack, like every real popup; empty in the real app. */}
+        <DrawnAppSlot />
         {/* Order matters: stats sit inside account state and outside the providers that may read them. */}
         <AccountProvider>
           {/* Always-mounted, self-driven overlay: shows a one-time handle prompt

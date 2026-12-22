@@ -29,18 +29,20 @@ const MAX_DIRS = 4000;      // stop after visiting this many directories
 const MAX_DEPTH = 6;        // don't descend deeper than this
 const TIME_BUDGET_MS = 1500; // hard wall-clock cap regardless of tree size
 const CACHE_TTL_MS = 10_000; // dedupe the hero+tab calls and rapid re-switches
-const STATS_AT_ONCE = 16;   // one at a time was most of the walk; unbounded would starve other fs calls
 
 export interface DiscoveryResult {
   files: ArtifactRecord[];
   truncated: boolean; // a cap was hit — the list is incomplete
 }
 
-// The walk itself is cached, so callers that ask while it runs share it instead of walking again.
-const cache = new Map<string, { ts: number; result: Promise<DiscoveryResult> }>();
+const cache = new Map<string, { ts: number; result: DiscoveryResult }>();
+// Walks under way: Projects asks for the same folder from its count and its file list at once.
+const walking = new Map<string, Promise<DiscoveryResult>>();
 
 export function invalidateDiscoveryCache(projectRoot: string): void {
-  cache.delete(canonicalize(projectRoot, null));
+  const key = canonicalize(projectRoot, null);
+  cache.delete(key);
+  walking.delete(key);
 }
 
 // A .git directory or file (worktrees, submodules).
@@ -68,29 +70,30 @@ export function discoveredFileRecord(relPath: string, lastModified: string): Art
   };
 }
 
-// countOnly skips the file dates (most of the cost). Such a walk is never cached, since a list needs the dates; a
-// cached list walk does serve a count.
+// countOnly skips the file dates (most of the cost). Such a walk is never cached or shared, since a list needs the
+// dates; a cached or running list walk does serve a count.
 export function discoverProjectFiles(projectRoot: string, opts?: { countOnly?: boolean }): Promise<DiscoveryResult> {
   const key = canonicalize(projectRoot, null);
-  const now = Date.now();
   const hit = cache.get(key);
-  if (hit && now - hit.ts < CACHE_TTL_MS) return hit.result;
-  if (opts?.countOnly) return walkProject(projectRoot, now, false);
-  const result = walkProject(projectRoot, now, true);
-  cache.set(key, { ts: now, result });
-  return result;
+  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return Promise.resolve(hit.result);
+  const running = walking.get(key);
+  if (running) return running;
+  if (opts?.countOnly) return walkProject(projectRoot, false);
+  const walk: Promise<DiscoveryResult> = walkProject(projectRoot, true).then((result) => {
+    // A walk invalidated while it ran answers its callers but is not kept.
+    if (walking.get(key) === walk) { walking.delete(key); cache.set(key, { ts: Date.now(), result }); }
+    return result;
+  });
+  walking.set(key, walk);
+  return walk;
 }
 
-// '' when the file vanished or cannot be read.
-async function modifiedAt(file: string): Promise<string> {
-  try { return (await fs.promises.stat(file)).mtime.toISOString(); } catch { return ''; }
-}
-
-async function walkProject(projectRoot: string, started: number, withDates: boolean): Promise<DiscoveryResult> {
+async function walkProject(projectRoot: string, withDates: boolean): Promise<DiscoveryResult> {
+  const now = Date.now();
   const files: ArtifactRecord[] = [];
   let dirs = 0;
   let truncated = false;
-  const deadline = started + TIME_BUDGET_MS;
+  const deadline = now + TIME_BUDGET_MS;
 
   async function walk(dir: string, depth: number): Promise<void> {
     if (truncated || depth > MAX_DEPTH) return;
@@ -104,13 +107,9 @@ async function walkProject(projectRoot: string, started: number, withDates: bool
       return; // unreadable (permissions, gone) — skip silently
     }
 
-    // This folder's dates, read together; records are still added in listing order below.
-    const wanted = withDates ? entries.filter((e) => e.isFile() && !isNoiseFile(e.name)).slice(0, MAX_FILES - files.length) : [];
-    const dates = await mapLimit(wanted, STATS_AT_ONCE, (e) => modifiedAt(path.join(dir, e.name)));
-    const modified = new Map(wanted.map((e, i) => [e.name, dates[i]]));
-
+    const found: Array<{ full: string; record: ArtifactRecord }> = [];
     for (const e of entries) {
-      if (truncated) return;
+      if (truncated) break;
       if (e.isSymbolicLink()) continue; // never follow symlinks — loop-safe
       const full = path.join(dir, e.name);
 
@@ -122,15 +121,19 @@ async function walkProject(projectRoot: string, started: number, withDates: bool
         await walk(full, depth + 1);
       } else if (e.isFile()) {
         if (isNoiseFile(e.name)) continue;
-        if (files.length >= MAX_FILES) { truncated = true; return; }
-        const rel = canonicalize(full, projectRoot);
-        files.push(discoveredFileRecord(rel, modified.get(e.name) ?? ''));
+        if (files.length >= MAX_FILES) { truncated = true; break; }
+        const record = discoveredFileRecord(canonicalize(full, projectRoot), '');
+        files.push(record); // listed here to keep its place; dated below
+        found.push({ full, record });
       }
     }
+    if (withDates) await mapLimit(found, 32, async ({ full, record }) => {
+      try { record.lastModified = (await fs.promises.stat(full)).mtime.toISOString(); } catch { /* leave blank */ }
+    });
   }
 
-  // benign: defensive; whatever was collected is still returned.
-  try { await walk(projectRoot, 0); } catch { /* as above */ }
+  // benign: defensive; whatever was collected is still the answer.
+  try { await walk(projectRoot, 0); } catch { /* return what we got */ }
 
   return { files, truncated };
 }

@@ -65,6 +65,7 @@ describe('remote-shim — rejecting failures', () => {
       for (const a of ['begin', 'status', 'wait', 'retry', 'saved-copy', 'force', 'cancel', 'create-params']) out.add(`handoff:${a}`);
     const nativeEntries = read('../src/main/ipc/native.ts');
     for (const [c, constant] of [['native:get-step-guard', 'NATIVE_GET_STEP_GUARD'], ['native:set-step-guard', 'NATIVE_SET_STEP_GUARD'],
+      ['native:get-spend-pause', 'NATIVE_GET_SPEND_PAUSE'], ['native:set-spend-pause', 'NATIVE_SET_SPEND_PAUSE'],
       ['native:get-context-preferences', 'NATIVE_GET_CONTEXT_PREFERENCES'], ['native:set-context-preferences', 'NATIVE_SET_CONTEXT_PREFERENCES']])
       if (nativeEntries.includes(`IPC.${constant}`)) out.add(c);
     // Engine and model-manager channels: a throwing table handler answers { ok:false, error } with the
@@ -131,8 +132,10 @@ describe('remote-shim — rejecting failures', () => {
         'models:set-settings',
         'models:settings',
         'native:get-context-preferences',
+        'native:get-spend-pause',
         'native:get-step-guard',
         'native:set-context-preferences',
+        'native:set-spend-pause',
         'native:set-step-guard',
         // Success is { added, failed }, so a failure must reject, never read as "up to date".
         'provider:refresh-catalog',

@@ -123,6 +123,9 @@ export interface SessionInfo {
    *  API key and the ChatGPT plan), which would show plan usage for API spend. Absent: the renderer reports nothing
    *  when the id is ambiguous. */
   providerType?: string;
+  /** The page this chat is the assistant for. A window adds such a chat to its list but
+   *  never switches to it: it opened in the page's own chat. */
+  pageId?: string;
   /** Text to prefill into the input bar, consumed once by InputBar. */
   initialInput?: string;
   /** Claude Code session still on its startup dialogs (no hook yet): a window connecting mid-startup must not open
@@ -259,7 +262,7 @@ export interface StructuredPatchHunk {
   newLines: number;
   /** Each string begins with ' ' (context), '-' (deletion), or '+' (addition). */
   lines: string[];
-  /** Antigravity only: the change was too large to compare (agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
+  /** The change was too large to compare (harness/tools/edit.ts, agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
   tooLarge?: true;
 }
 
