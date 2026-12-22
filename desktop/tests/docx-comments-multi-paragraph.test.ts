@@ -1,7 +1,5 @@
-// WHY: Word links a comment's resolved flag and reply parent to the LAST
-// paragraph of the comment. This pins that a two-paragraph comment reads as
-// resolved with its reply nested, and that resolve/reply from the app write
-// under the last paragraph's id.
+// WHY: Word links a comment's resolved flag and reply parent to the LAST paragraph of the comment, so reads and
+// the app's resolve/reply must use the last paragraph's id.
 import { describe, it, expect } from 'vitest';
 import { writeFile, readFile, mkdtemp, rm } from 'fs/promises';
 import { join } from 'path';

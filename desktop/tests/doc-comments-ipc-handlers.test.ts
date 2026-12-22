@@ -1,12 +1,6 @@
-// Pins T3's IPC-surface plumbing (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §1.6, review 3 F1): registerDocCommentsHandlers wires
-// docComments:list/add/reply/resolve/reopen/move so EVERY ONE of them —
-// not just list/add — reaches the store's own containment check with the
-// payload's `path` field, refusing a `../../etc/passwd`-shaped path and a
-// symlink-outside-the-project path exactly the same way at the IPC surface
-// as doc-comments-store.test.ts already pins at the store's own API. Also
-// pins the docComments:changed broadcast (un-filtered — design §1.5
-// "Broadcast scope") and the watch/unwatch wiring.
+// IPC plumbing (design §1.6): every docComments channel reaches the store's containment check with `path`, so
+// traversal and symlink escapes are refused at the IPC surface too. Also the unfiltered docComments:changed
+// broadcast and watch/unwatch.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -31,9 +25,8 @@ function fakeIpcMain() {
   };
 }
 
-/** WHY (2026-10-01 one-core R3-8): the docComments:* request channels are channel-table entries now, so this registers the table's entries (the
- *  document-comment ones are what the fake records) behind the SAME deps the old registration took: the change push, and the
- *  live-session folders the project-root gate counts as known. */
+/** The docComments:* channels are channel-table entries: registers them (the fake records them) with the change
+ *  push and the live-session folders the project-root gate counts as known. */
 function registerDocCommentsHandlers(ipcMain: ReturnType<typeof fakeIpcMain>, deps: { getAllWebContents: () => any[]; sessionRoots: () => string[] }): void {
   wireDocCommentsPush(deps);
   const docOnly = { handle: (channel: string, fn: any) => { if (channel.startsWith('docComments:')) ipcMain.handle(channel, fn); }, on: () => {} };
@@ -61,12 +54,7 @@ describe('registerDocCommentsHandlers', () => {
     deps = {
       sent,
       getAllWebContents: () => [{ isDestroyed: () => false, send: (channel: string, payload: any) => sent.push({ channel, payload }) }],
-      // F1 fix (post-T3 build review, blocker): every handler now refuses an
-      // unrecognized projectRoot before touching the store — `root` here is a
-      // bare mkdtemp() dir, never a saved folder or indexed project, so every
-      // EXISTING test in this file needs it to count as a "known" root via the
-      // live-session-cwd carve-out (design §1.4's useActiveProject.ts
-      // precedent), exactly the way a real desktop window would supply it.
+      // `root` is a bare mkdtemp() dir, so it must count as "known" through the live-session-cwd carve-out.
       sessionRoots: () => [root],
     };
   });
@@ -87,14 +75,8 @@ describe('registerDocCommentsHandlers', () => {
     expect(listed.comments).toHaveLength(1);
   });
 
-  // Code review 2026-09-27, Android F1 (cross-platform parity gap):
-  // Android's DocCommentsBridge.kt already refuses a missing/malformed
-  // `selector` on docComments:add with `{ok:false, error:"missing-field",
-  // field:"selector"}` before ever calling addComment — desktop's IPC
-  // handler used to cast `payload?.selector as CommentSelector` straight
-  // through with no check at all, silently persisting a comment with no
-  // selector. This pins that desktop now refuses the SAME shapes, the same
-  // way, on the same channel.
+  // Android refuses a missing or malformed `selector` on add; desktop must refuse the same shapes, or it
+  // persists a comment with no selector.
   describe('a missing or malformed selector is refused (Android parity)', () => {
     it('refuses when selector is entirely absent', async () => {
       const ipcMain = fakeIpcMain();
@@ -138,9 +120,7 @@ describe('registerDocCommentsHandlers', () => {
     });
   });
 
-  // F4 (T5 implementation review): the renderer mints the comment id and
-  // sends it on the `add` payload — this IPC handler forwards it through to
-  // the store rather than always minting its own.
+  // The renderer mints the comment id; the handler forwards it.
   it('forwards a caller-supplied id straight through to the store (F4, T5 review)', async () => {
     const ipcMain = fakeIpcMain();
     registerDocCommentsHandlers(ipcMain as any, deps);
@@ -153,12 +133,8 @@ describe('registerDocCommentsHandlers', () => {
     expect(listed.comments[0].id).toBe(callerId);
   });
 
-  // T13 (redesigned 2026-09-27, threaded-comments-only, §4): a .xlsx target's
-  // mutations are REAL now — same wiring T11 already proved for .docx,
-  // exercised here through the IPC surface. q3.xlsx has two sheets (Q3, By
-  // rep), so a write-side selector must name `sheet` (§4.2). The fixture's
-  // own genuine legacy Notes are never surfaced any more (§4.1) — a real
-  // THREAD is added first so there is something real to reply/resolve/move.
+  // .xlsx mutations are real. q3.xlsx has two sheets, so a write selector must name `sheet`. Legacy Notes are
+  // never surfaced, so a THREAD is added first.
   it('list on a .xlsx target reads the file’s own comments; add/reply/resolve/reopen/move all write for real', async () => {
     await fs.promises.mkdir(path.join(root, 'reports'), { recursive: true });
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'q3-sales-by-rep.xlsx'), path.join(root, 'reports', 'q3.xlsx'));
@@ -231,10 +207,7 @@ describe('registerDocCommentsHandlers', () => {
     const replied = await ipcMain.call(IPC.DOC_COMMENTS_REPLY, {
       path: 'docs/launch-brief.docx', projectRoot: root, id: 'w-1', text: 'thanks', author: 'user',
     });
-    // T5 review (design §1.6, F2): `reply`'s response is enriched to carry the
-    // real persisted `CommentReply` — a docx reply's id depends on the file's
-    // own current state at write time (§1.6's own reasoning), so it can't be
-    // asserted as a literal here; just prove the shape and the ordinal.
+    // A docx reply's id depends on the file's state at write time, so only its shape is asserted.
     expect(replied).toEqual({ ok: true, reply: expect.objectContaining({ text: 'thanks', author: 'user' }) });
     expect((replied as any).reply.id).toMatch(/^w-1-r\d+$/);
 
@@ -267,16 +240,8 @@ describe('registerDocCommentsHandlers', () => {
     expect(missing).toEqual({ ok: false, error: 'comment-not-found' });
   });
 
-  // Review finding #5 (docs/active/reviews/2026-09-27-doc-comments-t9ab-
-  // review.md): the format decision used to run on the caller's OWN path
-  // string (nativeFormatFor(filePath)) before it was ever resolved, so a
-  // `.txt`-named symlink pointing at a real `.docx` extension-matched as
-  // plain text and its comment silently landed in the inert JSON sidecar
-  // instead of the real document. Fixed by deciding format from
-  // `resolveNativeFormat` (the SAME realpath `resolveSourceFilePath` already
-  // computes for containment) — this pins that a project-RELATIVE symlinked
-  // path (the common shape for an assistant/renderer call, since `projectRoot`
-  // is known here) now dispatches to the real document.
+  // Format is decided from the realpath (`resolveNativeFormat`), or a `.txt` symlink to a `.docx` would write
+  // into the inert sidecar. Project-relative is the common shape for a caller.
   it('a .txt symlink pointing at a real .docx is dispatched as the Word document it actually is, not the sidecar', async () => {
     await fs.promises.mkdir(path.join(root, 'docs'), { recursive: true });
     const realDocx = path.join(root, 'docs', 'launch-brief.docx');
@@ -322,8 +287,7 @@ describe('registerDocCommentsHandlers', () => {
       [IPC.DOC_COMMENTS_RESOLVE, { path: evil, projectRoot: root, id: 'c-x', by: 'user' }],
       [IPC.DOC_COMMENTS_REOPEN, { path: evil, projectRoot: root, id: 'c-x', by: 'user' }],
       [IPC.DOC_COMMENTS_MOVE, { path: evil, projectRoot: root, id: 'c-x', newSelector: CELL_SELECTOR }],
-      // Edit/delete build (2026-09-28, design doc §"Edit and delete") — the
-      // same containment check every other id-carrying mutation already has.
+      // Edit/delete get the same containment check.
       [IPC.DOC_COMMENTS_EDIT, { path: evil, projectRoot: root, id: 'c-x', text: 'x' }],
       [IPC.DOC_COMMENTS_EDIT_REPLY, { path: evil, projectRoot: root, id: 'c-x', replyId: 'c-x-r1', text: 'x' }],
       [IPC.DOC_COMMENTS_DELETE, { path: evil, projectRoot: root, id: 'c-x' }],
@@ -377,15 +341,14 @@ describe('registerDocCommentsHandlers', () => {
     const ipcMain = fakeIpcMain();
     registerDocCommentsHandlers(ipcMain as any, deps);
     const args = { path: 'docs/cold.md', projectRoot: root, id: added.id };
-    // T5 review (design §1.6, F2): the plain-sidecar `reply` path is enriched
-    // too, uniformly with docx/xlsx (§1.6's table entry is general).
+    // The sidecar `reply` returns the persisted reply too.
     await expect(ipcMain.call(IPC.DOC_COMMENTS_REPLY, { ...args, text: 'hi', author: 'assistant' })).resolves.toEqual({
       ok: true, reply: expect.objectContaining({ text: 'hi', author: 'assistant' }),
     });
     await expect(ipcMain.call(IPC.DOC_COMMENTS_RESOLVE, { ...args, by: 'assistant' })).resolves.toEqual({ ok: true });
     await expect(ipcMain.call(IPC.DOC_COMMENTS_REOPEN, { ...args, by: 'user' })).resolves.toEqual({ ok: true });
     await expect(ipcMain.call(IPC.DOC_COMMENTS_MOVE, { ...args, newSelector: CELL_SELECTOR })).resolves.toEqual({ ok: true });
-    // Edit/delete build (2026-09-28): same cold-process guarantee.
+    // Same cold-process guarantee for edit/delete.
     await expect(ipcMain.call(IPC.DOC_COMMENTS_EDIT, { ...args, text: 'edited cold' })).resolves.toEqual({ ok: true });
     const relisted = await ipcMain.call(IPC.DOC_COMMENTS_LIST, { path: 'docs/cold.md', projectRoot: root });
     const replyId = relisted.comments[0].replies[0].id;
@@ -395,10 +358,7 @@ describe('registerDocCommentsHandlers', () => {
     await expect(ipcMain.call(IPC.DOC_COMMENTS_DELETE, { path: 'docs/cold.md', projectRoot: root, id: added.id })).resolves.toEqual({ ok: true });
   });
 
-  // Edit/delete build (2026-09-28, design doc §"Edit and delete"): the SAME
-  // format dispatch (resolveNativeFormat -> native docx/xlsx vs. the plain
-  // sidecar) every other mutation above already proved, exercised here for
-  // the four new channels on all three target shapes.
+  // Same format dispatch for the edit/delete channels on all three target shapes.
   describe('docComments:edit / :edit-reply / :delete / :delete-reply — format dispatch', () => {
     it('a plain markdown target round-trips edit/edit-reply/delete-reply/delete through the sidecar', async () => {
       const ipcMain = fakeIpcMain();
@@ -481,10 +441,7 @@ describe('registerDocCommentsHandlers', () => {
   });
 
   it('a caller that omits path gets a distinct missing-field refusal, never a throw or a coerced "undefined" string (F2)', async () => {
-    // F2 fix (optional, post-T3 build review): `reqStr` used to coerce a
-    // missing field via `String(undefined)` — the literal text "undefined" —
-    // which the store then resolved as if it were a real (if nonsensical)
-    // path. It now refuses honestly before ever reaching the store.
+    // `String(undefined)` would be resolved as a real path, so a missing field is refused before the store.
     const ipcMain = fakeIpcMain();
     registerDocCommentsHandlers(ipcMain as any, deps);
     await expect(ipcMain.call(IPC.DOC_COMMENTS_REPLY, { projectRoot: root, id: 'c-x', text: 'x', author: 'user' }))
@@ -499,11 +456,7 @@ describe('registerDocCommentsHandlers', () => {
   });
 
   describe('projectRoot gate (post-T3 build review, F1 — blocker)', () => {
-    // RED-BEFORE-GREEN: against the pre-fix commit (58ee463df) every case in
-    // this block resolves ok:true (or a store-level error unrelated to the
-    // root) instead of refusing — the store's own containment check only
-    // proves `path` resolves inside WHATEVER root it is given, so it never
-    // caught a forged root at all.
+    // The store's containment check cannot catch a forged root; the gate does.
     it('refuses "/" as projectRoot on every one of the ten mutation/list channels', async () => {
       const ipcMain = fakeIpcMain();
       registerDocCommentsHandlers(ipcMain as any, deps);
@@ -558,16 +511,8 @@ describe('registerDocCommentsHandlers', () => {
     });
   });
 
-  // Live-refresh review (2026-09-27, finding 1 — high): every OTHER
-  // native-format entry point with no `projectRoot` (list/add/reply/resolve/
-  // reopen/move) already ran the resolved absolute path through
-  // `authorizeBytesRead`, refusing `path-not-tracked` for anything that isn't
-  // a saved folder, an indexed project, or a tracked external artifact
-  // (doc-comments-dispatch.test.ts's own "fallback (no projectRoot)
-  // source-file gate" tests) — `docComments:watch` skipped this gate
-  // entirely, letting a caller start a live filesystem watch on an arbitrary
-  // absolute `.docx`/`.xlsx` path. Mirrors doc-comments-remote-relay.test.ts's
-  // identically-named block for the WS surface.
+  // `docComments:watch` needs the same `authorizeBytesRead` gate as the other no-projectRoot entry points, or
+  // a caller can watch any absolute .docx/.xlsx. Mirrors doc-comments-remote-relay.test.ts.
   describe('fallback (no projectRoot) source-file gate (F1 blocker, Gate 2)', () => {
     it('refuses to watch an untracked absolute .docx path with no projectRoot', async () => {
       const untrackedDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-doc-comments-ipc-untracked-'));
@@ -599,16 +544,12 @@ describe('registerDocCommentsHandlers', () => {
   it('broadcasts docComments:changed to every webContents, un-filtered', async () => {
     const ipcMain = fakeIpcMain();
     registerDocCommentsHandlers(ipcMain as any, deps);
-    // Deliberately NO pre-created .youcoded/comments/ directory: this is the
-    // very-first-comment-on-a-fresh-project case doc-comments-watcher.ts's
-    // watchComments() pre-creates the directory for BEFORE starting chokidar
-    // specifically so it is caught (see its own WHY comment).
+    // No pre-created .youcoded/comments/: watchComments() must create it before chokidar starts, or a fresh
+    // project's first comment is missed.
     const watched = await ipcMain.call(IPC.DOC_COMMENTS_WATCH, { path: 'docs/live.md', projectRoot: root });
     expect(watched.ok).toBe(true);
-    // Retried, not a single write: the FIRST write also creates
-    // .youcoded/comments/ itself, which chokidar may still be arming a watch
-    // for (project-watcher.test.ts's own documented macOS/first-write gap) —
-    // a retry loop is the same discipline that file's untilLive() uses.
+    // Retried: the FIRST write also creates .youcoded/comments/, which chokidar may still be arming
+    // (project-watcher.test.ts's untilLive()).
     const deadline = Date.now() + 12_500;
     let sawChange = false;
     for (let attempt = 0; Date.now() < deadline && !sawChange; attempt++) {
@@ -621,8 +562,7 @@ describe('registerDocCommentsHandlers', () => {
     }
     expect(sawChange).toBe(true);
     const evt = deps.sent.find((s) => s.channel === IPC.DOC_COMMENTS_CHANGED);
-    // F3 (T5 review): the push now carries `projectRoot` too, so a renderer
-    // watching two projects that share a relative path can tell them apart.
+    // `projectRoot` lets a renderer tell apart two projects sharing a relative path.
     expect(evt.payload).toEqual({ path: 'docs/live.md', projectRoot: root });
   });
 
@@ -639,8 +579,8 @@ describe('registerDocCommentsHandlers', () => {
     expect(deps.sent.some((s) => s.channel === IPC.DOC_COMMENTS_CHANGED)).toBe(false);
   });
 
-  // WHY: unwatch used to re-run the project-root gate / target resolution; once the root was no longer recognised the
-  // refusal skipped the release and the watcher leaked. It must release the target that watch registered.
+  // WHY: unwatch must release what watch registered, not re-run the gate, or a root that stops being
+  // recognised leaks the watcher.
   it('unwatch still releases the watch after the project root stops being recognised', async () => {
     const ipcMain = fakeIpcMain();
     let known = [root];

@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// The skills drawer's handle (useDrawerResize): opens at 70%, click toggles full height,
-// a drag far down closes it, and every open starts at the default again — Destin's
-// "should always reset to the original position after close/open, no memory of last
-// position" (ui-labels-batch#LB-3). Since 2026-11-02 the drawer is always laid out at full height and SLIDES
-// (useDrawerResize.ts — why), so the height it shows is its full height minus how far it is slid down.
+// The skills drawer's handle (useDrawerResize): opens at 70%, click toggles full height, a far drag down
+// closes it, and every open starts at the default. The drawer is laid out at full height and SLIDES, so the
+// visible height is full height minus the slide.
 import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent, act } from '@testing-library/react';
 import { useDrawerResize } from '../src/renderer/hooks/useDrawerResize';
@@ -89,7 +87,7 @@ describe('useDrawerResize', () => {
     expect(shown(drawer)).toBe(DEFAULT());
   });
 
-  // Final review F43: a touch the system takes away mid-drag (pointercancel) used to run the drop.
+  // A touch the system takes away mid-drag (pointercancel) must not run the drop.
   it('a cancelled drag neither closes the drawer nor toggles full height', () => {
     const { drawer, handle, onClose } = setup();
     fireEvent.pointerDown(handle, { clientY: 400, pointerId: 1 });

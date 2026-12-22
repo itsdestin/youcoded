@@ -48,10 +48,8 @@ describe('nearestSlotId', () => {
   });
 
   it('keeps a wide pill within half a dot of its hole', () => {
-    // The old nearest-NEIGHBOUR test needed the cursor at a dot's centre before
-    // that dot stepped aside, so a 179px pill overlapped three dots before its
-    // gap opened. Now the gap follows the pill's centre: 13px past the first
-    // slot centre it is already heading for d1's slot.
+    // The gap follows the pill's centre, not the cursor reaching a dot's centre, so a wide pill never overlaps
+    // several dots before its gap opens.
     expect(nearestSlotId(mixed, 'wide', 89.5 + 12, 2)).toBeNull();
     expect(nearestSlotId(mixed, 'wide', 89.5 + 14, 2)).toBe('d1');
     expect(nearestSlotId(mixed, 'wide', 167.5, 2)).toBe('d3');
@@ -87,14 +85,9 @@ describe('nextSlotId — the neighbour ahead yields early, in either direction',
   const c0 = 89.5;                       // the wide pill's own slot centre
 
   it('moving right, a dot yields when the pill\'s edge is `margin` short of it — its CENTRE, margin being −12', () => {
-    // The pill's right edge is at centre + 89.5; d1's left is 181. Contact is
-    // centre 91.5; the yield line is margin short of that (past it: −12 is
-    // d1's centre (dots are 24px since 2026-09-27; 28 and −14 before) — Chrome's rule. R7, 2026-09-03: at −27, 1px before the far
-    // edge, a release with the pill over 26 of the dot's 28px was NOT a pass,
-    // and the pill glided back a whole pitch; at the row's end, where the
-    // clamped pill reaches the far edge by 1px, a hand let go a few px short
-    // and "it moves back rightward a bit"). The dot is half-flowed by then
-    // (SessionStrip's flow) and its other image is half-grown behind.
+    // The pill's right edge is at centre + 89.5 and d1's left is 181, so contact is centre 91.5. The yield
+    // line is `margin` short of that (-12 is d1's centre; dots are 24px). A line near the far edge would make
+    // a release over most of the dot not count, and the pill glide back a pitch.
     const line = c0 + PILL_GAP - DRAG_TUNE.margin;   // 103.5
     expect(DRAG_TUNE.margin).toBe(-12);
     expect(nextSlotId(row, 'wide', null, line - 0.5, 1, 2)).toBeNull();
@@ -160,10 +153,8 @@ describe('reorderIndices', () => {
   });
 
   it('stays correct when pills are missing from the strip (overflow)', () => {
-    // THE REGRESSION. The strip shows a, c, d — b is in the "+1" overflow
-    // bucket. Dropping a onto d is canonical (0 -> 3). The old code passed a
-    // canonical "from" and a VISIBLE "to" (0 -> 2), which App.tsx spliced into
-    // the wrong slot. Ids cannot desync.
+    // The strip shows a, c, d (b is in "+1"). Positions among visible pills differ from canonical indexes, so
+    // the reorder passes ids.
     const all = ['a', 'b', 'c', 'd'];
     expect(reorderIndices(all, 'a', 'd')).toEqual({ from: 0, to: 3 });
   });
@@ -197,10 +188,8 @@ describe('neighbourOffsets', () => {
   });
 
   it('opens a hole exactly the size of the slot the pill is heading for', () => {
-    // The row's total width must not change: the three dots vacate on the
-    // right (each steps over by the wide pill's 179 + gap) what the wide pill
-    // vacates on the left, and the slot it is heading for — three dots plus
-    // gaps to the right of its origin — is where slotCentres says it sits.
+    // The row's total width must not change: the dots vacate on the right what the wide pill vacates on the
+    // left.
     const offs = neighbourOffsets(mixed, 'wide', 'd3', 2);
     expect(offs.get('d1')).toBe(-181);
     expect(offs.get('d3')).toBe(-181);
@@ -209,19 +198,9 @@ describe('neighbourOffsets', () => {
 });
 
 describe('the index spaces the strip used to mix', () => {
-  // This is the regression, demonstrated with the REAL packer rather than a
-  // hand-made overflow list — so it proves the divergence is reachable in the
-  // shipping layout, not just constructible on paper.
-  //
-  // packSessions keeps the active pill plus a PREFIX of the others and pushes
-  // the tail into the "+N" chip. visibleSessions then filters the full array,
-  // preserving canonical order. So the moment the active session sits past
-  // that prefix, the visible list is [0, 1, …, k, active] — and the active
-  // pill's position in it is NOT its position in `sessions`.
-  //
-  // The old code read `dragIdx` from the full array and each pill's
-  // `data-session-idx` from the visible one, then handed both straight to
-  // onReorderSessions. Dragging the active pill therefore spliced the wrong row.
+  // Shown with the REAL packer, so the divergence is reachable: it keeps the active pill plus a PREFIX of the
+  // others, so an active session past the prefix sits at a different index in the visible list than in
+  // `sessions`.
   it('diverges on the active pill once the strip overflows', () => {
     const sessions = Array.from({ length: 8 }, (_, i) => ({
       id: `s${i}`,
