@@ -757,11 +757,13 @@ function AuthStep({
 }) {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState<string | undefined>();
   const claude = (window as any).claude;
 
   const handleAuth = async () => {
     setWaiting(true);
     setError(null);
+    setDetails(undefined);
 
     try {
       if (backendType === 'drive') {
@@ -770,6 +772,7 @@ function AuthStep({
           await onSuccess({ remoteName: result.remoteName });
         } else {
           setError(result.error || SIGN_IN_NO_REASON);
+          setDetails(result.details);
         }
       } else if (backendType === 'github') {
         const result = await claude.sync.setup.authGithub();
@@ -818,7 +821,7 @@ function AuthStep({
             {waiting ? (
               <LoadingState variant="inline" verb="Waiting for" what="you to finish signing in, in your browser" />
             ) : error ? (
-              <ErrorState mode="recoverable" variant="inline" message={error} onRetry={() => void handleAuth()} />
+              <ErrorState mode="recoverable" variant="inline" message={error} details={details} onRetry={() => void handleAuth()} />
             ) : (
               <Button size="lg" className="w-full" onClick={handleAuth}>
                 {buttonLabel}

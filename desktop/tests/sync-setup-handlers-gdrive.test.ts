@@ -1,6 +1,6 @@
 // "Sign in again" repairs the same Drive connection, and a phone never runs the install
 // script. Stand-in `rclone` and `bash` on PATH: no real login, config or install.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -21,7 +21,10 @@ case "$1" in
   config)
     case "$2" in
       show) echo "type = drive"; grep -qx "$3" "$STUB_REMOTES.tokens" && echo 'token = {"access_token":"x"}'; exit 0 ;;
-      create) echo "$3" >> "$STUB_REMOTES"; [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; echo "$3" >> "$STUB_REMOTES.tokens"; exit 0 ;;
+      create) echo "$3" >> "$STUB_REMOTES"
+        # A sign-in waiting on a browser tab nobody finishes (once).
+        if [ -f "$STUB_REMOTES.hang" ]; then rm "$STUB_REMOTES.hang"; exec sleep 30; fi
+        [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; echo "$3" >> "$STUB_REMOTES.tokens"; exit 0 ;;
       update) [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; exit 0 ;;
       delete) grep -vx "$3" "$STUB_REMOTES" > "$STUB_REMOTES.new"; mv "$STUB_REMOTES.new" "$STUB_REMOTES"; exit 0 ;;
     esac ;;
@@ -74,6 +77,21 @@ describe.skipIf(process.platform === 'win32')('authGdrive', () => {
     expect(await checkGdriveRemote()).toEqual({ configured: true, remoteName: 'work' });
     fs.writeFileSync(path.join(dir, 'remotes.tokens'), '');
     expect(await checkGdriveRemote()).toEqual({ configured: false, remoteName: null });
+  });
+
+  it('starting again stops the sign-in still waiting, and its half-made connection goes first', async () => {
+    fs.writeFileSync(path.join(dir, 'remotes.hang'), '');
+    const abandoned = authGdrive();
+    await vi.waitFor(() => expect(lines()).toContain('config create gdrive2 drive'));
+    const again = await authGdrive();
+    expect(await abandoned).toMatchObject({ success: false, error: "Google sign-in wasn't finished." });
+    expect(again).toEqual({ success: true, remoteName: 'gdrive2' });
+    expect(remotes()).toEqual(['gdrive', 'gdrive2']);
+  }, 15_000);
+
+  it('a failure reads as one sentence, with rclone\'s own words kept as details', async () => {
+    process.env.STUB_FAIL = '1';
+    expect(await authGdrive()).toMatchObject({ error: "Google sign-in wasn't finished.", details: 'sign-in failed\n' });
   });
 
   it('re-authorises the SAME connection when told which one — never creates gdrive2', async () => {

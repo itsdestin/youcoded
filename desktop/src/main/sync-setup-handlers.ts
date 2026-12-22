@@ -42,6 +42,21 @@ async function safeExec(
   }
 }
 
+/** One Google sign-in: killed when `signal` fires, and settles only after rclone has really exited. */
+function signInExec(args: string[], signal: AbortSignal): Promise<{ code: number; stderr: string }> {
+  if (signal.aborted) return Promise.resolve({ code: 1, stderr: '' });
+  return new Promise((resolve) => {
+    // Not execFile's own `signal` option: that reports back before the process is gone, and the old one
+    // still holds rclone's sign-in port.
+    const child = execFile('rclone', args, { timeout: AUTH_TIMEOUT }, (err, _stdout, stderr) => {
+      signal.removeEventListener('abort', kill);
+      resolve({ code: err ? 1 : 0, stderr: stderr?.toString() || err?.message || '' });
+    });
+    const kill = () => { child.kill(); };
+    signal.addEventListener('abort', kill, { once: true });
+  });
+}
+
 /** Find a binary in PATH. Returns the full path or null. */
 async function findBinary(name: string): Promise<string | null> {
   // Use 'where' on Windows, 'which' elsewhere
@@ -202,18 +217,32 @@ export async function checkGdriveRemote(): Promise<{
   return { configured: false, remoteName: null };
 }
 
+type GdriveAuthResult = { success: boolean; remoteName: string; error?: string; details?: string };
+
+const SIGN_IN_UNFINISHED = "Google sign-in wasn't finished.";
+
+let gdriveSignIn: { abort: AbortController; done: Promise<unknown> } | null = null;
+
 /**
- * rclone's Google Drive OAuth flow (opens the browser; resolves on sign-in or timeout).
+ * rclone's Google Drive OAuth flow (opens the browser; resolves on sign-in or timeout). A new call stops the
+ * one still waiting: rclone's sign-in listens on one fixed port, so two can never run together.
  */
-export async function authGdrive(existingRemote?: string): Promise<{
-  success: boolean;
-  remoteName: string;
-  error?: string;
-}> {
+export async function authGdrive(existingRemote?: string): Promise<GdriveAuthResult> {
   // The name becomes a command argument: only a plain connection name is accepted.
   if (existingRemote !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(existingRemote)) {
     return { success: false, remoteName: existingRemote, error: 'Google sign-in failed' };
   }
+  const previous = gdriveSignIn;
+  previous?.abort.abort();
+  const abort = new AbortController();
+  // Chained so the old attempt's `config delete` is over before this one picks a name.
+  // benign: the previous attempt's own caller already has its failure.
+  const done = Promise.resolve(previous?.done).catch(() => {}).then(() => runGdriveSignIn(existingRemote, abort.signal));
+  gdriveSignIn = { abort, done };
+  return done;
+}
+
+async function runGdriveSignIn(existingRemote: string | undefined, signal: AbortSignal): Promise<GdriveAuthResult> {
   // Pick a remote name that doesn't conflict with existing ones
   const listResult = await safeExec('rclone', ['listremotes']);
   const existingRemotes = listResult.code === 0
@@ -226,11 +255,11 @@ export async function authGdrive(existingRemote?: string): Promise<{
   if (existingRemote !== undefined) {
     const exists = existingRemotes.includes(existingRemote);
     const args = exists ? ['config', 'update', existingRemote] : ['config', 'create', existingRemote, 'drive'];
-    const result = await safeExec('rclone', args, { timeout: AUTH_TIMEOUT });
+    const result = await signInExec(args, signal);
     if (result.code !== 0) {
       // A connection just created and never signed in is removed.
       if (!exists) await safeExec('rclone', ['config', 'delete', existingRemote]);
-      return { success: false, remoteName: existingRemote, error: result.stderr || 'Google sign-in failed or timed out' };
+      return { success: false, remoteName: existingRemote, error: SIGN_IN_UNFINISHED, details: result.stderr };
     }
     return { success: true, remoteName: existingRemote };
   }
@@ -243,14 +272,12 @@ export async function authGdrive(existingRemote?: string): Promise<{
   }
 
   // Create the rclone remote — this opens the browser for OAuth
-  const result = await safeExec('rclone', ['config', 'create', remoteName, 'drive'], {
-    timeout: AUTH_TIMEOUT,
-  });
+  const result = await signInExec(['config', 'create', remoteName, 'drive'], signal);
 
   if (result.code !== 0) {
     // rclone writes the section BEFORE sign-in; left behind it reads as a connected account.
     await safeExec('rclone', ['config', 'delete', remoteName]);
-    return { success: false, remoteName, error: result.stderr || 'Google sign-in failed or timed out' };
+    return { success: false, remoteName, error: SIGN_IN_UNFINISHED, details: result.stderr };
   }
 
   // Check the connection just made, by name: with a second account, "any Drive connection" is the first one.
