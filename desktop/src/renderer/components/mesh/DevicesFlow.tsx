@@ -197,7 +197,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
       setPreview(null); setTicked(new Set()); setView('list');
     } else { setView('remove'); }
   };
-  // WHY the number is sent: the yes is for the combine question the person saw; main refuses any other (`question-changed`).
+  // WHY the number is sent: the yes is for the question (number, and any lists) the person saw; main refuses any other (`question-changed`).
   const doCombine = async () => { await run(() => Promise.resolve(b!.joinDecide(true, joining?.number ?? ''))); };
   const startRemove = async (id: string) => {
     setNote(null);
@@ -257,17 +257,18 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     body = <OneJobText><p>Loading {W.loading}…</p></OneJobText>;
   } else if (joining) {
     // This device is joining another set.
-    title = joining.stage === 'combine' ? W.combineTitle : W.waitTitle;
+    title = joining.stage === 'combine' ? W.combineTitle : joining.stage === 'confirm' ? W.askTitle : W.waitTitle;
     size = joining.stage === 'combine' ? 'panel' : 'prompt';
     if (joining.stage === 'failed') {
       body = <FailureNotice failure={joining.failure ?? { reason: 'error' }} onReport={() => setReport(true)} onRetry={() => { void b?.joinCancel().then(() => { setFailure(null); setView(canScan() && cameraOk ? 'join-scan' : 'join-type'); return refresh(); }); }} />;
     } else if (joining.stage === 'done') {
       body = <OneJobCard actions={<Button onClick={() => { void b?.joinCancel().then(() => { setNote(W.joinedNote); setView('list'); return refresh(); }); }}>{W.done}</Button>}><OneJobText><p>{W.joinedNote}</p></OneJobText></OneJobCard>;
     } else if (joining.stage === 'combine' && joining.combine) {
-      body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} busy={busy}
+      body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} number={joining.number ?? ''} busy={busy}
         onYes={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
+    } else if (joining.stage === 'confirm') {
+      body = <NumberAskBody number={joining.number ?? ''} busy={busy} onAdd={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
     } else {
-      // NOT DRAWN YET: stage 'confirm' (compare the number and say it matches) needs a screen Destin approves; until then it shows as the wait.
       body = <NumberWaitBody number={joining.number ?? null} onCancel={joining.stage === 'adding' ? undefined : () => void toList()} waiting={joining.stage === 'connecting' ? W.connecting : joining.stage === 'adding' ? W.finishing : W.waitUnder} />;
     }
   } else if (hosting && (hosting.stage === 'asking' || hosting.stage === 'waiting-agree' || hosting.stage === 'added' || hosting.stage === 'declined')) {
@@ -282,7 +283,8 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
         onAdd={() => (hosting.combine && !nothingToCombine(hosting.combine.mine, hosting.combine.theirs) ? setHostStep('counts') : void doAdd())} onCancel={() => void run(() => b!.addDecide(false))} />;
     } else if (hosting.stage === 'waiting-agree') {
       title = W.waitTitle; size = 'prompt';
-      body = <NumberWaitBody number={null} waiting={W.waitAgree(nameOfWho)} />;
+      // WHY the number stays: the person at the new device is comparing against it right now
+      body = <NumberWaitBody number={hosting.number ?? null} waiting={W.waitAgree(nameOfWho)} />;
     } else if (hosting.stage === 'added') {
       title = W.addTitle; size = 'prompt';
       body = <OneJobCard actions={<Button onClick={() => void toList()}>{W.done}</Button>}><OneJobText><p>{W.addedNote(nameOfWho)}</p></OneJobText></OneJobCard>;

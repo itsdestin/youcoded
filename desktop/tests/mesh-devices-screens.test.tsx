@@ -462,14 +462,20 @@ describe('Join your devices', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(calls).toContainEqual(['joinDecide', false]));
   });
-  // WHY (owner's decision 2026-12-22): the new device confirms the number itself, so no screen ever answers for the person. The button for it is not drawn yet.
-  it('a join waiting for this person to confirm the number is never answered by itself', async () => {
-    const combine = { together: [{ name: 'Desktop' }], theirs: { chats: 0, projects: 0 }, mine: { chats: 0, projects: 0 } };
-    current = state([DESKTOP], { joining: { stage: 'confirm', number: '47 29', combine } });
+  // WHY (owner's decision 2026-12-22): the new device confirms the number itself, so no screen ever answers for the person.
+  it('the new device shows the number and waits for this person: yes answers for that number, nothing is answered by itself', async () => {
+    current = state([DESKTOP], { joining: { stage: 'confirm', number: '47 29' } });
     await openDevices();
-    await new Promise((r) => setTimeout(r, 100));
+    expect(await screen.findByLabelText('Matching number 47 29')).toBeTruthy();
     expect(calls.filter((c) => c[0] === 'joinDecide')).toEqual([]);
-    expect(screen.queryByText('Combine your devices?')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29']));
+  });
+  it('the adding device keeps the number up while the new device is asked', async () => {
+    current = state([DESKTOP], { hosting: { stage: 'waiting-agree', code: '', expiresAtMs: Date.now() + 60_000, who: { name: 'Phone', platform: 'android' }, number: '47 29' } });
+    await openDevices();
+    expect(await screen.findByLabelText('Matching number 47 29')).toBeTruthy();
+    expect(screen.getByText('Waiting for Phone to agree.')).toBeTruthy();
   });
   it('the wording follows the real counts: "Both sides" only when both hold something, and an uncounted side is never called empty', async () => {
     const one = { together: [{ name: 'Desktop' }], theirs: { chats: 5, projects: 0 }, mine: { chats: 0, projects: 0 } };

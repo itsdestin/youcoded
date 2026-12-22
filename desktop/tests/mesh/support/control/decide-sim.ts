@@ -10,7 +10,7 @@
 //
 // DIFFERENCES FROM THE PROTOTYPE (each is deliberate, and listed in the Phase 5 report):
 //  * Entries are real: signed, encoded, parsed back through the strict readers. Roster entries are real roster entries.
-//  * The roster is the real RosterVerifier, so which removals stand is the roster's answer (mutual removal rule 'first-admitted').
+//  * The roster is the real RosterVerifier, so which removals stand is the roster's answer (removals only add up).
 //  * Control entries cite only control entries; roster entries cite only roster entries (the real two-log shape).
 //  * "Re-add" (readdAll) is a re-PAIR: the removed device's lines move to a NEW device identity (the roster never re-adds a key).
 //  * P5 (the clock) is a source check (decide never reads `at`), since changing `at` changes entry ids.

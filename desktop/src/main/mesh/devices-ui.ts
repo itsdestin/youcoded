@@ -201,7 +201,7 @@ export class MeshDevicesUi {
     const j = this.#svc.joinStatus();
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
-    if (j.stage === 'merging') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
+    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
     const p = this.#svc.joinPrompt();
     if (p) {
       // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.

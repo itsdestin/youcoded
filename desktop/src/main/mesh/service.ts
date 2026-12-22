@@ -3018,6 +3018,8 @@ export class MeshService {
       return no;
     }
     const out = jn.j.agree(approve);
+    // WHY noted at once: from this yes on the screen says "Finishing" and offers no Cancel, because the other device may complete the join
+    if (approve && out.length) this.#joinState = { ...this.#joinState, stage: 'await-welcome' };
     if (this.#joinMeeting) for (const m of out) this.#joinMeeting.send(m);
     if (!approve) { this.#joinState = { stage: 'failed', done: false, failed: 'declined-here' }; this.#joiner = null; this.#merging = false; this.#joinMeeting?.close(); }
     return out;

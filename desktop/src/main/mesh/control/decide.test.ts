@@ -243,7 +243,7 @@ describe('order, duplication, the roster', () => {
     const merged = decide(CHAT, l.all, gone);
     expect(Object.values(merged.versions).filter((v) => !v.tail).map((v) => v.hostEntry)).toEqual([t2.idHex]);
   });
-  it('mutual removal is the roster\'s answer (first-admitted stays); decide just follows it', () => {
+  it('a removal written after seeing your own removal changes nothing, and decide follows the roster', () => {
     const l = new Log(); l.mk(A, claim(A));
     const r = roster([A, B, C], [{ by: A, target: B }, { by: B, target: A }]);
     const d = decide(CHAT, l.all, r.view);
