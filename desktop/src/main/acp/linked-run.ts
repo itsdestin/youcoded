@@ -75,6 +75,11 @@ export class LinkedRuns {
     return done;
   }
 
+  /** The chats with a run going (only the given one, when given). */
+  sessions(sessionId?: string): string[] {
+    return [...new Set([...this.active.values()].map((r) => r.sessionId))].filter((id) => sessionId === undefined || id === sessionId);
+  }
+
   /** Ends this chat's runs and waits for their processes to be gone. */
   async stop(sessionId?: string): Promise<void> {
     const mine = [...this.active].filter(([, r]) => sessionId === undefined || r.sessionId === sessionId);

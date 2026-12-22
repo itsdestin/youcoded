@@ -1,6 +1,7 @@
 // Which outside agents exist on this computer and which the person switched on (~/.youcoded/linked-agents.json).
 // Nothing is ever installed: an agent is listed only when its program is already here.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { NativeHome } from '../native-home';
 import { log } from '../logger';
@@ -15,10 +16,13 @@ interface Stored { enabled: string[]; custom: Array<{ name: string; command: str
 /** Full path of a program on PATH, or null. */
 export type ProgramFinder = (command: string) => Promise<string | null>;
 
-const findProgram: ProgramFinder = async (command) => {
-  const which = require('which') as (cmd: string, opts: { nothrow: true }) => Promise<string | null>;
-  return which(command, { nothrow: true });
-};
+/** PATH, plus where OpenCode's and Bun's installers put programs: they add those to the terminal's startup file
+ *  only, which an app opened from a menu never reads. */
+export function findProgram(command: string, home = os.homedir()): Promise<string | null> {
+  const which = require('which') as (cmd: string, opts: { nothrow: true; path: string }) => Promise<string | null>;
+  const extra = [path.join(home, '.opencode', 'bin'), path.join(home, '.bun', 'bin')];
+  return which(command, { nothrow: true, path: [process.env.PATH ?? '', ...extra].join(path.delimiter) });
+}
 
 /** Words split on spaces, with "double" or 'single' quotes keeping spaces. No shell ever reads this. */
 export function splitCommand(line: string): string[] | null {
@@ -59,7 +63,7 @@ export class LinkedAgents {
   private stored: Stored = { enabled: [], custom: [] };
   private loaded = false;
 
-  constructor(private readonly home: NativeHome, private readonly find: ProgramFinder = findProgram) {}
+  constructor(private readonly home: NativeHome, private readonly find: ProgramFinder = (command) => findProgram(command)) {}
 
   /** Read off the main thread, before a chat's tools are first built. A damaged file reads as nothing switched on. */
   async load(): Promise<void> {

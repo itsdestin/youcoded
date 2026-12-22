@@ -55,7 +55,7 @@ export default function LinkedAgentsSection() {
     <section data-testid="linked-agents">
       <SectionLabel className="mb-2">Other agents</SectionLabel>
       <p className="mb-2 text-2xs text-fg-dim leading-relaxed">
-        Your assistant can hand a task to another agent on this computer when you ask. Each one follows its own safety rules, not YouCoded’s, and may read, change or run things without asking you.
+        In chats with the built-in assistant (not Claude Code), you can ask it to hand a task to another agent on this computer. Each one follows its own safety rules, not YouCoded’s, and may read, change or run things without asking you.
       </p>
       <div className={`${CARD_LEVEL_1} p-2 space-y-2`}>
         {loadError ? (

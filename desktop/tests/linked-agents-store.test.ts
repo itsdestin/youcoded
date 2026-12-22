@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LinkedAgents, splitCommand } from '../src/main/acp/linked-agents';
+import { LinkedAgents, findProgram, splitCommand } from '../src/main/acp/linked-agents';
 import { NativeHome } from '../src/main/native-home';
 
 const dirs: string[] = [];
@@ -56,9 +56,20 @@ describe('outside agents list', () => {
 
   it('offers nothing from a damaged file', async () => {
     const { store, root } = rig();
-    fs.writeFileSync(path.join(root, 'linked-agents.json'), 'not json');
+    fs.mkdirSync(path.join(root, '.youcoded'));
+    fs.writeFileSync(path.join(root, '.youcoded', 'linked-agents.json'), 'not json');
     await store.load();
     expect(store.enabledNow()).toEqual([]);
+  });
+
+  // An app opened from a menu has no terminal startup file on its PATH.
+  it.skipIf(process.platform === 'win32')('finds a program in the folder OpenCode installs to', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-linked-home-'));
+    dirs.push(home);
+    const program = path.join(home, '.opencode', 'bin', 'yc-fake-opencode');
+    fs.mkdirSync(path.dirname(program), { recursive: true });
+    fs.writeFileSync(program, '#!/bin/sh\n', { mode: 0o755 });
+    expect(await findProgram('yc-fake-opencode', home)).toBe(program);
   });
 
   it('splits a command without a shell', () => {

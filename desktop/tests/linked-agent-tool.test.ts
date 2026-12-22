@@ -82,11 +82,42 @@ describe('AskAgent', () => {
     const stopped: Array<string | undefined> = [];
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-linked-host-'));
     const host = new NativeSessionHost(new SessionStore(new NativeHome(root)), async () => { throw new Error('unused'); }, async () => ({ contextLength: null, totalSlots: null }), async () => null, async () => null);
-    (host as any).linkedRuns = { stop: async (id?: string) => { stopped.push(id); } };
+    (host as any).linkedRuns = { sessions: () => [], stop: async (id?: string) => { stopped.push(id); } };
     await host.destroy('chat-1');
     await host.destroyAll();
     expect(stopped).toContain('chat-1');
     expect(stopped).toContain(undefined);
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+  });
+
+  // Two chats: while quit is still closing the first, the second must not carry on with its stopped result.
+  it('quitting mid-run ends every turn: no further model request', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-linked-host-'));
+    const fake = path.join(__dirname, 'helpers', 'fake-acp-agent.mjs');
+    fs.mkdirSync(path.join(root, '.youcoded'));
+    fs.writeFileSync(path.join(root, '.youcoded', 'linked-agents.json'), JSON.stringify({ v: 1, enabled: ['Fake'], custom: [{ name: 'Fake', command: process.execPath, args: [fake, '--mode=hang'] }] }));
+    const requests: Record<string, number> = {};
+    const modelFor = (chat: string) => {
+      const model = scriptModel([{ toolCalls: [{ name: 'AskAgent', input: { agent: 'Fake', description: 'Check it', prompt: 'Check.' } }] }, { text: 'carried on' }]) as any;
+      const reply = model.doStream.bind(model);
+      model.doStream = (options: any) => { requests[chat] = (requests[chat] ?? 0) + 1; return reply(options); };
+      return model;
+    };
+    const models = [modelFor('one'), modelFor('two')];
+    const host = new NativeSessionHost(new SessionStore(new NativeHome(root)), async (b: any) => models[b.modelId === 'one' ? 0 : 1], async () => ({ contextLength: null, totalSlots: null }), async () => null, async () => null,
+      undefined, undefined, undefined, undefined, undefined, undefined, new NativeHome(root));
+    host.on('hook-event', (e: any) => { if (e.type === 'PermissionRequest') host.respondPermission(e.payload._requestId, { behavior: 'allow' }); });
+    // Both agents have said something, so both are mid-task.
+    const speaking = new Set<string>();
+    const working = new Promise<void>((resolve) => host.on('transcript-event', (e: any) => { if (e.data.parentAgentToolUseId) { speaking.add(e.sessionId); if (speaking.size === 2) resolve(); } }));
+    for (const chat of ['one', 'two']) {
+      await host.create({ sessionId: chat, cwd: root, binding: { providerId: 'openrouter', modelId: chat } });
+      host.send(chat, 'ask Fake to check');
+    }
+    await working;
+    await host.destroyAll();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(requests).toEqual({ one: 1, two: 1 });
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
 });

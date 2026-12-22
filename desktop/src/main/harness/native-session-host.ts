@@ -799,12 +799,19 @@ export class NativeSessionHost extends EventEmitter {
     };
   }
 
+  /** Ends the turn before its agent: ending only the agent hands the turn a result, and it asks the model again
+   *  while the chat is closing. */
+  private async stopLinkedRuns(sessionId?: string): Promise<void> {
+    for (const id of this.linkedRuns.sessions(sessionId)) this.live.get(id)?.session.interrupt();
+    await this.linkedRuns.stop(sessionId);
+  }
+
   private linkedAgentService(agents: LinkedAgents): NonNullable<ToolServices['linkedAgents']> {
     return {
       enabled: () => agents.enabledNow(),
       run: async ({ agentId, ...req }) => {
         const agent = agents.specFor(agentId);
-        if (!agent) return { text: `“${agentId}” is not switched on. The user turns outside agents on in Settings → Assistant → Specialists.`, isError: true };
+        if (!agent) return { text: `“${agentId}” is not switched on. The user turns outside agents on in Settings → Assistant settings → Specialists.`, isError: true };
         return this.linkedRuns.run({ ...req, agent });
       },
     };
@@ -1887,7 +1894,7 @@ export class NativeSessionHost extends EventEmitter {
     if (entry?.handoffChildDrains?.size) await Promise.all([...entry.handoffChildDrains]);
     this.deliveries.forgetReports(sessionId);
     // An outside agent's process never outlives its chat.
-    await this.linkedRuns.stop(sessionId);
+    await this.stopLinkedRuns(sessionId);
     // Before the not-live return: an orphan kept by an earlier takeover has no live entry but must still be killed.
     if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
@@ -1938,8 +1945,8 @@ export class NativeSessionHost extends EventEmitter {
   }
   private async destroyAllInner(): Promise<void> {
     // Also covers asks whose chat is no longer live.
+    await this.stopLinkedRuns();
     this.broker.cancelAll();
-    await this.linkedRuns.stop();
     for (const id of [...this.live.keys()]) {
       // keepShells: the sweep below kills every registry. One chat's failed write must not stop the quit.
       try { await this.destroy(id, { keepShells: true }); }
