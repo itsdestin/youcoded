@@ -20,8 +20,9 @@ export interface BackgroundStatus {
 /** What a waiting conversation wants. WHY not always the ask: a notice in Claude Code's terminal, a failed start, the Browser's card and the
  *  assistant's own "Needs your answer" (card #232) have none, and "your approval" would be wrong for them. */
 export function describeWait(ask: unknown, summary: SessionSummary | undefined): string {
-  if (ask || !summary?.haltedCount) return describeAsk(ask);
-  return summary.note ?? 'Waiting for you';
+  if (ask || !summary) return describeAsk(ask);
+  if (summary.haltedCount || summary.attention === 'stalled') return summary.awaitingCount > 0 && summary.note ? summary.note : 'Waiting for you';
+  return 'Waiting for your password'; // the only red left that is not in the asks
 }
 
 /** One short line saying what a permission/question ask wants (the notification body). */
@@ -62,7 +63,7 @@ export function backgroundStatus(input: {
   let working = 0, waiting = 0, done = 0;
   const needs: NeedsYou[] = [];
   for (const [id, s] of Object.entries(input.summaries)) {
-    if (s.awaitingCount > 0) {
+    if (s.awaitingCount > 0 || s.attention === 'stalled') { // red in the list
       waiting++;
       needs.push({ sessionId: id, name: input.nameOf(id), text: input.askTextOf(id) });
     } else if (s.working || s.holding) working++;

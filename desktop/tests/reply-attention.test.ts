@@ -575,6 +575,15 @@ describe('red and amber', () => {
     expect(r.records.summary('a')).toMatchObject({ attention: 'stalled', alerts: 1 });
   });
 
+  it("Claude Code's own error reply is a failure, amber and silent; a real reply after it is ready", async () => {
+    const r = await ready();
+    r.start('a'); r.say('a', 'assistant-text', { text: 'Login expired', apiError: 'authentication_failed' }); r.say('a', 'turn-complete', {});
+    expect(color(r, 'a')).toBe('amber');
+    expect(r.world.chimes).toBe(0);
+    r.start('a'); r.end('a');
+    expect(color(r, 'a')).toBe('blue');
+  });
+
   it('a failure while a helper still runs is amber once the helper is done; one while nothing ran is amber at once', async () => {
     const r = await ready();
     r.start('a'); r.helper('a', 'running'); r.say('a', 'session-error', {}); r.helper('a', 'done'); r.advance(5_000);

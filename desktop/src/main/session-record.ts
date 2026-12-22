@@ -238,6 +238,8 @@ interface ReplyWork {
   announced: boolean;
   /** ...and its blue form was shown while background work still ran. */
   answerNoted?: boolean;
+  /** The last thing said was Claude Code's own error line. */
+  errorReply?: boolean;
   /** The last "Notify user" call taken in. */
   notifiedBy?: string;
 }
@@ -1027,7 +1029,7 @@ export class SessionRecords {
   /** A turn began: what the last one was waiting for no longer matters. `at` only when the PERSON started it. */
   private startTurn(rec: Rec, at?: number): void {
     const w = rec.reply;
-    w.stopRead = false; w.woken = false; w.wakeUntil = undefined; w.listWaitUntil = undefined; w.fresh = false; w.failed = false; w.announced = false;
+    w.stopRead = false; w.woken = false; w.wakeUntil = undefined; w.listWaitUntil = undefined; w.fresh = false; w.failed = false; w.errorReply = false; w.announced = false;
     if (at !== undefined) { w.startedAt = at; w.answer = undefined; w.answerNoted = false; } // the person spoke: that is the answer
   }
 
@@ -1122,6 +1124,7 @@ export class SessionRecords {
         if (!this.firstTime(rec, ev.uuid)) return;
         this.messageAt(rec, ev.timestamp);
         this.noteActivity(rec);
+        rec.reply.errorReply = typeof d.apiError === 'string';
         if (!f.working && rec.reply.woken) rec.reply.fresh = true; // it said something new, even if its end is never recorded
         f.hasHistory = true;
         f.attention = 'ok';
@@ -1161,7 +1164,8 @@ export class SessionRecords {
       case 'turn-complete':
         if (stamped) return;
         this.endTurn(rec, ev.timestamp);
-        rec.reply.fresh = !(typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS);
+        // Claude Code writes its own failures ("Login expired") as a reply: that is a failure, not something ready.
+        rec.reply[rec.reply.errorReply ? 'failed' : 'fresh'] = !(typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS);
         if (rec.reply.sendsList && !rec.reply.stopRead) rec.reply.listWaitUntil = this.now() + STOP_LIST_WAIT_MS;
         return;
       case 'background-task':

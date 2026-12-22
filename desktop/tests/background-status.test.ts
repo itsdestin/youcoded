@@ -35,7 +35,9 @@ describe('what a waiting conversation wants', () => {
   it('never says approval when there is nothing to approve', () => {
     expect(describeWait(undefined, sum({ awaitingCount: 1, haltedCount: 1, note: 'Needs your answer' }))).toBe('Needs your answer');
     expect(describeWait(undefined, sum({ awaitingCount: 1, haltedCount: 1 }))).toBe('Waiting for you');
-    expect(describeWait(undefined, sum({ awaitingCount: 1 }))).toBe('Waiting for your approval');
+    expect(describeWait(undefined, sum({ awaitingCount: 1 }))).toBe('Waiting for your password');
+    expect(describeWait(undefined, sum({ attention: 'stalled', note: 'Draft ready' }))).toBe('Waiting for you');
+    expect(run({ a: sum({ working: true, attention: 'stalled' }) })).toMatchObject({ working: 0, waiting: 1 });
     expect(describeWait({ payload: { tool_name: 'Bash', tool_input: { command: 'ls' } } }, sum({ awaitingCount: 2, haltedCount: 1 }))).toBe('Wants to run: ls');
   });
 });

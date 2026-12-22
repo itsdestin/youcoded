@@ -57,6 +57,7 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
   const empty = JSON.stringify({ summaries: {} });
   let lastSent = empty;
   let stopped = false;
+  let alertsSent: Record<string, number> = {};
 
   const push = (force = false): void => {
     if (stopped) return;
@@ -66,8 +67,13 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
     if (serialized === empty && lastSent === empty) return;
     if (serialized === lastSent && !force) return;
     lastSent = serialized;
+    alertsSent = Object.fromEntries(Object.entries(payload.summaries).map(([id, s]) => [id, s.alerts ?? 0]));
     opts.deliver(payload);
   };
+
+  // WHY a new card goes out with every window minimised (card #232): the window plays the alert from this push, and that is exactly when it is
+  // needed. Nothing else is worth waking a hidden window for.
+  const newAlert = (): boolean => Object.entries(opts.records.summaries()).some(([id, s]) => (s.alerts ?? 0) > (alertsSent[id] ?? 0));
 
   const timer = setInterval(() => { if (opts.hasAudience()) push(); }, opts.intervalMs ?? 10_000);
   let pending: ReturnType<typeof setTimeout> | null = null;
@@ -75,7 +81,7 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
     if (stopped || pending) return;
     pending = setTimeout(() => {
       pending = null;
-      if (!stopped && (opts.hasAudience() || opts.hasPhone?.())) push();
+      if (!stopped && (opts.hasAudience() || opts.hasPhone?.() || newAlert())) push();
     }, opts.debounceMs ?? 50);
     pending.unref?.();
   };
