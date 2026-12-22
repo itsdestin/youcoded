@@ -14,18 +14,14 @@ export function usePillMenu({ sessions, windowDirectory, myWindowId, viewer }: {
   viewer?: boolean;
 }) {
   // ── The pill's menu: the route that works everywhere ──────────────────────
-  //
-  // Right-click (or long-press) a pill → "Move to new window" / "Move to
-  // window N". Cannot fail on any platform, works by keyboard, and it is the
-  // ONLY way a finger moves a session between windows on Linux/Wayland (touch
-  // never becomes a browser drag there — measured 2026-09-04).
+  // Right-click or long-press → "Move to new window" / "Move to window N". By keyboard and finger, and the ONLY
+  // way a finger moves a session between windows on Linux/Wayland (touch never becomes a browser drag there).
   const [renameId, setRenameId] = useState<string | null>(null);
   const [pillMenu, setPillMenu] = useState<{ x: number; y: number; sessionId: string } | null>(null);
   const handlePillContextMenu = useCallback((e: React.MouseEvent, sessionId: string) => {
     const det = (window as any).claude?.detach;
-    // Desktop Electron only. The phone and the remote browser are one window,
-    // and their shim stubs every detach call as a no-op — so the function
-    // check alone would offer "Move to new window" there and do nothing.
+    // Desktop Electron only: the phone and remote browser are one window whose shim stubs every detach call.
+    // (`viewer` owns no sessions.)
     if (viewer || !getCapabilities().nativeWindows || typeof det?.openDetached !== 'function') return; // viewer: see its prop. R4-1: capability, was a three-way guess; the function check is a feature-detect
     e.preventDefault();
     e.stopPropagation();
