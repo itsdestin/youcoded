@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ReadAloudChip, useIsReading } from './read-aloud/ReadAloudChip';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import { assistantName } from '../utils/assistant-name';
@@ -10,7 +11,8 @@ import ToolCard, { StackedSkillsCard } from './ToolCard';
 import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
 import { hasNotifyLabel, isNotifyUserToolName } from '../../shared/notify-user';
-import { NotifyBubble, NotifyCard } from './NotifyCard';
+import { NotifyCard, useNotifyShell } from './NotifyCard';
+import { MediaResults, drawsAsMediaResult } from './media/MediaResults';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import { formatBubbleTime } from '../utils/format-time';
@@ -135,6 +137,7 @@ function TurnMetadataStrip({ turn }: { turn: AssistantTurn }) {
   return (
     <Tooltip text="Per-turn metadata from transcript">
       <div
+        data-no-read /* WHY: Read aloud speaks only the message's own words, never this model/token strip. */
         className="text-3xs text-fg-muted mt-1 pl-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono select-text"
       >
         {/* Fix: `<synthetic>` is CC's placeholder for a notice it wrote itself
@@ -278,11 +281,27 @@ function collectBubbleNotifies(
 ): ToolCallState[] {
   const out: ToolCallState[] = [];
   for (const groupId of bubble.toolGroupIds) {
-    const group = toolGroups.get(groupId);
-    if (!group) continue;
-    for (const id of group.toolIds) {
+    for (const id of toolGroups.get(groupId)?.toolIds ?? []) {
       const t = toolCalls.get(id);
       if (t && isNotifyUserToolName(t.toolName) && hasNotifyLabel(t.input)) out.push(t);
+    }
+  }
+  return out;
+}
+
+// Card #267: the finished media calls (a made picture, or a media failure notice) of one bubble, in invocation order. Like the sent-files card they
+// are drawn INSIDE the bubble, after the tool cards, so the call is pulled out of its group (ToolGroupInline and bubbleSteps filter the same test).
+// A call still running, or whose result this app cannot place, keeps its ordinary tool card.
+function collectBubbleMedia(
+  bubble: VisualBubble,
+  toolGroups: Map<string, ToolGroupState>,
+  toolCalls: Map<string, ToolCallState>,
+): ToolCallState[] {
+  const out: ToolCallState[] = [];
+  for (const groupId of bubble.toolGroupIds) {
+    for (const id of toolGroups.get(groupId)?.toolIds ?? []) {
+      const t = toolCalls.get(id);
+      if (t && drawsAsMediaResult(t)) out.push(t);
     }
   }
   return out;
@@ -393,6 +412,10 @@ function bubblePaintsSomething(
   sentFilesCount: number,
 ): boolean {
   if (bubble.plan || sentFilesCount > 0) return true;
+  // A made picture / media notice is painted by the bubble itself (card #267), so a bubble holding only that still earns its shell.
+  for (const groupId of bubble.toolGroupIds) {
+    for (const id of toolGroups.get(groupId)?.toolIds ?? []) if (drawsAsMediaResult(toolCalls.get(id))) return true;
+  }
   if (bubble.text && bubble.text.content.trim() !== '') return true;
   if (bubble.reasoning && bubble.reasoning.content.trim() !== '') return true;
   for (const groupId of bubble.toolGroupIds) {
@@ -405,6 +428,7 @@ function bubblePaintsSomething(
       // A link delivery counts like a file: a bubble whose ONLY content is a
       // link must still paint (it's a deliverable, not a no-op turn).
       if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isSendUserLinkToolName(t.toolName) || isNotifyUserToolName(t.toolName)) continue;
+      if (drawsAsMediaResult(t)) continue; // counted above
       if (t.status !== 'awaiting-approval') return true;
     }
   }
@@ -535,10 +559,11 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
     bubble,
     sentFiles: collectBubbleSentFiles(bubble, toolGroups, toolCalls),
     notifies: collectBubbleNotifies(bubble, toolGroups, toolCalls),
+    media: collectBubbleMedia(bubble, toolGroups, toolCalls),
   }));
   // A notification counts like a sent file: a bubble holding only one still paints.
-  let shown = withFiles.filter(({ bubble, sentFiles, notifies }) =>
-    bubblePaintsSomething(bubble, toolGroups, toolCalls, sentFiles.length + notifies.length)
+  let shown = withFiles.filter(({ bubble, sentFiles, notifies, media }) =>
+    bubblePaintsSomething(bubble, toolGroups, toolCalls, sentFiles.length + notifies.length + media.length)
     // 'hidden' draws text only, so a bubble that held nothing but steps or files draws nothing.
     && (toolMode !== 'hidden' || !!(bubble.text || bubble.plan || bubble.reasoning || notifies.length)));
   if (shown.length === 0 && turnSkills.length > 0 && toolMode !== 'hidden') shown = withFiles.slice(-1);
@@ -562,7 +587,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
               matters MOST here: "when did it go silent?" is the first question
               an empty_response row raises. */}
           {showTimestamps && turn.timestamp && (
-            <div className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
+            <div data-no-read /* WHY: Read aloud speaks the message text only, never the time under it (Destin, 2026-12-13). */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
               {formatBubbleTime(turn.timestamp)}
             </div>
           )}
@@ -573,7 +598,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
 
   return (
     <>
-      {shown.map(({ bubble, sentFiles, notifies }, i) => {
+      {shown.map(({ bubble, sentFiles, notifies, media }, i) => {
         // Card #236: a reply Claude Code wrote ITSELF because the sign-in ran out
         // ("Login expired · Please run /login") becomes the sign-in card, chosen by
         // CC's own label, never by its words.
@@ -583,7 +608,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         const hasTools = bubble.toolGroupIds.length > 0;
         // A sent-files card counts as content: a bubble holding only that card
         // must get the prose padding, not the tight tools-only padding.
-        const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || notifies.length);
+        const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || notifies.length || media.length);
         const hasReasoning = !!bubble.reasoning;
         const toolsOnly = hasTools && !hasContent && !hasReasoning;
         const reasoningOnly = hasReasoning && !hasContent && !hasTools;
@@ -599,6 +624,8 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
               slim={toolMode === 'slim'}
             />
           )}
+          {/* Card #267: made pictures and media notices, after the tool cards and before the sent files. */}
+          {media.length > 0 && <MediaResults tools={media} sessionId={sessionId} />}
           {/* Sent-files card: LAST in the bubble, after the tool cards
               (Destin 2026-08-25). Its calls were filtered out of the groups
               above, so this is the only place they render. */}
@@ -624,7 +651,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         </>);
         const normal = (
           <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <NotifyBubble sessionId={sessionId} notifies={notifies} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text} notifies={notifies} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
               {/* FIRST in the reply, so it straddles the reply's top edge (NotifyCard.tsx). */}
               {notifies.map((t) => <NotifyCard key={t.toolUseId} tool={t} />)}
               {/* Fixed order, one of each (Destin, 2026-09-02): the reasoning
@@ -670,11 +697,11 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
                   carries no abnormal signal worth surfacing to the user. */}
               {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} />}
               {showTimestamps && isLastBubble && turn.timestamp && (
-                <div className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
+                <div data-no-read /* WHY: Read aloud speaks the message text only, never the time under it (Destin, 2026-12-13). */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
                   {formatBubbleTime(turn.timestamp)}
                 </div>
               )}
-            </NotifyBubble>
+            </ReadAloudShell>
           </div>
         );
         // Card #236 (round 2 S-offline-chat): Claude Code's own connection-error reply on the LATEST
@@ -696,7 +723,7 @@ function bubbleSteps(groupIds: string[], toolGroups: Map<string, ToolGroupState>
     for (const id of toolGroups.get(gid)?.toolIds ?? []) {
       const t = toolCalls.get(id);
       if (!t || t.toolName === 'Skill' || t.status === 'awaiting-approval') continue;
-      if (!isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t)) out.push(t);
+      if (!isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t)) out.push(t);
     }
   }
   return out;
@@ -824,7 +851,7 @@ function ToolGroupInline({
     // SendUserFile/SendUserLink are ALSO pulled out: they render as the
     // DeliverablesCard at the end of the bubble, after the tool cards
     // (collectBubbleSentFiles).
-    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t));
+    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t));
 
   if (tools.length === 0) return null;
 
@@ -842,6 +869,29 @@ function ToolGroupInline({
       ) : (
         <CollapsedToolGroup tools={restTools} sessionId={sessionId} slim={slim} />
       )}
+    </div>
+  );
+}
+
+/** The bubble's own box. A bubble with no text is exactly the plain div it replaced. A bubble with text carries data-read-key (the menu's Read aloud
+ *  finds it by that), and while it reads it is ringed in the accent colour and carries the Reading chip. */
+function ReadAloudShell({ bubbleKey, sessionId, readable, notifies, className, children }: { bubbleKey: string; sessionId: string; readable: boolean; notifies: readonly ToolCallState[]; className: string; children: React.ReactNode }) {
+  // The assistant's notification rings the same box (NotifyCard.tsx).
+  const notify = useNotifyShell(sessionId, notifies);
+  const box = className + notify.className;
+  if (!readable) return <div {...notify.attrs} className={box}>{children}</div>;
+  return <ReadAloudShellOn bubbleKey={bubbleKey} sessionId={sessionId} className={box} attrs={notify.attrs}>{children}</ReadAloudShellOn>;
+}
+function ReadAloudShellOn({ bubbleKey, sessionId, className, attrs, children }: { bubbleKey: string; sessionId: string; className: string; attrs: React.HTMLAttributes<HTMLDivElement>; children: React.ReactNode }) {
+  const reading = useIsReading(bubbleKey);
+  // WHY a wrapper: the Reading chip is drawn beside the bubble, not inside it, so it takes the bubble's own glass on
+  // wallpaper themes (see ReadAloudChip). The wrapper takes over the 85% width cap so the bubble sizes as before.
+  return (
+    <div className="relative flex min-w-0" style={{ maxWidth: '85%' /* WHY style: the design lint ratchet counts arbitrary class values */ }}>
+      <div {...attrs} className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} data-read-key={bubbleKey} data-read-session={sessionId}>
+        {children}
+      </div>
+      <ReadAloudChip bubbleKey={bubbleKey} />
     </div>
   );
 }

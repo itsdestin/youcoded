@@ -64,6 +64,7 @@ import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards'
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
 import { syncBrowserTools } from './tools/browser';
 import { syncNotifyTool } from './tools/notify-user';
+import { syncMediaTools } from './tools/media';
 import { judgeCommand } from './tools/command-judgement';
 import type { Allowance } from '../../shared/work-limit';
 import { protectedConfigStop } from './tools/protected-config-bash';
@@ -1842,6 +1843,8 @@ export class HarnessSession extends EventEmitter {
     this.syncTaskTool();
     syncBrowserTools(this.toolByName, !!this.opts.toolServices?.browser && !this.opts.isSpecialistChild && this.profile.maxToolPresentation !== 'simplified');
     syncNotifyTool(this.toolByName, !this.opts.isSpecialistChild && this.profile.runsHere === false);
+    // Media (card 267): same three gates as the Browser; the runner asks the person itself.
+    syncMediaTools(this.toolByName, !!this.opts.toolServices?.media && !this.opts.isSpecialistChild && this.profile.maxToolPresentation !== 'simplified');
     this.syncMcpTools();
     // Simplified presentation: small local models get each tool's
     // compact shortDescription (falling back to the full description when a tool

@@ -28,6 +28,7 @@ import { answerStep, reannounced, reconcileAnswers } from './permission-answer';
 import { updatePendingSendEntry } from './pending-send-entry';
 import { interruptedAssistantTurns } from './interrupted-turn';
 import { applyBrowserAsk } from './browser-ask-fact';
+import { applyMediaAsk } from './media-ask-fact';
 import { applyPeerDelivery } from './peer-delivery-fact';
 import { applyWorkflowProgress, endUnloadedWorkflows } from './workflow-progress-fact';
 import { applyRunningWork, keepCardsWithRunningWork } from './running-work-fact';
@@ -957,6 +958,8 @@ function spinnerWithNoTurn(session: SessionChatState): Partial<SessionChatState>
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   const browserAsk = applyBrowserAsk(state, action); // browser-ask-fact.ts (card #205)
   if (browserAsk) return browserAsk;
+  const mediaAsk = applyMediaAsk(state, action); // media-ask-fact.ts (card #267)
+  if (mediaAsk) return mediaAsk;
   const delivery = applyPeerDelivery(state, action); // peer-delivery-fact.ts (deck cc-workflows-messaging A-8)
   if (delivery) return delivery;
   const workflow = applyWorkflowProgress(state, action); // workflow-progress-fact.ts (deck cc-workflows-messaging A-4)

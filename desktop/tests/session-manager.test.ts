@@ -3,6 +3,7 @@ import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
+import { setMediaRelayAttachment } from '../src/main/media/claude-code-media-mcp';
 import { SessionManager, resolveShellCommand, shellDisplayName, prepareRunInTerminal } from '../src/main/session-manager';
 import * as sessionManagerModule from '../src/main/session-manager';
 import { createTransferredExitGate } from '../src/main/conversations/handoff-exit';
@@ -583,6 +584,20 @@ describe('SessionManager', () => {
     const configs = args.slice(args.indexOf('--mcp-config') + 1, args.indexOf('--allowedTools'));
     expect(configs).toHaveLength(tools.mcpConfigPaths.length);
     expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--allowedTools') + 1 + tools.allowedToolNames.length)).toEqual(tools.allowedToolNames);
+  });
+
+  // Card 267: media making is offered to Claude Code chats only. The shared set-up must not carry it, or Antigravity would be handed
+  // a tool whose every call is refused.
+  it('media making goes to a Claude Code chat and is not in the set-up Antigravity chats share', () => {
+    setMediaRelayAttachment({ configPath: '/x/media.json', serverId: 'youcoded-media-1', allowedTools: ['mcp__youcoded-media-1__make_picture'], servers: { 'youcoded-media-1': { command: 'node', args: [] } } });
+    try {
+      const shared = manager.attachAppTools('agy-1', tmpDir, 'node');
+      expect(JSON.stringify(shared)).not.toContain('youcoded-media');
+      manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false });
+      const args: string[] = mockWorker.send.mock.calls[0][0].args;
+      expect(args).toContain('/x/media.json');
+      expect(args).toContain('mcp__youcoded-media-1__make_picture');
+    } finally { setMediaRelayAttachment(null); }
   });
 
   it('two sessions on the same host get DIFFERENT doc-comments server ids and tokens (finding #2)', () => {

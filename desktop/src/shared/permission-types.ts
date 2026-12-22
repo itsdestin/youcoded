@@ -221,6 +221,11 @@ export function rulesForMode(mode: NativePermissionMode): PermissionRule[] {
     { tool: 'BrowserTabs', action: 'allow' },
     { tool: 'BrowserWait', action: 'allow' },
     { tool: 'BrowserAskUser', action: 'allow' },
+    // Media (card 267): never asked HERE in any mode — the media card (money, maker, price) is the one ask, for native and Claude Code alike.
+    { tool: 'make_picture', action: 'allow' },
+    // WHY make_video is here too: task 7 added the tool without its rule, so a default-rules lookup would have asked a second card for it.
+    { tool: 'make_sound', action: 'allow' },
+    { tool: 'make_video', action: 'allow' },
     // G-1 (2026-08-28): the Bash companions read a log the session already
     // owns, or stop a command the session itself started — nothing to ask
     // about; asking would train click-through (spec §4.2/4.3 "never asks").

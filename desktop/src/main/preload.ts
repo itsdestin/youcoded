@@ -320,6 +320,24 @@ const IPC = {
   BROWSER_STATE_CHANGED: 'browser:state-changed',
   BROWSER_FRAME: 'browser:frame',
   BROWSER_INFO_CHANGED: 'browser:info-changed',
+  MEDIA_ANSWER: 'media:answer',
+  MEDIA_INFO: 'media:info',
+  MEDIA_READ: 'media:read',
+  MEDIA_OPEN_FILE: 'media:open-file',
+  MEDIA_REVEAL_FILE: 'media:reveal-file',
+  MEDIA_SAVE_AS: 'media:save-as',
+  MEDIA_CLEAR_UNCONFIRMED: 'media:clear-unconfirmed',
+  MEDIA_STOP_VIDEO: 'media:stop-video',
+  RECORDING_SAVE: 'recording:save',
+  RECORDING_DELETE: 'recording:delete',
+  MEDIA_PREFS_GET: 'media:prefs-get',
+  MEDIA_PREFS_SET: 'media:prefs-set',
+  TTS_STATUS: 'tts:status',
+  TTS_DOWNLOAD: 'tts:download',
+  TTS_SPEAK: 'tts:speak',
+  TTS_STOP: 'tts:stop',
+  TTS_ACK: 'tts:ack',
+  TTS_CHUNK: 'tts:chunk',
   SYSTEM_NOTIFY_STACK_STATE: 'system:notify-stack-state',
   SYSTEM_BACK: 'system:back',
   NATIVE_SUPPORTED: 'native:supported',
@@ -631,6 +649,7 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
+  mediaOwner: true,
   programs: true,
   claudeCode: true,
   cloudSync: true,
@@ -2162,6 +2181,35 @@ contextBridge.exposeInMainWorld('claude', {
     onState: browserListen(IPC.BROWSER_STATE_CHANGED),
     onFrame: browserListen(IPC.BROWSER_FRAME),
     onInfoChanged: browserListen(IPC.BROWSER_INFO_CHANGED),
+  },
+  // Media making (card 267): answer the money card; look up and read a made file by media id (main resolves the path).
+  media: {
+    answer: (req: { askId: string; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number }) => ipcRenderer.invoke(IPC.MEDIA_ANSWER, req),
+    info: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_INFO, { sessionId, mediaId }),
+    read: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_READ, { sessionId, mediaId }),
+    openFile: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_OPEN_FILE, { sessionId, mediaId }),
+    revealFile: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_REVEAL_FILE, { sessionId, mediaId }),
+    saveAs: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_SAVE_AS, { sessionId, mediaId }),
+    clearUnconfirmed: (sessionId: string, chargeId: string) => ipcRenderer.invoke(IPC.MEDIA_CLEAR_UNCONFIRMED, { sessionId, chargeId }),
+    stopVideo: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_STOP_VIDEO, { sessionId, mediaId }),
+    saveRecording: (sessionId: string, wav: Uint8Array) => ipcRenderer.invoke(IPC.RECORDING_SAVE, { sessionId, wav }),
+    deleteRecording: (sessionId: string, path: string) => ipcRenderer.invoke(IPC.RECORDING_DELETE, { sessionId, path }),
+    recordingAvailable: true,
+    prefsGet: () => ipcRenderer.invoke(IPC.MEDIA_PREFS_GET),
+    prefsSet: (patch: Record<string, unknown>) => ipcRenderer.invoke(IPC.MEDIA_PREFS_SET, { readAloud: patch }),
+  },
+  // Read aloud (card 267 task 9). The basic voice's sound arrives as tts:chunk pushes to THIS window only.
+  tts: {
+    status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
+    download: (lang?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, { lang }),
+    speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
+    stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
+    ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),
+    onEvent: (cb: (e: unknown) => void) => {
+      const listener = (_e: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(IPC.TTS_CHUNK, listener);
+      return () => ipcRenderer.removeListener(IPC.TTS_CHUNK, listener);
+    },
   },
   // GPU / performance preference — read and write the preferPowerSaving flag.
   // multiGpuDetected: false in the response means the UI section stays hidden.

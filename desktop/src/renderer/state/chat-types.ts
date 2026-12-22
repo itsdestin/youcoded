@@ -540,6 +540,8 @@ export interface SessionChatState {
   latestNotify?: { toolUseId: string; needsAnswer: boolean } | null;
   /** The Browser's open approval card for this conversation (host's `session:live browser-ask`); a phone draws its card from this. Absent = none. */
   browserAsk?: import('../../shared/browser-types').BrowserPrompt | null;
+  /** The media money card this conversation is waiting on (host's `session:live media-ask`, card #267), or null/absent = none. Every window and a phone draw the same card from it. */
+  mediaAsk?: import('../../shared/media-types').MediaAskFact | null;
   /** What became of each message Claude sent to another session, by SendMessage's `msg_id` (state/peer-delivery-fact.ts).
    *  A map, not a field on the card: a newer history page's notice can arrive before the older page holding the card. Absent = none. */
   peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
@@ -750,6 +752,8 @@ export type ChatAction =
   | { type: 'PEER_DELIVERY'; sessionId: string; msgId: string; state: import('../../shared/peer-delivery').PeerDeliveryState }
   /** The host's `session:live browser-ask`: the Browser's card for this conversation, or null once it closes. */
   | { type: 'BROWSER_ASK_CHANGED'; sessionId: string; prompt: import('../../shared/browser-types').BrowserPrompt | null }
+  /** The host's `session:live media-ask`: the money card for this conversation, or null once it is answered, stopped or withdrawn. */
+  | { type: 'MEDIA_ASK_CHANGED'; sessionId: string; ask: import('../../shared/media-types').MediaAskFact | null }
   | {
       type: 'SHOW_PROMPT';
       sessionId: string;
@@ -1406,6 +1410,7 @@ export interface SerializedSessionChatState {
   /** Optional: an older computer sends none. */
   latestNotify?: { toolUseId: string; needsAnswer: boolean } | null;
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
+  mediaAsk?: import("../../shared/media-types").MediaAskFact | null;
   peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
   workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
   runningWork?: import('../../shared/running-work').RunningWork;
@@ -1457,6 +1462,7 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         backgroundCommands: s.backgroundCommands,
         latestNotify: s.latestNotify ?? null,
         browserAsk: s.browserAsk ?? null,
+        mediaAsk: s.mediaAsk ?? null,
         ...(s.peerDeliveries ? { peerDeliveries: s.peerDeliveries } : {}),
         ...(s.workflowRuns ? { workflowRuns: s.workflowRuns } : {}),
         ...(s.runningWork ? { runningWork: s.runningWork } : {}),
@@ -1496,6 +1502,8 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       stalledSince: ser.stalledSince ?? null,
       // Older hosts predate browserAsk — absent means no card (card #205).
       browserAsk: ser.browserAsk ?? null,
+      // Older hosts predate mediaAsk — absent means no card (card #267).
+      mediaAsk: ser.mediaAsk ?? null,
       // Deliberately NOT serialized: prefill is an in-flight condition of THIS
       // client's stream. A hydrating client (remote reconnect, window restore) is
       // not mid-prefill, and restoring a stale "Reading your prompt…" would be a

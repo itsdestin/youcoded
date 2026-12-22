@@ -584,6 +584,22 @@ describe('red and amber', () => {
     expect(color(r, 'a')).toBe('blue');
   });
 
+  it('a price card is red with one alert, and a video still being made holds the light green until it is there', async () => {
+    const r = await ready();
+    r.start('a');
+    const alerts = r.records.summaries().a.alerts ?? 0;
+    const ask = (kind: string) => r.live('a', { kind: 'media-ask', ask: { id: 'q1', kind } });
+    ask('approve'); ask('approve');
+    expect(color(r, 'a')).toBe('red');
+    expect(r.records.summaries().a.alerts).toBe(alerts + 1);
+    r.live('a', { kind: 'media-ask', ask: null });
+    const video = (state: string) => r.live('a', { kind: 'media-jobs', jobs: [{ mediaId: 'm', state }] });
+    video('making'); r.end('a');
+    expect(color(r, 'a')).toBe('green');
+    video('done'); r.advance(READY_GRACE_MS);
+    expect(color(r, 'a')).toBe('blue');
+  });
+
   it('a failure while a helper still runs is amber once the helper is done; one while nothing ran is amber at once', async () => {
     const r = await ready();
     r.start('a'); r.helper('a', 'running'); r.say('a', 'session-error', {}); r.helper('a', 'done'); r.advance(5_000);

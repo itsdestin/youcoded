@@ -1,3 +1,4 @@
+import { mediaAskWaits } from '../../shared/media-types';
 import { useCallback, useRef } from 'react';
 import { useSyncExternalStore } from 'react';
 import { useChatStore } from '../state/chat-context';
@@ -146,6 +147,8 @@ interface SessionMemo {
   /** The computer's word on it — the only way the arguments reach the colour. */
   quiet: ComputerWord;
   older?: 'amber' | null;
+  /** The media money card (a price or a spending limit) is waiting. */
+  mediaAsk: boolean;
   /** Derived by the peer-session branch, whose rules differ (no green/blue). */
   peer: boolean;
   info: SessionAttentionInfo;
@@ -168,13 +171,14 @@ function memoHolds(m: SessionMemo | undefined, c: SessionChatState, quiet: Sessi
     && m.activeTurnToolIds === c.activeTurnToolIds
     && m.attentionState === c.attentionState
     && m.isThinking === c.isThinking
+    && m.mediaAsk === mediaAskWaits(c.mediaAsk)
     && m.quiet === quiet;
 }
 
 function memoOf(c: SessionChatState, quiet: SessionMemo['quiet'], peer: boolean, info: SessionAttentionInfo): SessionMemo {
   return {
     toolCalls: c.toolCalls, activeTurnToolIds: c.activeTurnToolIds, attentionState: c.attentionState,
-    isThinking: c.isThinking, quiet, peer, info,
+    isThinking: c.isThinking, mediaAsk: mediaAskWaits(c.mediaAsk), quiet, peer, info,
   };
 }
 
@@ -239,7 +243,9 @@ export function useSessionAttention(
       // A helper's request counts too, from any turn: a background helper
       // keeps asking after the turn that hired it ended, and those requests
       // used to leave the dot un-red (see helperAsksOf).
-      if (!hasAwaiting) hasAwaiting = hasHelperAsk(chatState.toolCalls);
+      // WHY the money card too (rule R-5: red for anything that stops the work): it is a fact of the conversation, not a tool waiting for
+      // approval, so without this a chat stopped on a price stayed green and silent.
+      if (!hasAwaiting) hasAwaiting = hasHelperAsk(chatState.toolCalls) || mediaAskWaits(chatState.mediaAsk);
       // WHY both (card #232): this window sees a turn start and end first; the computer alone knows that a helper still runs or
       // that nobody has read the answer. Its "working" also covers the moment between the two, so a finished reply goes from
       // green to blue with no grey in between.
@@ -277,7 +283,7 @@ export function useSessionAttention(
         const t = chatState.toolCalls.get(id);
         if (t?.status === 'awaiting-approval') { awaitingApproval = true; break; }
       }
-      if (!awaitingApproval) awaitingApproval = hasHelperAsk(chatState.toolCalls);
+      if (!awaitingApproval) awaitingApproval = hasHelperAsk(chatState.toolCalls) || mediaAskWaits(chatState.mediaAsk);
       const status: SessionStatusColor = awaitingApproval ? 'red' : attentionDotColor(chatState.attentionState) ?? 'gray';
       const info = { status, attentionState: chatState.attentionState, awaitingApproval };
       next.set(sid, info);

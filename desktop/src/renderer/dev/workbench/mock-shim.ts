@@ -21,6 +21,7 @@ import type {
 } from '../../../shared/model-manager-types';
 import type { DelegatedModelsView } from '../../../shared/types';
 import { RUNS } from './specialist-runs';
+import { createTtsMock } from './tts-mock';
 import { FULL_READ_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../shared/remote-file-limits';
 import { getPlatform, isRemoteMode } from '../../platform';
@@ -547,10 +548,13 @@ const NAMESPACES = [
   // The Browser (2026-10-13) — real on desktop (browser:* in main); fixture
   // scenes behind ?browser= (browser-mock.ts).
   'browser',
+  // Media making (card 267): the real answer/info/read channels, answered here from two fixture files (fixtures/media/media-mock.ts).
+  'media',
 ];
 
 import { createNamingPreview } from './naming-preview';
 import { createBrowserMock } from './browser-mock';
+import { mockMediaInfo, mockMediaRead } from './fixtures/media/media-mock';
 import { seedPages } from './fixtures/pages';
 import { seedSitePages, siteHomeAnswer, siteHomeValue } from './fixtures/site-pages';
 import { kitPiecesPage } from './fixtures/kit-pieces-page';
@@ -4404,6 +4408,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
   };
 
+  const ttsMock = createTtsMock();
   return {
     // Marketplace feedback (overhaul §1.7). PARTIAL on purpose: only these three
     // are hand-written; `install`, `rate`, `deleteRating`, `likeTheme` and
@@ -4455,6 +4460,24 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
+    // Card #267: every media channel is real now (main/media/wiring.ts), so these mirror their shapes; nothing here is mock-only any more.
+    // (Open / View in folder / Save as answer {ok:true} as main does; the real ones act on the computer's files.)
+    media: {
+      answer: async () => ({ ok: true }),
+      info: async (sessionId: string, mediaId: string) => mockMediaInfo(sessionId, mediaId),
+      read: async (sessionId: string, mediaId: string) => mockMediaRead(sessionId, mediaId),
+      openFile: async () => ({ ok: true }),
+      revealFile: async () => ({ ok: true }),
+      saveAs: async () => ({ ok: true }),
+      clearUnconfirmed: async () => ({ ok: true }),
+      stopVideo: async () => ({ ok: true }),
+      saveRecording: async (_s: string, wav: Uint8Array) => ({ ok: true, path: '/home/you/project/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: Math.max(0, (wav.length - 44) / 32000) }),
+      deleteRecording: async () => ({ ok: true }),
+      recordingAvailable: true,
+      prefsGet: () => ttsMock.prefsGet(),
+      prefsSet: (p: Record<string, unknown>) => ttsMock.prefsSet(p),
+    },
+    tts: ttsMock.tts,
     browser: createBrowserMock(() => store.getState().sessions.map((x: any) => x.id)),
   } as unknown as Record<string, Record<string, unknown>>;
 }

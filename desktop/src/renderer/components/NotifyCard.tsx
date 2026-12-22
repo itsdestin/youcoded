@@ -1,8 +1,8 @@
 // The assistant's "Notify user" call in the chat (shared/notify-user.ts).
 //
 // Round 2 (Destin, 2026-10-26, deck notify-user-review N-1): the highlight goes
-// around the WHOLE reply, not a box of its own — NotifyBubble is that reply's
-// shell. It is "new" only while its call is the session's latest notification
+// around the WHOLE reply, not a box of its own — useNotifyShell dresses that
+// reply's own box. It is "new" only while its call is the session's latest notification
 // and unseen; it stops being new when the person
 //   - sends a message (the call stops being latest — notify-seen.ts),
 //   - rests the pointer on the reply for a moment, or
@@ -14,7 +14,7 @@
 //
 // The status hue sits only in the outline, glow, tint and dot, never in the
 // words (design guide, Principles 2).
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ToolCallState } from '../../shared/types';
 import { notifyFieldsOf } from '../../shared/notify-user';
 import { markNotifySeen, setNotifyOnScreen, useNotifyActive } from '../state/notify-seen';
@@ -23,37 +23,28 @@ import { markNotifySeen, setNotifyOnScreen, useNotifyActive } from '../state/not
  *  that sweeping the mouse across the chat does not clear it. */
 const HOVER_SEEN_MS = 600;
 
-export function NotifyBubble({ sessionId, notifies, className, children }: {
-  sessionId: string;
-  notifies: readonly ToolCallState[];
-  className: string;
-  children: ReactNode;
-}) {
+/** What the reply's own box takes on while it carries a notification. A hook, not a wrapper: a call landing mid-reply must not remount the reply. */
+export function useNotifyShell(sessionId: string, notifies: readonly ToolCallState[]): { className: string; attrs: HTMLAttributes<HTMLDivElement> } {
   const ids = notifies.map((t) => t.toolUseId);
   const active = useNotifyActive(sessionId, ids);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seeAll = () => { for (const id of ids) markNotifySeen(id); };
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-  // Every reply uses this shell, notification or not: swapping a plain div for
-  // it when a call lands mid-reply would remount the whole reply's contents.
-  if (ids.length === 0) return <div className={className}>{children}</div>;
-  return (
-    <div
-      className={`${className} notify-bubble`}
-      data-notify={active ? 'new' : 'seen'}
-      data-tone={notifies.some((t) => notifyFieldsOf(t.input).needsAnswer) ? 'red' : 'blue'}
-      onPointerEnter={active ? (e) => {
-        // A finger has no hover; a tap arrives as the click below.
-        if (e.pointerType !== 'mouse') return;
-        timer.current = setTimeout(seeAll, HOVER_SEEN_MS);
-      } : undefined}
-      onPointerLeave={() => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } }}
-      onClick={active ? seeAll : undefined}
-    >
-      {children}
-    </div>
-  );
+  if (ids.length === 0) return PLAIN_SHELL;
+  const attrs = {
+    'data-notify': active ? 'new' : 'seen',
+    'data-tone': notifies.some((t) => notifyFieldsOf(t.input).needsAnswer) ? 'red' : 'blue',
+    onPointerEnter: active ? (e: ReactPointerEvent) => {
+      // A finger has no hover; a tap arrives as the click below.
+      if (e.pointerType !== 'mouse') return;
+      timer.current = setTimeout(seeAll, HOVER_SEEN_MS);
+    } : undefined,
+    onPointerLeave: () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } },
+    onClick: active ? seeAll : undefined,
+  };
+  return { className: ' notify-bubble', attrs };
 }
+const PLAIN_SHELL = { className: '', attrs: {} };
 
 /** The pill's own look, shared by the visible pill and the hidden copy that
  *  measures how wide it would be on one line. */

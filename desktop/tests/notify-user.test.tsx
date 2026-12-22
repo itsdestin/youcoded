@@ -2,7 +2,7 @@
 // The assistant's notification: who gets the tool, and what the chat and the list show for a call.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, fireEvent, act } from '@testing-library/react';
-import { NotifyBubble, NotifyCard } from '../src/renderer/components/NotifyCard';
+import { NotifyCard, useNotifyShell } from '../src/renderer/components/NotifyCard';
 import { StatusPill } from '../src/renderer/components/SessionStrip';
 import { resetNotifyStoresForTest, setLatestNotify } from '../src/renderer/state/notify-seen';
 import { notifyFieldsOf, isNotifyUserToolName, NOTIFY_INSTRUCTION } from '../src/shared/notify-user';
@@ -15,11 +15,16 @@ import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatAction, ChatState } from '../src/renderer/state/chat-types';
 import type { ToolCallState } from '../src/shared/types';
 
+function Reply({ tool }: { tool: any }) {
+  const shell = useNotifyShell('s', [tool]);
+  return <div {...shell.attrs} className={`reply${shell.className}`}><NotifyCard tool={tool} /></div>;
+}
+
 const call = (input: Record<string, unknown>): ToolCallState => ({ toolUseId: 'n1', toolName: 'NotifyUser', input, status: 'complete' }) as ToolCallState;
 const show = (input: Record<string, unknown>) => {
   const tool = call(input);
   act(() => setLatestNotify('s', 'n1'));
-  return render(<NotifyBubble sessionId="s" notifies={[tool]} className="reply"><NotifyCard tool={tool} /></NotifyBubble>).container.querySelector('.reply')!;
+  return render(<Reply tool={tool} />).container.querySelector('.reply')!;
 };
 
 describe('who gets the tool', () => {

@@ -29,6 +29,9 @@ import { randomBytes } from 'crypto';
 import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
 import type { BrowserPrompt } from '../shared/browser-types';
+import type { MediaAskFact, MediaJobFact } from '../shared/media-types';
+import { mediaAskWaits } from '../shared/media-types';
+import { isHumanUserMessage } from './media/human-message';
 import type { InputBlock } from '../shared/cc-input-focus';
 import { isNativeStartupState, type NativeStartupState } from '../shared/native-startup';
 import { isSendId, type SendOutcome } from '../shared/send-outcome-types';
@@ -147,6 +150,12 @@ export interface SessionFacts {
   modelState: { state: string; modelId: string | null; sizeBytes: number | null; loadedBytes: number | null; loadExpectedMs?: number | null } | null;
   /** Native sessions: ids of messages waiting behind the running turn (text is never copied here). */
   queued: string[];
+  /**
+   * The uuid of the newest message the PERSON typed (media Full Auto gate, card 267 §4). WHY a second fact beside turnUserUuid: Stop
+   * confirmation reads turnUserUuid, which an injected notice legitimately sets (it opens a turn); "a new message from him exists"
+   * must ignore notices. Live only: a record starts without one; nothing replays old events through the record today.
+   */
+  humanUserUuid?: string;
 }
 
 export type { SessionSummary } from '../shared/session-summary-types';
@@ -268,7 +277,7 @@ interface Rec {
   /** A compaction is in progress: the spinner a screen that opens now must draw (R5-4a; restores what a phone lost in R5-2). */
   compacting: { id: string; startedAt?: number } | null;
   /** Tool calls of the running turn that have started and not finished (the reducer's `running` tools; one-core R5-4b: the stuck check is off while one runs). */
-  runningTools: Set<string>;
+  runningTools: Map<string, string>;
   /** Claude Code has run a hook for this session: its startup dialogs are behind it (the screens' "initialized" gate). */
   started: boolean;
   /** The computer's own "may be stuck" reading for this turn (R5-4b), as last published; the summary and a late screen read it. */
@@ -285,6 +294,12 @@ interface Rec {
   alerts: number;
   /** The Browser's open card for this conversation (a session-live `browser-ask`), or null. A phone that opens the conversation is handed it. */
   browserAsk: BrowserPrompt | null;
+  /** The media money card this conversation is waiting on (a session-live `media-ask`), or null. Same replay-to-late-screens rule as browserAsk. */
+  mediaAsk: MediaAskFact | null;
+  /** The videos being made for this conversation (a session-live `media-jobs`), replayed to a late screen like mediaAsk. */
+  mediaJobs: MediaJobFact[];
+  /** The `permission_mode` the newest hook event carried (Claude Code's own word), or null. Read beside the scraped mode by the media Full Auto gate. */
+  hookPermissionMode: string | null;
   /** The latest progress of each workflow this session ran (session-live `workflow`), newest last, at most WORKFLOWS_KEPT. */
   workflows?: Map<string, unknown>;
   /** What runs in the background now (session-live `running-work`): a chat opened later must not start out saying "finished". */
@@ -423,6 +438,8 @@ export class SessionRecords {
       if (item.kind === 'agent' || item.kind === 'workflow') held = true;
       else if (item.startedAt !== undefined && item.startedAt >= w.startedAt && until(item.startedAt + COMMAND_HOLD_MS)) held = true;
     }
+    // A video still being made is the conversation's own unfinished work: green, then blue when it is there.
+    if (rec.mediaJobs.some((j) => j.state === 'making')) held = true;
     const waiting = w.listWaitUntil !== undefined && until(w.listWaitUntil);
     const waking = w.wakeUntil !== undefined && (rec.runningTools.size > 0 || until(w.wakeUntil));
     const reported = rec.facts.reportedAttention;
@@ -445,7 +462,7 @@ export class SessionRecords {
 
   /** Cards that halt the conversation besides approvals and passwords. */
   private cardCount(rec: Rec): number {
-    return rec.prompts.size + (rec.browserAsk ? 1 : 0) + (rec.nativeStartup?.phase === 'failed' ? 1 : 0);
+    return rec.prompts.size + (rec.browserAsk ? 1 : 0) + (mediaAskWaits(rec.mediaAsk) ? 1 : 0) + (rec.nativeStartup?.phase === 'failed' ? 1 : 0);
   }
 
   /** `cardCount` plus the assistant's "Needs your answer", which halts only once nothing of its own still runs (deck e2-R-5). */
@@ -568,7 +585,7 @@ export class SessionRecords {
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
-      runningTools: new Set(), agySide: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, unreadableSince: null, alerts: 0, browserAsk: null, modelEverLoaded: false,
+      runningTools: new Map(), agySide: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, unreadableSince: null, alerts: 0, browserAsk: null, mediaAsk: null, mediaJobs: [], hookPermissionMode: null, modelEverLoaded: false,
       facts: {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
@@ -900,6 +917,12 @@ export class SessionRecords {
   /** The cards open now, with when each was raised: what the host checks against the terminal and against later activity. */
   /** The Browser card open for this conversation, or null (session-live.ts publishes only a change). */
   browserAskOf(sessionId: string): BrowserPrompt | null { return this.records.get(sessionId)?.browserAsk ?? null; }
+  mediaAskOf(sessionId: string): MediaAskFact | null { return this.records.get(sessionId)?.mediaAsk ?? null; }
+  mediaJobsOf(sessionId: string): MediaJobFact[] { return this.records.get(sessionId)?.mediaJobs ?? []; }
+  /** The tool NAME of a call this chat's transcript shows started without a result yet, else undefined. The media relay's check (task 5):
+   *  WHY the name and not just "open": any open call's id (a Bash call's) must not be usable to claim a media call. */
+  toolNameOf(sessionId: string, toolUseId: string): string | undefined { return this.records.get(sessionId)?.runningTools.get(toolUseId); }
+  hookPermissionModeOf(sessionId: string): string | null { return this.records.get(sessionId)?.hookPermissionMode ?? null; }
 
   openPrompts(sessionId: string): Array<{ promptId: string; title: string; at: number }> {
     const rec = this.records.get(sessionId);
@@ -944,6 +967,10 @@ export class SessionRecords {
     if (rec.queueSnapshot) out.push({type:'session:live',payload:{sessionId,...rec.queueSnapshot}});
     // A Browser card still waiting: a phone that opens the conversation now must see it (card #205).
     if (rec.browserAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'browser-ask', prompt: rec.browserAsk } });
+    // The media money card still waiting: a phone or window that opens now must draw it (card 267 §4).
+    if (rec.mediaAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-ask', ask: rec.mediaAsk } });
+    // The videos being made: a window that opens now must draw their job cards (card 267 task 7).
+    if (rec.mediaJobs.length) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-jobs', jobs: rec.mediaJobs } });
     // Each workflow's latest progress: a screen opened mid-run draws its steps at once (deck cc-workflows-messaging A-4).
     for (const [toolUseId, progress] of rec.workflows ?? []) out.push({ type: 'session:live', payload: { sessionId, kind: 'workflow', toolUseId, progress } });
     if (rec.runningWork) out.push({ type: 'session:live', payload: { sessionId, kind: 'running-work', work: rec.runningWork } });
@@ -959,6 +986,8 @@ export class SessionRecords {
     return {
       ...rec.facts,
       permissionMode: host?.permissionMode ?? rec.facts.permissionMode,
+      // The media money card is among the halting cards (cardCount): phones and the background notice read this number.
+      // It is NOT in liveAskCount: that one steers the reading of Claude Code's terminal menus, and this card never draws one there.
       awaitingCount: this.askCount(rec) + this.haltedCount(rec),
       queued: host?.queued ?? [],
     };
@@ -1069,7 +1098,13 @@ export class SessionRecords {
       if (f.modelState.state === 'loaded') rec.modelEverLoaded = true;
       return;
     }
-    if (type === 'hook:event') { rec.started = true; this.foldHook(rec, asObject(payload)); return; }
+    if (type === 'hook:event') {
+      rec.started = true;
+      const hookMode = asObject(asObject(payload).payload).permission_mode;
+      if (typeof hookMode === 'string' && hookMode) rec.hookPermissionMode = hookMode;
+      this.foldHook(rec, asObject(payload));
+      return;
+    }
     // A Claude Code session's mode, read from its terminal by the host (R5-4a): the same fact a native host pushes as native:permission-mode.
     if (type === 'session:permission-mode') {
       const mode = asObject(payload).mode;
@@ -1106,6 +1141,10 @@ export class SessionRecords {
         if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
         f.hasHistory = true;
         if (d.slashCommand) return; // a slash command starts no turn (reducer)
+        // WHY before the turn facts and separate from turnUserUuid: see SessionFacts.humanUserUuid.
+        // WHY no replay guard: nothing replays old transcript events through this record (the watcher starts at the end of the file, the native host
+        // emits only new ones), so an unwired `beginReplay` switch was removed as dead. If a replay path is ever added, gate it here.
+        if (isHumanUserMessage(ev)) f.humanUserUuid = ev.uuid;
         // WHY not for a notice the app itself sent (`injected`): nobody wrote it, so it is neither the last message nor a new reply —
         // a command started for the person's own question must still hold the light while the assistant answers a notice.
         this.startTurn(rec, d.injected ? undefined : this.messageAt(rec, ev.timestamp));
@@ -1153,7 +1192,7 @@ export class SessionRecords {
         // A started tool is "running" until its result lands (the reducer's tool status), which switches the stuck check off (R5-4b).
         if (typeof d.toolUseId === 'string' && d.toolUseId) {
           if (ev.type === 'tool-use') this.noteNotify(rec, ev, d);
-          if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.add(d.toolUseId); }
+          if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.set(d.toolUseId, typeof d.toolName === 'string' ? d.toolName : ''); }
           else {
             rec.runningTools.delete(d.toolUseId);
             const task = d.backgroundTaskId ?? d.resumedTaskId;
@@ -1296,6 +1335,13 @@ export class SessionRecords {
         // Only a pop-up: history search and the agents view are something the person opened.
         if (rec.inputBlock?.kind !== 'popup') rec.unreadableSince = null;
         else rec.unreadableSince ??= this.now();
+        return;
+      case 'media-ask':
+        if (live.ask?.id !== rec.mediaAsk?.id && mediaAskWaits(live.ask)) rec.alerts++;
+        rec.mediaAsk = live.ask && typeof live.ask === 'object' && typeof live.ask.id === 'string' ? (live.ask as MediaAskFact) : null;
+        return;
+      case 'media-jobs':
+        rec.mediaJobs = Array.isArray(live.jobs) ? (live.jobs as MediaJobFact[]) : [];
         return;
       case 'browser-ask':
         if (typeof live.prompt?.id === 'string' && live.prompt.id !== rec.browserAsk?.id) rec.alerts++;

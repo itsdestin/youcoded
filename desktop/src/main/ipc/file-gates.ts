@@ -21,6 +21,8 @@ import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { uploadDir } from '../upload-store';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { readSidecarShared } from '../artifacts/artifact-store';
+import * as os from 'os';
+import { ownRecordingKey, recordingsRootReal } from '../media/recording-store';
 import type { MainChannelCtx } from './channel-def';
 
 type Refusal = { ok: false; error: string };
@@ -60,4 +62,17 @@ export async function refuseHeadOutsideKnownFolders(filePath: unknown): Promise<
   const real = await fs.promises.realpath(filePath).catch(() => path.resolve(filePath));
   const upDir = canonicalize(await fs.promises.realpath(uploadDir()).catch(() => uploadDir()), null);
   return canonicalize(real, null).startsWith(upDir + '/') ? null : { ok: false, error: 'not-allowed' };
+}
+
+/** A PHONE reading one of the recorder's own files in the app's recordings area: only when that file's chat has an open session the phone can see (`sessionsOf` maps a chat key to the
+ *  computer's session ids; a key that is itself a session id, the early Claude Code folder, counts too). Anything that is not such a file is none of this gate's business (null).
+ *  WHY: the folder is outside every project, so without this a phone that guessed or learned another chat's key could play that chat's recordings. */
+export async function refuseUnseenRecording(absolutePath: unknown, ctx: MainChannelCtx, sessionsOf: (chatKey: string) => string[]): Promise<Refusal | null> {
+  if (typeof absolutePath !== 'string' || !ctx.remote) return null;
+  const rootReal = await recordingsRootReal(os.homedir());
+  const real = await fs.promises.realpath(absolutePath).catch(() => null); // benign: a missing path just means no recording is in the way; the caller refuses it next
+  const key = rootReal && real ? ownRecordingKey(real, rootReal) : null;
+  if (!key) return null;
+  const seen = [key, ...sessionsOf(key)].some((sid) => !!ctx.remote!.sessionCwd(sid));
+  return seen ? null : { ok: false, error: 'not-allowed' };
 }

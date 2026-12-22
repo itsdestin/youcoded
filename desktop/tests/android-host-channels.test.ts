@@ -12,7 +12,11 @@ const kotlin = fs.readFileSync(path.join(repo, 'app/src/main/kotlin/com/youcoded
 
 // The page's own helpers (android-local-bridge.ts) ask the app too, so scan them with the shim.
 const bridge = fs.readFileSync(path.join(repo, 'desktop/src/renderer/android-local-bridge.ts'), 'utf8');
-const fromShim = new Set([...(shim + bridge).matchAll(/invokeAndroidHost\('([^']+)'/g)].map((m) => m[1]));
+// read-aloud/device-voice.ts holds read aloud's host calls (the app's own speech engine: speech:status / speech:speak / speech:stop), shared by the Android and iOS apps.
+const ttsBridge = fs.readFileSync(path.join(repo, 'desktop/src/renderer/components/read-aloud/device-voice.ts'), 'utf8');
+// recording/mic.ts asks for the microphone permission before a recording (card 267 task 10).
+const recMic = fs.readFileSync(path.join(repo, 'desktop/src/renderer/recording/mic.ts'), 'utf8');
+const fromShim = new Set([...(shim + bridge + ttsBridge + recMic).matchAll(/invokeAndroidHost\('([^']+)'/g)].map((m) => m[1]));
 const typesBlock = kotlin.slice(kotlin.indexOf('val TYPES = listOf('), kotlin.indexOf(')', kotlin.indexOf('val TYPES = listOf(')));
 const declared = new Set([...typesBlock.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
 const handled = new Set([...kotlin.matchAll(/^\s*"([a-z]+:[a-z-]+)" ->/gm)].map((m) => m[1]));
