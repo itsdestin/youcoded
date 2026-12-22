@@ -3,6 +3,7 @@ import path from 'path';
 import os from 'os';
 import type { UserSkillConfig, ChipConfig, MetadataOverride, SkillEntry, PackageInfo } from '../shared/types';
 import { atomicWriteSync } from './atomic-write';
+import { readStoreFile } from './store-file';
 
 const CONFIG_PATH = path.join(os.homedir(), '.claude', 'youcoded-skills.json');
 
@@ -58,32 +59,17 @@ export class SkillConfigStore {
     if (this.config && !this.readFailed) return this.config;
     this.readFailed = false;
     try {
-      const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
-      const parsed = JSON.parse(raw);
-
-      this.config = parsed as UserSkillConfig;
-      // Ensure packages field exists even on v2 configs created before this field
-      if (!this.config.packages) this.config.packages = {};
-
+      const saved = readStoreFile<UserSkillConfig>(CONFIG_PATH); // keeps a copy of a damaged file
+      if (!saved) return this.migrate([]);
+      this.config = saved;
+      if (!this.config.packages) this.config.packages = {}; // absent in older configs
       return this.config;
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      // A read error says nothing about the contents: use defaults in memory and leave the file.
-      if (typeof code === 'string' && code !== 'ENOENT') {
-        console.error('[SkillConfigStore] Could not read config, leaving file untouched:', err);
-        this.readFailed = true;
-        this.config = createDefaultConfig([]);
-        return this.config;
-      }
-      // If file exists but is corrupt, back it up before resetting
-      if (fs.existsSync(CONFIG_PATH)) {
-        console.error('[SkillConfigStore] Corrupt config, backing up:', err);
-        try {
-          // Unique per incident, so a second cannot overwrite the first backup.
-          fs.copyFileSync(CONFIG_PATH, `${CONFIG_PATH}.${Date.now()}.bak`);
-        } catch { /* best-effort backup */ }
-      }
-      return this.migrate([]);
+      // Says nothing about the contents: use defaults in memory and leave the file.
+      console.error('[SkillConfigStore] Could not read config, leaving file untouched:', err);
+      this.readFailed = true;
+      this.config = createDefaultConfig([]);
+      return this.config;
     }
   }
 

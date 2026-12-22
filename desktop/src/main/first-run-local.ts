@@ -3,6 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { CuratedModel, DownloadProgress, InstalledLocalModel } from '../shared/model-manager-types';
+import { atomicWriteSync } from './atomic-write';
 
 const GiB = 1024 ** 3;
 
@@ -44,7 +45,6 @@ export function clearSetupDownload(dir: string): void {
 }
 
 import type { SetupDownloadStatus } from '../shared/first-run-types';
-import { atomicWriteSync } from './atomic-write';
 export type { SetupDownloadStatus };
 
 const pct = (received: number, total: number | null | undefined) =>

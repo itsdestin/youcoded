@@ -974,9 +974,6 @@
   "main/signin-loopback.ts": {
     "startSigninListener": 2
   },
-  "main/skill-config-store.ts": {
-    "load": 1
-  },
   "main/skill-provider.ts": {
     "uninstall": 1,
     "invalidateIndexCache": 1,

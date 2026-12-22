@@ -148,7 +148,7 @@ describe('SkillConfigStore load failures', () => {
     await new Promise(r => setTimeout(r, 5));
     fs.writeFileSync(configPath(), '{broken two');
     new SkillConfigStore().load();
-    const baks = fs.readdirSync(path.dirname(configPath())).filter(f => f.endsWith('.bak'));
+    const baks = fs.readdirSync(path.dirname(configPath())).filter(f => f.includes('.damaged-'));
     expect(baks.length).toBe(2);
     expect(baks.map(f => fs.readFileSync(path.join(path.dirname(configPath()), f), 'utf8')).sort()).toEqual(['{broken one', '{broken two']);
   });
