@@ -33,11 +33,8 @@ const fail = (reason: MeshFailure['reason'], detail?: string | number): { ok: fa
 function refusalReason(why: string): MeshFailure['reason'] {
   switch (why) {
     case 'too-many-devices': case 'too-many-keys': case 'too-big': return 'too-many-devices';
-    case 'device-known': return 'device-known';
     case 'same-set': return 'same-set';
     case 'removed-device': return 'removed-device';
-    case 'set-receiving': return 'set-receiving';
-    case 'set-leaving': return 'set-leaving';
     case 'joining-another': return 'joining-another';
     case 'hosting-invite': return 'hosting-invite';
     default: return 'refused-other';

@@ -35,8 +35,6 @@ export class JoinWorld {
       userData: dir, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: this.relay.url, deviceName: name, platform: 'linux',
       log: (e, f) => this.logs.push(`${name} ${e} ${JSON.stringify(f ?? {})}`), relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 600, removeWaitMs: 3000, relayRetryMs: 100,
       replicator: true, chatRoots: [{ runtime: 'claude-code', dir: claudeDir }], feedWatch: false, feedScanMs: 3_600_000,
-      // a companion says yes by itself in these tests unless a test asks otherwise ('ask' is the product behaviour; 'auto' is a test option only)
-      moveConsent: 'auto',
       ...(this.extra.get(name) ?? {}),
     });
     await svc.start();
@@ -90,8 +88,6 @@ export class JoinWorld {
     if (J.joinStatus().failed) throw new Error(`join failed: ${J.joinStatus().failed}`);
     return { hostPrompt };
   }
-  /** The answer to a pending question, or false when there is none or it fails. */
-  decideMoveSafe(n: string, yes: boolean): Promise<boolean> { return this.get(n).decideMove(yes).catch(() => false); }
   async note(from: string, text: string): Promise<void> { await this.get(from).sendNote(text); }
   inboxTexts(n: string): string[] { return this.get(n).inbox.map((i) => i.text); }
   /** Every device in `names` has heard every note in `expected` that another device sent. */

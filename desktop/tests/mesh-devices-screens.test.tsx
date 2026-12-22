@@ -777,7 +777,7 @@ describe('words', () => {
     expect(kindLabel('freebsd')).toBe('freebsd');
   });
   it('every named failure has words that name a cause only the engine reported; only "error" is general', () => {
-    const reasons: MeshFailure['reason'][] = ['off', 'not-in-set', 'relay-not-ready', 'joining-another', 'hosting-invite', 'removed-device', 'bad-code', 'wrong-code', 'code-closed', 'busy', 'declined', 'declined-here', 'meeting-ended', 'cannot-reach', 'too-many-devices', 'device-known', 'same-set', 'set-receiving', 'set-leaving', 'refused-other', 'question-changed', 'not-an-active-device', 'removal-pending'];
+    const reasons: MeshFailure['reason'][] = ['off', 'not-in-set', 'relay-not-ready', 'joining-another', 'hosting-invite', 'removed-device', 'bad-code', 'wrong-code', 'code-closed', 'busy', 'declined', 'declined-here', 'meeting-ended', 'cannot-reach', 'too-many-devices', 'same-set', 'refused-other', 'question-changed', 'not-an-active-device', 'removal-pending'];
     for (const reason of reasons) { const w = failureWords({ reason }); expect('message' in w && w.message.length > 5, reason).toBe(true); }
     expect(failureWords({ reason: 'error' })).toEqual({ general: true });
   });

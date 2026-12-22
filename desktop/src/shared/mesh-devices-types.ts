@@ -62,7 +62,7 @@ export interface MeshFailure {
     | 'meeting-ended'     // the other device ended the pairing before it finished
     | 'cannot-reach'      // the relay could not be reached to start
     | 'too-many-devices'  // the sets together would exceed the most one set can hold
-    | 'device-known' | 'same-set' | 'set-receiving' | 'set-leaving' | 'refused-other'
+    | 'same-set' | 'refused-other'
     | 'question-changed'  // the yes was for a question that is no longer the current one (another device came, or the number differs)
     | 'not-an-active-device'
     | 'not-in-preview'    // the devices to remove are not the ones the preview listed for that device
