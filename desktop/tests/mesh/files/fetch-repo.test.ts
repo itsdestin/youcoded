@@ -50,6 +50,24 @@ describe('the project\'s own git history on a first copy', () => {
     git(d, 'add', '-A'); expect(git(d, 'status', '--porcelain')).toBe('');            // and `add -A` does not stage a deletion
   }, 60000);
 
+  // WHY: a stash is work a person put aside (often with keys or half-written things in it). The other device never takes it in, so it must not be sent either.
+  it('the whole-history bundle carries branches and tags, never stashes', async () => {
+    const r = await jobRig({ homeA: (base) => base }); repoOnA(r.folderA);
+    fs.writeFileSync(path.join(r.folderA, 'a.txt'), 'put aside\n'); git(r.folderA, 'stash', '-q');
+    const orig = CarrierGit.prototype.run; const sent: string[] = [];
+    const spy = vi.spyOn(CarrierGit.prototype, 'run').mockImplementation(async function (this: CarrierGit, args: string[], o?: Parameters<CarrierGit['run']>[1]) {
+      if (args[0] === 'rev-list' && args.includes('--objects')) throw new Error('no short history this time');
+      const out = await orig.call(this, args, o);
+      if (args[0] === 'bundle' && args[1] === 'create' && args.includes('--branches')) sent.push((await orig.call(this, ['bundle', 'list-heads', args[3]])).out);
+      return out;
+    });
+    try { expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle(); } finally { spy.mockRestore(); }
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('refs/heads/trunk');
+    expect(sent[0]).not.toContain('stash');
+    expect(git(dest(r), 'log', '--format=%s')).toBe('first');
+  }, 60000);
+
   it('a history too large to copy is put on the project\'s sync problems list', async () => {
     const noted: Array<[string, string]> = [];
     const r = await jobRig({ homeA: (base) => base }, { noteProblem: (f, why) => { noted.push([f, why]); } }); repoOnA(r.folderA);

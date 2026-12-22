@@ -354,7 +354,8 @@ export class FetchHolder {
       // this pack; the asker has those objects and reads them from where they are (fetcher.ts). Any trouble here and the whole bundle is sent instead (slower, never wrong).
       let thin = false;
       if (b.have) { try { thin = await this.makeThinBundle(git, held.project, b.have, file, ctl.signal); } catch (e) { this.#o.log?.('fetch-repo-thin-failed', { err: String((e as Error).message).slice(0, 80) }); await fs.promises.rm(file, { force: true }); } }
-      if (!thin) await git.run(['bundle', 'create', '--quiet', file, '--all'], { signal: ctl.signal });
+      // WHY named refs and not --all: --all also packs stashes and private refs, which the other device never takes in and should never receive
+      if (!thin) await git.run(['bundle', 'create', '--quiet', file, 'HEAD', '--branches', '--tags'], { signal: ctl.signal });
       const total = (await fs.promises.stat(file)).size;
       if (total === 0 || total > FETCH_MAX_BYTES) { await fs.promises.rm(file, { force: true }); return refuse('too-large'); }
       const sha = await sha256OfFile(file, ctl.signal);
