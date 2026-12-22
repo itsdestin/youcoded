@@ -211,6 +211,7 @@ export default function ModelPicker({
   runsOn = 'this-screen',
   onManageModels,
   prefill,
+  onPrefillMissed,
   defaultOpen = false,
   layout = 'floating',
   pinSelectedToTop = false,
@@ -248,6 +249,8 @@ export default function ModelPicker({
    * No match leaves it unfilled: never an error or a substitute.
    */
   prefill?: PortableModelRef;
+  /** The list loaded and holds no match for `prefill`. */
+  onPrefillMissed?: () => void;
   /** Start expanded, for a host where the picker IS the surface. */
   defaultOpen?: boolean;
   /**
@@ -425,6 +428,8 @@ export default function ModelPicker({
             { runtime: 'native', providerId: match.providerId, modelId: match.id },
             { provider: prov?.label ?? match.providerId, model: match.label ?? match.id },
           );
+        } else {
+          onPrefillMissed?.();
         }
       }
     }).catch((e: unknown) => {

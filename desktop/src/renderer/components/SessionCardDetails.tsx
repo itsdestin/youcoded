@@ -8,7 +8,7 @@ import { resolveModelBrand } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
 import { Tooltip } from './ui';
 import { formatBytes } from '../../shared/format-bytes';
-import { formatRelativeTime } from '../utils/format-time';
+import { formatFullDateTime, formatRelativeTime } from '../utils/format-time';
 
 // Shared raised-card surface. BASE is separate because the Resume card swaps its border colour.
 export const SESSION_CARD_SURFACE_BASE = 'rounded-lg border bg-inset card-raised transition-colors';
@@ -99,9 +99,16 @@ export function SessionCardMeta({ session: s, showProject }: { session: PastSess
               : [<span key={`sep-${i}`} className="shrink-0">·</span>, node]))}
         </span>
       )}
-      <span className="shrink-0 ml-auto">{formatRelativeTime(s.lastModified)}</span>
+      <CardTime when={s.lastModified} />
     </div>
   );
+}
+
+// Past a week the card shows a date alone, so two chats from one day look alike: hover gives the time.
+function CardTime({ when }: { when: number }) {
+  const time = <span className="shrink-0 ml-auto">{formatRelativeTime(when)}</span>;
+  const full = Date.now() - when >= 7 * 86_400_000 ? formatFullDateTime(when) : '';
+  return full ? <Tooltip text={full}>{time}</Tooltip> : time;
 }
 
 /** Mark complete or undo, on the Resume card and Projects preview. Hover copy is a question so it

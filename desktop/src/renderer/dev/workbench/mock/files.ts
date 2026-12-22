@@ -1,4 +1,5 @@
 import { APP_VERSION } from '../../../app-version';
+import { createContentMatcher } from '../../../../main/chatsearch-index/search-core';
 import { FULL_READ_MAX_BYTES } from '../../../../shared/artifacts/editable-path-policy';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../../shared/remote-file-limits';
 import { isRemoteMode } from '../../../platform';
@@ -177,7 +178,23 @@ export function createFileMocks(ctx: MockContext) {
     ['ask about the demand curve on Thursday',
      'Added to your note for this conversation, so it shows under All Sessions.'],
   ];
+  // `?contentSearch=building` keeps saying older chats are still being read. Matches come from the same lines the
+  // fake previews show, so opening a result lands on them.
   const chatsearch = {
+    search: async (query: string) => {
+      const building = new URLSearchParams(window.location.search).get('contentSearch') === 'building';
+      const matcher = createContentMatcher(query);
+      const turns = studentSwitch ? STUDENT_TURNS : CHAT_TURNS;
+      const past = store.getState().past;
+      if (matcher) {
+        turns.forEach(([ask], i) => {
+          // A spread of rows, not the first ones, so results from inside chats visibly sit below name matches.
+          const row = past[(i * 2 + 1) % past.length];
+          if (row) matcher.add('claude', { conversationId: row.sessionId, turn: i + 1, ts: new Date(row.lastModified).toISOString(), text: ask });
+        });
+      }
+      return { ok: true as const, hits: matcher?.results() ?? [], building };
+    },
     resolve: async (shortIds: string[]) => ({ ok: true as const, results: shortIds.map(resolveFixture) }),
     read: async (req: { provider: string; id: string; before?: number }) => {
       if (req.id === CS_ERR_READ) return { ok: false as const, error: "EACCES: permission denied, open '/home/destin/YouCoded/Personal/Conversations/claude/transcripts/youcoded/ee0011aa.jsonl'" };
