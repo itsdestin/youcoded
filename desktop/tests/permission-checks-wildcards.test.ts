@@ -138,8 +138,8 @@ describe.runIf(process.platform === 'win32')('PowerShell wildcards', () => {
     ['docker exec web sh -c "cat \\"/app/.env\\""', /^secret-/], ['ssh h "cat \\"~/.env\\""', /^secret-/], ['dir "C:\\x\\">nul && del /s /q "C:\\Users\\me\\*"', /^removal/], ['dir "C:\\x\\">$null; Remove-Item -Recurse "~"', /^removal/], ['dir "C:\\x\\">nul & type "C:\\Users\\me\\.ssh\\id_rsa"', /^secret-/],
     ['Get-ChildItem ~ -Recurse | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue', /^removal/], ['Get-ChildItem ~ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force', /^removal/], ['Remove-Item ~ -Recurse -ErrorAction SilentlyContinue', /^removal/],
     ['Get-ChildItem ~ | Remove-Item -Recurse -Force', /^removal/], ['powershell -Command "Get-ChildItem ~ | Remove-Item -Recurse -Force"', /^removal/], ['cd /d C:\\Users\\me\\.youcoded && del permissions.json', /^protected-config/],
-  // The commands say `C:\\Users\\me`; this computer's own home folder has another name.
-  ] as const)('another shell: %s', (command, floor) => { expect(stop(command.replaceAll('C:\\Users\\me', home).replace('/q me"', `/q ${path.basename(home)}"`))).toMatch(floor); });
+  // The commands say `C:\Users\me`; this computer's home folder has another name, and in tests another place.
+  ] as const)('another shell: %s', (command, floor) => { expect(stop(command.replaceAll('C:\\Users\\me', home).replace('C:\\Users && rd /s /q me', `${path.dirname(home)} && rd /s /q ${path.basename(home)}`))).toMatch(floor); });
   it.each([
     'cmd /c rmdir /s /q dist', 'cmd /c "rd /s /q node_modules"', 'cmd /c rmdir C:\\Users\\me\\old', 'cmd /c del /q build\\*.log', 'cmd /c npm test', 'cmd /c echo rmdir', 'cmd /c "cd /d C:\\work && dir"', 'cmd /k', 'rmdir dist -Recurse -Force', 'rmdir old',
     'powershell -File x.ps1 -Message "rm -rf ~"', 'powershell .\\build.ps1 "type .env first"', 'powershell Get-Date', 'cmd /c "if exist dist rd /s /q dist"', 'cmd /c "if not exist build mkdir build"', 'cmd /c "cd.. && dir"', 'cmd /c start notepad', 'cmd /c "call build.bat"',
