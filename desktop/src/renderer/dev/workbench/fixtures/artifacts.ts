@@ -605,7 +605,8 @@ export function ChatView({ sessionId }) {
   const ref = useRef(null);
   const stick = useRef(true);
 
-  // Re-arm stick-to-bottom only when the user lands at the bottom. Throttled: reading scrollHeight forces layout.
+  // Re-arm stick-to-bottom only when the user lands at the bottom. Throttled:
+  // reading scrollHeight forces layout, and this used to run on every event.
   const onScroll = useCallback(throttle(() => {
     const el = ref.current;
     if (!el) return;
