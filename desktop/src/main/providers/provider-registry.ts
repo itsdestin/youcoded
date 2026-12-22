@@ -52,6 +52,9 @@ const CHATGPT_NOT_A_KEY_MESSAGE =
   'ChatGPT is signed in through OpenAI, not with a key — use Sign out on its card.';
 // Kill switch: chatgpt is null, the row is not listed, and a session bound to it fails with this.
 const CHATGPT_TURNED_OFF_MESSAGE = 'ChatGPT sign-in is turned off in this build.';
+/** A chat that cannot send until the provider is fixed in settings: errorCode sorts it as an account problem,
+ *  so the card offers settings instead of a Try again that can only fail. */
+const notSetUp = (message: string) => Object.assign(new Error(message), { errorCode: 'not-set-up' });
 // Tells the Codex endpoint which app is calling: identify honestly, never as the Codex CLI.
 const CHATGPT_ORIGINATOR = 'youcoded';
 // OpenRouter asks apps to identify themselves and shows these on its app leaderboard
@@ -272,9 +275,9 @@ export class ProviderRegistry {
         : model;
     const p = this.readAll().find((x) => x.id === binding.providerId);
     // With the kill switch on, the virtual row is absent; say so rather than "not configured".
-    if (!p && VIRTUAL_IDS.has(binding.providerId)) throw new Error(CHATGPT_TURNED_OFF_MESSAGE);
-    if (!p) throw new Error(`Provider '${binding.providerId}' is not configured.`);
-    if (!p.enabled) throw new Error(`${p.label} is disabled in Assistant settings → Cloud providers.`);
+    if (!p && VIRTUAL_IDS.has(binding.providerId)) throw notSetUp(CHATGPT_TURNED_OFF_MESSAGE);
+    if (!p) throw notSetUp("This chat's provider is no longer set up.");
+    if (!p.enabled) throw notSetUp(`${p.label} is disabled in Assistant settings → Cloud providers.`);
 
     switch (p.type) {
       case 'local-engine': {
@@ -331,7 +334,7 @@ export class ProviderRegistry {
       }
       case 'openrouter': {
         const apiKey = await this.keyFor(p);
-        if (!apiKey) throw new Error('OpenRouter needs an API key — add one in Assistant settings → Cloud providers.');
+        if (!apiKey) throw notSetUp('OpenRouter needs an API key — add one in Assistant settings → Cloud providers.');
         const health = this.health;
         const ref = p.secretRef;
         // OpenRouter's official plug-in replays `reasoning_details` with signatures, so Claude and Gemini
@@ -350,7 +353,7 @@ export class ProviderRegistry {
         })(binding.modelId));
       }
       case 'openai-compatible': {
-        if (!p.baseUrl) throw new Error(`${p.label} has no endpoint URL configured.`);
+        if (!p.baseUrl) throw notSetUp(`${p.label} has no endpoint URL configured.`);
         // Key optional: Ollama / LM Studio run keyless; a hosted endpoint may have one.
         const apiKey = await this.keyFor(p);
         // includeUsage: as for local-engine. metadataExtractor: DeepSeek-shaped cache hits sit outside the
@@ -362,7 +365,7 @@ export class ProviderRegistry {
       }
       case 'anthropic': {
         const apiKey = await this.keyFor(p);
-        if (!apiKey) throw new Error(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
+        if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
         // The SDK's option schema lacks Sonnet 5.5's "off" (between_tools): anthropicBodyFixup
         // (reasoning/wire.ts) rewrites the `disabled` it is asked for.
         return cached('anthropic', createAnthropic({
@@ -374,12 +377,12 @@ export class ProviderRegistry {
       }
       case 'openai': {
         const apiKey = await this.keyFor(p);
-        if (!apiKey) throw new Error(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
+        if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
         return cached('openai', createOpenAI({ apiKey })(binding.modelId));
       }
       case 'google': {
         const apiKey = await this.keyFor(p);
-        if (!apiKey) throw new Error(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
+        if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
         return createGoogleGenerativeAI({ apiKey })(binding.modelId);
       }
       case 'chatgpt': {

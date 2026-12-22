@@ -53,5 +53,10 @@
   "shared/chatsearch-refs.ts": 1,
   "shared/session-create-args.ts": 1,
   "renderer/components/ResumeModelDialog.tsx": 1,
-  "renderer/hooks/useChatFeeds.ts": 1
+  "renderer/hooks/useChatFeeds.ts": 1,
+  "main/automations/native-engine.ts": 1,
+  "main/pages/page-assistant-session.ts": 4,
+  "renderer/components/pages/PageChatPane.tsx": 1,
+  "renderer/components/pages/use-page-assistant.ts": 2,
+  "renderer/hooks/usePermissionCycles.ts": 1
 }
