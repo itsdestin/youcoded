@@ -27,4 +27,12 @@ describe('the recording band', () => {
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     expect(r.cancel).not.toHaveBeenCalled();
   });
+  it('a recording that could not be saved offers Try again and Discard, naming a full disk', () => {
+    const retry = vi.fn(async () => {}); const discard = vi.fn();
+    render(<RecordingStrip rec={rec({ phase: 'idle', unsaved: { error: 'The recording could not be saved: ENOSPC.' }, retry, discard })} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('there is not enough space');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(retry).toHaveBeenCalledTimes(1); expect(discard).toHaveBeenCalledTimes(1);
+  });
 });

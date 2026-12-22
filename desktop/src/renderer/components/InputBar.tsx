@@ -1079,7 +1079,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           <VoiceListeningStrip level={voice.level} seconds={voice.seconds} micSilent={voice.micSilent} onStop={() => { void voice.stop(); }} />
         </div>
       )}
-      {recording && <RecordingStrip rec={rec} />}
+      {(recording || rec.unsaved) && <RecordingStrip rec={rec} />}
       <div className="px-2 sm:px-3 pb-1 sm:pb-1.5">
         <form ref={formRef} onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2 bg-inset rounded-xl px-2 sm:px-3 py-2">
           <BrailleBurst
@@ -1304,7 +1304,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               notice={voice.notice}
               refused={voice.refused}
               disabled={disabled || recording}
-              onAttachRecording={rec.available ? () => { void rec.start(); } : undefined}
+              onAttachRecording={rec.available && !rec.unsaved ? () => { void rec.start(); } : undefined}
               onStart={startVoice}
               onStop={() => { void voice.stop(); }}
               onDownload={() => { void voice.download(); }}

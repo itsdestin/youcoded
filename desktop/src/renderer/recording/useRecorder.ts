@@ -19,7 +19,7 @@ const MIN_SECONDS = 0.5;
 const DEAD_RMS = 0.0001;
 const SILENT_WARN_SLICES = 30;
 
-export type RecordingProblem = 'too-short' | 'limit' | 'mic' | 'save' | 'no-written-copy' | 'lost';
+export type RecordingProblem = 'too-short' | 'limit' | 'mic' | 'no-written-copy' | 'lost';
 export interface SavedRecording { path: string; name: string; durationSec: number; writtenCopy?: string }
 export interface RecorderDeps { openMic: OpenMic; transcribe: (slices: readonly ArrayBuffer[]) => Promise<Written>; now: () => number }
 
@@ -34,6 +34,8 @@ interface Options {
   blocked?: boolean;
 }
 export type RecorderPhase = 'idle' | 'recording' | 'saving';
+/** A finished recording on its way to disk. Kept in memory when saving fails, so the speech is not lost. */
+interface Job { where: string; wav: Uint8Array; taken: ArrayBuffer[] | null; auto?: 'limit' | 'lost'; error?: string }
 
 const defaultDeps = (): RecorderDeps => ({
   openMic: openRecordingMic,
@@ -96,38 +98,51 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     } finally { startingRef.current = false; }
   }, [available, reset, setBoth]);
 
+  // By chat: a recording that could not be saved waits in its own chat for Try again or Discard.
+  const [unsavedJobs, setUnsavedJobs] = useState<Record<string, Job>>({});
+  const forget = useCallback((where: string) => setUnsavedJobs(({ [where]: _gone, ...rest }) => rest), []);
+
+  /** Save, write out, attach. A save that fails (answered or thrown) keeps the job. */
+  const persist = useCallback(async (job: Job) => {
+    const { where, wav, auto } = job;
+    let taken = job.taken;
+    const mine = epoch.current;
+    const { onAttach: attach, onProblem: problem } = live.current;
+    const saved = await bridge!.saveRecording(where, wav).catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }));
+    if (!saved.ok) { setUnsavedJobs((m) => ({ ...m, [where]: { ...job, error: saved.error } })); return; }
+    // Called off or moved to another chat while it was saving: the file is not wanted any more, and the other chat must not receive it.
+    if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
+    rememberRecording(saved.path, wav);
+    let writtenCopy: string | undefined;
+    if (taken) {
+      const w = await d.current.transcribe(taken).catch((e): Written => ({ ok: false, reason: 'failed', detail: String(e?.message ?? e) }));
+      taken = null;
+      if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
+      if (w.ok) writtenCopy = w.text.trim() || undefined; else problem('no-written-copy', w.reason);
+    }
+    attach({ path: saved.path, name: saved.name, durationSec: saved.durationSec, ...(writtenCopy ? { writtenCopy } : {}) });
+    if (auto === 'limit') problem('limit');
+    else if (auto === 'lost') problem('lost');
+  }, [bridge]);
+
+  const finishSaving = useCallback(() => { setBoth('idle'); setSeconds(0); setMicSilent(false); silentShown.current = false; }, [setBoth]);
+
   const stop = useCallback(async (auto?: 'limit' | 'lost') => {
     if (phaseRef.current !== 'recording') return;
     setBoth('saving'); setLevel(0);
     const cap = capture.current; capture.current = null;
     // finish(), not close(): the last words still in the browser's pipeline come out first (the same fix voice typing has).
     try { await cap?.finish(); } catch { /* benign: already gone */ }
-    const mine = epoch.current;
     const where = pinned.current;
     let taken: ArrayBuffer[] | null = slices.current; slices.current = [];
-    const { onAttach: attach, onProblem: problem, delivery: how } = live.current;
     try {
       const wav = slicesToWav(taken);
       // Release the slices once unneeded: the WAV already holds the same 19 MB of sound.
-      if (how !== 'written-copy') taken = null;
-      if (wavSeconds(wav) < MIN_SECONDS) { problem('too-short'); return; }
-      const saved = await bridge!.saveRecording(where, wav);
-      if (!saved.ok) { problem('save', saved.error); return; }
-      // Called off or moved to another chat while it was saving: the file is not wanted any more, and the other chat must not receive it.
-      if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
-      rememberRecording(saved.path, wav);
-      let writtenCopy: string | undefined;
-      if (taken) {
-        const w = await d.current.transcribe(taken).catch((e): Written => ({ ok: false, reason: 'failed', detail: String(e?.message ?? e) }));
-        taken = null;
-        if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
-        if (w.ok) writtenCopy = w.text.trim() || undefined; else problem('no-written-copy', w.reason);
-      }
-      attach({ path: saved.path, name: saved.name, durationSec: saved.durationSec, ...(writtenCopy ? { writtenCopy } : {}) });
-      if (auto === 'limit') problem('limit');
-      else if (auto === 'lost') problem('lost');
-    } finally { setBoth('idle'); setSeconds(0); setMicSilent(false); silentShown.current = false; }
-  }, [bridge, setBoth]);
+      if (live.current.delivery !== 'written-copy') taken = null;
+      if (wavSeconds(wav) < MIN_SECONDS) { live.current.onProblem('too-short'); return; }
+      await persist({ where, wav, taken, auto });
+    } finally { finishSaving(); }
+  }, [finishSaving, persist, setBoth]);
   stopRef.current = stop;
 
   const cancel = useCallback(() => {
@@ -144,5 +159,16 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
   // Nothing may outlive the composer: an unmounted composer with an open microphone is a recording light nobody can turn off.
   useEffect(() => () => { epoch.current++; capture.current?.close(); capture.current = null; }, []);
 
-  return { available, phase, level, seconds, micSilent, start, stop: () => stop(), cancel };
+  const job = unsavedJobs[sessionId];
+  const retry = useCallback(async () => {
+    if (!job || phaseRef.current !== 'idle') return;
+    forget(job.where);
+    pinned.current = job.where;
+    setBoth('saving');
+    try { await persist(job); } finally { finishSaving(); }
+  }, [job, forget, setBoth, persist, finishSaving]);
+  const discard = useCallback(() => { if (job) forget(job.where); }, [job, forget]);
+  const unsaved = job ? { error: job.error ?? '' } : null;
+
+  return { available, phase, level, seconds, micSilent, unsaved, retry, discard, start, stop: () => stop(), cancel };
 }
