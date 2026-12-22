@@ -1,19 +1,9 @@
 // @vitest-environment jsdom
 /**
- * Task 10 — the renderer's per-cwd definition lookup (useSpecialistDefinition)
- * and the Always-allow gate it feeds (ToolCard.tsx:1181). Three things this
- * pins, none of which the mock-contract/fixture-replay tests touch:
- *
- *  1. A Task card that passes its session's cwd resolves a PROJECT-defined
- *     specialist (not just built-ins) — the one-line bug this whole cache
- *     exists to prevent is a card that forgets to pass cwd and silently sees
- *     nothing from the project's own .claude/agents.
- *  2. The refetch-on-miss fires AT MOST ONCE per (cwd, agentId) — a
- *     genuinely unknown id costs one extra list() call, never a loop.
- *  3. Always-allow is default-CLOSED: hidden while the definition is
- *     unknown, shown only once the lookup positively says 'builtin', and
- *     never shown for a personal/claude-code hire even once resolved.
- */
+* The renderer's per-cwd definition lookup (useSpecialistDefinition) and the Always-allow gate it feeds:
+* a Task card passing its cwd resolves PROJECT-defined specialists; a miss refetches at most once per
+* (cwd, agentId); Always-allow is default-CLOSED until the lookup answers.
+*/
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, waitFor, renderHook, act } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
@@ -77,9 +67,7 @@ describe('a project-defined helper resolves when the card passes its cwd', () =>
 
     const envelope = await waitFor(() => screen.getByTestId('specialist-envelope'));
     await waitFor(() => expect(envelope.textContent).toContain('Docs Writer'));
-    // Destin's 2026-08-26/27 copy review folded the standalone provenance line
-    // into the lead sentence — the file is still named, inside the sentence
-    // that says what approving it grants.
+    // The file is named inside the sentence saying what approving grants.
     expect(envelope.textContent).toContain("comes from this project's .claude/agents/docs-writer.md");
   });
 });
@@ -105,9 +93,6 @@ describe('the definition refetch-on-miss', () => {
     await act(async () => { await refreshSpecialistRoster(cwd); });
     expect(list).toHaveBeenCalledTimes(3);
 
-    // The hook re-evaluated against the new roster and saw the same miss
-    // again. definitionMissRetried already recorded (cwd, 'mystery-agent'),
-    // so this must NOT trigger a 4th call.
     // settle (negative assertion): the same miss must not trigger a 4th call.
     await new Promise((r) => setTimeout(r, 30));
     expect(list).toHaveBeenCalledTimes(3);
@@ -152,13 +137,8 @@ describe('Always-allow on a Task hire', () => {
     await waitFor(() => expect(screen.getByText(/always allow/i)).toBeTruthy());
   });
 
-  // D2 (2026-08-26) — this REPLACES "never offers Always allow for a personal
-  // hire". The old rule hid the button because a grant keyed by a helper's NAME
-  // could outlive the file changing under it; the subject now carries the file's
-  // content hash (tools/task.ts), so that hazard is closed at the source and the
-  // button can be offered. What must NOT regress is the honesty of the promise:
-  // a helper in the user's own folder is granted everywhere, one shipped inside
-  // a repo is granted in that repo only, and the card has to SAY which.
+  // The grant carries the file's content hash, so it is offered for a personal hire, and the card must SAY its
+  // width: a helper in your own folder is granted everywhere, a repo's helper in that repo only.
   it('offers Always allow for a helper in the user\'s own folder, and says it covers every project', async () => {
     mockSpecialistsList(roster);
     renderTaskCard(
@@ -187,11 +167,8 @@ describe('Always-allow on a Task hire', () => {
     expect(screen.queryByText(/in every project/i)).toBeNull();
   });
 
-  // D2 follow-up (2026-08-26, review): the note must name the folder the grant
-  // is ACTUALLY pinned to. The subject is built from the call's `work_dir`
-  // resolved against the session folder (tools/task.ts), so naming the session
-  // folder is only right when the call did not narrow to a subdirectory — and
-  // a note naming the WRONG folder is worse than one naming none.
+  // The note names the folder the grant is pinned to: work_dir resolved against the session folder, not the
+  // session folder itself when the call narrowed.
   it('names the session folder when the hire did not narrow (work_dir ".")', async () => {
     mockSpecialistsList(roster);
     renderTaskCard(
@@ -220,10 +197,7 @@ describe('Always-allow on a Task hire', () => {
     expect(screen.queryByText(/in proj only/i)).toBeNull();
   });
 
-  // Review-2 minor 4: the note names the folder the grant is PINNED to, so it
-  // has to resolve the work_dir the way tools/task.ts does rather than take the
-  // last segment of whatever was typed. './' used to read as a folder called
-  // "." and '..' as one called ".." — names that exist nowhere.
+  // Resolved as tools/task.ts does it, so './' and '..' never read as folders named "." and "..".
   it('resolves "./" to the session folder, not a folder named "."', async () => {
     mockSpecialistsList(roster);
     renderTaskCard(
@@ -265,10 +239,8 @@ describe('Always-allow on a Task hire', () => {
     expect(screen.queryByText(/in proj only/i)).toBeNull();
   });
 
-  // Review-2 minor 5: a hire with no work_dir has NO permission subject
-  // (task.ts permissionSubject returns undefined), so rememberedRuleFor mints
-  // nothing and execute() refuses the call outright. Offering the button — with
-  // a note stating a width — promises a grant nothing can keep.
+  // A hire with no work_dir has no permission subject, so no rule would be minted and the button would promise
+  // nothing.
   it('never offers Always allow for a hire with no work_dir', async () => {
     mockSpecialistsList(roster);
     renderTaskCard(
@@ -297,11 +269,8 @@ describe('Always-allow on a Task hire', () => {
   });
 });
 
-// Fix pass (Task 10 review, finding 1): ToolCard used to pass the session's
-// REAL cwd into useSpecialistDefinition for every card, gating only agentId —
-// so a Read/Write/Bash card with no hire in sight still forced a per-project
-// specialists.list() disk read via the roster hook underneath. Only a hire
-// card (truthy hireAgent) has any use for the real cwd.
+// Only a hire card uses the real cwd: a Read/Write/Bash card must not force a per-project specialists.list()
+// disk read.
 describe('a non-hire tool card', () => {
   it('never asks the backend to read its own project\'s specialist folders', async () => {
     const list = mockSpecialistsList({
@@ -316,14 +285,8 @@ describe('a non-hire tool card', () => {
       } as ToolCallState,
       'cwd-non-hire-should-never-be-read',
     );
-    // Fix (Task 10 review, fix pass 2): the old assertion only checked that
-    // list was never called WITH the real cwd — that's still true if list
-    // was never called at all, which is exactly what a warm shared cache (the
-    // empty-cwd '' key another test or caller already populated) would do,
-    // making the assertion pass for the wrong reason. Assert what the WHY
-    // above actually claims: a non-hire card DOES still warm the shared
-    // empty-cwd entry (hireAgent is falsy, so cwd collapses to undefined),
-    // it just never reads the real per-project folder.
+    // A non-hire card warms the shared empty-cwd entry and never reads the project folder. Asserting only "never
+    // called with the real cwd" would pass if list were never called.
     await waitFor(() => expect(list).toHaveBeenCalled());
     expect(list).toHaveBeenCalledWith({ cwd: undefined, ensurePersonalFolder: undefined });
     expect(list).not.toHaveBeenCalledWith(
@@ -332,12 +295,7 @@ describe('a non-hire tool card', () => {
   });
 });
 
-// ── The lead sentence, the trust line and the footer ────────────────────────
-//
-// Destin's 2026-08-26/27 copy review replaced the "What Yes allows" heading +
-// provenance line + "X working in Y — description" bullet with ONE narrative
-// sentence per origin. These render SpecialistEnvelope directly (no roster
-// round-trip) because what is being pinned is the copy, not the lookup.
+// ── One narrative sentence per origin; SpecialistEnvelope is rendered directly because the copy is pinned. ──
 describe('the hire consent card, per origin', () => {
   const base = { description: '', warnings: [] as string[], offered: true };
   const hire = { description: 'x', agent: 'whoever', prompt: 'y', work_dir: '.' };
