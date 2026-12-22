@@ -76,6 +76,10 @@ export interface ToolServices {
   media?: {
     run(req: { sessionId: string; tool: 'make_picture' | 'make_sound' | 'make_video'; args: Record<string, unknown>; cwd: string; chatRowId?: string | null; signal?: AbortSignal }): Promise<{ text: string; isError?: boolean; mediaId?: string }>;
   };
+  /** Prints a page to PDF bytes. Computer only; its presence attaches MakeDocument (tools/make-document.ts). */
+  documents?: {
+    htmlToPdf(html: string, signal?: AbortSignal): Promise<Uint8Array>;
+  };
   /** The Task tool's host callbacks. Slot and single-writer state are per parent,
    *  never host-global. Absent where the Task tool cannot be attached. */
   specialists?: {

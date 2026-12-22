@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { CLOSE_PROMPT_SUPPRESS_KEY } from '../CloseSessionPrompt';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { unavailableReason, useAvailabilityData } from '../model/availability';
@@ -20,6 +20,8 @@ import FolderSwitcher from '../FolderSwitcher';
 import ReadAloudVoice from './ReadAloudVoice';
 import SessionNaming from './SessionNaming';
 import SavedContextSettings from './SavedContextSettings';
+import SpendPauseRow from './SpendPauseRow';
+import { useSavedNumber } from './useSavedNumber';
 import { ErrorState, FieldError, FieldRow, SettingRow, Toggle, TypeableSelect } from '../ui';
 import BrowserSettings, { BROWSER_INFO } from '../browser/BrowserSettings';
 import { GlobeIcon } from '../Icons';
@@ -137,78 +139,26 @@ function parseStepGuard(raw: string): number | null {
 
 export function StepGuardRow() {
   const api = window.claude.native;
-  const [saved, setSaved] = useState<number | null>(null);
-  const savedRef = useRef<number | null>(null);
-  const pendingRef = useRef<number | null | undefined>(undefined);
-  const writingRef = useRef(false);
-  const mountedRef = useRef(true);
-  const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [ioError, setIoError] = useState<string | null>(null);
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [retryValue, setRetryValue] = useState<number | null | undefined>();
-  useEffect(() => () => { mountedRef.current = false; }, []);
-  const load = useCallback(async () => {
-    setLoading(true); setIoError(null);
-    try {
-      const value = await api.getStepGuard();
-      if (!mountedRef.current) return;
-      savedRef.current = value; setSaved(value); setLoaded(true);
-    } catch {
-      if (!mountedRef.current) return;
-      setLoaded(false); setIoError("The step guard couldn't be loaded.");
-    } finally { if (mountedRef.current) setLoading(false); }
-  }, [api]);
-  useEffect(() => { void load(); }, [load]);
-
-  const drainWrites = useCallback(async () => {
-    if (writingRef.current) return;
-    writingRef.current = true; setSaving(true);
-    // Serialize writes: rapid commits must win in order.
-    while (pendingRef.current !== undefined) {
-      const value = pendingRef.current;
-      pendingRef.current = undefined;
-      const previous = savedRef.current;
-      setSaved(value); setIoError(null); setValidationError(null); setRetryValue(undefined);
-      try {
-        const persisted = await api.setStepGuard(value);
-        if (!mountedRef.current) return;
-        savedRef.current = persisted; setSaved(persisted);
-      } catch {
-        if (!mountedRef.current) return;
-        // A newer commit wins over the failed one; clearing the queue would drop the user's intent.
-        if (pendingRef.current !== undefined) {
-          setSaved(previous);
-          continue;
-        }
-        setSaved(previous); setRetryValue(value);
-        setIoError("The step guard couldn't be saved. Your previous setting is kept.");
-        break;
-      }
-    }
-    writingRef.current = false;
-    if (mountedRef.current) setSaving(false);
-  }, [api]);
-  const save = useCallback((value: number | null) => {
-    pendingRef.current = value;
-    void drainWrites();
-  }, [drainWrites]);
+  const { saved, loading, disabled, ioError, validationError, save, retry, reject } = useSavedNumber({
+    read: api.getStepGuard, write: api.setStepGuard,
+    loadFailed: "The step guard couldn't be loaded.",
+    saveFailed: "The step guard couldn't be saved. Your previous setting is kept.",
+  });
   const commit = (raw: string): boolean => {
     if (raw === '') { save(null); return true; }
     const value = parseStepGuard(raw);
     if (value === null) {
-      setValidationError('Enter a positive whole number, or choose None.');
+      reject('Enter a positive whole number, or choose None.');
       return false;
     }
     save(value);
     return true;
   };
   return <FieldRow title="Step guard" hint="Pause after this many tool-loop steps (rounds), not each parallel tool call. Other safety checks still apply. Choose None to run without this guard.">
-    <TypeableSelect aria-label="Step guard" options={STEP_GUARD_OPTIONS} value={saved === null ? '' : String(saved)} onCommit={commit} disabled={loading || saving || !loaded} />
+    <TypeableSelect aria-label="Step guard" options={STEP_GUARD_OPTIONS} value={saved === null ? '' : String(saved)} onCommit={commit} disabled={disabled} />
     {loading && <p className="text-3xs text-fg-muted">Loading…</p>}
     {validationError && <FieldError as="p">{validationError}</FieldError>}
-    {ioError && <ErrorState variant="inline" message={ioError} onRetry={() => { if (retryValue !== undefined) save(retryValue); else void load(); }} />}
+    {ioError && <ErrorState variant="inline" message={ioError} onRetry={retry} />}
   </FieldRow>;
 }
 
@@ -260,6 +210,7 @@ function GeneralPage(ctx: PageContext) {
         <SessionNaming />
         <ReadAloudVoice />
         {window.claude.native.supported === true && <StepGuardRow />}
+        {window.claude.native.supported === true && <SpendPauseRow choice={startChoice(defaults)} avail={avail} />}
         <SettingRow
           variant="item"
           title="Close-session prompt"

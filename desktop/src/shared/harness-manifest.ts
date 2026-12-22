@@ -42,6 +42,8 @@ export const CONDITIONAL_TOOL_NAMES = [
   'BrowserNavigate', 'BrowserHistory', 'BrowserZoom', 'BrowserSnapshot', 'BrowserAct', 'BrowserScreenshot', 'BrowserTabs', 'BrowserWait', 'BrowserAskUser',
   // Media: same conditions, via the host's media runner.
   'make_picture', 'make_sound', 'make_video',
+  // Spreadsheet, Word and PDF files: same conditions, on the computer only (the host can print).
+  'MakeDocument',
 ] as const;
 
 // With no maxTokens, `max_tokens` is omitted and OpenRouter reserves the model's full advertised output (65k+) against

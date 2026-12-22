@@ -114,7 +114,9 @@ export function loadFixture(
           stopReason: typeof parsed.stopReason === 'string' ? parsed.stopReason : 'end_turn',
           model: null,
           anthropicRequestId: null,
-          usage: null,
+          // The spending pause's line names its amount.
+          usage: typeof parsed.spendPausedUsd === 'number'
+            ? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, spendPausedUsd: parsed.spendPausedUsd } : null,
         };
         state = chatReducer(state, action);
         actions.push(action);

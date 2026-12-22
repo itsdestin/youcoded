@@ -208,6 +208,7 @@ function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 
   // A message to another session is not a sub-agent note.
   if (isSessionMessage(t)) return 'session-message';
   if (t.toolName === 'Write' && mayReplaceFile(t.input)) return 'write-over';
+  if (t.toolName === 'MakeDocument') return 'Write';
   if (t.toolName !== 'Task') return kindKey(t.toolName);
   const input = t.input ?? {};
   if (input.list === true && !input.task_id) return 'specialist-check';

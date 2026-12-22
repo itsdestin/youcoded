@@ -1,7 +1,7 @@
 import { Button } from './ui';
 
-/** The newest turn hit its step limit: one quiet line with Keep going. No ring,
- *  since nothing failed. */
+/** The newest turn stopped with the task unfinished (step limit, spending pause, cut off): one quiet line with
+ *  Keep going. No ring, since nothing failed. */
 export function KeepGoingRow({ onKeepGoing }: { onKeepGoing: () => void }) {
   return (
     <div className="flex items-center gap-2 px-4 py-1.5 in-view">
