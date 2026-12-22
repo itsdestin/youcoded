@@ -241,8 +241,7 @@ export class VoiceAssets {
       onProgress({ phase: 'ready' });
     } catch (e: unknown) {
       // A disk filling mid-download reads like the pre-check.
-      const full = (e as { code?: string })?.code === 'ENOSPC' || /ENOSPC/.test(e instanceof Error ? e.message : String(e));
-      const err = full ? new Error(noSpaceMessage(totalBytes)) : e;
+      const err = isDiskFull(e) ? new Error(noSpaceMessage(totalBytes)) : e;
       onProgress({ phase: 'error', message: err instanceof Error ? err.message : String(err) });
       throw err;
     } finally {
@@ -303,6 +302,17 @@ export class VoiceAssets {
     // Read aloud may have installed the runtime already.
     const needRuntime = !this.isComplete(runtimeFinal);
     const totalBytes = totalDownloadBytes(runtime) - (needRuntime ? 0 : runtime.bytes + VOICE_WRAPPERS.bytes);
+    // Check space up front, as Read aloud does; what is already part-downloaded needs no more room.
+    const have = await Promise.all(
+      [...(needRuntime ? [runtime.npmPackage, VOICE_WRAPPERS.npmPackage].map((n) => `${n}-${SHERPA_VERSION}.tgz`) : []), ...VOICE_MODEL_FILES.map((f) => f.name)]
+        .map((name) => fsp.stat(path.join(root, `${name}.download`)).then((st) => st.size, () => 0)));
+    const needed = totalBytes - have.reduce((n, b) => n + b, 0);
+    const free = await this.freeBytes(root).catch(() => Infinity);
+    if (free < needed) {
+      const message = noSpaceMessage(needed);
+      onProgress({ phase: 'error', message });
+      throw new Error(message);
+    }
     let carried = 0; // bytes from earlier archives; keeps the bar monotonic
     const report = (receivedInThisArchive: number) => {
       const receivedBytes = carried + receivedInThisArchive;
@@ -370,10 +380,10 @@ export class VoiceAssets {
       onProgress({ phase: 'ready' });
       return this.paths();
     } catch (e: unknown) {
-      // The real reason; the card prints it verbatim.
-      const message = e instanceof Error ? e.message : String(e);
-      onProgress({ phase: 'error', message });
-      throw e;
+      // The real reason; the card prints it verbatim. A disk filling mid-download reads like the pre-check.
+      const err = isDiskFull(e) ? new Error(noSpaceMessage(totalBytes)) : e;
+      onProgress({ phase: 'error', message: err instanceof Error ? err.message : String(err) });
+      throw err;
     } finally {
       // Scratch goes; partial downloads stay for resume.
       fs.rmSync(`${runtimeFinal}.unpacking`, { recursive: true, force: true });
@@ -447,10 +457,12 @@ export class VoiceAssets {
 }
 
 
+const isDiskFull = (e: unknown): boolean => (e as { code?: string })?.code === 'ENOSPC' || /ENOSPC/.test(e instanceof Error ? e.message : String(e));
+
 /** Not a full or refused disk, and not an answer that would be the same next time (404 and other 4xx). */
 function worthRetrying(e: unknown, httpStatus: number): boolean {
   const code = (e as { code?: string })?.code ?? '';
-  if (['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS'].includes(code) || /ENOSPC/.test(String((e as Error)?.message))) return false;
+  if (isDiskFull(e) || ['EDQUOT', 'EACCES', 'EPERM', 'EROFS'].includes(code)) return false;
   return !httpStatus || httpStatus >= 500 || httpStatus === 408 || httpStatus === 429;
 }
 

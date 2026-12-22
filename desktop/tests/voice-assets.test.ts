@@ -40,7 +40,7 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
 import { VoiceAssets, sharedVoiceAssets } from '../src/main/voice/voice-assets';
 import type { VoiceAssetProgress, VoiceFetch, VoiceFileSet } from '../src/main/voice/voice-assets';
 import { MODEL_DIR_NAME, SHERPA_VERSION, voiceRoot } from '../src/main/voice/voice-pin';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
 
 describe('bundled contextual tokenizer resource', () => {
   it('packages the pinned original vocabulary and attribution at the path the host passes to the worker', async () => {
@@ -442,14 +442,14 @@ describe('the install runs no other program', () => {
 
 describe('VoiceAssets when the disk fills up', () => {
   // WHY: half a gigabyte makes disk-full a real path. A write error raised outside
-  // a write callback must fail the install with the system's own words (printed
-  // verbatim next to Retry), never crash the app, and never report ready.
-  it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the install with the system message and is not ready', async (mode) => {
+  // a write callback must fail the install saying there is no room (printed next
+  // to Retry), never crash the app, and never report ready.
+  it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the install saying there is no room and is not ready', async (mode) => {
     const rig = diskFullRig(mode);
     const assets = new VoiceAssets(userData, async () => rig.response(), undefined, rig.openWrite);
     const events: VoiceAssetProgress[] = [];
-    await expect(assets.install((p) => events.push(p))).rejects.toThrow(ENOSPC_TEXT);
-    expect(events[events.length - 1]).toEqual({ phase: 'error', message: ENOSPC_TEXT });
+    await expect(assets.install((p) => events.push(p))).rejects.toThrow(/not enough free space/);
+    expect(events[events.length - 1]).toEqual({ phase: 'error', message: expect.stringContaining('not enough free space') });
     expect(assets.installed()).toBeNull();
   });
 });
@@ -519,3 +519,12 @@ describe('VoiceAssets — voice typing and Read aloud downloading at once', () =
   });
 });
 
+describe('VoiceAssets — voice typing on a disk already too full', () => {
+  it('says so before downloading anything', async () => {
+    const calls: string[] = [];
+    const assets = new VoiceAssets(userData, (url, init) => { calls.push(url); return fetchServing(url, init); });
+    (assets as any).freeBytes = async () => 10;
+    await expect(assets.install(() => {})).rejects.toThrow(/not enough free space/i);
+    expect(calls).toEqual([]);
+  });
+});
