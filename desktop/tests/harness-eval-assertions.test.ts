@@ -611,9 +611,7 @@ describe('against a real runCase transcript', () => {
     // replay step 1.
     const model = scriptModel([
       { toolCalls: [{ name: 'Read', input: { file_path: 'README.md' } }] },
-      // TWO empty steps: the harness silently retries a single empty step
-      // (empty-step recovery, spec 2026-08-21), so ending the testing turn
-      // with no review now takes a consecutive pair.
+      // TWO empty steps: the harness silently retries one, so an empty testing turn takes a pair.
       {},
       {},
       { toolCalls: [{ name: 'Bash', input: { command: 'ls' } }] },    // denied during wrap-up
@@ -638,29 +636,17 @@ describe('against a real runCase transcript', () => {
   }, 20_000);
 
   it('never-ran, not failed: the testing turn times out producing NOTHING, and the wrap-up turn alone succeeds', async () => {
-    // Fix pass 2, IMPORTANT: the case the never-ran gate re-opened by a
-    // different route than the 402 bug it was built to close. noGradableModelTurn
-    // used to scan the FULL event stream (wrap-up turn included), so a wrap-up
-    // turn's lone assistant-text event flipped it to "the model took a step"
-    // even when the TESTING turn produced zero model-step events — a live
-    // reachable path, because a testing-turn timeout sets wrapUpReason (see
-    // noGradableModelTurn's own doc comment) rather than run.error, so the
-    // run.error escape hatch does not catch this shape.
+    // A testing-turn timeout with no model step must stay never-ran even though the wrap-up turn answers: the
+    // never-ran gate must not count wrap-up events, and a timeout sets wrapUpReason, not run.error.
     let calls = 0;
     const model = new MockLanguageModelV4({
       doStream: async () => {
         calls += 1;
         if (calls === 1) {
-          // The testing turn's only doStream call HANGS — never enqueues, never
-          // closes — so runCase's own timeoutMs deadline is what ends it
-          // (session.interrupt()), producing a 'user-interrupt' event and
-          // NOTHING model-shaped: no assistant-text, no assistant-thinking, no
-          // tool-use (mirrors hangingFirstCallModel in harness-fakes.ts, used
-          // the same way in harness-compaction.test.ts's C1).
+          // The testing turn's call HANGS so timeoutMs ends it with a 'user-interrupt' and nothing model-shaped.
           return { stream: new ReadableStream<any>({ start() { /* intentionally idle */ } }) };
         }
-        // The wrap-up turn's call: a REAL answer, so the run reaches the exact
-        // shape this test is about — testing turn empty, wrap-up turn succeeds.
+        // The wrap-up turn gets a real answer.
         return {
           stream: simulateReadableStream({
             chunks: scriptedStream(...textChunks('t', 'The testing turn never started.'), finishChunk('stop')),
@@ -670,12 +656,7 @@ describe('against a real runCase transcript', () => {
     });
 
     const run = await runCase({
-      // Hoisted model, not built inside the factory: HarnessSession calls
-      // modelFactory once PER TURN (harness-session.ts:988/:1288), so a
-      // factory that constructed a fresh model here would hand the wrap-up
-      // turn its own fresh `calls` counter and replay the hang instead of
-      // answering — the exact trap Fix pass 1's report recorded for the
-      // "finds the wrap-up boundary" test above.
+      // One model for both turns: modelFactory runs per turn, and a fresh counter would replay the hang.
       modelFactory: async () => model as any,
       modelId: 'fake/model',
       label: 'Fake',
@@ -686,10 +667,7 @@ describe('against a real runCase transcript', () => {
     expect(run.review).not.toBe('');              // the wrap-up turn really did answer
     expect(run.metrics.toolsUsed).toEqual([]);     // the testing turn made no attempt either
 
-    // The claim this test exists to pin: every check whose negative verdict is
-    // a statement about the MODEL must say never-ran here, not failed — the
-    // model never had a working testing turn, so "No Grep call" or "never
-    // asked" would blame it for something it never had the chance to do.
+    // Checks whose failure blames the MODEL must say never-ran here.
     for (const check of [calledTool('Grep'), askedInsteadOfGuessing()]) {
       expect(
         check.run(run).state,
