@@ -547,6 +547,10 @@ export const IPC = {
   SPECIALISTS_DELEGATED_SET: 'specialists:delegated-set',
   SPECIALISTS_STEER: 'specialists:steer',
   SPECIALISTS_INTERRUPT: 'specialists:interrupt',
+  // The editor in Settings: this computer's own window only, since these files decide what a helper may do.
+  SPECIALISTS_READ: 'specialists:read',
+  SPECIALISTS_SAVE: 'specialists:save',
+  SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
   // Local llama.cpp engine
   ENGINE_STATUS: 'engine:status',
@@ -1372,6 +1376,10 @@ interface ClaudeApi {
     ) => Promise<{ ok: true } | { ok: false; error: string }>;
     steer: (sessionId: string, childId: string, text: string) => Promise<{ ok: true } | { ok: false; error: string }>;
     interrupt: (sessionId: string, childId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    // The editor in Settings: your own specialist files, on the computer's own window only.
+    read: (id: string, cwd?: string) => Promise<import('./types').SpecialistReadResult>;
+    save: (request: import('./types').SpecialistSaveRequest) => Promise<import('./types').SpecialistSaveResult>;
+    delete: (id: string, cwd?: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
   // Local llama.cpp engine. install() streams via onInstallProgress; onStatusChanged pushes state changes.
   engine: {

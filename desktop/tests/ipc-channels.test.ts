@@ -1086,6 +1086,9 @@ describe('specialists:* channel parity', () => {
     'specialists:delegated-set',
     'specialists:steer',
     'specialists:interrupt',
+    'specialists:read',
+    'specialists:save',
+    'specialists:delete',
   ];
   const CHANNEL_TO_CONST: Record<string, string> = {
     'specialists:list': 'IPC.SPECIALISTS_LIST',
@@ -1093,6 +1096,9 @@ describe('specialists:* channel parity', () => {
     'specialists:delegated-set': 'IPC.SPECIALISTS_DELEGATED_SET',
     'specialists:steer': 'IPC.SPECIALISTS_STEER',
     'specialists:interrupt': 'IPC.SPECIALISTS_INTERRUPT',
+    'specialists:read': 'IPC.SPECIALISTS_READ',
+    'specialists:save': 'IPC.SPECIALISTS_SAVE',
+    'specialists:delete': 'IPC.SPECIALISTS_DELETE',
   };
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {

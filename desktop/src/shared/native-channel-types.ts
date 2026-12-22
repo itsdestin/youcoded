@@ -1,7 +1,7 @@
 // Request/response rows of the native:*, permission(s):*, specialists:*, model:* and handoff:* channels;
 // ChannelTypes extends this. Push channels are not rows: they have no request.
 import type {
-  NativeSendResult, NativeSwitchResult, NativeContextSizeResult, NativeEffortResult, SessionContextText, SpecialistsListResult, DelegatedModelsView,
+  NativeSendResult, NativeSwitchResult, NativeContextSizeResult, NativeEffortResult, SessionContextText, SpecialistsListResult, DelegatedModelsView, SpecialistSaveRequest, SpecialistSaveResult, SpecialistReadResult,
   HandoffAttemptResult, HandoffCreateParams,
 } from './types';
 import type { NativePermissionMode, PermissionRule, StoredProject } from './permission-types';
@@ -56,6 +56,9 @@ export interface NativeChannelTypes {
   'specialists:delegated-set': { request: { tier: 'budget' | 'frontier'; binding: ModelBinding | null }; response: SpecialistsWriteResult };
   'specialists:steer': { request: { sessionId: string; childId: string; text: string }; response: SpecialistsWriteResult };
   'specialists:interrupt': { request: { sessionId: string; childId: string }; response: SpecialistsWriteResult };
+  'specialists:read': { request: { id: string; cwd?: string }; response: SpecialistReadResult };
+  'specialists:save': { request: SpecialistSaveRequest; response: SpecialistSaveResult };
+  'specialists:delete': { request: { id: string; cwd?: string }; response: SpecialistsWriteResult };
   // The last-used model choice for new Claude Code sessions, and the model a transcript last ran on.
   'model:get-preference': { request: void; response: string };
   'model:set-preference': { request: { model: string }; response: boolean };
