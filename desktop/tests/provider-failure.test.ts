@@ -109,6 +109,14 @@ describe('retry-after and the wait before each retry', () => {
     expect(retryWaitMs(refused, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(1_000);
   });
 
+  it('a local engine that crashed or cannot start has its own code and is not retried', () => {
+    for (const [engineFailure, code] of [['crashed', 'engine-stopped'], ['start', 'engine-start']]) {
+      const error = Object.assign(new Error('x'), { engineFailure });
+      expect(classifyFailure(error)).toEqual({ kind: 'unknown', code });
+      expect(retryWaitMs(error, 0, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
+    }
+  });
+
   it('abortableDelay ends at once when Stop is pressed, without the timer ever firing', async () => {
     vi.useFakeTimers();
     try {

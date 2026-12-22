@@ -34,6 +34,12 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
       .toEqual({ line: 'The provider asked to wait. Try again after 1:00 PM.', details: 'Rate limit exceeded (provider error 429)', actions: ['switch-model', 'try-again'] });
   });
 
+  it('a local engine that crashed or cannot start offers Restart engine, its output under Details', () => {
+    expect(errorCardCopy('unknown', 'engine-start', 'The local engine exited during startup. Engine output:\nboom', 'local-engine'))
+      .toEqual({ line: "The local engine couldn't start.", details: 'The local engine exited during startup. Engine output:\nboom', actions: ['switch-model', 'restart-engine'] });
+    expect(errorCardCopy('unknown', 'engine-stopped', 'x', 'local-engine')!.line).toBe('The local engine keeps crashing.');
+  });
+
   it('account: never Try again; the button that fixes it plus Switch model (Q-2)', () => {
     expect(errorCardCopy('account', 'key-rejected', 'invalid x-api-key', 'anthropic')).toMatchObject({ line: "Anthropic didn't accept your API key.", actions: ['open-settings'] });
     expect(errorCardCopy('account', 'spend-limit', 'cap reached', 'anthropic')).toMatchObject({ actions: ['switch-model', 'billing'] });

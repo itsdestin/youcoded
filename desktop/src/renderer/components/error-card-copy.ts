@@ -4,7 +4,7 @@
 // keeps the provider's own words.
 
 /** What the card offers, in display order (Try again last, at the right). */
-export type ErrorCardAction = 'open-settings' | 'add-credit' | 'billing' | 'switch-model' | 'summarise' | 'report-bug' | 'try-again';
+export type ErrorCardAction = 'open-settings' | 'add-credit' | 'billing' | 'switch-model' | 'summarise' | 'report-bug' | 'restart-engine' | 'try-again';
 
 export interface ErrorCardCopy {
   /** The one sentence on the card. */
@@ -61,6 +61,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
     const [line, ...rest] = words.split('\n');
     return { line, details: rest.join('\n') || null, actions: ['switch-model', 'try-again'] };
   }
+  if (code === 'engine-stopped') return plain('The local engine keeps crashing.', ['switch-model', 'restart-engine']);
+  if (code === 'engine-start') return plain("The local engine couldn't start.", ['switch-model', 'restart-engine']);
   if (code === 'no-answer') return plain(`${who} didn't answer. The app tried twice.`, ['switch-model', 'try-again']);
   switch (kind) {
     case 'temporary': {

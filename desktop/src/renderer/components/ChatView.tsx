@@ -55,7 +55,7 @@ import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
-import { summariseAndContinue } from '../state/native-slash-actions';
+import { summariseAndContinue, restartEngineAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker } from './HistoryTopMarker';
 import { useOlderHistory } from './chat/use-older-history';
 import ErrorBoundary from './ErrorBoundary';
@@ -965,6 +965,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                   : <ThinkingIndicator stallWarning={state.stallWarning} promptProcessing={state.promptProcessing} lastOutputAt={state.lastOutputAt} providerType={activeProviderType} />;
               }
               if (state.attentionState !== 'ok' && (thinkingArea || terminalAttention)) {
+                const ownEngine = provider === 'native'; // only that runtime can summarise or restart an engine
                 return (
                   <AttentionBanner
                     state={state.attentionState}
@@ -990,7 +991,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                       : state.attentionState === 'error' && provider === 'native'
                         ? () => window.claude.native.continueTurn(sessionId)
                         : undefined}
-                    onSummarise={provider === 'native' ? () => { void summariseAndContinue({ sessionId, dispatch, getSession: getSessionForRows }); } : undefined}
+                    onSummarise={ownEngine ? () => { void summariseAndContinue({ sessionId, dispatch, getSession: getSessionForRows }); } : undefined}
+                    onRestartEngine={ownEngine ? () => { void restartEngineAndContinue(sessionId); } : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'

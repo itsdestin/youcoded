@@ -55,6 +55,8 @@ interface Props {
   providerType?: string | null;
   /** Too-long card: summarise older messages, then try the reply again. */
   onSummarise?: () => void;
+  /** Local engine card: restart it, then try the reply again. */
+  onRestartEngine?: () => void;
   /** Which runtime the session runs. Only 'native' changes anything: the
    *  'stuck' line drops its "check Terminal view" pointer, because a native
    *  session has no Terminal view. Anything else keeps the pointer. */
@@ -111,7 +113,7 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, provider }: Props) {
+export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, provider }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
   // — see that field's own comment for why the elapsed number is only
@@ -137,7 +139,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
 
   const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType) : null;
   if (sorted) return <SortedErrorCard copy={sorted} providerType={providerType ?? null} anthropicRequestId={anthropicRequestId}
-    rawError={errorMessage ?? ''} handlers={{ onRetry, onOpenProviderSettings, onSwitchProviders, onSummarise }} />;
+    rawError={errorMessage ?? ''} handlers={{ onRetry, onOpenProviderSettings, onSwitchProviders, onSummarise, onRestartEngine }} />;
 
   const destructive = DESTRUCTIVE.includes(state);
   // attention-bubble: a hook for the buddy's small window, which wraps the buttons under the sentence (buddy.css).
@@ -276,7 +278,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
 
 const ACTION_LABEL: Record<ErrorCardAction, string> = {
   'open-settings': 'Open settings', 'add-credit': 'Add credit', 'billing': 'Open billing',
-  'switch-model': 'Switch model', 'summarise': 'Summarise and continue', 'report-bug': 'Report bug', 'try-again': 'Try again',
+  'switch-model': 'Switch model', 'summarise': 'Summarise and continue', 'report-bug': 'Report bug', 'restart-engine': 'Restart engine', 'try-again': 'Try again',
 };
 
 /** The red card for a native error with a known kind. Same bubble and ring as the
@@ -284,7 +286,7 @@ const ACTION_LABEL: Record<ErrorCardAction, string> = {
  *  the last one filled — the card's main action (guide: Status and notices). */
 function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, handlers }: {
   copy: ReturnType<typeof errorCardCopy> & object; providerType: string | null; anthropicRequestId?: string | null; rawError: string;
-  handlers: { onRetry?: () => void; onOpenProviderSettings?: () => void; onSwitchProviders?: () => void; onSummarise?: () => void };
+  handlers: { onRetry?: () => void; onOpenProviderSettings?: () => void; onSwitchProviders?: () => void; onSummarise?: () => void; onRestartEngine?: () => void };
 }) {
   const billing = billingUrl(providerType);
   // The card opens its own bug report, carrying the provider's exact words (as
@@ -292,7 +294,7 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
   const [reporting, setReporting] = React.useState(false);
   const press: Partial<Record<ErrorCardAction, (() => void) | undefined>> = {
     'try-again': handlers.onRetry, 'open-settings': handlers.onOpenProviderSettings, 'switch-model': handlers.onSwitchProviders,
-    'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true),
+    'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true), 'restart-engine': handlers.onRestartEngine,
     'billing': billing ? openPage(billing) : undefined,
   };
   // An action whose handler this screen lacks (a phone without the picker, say) is left out, never a dead button.

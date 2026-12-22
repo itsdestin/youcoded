@@ -11,6 +11,7 @@ import type { NativeSlashAction, DispatcherResult } from './slash-command-dispat
 import { clearMarkerIds, type SessionChatState } from './chat-types';
 import { clearChatNotice } from './chat-notice-store';
 import { refusedWhileDisconnected } from './not-connected';
+import { announceFailed } from '../utils/announce';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, browseSkillsAction } from './raise-notice';
 import { busyWith, notRunning, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
 
@@ -121,6 +122,18 @@ export async function summariseAndContinue(deps: NativeActionDeps): Promise<void
   if (refusedWhileDisconnected()) return;
   const ok = await runNativeSlashAction({ kind: 'compact' }, { ...deps, nothingToCompact: NOTHING_OLDER_TO_SUMMARISE });
   if (ok) window.claude.native.continueTurn(deps.sessionId);
+}
+
+/** "Restart engine" on the local-engine card: restart it, then run the model again. */
+export async function restartEngineAndContinue(sessionId: string): Promise<void> {
+  if (refusedWhileDisconnected()) return;
+  try {
+    await window.claude.engine.restart();
+  } catch (err) {
+    announceFailed('restart the local engine', err);
+    return;
+  }
+  window.claude.native.continueTurn(sessionId);
 }
 
 /** More buttons than this would not fit the strip; past it the sentence naming the choices is shown instead. */
