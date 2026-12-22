@@ -405,7 +405,8 @@ export async function refreshLocalMarketplaceCache(sourceMarketplace?: string, o
 }
 
 const stagingDir = (id: string) => path.join(PLUGINS_DIR, `.upgrade-${id}-${process.pid}`);
-const retiredDir = (id: string) => path.join(PLUGINS_DIR, `.old-${id}-${process.pid}`);
+// Unique each time: a leftover old folder may hold someone's edits and is never written over.
+const retiredDir = (id: string) => path.join(PLUGINS_DIR, `.old-${id}~${Date.now()}-${process.pid}`);
 
 /** The one way an installed plugin is replaced, for every source. `installedHash` is the fingerprint
  *  recorded at install: a folder that no longer matches it was changed here and is kept, not deleted. */
@@ -413,8 +414,6 @@ async function swapIn(id: string, staging: string, installedHash?: string): Prom
   const targetDir = path.join(PLUGINS_DIR, id);
   const retired = retiredDir(id);
   try {
-    // A leftover retired folder (antivirus holding a file) would make the rename fail.
-    try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
     if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
     fs.renameSync(staging, targetDir);
   } catch (err: unknown) {
@@ -439,7 +438,18 @@ async function swapIn(id: string, staging: string, installedHash?: string): Prom
 
 /** Update a `url` or `git-subdir` plugin (installPlugin would just answer already_installed). Clone and pin in
  *  STAGING, then swap, so a failed update leaves the working install untouched. */
-export async function upgradePluginFromGit(entry: MarketplaceEntry, installedHash?: string): Promise<InstallResult> {
+export function upgradePluginFromGit(entry: MarketplaceEntry, installedHash?: string): Promise<InstallResult> {
+  return oneAtATime(entry.id, () => upgradeFromGit(entry, installedHash));
+}
+
+/** Two runs for one plugin would share a staging folder and could swap in a half-fetched copy. */
+async function oneAtATime(id: string, run: () => Promise<InstallResult>): Promise<InstallResult> {
+  if (installsInProgress.has(id)) return { status: 'installing' };
+  installsInProgress.add(id);
+  try { return await run(); } finally { installsInProgress.delete(id); }
+}
+
+async function upgradeFromGit(entry: MarketplaceEntry, installedHash?: string): Promise<InstallResult> {
   const { id, sourceType, sourceRef } = entry;
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
   if (sourceType !== 'url' && sourceType !== 'git-subdir') {
@@ -471,7 +481,11 @@ export async function upgradePluginFromGit(entry: MarketplaceEntry, installedHas
 }
 
 /** Stages the new copy before touching the live install, which is restored if the swap throws. */
-export async function upgradePluginFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string): Promise<InstallResult> {
+export function upgradePluginFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string): Promise<InstallResult> {
+  return oneAtATime(id, () => upgradeFromLocal(id, sourceRef, sourceMarketplace, commit, installedHash));
+}
+
+async function upgradeFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string): Promise<InstallResult> {
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
   // Built-ins only ever move to the commit this app was built with.
   const pin = isBundledPlugin(id) ? getBundledPin(id) : undefined;
@@ -527,7 +541,8 @@ function processAlive(pid: number): boolean {
 }
 
 /** Finishes or undoes what a kill mid-upgrade left behind. A retired copy whose replacement never
- *  arrived is the person's only one, so it goes back; anything else is leftover. Matched by prefix
+ *  arrived is the person's only one, so it goes back; a replaced one is set aside (it may hold edits);
+ *  only half-downloaded copies are deleted. Matched by prefix
  *  (no plugin id can start with "."); a running process's swap is left alone. */
 export function sweepStaleUpgradeDirs(): void {
   let children: fs.Dirent[];
@@ -537,14 +552,15 @@ export function sweepStaleUpgradeDirs(): void {
     return; // no folder yet
   }
   for (const child of children) {
-    const m = /^\.(old|upgrade)-(.+)-(\d+)$/.exec(child.name);
+    const m = /^\.(old|upgrade)-(.+?)(?:~\d+)?-(\d+)$/.exec(child.name);
     if (!child.isDirectory() || !m) continue;
     const [, kind, id, pid] = m;
     if (Number(pid) !== process.pid && processAlive(Number(pid))) continue;
     const leftover = path.join(PLUGINS_DIR, child.name);
     try {
-      if (kind === 'old' && !fs.existsSync(path.join(PLUGINS_DIR, id))) fs.renameSync(leftover, path.join(PLUGINS_DIR, id));
-      else fs.rmSync(leftover, { recursive: true, force: true });
+      if (kind !== 'old') fs.rmSync(leftover, { recursive: true, force: true });
+      else if (!fs.existsSync(path.join(PLUGINS_DIR, id))) fs.renameSync(leftover, path.join(PLUGINS_DIR, id));
+      else keepCopy(leftover, id);
     } catch (err: any) {
       console.warn(`[plugin-installer] could not clean up ${child.name}: ${err?.message || String(err)}`);
     }

@@ -155,7 +155,17 @@ describe('recovery after a kill mid-swap', () => {
     const { sweepStaleUpgradeDirs } = await import('../src/main/plugin-installer');
     sweepStaleUpgradeDirs();
     expect(fs.readdirSync(plugins()).sort()).toEqual(['x', 'y']);
+    expect(fs.readdirSync(previous())).toHaveLength(1);
     expect(fs.existsSync(path.join(plugins(), 'x', 'OLD.txt'))).toBe(true);
+  });
+
+  it('keeps a replaced copy a kill left behind, since it may hold edits', async () => {
+    seed(path.join(plugins(), 'y'), '2.0.0');
+    seed(path.join(plugins(), '.old-y~5-999999'));
+    const { sweepStaleUpgradeDirs } = await import('../src/main/plugin-installer');
+    sweepStaleUpgradeDirs();
+    expect(fs.readdirSync(plugins())).toEqual(['y']);
+    expect(fs.readdirSync(previous())).toHaveLength(1);
   });
 
   it('a failed download leaves no half-installed folder', async () => {
