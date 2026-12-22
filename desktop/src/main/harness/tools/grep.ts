@@ -142,7 +142,7 @@ export const GrepTool = defineTool({
   description:
     'Search file contents with a regex (ripgrep). output_mode: "content" (matching lines), "files_with_matches" (default), or "count". ' +
     // State the limit up front.
-    'In "content" mode, output stops after the first 100 matches (fewer or more for a small or very large context window; each with its full requested ' +
+    'In "content" mode, output stops after the first 100 matches (fewer for a small context window; each with its full requested ' +
     'context, never cut short) — narrow the pattern, add a `glob` filter, or use output_mode: "count" for an exhaustive total.',
   // For small local models.
   shortDescription: 'Search file contents with a regular expression.',

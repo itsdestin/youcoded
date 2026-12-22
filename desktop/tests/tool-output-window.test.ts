@@ -20,7 +20,7 @@ describe('toolOutputScale', () => {
     [128_000, 1],
     [200_000, 1],
     [272_000, 1],
-    [1_000_000, 2],
+    [1_000_000, 1],
     [UNKNOWN_CLOUD_WINDOW, 1],
     [UNKNOWN_LOCAL_WINDOW, 0.32768],
   ])('a %i-token window → %f', (window, scale) => {
@@ -46,12 +46,11 @@ describe('tools under a window scale', () => {
 
   const at = (outputScale?: number): ToolContext => ({ ...ctx, outputScale });
 
-  it('Read returns less to a small model and more to a very large one', async () => {
-    const [small, usual, large] = await Promise.all([0.12, 1, 2].map((s) => ReadTool.execute({ file_path: 'big.txt' }, at(s))));
+  it('Read returns less to a small model', async () => {
+    const [small, usual] = await Promise.all([0.12, 1].map((s) => ReadTool.execute({ file_path: 'big.txt' }, at(s))));
     expect(small.text.length).toBeLessThan(6_500);
     expect(usual.text.length).toBeGreaterThan(48_000);
     expect(usual.text.length).toBeLessThan(50_500);
-    expect(large.text.length).toBeGreaterThan(95_000);
     expect(small.text).toMatch(/~6 KB cap reached at line \d+; use offset=\d+ to continue/);
   });
 
@@ -59,7 +58,6 @@ describe('tools under a window scale', () => {
     const run = (s: number) => GrepTool.execute({ pattern: 'match', output_mode: 'content' }, at(s));
     expect((await run(1)).text).toContain('showing 100 matches');
     expect((await run(0.2)).text).toContain('showing 20 matches');
-    expect((await run(2)).text).toContain('showing 200 matches');
   });
 
   it('Glob lists fewer files to a small model', async () => {
@@ -69,12 +67,9 @@ describe('tools under a window scale', () => {
     expect((await GlobTool.execute({ pattern: '*.log' }, at(1))).text).not.toContain('of 300 files');
   });
 
-  it('Bash shows a shorter slice to a small model and a longer one to a large model', async () => {
+  it('Bash shows a shorter slice to a small model', async () => {
     const run = async (s: number) => (await BashTool.execute({ command: 'for i in $(seq 1 150); do echo "line $i"; done' }, at(s))).text;
     expect(await run(1)).toContain('lines elided');
     expect(await run(0.2)).toMatch(/\d+ lines elided/);
-    const large = await run(2);
-    expect(large).not.toContain('elided');
-    expect(large).toContain('line 75\n');
   });
 });

@@ -3,10 +3,11 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import JSZip from 'jszip';
 import { extractOffice, OFFICE_LIMITS, type OfficeKind } from '../src/main/harness/office-extract';
 import { runOfficeJob, type OfficeJob } from '../src/main/harness/office-text-worker';
 import { setOfficeWorkerForTests, type OfficeWorkerLike } from '../src/main/harness/office-text';
-import { ReadTool } from '../src/main/harness/tools/read';
+import { ReadTool, readSizeError, MAX_READ_BYTES } from '../src/main/harness/tools/read';
 import { WriteTool } from '../src/main/harness/tools/write';
 import { EditTool } from '../src/main/harness/tools/edit';
 import type { ToolContext } from '../src/main/harness/tools/types';
@@ -198,6 +199,35 @@ describe('files that cannot be read', () => {
     const bomb = await makeDocx(wPara('a'.repeat(3 * 1024 * 1024)));
     expect(bomb.length).toBeLessThan(50_000);
     await expect(extractOffice(bomb, 'docx', { ...OFFICE_LIMITS, maxUnpackedBytes: 1024 * 1024 })).rejects.toThrow('is too large to read');
+  });
+
+  // The Word and PowerPoint readers follow relationships to any name, so the guard cannot go by extension.
+  it('a bomb under a name that is not XML is refused too', async () => {
+    const zip = await JSZip.loadAsync(await makeDocx(wPara('hi')));
+    zip.file('word/bomb.dat', 'a'.repeat(3 * 1024 * 1024));
+    const bomb = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    expect(bomb.length).toBeLessThan(50_000);
+    await expect(extractOffice(bomb, 'docx', { ...OFFICE_LIMITS, maxTotalBytes: 1024 * 1024 })).rejects.toThrow('is too large to read');
+  });
+
+  it('a file over the app ceiling is refused without advising Grep, which sees nothing in a zip', () => {
+    const msg = readSizeError(MAX_READ_BYTES + 1, 'deck.pptx')!;
+    expect(msg).toContain('limit 50 MB');
+    expect(msg).not.toContain('Grep');
+  });
+
+  it('a named range over millions of cells is not built cell by cell', { timeout: 8_000 }, async () => {
+    const zip = await JSZip.loadAsync(await makeXlsx((wb) => { wb.addWorksheet('Data').addRow(['kept']); }));
+    const book = await zip.file('xl/workbook.xml')!.async('string');
+    zip.file('xl/workbook.xml', book.replace('</sheets>', '</sheets><definedNames><definedName name="All">Data!$A$1:$Z$1048576</definedName></definedNames>'));
+    expect(await text(await zip.generateAsync({ type: 'nodebuffer' }), 'xlsx')).toContain('A1: kept');
+  });
+
+  it('speaker notes in a plain text box are included', async () => {
+    const zip = await JSZip.loadAsync(await makePptx([{ title: 't', notes: 'Mention the freeze.' }]));
+    const name = 'ppt/notesSlides/notesSlide1.xml';
+    zip.file(name, (await zip.file(name)!.async('string')).replace('<p:ph type="body" idx="1"/>', ''));
+    expect(await text(await zip.generateAsync({ type: 'nodebuffer' }), 'pptx')).toContain('Speaker notes:\n  Mention the freeze.');
   });
 
   it('stops extracting at the text ceiling and says so', async () => {

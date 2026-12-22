@@ -277,7 +277,7 @@ function bashDescription(): string {
     // line cap usually fires first, and a model told only about chars reads a cut result as whole.
     'Output over ~4,000 chars OR ~100 lines shows only the first and last ~50 lines — ' +
     'whichever cap trips first, so a 120-line result is truncated even when it is short ' +
-    '(both caps shrink for a small context window and grow for a very large one). ' +
+    '(both caps shrink for a small context window). ' +
     'The FULL output is then always saved to a file, with its path in the result — Read ' +
     'that file rather than guessing from the truncated preview; do not just re-run the ' +
     'same command hoping for more. ' +

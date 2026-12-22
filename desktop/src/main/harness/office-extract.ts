@@ -19,15 +19,17 @@ export interface OfficeText {
 class OfficeReadError extends Error {}
 
 export interface OfficeLimits {
-  /** Ceiling on the real unpacked size of everything a parser will read (zip-bomb guard). */
+  /** Ceiling on the real unpacked size of the parts a parser reads as markup (zip-bomb guard). */
   maxUnpackedBytes: number;
+  /** Ceiling on the unpacked size of everything in the package, pictures and media included. */
+  maxTotalBytes: number;
   maxEntries: number;
   /** Ceiling on the extracted text. */
   maxChars: number;
 }
 
 // Not benchmarked. A spreadsheet of about a million cells unpacks to roughly 40-60 MB.
-export const OFFICE_LIMITS: OfficeLimits = { maxUnpackedBytes: 100 * 1024 * 1024, maxEntries: 20_000, maxChars: 6_000_000 };
+export const OFFICE_LIMITS: OfficeLimits = { maxUnpackedBytes: 100 * 1024 * 1024, maxTotalBytes: 250 * 1024 * 1024, maxEntries: 20_000, maxChars: 6_000_000 };
 
 // Read cuts a line at 2000 characters, and a long Word paragraph passes that: wrap before it can.
 const MAX_LINE = 1800;
@@ -110,10 +112,17 @@ async function openPackage(bytes: Buffer, kind: OfficeKind, limits: OfficeLimits
   if (!entries.some((f) => f.name.startsWith(FOLDER[kind]))) {
     throw new OfficeReadError(`is not ${NOUN[kind]} inside: it has none of the parts one needs.`);
   }
-  // exceljs unpacks every entry, pictures included; the Word and PowerPoint readers only the XML.
-  const parsed = kind === 'xlsx' ? entries : entries.filter((f) => /\.(xml|rels|vml)$/i.test(f.name));
-  let used = 0;
-  for (const file of parsed) used += await inflatedBytes(file, limits.maxUnpackedBytes - used);
+  // Every entry is counted: the Word and PowerPoint readers follow relationships, so a bomb can sit under
+  // any name. Markup has the tighter ceiling (exceljs unpacks every entry, so for a workbook it all is).
+  let markup = 0;
+  let total = 0;
+  for (const file of entries) {
+    const isMarkup = kind === 'xlsx' || /\.(xml|rels|vml)$/i.test(file.name);
+    const room = limits.maxTotalBytes - total;
+    const size = await inflatedBytes(file, isMarkup ? Math.min(room, limits.maxUnpackedBytes - markup) : room);
+    total += size;
+    if (isMarkup) markup += size;
+  }
   return zip;
 }
 
@@ -250,6 +259,9 @@ function cellEntry(cell: ExcelJS.Cell): string {
 
 async function xlsxText(bytes: Buffer, out: Lines, maxChars: number): Promise<void> {
   const workbook = new ExcelJS.Workbook();
+  // exceljs expands every named range cell by cell (one name over A1:Z1048576 took 15 s and 3 GB). Nothing
+  // here reads names, so they are never built.
+  Object.defineProperty(workbook.definedNames, 'model', { get: () => [], set: () => {} });
   // These three lists are expanded cell by cell by exceljs: one rule over a whole column is a million
   // objects. None of them holds text.
   await workbook.xlsx.load(bytes as any, { ignoreNodes: ['dataValidations', 'mergeCells', 'conditionalFormatting'] } as any);
@@ -410,8 +422,9 @@ async function pptxText(zip: JSZip, out: Lines): Promise<void> {
     const notesPath = [...(await relsOf(zip, slides[i])).values()].find((r) => r.type.endsWith('/notesSlide'))?.path;
     if (!notesPath) continue;
     const tree = kids(kids(await xmlPart(zip, notesPath), 'csld')[0], 'sptree')[0];
+    // Not only the notes placeholder: some exporters put the notes in a plain text box.
     const notes = kids(tree, 'sp')
-      .filter((s) => placeholderType(s) === 'body')
+      .filter((s) => !['sldNum', 'sldImg', 'dt', 'ftr', 'hdr'].includes(placeholderType(s) ?? ''))
       .flatMap((s) => kids(kids(s, 'txbody')[0], 'p').map(paragraphText))
       .filter(Boolean);
     if (!notes.length) continue;
