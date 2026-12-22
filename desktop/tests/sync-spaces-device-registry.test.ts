@@ -1,7 +1,5 @@
-// desktop/tests/sync-spaces-device-registry.test.ts
-// Covers the Personal/Devices friendly-name registry (Plan 2b Task 4, spec §10a):
-// round-trip, heartbeat that must not clobber a synced rename, fold-on-read of a
-// cross-device conflict copy, and fail-soft skipping of malformed files.
+// The Personal/Devices name registry: round-trip, a heartbeat that must not clobber a synced
+// rename, folding a conflict copy on read, skipping malformed files.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -224,10 +222,8 @@ describe('device registry store — removal', () => {
   });
 
   it('removeDevice matches conflict copies whose device name contains parens/commas', async () => {
-    // Real engine copies are `<base> (from <device>, <date>).json`, and a device
-    // name can itself contain parens/commas — CONFLICT_RE's greedy `.+` is what
-    // pins the base to `dev-1.json` here. Deleting dev-1 must take its copy but
-    // leave dev-2's identically-shaped copy alone.
+    // Conflict copies are `<base> (from <device>, <date>).json` and device names may hold
+    // parens. Deleting dev-1 takes its copy and leaves dev-2's alone.
     write('dev-1.json', E({ id: 'dev-1' }));
     write("dev-1 (from Alex's PC (Home), 2026-07-03).json", E({ id: 'dev-1', name: 'Renamed' }));
     write('dev-2.json', E({ id: 'dev-2', name: 'Keep Me' }));

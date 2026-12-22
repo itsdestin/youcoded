@@ -45,19 +45,9 @@ describe('mergeProjectEntries — description', () => {
     expect(mergeProjectEntries(a, b).state).toBe('stopped');
   });
 
-  // THE associativity guard. readProjectRegistry folds conflict copies in
-  // fs.readdirSync order — which is filesystem-dependent — so a merge that is
-  // only commutative is NOT enough: two devices holding byte-identical files
-  // would otherwise display different descriptions.
-  //
-  // This case is built to break a description join whose equal-clock tiebreak
-  // can see fields OTHER than the description. `a` and `b` share an EXACT
-  // descriptionUpdatedAt (500) with different text, so the tiebreak decides;
-  // `c` has an older description clock but a displayName that outranks a's
-  // lexically. Fold (a,b) first and the tiebreak reads 'Zeta' vs 'Alpha';
-  // fold (b,c) first and the accumulator carries 'Zzz', so the SAME tiebreak
-  // reads 'Zzz' vs 'Zeta' and flips. Measured against the unwrapped version:
-  // (a∘b)∘c = 'from A' while (b∘c)∘a = 'from B'.
+  // Associativity guard: conflict copies fold in readdirSync order, so commutativity is not
+  // enough. `a` and `b` tie on descriptionUpdatedAt, and `c` outranks a's name, so a tiebreak
+  // reading any other field gives a different description per fold order.
   it('converges on the same record for every fold order, including an exact description-clock tie', async () => {
     const a = { ...base, displayName: 'Zeta',  updatedAt: 300, description: 'from A', descriptionUpdatedAt: 500 };
     const b = { ...base, displayName: 'Alpha', updatedAt: 100, description: 'from B', descriptionUpdatedAt: 500 };

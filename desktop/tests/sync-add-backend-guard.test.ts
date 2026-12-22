@@ -1,5 +1,5 @@
-// The phone gate for ADDING a backup lives in the backend, not only in the screens (backup fixes 2026-11-18,
-// review F2): sync:add-backend is open to a phone and to a remote browser, so a hand-made request must be refused too.
+// ADDING a backup on a phone is refused in the backend too: sync:add-backend is open to a
+// phone and a remote browser.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';

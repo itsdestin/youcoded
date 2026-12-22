@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-// desktop/tests/statusbar-session-relevance.test.tsx
-//
-// The bar must not render another runtime's furniture. 5h/7d describe a Claude
-// subscription a native session doesn't spend; Fast mode is a Claude Code
-// toggle nothing native honours (spec §3).
+// The bar must not show another runtime's chips: 5h/7d and Fast mode are Claude Code only.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render as rtlRender, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import type { ReactElement } from 'react';
@@ -12,15 +8,7 @@ import '@testing-library/jest-dom/vitest';
 import StatusBar from '../src/renderer/components/StatusBar';
 import { emptyTotals, addTurnUsage, addSubagentUsage } from '../src/renderer/state/session-totals';
 
-/**
- * Find a chip by the words of its hover hint.
- *
- * These assertions used to be `screen.getByTitle(...)`. The hints are now the
- * app's own `<Tooltip>` rather than the browser's `title=` bubble, so the copy
- * lives on the control as `data-hint` and in a portal while the bubble is open.
- * The assertions are unchanged in substance — still about the WORDS the chip
- * offers, not about how it draws them.
- */
+/** Find a chip by the words of its hover hint (`data-hint`, the app's own <Tooltip>). */
 const hintNodes = () => Array.from(document.querySelectorAll('[data-hint]'));
 const matchHint = (re: RegExp | string) =>
   hintNodes().filter((el) => {
@@ -39,20 +27,12 @@ function byHint(re: RegExp | string): HTMLElement {
 }
 const queryByHint = (re: RegExp | string): HTMLElement | null => (matchHint(re)[0] as HTMLElement) ?? null;
 
-// Master added <SpecialistsChip> to the bar (useSpecialistSummary → useChatStore),
-// so StatusBar can no longer mount outside a ChatProvider. Every render here
-// goes through the REAL store + reducer this branch already uses for hook tests
-// (helpers/chat-store-harness.ts), seeded with the 's1' session these tests name.
-// With no specialist runs in that session the chip renders null, so the bar's
-// DOM — and every assertion below — is unchanged.
+// StatusBar needs a ChatProvider (SpecialistsChip reads the chat store).
 function render(ui: ReactElement) {
   return rtlRender(ui, { wrapper: makeStoreWrapper(['s1']).wrapper });
 }
 
-// Multiple <StatusBar> renders share one jsdom document in this file — without
-// explicit cleanup a later test's queryByText/getByText would see the
-// previous test's DOM too (this repo doesn't enable vitest's `globals`, so
-// Testing Library's implicit afterEach cleanup never registers).
+// Explicit cleanup: without vitest `globals`, Testing Library's auto cleanup never runs.
 afterEach(cleanup);
 
 beforeEach(() => {
@@ -65,10 +45,7 @@ beforeEach(() => {
     setItem(k: string, v: string) { this._s[k] = v; },
     removeItem(k: string) { delete this._s[k]; },
   };
-  // StatusBar renders SessionTagsChip unconditionally whenever sessionId is
-  // set; that chip reads the tag registry and session meta over
-  // window.claude. Stub the minimal surface so mounting it doesn't crash in
-  // this DOM-only harness — none of these values are under test here.
+  // SessionTagsChip renders whenever sessionId is set and reads these over window.claude.
   (window as any).claude = {
     tags: { list: async () => [] },
     session: { getMeta: async () => ({}) },
@@ -94,10 +71,7 @@ describe('StatusBar runtime relevance', () => {
     render(<StatusBar statusData={statusData} provider="claude" fast sessionId="s1" />);
     expect(screen.getByText('5h:')).toBeInTheDocument();
     expect(screen.getByText('7d:')).toBeInTheDocument();
-    // The Fast chip is icon-only (FastIcon, no text node) — its only
-    // accessible name is aria-label="Fast mode on", so getByText can never
-    // find it regardless of the runtime gate. getByRole reads the computed
-    // accessible name instead.
+    // The Fast chip is icon-only, so query by accessible name; getByText never finds it.
     expect(screen.getByRole('button', { name: /fast/i })).toBeInTheDocument();
   });
 
@@ -106,12 +80,7 @@ describe('StatusBar runtime relevance', () => {
     expect(screen.queryByText('5h:')).toBeNull();
     expect(screen.queryByText('7d:')).toBeNull();
     expect(screen.queryByRole('button', { name: /fast/i })).toBeNull();
-    // Positive control: an assertion that only checks absences would also pass
-    // if the whole bar failed to render. SessionTagsChip renders for ANY
-    // runtime whenever sessionId is set (verified against its source: the only
-    // gate is `!isAndroid()`) and shows "Add tags" synchronously — before the
-    // stubbed getMeta() promise resolves — since useSessionMeta initializes
-    // tags/note empty. Its presence here proves the bar actually mounted.
+    // Positive control: absence checks alone would pass if the bar never mounted.
     expect(screen.getByText('Add tags')).toBeInTheDocument();
   });
 
@@ -122,10 +91,7 @@ describe('StatusBar runtime relevance', () => {
 });
 
 describe('StatusBar renders no empty chips', () => {
-  // Rule 1 (spec §3): a chip with no value hides. Verified today: Session
-  // Duration (StatusBar.tsx:1289) and Active ratio (:1377) both print a literal
-  // '--' in every native session, forever, and the token/speed chips do the same
-  // before their first turn.
+  // A chip with no value hides.
   const widgets = ['session-time', 'active-ratio', 'tokens-in', 'tokens-out', 'output-speed', 'cache-stats', 'cache-hit-rate'];
 
   it('renders no "--" anywhere in a native session with no data', () => {
@@ -228,11 +194,7 @@ describe('StatusBar session totals', () => {
     render(<StatusBar statusData={statusData} provider="native" nativeTotals={emptyTotals()} sessionId="s1" />);
     expect(screen.queryByText(/no changes/i)).toBeNull();
     expect(screen.queryByText(/lines/i)).toBeNull();
-    // Positive control (Finding 3): the two assertions above only check
-    // absence, so a total render failure (bar never mounted) would pass them
-    // too. SessionTagsChip renders "Add tags" for any runtime the instant
-    // sessionId is set (see the earlier positive controls in this file) —
-    // its presence proves the bar actually mounted around the missing chip.
+    // Positive control: the bar did mount.
     expect(screen.getByText('Add tags')).toBeInTheDocument();
   });
 
@@ -245,13 +207,8 @@ describe('StatusBar session totals', () => {
 });
 
 describe('StatusBar — a brand-new native session has measured nothing', () => {
-  // createSessionChatState() seeds a fresh native session's totals with
-  // emptyTotals() — all-zero, NOT null — the instant the session enters the
-  // store, before any turn has completed. The token chips used to gate on
-  // `value != null`, and 0 != null is true, so In/Out/Cached rendered "0"
-  // from session creation onward for anyone with those opt-in chips on. This
-  // pins the fix: a chip must gate on having measured something, not merely
-  // on the value being present.
+  // A fresh native session's totals are all zeros, not null: a chip must gate on having
+  // measured something, not on `value != null`.
   it('renders no In, Out, Cached or Reuse chip for a session that has completed no turns', () => {
     withWidgets(['tokens-in', 'tokens-out', 'cache-stats', 'cache-hit-rate']);
     render(<StatusBar statusData={statusData} provider="native" nativeTotals={emptyTotals()} sessionId="s1" />);
@@ -296,16 +253,8 @@ describe('StatusBar — a brand-new native session has measured nothing', () => 
 });
 
 describe('StatusBar — a measured zero is a real reading, not an unmeasured one (regression)', () => {
-  // A reviewer once caught a version of the zero-collapse that swallowed a
-  // genuine reading of 0 — Out: 0 on a turn that produced none, or Cached: 0 on
-  // a cold/expired prompt cache (common, not an edge case). This pins it back.
-  //
-  // Rewritten 2026-09-03: the fixture used to be a Claude Code STATUSLINE with
-  // zeros, because that was where the chips read tokens from. It isn't any more
-  // — the statusline's token fields describe one request, so a 42-hour session
-  // showed Out: 713 — and the chips read session totals on both runtimes. The
-  // invariant is unchanged and now has a single expression of it: inputTokens
-  // > 0 means "a turn was counted", and every other zero beside it is real.
+  // Real zeros must still render: inputTokens > 0 means a turn was counted, and every other
+  // zero beside it is genuine.
   it('renders Out: 0 and Cached: 0 for a Claude Code session with real zeros', () => {
     withWidgets(['tokens-in', 'tokens-out', 'cache-stats']);
     const withStats = { ...statusData };
@@ -346,17 +295,10 @@ describe('Session cost chip', () => {
 
   it('renders NOTHING — never $0.00 — for a local session that costs nothing to run', () => {
     withWidgets(['session-cost']);
-    // Destin declined a "Free" chip (checkpoint #2): silence stays the answer
-    // for a local session. This fixture used to be `{ anyUnpriced: true }`,
-    // which now has a chip of its own ("not listed") — free-to-run and
-    // metered-but-unpriced are opposite situations and no longer share a
-    // branch, which is the whole point of checkpoint #3.
+    // A local session gets no "Free" chip: free-to-run and metered-but-unpriced differ.
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
       nativeTotals={costTotals({ costUsd: 0, anyFree: true })} />);
-    // Assert the CHIP is gone, not just the '$' glyph: an earlier version of
-    // this test looked for /\$/, which the pre-fix code satisfied by rendering
-    // the literal '--' — so it passed against the very defect it claimed to
-    // guard. The chip's label is the thing that must be absent.
+    // Assert the chip label is gone: a '$' search passes against a literal '--'.
     expect(screen.queryByText('Cost:')).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();
     expect(screen.queryByText('not listed')).toBeNull();
@@ -374,10 +316,7 @@ describe('Session cost chip', () => {
     expect(screen.getByText('Add tags')).toBeInTheDocument();
   });
 
-  // Checkpoint #3. Before this, a free local session and a metered session
-  // whose model has no published price rendered an IDENTICAL bar (verified
-  // with `magick compare`: 0 differing pixels) because both simply hid the
-  // chip. One of those two is spending the user's money.
+  // A free local session and a metered one with no known price must not look identical.
   it('says "not listed" when the provider bills but this model has no published price', () => {
     withWidgets(['session-cost']);
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
@@ -386,11 +325,8 @@ describe('Session cost chip', () => {
     expect(screen.getByText('not listed')).toBeInTheDocument();
     // It is an absence, not a figure — no dollar amount may appear.
     expect(screen.queryByText(/\$/)).toBeNull();
-    // "not available", not "not published": pricingFor returns null for ANY
-    // model missing from the catalog, and an empty catalog after a failed
-    // fetch looks exactly like a model with no rate. Saying "no price is
-    // published" states a cause that was never checked
-    // (docs/error-message-standards.md). This wording is true either way.
+    // "not available", not "not published": an empty catalog after a failed fetch looks the
+    // same as a model with no rate (docs/error-message-standards.md).
     expect(byHint(
       "This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled."
     )).toBeInTheDocument();
@@ -479,28 +415,16 @@ describe('Session cost chip', () => {
     withWidgets(['session-cost']);
     render(<StatusBar statusData={statusData} provider="native" sessionId="s1"
       nativeTotals={costTotals({ costUsd: 0.42, anyPriced: true, anyUnpriced: true })} />);
-    // Task 24: the full sentence, not a fragment. The chip's title is a
-    // concatenation, so this is matched inside it — but the whole sentence is
-    // pinned, byte-for-byte with UsageCard's PARTIAL_NOTE, because the bar and
-    // the card saying different things about the same total is the bug this
-    // pair of assertions exists to catch. "available", not "published": the
-    // price lookup returns nothing for a model with no rate AND for a catalog
-    // that never loaded, so "published" asserted a cause nobody checked
-    // (docs/error-message-standards.md).
+    // The whole sentence, byte-for-byte with UsageCard's PARTIAL_NOTE: the bar and the card
+    // must not describe one total differently.
     expect(
       byHint(/Models with no available price are not included in this total\./),
     ).toBeInTheDocument();
   });
 });
 
-// Task 21 — the gap between two individually-correct unit tests. The totals
-// unit tests fed the accumulator hand-written flags; the chip tests fed the
-// bar hand-written flags. Neither ever fed the REAL bar what the REAL
-// accumulator produces from what main actually stamps, and the defect lived
-// exactly there: a local-engine turn is stamped `costUsd: null, free: true`
-// (a local model has no rate card), the accumulator read the null alone as
-// "unpriced", and the bar drew "Cost: not listed" with a tooltip claiming the
-// provider bills the user for a model running on their own machine.
+// The real accumulator feeding the real bar: a local turn is stamped `costUsd: null,
+// free: true` and must not read as "unpriced".
 describe('Session cost — a purely local session, end to end', () => {
   // Built through the real accumulator, never by hand: hand-built flags are
   // what let this through the first time.

@@ -36,12 +36,8 @@ describe('DEFAULT_IGNORES', () => {
 });
 
 describe('DEFAULT_IGNORES — ephemeral lease heartbeats', () => {
-  // Leases are a 30s-per-open-session heartbeat (lease-client RENEW_MS). They
-  // used to live INSIDE the personal sync space, so every renew became a git
-  // commit: 93% of all file-changes in the real Personal repo were lease writes,
-  // driving it to 30k commits / 673 MB and starving genuine conversation syncs.
-  // The writer now targets userData, and this entry is the belt-and-braces guard
-  // so a legacy or stray Leases/ dir under a space can never be shipped again.
+  // Lease heartbeats inside a space would turn every renew into a commit. The writer uses
+  // userData; this guards a stray Leases/ dir.
   it('ignores lease heartbeat files under a space', () => {
     expect(DEFAULT_IGNORES).toContain('Leases/');
     expect(isIgnoredPath('Leases/8f3a-1234.json')).toBe(true);
@@ -55,10 +51,8 @@ describe('DEFAULT_IGNORES — ephemeral lease heartbeats', () => {
 });
 
 describe('DEFAULT_IGNORES — import temps', () => {
-  // Two INDEPENDENT ignore lists cover the "+ Add file" import temp: discovery's
-  // isNoiseFile (hides it from Project Files) and this one (stops sync shipping
-  // it). Updating only the first would leave the debris invisible in the UI but
-  // replicated to every device forever.
+  // Two independent ignore lists cover the import temp (discovery's isNoiseFile and this
+  // one); missing this one replicates the debris to every device.
   it('ignores an abandoned import temp anywhere in the tree', () => {
     expect(isIgnoredPath('.youcoded-import-1234-5678-budget.xlsx.part')).toBe(true);
     expect(isIgnoredPath('docs/.youcoded-import-1-2-notes.md.part')).toBe(true);

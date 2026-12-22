@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-// subagent-view.test.tsx
-// Tests for the SubagentTimeline component — verifies it renders text segments
-// as prose, tool segments with tool name visible, and respects render order.
-// ToolBody is mocked because it depends on ChatStateContext and xterm internals
-// that aren't available in jsdom.
+// SubagentTimeline rendering. ToolBody is mocked: it needs ChatStateContext and xterm.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';

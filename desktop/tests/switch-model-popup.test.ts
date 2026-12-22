@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
-// The "Switch model?" confirmation, end to end (sync of the one-core series with master's popups work, 2026-10-01).
-//
-// THE CASE: after a typed `/model` in a conversation that already had a turn, Claude Code opens "Switch model?  1. Yes, switch / 2. No, go back". A chat
-// message typed then lands in it and its Enter answers "Yes": the message is lost while its bubble looks sent (what Destin hit on the series tip). Master
-// refuses that send and shows a card; the series lost both, then got only a toast back. This pins the merged behaviour on BOTH screens: the computer's own
-// reading of the terminal (main/session-screens.ts, the only reader) publishes a card and "the keyboard is held", a PHONE (no terminal of its own) and the
-// computer's window both refuse a chat send with the draft kept, and everything clears when the pop-up closes.
-//
-// THE CAPTURE: this is a SYNTHETIC chunk, not a recording. No real capture of this dialog exists in tests/fixtures/popup-corpus, and recording one needs a
-// Claude login (not touched for this work). It is built from the dialog text Claude Code 2.1.286 carries (strings dump: "Switch model?", "This conversation is
-// cached for the current ...", "Yes, switch to ...", "No, go back") and the debug agent's observation of the screen, drawn the way the classic renderer draws any
-// pop-up: the message box replaced by ONE column-0 rule with the indented body under it. ASSUMED, not seen: the standard Ink footer "Enter to confirm · Esc to
-// cancel" (without it the send is still refused, but no card is drawn: see the last test). Replace with a real recording when one exists.
+// Claude Code's "Switch model?" confirmation, end to end: a typed chat message would answer
+// it "Yes" and be lost, so the computer publishes a card and "keyboard held", both screens
+// refuse the send and keep the draft, and it all clears on close. The chunk below is
+// SYNTHETIC; it assumes the standard Ink footer (see the real capture further down).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { WindowRegistry } from '../src/main/window-registry';
 import { SessionRecords } from '../src/main/session-record';
@@ -153,9 +144,8 @@ describe('"Switch model?" after a mid-conversation /model', () => {
   });
 });
 
-// THE REAL CAPTURE (2026-10-02): Claude Code 2.1.287 recorded by test-conpty/capture-popup-corpus.mjs (scenario switch-model-confirm, classic and fullscreen
-// renderers). It shows what the synthetic chunk above could only assume: the real "Switch model?" pop-up has NO "Enter to confirm · Esc to cancel" footer.
-// With the footer required, no card was ever drawn for it (Destin saw none).
+// The real capture (test-conpty/capture-popup-corpus.mjs, "switch-model-confirm"): this
+// pop-up has NO "Enter to confirm · Esc to cancel" footer, so none may be required.
 import fs from 'fs';
 import path from 'path';
 describe.each(['switch-model-confirm', 'fs-switch-model-confirm'])('"Switch model?" as Claude Code really draws it (%s)', (name) => {

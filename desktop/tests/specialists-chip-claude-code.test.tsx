@@ -1,28 +1,7 @@
 // @vitest-environment jsdom
-/**
- * The status-bar helpers chip in a CLAUDE CODE session (2026-09-05).
- *
- * The chip used to count exactly one thing — `tool.specialistRun`, a ledger
- * record only the app's own native engine writes — so a Claude Code
- * conversation running three subagents showed nothing at all, even though the
- * app was already tailing every one of their logs onto its Agent card.
- * `ccRunFromCard` derives the same shape from that card. What this pins:
- *
- *  1. A started CC Agent card becomes a helper; a non-Agent card and an Agent
- *     call still AWAITING the user's yes do not (nothing is running yet, so
- *     counting it as "working" would be a false statement on the bar).
- *  2. The chip says "subagents" in a CC session and "specialists" in a native
- *     one (Destin, 2026-09-05) — one chip, one meaning, the word each engine
- *     uses for its own helpers.
- *  3. No fabricated clock: an Agent card with no timestamped segment yet
- *     reports elapsedUnknown, and the status line omits the figure rather than
- *     rendering `Date.now() - 0` as a 56-year runtime.
- *  4. A finished CC helper carries an END time, so "Finished in 4m" is fixed
- *     instead of climbing on every re-render.
- *  5. (Superseded 2026-10-22 by agent_id attribution, see the A4 block at the end.) CC helpers never reach needs-you: Claude Code does not say which
- *     subagent raised a permission prompt, so the amber state stays native-only
- *     rather than pinning an ask on a guessed helper.
- */
+// The status-bar helpers chip in a Claude Code session, where runs are derived from the
+// Agent cards (ccRunFromCard) rather than the native ledger. A card with no timestamp has
+// an unknown runtime, never `Date.now() - 0`.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import React from 'react';
@@ -246,9 +225,7 @@ describe('the chip in a Claude Code session', () => {
   });
 });
 
-// ── 2026-10-22 audit A1 / B4 / B6 ────────────────────────────────────────────
-// The chip must read the work's REAL state (ccBackground / the run record), and a
-// failure must never be summarised as "N finished" with a check.
+// The chip reads the work's real state; a failure is never summarised as "N finished".
 describe('ccRunFromCard reads the background record (A1)', () => {
   const launched = (bg: NonNullable<ToolCallState['ccBackground']>) => agentCard({ status: 'complete', ccBackground: bg });
   it('a helper whose launch receipt landed is still WORKING until its notice', () => {
@@ -315,10 +292,8 @@ describe('the chip tells failures from finishes (B4) and tracks ccBackground (A1
   });
 });
 
-// ── A4 (2026-10-22): a Claude Code subagent's permission ask names its helper ──
-// Claude Code stamps `agent_id` on a hook payload ONLY when the hook fires inside a subagent
-// (its own schema: "Present only when the hook fires from within a subagent… Absent for the main
-// thread"), and that id is the helper's task id — the Agent card's agentId / receipt id.
+// Claude Code puts `agent_id` on a hook payload only when the hook fires inside a
+// subagent; it equals the Agent card's agentId.
 describe('a Claude Code subagent’s ask (agent_id on the hook payload)', () => {
   const hook = (payload: Record<string, unknown>) => hookEventToAction({
     type: 'PermissionRequest', sessionId: 's1', timestamp: 1,
@@ -342,7 +317,7 @@ describe('a Claude Code subagent’s ask (agent_id on the hook payload)', () => 
   });
 });
 
-// ── 2026-12-19: work the loaded part of the chat does not show ────────────────
+// Work the loaded part of the chat does not show.
 describe('helpers the computer says are running', () => {
   const work = (items: RunningWorkItem[], settled = false): ChatAction => ({ type: 'RUNNING_WORK_CHANGED', sessionId: 's1', work: { items, settled } });
   const done: ChatAction[] = [
