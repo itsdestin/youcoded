@@ -580,14 +580,14 @@ export interface RenameResult {
 
 /** Never clobbers. Null = renamed. */
 async function renameOnDisk(oldAbs: string, newAbs: string): Promise<RenameResult | null> {
-  try {
-    await fs.access(newAbs);
+  if (await fs.access(newAbs).then(() => true, () => false)) {
     // On a disk that ignores capitals (Mac, Windows), "notes" → "Notes" finds the file itself.
     const stats = (p: string) => fs.lstat(p, { bigint: true });
     const itself = newAbs.toLowerCase() === oldAbs.toLowerCase()
-      && await Promise.all([stats(oldAbs), stats(newAbs)]).then(([a, b]) => a.ino !== 0n && a.ino === b.ino && a.dev === b.dev);
+      && await Promise.all([stats(oldAbs), stats(newAbs)])
+        .then(([a, b]) => a.ino !== 0n && a.ino === b.ino && a.dev === b.dev, () => false);
     if (!itself) return { ok: false, error: 'name-taken' };
-  } catch { /* ENOENT — the name is free */ }
+  }
 
   try {
     await renameReplacing(oldAbs, newAbs);
