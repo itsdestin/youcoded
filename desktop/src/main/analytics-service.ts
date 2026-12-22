@@ -122,7 +122,7 @@ export function setOptIn(value: boolean): void {
   writeState(state);
   // The opt-out notice: only on an on→off flip, once per device.
   if (wasOn && !value && !state.optOutReported && analyticsSuppression() === null) {
-    void reportOptOut();
+    reportOptOut().catch((e) => log("WARN", "analytics", "opt-out notice not recorded", { code: (e as NodeJS.ErrnoException)?.code }));
   }
 }
 
@@ -138,7 +138,8 @@ async function reportOptOut(): Promise<void> {
   if (ok) {
     const state = readState() ?? defaultState();
     state.optOutReported = true;
-    writeState(state);
+    // Nobody awaits this: a refused save (a scanner holding the file) must not become an app-wide error.
+    try { writeState(state); } catch (e) { log("WARN", "analytics", "could not record the opt-out notice", { code: (e as NodeJS.ErrnoException)?.code }); }
   }
 }
 

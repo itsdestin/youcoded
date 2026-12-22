@@ -19,7 +19,7 @@ const DEFAULT_INSTRUCTION_BUDGET_TOKENS = 20_000;
 // supportsParallelToolCalls gates the batching rule (default off). audience 'parent' drops the
 // writing-for-the-user block. presetName only labels the panel. gitSnapshot is computed off-thread
 // by the caller; the sync shell-out is for the evaluator and tests.
-export interface PromptInputs { presetBody: string; cwd: string; appVersion: string; promptVariant?: PromptVariant; hasTools?: boolean; instructionBudgetTokens?: number; supportsParallelToolCalls?: boolean; audience?: 'user' | 'parent'; canNotify?: boolean; presetName?: string; gitSnapshot?: string; projectInstructionFiles?: readonly ProjectInstructionFile[]; /** media tools attached (card 267) */ media?: boolean }
+export interface PromptInputs { presetBody: string; cwd: string; appVersion: string; promptVariant?: PromptVariant; hasTools?: boolean; instructionBudgetTokens?: number; supportsParallelToolCalls?: boolean; audience?: 'user' | 'parent'; canNotify?: boolean; presetName?: string; gitSnapshot?: string; projectInstructionFiles?: readonly ProjectInstructionFile[]; /** media tools attached (card 267) */ media?: boolean; pageNote?: string }
 
 const GIT_TIMEOUT_MS = 3000;
 
@@ -102,7 +102,7 @@ function projectInstructions(cwd: string, budgetTokens: number, files?: readonly
 
 // One labelled piece of the prompt, shown in the panel's System tab. `id` is stable: the panel keys
 // off it (`project` has its own tab).
-export interface PromptPart { id: 'identity' | 'preset' | 'env' | 'project' | 'doctrine' | 'steering'; label: string; text: string }
+export interface PromptPart { id: 'identity' | 'preset' | 'env' | 'project' | 'page' | 'doctrine' | 'steering'; label: string; text: string }
 
 // assembleSystemPrompt is the join of these parts, so the panel shows THE prompt
 // (prompt-assembly.test.ts pins the join).
@@ -118,6 +118,8 @@ export function assembleSystemPromptParts(i: PromptInputs): PromptPart[] {
     },
     { id: 'preset', label: i.presetName ? `Its preset — ${i.presetName}` : 'Its preset', text: i.presetBody },
     partOrNull('project', 'Your project instructions', projectInstructions(i.cwd, i.instructionBudgetTokens ?? DEFAULT_INSTRUCTION_BUDGET_TOKENS, i.projectInstructionFiles)),
+    // A page's assistant (pages-finish step 3): the page it is about. Fixed for the session, like the parts around it.
+    partOrNull('page', 'The page this chat is for', i.pageNote ?? null),
     {
       id: 'doctrine',
       label: 'How it works',

@@ -185,7 +185,8 @@ async function installPortableGit(): Promise<void> {
 
 /** First match wins; `test` is the binary whose presence picks the row. */
 const LINUX_GIT_INSTALLERS: ReadonlyArray<{ test: string; args: string[]; manual: string }> = [
-  { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', 'git'], manual: 'sudo apt install git' },
+  // WHY the lock timeout: a new Ubuntu runs its own updates at first boot and would fail this at once.
+  { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', '-o', 'DPkg::Lock::Timeout=120', 'git'], manual: 'sudo apt install git' },
   { test: '/usr/bin/dnf', args: ['dnf', 'install', '-y', 'git'], manual: 'sudo dnf install git' },
   { test: '/usr/bin/pacman', args: ['pacman', '-S', '--noconfirm', '--needed', 'git'], manual: 'sudo pacman -S git' },
   { test: '/usr/bin/zypper', args: ['zypper', '--non-interactive', 'install', 'git'], manual: 'sudo zypper install git' },
@@ -435,8 +436,22 @@ export function resolveCommand(cmd: string): string {
   return cmd;
 }
 
-// Follows redirects. Exported so tests can drive it with a fake connection.
-export function downloadFile(url: string, dest: string): Promise<void> {
+/** A dropped or stalled connection, or a server's passing 5xx, is tried again; a refusal or a full disk is not. */
+export async function downloadFile(url: string, dest: string, retryDelaysMs: readonly number[] = [1000, 3000]): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await downloadOnce(url, dest); }
+    catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      const final = /^HTTP [1-4]|Too many redirects/.test(e.message) || ['ENOSPC', 'EACCES', 'EPERM', 'EROFS'].includes(e.code ?? '');
+      if (final || attempt >= retryDelaysMs.length) throw err;
+      log('WARN', 'prereq', 'Download failed, trying again', { url, attempt: attempt + 1, error: e.message });
+      await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+    }
+  }
+}
+
+// Follows redirects.
+function downloadOnce(url: string, dest: string): Promise<void> {
   // Give up if the connection goes quiet this long.
   const STALL_MS = 60_000;
   const MAX_REDIRECTS = 5;
@@ -1150,10 +1165,10 @@ export function startOAuthLogin(): OAuthLogin {
   };
 }
 
-/** Polls `claude auth status`; true once authenticated, false on timeout. */
-export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000): Promise<boolean> {
+/** Polls `claude auth status`; true once authenticated, false on timeout or once `stopped` says so. */
+export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000, stopped: () => boolean = () => false): Promise<boolean> {
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < timeoutMs && !stopped()) {
     const result = await detectAuth();
     if (result.installed) return true;
     await new Promise(r => setTimeout(r, intervalMs));

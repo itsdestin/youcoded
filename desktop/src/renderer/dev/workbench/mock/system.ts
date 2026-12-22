@@ -185,6 +185,7 @@ export function createSystemMocks(ctx: MockContext) {
         ? { state: 'stopped', modelLabel: 'Qwen3.5 9B', percent: 42, minutesLeft: null }
         : null),
     resumeLocalDownload: async () => true,
+    continueWithoutGit: async () => {},
     getState: async () => ({
       currentStep: firstRunStep,
       prerequisites: setupChecklist?.prerequisites ?? (firstRunParams.get('claudeInstall') === 'installing'

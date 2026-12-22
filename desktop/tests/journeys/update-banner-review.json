@@ -1,0 +1,18 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": "pages/page/page-money",
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "shareUpdate=changed"
+  },
+  "steps": [
+    { "do": "expect", "text": "A new version of Money is available." },
+    { "do": "click", "target": { "role": "button", "label": "Review update", "nth": 1 } },
+    { "do": "expect", "text": "You changed this page since you added it." },
+    { "do": "click", "target": { "role": "button", "label": "Replace with the new one", "nth": 1 } },
+    { "do": "expect", "control": { "role": "button", "label": "Chat about Money" } }
+  ]
+}

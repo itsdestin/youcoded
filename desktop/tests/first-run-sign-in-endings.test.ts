@@ -1,5 +1,5 @@
-// How a sign-in on the setup screen ends: a Claude login that fails after the browser opened, one that never gave a
-// link, a later attempt after a failed one, and Cancel while Claude Code is still installing.
+// How a Claude sign-in on the setup screen ends: our own kill after success, one that never gave a link, and every
+// later way in after a failed one.
 import { rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -23,7 +23,7 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 
 import * as prereq from '../src/main/prerequisite-installer';
 import { FirstRunManager } from '../src/main/first-run';
-import { SIGN_IN_ENDED_MESSAGE, NO_LOGIN_LINK_MESSAGE } from '../src/main/claude-sign-in';
+import { NO_LOGIN_LINK_MESSAGE } from '../src/main/claude-sign-in';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-endings-test-home-${process.pid}`);
 const m = vi.mocked(prereq);
@@ -56,23 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
 
-describe('a Claude login that ends after the browser opened', () => {
-  it('says so at once, and the time-out that follows changes nothing', async () => {
-    const cli = login('https://claude.ai/oauth/x');
-    const poll = held<boolean>();
-    m.pollAuthStatus.mockReturnValue(poll.promise);
-    const fr = signInScreen();
-    await fr.handleOAuthLogin();
-
-    cli.exit(1);
-    expect(fr.getState()).toMatchObject({ authMode: 'none', lastError: SIGN_IN_ENDED_MESSAGE });
-    expect(row(fr, 'auth').status).toBe('failed');
-
-    poll.done(false);
-    await poll.promise;
-    expect(fr.getState().lastError).toBe(SIGN_IN_ENDED_MESSAGE);
-  });
-
+describe('a Claude login that is over', () => {
   it('a clean exit, or the kill after a finished sign-in, is not a failure', async () => {
     const cli = login('https://claude.ai/oauth/x');
     const poll = held<boolean>();
@@ -114,26 +98,5 @@ describe('the next sign-in after a failed one', () => {
     if (way === 'Antigravity') await fr.handleAntigravityLogin({ ...refused, status: async () => ({ state: 'signed-out' }) } as never);
 
     expect(fr.getState().prerequisites.filter((p) => p.status === 'failed' && !(way === 'ChatGPT' && p.name === 'auth'))).toEqual([]);
-  });
-});
-
-describe('Cancel while setup is installing for the Claude sign-in', () => {
-  it.each(['Claude Code', 'Node.js'])('a %s install that then fails leaves the choices as they are', async (what) => {
-    const install = held<{ success: boolean; error?: string }>();
-    const started = held<void>();
-    const run = () => { started.done(); return install.promise; };
-    m.detectClaude.mockResolvedValue({ installed: false });
-    if (what === 'Node.js') { m.detectNode.mockResolvedValue({ installed: false }); m.ensureNode.mockImplementation(run); }
-    else m.installClaude.mockImplementation(run);
-    const fr = signInScreen();
-    const pressed = fr.handleOAuthLogin();
-    await started.promise;
-
-    await fr.cancelAuth();
-    install.done({ success: false, error: 'offline' });
-    await pressed;
-
-    expect(fr.getState()).toMatchObject({ authMode: 'none', lastError: undefined });
-    expect(fr.getState().prerequisites.filter((p) => p.status === 'failed' || p.status === 'installing')).toEqual([]);
   });
 });

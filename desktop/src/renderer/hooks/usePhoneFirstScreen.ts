@@ -28,6 +28,8 @@ export function usePhoneFirstScreen({ isFirstRun, phoneLayout, sessions, pastTab
     if (isFirstRun !== false || sessions.length > 0) return;
     // Wait for the open chats to arrive, else a past chat opens in front of a running one.
     const opensLast = phoneLayout && !pastTab && sessionListLoaded && !remoteCatchingUp;
+    // Otherwise only yes or no is wanted, and a yes does not go stale: no second read of the whole history.
+    if (!opensLast && hasResumable === true) return;
     if (opensLast) setPhoneLastChat('asking');
     let alive = true;
     Promise.resolve()

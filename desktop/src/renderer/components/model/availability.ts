@@ -18,7 +18,7 @@ export interface ProviderRow {
 }
 
 /** `agy` is on Antigravity's own rows only: what main observed, never a guess. */
-export interface CatalogRow { id: string; providerId: string; label: string; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }
+export interface CatalogRow { id: string; providerId: string; label: string; pricing?: unknown; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }
 
 /** Only a definite observation greys anything; `unknown` never does. */
 function agyUnavailableReason(status: string | undefined): string | null {
