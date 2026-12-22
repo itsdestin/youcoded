@@ -110,6 +110,7 @@ function readyQueueIdentity(sessionId: string): Promise<ConversationQueueReply> 
 const inFlightQueueSends = new Set<string>();
 async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> {
   let allowLegacyFallback=false; let activeSendId: string | undefined; let drawnSendId: string | undefined;
+  let saved=false; // whether a copy of this send is stored for the later check
   // The instant bubble comes down whenever this send ends up NOT in the queue (refused, fallen back, unknown).
   const undraw=()=>{if(drawnSendId){o.dispatch({type:'SEND_DISCARD',sessionId:o.sessionId,sendId:drawnSendId});drawnSendId=undefined;}};
   try {
@@ -136,6 +137,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
      request={kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:o.originalText??o.ptyText,attachments:[...o.paths],displayContent:o.content}};
      savePendingQueueSend(o.sessionId,request);
     }
+    saved=true;
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
     const result = await window.claude.session.queue.action(o.sessionId,request);
     if (result.status === 'queued') {clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
@@ -143,6 +145,8 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
     // other answer may have, so the person checks before sending again rather than risking a double.
     console.warn('[queue] send not accepted:', result);
+    // A refusal never queued it, so there is nothing to check later: the box or the bubble below holds the words.
+    if (result.status === 'rejected') { clearPendingQueueSend(o.sessionId,request); saved=false; }
     throw result.status === 'rejected'
       ? new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
@@ -162,7 +166,11 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       if (!(error instanceof QueueSendNotice)) console.warn('[queue] send ended unclearly:', error);
       raiseNotice(o.sessionId, 'warn', 'send-unconfirmed', MESSAGE_UNSURE, { leave: 'resolved' });
     }
-    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail:{sessionId:o.sessionId,text:o.originalText ?? o.ptyText,paths:[...o.paths]}}));
+    const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: [...o.paths] };
+    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
+    // The box takes them only when this chat is on screen and empty. With no saved copy either, keep a not-sent bubble
+    // (Send again / Discard) or the words would be nowhere.
+    if (!detail.restored && !saved) retainFailedOutgoing(o, { status: 'failed', result: { status: 'failed', reason: 'refused' }, sendId });
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
