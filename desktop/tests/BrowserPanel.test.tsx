@@ -213,7 +213,7 @@ describe('Browser panel', () => {
     render(<BrowserPanel sessionId="s1" />);
     expect(screen.getByText('No browser was found on this computer for the assistant to use.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' })); // every retry reads "Try again" (error-notices-1#EN-Q1)
-    expect(b.bridge.stop).toHaveBeenCalled();
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', tab: 'new' }); // asking again is what restarts it
   });
 
   it('with nothing open it says so, never starts a browser by itself, and offers no window to show', () => {
