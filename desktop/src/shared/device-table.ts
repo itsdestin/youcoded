@@ -27,7 +27,7 @@ export interface DeviceRow {
   apis: string[];
   /** The matching yes/no in shared/capabilities.ts, when there is one; the test keeps the two from contradicting. */
   capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs'
-    | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser';
+    | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser' | 'systemAlerts';
   doors: Record<Door, DoorState>;
   /** What a device that cannot do it shows: 'gone' = nothing; 'greyed' = a setup item with "Set this up on your computer".
    *  Read only where a door is not 'works'. */
@@ -155,6 +155,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'window-buttons', name: 'Window buttons, icon and size', group: 'Windows and desktop extras',
     channels: ['window:'], apis: [], capability: 'nativeWindows', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
+  { id: 'computer-alerts', name: 'Alerts from the computer when a chat finishes or needs you', group: 'Windows and desktop extras',
+    channels: ['alerts:'], apis: ['alerts'], capability: 'systemAlerts', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'The Android app has its own notifications, and a browser gets none.' },
   { id: 'buddy', name: 'The floating buddy', group: 'Windows and desktop extras',
     channels: ['buddy:'], apis: ['buddy'], capability: 'buddy', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
