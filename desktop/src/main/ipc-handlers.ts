@@ -1,7 +1,7 @@
 import { setBrowserAskListener } from './ipc/browser';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
-import { checkNamingModel } from './naming-model-check';
+import { createSessionNamingOps } from './session-naming-ops';
 import { app, IpcMain, BrowserWindow, powerSaveBlocker, webContents } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -51,7 +51,7 @@ import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
 import { AgyCreateError, shouldTearDownAfterFailedStart } from './agy/manager';
 import { formatAgyError } from '../shared/agy-errors';
-import { bindSessionOps, sessionProviderFor } from './ipc/session';
+import { bindSessionOps } from './ipc/session';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
 import { bindThemeMarketplace } from './ipc/theme-marketplace';
@@ -68,7 +68,6 @@ import type { WelcomeBackStore, WelcomeBackProvider } from './welcome-back-store
 // Task 7: native auto-title generation over the AI SDK — the SAME `ai`
 // package harness-session.ts already depends on (never through
 // HarnessSession.send(), which hard-throws on re-entrancy).
-import type { ModelBinding } from '../shared/provider-types';
 import { reapplyStoredTitle, type ResumeTitleDeps } from './native-resume-title';
 import { isRealSessionName, NEW_SESSION } from '../shared/session-title';
 import { EngineManager } from './engine/engine-manager';
@@ -149,11 +148,9 @@ import { broadcastGitChanged } from './ipc/git';
 // desktop id via sessionIdMap below), matching the store's record id.
 import { noteTranscriptEvent, noteSessionStarted, noteSessionEnded,
   noteModelUsed, getConversationStore, flushSessionToSpace,
-  buildLocalProjectResolver, emitConversationMetaChanged,
+  buildLocalProjectResolver,
   pinHandoffDestination, publishStoppedHandoff, syncPublishedHandoff,
   importConfirmedHandoff, resolveHandoffProject, resolveSavedHandoffProject, HANDOFF_SYNC_TIMEOUT_MS,
-  resolveSessionName,
-  setManualSessionName,
 } from './conversations/service';
 import { requestChatsearchRefresh } from './chatsearch-index/index-service';
 // Task 4: resolves a native session's live model binding into the store's
@@ -1371,8 +1368,8 @@ export function registerIpcHandlers(
   const {
     permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
-    searchKeyStore, searchService, specialistCatalog, nativeHost, modelManager, namingSettings,
-    sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
+    searchKeyStore, searchService, specialistCatalog, nativeHost, modelManager,
+    sessionNamer, applyAutomaticTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes,
   } = runtime;
   // The core announces an automatic title; this door paints it: the owning window (and
@@ -1780,97 +1777,13 @@ export function registerIpcHandlers(
 
   // session:menu-lock / :set-flag / :set-tag are table entries (main/ipc/session.ts).
 
-  // --- Set/clear a session note ---
-  /* ── Session naming ────────────────────────────────────────────────────
-   * Four handlers: the Assistant-settings preference, and per-conversation
-   * name ownership. `sessionId` here may be a LIVE desktop id (the session
-   * strip) or a SAVED conversation id (the Resume Browser) — sessionIdMap
-   * resolves the first and passes the second through unchanged, the same
-   * resolution session:set-note uses.
-   */
-
-  const namingGet = async () => {
-    const prefs = namingSettings.read();
-    // The picker speaks ModelChoice; the preference stores a ModelBinding.
-    // Converted here rather than storing the renderer's shape, so a future
-    // picker change cannot reinterpret what is already on disk.
-    return {
-      mode: prefs.mode,
-      model: prefs.model
-        ? { runtime: 'native' as const, providerId: prefs.model.providerId, modelId: prefs.model.modelId }
-        : null,
-    };
-  };
-
-  const namingSet = async (value: unknown) => {
-    const v = (value && typeof value === 'object' ? value : {}) as { mode?: unknown; model?: unknown };
-    const choice = v.model as { runtime?: string; providerId?: string; modelId?: string } | null | undefined;
-    try {
-      let model: ModelBinding | null = null;
-      if (choice && choice.providerId && choice.modelId) {
-        // Naming runs through the provider registry, so a Claude-runtime
-        // choice has nowhere to execute. The picker is opened with
-        // includeClaude={false}; this refuses the case anyway rather than
-        // storing a choice that would silently never be used.
-        if (choice.runtime !== 'native') {
-          return { ok: false, error: 'Pick a model from a provider you have set up.' };
-        }
-        // Same confirm-against-the-catalog rule as the specialist defaults: a
-        // model we cannot see is refused, never quietly swapped for another.
-        // WHY a list that fails to load now REFUSES (R-1 batch 1; main/naming-model-check.ts): it used to skip the check.
-        const problem = await checkNamingModel(async () => modelCatalog.get(await providerRegistry.list()), { providerId: choice.providerId, modelId: choice.modelId });
-        if (problem) return { ok: false, error: problem };
-        model = { providerId: choice.providerId, modelId: choice.modelId };
-      }
-      await namingSettings.update({ mode: v.mode, model });
-      publishNamingMode();
-      // A mode or model change invalidates every generation in flight: a name
-      // produced under the old setting must not land after it changed.
-      sessionNamer.invalidateAll();
-      return { ok: true };
-    } catch (e: any) {
-      return { ok: false, error: e?.message || 'Your naming settings were not saved.' };
-    }
-  };
-
-  const namingTitle = async (sessionId: string, fallback: string) => {
-    const resolved = sessionIdMap.get(sessionId) || sessionId;
-    const provider = await sessionProviderFor(resolved);
-    const { name, manual } = await resolveSessionName(provider, resolved, String(fallback ?? ''));
-    return { title: name, manual };
-  };
-
-  const namingRename = async (sessionId: string, title: string) => {
-    // TWO id spaces meet here. The session strip renames a LIVE session by its
-    // desktop id; the Resume Browser renames a SAVED conversation by its store
-    // id. sessionIdMap resolves the first to the store's id and passes the
-    // second through — but the live-session broadcast must go back out under
-    // the DESKTOP id, because that is what App.tsx matches its rows on. For a
-    // Claude Code session the two genuinely differ (desktop id -> Claude UUID),
-    // and broadcasting the resolved one silently repainted nothing.
-    const resolved = sessionIdMap.get(sessionId) || sessionId;
-    const desktopId = sessionIdMap.has(sessionId) ? sessionId : resolved;
-    const provider = await sessionProviderFor(resolved);
-    // Invalidate before waiting for any earlier projection, not after its
-    // store await. The queue then makes the manual projection/broadcast last.
-    sessionNamer.invalidate(sessionId);
-    sessionNamer.invalidate(resolved);
-    return queueTitle(`${provider}/${resolved}`, async () => {
-      try {
-        const res = await setManualSessionName(provider, resolved, String(title ?? ''));
-        if (!res.ok) return res;
-        sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, res.name]);
-        broadcastRename(desktopId, res.name);
-        emitConversationMetaChanged();
-        return { ok: true, name: res.name };
-      } catch (e: any) {
-        return { ok: false, error: e?.message || 'The name was not saved.' };
-      }
-    });
-  };
-
-  // The four naming channels are table entries (main/ipc/session.ts) over these closures, so a phone's
-  // rename cannot bypass a gate the local path enforces (design §12).
+  const naming = createSessionNamingOps({
+    runtime, sessionIdMap,
+    onRenamed: (desktopId, name) => {
+      sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
+      broadcastRename(desktopId, name);
+    },
+  });
   publishNamingMode();
 
   // session:set-note / :get-meta / :reopen-list / :forget-reopen are table entries (main/ipc/session.ts).
@@ -2031,7 +1944,7 @@ export function registerIpcHandlers(
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
     destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
-    naming: { get: namingGet, set: namingSet, title: namingTitle, rename: namingRename },
+    naming,
   });
   // WHY (2026-09-29 one-core R2, filled by R3): the channel table's desktop half. Every family moved
   // into the table registers here, and its hand-written ipcMain.handle blocks are gone from this file.
