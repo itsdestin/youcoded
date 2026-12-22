@@ -83,7 +83,6 @@ export interface RemoteServices {
 export interface RemoteHost {
   config: { toSafeObject(): Record<string, unknown>; port: number };
   getClientCount(): number;
-  getClientList(): unknown[];
   getStatus(): unknown;
   getDeviceList(): unknown[];
 }

@@ -41,9 +41,3 @@ export function parseChangelog(markdown: string): ChangelogEntry[] {
   }
   return entries;
 }
-
-// Returns entries strictly newer than `currentVersion`.
-export function filterEntriesSinceVersion(entries: ChangelogEntry[], currentVersion: string): ChangelogEntry[] {
-  return entries.filter(e => compareSemver(e.version, currentVersion) > 0);
-}
-

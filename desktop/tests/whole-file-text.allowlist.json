@@ -26,7 +26,6 @@
     "renderer/components/artifact-views/useArtifactBytes.ts": { "count": 1, "reason": "fallback when the host sends base64 (a phone's bridge)" },
     "renderer/components/thumbnails/image-thumb.worker.ts": { "count": 1, "reason": "decode in a worker, off the page's thread" },
     "renderer/components/thumbnails/image-thumbs.ts": { "count": 1, "reason": "fallback only when no worker can start" },
-    "renderer/hooks/usePtyRawBytes.ts": { "count": 1, "reason": "terminal byte stream chunks (small, streamed)" },
     "shared/first-frames.ts": { "count": 2, "reason": "tiny inline first-frame data" }
   }
 }

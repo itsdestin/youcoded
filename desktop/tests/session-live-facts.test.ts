@@ -99,13 +99,6 @@ describe('Claude Code summary correlation', () => {
     expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]); // no "Compaction may have failed" afterwards
   });
 
-  it('does not clear an identified host operation merely because a transcript file shrinks', () => {
-    const h = host({ now: () => 100, setTimer: vi.fn(), clearTimer: vi.fn() });
-    h.live.compactStarted(S, 'new', 100);
-    h.records.note(S, 'transcript:shrink', { sessionId: S });
-    expect(h.records.isCompacting(S, 'new')).toBe(true);
-  });
-
   it('does not publish a second CC start that could replace a running operation', () => {
     const h = host({ now: () => 100, setTimer: vi.fn(), clearTimer: vi.fn() });
     h.live.compactStarted(S, 'first', 100);

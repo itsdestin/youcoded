@@ -36,7 +36,7 @@ vi.mock('os', () => {
 vi.mock('child_process', () => ({
   execFile: vi.fn(),
   // spawn mock default: stub with no-op streams. Tests that exercise spawn
-  // (summarizeIssue, installWorkspace) override with mockImplementationOnce.
+  // (summarizeIssue) override with mockImplementationOnce.
   spawn: vi.fn(() => ({
     stdout: { on: vi.fn() },
     stderr: { on: vi.fn() },
@@ -282,7 +282,6 @@ describe('submitIssue', () => {
   afterEach(() => setGithubClient(null));
 });
 
-import { installWorkspace, _resetInstallGuard } from '../src/main/dev-tools';
 // Type-level import for the dev:open-session-in contract (Task 10).
 import type { CreateSessionOpts } from '../src/main/session-manager';
 import type { SessionInfo } from '../src/shared/types';
@@ -407,20 +406,3 @@ describe('openDevSessionIn — runtime handler logic', () => {
   });
 });
 
-describe('installWorkspace concurrency', () => {
-  beforeEach(() => _resetInstallGuard());
-
-  it('rejects a second concurrent call', async () => {
-    // First call: leave a long-running clone unresolved.
-    vi.mocked(execFile).mockImplementation(((..._args: any[]) => {
-      // Never call cb — simulates an in-flight install.
-      return {} as any;
-    }) as any);
-
-    const first = installWorkspace(() => undefined);
-    const second = installWorkspace(() => undefined);
-    await expect(second).rejects.toThrow(/already in progress/i);
-    // first stays pending; we don't await it
-    void first;
-  });
-});

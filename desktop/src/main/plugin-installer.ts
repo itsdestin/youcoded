@@ -106,15 +106,6 @@ export function marketplaceCacheDir(sourceMarketplace: string | undefined, sourc
   return path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace), sourceRef);
 }
 
-export interface InstallMeta {
-  installedAt: string;
-  installedFrom: string;
-  installPath: string;
-  sourceType: string;
-  sourceRef: string;
-  sourceSubdir?: string;
-}
-
 // WHY (2026-09-30 one-core R3-3): the shape lives in shared/skills-types.ts so the skills:install
 // channel row can name it; re-exported here so every existing import keeps working.
 import type { InstallResult } from '../shared/skills-types';

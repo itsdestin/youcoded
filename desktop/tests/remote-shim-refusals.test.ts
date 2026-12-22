@@ -98,7 +98,7 @@ describe('remote-shim — rejecting failures', () => {
     for (const [c, constant] of [['remote:set-password', 'REMOTE_SET_PASSWORD'], ['remote:set-config', 'REMOTE_SET_CONFIG'],
       ['remote:devices:rename', 'REMOTE_DEVICES_RENAME'], ['remote:devices:unpair', 'REMOTE_DEVICES_UNPAIR']])
       if (new RegExp(`name: IPC\\.${constant}, kind: 'handle', remoteAllowed: false, refusal: hostAdminRefusal`).test(adminEntries)) out.add(c);
-    if (read('../src/main/ipc/doc-comments.ts').includes('DOC_COMMENTS_IPC.WATCH')) { out.add('docComments:watch'); out.add('docComments:unwatch'); }
+    if (read('../src/main/ipc/doc-comments.ts').includes('IPC.DOC_COMMENTS_WATCH')) { out.add('docComments:watch'); out.add('docComments:unwatch'); }
     if (read('../src/main/ipc/appearance.ts').includes('name: IPC.THEME_LIST')) out.add('theme:list');
     if (read('../src/main/ipc/appearance.ts').includes('name: IPC.APPEARANCE_GET_FAVORITE_THEMES')) out.add('appearance:get-favorite-themes');
     if (read('../src/main/ipc/ui.ts').includes('name: IPC.COMMANDS_LIST')) out.add('commands:list');
@@ -140,7 +140,6 @@ describe('remote-shim — rejecting failures', () => {
         'engine:set-config',
         'handoff:begin',
         'handoff:cancel',
-        'handoff:create-params',
         'handoff:force',
         'handoff:retry',
         'handoff:saved-copy',
@@ -476,8 +475,7 @@ describe('remote-shim — unsupported channels', () => {
       expect(() => { for (const _t of themes) { /* iterate */ } }).not.toThrow();
     });
 
-    // The load-bearing one: useAttentionClassifier polls a channel every second.
-    // Announcing per response would put a toast on screen permanently.
+    // A screen may ask on a loop; announcing per response would keep a toast on screen.
     it('announces a feature only once no matter how often it is called', async () => {
       for (let i = 0; i < 5; i++) {
         await callUnsupported(() => (window as any).claude.social.listFriends());

@@ -23,19 +23,11 @@ const index = read('../src/renderer/remote-gate.tsx');
  */
 describe('a phone is never shown a channel id', () => {
   it('says nothing at all rather than reading an unnamed channel out loud', () => {
-    // What he saw: "terminal:get-screen-text isn't available via remote access yet."
-    // flashed and vanished. It named an internal channel, to someone who does not write
-    // code, about a poll he never asked for.
+    // A toast must never name an internal channel to someone who does not write code.
     expect(hasFeatureName('definitely:not-a-real-namespace')).toBe(false);
     expect(shim).toContain('if (!hasFeatureName(channel)) {');
     // ...and the developer still finds out, in the console rather than on his screen.
     expect(shim).toMatch(/console\.warn\(`\[remote-shim\] not available over remote access \(unnamed\)/);
-  });
-
-  it('names the terminal, for anything that still reaches this path', () => {
-    expect(hasFeatureName('terminal:get-screen-text')).toBe(true);
-    expect(remoteUnsupportedMessage('terminal:get-screen-text'))
-      .toBe("The terminal isn't available via remote access yet.");
   });
 });
 

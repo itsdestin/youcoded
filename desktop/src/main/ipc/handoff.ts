@@ -28,10 +28,10 @@ function run(action: string) {
 const phoneFailure = (error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : 'Handoff request failed.' });
 
 const handoff = (name: typeof IPC.HANDOFF_BEGIN | typeof IPC.HANDOFF_STATUS | typeof IPC.HANDOFF_WAIT | typeof IPC.HANDOFF_RETRY
-  | typeof IPC.HANDOFF_SAVED_COPY | typeof IPC.HANDOFF_FORCE | typeof IPC.HANDOFF_CANCEL | typeof IPC.HANDOFF_CREATE_PARAMS) =>
+  | typeof IPC.HANDOFF_SAVED_COPY | typeof IPC.HANDOFF_FORCE | typeof IPC.HANDOFF_CANCEL) =>
   defineChannel({ name, kind: 'handle', handler: run(name.slice('handoff:'.length)) as any, remoteOnError: phoneFailure });
 
 export const handoffChannels: MainChannelDef[] = [
   handoff(IPC.HANDOFF_BEGIN), handoff(IPC.HANDOFF_STATUS), handoff(IPC.HANDOFF_WAIT), handoff(IPC.HANDOFF_RETRY),
-  handoff(IPC.HANDOFF_SAVED_COPY), handoff(IPC.HANDOFF_FORCE), handoff(IPC.HANDOFF_CANCEL), handoff(IPC.HANDOFF_CREATE_PARAMS),
+  handoff(IPC.HANDOFF_SAVED_COPY), handoff(IPC.HANDOFF_FORCE), handoff(IPC.HANDOFF_CANCEL),
 ];

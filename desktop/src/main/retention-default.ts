@@ -1,5 +1,3 @@
-import { mutateSettings } from './claude-settings';
-
 // Seed `cleanupPeriodDays` into ~/.claude/settings.json when the key is
 // ABSENT. Claude Code deletes transcript JSONLs whose age exceeds
 // cleanupPeriodDays, and its built-in default is 30 days — which silently
@@ -39,11 +37,4 @@ export function seedCleanupPeriodInto(settings: Record<string, unknown>): SeedRe
   }
   settings.cleanupPeriodDays = DEFAULT_CLEANUP_PERIOD_DAYS;
   return { changed: true, effective: DEFAULT_CLEANUP_PERIOD_DAYS };
-}
-
-/** Standalone form: one locked read/write cycle of settings.json. */
-export async function seedCleanupPeriodDefault(): Promise<SeedRetentionResult> {
-  let result: SeedRetentionResult = { changed: false, effective: undefined };
-  const r = await mutateSettings((settings) => { result = seedCleanupPeriodInto(settings); });
-  return r.refused ? { changed: false, effective: undefined } : result;
 }

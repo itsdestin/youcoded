@@ -47,7 +47,6 @@ function hostOf(ctx: MainChannelCtx): RemoteHost {
   return {
     config: config(),
     getClientCount: () => server?.getClientCount() ?? 0,
-    getClientList: () => server?.getClientList() ?? [],
     getStatus: () => server?.getStatus() ?? { state: 'stopped', port: 0, clientCount: 0 },
     getDeviceList: () => server?.getDeviceList() ?? [],
   };
@@ -135,7 +134,6 @@ export const remoteAdminChannels: MainChannelDef[] = [
 
   defineChannel({ name: IPC.REMOTE_DETECT_TAILSCALE, kind: 'handle', handler: (_p, ctx) => RemoteConfig.detectTailscale(hostOf(ctx).config.port) }),
   defineChannel({ name: IPC.REMOTE_GET_CLIENT_COUNT, kind: 'handle', handler: (_p, ctx) => hostOf(ctx).getClientCount() }),
-  defineChannel({ name: IPC.REMOTE_GET_CLIENT_LIST, kind: 'handle', handler: (_p, ctx) => hostOf(ctx).getClientList() }),
   // Reading status is not administration — it is the same question the indicator already answers — so it is answered.
   defineChannel({ name: IPC.REMOTE_STATUS, kind: 'handle', handler: (_p, ctx) => hostOf(ctx).getStatus() }),
   // A window gets the bare list; a phone's page reads `{ devices }`.

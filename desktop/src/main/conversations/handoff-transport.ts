@@ -33,7 +33,6 @@ export function createHandoffTransport(controller: Controller | null) {
           throw new Error('Separate force consent and expected holder required.');
         return controller.force(owner, id, true, payload.expectedHolderId);
       case 'cancel': return controller.cancel(owner, id);
-      case 'create-params': return controller.setCreateParams(owner, id, parseCreate(payload.create));
       default: throw new Error('Unknown handoff action.');
     }
   };

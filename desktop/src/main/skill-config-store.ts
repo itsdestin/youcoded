@@ -197,12 +197,6 @@ export class SkillConfigStore {
     return this.load().overrides[id] || null;
   }
 
-  setOverride(id: string, override: MetadataOverride): void {
-    const config = this.load();
-    config.overrides[id] = override;
-    this.save();
-  }
-
   getPrivateSkills(): SkillEntry[] {
     return this.load().privateSkills;
   }
@@ -259,28 +253,6 @@ export class SkillConfigStore {
 
   getPackage(id: string): PackageInfo | null {
     return this.getPackages()[id] || null;
-  }
-
-  /**
-   * Decomposition v3 §9.8: after cross-device sync, a package may be tracked
-   * in config but not yet present on disk (e.g., Android just pulled a
-   * desktop config). Return packages with status computed against actual
-   * disk presence — "installed" when the plugin directory exists, "pending"
-   * when only config references it. Lets the UI show an Install CTA for
-   * pending packages without lying about what's actually available.
-   */
-  getPackagesWithStatus(): Record<string, PackageInfo> {
-    const packages = this.getPackages();
-    const result: Record<string, PackageInfo> = {};
-    for (const [id, pkg] of Object.entries(packages)) {
-      const pluginComponent = pkg.components.find(c => c.type === 'plugin');
-      let onDisk = true;
-      if (pluginComponent) {
-        try { onDisk = fs.existsSync(pluginComponent.path); } catch { onDisk = false; }
-      }
-      result[id] = { ...pkg, status: onDisk ? 'installed' : 'pending' };
-    }
-    return result;
   }
 
   recordPackageInstall(id: string, pkg: PackageInfo): void {
@@ -354,27 +326,7 @@ export class SkillConfigStore {
     return result;
   }
 
-  recordPluginInstall(id: string, meta: Record<string, any>): void {
-    // Bridge old callers to new packages API
-    this.recordPackageInstall(id, {
-      version: '1.0.0',
-      source: 'marketplace',
-      installedAt: meta.installedAt || new Date().toISOString(),
-      removable: true,
-      components: [{
-        type: 'plugin',
-        path: meta.installPath || path.join(os.homedir(), '.claude', 'plugins', id),
-      }],
-    });
-  }
-
   removePluginInstall(id: string): void {
     this.removePackage(id);
-  }
-
-  /** Force reload from disk (useful after external changes) */
-  reload(): UserSkillConfig {
-    this.config = null;
-    return this.load();
   }
 }

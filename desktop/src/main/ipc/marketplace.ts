@@ -10,7 +10,7 @@
 // R6-1 (2026-10-01; Destin, 2026-09-30, answers 1-3): he decided. A phone may now SEE what is installed (get-packages, which
 // is what the "update available" badge compares against) and may rate, vote (plugins and themes) and comment AS THE OWNER
 // (his YouCoded sign-in is spent from the computer, which is what he approved). R6-3 (2026-10-01; Destin's answers
-// that day): install report and report-a-review are open too. Still refused to a phone: per-entry config, cache invalidation and the file viewer.
+// that day): install report and report-a-review are open too. Still refused to a phone: the file viewer.
 // The token, the API client and the skill source come from the account family's bindAccountDeps
 // (built by registerMarketplaceApiHandlers), the provider from bindSkillsDeps.
 import { IPC, type MarketplaceThumbs } from '../../shared/backend-contract';
@@ -28,8 +28,6 @@ const thumbs = (r: MarketplaceThumbs): MarketplaceThumbs => ({ vote: r.vote, thu
 export const marketplaceChannels: MainChannelDef[] = [
   // Which versions are installed (update detection) and the on-disk component paths (uninstall cascade).
   defineChannel({ name: IPC.MARKETPLACE_GET_PACKAGES, kind: 'handle', handler: () => skillsDeps().skillProvider.configStore.getPackages() }),
-  // User-initiated cache bust: the next fetchIndex/getFeatured refetches.
-  defineChannel({ name: IPC.MARKETPLACE_INVALIDATE_CACHE, kind: 'handle', remoteAllowed: false, handler: async () => { await skillsDeps().skillProvider.invalidateCache(); } }),
   // In-app file viewer: a plugin's SKILL.md / command / agent file, local copy first, else GitHub.
   defineChannel({
     name: IPC.MARKETPLACE_READ_COMPONENT, kind: 'handle', remoteAllowed: false,

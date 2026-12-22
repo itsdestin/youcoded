@@ -73,5 +73,4 @@ export interface NativeChannelTypes {
   'handoff:saved-copy': { request: { id: string; consent: boolean }; response: HandoffAttemptResult };
   'handoff:force': { request: { id: string; consent: boolean; expectedHolderId: string }; response: HandoffAttemptResult };
   'handoff:cancel': { request: { id: string }; response: HandoffAttemptResult };
-  'handoff:create-params': { request: { id: string; create: HandoffCreateParams }; response: HandoffAttemptResult };
 }

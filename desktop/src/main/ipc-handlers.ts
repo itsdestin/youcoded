@@ -133,7 +133,6 @@ import { setPermissionOverridesSink } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
-import { ARTIFACT_IPC } from './artifacts/ipc-channels';
 import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
@@ -599,9 +598,6 @@ export function registerIpcHandlers(
   // extracted to its own file (session-lifecycle.ts) to keep this file under
   // its own line budget; see that file's own header for the full WHY.
   wireDocCommentsSessionLifecycle(sessionManager);
-
-  // WHY (2026-10-01 one-core R3-8): terminal:get-screen-text is a table entry (main/ipc/ui.ts).
-
   // Deps for the resume-time title re-apply (native-resume-title.ts). These are
   // exactly the two calls the title feeder's own onTitle makes — the pill only
   // updates when BOTH fire (sendForSession reaches the owning window's
@@ -1183,7 +1179,6 @@ export function registerIpcHandlers(
   const updateService = getUpdateService();
   const getUpdateStatus = () => updateService.getUpdateStatus();
   updateService.fetchLatestRelease().catch(() => {});
-  const defaultsPrefPath = path.join(os.homedir(), '.claude', 'youcoded-defaults.json');
 
   // WHY async (2026-09-16 smoothness sweep, C5): these three readers feed the
   // 10 s status push, which read 6 files plus 3 per open session synchronously
@@ -1990,12 +1985,6 @@ export function registerIpcHandlers(
     if (p.state === 'done') void engineManager.refreshModels().catch(() => { /* pick-time retry covers it */ });
   });
 
-  // /clear and /compact both truncate or rewrite the JSONL. App.tsx listens
-  // to detect compaction completion (pending → COMPACTION_COMPLETE).
-  transcriptWatcher.on('transcript-shrink', (payload: any) => {
-    publish(payload.sessionId, IPC.TRANSCRIPT_SHRINK, payload);
-  });
-
   // Broadcast session rename to remote WebSocket clients + update SessionInfo
   function broadcastRename(desktopId: string, name: string) {
     const session = sessionManager.getSession(desktopId);
@@ -2168,7 +2157,7 @@ export function registerIpcHandlers(
       // (payload.hook_event_name is CC's raw field, distinct from the
       // normalized event.type which coerces missing names to 'unknown'.)
       // /compact is safe here: it rewrites the SAME transcript file without
-      // rotating the id (the transcript-shrink machinery depends on that), so
+      // rotating the id (the watcher's shrink handling depends on that), so
       // its SessionStart arrives with a matching id and resolves to 'ignore'.
       //
       // `source` (startup|resume|clear|compact) gates the REMAP specifically:
@@ -2547,7 +2536,7 @@ export function registerIpcHandlers(
     for (const id of subscriberIds) {
       try {
         const wc = byId(id);
-        if (wc && !wc.isDestroyed()) wc.send(ARTIFACT_IPC.CHANGED, evt);
+        if (wc && !wc.isDestroyed()) wc.send(IPC.ARTIFACTS_CHANGED, evt);
       } catch { /* a window closing mid-send must not cost the others their event */ }
     }
     // A phone subscribed over remote access (remote-server.ts watch-project)
@@ -2555,7 +2544,7 @@ export function registerIpcHandlers(
     // updated while the assistant worked (contract row R12). Every consumer
     // filters on its own projectRoot, so an unrelated root costs one dropped
     // message.
-    remoteServer?.broadcast({ type: ARTIFACT_IPC.CHANGED, payload: evt });
+    remoteServer?.broadcast({ type: IPC.ARTIFACTS_CHANGED, payload: evt });
     // A change under a known project's Pages/ is a pages change too (F8).
     getPagesService()?.onProjectChange(evt);
   });

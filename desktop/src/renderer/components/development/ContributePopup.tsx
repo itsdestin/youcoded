@@ -10,10 +10,6 @@
 // by a setup that never touches an existing folder (contract R9), keeps running when
 // you close the dialog (R10), and says why it stopped. The legacy screen was deleted
 // rather than left unreachable behind a green suite.
-//
-// installWorkspace() itself still exists in main and is still reached by the legacy
-// ticket flow's "Let Claude Try". Managed setup must never call it, and
-// DevelopmentDesign.test.tsx pins that.
 import { ContributionDesign } from './ContributionDesign';
 
 interface Props {

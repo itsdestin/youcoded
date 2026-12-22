@@ -29,7 +29,7 @@ import type { OfficeBridge } from './office-types';
 import type { SavedFolder, PickerFolder, SessionDefaults, ModelModes } from './prefs-types';
 import type { TagListResult, TagMutationResult, TagDeleteResult, TagPatch } from './tags';
 import type {
-  DevSummarizeArgs, DevSummaryResult, DevSubmitArgs, DevSubmitResult, DevInstallWorkspaceResult,
+  DevSummarizeArgs, DevSummaryResult, DevSubmitArgs, DevSubmitResult,
   DevSetupWorkspaceResult, DevSetupStatus, DevOpenSessionInArgs,
 } from './dev-types';
 import type {
@@ -71,7 +71,6 @@ export const IPC = {
   HANDOFF_SAVED_COPY: 'handoff:saved-copy',
   HANDOFF_FORCE: 'handoff:force',
   HANDOFF_CANCEL: 'handoff:cancel',
-  HANDOFF_CREATE_PARAMS: 'handoff:create-params',
   SESSION_DESTROY: 'session:destroy',
   SESSION_INPUT: 'session:input',
   SESSION_CLAUDE_CONTROL: 'session:claude-control',
@@ -84,7 +83,6 @@ export const IPC = {
   SKILLS_LIST: 'skills:list',
   COMMANDS_LIST: 'commands:list',
   SKILLS_LIST_MARKETPLACE: 'skills:list-marketplace',
-  SKILLS_GET_DETAIL: 'skills:get-detail',
   SKILLS_SEARCH: 'skills:search',
   SKILLS_INSTALL: 'skills:install',
   SKILLS_UNINSTALL: 'skills:uninstall',
@@ -92,10 +90,6 @@ export const IPC = {
   SKILLS_SET_FAVORITE: 'skills:set-favorite',
   SKILLS_GET_CHIPS: 'skills:get-chips',
   SKILLS_SET_CHIPS: 'skills:set-chips',
-  SKILLS_GET_OVERRIDE: 'skills:get-override',
-  SKILLS_SET_OVERRIDE: 'skills:set-override',
-  SKILLS_CREATE_PROMPT: 'skills:create-prompt',
-  SKILLS_DELETE_PROMPT: 'skills:delete-prompt',
   SKILLS_PUBLISH: 'skills:publish',
   SKILLS_GET_SHARE_LINK: 'skills:get-share-link',
   SKILLS_IMPORT_FROM_LINK: 'skills:import-from-link',
@@ -118,9 +112,7 @@ export const IPC = {
   // clicks (backend integration-installer.ts also re-checks).
   PLATFORM_GET: 'platform:get',
   // Decomposition v3 §9.9: used by SkillDetail to render integration badges
-  SKILLS_GET_INTEGRATION_INFO: 'skills:get-integration-info',
   // Decomposition v3 §9.10: onboarding bulk install + output-style apply
-  SKILLS_INSTALL_MANY: 'skills:install-many',
   TERMINAL_READY: 'session:terminal-ready',
   // Fire-and-forget, renderer -> main: this terminal finished parsing N characters of output. Drives PTY flow control (pty-worker.js).
   TERMINAL_ACK: 'session:terminal-ack',
@@ -141,7 +133,6 @@ export const IPC = {
   DIALOG_OPEN_SOUND: 'dialog:open-sound',
   CLIPBOARD_SAVE_IMAGE: 'clipboard:save-image',
   STATUS_DATA: 'status:data',
-  READ_TRANSCRIPT_META: 'transcript:read-meta',
   OPEN_CHANGELOG: 'shell:open-changelog',
   UPDATE_CHANGELOG: 'update:changelog',
   UPDATE_DOWNLOAD: 'update:download',
@@ -169,7 +160,6 @@ export const IPC = {
   REMOTE_SET_CONFIG: 'remote:set-config',
   REMOTE_DETECT_TAILSCALE: 'remote:detect-tailscale',
   REMOTE_GET_CLIENT_COUNT: 'remote:get-client-count',
-  REMOTE_GET_CLIENT_LIST: 'remote:get-client-list',
   REMOTE_STATUS: 'remote:status',
   REMOTE_DEVICES_LIST: 'remote:devices:list',
   REMOTE_DEVICES_RENAME: 'remote:devices:rename',
@@ -183,10 +173,8 @@ export const IPC = {
   TRANSCRIPT_EVENT: 'transcript:event',
   // JSONL truncation — fired on /clear or /compact rewrite. App uses to
   // detect /compact completion (see slash-command-dispatcher).
-  TRANSCRIPT_SHRINK: 'transcript:shrink',
   // Session browser
   SESSION_BROWSE: 'session:browse',
-  SESSION_HISTORY: 'session:history',
   // Mark/unmark a session flag (complete, priority, helpful, …)
   SESSION_SET_FLAG: 'session:set-flag',
   SESSION_MENU_LOCK: 'session:menu-lock',
@@ -265,7 +253,6 @@ export const IPC = {
   SKILLS_UPDATE: 'skills:update',
   // Phase 4 — force-refresh the featured/index caches without waiting for
   // the 24h TTL. Useful right after /feature curation lands.
-  MARKETPLACE_INVALIDATE_CACHE: 'marketplace:invalidate-cache',
   // In-app file viewer — reads a plugin's SKILL.md / command / agent markdown.
   // Tries the local install dir first, falls back to a raw GitHub URL derived
   // from the marketplace entry's sourceType/sourceRef.
@@ -458,13 +445,10 @@ export const IPC = {
   DEV_DIAGNOSTICS: 'dev:diagnostics',
   DEV_SUMMARIZE_ISSUE: 'dev:summarize-issue',
   DEV_SUBMIT_ISSUE: 'dev:submit-issue',
-  DEV_INSTALL_WORKSPACE: 'dev:install-workspace',
-  // Managed development workspace (contract R9/R10). Separate from install-workspace
-  // above, which targets a fixed folder and pulls into an existing one.
+  // Managed development workspace (contract R9/R10).
   DEV_SETUP_WORKSPACE: 'dev:setup-workspace',
   DEV_SETUP_STATUS: 'dev:setup-status',
   DEV_SETUP_CLEAR: 'dev:setup-clear',
-  DEV_INSTALL_PROGRESS: 'dev:install-progress',
   DEV_OPEN_SESSION_IN: 'dev:open-session-in',
   // Performance / GPU settings — not app:restart because future restart-required
   // settings (e.g. renderer process changes) can reuse the same generic channel.
@@ -727,7 +711,6 @@ export const IPC = {
   ENDPOINTS_DETECT: 'endpoints:detect',
   // ---- Model memory lifecycle (2026-07-14): per-model residency + guards ----
   ENGINE_MODELS: 'engine:models',                 // invoke → EngineModel[] with live state
-  ENGINE_MODELS_CHANGED: 'engine:models-changed', // push → EngineModel[] on any state change
   NATIVE_MODEL_STATE: 'native:model-state',       // push → per-session bound-model state
   AGY_SIDE_UPDATE: 'agy:side-update',             // push → one Antigravity side update (usage, commands, mode, plan…)
   NATIVE_SHELL_EVENT: 'native:shell-event',       // push → one background command's run record changed (G-1)
@@ -780,7 +763,6 @@ export const IPC = {
   // only there (account:, social:, marketplace:, settings:, ...). Generating preload's list from
   // THIS file would have silently dropped them, so they live here now. Values are byte-for-byte
   // what preload used.
-  PTY_RAW_BYTES: 'pty:raw-bytes',
   MODEL_GET_PREFERENCE: 'model:get-preference',
   MODEL_SET_PREFERENCE: 'model:set-preference',
   APPEARANCE_GET: 'appearance:get',
@@ -851,6 +833,8 @@ export const IPC = {
   ARTIFACTS_GET: 'artifacts:get',
   ARTIFACTS_IMPORT_FILE: 'artifacts:import-file',
   ARTIFACTS_INCLUDE_EXTERNAL: 'artifacts:include-external',
+  // Two concepts, never merged: list-project is the files the assistant made or edited (tracked
+  // records); list-all-files is every document in the project folder on disk.
   ARTIFACTS_LIST_ALL_FILES: 'artifacts:list-all-files',
   ARTIFACTS_LIST_FOLDER: 'artifacts:list-folder',
   ARTIFACTS_LIST_PROJECT: 'artifacts:list-project',
@@ -883,7 +867,6 @@ export const IPC = {
   FAVORITES_SET: 'favorites:set',
   GAME_GET_INCOGNITO: 'game:getIncognito',
   GAME_SET_INCOGNITO: 'game:setIncognito',
-  GET_HOME_PATH: 'get-home-path',
   GIT_CHANGED: 'git:changed',
   GIT_COMMIT: 'git:commit',
   GIT_COMMIT_FILE_DIFF: 'git:commit-file-diff',
@@ -910,15 +893,14 @@ export const IPC = {
   SYNC_SETUP_CREATE_REPO: 'sync:setup:create-repo',
   SYNC_SETUP_INSTALL_RCLONE: 'sync:setup:install-rclone',
   SYNC_UPDATE_BACKEND: 'sync:update-backend',
-  TERMINAL_GET_SCREEN_TEXT: 'terminal:get-screen-text',
   WINDOW_FULLSCREEN_CHANGED: 'window:fullscreen-changed',
 } as const;
 
 
 // ── The channel table's entry shape ────────────────────────────────────────────
 
-/** handle = request/response; on = fire-and-forget request; push = main → renderer event (no handler). */
-type ChannelKind = 'handle' | 'on' | 'push';
+/** handle = request/response; on = fire-and-forget request. Pushes have no entry. */
+type ChannelKind = 'handle' | 'on';
 
 /** What the phone door answers when it refuses a channel (replaces today's per-case refusals).
  *  reply = a fixed answer; unsupported = the generic "not available over remote" answer;
@@ -1029,7 +1011,6 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
   'dev:diagnostics': { request: void; response: string };
   'dev:summarize-issue': { request: DevSummarizeArgs; response: DevSummaryResult };
   'dev:submit-issue': { request: DevSubmitArgs; response: DevSubmitResult };
-  'dev:install-workspace': { request: void; response: DevInstallWorkspaceResult };
   'dev:setup-workspace': { request: void; response: DevSetupWorkspaceResult };
   'dev:setup-status': { request: void; response: DevSetupStatus };
   'dev:setup-clear': { request: void; response: void };
@@ -1091,7 +1072,6 @@ interface SessionBridge {
     savedCopy(id: string, consent: boolean): Promise<HandoffAttemptResult>;
     force(id: string, consent: boolean, expectedHolderId: string): Promise<HandoffAttemptResult>;
     cancel(id: string): Promise<HandoffAttemptResult>;
-    setCreateParams(id: string, create: HandoffCreateParams): Promise<HandoffAttemptResult>;
   };
   create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string }): Promise<any>;
   /** The ONE way a conversation is filled (one-core R5-2; main/session-open.ts has the ask and the answer). Resolves to the answer, or to
@@ -1116,7 +1096,6 @@ interface SessionBridge {
   sendInput(sessionId: string, text: string, notice?: 'model-switch', sendId?: string): void;
   control(sessionId: string, request: ClaudeControlRequest): Promise<ClaudeControlResult>; // explicit intent; only unavailable permits legacy fallback
   /** Android's own runtime only (it has no host screen reader): reports whether a Claude Code pop-up holds the keyboard. Elsewhere the computer reads the terminal (session-screens.ts). */
-  reportInputBlocked?(sessionId: string, blocked: boolean): void;
   /** What the computer's record noted for these send ids (one-core R5-4b). Resolves to undefined on a bridge with no host record (the Android
    *  app's own runtime), where nothing can be lost on a network. */
   sendOutcomes(sessionId: string, ids: string[]): Promise<import('./send-outcome-types').SendOutcomesReply | undefined>;
@@ -1130,8 +1109,6 @@ interface SessionBridge {
   requestRepaint(sessionId: string): void;
   respondToPermission(requestId: string, decision: object): Promise<boolean>;
   browse(): Promise<any[]>;
-  /** Order is (sessionId, projectSlug, count, all) on every bridge and caller. */
-  loadHistory(sessionId: string, projectSlug: string, count?: number, all?: boolean): Promise<any>;
   switch(sessionId: string): Promise<unknown>;
   noteSelected(sessionId: string | null): void;
   setFlag(sessionId: string, flag: string, value: boolean): Promise<unknown>;
@@ -1157,7 +1134,6 @@ interface BridgeListeners {
   sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null) => void): BridgeHandler;
   ptyOutput(cb: (sessionId: string, data: string) => void): BridgeHandler;
   ptyOutputForSession(sessionId: string, cb: (data: string) => void): () => void;
-  ptyRawBytesForSession(sessionId: string, cb: (data: string) => void): () => void;
   ptyResetForSession(sessionId: string, cb: () => void): () => void;
   hookReplayComplete(cb: (payload: { sessionId: string; pendingRequestIds: string[] }) => void): () => void;
   remoteConversationStatus(cb: (status: { phase: string }) => void): () => void;
@@ -1178,7 +1154,6 @@ interface BridgeListeners {
   sessionPermissionMode(cb: (sessionId: string, mode: string) => void): BridgeHandler;
   uiAction(cb: (action: any) => void): BridgeHandler;
   transcriptEvent(cb: (event: TranscriptEvent) => void): BridgeHandler;
-  transcriptShrink(cb: (payload: { sessionId: string; oldSize: number; newSize: number }) => void): BridgeHandler;
 }
 
 /** The members of window.claude these types pin. Every other member is
@@ -1231,7 +1206,6 @@ interface ClaudeApi {
     pathForFile?: (file: File) => string;
     openFolder: () => Promise<string | null>;
     openSound: () => Promise<string | null>;
-    readTranscriptMeta: (path: string) => Promise<{ model: string; contextPercent: number } | null>;
     saveClipboardImage: (pasted?: File) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)
   };
   shell: {
@@ -1244,12 +1218,6 @@ interface ClaudeApi {
     openPath: (filePath: string) => Promise<string>;
     // Card #143 a: chat picture right-click — the computer fetches the picture, then copies or saves it.
     pictureAction: (action: 'copy' | 'save', src: string) => Promise<{ ok: boolean; canceled?: boolean; reason?: string }>;
-  };
-  // Task 9: preload bridge for reading the xterm screen buffer from the main
-  // process (used by useAttentionClassifier and the Android terminal-data parity
-  // refactor). Shape mirrors the handler in preload.ts (commit 0a7594a).
-  terminal: {
-    getScreenText: (sessionId: string, tailRows?: number) => Promise<string>;
   };
   // Shared update results keep both bridges typed against the same protocol.
   update: {
@@ -1280,7 +1248,6 @@ interface ClaudeApi {
     setConfig: (config: any) => Promise<void>;
     detectTailscale: () => Promise<any>;
     getClientCount: () => Promise<number>;
-    getClientList: () => Promise<any[]>;
     getStatus: () => Promise<{ state: string; reason?: string; port: number; clientCount: number } | null>;
     onStatus: (cb: (status: any) => void) => () => void;
     devices: {
@@ -1291,8 +1258,6 @@ interface ClaudeApi {
     broadcastAction: (action: any) => void;
   };
   off: (channel: string, handler: (...args: any[]) => void) => void;
-  removeAllListeners: (channel: string) => void;
-  getHomePath: () => Promise<string>;
   getFavorites: () => Promise<any>;
   setFavorites: (favorites: any) => Promise<void>;
   // Fix: YouCoded account — start/poll/updateProfile/setHandle/deleteAccount return
@@ -1438,11 +1403,8 @@ interface ClaudeApi {
     // `summary` is OPTIONAL as of 2026-09-10: AI help is a separate choice (contract R12).
     // The result is a DISCRIMINATED union (R23) so a failed submit can say why.
     submitIssue: (args: DevSubmitArgs) => Promise<DevSubmitResult>;
-    installWorkspace: () => Promise<DevInstallWorkspaceResult>;
-    onInstallProgress: (handler: (line: string) => void) => () => void;
     openSessionIn: (args: DevOpenSessionInArgs) => Promise<{ id: string }>;
-    // Contribution workspace as a managed project (contract R9/R10). Deliberately NOT
-    // installWorkspace(): that one clones into a fixed folder and pulls into an existing one.
+    // Contribution workspace as a managed project (contract R9/R10).
     setupWorkspace: () => Promise<DevSetupWorkspaceResult>;
     // Setup runs in the main process, so closing the dialog cannot cancel it. The
     // screen asks where it got to when it reopens.
@@ -1608,7 +1570,6 @@ interface ClaudeApi {
     onStatusChanged: (cb: (s: any) => void) => () => void;
     // Live per-model residency (2026-07-14).
     models: () => Promise<import('./engine-types').EngineModel[]>;
-    onModelsChanged: (cb: (models: import('./engine-types').EngineModel[]) => void) => () => void;
     // 2026-09-05 local-engine upgrades. Real on every surface now; the
     // workbench keeps a fake for each so the flows can be walked without a
     // machine, a PTY or a running engine.

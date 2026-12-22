@@ -14,7 +14,7 @@
 //   4. The other required fields, then dispatch by the file's real format (docx / xlsx / the sidecar store).
 // The watch relay is per subscriber: a window by its web-contents id, a phone by its own negative id, dropped when
 // its renderer is destroyed or its socket closes.
-import { DOC_COMMENTS_IPC } from '../doc-comments/ipc-channels';
+import { IPC } from '../../shared/backend-contract';
 import {
   listComments, addComment, replyToComment, resolveComment, reopenComment, moveComment, editComment, editReply,
   deleteComment, deleteReply, resolveWatchTarget,
@@ -91,7 +91,7 @@ const watchMemoKey = (id: number, filePath: string, projectRoot: string | undefi
 
 export const docCommentsChannels: MainChannelDef[] = [
   defineChannel({
-    name: DOC_COMMENTS_IPC.LIST, kind: 'handle',
+    name: IPC.DOC_COMMENTS_LIST, kind: 'handle',
     handler: async (p, ctx) => {
       const filePath = reqStr(p?.path);
       if (filePath === null) return missingField('path');
@@ -105,27 +105,27 @@ export const docCommentsChannels: MainChannelDef[] = [
   }),
 
   defineChannel({
-    name: DOC_COMMENTS_IPC.ADD, kind: 'handle',
+    name: IPC.DOC_COMMENTS_ADD, kind: 'handle',
     handler: (p, ctx) => mutate(p, ctx, ['text'],
       (f, a) => byFormat(f, addNativeDocxComment, addNativeXlsxComment, (x: any) => addComment({ ...x, id: optStr(p?.id) }))
         ({ ...a, selector: p?.selector, author: p?.author }),
       // Android parity (code review 2026-09-27, F1): a missing or malformed selector is refused, never stored.
       (q) => (isValidCommentSelectorShape(q?.selector) ? null : missingSelectorField())),
   }),
-  defineChannel({ name: DOC_COMMENTS_IPC.REPLY, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'text'], (f, a) => byFormat(f, replyToNativeDocxComment, replyToNativeXlsxComment, replyToComment)({ ...a, author: p?.author })) }),
-  defineChannel({ name: DOC_COMMENTS_IPC.RESOLVE, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, resolveNativeDocxComment, resolveNativeXlsxComment, resolveComment)({ ...a, by: p?.by })) }),
-  defineChannel({ name: DOC_COMMENTS_IPC.REOPEN, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, reopenNativeDocxComment, reopenNativeXlsxComment, reopenComment)({ ...a, by: p?.by })) }),
-  defineChannel({ name: DOC_COMMENTS_IPC.MOVE, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, moveNativeDocxComment, moveNativeXlsxComment, moveComment)({ ...a, newSelector: p?.newSelector })) }),
-  defineChannel({ name: DOC_COMMENTS_IPC.EDIT, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'text'], (f, a) => byFormat(f, editNativeDocxComment, editNativeXlsxComment, editComment)(a)) }),
-  defineChannel({ name: DOC_COMMENTS_IPC.EDIT_REPLY, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'replyId', 'text'], (f, a) => byFormat(f, editNativeDocxReply, editNativeXlsxReply, editReply)(a)) }),
-  defineChannel({ name: DOC_COMMENTS_IPC.DELETE, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, deleteNativeDocxComment, deleteNativeXlsxComment, deleteComment)(a)) }),
-  defineChannel({ name: DOC_COMMENTS_IPC.DELETE_REPLY, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'replyId'], (f, a) => byFormat(f, deleteNativeDocxReply, deleteNativeXlsxReply, deleteReply)(a)) }),
+  defineChannel({ name: IPC.DOC_COMMENTS_REPLY, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'text'], (f, a) => byFormat(f, replyToNativeDocxComment, replyToNativeXlsxComment, replyToComment)({ ...a, author: p?.author })) }),
+  defineChannel({ name: IPC.DOC_COMMENTS_RESOLVE, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, resolveNativeDocxComment, resolveNativeXlsxComment, resolveComment)({ ...a, by: p?.by })) }),
+  defineChannel({ name: IPC.DOC_COMMENTS_REOPEN, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, reopenNativeDocxComment, reopenNativeXlsxComment, reopenComment)({ ...a, by: p?.by })) }),
+  defineChannel({ name: IPC.DOC_COMMENTS_MOVE, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, moveNativeDocxComment, moveNativeXlsxComment, moveComment)({ ...a, newSelector: p?.newSelector })) }),
+  defineChannel({ name: IPC.DOC_COMMENTS_EDIT, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'text'], (f, a) => byFormat(f, editNativeDocxComment, editNativeXlsxComment, editComment)(a)) }),
+  defineChannel({ name: IPC.DOC_COMMENTS_EDIT_REPLY, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'replyId', 'text'], (f, a) => byFormat(f, editNativeDocxReply, editNativeXlsxReply, editReply)(a)) }),
+  defineChannel({ name: IPC.DOC_COMMENTS_DELETE, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, deleteNativeDocxComment, deleteNativeXlsxComment, deleteComment)(a)) }),
+  defineChannel({ name: IPC.DOC_COMMENTS_DELETE_REPLY, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'replyId'], (f, a) => byFormat(f, deleteNativeDocxReply, deleteNativeXlsxReply, deleteReply)(a)) }),
 
   // ── Watch / unwatch: a chokidar relay, refcounted per subscriber ──
   // A crashed or closed renderer never sends unwatch, so its refs are dropped when it is destroyed (a phone: when its
   // socket closes) — the same precedent as artifacts:watch-project and git:watch.
   defineChannel({
-    name: DOC_COMMENTS_IPC.WATCH, kind: 'handle',
+    name: IPC.DOC_COMMENTS_WATCH, kind: 'handle',
     handler: async (p, ctx) => {
       const filePath = reqStr(p?.path);
       if (filePath === null) return missingField('path');
@@ -156,7 +156,7 @@ export const docCommentsChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: DOC_COMMENTS_IPC.UNWATCH, kind: 'handle',
+    name: IPC.DOC_COMMENTS_UNWATCH, kind: 'handle',
     handler: async (p, ctx) => {
       const filePath = reqStr(p?.path);
       if (filePath === null) return missingField('path');

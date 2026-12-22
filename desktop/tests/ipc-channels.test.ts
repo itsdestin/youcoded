@@ -1,4 +1,5 @@
 import { describe, test, it, expect } from 'vitest';
+import { IPC } from '../src/shared/backend-contract';
 import fs from 'fs';
 import path from 'path';
 // WHY: readSourceFile aliases guard-scope's readSource (CRLF-normalising) — the
@@ -79,7 +80,7 @@ describe('IPC channel consistency', () => {
     const shim = readSource('src', 'renderer', 'remote-shim.ts');
     for (const [name, action] of Object.entries({ HANDOFF_BEGIN: 'begin', HANDOFF_STATUS: 'status',
       HANDOFF_WAIT: 'wait', HANDOFF_RETRY: 'retry', HANDOFF_SAVED_COPY: 'saved-copy', HANDOFF_FORCE: 'force',
-      HANDOFF_CANCEL: 'cancel', HANDOFF_CREATE_PARAMS: 'create-params' })) {
+      HANDOFF_CANCEL: 'cancel' })) {
       const channel = `handoff:${action}`;
       expect(preloadIpc.get(name)).toBe(channel);
       expect(typesIpc.get(name)).toBe(channel);
@@ -317,46 +318,6 @@ describe('social:* channel parity', () => {
   });
 });
 
-// Regression net for terminal:get-screen-text, introduced by the
-// android-terminal-data-parity plan (Task 7/9/10). All four surfaces
-// (preload.ts, remote-shim.ts, ipc-handlers.ts, SessionService.kt) must
-// carry identical type strings — drift would silently break the PTY
-// buffer classifier on one platform.
-describe('terminal:get-screen-text channel parity', () => {
-  const CHANNEL = 'terminal:get-screen-text';
-
-  it('terminal:get-screen-text is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
-  it('terminal:get-screen-text is referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
-  // Audit W24: the classifier asks for a 40-row tail through the second
-  // argument. A bridge that drops it silently reverts to the handler's default
-  // tail (desktop) or the whole screen (Android) with nothing failing.
-  // WHY readSourceFile (Plan B merge, 2026-09-17): master added these two parity
-  // cases with a raw readFileSync; this file routes every read through the
-  // CRLF-normalising reader so a Windows checkout matches the same regex.
-  it('preload.ts forwards the tailRows argument', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    expect(src).toMatch(/ipcRenderer\.invoke\('terminal:get-screen-text',\s*\{\s*sessionId,\s*tailRows\s*\}\)/);
-  });
-
-  it('remote-shim.ts forwards the tailRows argument', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    expect(src).toMatch(/invoke\('terminal:get-screen-text',\s*\{\s*sessionId,\s*tailRows\s*\}\)/);
-  });
-
-  it('terminal:get-screen-text is served by one channel-table entry (main/ipc/ui.ts)', () => {
-    expectTableEntry('ui', 'TERMINAL_GET_SCREEN_TEXT', CHANNEL);
-  });
-
-});
-
 // Regression net for native:retry (stalled-turn design, 2026-08-16). Five
 // surfaces must carry identical type strings — drift would leave the stalled
 // card's Retry button dead on one platform, and a dead Retry on a red card is
@@ -428,28 +389,6 @@ describe('session:menu-lock channel parity', () => {
   it('is invoked by remote-shim.ts', () => {
     expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`invoke('${CHANNEL}'`);
   });
-});
-
-// Regression net for pty:raw-bytes. Tier 1 introduced the Android broadcaster;
-// Tier 2 (xterm-in-WebView) added the desktop-side consumer surfaces. Three
-// surfaces must carry identical type strings — drift would silently break the
-// xterm-on-Android renderer. ipc-handlers.ts is intentionally NOT in this list:
-// pty:raw-bytes is a push event from Android via WebSocket, not a request-
-// response handler, and there is no desktop sender (Electron PTY emits
-// pty:output strings instead).
-describe('pty:raw-bytes channel parity', () => {
-  const CHANNEL = 'pty:raw-bytes';
-
-  it('pty:raw-bytes is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
-  it('pty:raw-bytes is referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
 });
 
 // Regression net for the update:changelog IPC channel introduced by the
@@ -554,14 +493,8 @@ describe('performance:* and app:restart parity', () => {
 const konstOf = (channel: string) => channel.toUpperCase().replace(/[:-]/g, '_');
 
 describe('artifact IPC parity', () => {
-  // Dynamically read the ipc-channels.ts file and extract the channel values
-  const ipcChannelsSource = readSourceFile(
-    path.join(__dirname, '../src/main/artifacts/ipc-channels.ts'));
-  // Extract all string values from ARTIFACT_IPC object (pattern: : 'channel-name')
-  const channelMatches = [...ipcChannelsSource.matchAll(/'([^']+)'/g)];
-  const channels = channelMatches
-    .map(m => m[1])
-    .filter((v, i, a) => a.indexOf(v) === i); // deduplicate
+  // artifacts:download is the phone's own file save, not part of this family's bridge.
+  const channels = Object.values(IPC).filter((v) => v.startsWith('artifacts:') && v !== 'artifacts:download');
 
   // Resolve paths relative to the desktop directory (where vitest is invoked from)
   const preload = readSourceFile('src/main/preload.ts');
@@ -826,7 +759,7 @@ describe('native:*/provider:* channel parity', () => {
     expect(read('src', 'main', 'preload.ts')).toContain(`NATIVE_PERMISSION_MODE: 'native:permission-mode'`);
     expect(read('src', 'main', 'preload.ts')).toContain('onPermissionMode:');
     const shim = read('src', 'renderer', 'remote-shim.ts');
-    expect(shim).toContain(`case 'native:permission-mode':`);
+    expect(shim).toContain(`'native:permission-mode'`);
     expect(shim).toContain('onPermissionMode:');
     const main = read('src', 'main', 'ipc-handlers.ts');
     // One call reaches the windows and every phone (publish.ts); tests/session-publish-equivalence.test.ts pins the delivery.
@@ -1136,7 +1069,7 @@ describe('model memory lifecycle channel parity', () => {
     ['models:memory-check', 'MODELS_MEMORY_CHECK'],
     ['models:load', 'MODELS_LOAD'],
   ];
-  const pushChannels = ['engine:models-changed', 'native:model-state'];
+  const pushChannels = ['native:model-state'];
 
   it('preload exposes every channel (request + push)', () => {
     const src = read('src', 'main', 'preload.ts');
@@ -1151,7 +1084,7 @@ describe('model memory lifecycle channel parity', () => {
   it('every request-response channel is a table entry (main/ipc/engine.ts, models.ts)', () => {
     for (const [ch, konst] of invokeChannels) expectTableEntry(ch.startsWith('engine:') ? 'engine' : 'models', konst, ch);
   });
-  it('the models-changed push still reaches every window and every phone', () => {
+  it('the model-state push still reaches every window and every phone', () => {
     const src = read('src', 'main', 'ipc-handlers.ts');
     // One publish reaches the windows and every phone (publish.ts); the equivalence test pins what each receives.
     expect(src).toContain('publish(sessionId, IPC.NATIVE_MODEL_STATE, full)');
@@ -1254,19 +1187,19 @@ describe('docComments:* IPC parity', () => {
   const server = readSourceFile(path.join(__dirname, '../src/main/remote-server.ts'));
 
   const channels: Array<[string, string]> = [
-    ['docComments:list', 'DOC_COMMENTS_IPC.LIST'],
-    ['docComments:add', 'DOC_COMMENTS_IPC.ADD'],
-    ['docComments:reply', 'DOC_COMMENTS_IPC.REPLY'],
-    ['docComments:resolve', 'DOC_COMMENTS_IPC.RESOLVE'],
-    ['docComments:reopen', 'DOC_COMMENTS_IPC.REOPEN'],
-    ['docComments:move', 'DOC_COMMENTS_IPC.MOVE'],
+    ['docComments:list', 'IPC.DOC_COMMENTS_LIST'],
+    ['docComments:add', 'IPC.DOC_COMMENTS_ADD'],
+    ['docComments:reply', 'IPC.DOC_COMMENTS_REPLY'],
+    ['docComments:resolve', 'IPC.DOC_COMMENTS_RESOLVE'],
+    ['docComments:reopen', 'IPC.DOC_COMMENTS_REOPEN'],
+    ['docComments:move', 'IPC.DOC_COMMENTS_MOVE'],
     // Edit/delete build (2026-09-28, design doc §"Edit and delete").
-    ['docComments:edit', 'DOC_COMMENTS_IPC.EDIT'],
-    ['docComments:edit-reply', 'DOC_COMMENTS_IPC.EDIT_REPLY'],
-    ['docComments:delete', 'DOC_COMMENTS_IPC.DELETE'],
-    ['docComments:delete-reply', 'DOC_COMMENTS_IPC.DELETE_REPLY'],
-    ['docComments:watch', 'DOC_COMMENTS_IPC.WATCH'],
-    ['docComments:unwatch', 'DOC_COMMENTS_IPC.UNWATCH'],
+    ['docComments:edit', 'IPC.DOC_COMMENTS_EDIT'],
+    ['docComments:edit-reply', 'IPC.DOC_COMMENTS_EDIT_REPLY'],
+    ['docComments:delete', 'IPC.DOC_COMMENTS_DELETE'],
+    ['docComments:delete-reply', 'IPC.DOC_COMMENTS_DELETE_REPLY'],
+    ['docComments:watch', 'IPC.DOC_COMMENTS_WATCH'],
+    ['docComments:unwatch', 'IPC.DOC_COMMENTS_UNWATCH'],
   ];
 
   for (const [ch, constant] of channels) {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   validateSyncName, DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES,
-  conflictCopyName, findCaseCollisions, isIgnoredPath,
+  conflictCopyName, isIgnoredPath,
 } from '../src/main/sync-spaces/guards';
 
 describe('validateSyncName', () => {
@@ -115,16 +115,6 @@ describe('conflictCopyName', () => {
   it('handles extensionless files', () => {
     expect(conflictCopyName('Makefile', 'Laptop', d))
       .toBe('Makefile (from Laptop, 2026-07-03)');
-  });
-});
-
-describe('findCaseCollisions', () => {
-  it('groups paths differing only by case', () => {
-    expect(findCaseCollisions(['a/Readme.md', 'a/readme.md', 'b/x.ts']))
-      .toEqual([['a/Readme.md', 'a/readme.md']]);
-  });
-  it('returns empty when no collisions', () => {
-    expect(findCaseCollisions(['a.ts', 'b.ts'])).toEqual([]);
   });
 });
 

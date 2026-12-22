@@ -127,7 +127,6 @@ const ev = { sessionId: SID, type: 'assistant-text', uuid: 'u1', timestamp: 1, d
 const FAMILIES: Family[] = [
   { name: 'transcript event (native)', channel: IPC.TRANSCRIPT_EVENT, payload: ev, fire: (w, p) => w.runtime.nativeHost.emit('transcript-event', p) },
   { name: 'transcript event (Claude Code watcher)', channel: IPC.TRANSCRIPT_EVENT, payload: ev, fire: (_w, p) => h.watcher.emit('transcript-event', p) },
-  { name: 'transcript shrink', channel: IPC.TRANSCRIPT_SHRINK, payload: { sessionId: SID, oldSize: 10, newSize: 2 }, fire: (_w, p) => h.watcher.emit('transcript-shrink', p) },
   {
     name: 'hook event (native ask)', channel: IPC.HOOK_EVENT,
     payload: { type: 'PermissionRequest', sessionId: SID, payload: { _requestId: 'native-r1', tool_name: 'Bash' }, timestamp: 1 },

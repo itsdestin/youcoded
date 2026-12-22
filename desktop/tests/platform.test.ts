@@ -68,13 +68,13 @@ describe('getCapabilities', () => {
 
   test('a screen that has heard nothing from its host gets the conservative set', async () => {
     const { getCapabilities } = await load();
-    expect(getCapabilities()).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: false, terminalTransport: 'text' });
+    expect(getCapabilities()).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: false });
   });
 
   test('reads what the host said, on every call (the answer can change when the screen reconnects elsewhere)', async () => {
     const { getCapabilities } = await load();
-    (window as any).claude = { capabilities: { openInOs: true, terminalTransport: 'raw-bytes' } };
-    expect(getCapabilities()).toMatchObject({ openInOs: true, terminalTransport: 'raw-bytes', nativeWindows: false });
+    (window as any).claude = { capabilities: { openInOs: true } };
+    expect(getCapabilities()).toMatchObject({ openInOs: true, nativeWindows: false });
     (window as any).claude = { capabilities: { openInOs: false } };
     expect(getCapabilities().openInOs).toBe(false);
   });

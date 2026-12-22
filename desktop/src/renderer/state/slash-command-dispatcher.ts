@@ -165,7 +165,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       // Claude Code handles the actual API-powered summarization. Our job is
       // to make it visible: show a spinner card the moment the user types it,
       // and a "Compacted · freed X tokens" marker when done. Completion is
-      // detected via transcript-shrink watcher in App.tsx.
+      // detected from the compact summary in the transcript.
       if (!input.sessionId) return { handled: false };
       // WHY here: the context window, the command list and skills all come through this function, so one check covers them for every kind of chat.
       if (refusedWhileDisconnected()) return { handled: true };

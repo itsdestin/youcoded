@@ -6,7 +6,7 @@
 // the ThinkingIndicator/AttentionBanner pipeline fires at the right times.
 //
 // Mirrors the production logic (classifier + upstream mapping in
-// useAttentionClassifier.ts) in plain JS, so we can run it in node without
+// shared/stuck-tracker.ts) in plain JS, so we can run it in node without
 // xterm/React. The buffer-tail input mimics xterm.buffer.active by
 // stripping ANSI from raw PTY bytes and taking the last 40 lines — close
 // enough for spinner regex matching since the most recent spinner line ends
@@ -93,14 +93,14 @@ function bufferClassToAttention(cls) {
   }
 }
 
-// --- production-equivalent hook driver (port of useAttentionClassifier) ---
+// --- production-equivalent hook driver (port of shared/stuck-tracker.ts) ---
 
 const TICK_MS = 1000;
 const STABILITY_TICKS = 5;
 const NO_SPINNER_STUCK_MS = 20_000;
 
 function makeDriver() {
-  // Per-run spinner tracking — mirrors useAttentionClassifier hook semantics.
+  // Per-run spinner tracking — mirrors shared/stuck-tracker.ts.
   let previousSpinnerGlyph = null;
   let previousCounterSeconds = null;
   let previousSpinnerGlyphAt = Date.now();

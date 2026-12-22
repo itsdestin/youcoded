@@ -3484,8 +3484,8 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
     // arrives as a new assistant-turn via transcript events), but visually
     // showing the history matches how long chat threads feel elsewhere.
     // ChatView fades entries above the marker to hint they're "archived".
-    // Invoked from two paths: transcript-shrink (typed /compact) and first
-    // turn-complete after pending (resume-from-summary).
+    // Invoked when the compact summary arrives, or on the first turn-complete after
+    // pending (resume-from-summary).
     case 'COMPACTION_COMPLETE': {
       const session = next.get(action.sessionId);
       if (!session) return state;

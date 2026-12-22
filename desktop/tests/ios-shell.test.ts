@@ -253,7 +253,7 @@ describe('what an iPhone can do', () => {
   });
 
   it('nothing that needs a program is on: no git, no terminal to read, no ripgrep search box', () => {
-    expect([IOS_LOCAL_CAPABILITIES.git, IOS_LOCAL_CAPABILITIES.terminalScreenRead, IOS_LOCAL_CAPABILITIES.contentSearch]).toEqual([false, false, false]);
+    expect([IOS_LOCAL_CAPABILITIES.git, IOS_LOCAL_CAPABILITIES.contentSearch]).toEqual([false, false]);
     expect(IOS_LOCAL_CAPABILITIES.nativeSessions).toBe(true);
   });
 

@@ -27,8 +27,7 @@ import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { tagFlagKey } from '../../shared/tags';
 import { SESSION_FLAG_NAMES, type SessionFlagName, type SessionInfo, type SessionProvider, type TranscriptPageRequest, type TranscriptPageResult } from '../../shared/types';
-import { listPastSessions, loadHistory, SAFE_ID_RE } from '../session-browser';
-import { readTranscriptMeta } from '../transcript-utils';
+import { listPastSessions, SAFE_ID_RE } from '../session-browser';
 import type { Publish } from '../publish';
 import type { SessionLiveFacts } from '../session-live';
 import type { SessionScreens } from '../session-screens';
@@ -394,36 +393,6 @@ const sessionEntries: MainChannelDef[] = [
       });
     },
   }),
-  defineChannel({
-    name: IPC.SESSION_HISTORY, kind: 'handle',
-    handler: async ({ sessionId, projectSlug, count, all }) => {
-      // Validate the id BEFORE probing the disk: loadHistory's own guard only runs after a probe, so a
-      // traversal-shaped id would make the probe a file-existence oracle. The typeof check matters too:
-      // SAFE_ID_RE.test(undefined) coerces to the string "undefined", which the regex accepts.
-      if (typeof sessionId !== 'string' || !SAFE_ID_RE.test(sessionId)) return [];
-      // WHY (2026-09-30 one-core R3-5, F3): the caller's slug is probed first and the directory scanned only
-      // on a miss (findTranscriptSlug); SAFE_ID_RE gates both before they can shape a path.
-      const { slug: foundSlug } = await findTranscriptSlug(sessionId, projectSlug);
-      if (!foundSlug) return [];
-      return loadHistory(sessionId, foundSlug, count, all);
-    },
-  }),
-  // Model + context from a transcript file (first/last byte-range reads). Accepts { path } or a raw string,
-  // and rejects anything else BEFORE touching path.resolve, so a malformed frame answers null.
-  defineChannel({
-    name: IPC.READ_TRANSCRIPT_META, kind: 'handle',
-    handler: async (payload) => {
-      const transcriptPath = (payload && typeof payload === 'object' && 'path' in payload) ? (payload as { path: unknown }).path : payload;
-      if (typeof transcriptPath !== 'string') return null;
-      try {
-        const claudeProjects = path.join(os.homedir(), '.claude', 'projects');
-        const resolved = path.resolve(transcriptPath);
-        // + path.sep so a sibling dir like ~/.claude/projects-evil can't pass the prefix check
-        if (!resolved.startsWith(claudeProjects + path.sep)) return null;
-        return await readTranscriptMeta(transcriptPath);
-      } catch { return null; }
-    },
-  }),
   // Paged history: the newest page, then each older one as the reader scrolls up. ONE body for a window and a phone
   // (one-core R5-2): a page depends on the session, not on who asks.
   defineChannel({
@@ -670,7 +639,7 @@ const sessionEntries: MainChannelDef[] = [
 ];
 
 /** Entries whose handler never reads the bound ops, so they have nothing to wait for. */
-const NEEDS_NO_BIND = new Set<string>([IPC.SESSION_HISTORY, IPC.READ_TRANSCRIPT_META, IPC.SESSION_SWITCH, IPC.TRANSCRIPT_PAGE]);
+const NEEDS_NO_BIND = new Set<string>([IPC.SESSION_SWITCH, IPC.TRANSCRIPT_PAGE]);
 
 /** Every other entry, made to wait for the bind when called before it (see untilBound). WHY the bound path
  *  calls the handler directly with no await: session:create must claim its window before its first await. */

@@ -32,7 +32,7 @@ export interface DeviceRow {
    *  work" scan. Left empty when a namespace is shared by rows that behave differently. */
   apis: string[];
   /** The matching yes/no in shared/capabilities.ts, when there is one; the test keeps the two from contradicting. */
-  capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs' | 'terminalScreenRead'
+  capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs'
     | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser';
   doors: Record<Door, DoorState>;
   /** What a device that cannot do it shows (Destin, V-1, 2026-11-18, "mixed"): 'gone' = nothing at all (it makes no sense
@@ -117,9 +117,6 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
     channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
-  { id: 'terminal-read', name: 'The "is Claude stuck?" check that reads the terminal\'s screen', group: 'Chat, files and projects',
-    channels: ['terminal:get-screen-text'], apis: [], capability: 'terminalScreenRead', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
-    note: 'A browser has no terminal of its own to read; the computer reports when a chat needs attention instead.' },
   { id: 'reopen-closed-chats', name: 'Reopen a chat you closed', group: 'Chat, files and projects',
     channels: ['session:reopen-list', 'session:forget-reopen'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell is a guess; the phone may be able to do this and nobody has tried.' },
@@ -181,7 +178,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['dev:log-tail', 'dev:diagnostics', 'dev:summarize-issue', 'dev:submit-issue'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'dev-workspace', name: 'Developer workspace setup', group: 'Setup and settings',
-    channels: ['dev:install-workspace', 'dev:setup-', 'dev:open-session-in'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    channels: ['dev:setup-', 'dev:open-session-in'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell is a guess.' },
   { id: 'restart-and-speed', name: 'Restart the app and speed settings', group: 'Setup and settings',
     channels: ['app:restart', 'performance:'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
@@ -196,10 +193,10 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['network:check'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'skills-install', name: 'Install or remove skills', group: 'Setup and settings',
-    channels: ['skills:install', 'skills:install-many', 'skills:uninstall', 'skills:update'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
+    channels: ['skills:install', 'skills:uninstall', 'skills:update'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
     note: 'Today a paired browser CAN do this. Whether it should is open (review item R-5, question D-3); this row records what is true now.' },
   { id: 'marketplace-refresh', name: 'Refresh the skill store and read a skill\'s files', group: 'Setup and settings',
-    channels: ['marketplace:invalidate-cache', 'marketplace:read-component'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    channels: ['marketplace:read-component'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'theme-edit', name: 'Edit and save a theme, mark favourite themes', group: 'Setup and settings',
     channels: ['theme:write-file', 'appearance:favorite-theme'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
