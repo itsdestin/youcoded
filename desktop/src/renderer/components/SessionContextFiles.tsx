@@ -84,9 +84,8 @@ export function FileRow({ file, title, description, openFile }: {
     <SettingRow
       variant="item"
       title={title}
-      description={description}
-      // A helper's description can run to a paragraph.
-      descriptionClassName="text-fg-muted line-clamp-2"
+      // A helper's description can run to a paragraph. Clamped inside the row: the row owns its own text styles.
+      description={description ? <span className="line-clamp-2">{description}</span> : undefined}
       accessory={<Button variant="secondary" size="sm" onClick={() => { void openFile(file.path); }}>Open</Button>}
     />
   );
