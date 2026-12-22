@@ -107,7 +107,9 @@ export class LocalSkillProvider {
   }
 
   constructor() {
-    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+    // Built while the app is loading: a full disk must not stop the launch. Cache writes fail on their own later.
+    try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); }
+    catch (err) { log('WARN', 'SkillProvider', 'could not create the cache folder', { error: String(err) }); }
   }
 
   // --- Discovery ---
@@ -553,7 +555,9 @@ export class LocalSkillProvider {
   ensureMigrated(): void {
     if (!this.configStore.configExists()) {
       const scanned = scanSkills();
-      this.configStore.migrate(scanned.map(s => s.id));
+      // Runs while the app is loading: keep the settings in memory rather than stop the launch.
+      try { this.configStore.migrate(scanned.map(s => s.id)); }
+      catch (err) { log('WARN', 'SkillProvider', 'could not write the first skills file', { error: String(err) }); }
     }
   }
 

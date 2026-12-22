@@ -61,6 +61,7 @@ import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
 import { createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
+import { reportLaunchFailure } from './launch-failure';
 import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
 import { bindFirstRunManager } from './ipc/first-run';
 // The ChatGPT account object is built in createWindow and shared with the IPC layer and both first-run paths.
@@ -583,7 +584,7 @@ if (!app.isPackaged && process.env.YOUCODED_SOFTWARE_DRAWING === '1') {
 // Do NOT add --disable-features=EvictionThrottlesDraw for a transparent window: on native Wayland it freezes the
 // window on its first blank frame. A probe silently on XWayland shows the opposite.
 
-// The unhandledRejection listener above logs a bootstrap failure and keeps the app alive.
+let windowReady = false;
 void app.whenReady().then(async () => {
   perfMark('main:when-ready');
   // Drawing can fall back to the processor mid-run; every window is told so it can offer to reduce effects.
@@ -718,6 +719,7 @@ void app.whenReady().then(async () => {
   perfMark('main:create-window:start');
   const outboxBroadcast = createWindow(isFirstRun ? firstRunManager : undefined);
   perfMark('main:create-window:done');
+  windowReady = true;
   bindWindowPlumbing();
 
   const buddyManager = await startBuddy({
@@ -748,6 +750,9 @@ void app.whenReady().then(async () => {
   });
 
   perfMark('main:post-window:done');
+}).catch((err) => {
+  log('ERROR', 'main', 'launch failed', { error: err instanceof Error ? (err.stack ?? err.message) : String(err) });
+  return reportLaunchFailure(err, windowReady);
 });
 
 // The Browser: a conversation that ends closes its tabs (assistant-browser/browser-main.ts).
