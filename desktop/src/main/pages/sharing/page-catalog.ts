@@ -106,8 +106,8 @@ interface CacheFile { fetchedAt: number; etag?: string; data: unknown }
 export type CatalogRead =
   /** `offline`: the list on screen is the last saved copy because the marketplace could not be reached. */
   | { ok: true; pages: CatalogPage[]; offline: boolean }
-  /** Nothing saved and nothing reachable: the marketplace's list is simply unknown. */
-  | { ok: false };
+  /** Nothing saved and nothing reachable: the marketplace's list is simply unknown. `missing`: it answered that it has no list of pages at all. */
+  | { ok: false; missing?: true };
 
 export class PageCatalog {
   private raw: ReturnType<typeof makeRawFetcher>;
@@ -141,10 +141,12 @@ export class PageCatalog {
     if (this.memory && this.now() - this.memory.at < TTL_MS) return { ok: true, pages: this.memory.pages, offline: false };
     const cached = await this.readCache();
     if (cached && this.now() - cached.fetchedAt < TTL_MS) return this.remember(cached.data, false);
+    let missing = false;
     const recentlyFailed = this.listFailedAt !== null && this.now() - this.listFailedAt < OFFLINE_MEMORY_MS;
     if (!recentlyFailed) try {
       const r = await this.raw(PAGES_URL, { maxBytes: MAX_LIST_BYTES, timeoutMs: TIMEOUT_MS, headers: cached?.etag ? { 'If-None-Match': cached.etag } : undefined });
       if (r.status === 304 && cached) { this.listFailedAt = null; await this.writeCache(cached.data, cached.etag); return this.remember(cached.data, false); }
+      missing = r.status === 404;
       if (r.status === 200) {
         const body = JSON.parse(r.text) as { entries?: unknown };
         if (Array.isArray(body?.entries)) { this.listFailedAt = null; await this.writeCache(body.entries, r.etag); return this.remember(body.entries, false); }
@@ -153,8 +155,11 @@ export class PageCatalog {
     if (!recentlyFailed) this.listFailedAt = this.now();
     // WHY the stale copy of any age: the same offline behaviour as the skills list. It is the last thing the marketplace said.
     if (cached) return this.remember(cached.data, true, false);
-    return { ok: false };
+    return missing || (recentlyFailed && this.listMissing) ? this.noList() : { ok: false };
   }
+
+  private listMissing = false;
+  private noList(): CatalogRead { this.listMissing = true; return { ok: false, missing: true }; }
 
   private remember(data: unknown, offline: boolean, keep = true): CatalogRead {
     const pages = parseCatalogPages(data);

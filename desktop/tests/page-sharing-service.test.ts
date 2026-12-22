@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { promises as fs, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PageCatalog } from '../src/main/pages/sharing/page-catalog';
 import { PageSharingService, type SharingDeps, type Caller } from '../src/main/pages/sharing/sharing-service';
 import { PageVersions } from '../src/main/pages/page-versions';
 import { readRecord, writeRecord, pageTrust, notesMayReachAssistant, resolveRecord } from '../src/main/pages/sharing/share-record';
@@ -363,6 +364,17 @@ describe('listing: what the listing page draws (task 22)', () => {
     const r: any = await svc.listing('personal:budget');
     expect(r.listing.installs).toBeNull();
     expect(r.listing.forkedFrom).toBeUndefined();
+  });
+});
+
+describe('publish: everyone, while the marketplace takes no pages', () => {
+  it('says so and opens no pull request', async () => {
+    await makePage('budget');
+    svc.stop();
+    svc = make({ catalog: new PageCatalog({ fetchFn: (async () => new Response('Not found', { status: 404 })) as typeof fetch, cacheDir: path.join(root, 'cache') }) });
+    const r = await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'everyone', includeEntries: false });
+    expect(r).toMatchObject({ ok: false, code: 'NO_PAGES_MARKET' });
+    expect(prs).toEqual([]);
   });
 });
 

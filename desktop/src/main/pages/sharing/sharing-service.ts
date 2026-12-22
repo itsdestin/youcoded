@@ -229,6 +229,12 @@ export class PageSharingService {
   }
 
   async publish(c: Caller, input: { prepId: string; who: PublishWho; includeEntries: boolean }): Promise<PublishAnswer> {
+    // WHY first: until the marketplace's server takes pages, "Everyone" would open a public pull request that nothing
+    // checks or merges. A marketplace with no list of pages says so; the person still has the link and the file.
+    if (input.who === 'everyone') {
+      const list = await this.deps.catalog?.read();
+      if (list && !list.ok && list.missing) return fail('NO_PAGES_MARKET', 'The marketplace is not taking pages yet. You can still share it with a link or save it as a file.');
+    }
     const b = await this.buildFor(c, input.prepId, input.includeEntries === true);
     if (!b.ok) return b.error;
     const { session, record, packageId, name, version, history, built } = b;
