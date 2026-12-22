@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-//
-// LocalModelsSection — the Local Models list: one row per downloaded (or
-// half-downloaded) model, its size breakdown bubble, and each model's own
-// Settings dialog. Same jsdom + fireEvent shape throughout: this repo has no
-// @testing-library/user-event.
+// The Local Models list: one row per model, its size bubble and Settings dialog. fireEvent throughout:
+// the repo has no @testing-library/user-event.
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { SizeLine, FitPill } from '../src/renderer/components/local-model-fit';
@@ -11,13 +8,8 @@ import { LocalModelRow } from '../src/renderer/components/LocalModelRow';
 import { setModelSettingsPollMs } from '../src/renderer/components/LocalModelSettingsDialog';
 import type { DownloadProgress, FitEstimate, InstalledLocalModel, StoredModelSettings } from '../src/shared/model-manager-types';
 
-// ── The row ─────────────────────────────────────────────────────────────────
-//
-// The copy asserted here is the copy from Destin's design review, which is
-// LATER than the draft strings in the implementation plan: the live row's stop
-// button says "Pause" (every downloaded byte is kept), removal says "Delete",
-// and the state word lives in the coloured band rather than in the progress
-// line.
+// The row. The copy asserted is the design-reviewed one: "Pause" stops (bytes are kept), "Delete" removes,
+// and the state word is in the coloured band.
 
 function setupModelsMock(overrides: Record<string, any> = {}) {
   (globalThis as any).window = (globalThis as any).window ?? {};
@@ -33,8 +25,7 @@ function setupModelsMock(overrides: Record<string, any> = {}) {
   return (globalThis as any).window.claude.models;
 }
 
-// Destin's real 2026-08-26 interruption. Sizes count 1000 per unit (card #143), so these
-// render as 79.7 GB of 121.3 GB (66%) — the numbers Hugging Face shows.
+// A real interruption. Sizes count 1000 per unit, as Hugging Face shows them (79.7 of 121.3 GB, 66%).
 const unfinished: InstalledLocalModel = {
   id: 'Half-UD-Q4_K_XL-00001-of-00004', sizeBytes: 79_674_559_677,
   quant: 'UD-Q4_K_XL', quantDescription: 'Balanced', parts: 4, status: 'unfinished',
@@ -68,11 +59,8 @@ describe('LocalModelRow', () => {
 
   it('a REFUSED resume says why instead of doing nothing visible', async () => {
     const models = setupModelsMock();
-    // The message wears Electron's wrapper, because that is how it ARRIVES: a
-    // rejected ipcRenderer.invoke is re-thrown as "Error invoking remote method
-    // '<channel>': Error: <the real one>". This test used to mock an
-    // already-clean string, so it could not tell a stripped message from an
-    // unstripped one and passed either way — the whole class went unguarded.
+    // Electron's wrapper is how a rejected invoke arrives; an already-clean mock could not tell whether it
+    // gets stripped.
     models.resume.mockRejectedValue(new Error(
       "Error invoking remote method 'models:resume': Error: Not enough free space: this download needs about 40.0 GB but only 5.0 GB is free.",
     ));
@@ -85,10 +73,8 @@ describe('LocalModelRow', () => {
     )).toBeTruthy());
   });
 
-  // The start-up window this branch deliberately created: over the remote link
-  // the host can have no engine wired yet, and its honest answer to both of
-  // these is nothing at all. Neither may become developer text or a spinner
-  // that never ends.
+  // Over the remote link the host may have no engine wired yet and answers both with nothing: no developer
+  // text, no endless spinner.
   it('says so plainly when the engine is not ready to READ a model\u2019s settings', async () => {
     setupModelsMock({ settings: vi.fn().mockResolvedValue(null) });
     render(<LocalModelRow model={{ ...unfinished, status: 'complete' }} onRefresh={async () => {}} />);
@@ -154,9 +140,7 @@ describe('LocalModelRow', () => {
     expect(screen.getByText('Downloading · 70% — 85.0 of 121.3 GB · part 3 of 4')).toBeTruthy();
     expect(screen.getByLabelText('Download progress')).toBeTruthy();
     expect(screen.queryByText('Resume')).toBeNull();
-    // WHY Delete is absent while bytes move: two stop-shaped buttons differing
-    // only in whether you lose 74 GB is a mistake waiting to happen (Destin,
-    // 2026-08-27). Pause keeps every byte, which is the point of the feature.
+    // No Delete while bytes move: beside Pause it is one slip from losing 74 GB.
     expect(screen.queryByText('Delete')).toBeNull();
     expect(screen.getByText('Pause')).toBeTruthy();
   });
@@ -181,13 +165,8 @@ describe('LocalModelRow', () => {
   });
 
   it('deleting cancels first and waits for the cancelled event when the stream still shows it live', async () => {
-    // WHY this ordering matters: removing the .partial out from under an open
-    // write stream races. The row hides Delete while a download is live, so the
-    // only way in is a STALE stream — confirm on a stopped row, then a progress
-    // event lands before the confirm is pressed. That is exactly the window the
-    // guard exists for, and it is what this test drives.
-    // Order is recorded in a plain array — vitest has no toHaveBeenCalledBefore
-    // without jest-extended, which this repo does not use.
+    // Removing the .partial under an open write stream races. Delete is hidden while live, so the way in is a
+    // stale stream: confirm on a stopped row, then a progress event lands before the press.
     const models = setupModelsMock();
     const order: string[] = [];
     let emit: ((p: DownloadProgress) => void) | null = null;
@@ -207,15 +186,8 @@ describe('LocalModelRow', () => {
   });
 });
 
-// ── Fields main computes that the row must draw ─────────────────────────────
-//
-// WHY THESE EXIST. Every field below was already being produced by the
-// backend and thrown away by the renderer, which is invisible in every other
-// kind of test: types pass, main's own tests pass, and the user simply never
-// finds out. Each guard therefore comes in a PAIR — the text appears when the
-// field is set, and it is ABSENT when the field is not there at all. Absence,
-// not zero: this feature already shipped a guard that passed because a timeout
-// produced the same value as success.
+// Fields main computes that the row must draw (nothing else notices if they are dropped). Each comes in a
+// pair: present when set, ABSENT (not zero) when missing.
 
 // The exact sentence the contract signs off (R8). It is written ONCE, in
 // fit-estimator.ts; the renderer only passes it through. Hard-coded here so a
@@ -239,18 +211,12 @@ function quantWith(breakdown: Partial<NonNullable<FitEstimate['breakdown']>>, fi
   };
 }
 
-/** Hover the dotted number with a MOUSE to open the breakdown bubble.
- *  pointerType matters since 2026-09-06: the bubble ignores the phantom mouse
- *  events a touchscreen replays after a tap (contract R20), so a hover has to
- *  say it came from a mouse. */
+/** Hover with a mouse to open the breakdown bubble: it ignores the phantom mouse events after a tap. */
 function openBubble() {
   fireEvent.pointerEnter(screen.getByLabelText(/is made of$/), { pointerType: 'mouse' });
 }
 
-// The dialog's own poll interval, wound down. Every guard below still watches a
-// REAL poll happen against the real component — this only shortens the gap
-// between them, using the value the dialog itself reads, so no test can drift
-// away from the shipped number by keeping a copy of it.
+// The dialog's own poll interval shortened, read from the value the dialog uses.
 let shippedPollMs = 0;
 /** Comfortably longer than one poll tick, so "nothing happened" means the poll
  *  really did get its chance and chose not to act. */
@@ -302,15 +268,8 @@ async function openDialog() {
   await waitFor(() => expect(screen.getByText('Context length')).toBeTruthy());
 }
 
-/** Mount the row with a stubbed models API and open its Settings dialog.
- *  `later`, when given, is what fetches answer once the returned `land()` has
- *  been called — which is how a pending save landing in the background is
- *  driven. WHY a gate the test opens, not "every fetch after the first": the
- *  poll runs every 50 ms here, so on a loaded machine the second fetch could
- *  land before the test had even checked the BEFORE state, failing a correct
- *  component (seen 2026-09-26 under a full verify run — the same race master
- *  independently fixed with a holdLater/reveal() opt-in; this gate is
- *  unconditional so every `later`-bearing call site is safe by default). */
+/** Mount the row and open its Settings dialog. `later` is what fetches answer once the returned `land()`
+ *  is called: a gate, because with a 50 ms poll a second fetch could land before the BEFORE check. */
 async function openSettings(settings: StoredModelSettings, later?: StoredModelSettings): Promise<() => void> {
   (globalThis as any).window = (globalThis as any).window ?? {};
   let landed = false;
@@ -331,8 +290,7 @@ async function openSettings(settings: StoredModelSettings, later?: StoredModelSe
   return () => { landed = true; };
 }
 
-// The opening words of the load-error sentence (no longer a separate red title — 2026-10-05,
-// plain error boxes app-wide); the engine's own words follow in their own span.
+// The opening words of the load-error sentence; the engine's words follow in their own span.
 const LOAD_ERROR_TITLE = /This model failed to load last time/;
 
 describe('fields main computes', () => {
@@ -476,10 +434,8 @@ describe('fields main computes', () => {
     });
 
     it('the waiting line CLEARS once the change lands, without closing the dialog', async () => {
-      // There is no push channel for per-model settings, so the dialog re-asks.
-      // Fetched once, it would sit there saying "Applies after the current reply"
-      // for as long as it is open — the user closes it, reopens it, and concludes
-      // the setting never stuck.
+      // There is no push channel for per-model settings, so the dialog re-asks; otherwise it shows "Applies
+      // after the current reply" for as long as it is open.
       const land = await openSettings(
         { ...SETTINGS, keepLoaded: true, pendingApply: true },
         { ...SETTINGS, keepLoaded: true },
@@ -505,11 +461,7 @@ describe('fields main computes', () => {
     });
 
     it('a read already IN FLIGHT cannot undo the switch the user just flipped', async () => {
-      // The bug the first version of the poll shipped. Refusing to START a read
-      // during a save does nothing about one already in the air: it carries the
-      // values main held BEFORE the save and lands after it. What the user saw —
-      // "Keep loaded" turns on, flips itself off a moment later, then back on two
-      // seconds after that. The setting saved perfectly; only the screen lied.
+      // A read already in the air during a save carries the old values and must not flip the toggle back.
       const { reads, saves } = deferredModels({ ...SETTINGS, keepLoaded: false });
       await openDialog();
       // A poll goes out, and is still in the air…
@@ -538,14 +490,8 @@ describe('fields main computes', () => {
     });
 
     it('one failed read does not leave a red line under a working dialog', async () => {
-      // Before the poll this could not happen: the read failed and the dialog
-      // stayed on the failure. Now the next read succeeds two seconds later and
-      // draws the whole working dialog — with a stale "could not read" line under
-      // it for as long as it is open.
-      // WHY the gate: the poll runs every 50 ms here, so on a busy machine the
-      // second (working) read could land and wipe the line before waitFor's
-      // first look — the test then failed on a dialog that behaved correctly.
-      // Later reads wait until the test has SEEN the failure.
+      // A read that fails then succeeds on the next poll must clear the "could not read" line. Later reads wait
+      // until the test has SEEN the failure, or the 50 ms poll wipes it first.
       let calls = 0;
       let seen!: () => void;
       const sawFailure = new Promise<void>((r) => { seen = r; });
@@ -617,11 +563,8 @@ describe('fields main computes', () => {
     });
 
     it('two saves in flight — the SLOWER one cannot repaint the older value', async () => {
-      // Reachable without contriving anything: saving Extra engine flags makes
-      // main RUN the engine binary to check them, which takes seconds, while
-      // saving a toggle comes back at once. Type a flag, blur, then hit Keep
-      // loaded, and the flags answer lands last carrying the value from before
-      // the toggle — the switch turns itself back off under the user's hand.
+      // Saving extra flags runs the engine binary and takes seconds; a toggle saves at once. The late flags
+      // answer must not carry the old toggle value back.
       const { saves } = deferredModels({ ...SETTINGS, keepLoaded: false, extraFlags: '' });
       await openDialog();
       // The slow save first: a flag, which main validates by running the binary.
@@ -640,11 +583,8 @@ describe('fields main computes', () => {
     });
 
     it('two saves REFUSED at once — neither message is swallowed by the other', async () => {
-      // Same reachable shape as the ordering bug, on the failure path: a bad
-      // extra flag is checked by RUNNING the engine binary and is refused seconds
-      // later, while a bad context length is refused at once. One slot means the
-      // late refusal overwrites the early one and the user never learns their
-      // context length was rejected — and which survives is pure timing.
+      // A bad flag is refused seconds later, a bad context length at once: one error slot would let the late
+      // refusal overwrite the other.
       const { saves } = deferredModels({ ...SETTINGS, extraFlags: '' });
       await openDialog();
       await act(async () => { fireEvent.click(screen.getByText('Advanced')); });

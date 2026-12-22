@@ -31,7 +31,7 @@ it('keeps the global-file metadata and warning untouched', () => {
   expect(dialog.textContent).toContain('Global file — affects every project.');
 });
 
-// Card #134 round 4: Copy path says "Couldn't copy the path." when the copy fails, and stays quiet (ticks "Copied") when it works.
+// Copy path says so when the copy fails, and ticks "Copied" when it works.
 import { fireEvent, act } from '@testing-library/react';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 // Edit is disabled until the file has been read.

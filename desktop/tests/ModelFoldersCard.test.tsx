@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Model folders card and the away / delete-from-drive rows (card #333).
+// Model folders card and the away / delete-from-drive rows.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor, act } from '@testing-library/react';
 import { ModelFoldersCard, DownloadFolderNotice } from '../src/renderer/components/ModelFoldersCard';

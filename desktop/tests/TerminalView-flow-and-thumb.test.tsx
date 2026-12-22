@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// TerminalView + flow control (2026-10-04): (1) xterm scrolls on EVERY line of a flood, and the overlay scroll
-// thumb used to write a style then read layout on each one — a forced layout per line, ~40% of the window's time
-// (CPU profile, flood's first 1.5 s). It must update once per animation frame, and not at all while hidden.
-// (2) The real component acknowledges drawn text to main (session.ackOutput) from xterm's write callback.
+// xterm scrolls on every line of a flood: the overlay thumb must update once per animation frame (not at
+// all while hidden), or each line forces layout. TerminalView also acks drawn text to main
+// (session.ackOutput) from xterm's write callback.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 

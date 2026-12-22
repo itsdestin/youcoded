@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// NewCommentPopover — Reading mode's / a code file's "add a comment" popup.
-// Destin, 2026-09-28: the Cancel/Comment buttons below the textarea are
-// replaced with the same in-field round-arrow send control ReplyField and
-// CommentCard's draft box use. Enter-sends, Escape-cancels and the
-// click-away-commits behaviour are unchanged — see the file's own WHY.
+// The "add a comment" popup of Reading mode and code files: round-arrow send, Enter sends, Escape cancels,
+// click-away commits.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';

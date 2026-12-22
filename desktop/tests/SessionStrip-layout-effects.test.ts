@@ -1,16 +1,6 @@
-// The session strip must not force a style flush on every render.
-//
-// Two of its layout effects read getComputedStyle — one for the pill label's
-// real font, one for the reveal duration off the stylesheet — and ran with NO
-// dependency list, i.e. after every commit. Each such read in the layout phase
-// is a forced style recalculation; with the shell re-rendering per streamed
-// word (see root-selectors-skip-token-rerenders.test.tsx) that was ~120
-// forced flushes a second for the length of a reply. Both values change only
-// with the theme, so they now carry theme-keyed dependency lists.
-//
-// Guard: at most ONE useLayoutEffect in the strip runs without a
-// dependency list — the drag-settle effect, which early-returns unless a drop
-// just happened and reads nothing from the DOM otherwise.
+// The session strip must not force a style flush per render: a getComputedStyle read in a layout effect
+// with no dependency list runs after every commit, many times a second while a reply streams. At most ONE
+// useLayoutEffect in the strip (the drag-settle one, which returns early) has no dependency list.
 import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { readStripped, RENDERER } from './helpers/guard-scope';
@@ -19,11 +9,8 @@ import { readStripped, RENDERER } from './helpers/guard-scope';
 const readStrip = () => ['SessionStrip.tsx', 'header/use-pill-drag.ts', 'header/use-pill-packing.ts']
   .map((f) => readStripped(join(RENDERER, 'components', f))).join('\n');
 
-/** Every `useLayoutEffect(` call, with whether its closing line carries deps.
- *  The strip's effects are top-level statements of the component (one fixed
- *  indent), so an effect ends at the first line of the same indent that is
- *  `});` (no deps) or `}, [` (deps). Nested effects would have a deeper indent
- *  and are not something this file has today. */
+/** Every `useLayoutEffect(` call and whether it has deps. The strip's effects are top-level at one indent,
+ *  so each ends at the first `});` or `}, [` at that indent. */
 function layoutEffects(src: string): Array<{ line: number; hasDeps: boolean }> {
   const out: Array<{ line: number; hasDeps: boolean }> = [];
   const re = /^([ \t]*)useLayoutEffect\(/gm;
@@ -54,22 +41,16 @@ describe('SessionStrip layout effects', () => {
   });
 
   it('the two getComputedStyle reads are keyed on themeApplied, not on the theme itself', () => {
-    // WHY (review, 2026-09-16): keyed on `theme`, a layout effect runs in the
-    // same commit as the theme change — BEFORE the provider's passive effect
-    // has written the new theme to the DOM — and reads the OUTGOING theme.
-    // `themeApplied` is bumped one render after the DOM is current.
+    // Keyed on `theme`, a layout effect reads the OUTGOING theme (the DOM is written by a later passive
+    // effect); `themeApplied` bumps once the DOM is current.
     const src = readStrip();
     expect(src).toMatch(/getComputedStyle\(nameEl\)\.font[\s\S]{0,200}\}, \[themeApplied, hasPills\]\);/);
     expect(src).toMatch(/motionWindowMs\(pillBarRef\.current\)[\s\S]{0,120}\}, \[themeApplied\]\);/);
     expect(src).not.toMatch(/\}, \[[^\]]*\b(themeSlug|theme|reducedEffects)\b[^\]]*\]\);/);
   });
 
-  // WHY (2026-10-05, perf-switch): repack depended on the active session id, so the
-  // ResizeObserver effect re-subscribed on every switch (each observe() delivers an
-  // initial callback = one more repack and render), and stripBudget — getComputedStyle
-  // plus clientWidth — ran in the layout phase right after the commit: 1.2 s of forced
-  // layout over ~200 switches in a real window. jsdom has no ResizeObserver or layout, so
-  // the render-budget test cannot see the re-subscription; this pins its shape.
+  // repack must not depend on the active session id: that re-subscribes the ResizeObserver on every switch
+  // and forces layout. jsdom has no ResizeObserver, so only the source shape can pin it.
   it('repack is stable and the room is read in the observer, not on every switch', () => {
     const src = readStrip();
     // Behaviour-level: repack has no dependencies of its own (stable identity), and the observer effect is

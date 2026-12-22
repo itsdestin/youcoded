@@ -31,7 +31,7 @@ describe('SettingsPanel — remote access panel', () => {
 
   it('password field states the length hint and the disconnect warning, with no Generate button', async () => {
     await mount();
-    // Destin removed Generate (fix batch 1, B1-5: "the generate button should just be removed").
+    // No Generate button.
     expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull();
     // Set is the small FILLED button inside the field (decisions.md P-5), not outlined.
     expect(screen.getByRole('button', { name: 'Set' }).className).toContain('bg-accent');
@@ -63,12 +63,8 @@ describe('SettingsPanel — remote access panel', () => {
   it('keeps offline devices, marks them, and confirms unpairing before acting', async () => {
     const fns = await mount();
     expect(screen.getByText('Offline')).toBeTruthy();
-    // WHY: the shipped row hardcodes a green dot for every connected client. Only the online
-    // device and the panel's own ready dot may be green — never the remembered offline device.
-    // 3, not 2, since 2026-09-29: the Tailscale "Status" row's "Connected · home-laptop" used
-    // to be a hand-rolled `text-green-400` line (guide: status colour lives in the dot, never
-    // the word) — it moved to the shared RowStatus dot, which is a genuine new .bg-green-400
-    // match this selector counts, not a regression.
+    // Only the online device and the panel's ready dot (and the Tailscale status dot) may be green, never a
+    // remembered offline device.
     expect(document.querySelectorAll('.bg-green-400').length).toBe(3);
     fireEvent.click(screen.getByRole('button', { name: 'Unpair My tablet' }));
     expect(fns.onUnpairDevice).not.toHaveBeenCalled();
@@ -107,10 +103,7 @@ describe('SettingsPanel — remote setup flow', () => {
   const ts = (over: Partial<TailscaleInfo> = {}): TailscaleInfo =>
     ({ installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: 'http://100.64.0.70:9900', ...over });
 
-  /**
-   * Contract row R5: the panel opens saying what is missing, with one button that moves you
-   * forward. Contract row R1: setup checks at the end, and the check is a real one.
-   */
+  /** The panel opens saying what is missing, with one button forward; setup's final check is real. */
   describe('the setup banner says which prerequisite is missing', () => {
     it('offers Set up when Tailscale is not installed', () => {
       const run = vi.fn();
@@ -154,10 +147,7 @@ describe('SettingsPanel — remote setup flow', () => {
     });
 
     it('does not send a fully configured computer back to the installer', () => {
-      // Installed, connected, password set, and no address: Tailscale's status gave no IP and
-      // the fallback lookup failed too. This ran off the end of the function to "Not set up
-      // yet." with a Set up button — the installer, for a machine that has everything but the
-      // one thing the message did not mention.
+      // Connected with a password but no address must not read "Not set up yet." with an installer button.
       const connect = vi.fn();
       render(<>{renderPrerequisite(ts({ url: null, ip: null }), true, noop, connect)}</>);
       expect(screen.queryByText('Not set up yet.')).toBeNull();
@@ -201,8 +191,7 @@ describe('SettingsPanel — remote setup flow', () => {
   // values, rather than by scanning the mapping table here.
 });
 
-// While the Android app is paired to a computer, Remove asks the phone's own runtime, which
-// can fail or time out. The failure used to go nowhere; the row just stayed.
+// Removing a saved computer asks the phone's runtime, which can fail or time out; that must show.
 describe('SettingsPanel — the Android app\'s saved computers', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 

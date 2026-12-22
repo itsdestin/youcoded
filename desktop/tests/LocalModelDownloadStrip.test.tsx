@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Perf B11 (2026-09-24): the setup-download strip sits in every chat's message
-// box for the life of the app, and each read makes main do a blocking file
-// read. It polls once a second ONLY while a setup download is showing; past
-// setup (null) it reads once and goes quiet — including across re-renders.
+// The setup-download strip is in every chat for the app's life and each read blocks main on a file, so it
+// polls only while a setup download shows.
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LocalModelDownloadStrip, type SetupDownloadStatus } from '../src/renderer/components/LocalModelDownloadStrip';

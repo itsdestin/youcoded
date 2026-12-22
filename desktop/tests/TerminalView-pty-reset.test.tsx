@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// WHY its own file: it drives the REAL useIpc hooks through
-// window.claude.on, which TerminalView.test.tsx replaces with a file-wide vi.mock.
-//
-// On `pty:reset` the terminal clears and jumps to the bottom before the host's
-// full buffer is redrawn, and the reset listener exists before the output
-// listener so a backlog drains in order.
+// Its own file: it drives the real useIpc hooks, which TerminalView.test.tsx mocks file-wide. On
+// `pty:reset` the terminal clears and jumps to the bottom before the redraw, and the reset listener is
+// registered before the output listener so a backlog drains in order.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 

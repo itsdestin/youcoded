@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// SessionDrawer driven by a scripted ArtifactContext — cases that need to set the
-// artifact state directly, or count the drawer's own renders.
-// WHY a separate file from SessionDrawer.test.tsx: the vi.mock below replaces
-// ArtifactContext for the whole file, and those cases need the real one.
+// SessionDrawer driven by a scripted ArtifactContext (setting state directly, counting renders). Separate
+// from SessionDrawer.test.tsx because the vi.mock below replaces the context for the whole file.
 import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, waitFor, act, fireEvent } from '@testing-library/react';
@@ -10,18 +8,9 @@ import { NARROW_VIEWPORT_QUERY } from '../src/renderer/hooks/use-narrow-viewport
 
 const mocks = vi.hoisted(() => ({ state: {} as any, dispatch: vi.fn(), listeners: new Set<() => void>(), bodyRuns: 0, rowRenders: 0 }));
 
-// WHY a subscribing fake and not a plain `() => state`: SessionDrawer is
-// React.memo'd, so re-rendering it with the same props is skipped — a changed
-// fake state would never reach it, while in the app a store change always
-// does. This fake redraws its consumers when a test changes the state, the way
-// the real artifact store does.
-//
-// WHY it also counts calls: useArtifactDispatch is called exactly once in the
-// drawer's own body, so counting the calls counts the renders — if memo bails
-// out, the body never runs and the count stays put. A React Profiler is NOT
-// usable for that: it reports a commit for its own re-render as the parent
-// updates, even when the child below it bailed out. (useArtifactSelector is
-// called several times per render, so it is not the counter.)
+// A subscribing fake: SessionDrawer is memo'd, so a changed plain `() => state` would never reach it.
+// Renders are counted by useArtifactDispatch calls (exactly one in the drawer body); a Profiler reports a
+// commit even when the child bailed out.
 vi.mock('../src/renderer/state/ArtifactContext', async () => {
   const { useReducer, useEffect } = await import('react');
   return {
@@ -36,23 +25,13 @@ vi.mock('../src/renderer/state/ArtifactContext', async () => {
       return mocks.dispatch;
     },
     useArtifactSelector: (select: (s: any) => unknown) => select(mocks.state),
-    // Round 3 (doc-comments polish): ActiveArtifactView (a child the drawer
-    // mounts once a file is open) now reads these Optional variants for its
-    // Comments-mode auto-expand effect — plain pass-throughs to the SAME
-    // fake state/dispatch above, deliberately NOT wired into bodyRuns/
-    // listeners: those two count the DRAWER's own body/redraws, and this is
-    // a different component's read.
+    // Pass-throughs for ActiveArtifactView, a child; deliberately not counted as drawer renders.
     useArtifactDispatchOptional: () => mocks.dispatch,
     useArtifactSelectorOptional: (select: (s: any) => unknown) => select(mocks.state),
   };
 });
 
-// WHY: ArtifactListItem (a file row) calls formatRelativeTime once in its own
-// body on every render (and nowhere else while the list is the only thing on
-// screen — the active-file footer that also calls it only mounts once a file is
-// open). Counting calls to it counts ROW renders the same way `bodyRuns` above
-// counts the drawer's own — a memo bail-out never reaches this call. The real
-// function still runs, so every other case here sees unchanged output.
+// ArtifactListItem calls formatRelativeTime once per render, so counting calls counts row renders.
 vi.mock('../src/renderer/utils/format-time', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/renderer/utils/format-time')>();
   return { ...real, formatRelativeTime: (w: number | string) => { mocks.rowRenders++; return real.formatRelativeTime(w); } };
@@ -60,8 +39,7 @@ vi.mock('../src/renderer/utils/format-time', async (importOriginal) => {
 
 import { SessionDrawer } from '../src/renderer/components/SessionDrawer';
 
-// WHY: Session files now mounts lazy previews in every file row; jsdom does not
-// supply the browser visibility observer used to defer thumbnail reads.
+// Rows mount lazy previews; jsdom has no IntersectionObserver.
 beforeEach(() => vi.stubGlobal('IntersectionObserver', class {
   observe() {}
   disconnect() {}
@@ -70,17 +48,8 @@ beforeEach(() => vi.stubGlobal('IntersectionObserver', class {
 }));
 afterEach(() => vi.unstubAllGlobals());
 
-// Perf cycle 2 regression guard.
-//
-// The session drawer's file list used to be loaded once by ChatView at session
-// mount and then refreshed as a SIDE EFFECT of transcript replay: the artifact
-// tool-use tracker listens to transcript events, so re-streaming a whole
-// conversation's history happened to re-list its files. Paged history stopped
-// streaming history through that channel and the drawer went empty — caught by
-// the perf rig, whose files-drawer scenario failed twice in a row.
-//
-// The drawer must list its own session when it opens, against the RESOLVED
-// project root.
+// The drawer must list its own session when it opens, against the RESOLVED project root: transcript replay
+// cannot be relied on to re-list files (paged history does not stream it).
 describe('SessionDrawer lists its session when it opens', () => {
   const SESSION = 's1';
   const ROOT = '/projects/alpha';
@@ -135,12 +104,8 @@ describe('SessionDrawer lists its session when it opens', () => {
   });
 });
 
-// The loading state for a tapped file path (2026-09-11, found on the owner's
-// phone). While the lookup ran, the drawer opened onto "Nothing here yet" —
-// flatly contradicting the file just tapped — and stayed there for as long as
-// the lookup took. While a tap is pending the drawer now says what it is doing,
-// in the same place and box as the "couldn't open" note, and neither the empty
-// state nor the list's load-error state is shown underneath it.
+// While a tapped path is being looked up, the drawer says what it is doing, with neither the empty state
+// nor the load error under it.
 describe('SessionDrawer while a tapped file is being looked up', () => {
   const SESSION = 's1';
   const ROOT = '/projects/alpha';
@@ -254,8 +219,7 @@ describe('SessionDrawer while a tapped file is being looked up', () => {
     expect(screen.queryByText('Opening CLAUDE.md…')).toBeNull();
   });
 
-  // With a file showing, the list is hidden — a tap that could not open used to
-  // put its note only there, so the chip looked like it did nothing.
+  // With a file showing the list is hidden, so the note must show over the file.
   it('a tap that could not open shows its note over the open file', async () => {
     setViewport(false);
     const tracked = {
@@ -286,22 +250,9 @@ describe('SessionDrawer while a tapped file is being looked up', () => {
   });
 });
 
-// The file pane must not redraw on every streamed token.
-//
-// The drawer lives inside ChatView, which re-renders on every transcript event —
-// so once per token of a reply. Nothing about the drawer changes during that: its
-// five props are plain strings that only move when you switch conversation or
-// project. Before this guard it re-rendered anyway, the whole subtree: the file
-// list, the open file's viewer, the git footer.
-//
-// Two halves, because either alone leaves the redraw in place:
-//   1. the drawer itself skips a parent re-render that changes none of its props
-//   2. App hands the artifact provider a STORE created once, and the drawer reads
-//      only its own session's slice through selectors — a changing context value
-//      redraws every consumer regardless of what memo does about props
-// This file pins half 1. Half 2 is pinned by tests/artifact-store-selectors.test.tsx
-// and, at App's one call site, by the ast-grep rule artifact-provider-stable-store
-// in the workspace's scripts/ast-grep/rules/.
+// The drawer must not redraw per streamed token. Two halves: the drawer skips a parent re-render with
+// unchanged props (pinned here), and App hands the artifact provider a stable store read by selectors
+// (tests/artifact-store-selectors.test.tsx and ast-grep rule artifact-provider-stable-store).
 describe('the file pane and a streaming reply', () => {
   const SESSION = 's1';
   const ROOT = '/projects/alpha';
@@ -355,13 +306,8 @@ describe('the file pane and a streaming reply', () => {
     expect(mocks.bodyRuns).toBe(0);
   });
 
-  // WHY: the file ROWS (ArtifactListItem) — half 1 above pins the whole
-  // drawer skipping a PARENT re-render; this pins each row skipping the
-  // DRAWER'S OWN re-renders (typing in its search box, toggling a filter…),
-  // which is a different failure mode: `listedArtifacts.map()` used to hand
-  // every row a freshly-built `onSelect`/`onRemove` closure on every one of
-  // those renders, so a keystroke redrew every row in the list whether or not
-  // that row's own file had changed.
+  // Each row also skips the drawer's OWN re-renders (search typing, filters): fresh per-row closures would
+  // redraw every row.
   function mkArtifact(id: string, name: string, minutesAgo: number): any {
     const ts = new Date(Date.now() - minutesAgo * 60_000).toISOString();
     return {
@@ -397,10 +343,7 @@ describe('the file pane and a streaming reply', () => {
       expect(mocks.rowRenders).toBeGreaterThan(0);
       mocks.rowRenders = 0;
 
-      // Both fixtures survive every query used below ("perf" matches both file
-      // names), so their VISIBILITY never changes — the nearest testable form
-      // of the title's claim is therefore the zero-changed-rows case: neither
-      // row should redraw at all.
+      // Both fixtures match every query used, so neither row changes and neither should redraw.
       const search = screen.getByLabelText('Search files');
       fireEvent.change(search, { target: { value: 'perf' } });
       await act(async () => {});
@@ -409,17 +352,8 @@ describe('the file pane and a streaming reply', () => {
     });
 
     it('a shared row handler still uses the CURRENT sessionId, not one frozen at the first render', async () => {
-      // Every row is handed the SAME onSelectId/onRemoveId for the
-      // drawer's whole lifetime — unlike SkillCard's per-render-swapped
-      // handler, staleness here would come from the STABLE callback closing
-      // over a render-scoped value directly instead of reading it through
-      // `rowActions.current`. sessionId is the cleanest value to prove this
-      // with: it is a genuine SessionDrawer PROP, so re-rendering with a
-      // DIFFERENT one is guaranteed to run the component body fresh (its own
-      // React.memo cannot bail when a prop differs), while the component
-      // instance — and so onSelectId's identity — stays the SAME across that
-      // prop change, exactly the shape a "skipped render, stale value" bug
-      // would hide in.
+      // Rows share stable onSelectId/onRemoveId, which must read render values through `rowActions.current`.
+      // A changed sessionId prop on the same instance exposes a stale closure.
       const SESSION2 = 's2';
       mocks.state.drawerOpenBySession[SESSION2] = true;
       mocks.state.sessionArtifacts[SESSION2] = [mkArtifact('b1', 'other.ts', 1)];
@@ -445,13 +379,7 @@ describe('the file pane and a streaming reply', () => {
       );
     });
 
-    // Mirrors the select-freshness test above, but for onRemoveId /
-    // handleRemoveRecord: the exact same "stable callback must read through
-    // rowActions.current, not close over a render-scoped value" risk applies
-    // here — and handleRemoveRecord ALSO depends on activeArtifactId (not just
-    // sessionId), so this additionally proves "removing the currently active
-    // artifact clears it" reads the CURRENT activeArtifactId, not one frozen
-    // at handleRemoveRecord's very first identity.
+    // Same for onRemoveId: handleRemoveRecord must also read the CURRENT activeArtifactId.
     it('a shared row handler still removes using the CURRENT sessionId and active-artifact state, not values frozen at the first render', async () => {
       const SESSION2 = 's2';
       mocks.state.drawerOpenBySession[SESSION2] = true;
@@ -463,11 +391,6 @@ describe('the file pane and a streaming reply', () => {
 
       const { rerender } = await renderSettledDrawer();
 
-      // Same trick as the select test: rerendering the SAME <SessionDrawer>
-      // instance with a different sessionId PROP guarantees the component body
-      // reruns fresh (React.memo only wraps the ROW, not the drawer), while
-      // onSelectId/onRemoveId's identities — both useCallback(fn, []) — stay
-      // the SAME functions across that change.
       rerender(
         <SessionDrawer sessionId={SESSION2} cwd={ROOT} projectRoot={ROOT} projectId="p1" projectName="alpha" />
       );
@@ -482,23 +405,15 @@ describe('the file pane and a streaming reply', () => {
       );
       mocks.dispatch.mockClear();
 
-      // Apply what the real reducer would do with that action. SessionDrawer
-      // itself is ALSO React.memo'd (half 1 above), so a rerender with the SAME
-      // sessionId prop would bail out without picking this up — a keystroke in
-      // the (already-open) search box is a genuine internal state change that
-      // forces a fresh render instead, the same way it would in the real app
-      // once the reducer's state updates flowed back down as a new snapshot.
+      // Apply what the reducer would. The drawer is memo'd, so a keystroke in the search box (internal state)
+      // forces the render that picks it up.
       mocks.state.activeArtifactBySession[SESSION2] = 'b1';
       fireEvent.change(screen.getByLabelText('Search files'), { target: { value: 'other' } });
       await act(async () => {});
 
       fireEvent.click(screen.getByRole('button', { name: /^Remove other\.ts from this list/ }));
 
-      // A stale onRemoveId would still call removeRecord — its projectRoot
-      // never changes in this fixture — but the ACTIVE_ARTIFACT_CLEARED
-      // dispatch is where the freeze shows: it would either never fire (frozen
-      // activeArtifactId=null != 'b1') or fire with sessionId 's1'. The fresh
-      // handler reads both current values through rowActions.current.
+      // A stale handler shows in the ACTIVE_ARTIFACT_CLEARED dispatch: missing, or for 's1'.
       await waitFor(() =>
         expect(mocks.dispatch).toHaveBeenCalledWith(
           expect.objectContaining({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: SESSION2 })
