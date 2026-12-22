@@ -14,6 +14,6 @@ describe('new-session defaults', () => {
   });
   it('the drawer form opens on No folder on a phone', () => {
     const src = readFileSync(join(__dirname, '../src/renderer/components/SessionStrip.tsx'), 'utf8');
-    expect(src).toMatch(/load\(\{ cwd: defaultProjectFolder \|\| \(inPhoneApp\(\) \? NO_FOLDER_CWD : ''\)\)/);
+    expect(src).toMatch(/load\(\{ cwd: defaultProjectFolder \|\| \(inPhoneApp\(\) \? NO_FOLDER_CWD : ''\),/);
   });
 });
